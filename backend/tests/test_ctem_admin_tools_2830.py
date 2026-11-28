@@ -198,6 +198,7 @@ async def test_the_purge_starts_with_the_plan_as_the_route(
             "spans": {"aikido": 168},
             "skip": ["github"],
             "module_artifacts": "keep",
+            "keep_manual": True,
         }
     ]
     # #2857: the option travels; anything but keep or remove is refused before a start.

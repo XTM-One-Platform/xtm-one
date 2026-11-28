@@ -19,12 +19,13 @@ calls and their agents' tool calls). A listener's signal (recorded by
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -422,6 +423,29 @@ async def record_signal(
     return stored, seen == 1
 
 
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
+
+
+def cve_condition(cve: str) -> Any:
+    """The signals that name *cve* (#2880): in their subject, label or evidence, as ``signal_cve_ids`` reads them.
+
+    *cve* is a CVE id (``CVE-2021-44228``, any case); anything else is a :class:`SignalError`.
+    One SQL condition, no scan in Python: ``subject_ref``, ``subject_label`` and the evidence
+    text are matched case-insensitively on the id followed by a non-digit, so CVE-2021-4422
+    never matches CVE-2021-44228.
+    """
+    wanted = str(cve or "").strip().upper()
+    if not _CVE_ID.match(wanted):
+        raise SignalError("cve must be a CVE id, e.g. CVE-2021-44228")
+    # The id, then the end of the text or any character that is not a digit.
+    pattern = f"{wanted}([^0-9]|$)"
+    return or_(
+        CtemSignal.subject_ref.op("~*")(pattern),
+        CtemSignal.subject_label.op("~*")(pattern),
+        cast(CtemSignal.evidence, String).op("~*")(pattern),
+    )
+
+
 def _visible(statement: Any, *, organization_id: uuid.UUID, recorded_by: str | None) -> Any:
     statement = statement.where(CtemSignal.organization_id == organization_id)
     if recorded_by is not None:
@@ -443,6 +467,7 @@ async def list_signals(
     limit: int = 50,
     offset: int = 0,
     reason_code: str | None = None,
+    cve: str | None = None,
 ) -> tuple[list[CtemSignal], int, dict[str, int]]:
     """One page of signals, newest sighting first, the total and the counts by state.
 
@@ -451,7 +476,7 @@ async def list_signals(
     the same filters except ``state``. ``source_provider`` keeps one provider
     (case-insensitive, as stored lower-case); ``since`` keeps the signals last
     seen at or after it (#1782); ``reason_code`` keeps the signals whose gate decision
-    carries it (#2830).
+    carries it (#2830); ``cve`` the signals that name that CVE (:func:`cve_condition`, #2880).
     """
     for name, value, allowed in (
         ("state", state, SIGNAL_STATES),
@@ -461,6 +486,8 @@ async def list_signals(
         if value is not None and value not in allowed:
             raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
     base = _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by)
+    if cve and cve.strip():
+        base = base.where(cve_condition(cve))
     if reason_code and reason_code.strip():
         base = base.where(_reason_code_column() == reason_code.strip())
     if trigger_path:
@@ -510,6 +537,7 @@ async def count_signals(
     source_provider: str | None = None,
     reason_code: str | None = None,
     since: datetime | None = None,
+    cve: str | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
 
@@ -541,6 +569,8 @@ async def count_signals(
         statement = statement.where(_reason_code_column() == reason_code.strip())
     if since is not None:
         statement = statement.where(CtemSignal.last_seen_at >= since)
+    if cve and cve.strip():
+        statement = statement.where(cve_condition(cve))
     rows: list[dict[str, Any]] = []
     for record in (await db.execute(statement.group_by(*chosen))).all():
         *values, number = record
