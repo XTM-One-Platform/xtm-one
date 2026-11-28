@@ -219,6 +219,8 @@ export interface CtemCaseVisibleIssue {
   epss?: number | null;
   kev?: boolean;
   assets?: string[];
+  /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
+  assets_not_in_inventory?: string[];
   primary_assets?: string[];
   first_seen_at?: string | null;
   details_unavailable?: boolean;

@@ -5,22 +5,49 @@
  * evidence named (an EDR alert, a scanner finding) that the organization inventory
  * does not hold. They are part of the patch scope but no inventory row stands behind
  * them, so they are listed apart from Affected assets and never counted in its total.
- * Nothing renders when the case has none.
+ * Each row counts the case's signals that named the host. Nothing renders when the
+ * case has none.
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
+import { formatCount } from "@/lib/number-format";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 
 interface Row {
   name: string;
+  signals: number;
 }
 
-export function CaseAssetsNotInInventory({ names }: { names: string[] | undefined }) {
-  const { t_i18n } = useFormatter();
+/** A case issue as this card reads it: a restricted row carries no host list. */
+type NamingIssue = { assets_not_in_inventory?: string[] } | { restricted: true };
+
+function namedHosts(issue: NamingIssue): string[] {
+  return "assets_not_in_inventory" in issue ? (issue.assets_not_in_inventory ?? []) : [];
+}
+
+/** One row per host, with how many of the case's signals named it (folded by lower case, as the server does). */
+export function notInInventoryRows(names: string[], issues: readonly NamingIssue[] | undefined): Row[] {
+  const counts = new Map<string, number>();
+  for (const issue of issues ?? []) {
+    for (const key of new Set(namedHosts(issue).map((n) => n.trim().toLowerCase()))) {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return names.map((name) => ({ name, signals: counts.get(name.trim().toLowerCase()) ?? 0 }));
+}
+
+export function CaseAssetsNotInInventory({
+  names,
+  issues,
+}: {
+  names: string[] | undefined;
+  issues?: readonly NamingIssue[];
+}) {
+  const { t_i18n, intl } = useFormatter();
   if (!names || names.length === 0) return null;
-  const rows: Row[] = names.map((name) => ({ name }));
+  const rows = notInInventoryRows(names, issues);
   const columns: DataTableColumn<Row>[] = [
     {
       key: "name",
@@ -28,6 +55,17 @@ export function CaseAssetsNotInInventory({ names }: { names: string[] | undefine
       cell: (r) => <TruncatedText text={r.name} className="max-w-[14rem] @4xl:max-w-none" />,
       sortValue: (r) => r.name.toLowerCase(),
       csv: (r) => r.name,
+    },
+    {
+      key: "signals",
+      header: "Signals",
+      align: "right",
+      cell: (r) => formatCount(intl.locale, r.signals),
+      sortValue: (r) => r.signals,
+      csv: (r) => r.signals,
+      firstSort: "desc",
+      hideable: true,
+      // The last column takes the free width: the others hug their content (#2750).
       headerClassName: "w-full",
     },
   ];
@@ -45,10 +83,11 @@ export function CaseAssetsNotInInventory({ names }: { names: string[] | undefine
           framed={false}
           rows={rows}
           columns={columns}
+          noFilters="host names only, no attribute to filter on: the search is the only narrowing"
           rowKey={(r) => r.name}
           searchFields={(r) => [r.name]}
           searchPlaceholder={t_i18n("Search asset")}
-          defaultSort={{ key: "name", direction: "asc" }}
+          defaultSort={{ key: "signals", direction: "desc" }}
           defaultPageSize={10}
           exportName="ctem-case-assets-not-in-inventory"
           urlKey="ni_"
