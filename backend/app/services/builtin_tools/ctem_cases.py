@@ -364,6 +364,41 @@ def _written(event: Any) -> dict[str, Any]:
     }
 
 
+async def case_read_extra(
+    db: AsyncSession, case: Any, rendered: dict[str, Any], running: dict[str, Any] | None, *, user_id: str
+) -> dict[str, Any]:
+    """The fields every ``get_ctem_case`` handler adds to the case (#2825), in one place.
+
+    The case tools' read and the ``ctem`` group's enriched read (``ctem_read.build_case_read``)
+    both call it, so a field added here reaches every agent whatever group serves the tool:
+    the running versions, what a proposal may claim from them (#1472), the catch-up place of a
+    case not asked yet (#2345) and the open decisions the case waits on (#2782).
+    """
+    from app.services import ctem_case_routing as routing
+    from app.services import ctem_gate_order
+    from app.services import ctem_version_match as matching
+
+    match = (
+        matching.version_match(
+            running,
+            product_label=case.product_label,
+            fixed_version=case.fixed_version,
+            # The running versions OpenCTI places as affected or not (#1783), never a range.
+            affected=matching.affected_from_outcomes(rendered.get("issues")),
+        )
+        if case.remediation_kind == "upgrade"
+        else None
+    )
+    extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # A case the catch-up has not asked yet names its place in the backlog (#2345).
+    place = (await routing.catch_up_places(db, [case.id])).get(str(case.id))
+    if place is not None:
+        extra["catch_up"] = place
+    # The open decisions the case waits on, whatever their key (#2782): the agent sees what the page shows.
+    extra["pending_decisions"] = await ctem_gate_order.pending_decisions(str(case.id), user_id=user_id)
+    return extra
+
+
 async def _compact_write(
     db: AsyncSession, case: Any, *, state_before: str | None, known: set[Any], **recorded: Any
 ) -> dict[str, Any]:
@@ -593,7 +628,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         db, case_id, wanted, org_id
                     )
                 from app.services import ctem_case_versions as case_versions
-                from app.services import ctem_version_match as matching
 
                 # The versions the case's product runs on the assets (#1252), and
                 # what a proposal may claim from them (#1472): blind when unknown.
@@ -608,30 +642,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # Why the versions moved, per device (#1694): before, after, when, source, reason.
                     events = (await store.events_of(db, [shown[0].id])).get(shown[0].id, [])
                     running = {**running, "history": version_history.history_of(events)}
-                match = (
-                    matching.version_match(
-                        running,
-                        product_label=shown[0].product_label,
-                        fixed_version=shown[0].fixed_version,
-                        # The running versions OpenCTI places as affected or not (#1783), never a range.
-                        affected=matching.affected_from_outcomes(shown[2].get("issues")),
-                    )
-                    if shown[0].remediation_kind == "upgrade"
-                    else None
-                )
-                from app.services import ctem_case_routing as routing
-
-                # A case the catch-up has not asked yet names its place in the backlog (#2345).
-                place = (await routing.catch_up_places(db, [shown[0].id])).get(str(shown[0].id))
-                extra: dict[str, Any] = {"running_versions": running, "version_match": match}
-                if place is not None:
-                    extra["catch_up"] = place
-                from app.services import ctem_gate_order
-
-                # The open decisions the case waits on, whatever their key (#2782): the agent sees what the page shows.
-                extra["pending_decisions"] = await ctem_gate_order.pending_decisions(
-                    str(shown[0].id), user_id=str(scope)
-                )
+                # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
+                extra = await case_read_extra(db, shown[0], shown[2], running, user_id=str(scope))
                 # One page under the answer budget (#2681), whatever the size of each row.
                 rendered = _bounded_issues(shown[2], issues_offset, limit=limit, fields=fields, extra=extra)
                 elapsed = time.perf_counter() - started

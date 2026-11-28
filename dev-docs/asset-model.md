@@ -624,7 +624,9 @@ repository): an inventory asset, never a primary asset.
   single asset of the same loose name (apostrophes dropped, hyphen, underscore, dot and space one separator,
   #1978). #2832: between the OpenCRQ record and the name, any record (of any source) whose external id is the
   OpenCRQ id; the link's derived name and hostname count as names; after the name, the `hostname` / `fqdn`
-  identity keys of `organization_asset_identifiers`; and the links still unplaced read their supporting asset
+  identity keys of `organization_asset_identifiers` (#2837: a name that normalises to an FQDN gives its `fqdn`
+  key alone, the `hostname` key comes from a bare name only, so `app.a.example.com` never matches the host `app`
+  of `app.b.example.com`); and the links still unplaced read their supporting asset
   detail once (`supportingAssets.getSupportingAsset`, at most `MAX_DETAIL_READS` = 300 per sync) for its URL host,
   `properties.hostname` / `fqdn` / `url`, then are planned again. None or several assets are reported
   (`not_in_inventory`, `ambiguous`, the first 50 listed and the totals in `not_in_inventory_count` and

@@ -209,13 +209,20 @@ def supporting_names(link: dict[str, Any], extra: Any = ()) -> list[str]:
 
 
 def identity_keys(names: list[str]) -> list[str]:
-    """The ``kind:value`` inventory identity keys (hostname, FQDN) *names* normalise to (#2832)."""
+    """The ``kind:value`` inventory identity keys (hostname, FQDN) *names* normalise to (#2832).
+
+    #2837: the ``hostname`` key comes from a bare name only. A name that normalises to an FQDN
+    gives its ``fqdn`` key alone: its first label would match the host of the same short name in
+    another domain, a pair the inventory never merges because their FQDN keys differ.
+    """
     from app.services.organization_asset_identity import normalize_identifier
 
     out: list[str] = []
     for name in names:
-        for kind, value in (("fqdn", name), ("fqdn", _url_host(name)), ("hostname", name)):
-            key = normalize_identifier(kind, value) if value else ""
+        fqdn = normalize_identifier("fqdn", name) if name else ""
+        url_fqdn = normalize_identifier("fqdn", _url_host(name)) if name else ""
+        hostname = "" if fqdn or url_fqdn or not name else normalize_identifier("hostname", name)
+        for kind, key in (("fqdn", fqdn), ("fqdn", url_fqdn), ("hostname", hostname)):
             if key:
                 out.append(f"{kind}:{key}")
     return list(dict.fromkeys(out))

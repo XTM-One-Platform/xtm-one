@@ -111,6 +111,7 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
         _bounded_issues,
         _uuid,
         build_ctem_case_tools,
+        case_read_extra,
         issue_page_options,
         missing_case_answer,
         resolve_case_id,
@@ -183,8 +184,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 )
                 from .ctem_signals import case_signal_scope
 
+                # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
                 extra = {
-                    "running_versions": running,
+                    **await case_read_extra(db, case, rendered, running, user_id=str(scope)),
                     "opened_by": opened_by(events),
                     "history_total": len(events),
                     "empty_sections": empty_sections(rendered, running, sources, software_assets),
