@@ -72,12 +72,14 @@ class _Db:
 def test_both_orchestrators_state_only_real_effects_pending_retries_and_provable_absences(name: str) -> None:
     text = (_PERSONAS / name).read_text(encoding="utf-8")
     assert "Each effect states only what really happens and its preconditions" in text
-    assert "is written as pending (with its retry item), never as tracked in a case" in text
+    # #2821: pending, never tracked, and never a retry work item no assignment takes.
+    assert "is written as pending, never as tracked in a case, and no work item is filed to retry it" in text
+    assert "a `create_work_item` answer saying no inbox takes the item is a failure" in text
     assert "An absence is stated only for asset classes that carry software data" in text
     assert "classes without it are listed as not verified" in text
     assert "cites that case's id in `blocked_reason`" in text
     # The refused path of record_ctem_signal is described, not only its success.
-    assert "When `record_ctem_signal` is refused" in text
+    assert "When `record_ctem_signal` answers `kept`" in text and "When it is refused with code `intake_busy`" in text
     # The dedupe instruction of the gate item survives the new sentences.
     assert 'filed with `dedupe` true and `dedupe_by` "key" so a resumed run never files it twice' in text
 
@@ -118,7 +120,8 @@ async def test_a_claim_with_no_cited_case_is_warned() -> None:
     db = _Db([_CASE])
     warnings = await order.case_reference_warnings(db, _KEY, _CLAIM_ASK, None)
     assert warnings == [order.UNCHECKED_CASE_CLAIM_MESSAGE]
-    assert "pending with its retry item" in warnings[0]
+    assert "write the exposure as pending instead of tracked in a case" in warnings[0]
+    assert "retry item" not in warnings[0]
 
 
 async def test_a_claim_citing_an_existing_case_is_not_warned() -> None:

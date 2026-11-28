@@ -627,6 +627,18 @@ order:
    delete step ends (#2820), so live intake runs during the resync, and a live
    delivery and the resync's replay of the same source object meet on the same
    recorder and dedupe key (one row, its sightings merged).
+   A refused signal is kept (#2821, `app.services.ctem_signal_refused`): normalized,
+   in the Redis hash `ctem:signals:refused`, one field per organization, recorder and
+   dedupe key (the latest sighting wins), at most 5,000 and 7 days. The refusal then
+   reads `the signal is kept and recorded automatically once intake reopens ... do not
+   retry it`, the exception carries `kept` true, the API's 503 detail `kept`, and
+   `record_ctem_signal(s)` answer `kept` instead of `Refused`. Right after the delete
+   step lifts the pause (and at the end of a job that failed before), the job replays
+   them through `record_signal` and the scope gate, so each case opens or joins as
+   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`); the
+   CTEM background passes replay too (first pass), so a pause a lost pod left to its
+   TTL is drained. A store that is full or unreachable falls back to the retryable
+   refusal. No agent files a retry work item: none has a consumer.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
    the whole job (`ctem_signal_purge.job_running`: a job of this process, the

@@ -22114,7 +22114,7 @@
   "Purge not started": "Purga no iniciada",
   "Counting what the purge deletes": "Contando lo que elimina la purga",
   "{count, plural, one {# case} other {# cases}}": "{count, plural, one {# caso} other {# casos}}",
-  "Signal intake is paused while the purge runs: events pushed by the sources meanwhile are not recorded.": "La recepción de señales se pausa mientras dura la purga: los eventos que envíen las fuentes mientras tanto no se registran.",
+  "Signal intake is paused while the signals are deleted: events the sources push meanwhile are kept and recorded once the deletion ends.": "La recepción de señales se pausa mientras se eliminan las señales: los eventos que envíen las fuentes mientras tanto se conservan y se registran al terminar la eliminación.",
   "Resync signals from sources after the purge": "Resincronizar las señales desde las fuentes tras la purga",
   "Purging all signals": "Purgando todas las señales",
   "Purge finished": "Purga terminada",

@@ -321,6 +321,14 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                                 recorded_by=str(scope),
                             )
                             pendings.append(await ctem_scope_gate_store.evaluate_after_record(db, row, created=created))
+                    except store.SignalIntakePausedError as exc:
+                        # #2821: kept for the replay at resume (no retry), or refused when it could not be kept.
+                        results.append(
+                            {"index": index, "kept": True, "code": exc.code}
+                            if exc.kept
+                            else {"index": index, "error": str(exc)}
+                        )
+                        continue
                     except store.SignalError as exc:
                         results.append({"index": index, "error": str(exc)})
                         continue
@@ -347,14 +355,18 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal bulk record failed", exc_info=True)
             return "Error: the signals could not be recorded right now. Say so; nothing was recorded."
         refused = sum(1 for r in results if "error" in r)
-        return _dump(
-            {
-                "recorded": len(results) - refused,
-                "created": sum(1 for r in results if r.get("created")),
-                "refused": refused,
-                "results": results,
-            }
-        )
+        kept = sum(1 for r in results if r.get("kept"))
+        answer: dict[str, Any] = {
+            "recorded": len(results) - refused - kept,
+            "created": sum(1 for r in results if r.get("created")),
+            "refused": refused,
+            "results": results,
+        }
+        if kept:
+            # #2821: intake was briefly busy; these rows are recorded automatically once it reopens.
+            answer["kept"] = kept
+            answer["kept_detail"] = store.INTAKE_KEPT_DETAIL
+        return _dump(answer)
 
     async def _record(
         trigger_path: str = "",
@@ -414,7 +426,10 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     answer["hint"] = hint
                 return _dump(answer)
         except signals.SignalIntakePausedError as exc:
-            # #2820: neutral and retryable (its code and delay are in the text); never the operation behind it.
+            # #2820: neutral (its code and delay are in the text); never the operation behind it.
+            # #2821: a kept signal is recorded at resume, so the agent files nothing; else it retries.
+            if exc.kept:
+                return _dump({"created": False, "kept": True, "code": exc.code, "detail": str(exc)})
             return f"Refused: {exc}"
         except signals.SignalError as exc:
             return f"Refused: {exc}. Nothing was recorded."

@@ -208,8 +208,18 @@ async def _ticketing_sync(_deadline: float) -> None:
             logger.info("CTEM ticketing sync: %s", counts)
 
 
-#: The passes, in the order the tick ran them before #2774.
+async def _refused_signal_replay(_deadline: float) -> None:
+    """#2821: the signals refused while intake was paused, recorded once it reopens (a pause a lost pod left too)."""
+    from app.services import ctem_signal_refused
+
+    if await _paused():
+        return
+    await ctem_signal_refused.replay()
+
+
+#: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
+    ("refused-signal replay", _refused_signal_replay),
     ("case expiry", _case_expiry),
     ("new-signal recheck", _new_signal_recheck),
     ("signal inbox", _signal_inbox),

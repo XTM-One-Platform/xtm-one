@@ -169,7 +169,9 @@ export function SignalsPurgeAction() {
             </ul>
           )}
           <p className="text-default-secondary">
-            {t_i18n("Signal intake is paused while the purge runs: events pushed by the sources meanwhile are not recorded.")}
+            {t_i18n(
+              "Signal intake is paused while the signals are deleted: events the sources push meanwhile are kept and recorded once the deletion ends.",
+            )}
           </p>
           <Checkbox
             id="ctem-signals-purge-resync"
