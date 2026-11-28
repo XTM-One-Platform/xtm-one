@@ -20427,7 +20427,6 @@
   "The last sync failed.": "La última sincronización falló.",
   "Check the ticketing integration in the settings.": "Compruebe la integración de tickets en la configuración.",
   "Reconnect the Jira integration.": "Vuelva a conectar la integración de Jira.",
-  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Corrija el proyecto de tickets en la configuración: no existe o no se puede leer.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Asocie un estado de Jira a este estado del caso en la configuración de sincronización de tickets.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Elija una tabla de ServiceNow compatible en la configuración de tickets.",
   "Check the ServiceNow credentials.": "Compruebe las credenciales de ServiceNow.",
@@ -22370,7 +22369,13 @@
   "Start with {source}": "Empezar por {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "Una fuente propia: cualquier herramienta envía JSON firmado a su propia URL, asociada a esta ruta.",
   "Add a custom webhook source": "Añadir una fuente webhook personalizada",
-  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Conceda a la cuenta de la integración de Jira el permiso para crear incidencias en el proyecto de tickets.",
-  "Ticketing project not usable": "Proyecto de tickets no utilizable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrija el proyecto de tickets en Configuración > Organización, o conceda a la cuenta de la integración el permiso para crear incidencias en él."
+  "No case is open yet: cases open when the loop confirms an exposure.": "Aún no hay ningún caso abierto: un caso se abre cuando el ciclo confirma una exposición.",
+  "This layer needs a setting that is not filled yet. Set it in Settings > Organization.": "Esta capa necesita un ajuste que aún no está definido. Defínalo en Ajustes > Organización.",
+  "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.": "Ningún hallazgo de OpenAEV ni ningún software de su inventario vincula aún estas vulnerabilidades con sus activos. Revise el software de sus activos en CTEM > Inventario.",
+  "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.": "Esta capa cuenta las vulnerabilidades del software que utiliza, y no hay ningún inventario de software definido. Añádalo en Ajustes > Organización.",
+  "The cases could not be read. They are read again when the page refreshes.": "No se pudieron leer los casos. Se vuelven a leer al actualizar la página.",
+  "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI no respondió a este recuento en la última lectura. Se vuelve a leer en la próxima actualización.",
+  "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
+  "Software inventory: {count}": "Inventario de software: {count}",
+  "Found by: {sources}": "Encontrado por: {sources}"
 }

@@ -20427,7 +20427,6 @@
   "The last sync failed.": "The last sync failed.",
   "Check the ticketing integration in the settings.": "Check the ticketing integration in the settings.",
   "Reconnect the Jira integration.": "Reconnect the Jira integration.",
-  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Fix the ticketing project in the settings: it does not exist or cannot be read.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Map a Jira status to this case status in the ticketing sync settings.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Choose a supported ServiceNow table in the ticketing settings.",
   "Check the ServiceNow credentials.": "Check the ServiceNow credentials.",
@@ -22370,7 +22369,13 @@
   "Start with {source}": "Start with {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.",
   "Add a custom webhook source": "Add a custom webhook source",
-  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Grant the Jira integration's account the permission to create issues in the ticketing project.",
-  "Ticketing project not usable": "Ticketing project not usable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it."
+  "No case is open yet: cases open when the loop confirms an exposure.": "No case is open yet: cases open when the loop confirms an exposure.",
+  "This layer needs a setting that is not filled yet. Set it in Settings > Organization.": "This layer needs a setting that is not filled yet. Set it in Settings > Organization.",
+  "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.": "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.",
+  "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.": "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.",
+  "The cases could not be read. They are read again when the page refreshes.": "The cases could not be read. They are read again when the page refreshes.",
+  "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI did not answer this count at the last read. It is read again at the next refresh.",
+  "OpenAEV findings: {count}": "OpenAEV findings: {count}",
+  "Software inventory: {count}": "Software inventory: {count}",
+  "Found by: {sources}": "Found by: {sources}"
 }
