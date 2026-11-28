@@ -10669,7 +10669,6 @@
   "Exact: {tool}": "そのまま実行：{tool}",
   "Instruction": "指示",
   "View the run": "実行を表示",
-  "This scheduled work item is no longer available.": "このスケジュール済みワークアイテムは利用できなくなりました。",
   "Coming up": "今後の予定",
   "Open in Schedule": "スケジュールで開く",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "今後の予定はありません。チャットでこのエージェントに後で実行することを依頼するか、スケジュールされたアサインメントを設定してください。",
@@ -22377,5 +22376,8 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "前回の読み取りで OpenCTI がこの件数に応答しませんでした。次回の更新時に再度読み取られます。",
   "OpenAEV findings: {count}": "OpenAEV の検出結果: {count}",
   "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
-  "Found by: {sources}": "検出元: {sources}"
+  "Found by: {sources}": "検出元: {sources}",
+  "Open the work item": "ワークアイテムを開く",
+  "This work item was deleted.": "このワークアイテムは削除されました。",
+  "You don't have access to this work item.": "このワークアイテムへのアクセス権がありません。"
 }
