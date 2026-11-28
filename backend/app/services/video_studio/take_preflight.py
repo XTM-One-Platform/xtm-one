@@ -69,6 +69,8 @@ def step_seconds(step: TakeStep, script: TakeScript) -> float:
         return float(step.seconds or 0.0)
     if action == "marker":
         return 0.0
+    if action in ("switch_tab", "close_tab"):
+        return ACTION_SECONDS
     if action == "wait_for":
         return step.wait_seconds if step.optional else ACTION_SECONDS
     if action == "highlight":

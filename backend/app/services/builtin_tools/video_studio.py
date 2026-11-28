@@ -5274,16 +5274,23 @@ _STEP_SCHEMA = {
                 "highlight",
                 "pause",
                 "marker",
+                "switch_tab",
+                "close_tab",
             ],
         },
+        "tab": {
+            "type": "integer",
+            "description": "switch_tab: tab index (0 first); new tabs are followed.",
+        },
+        "url_contains": {"type": "string", "description": "switch_tab: or title_contains."},
+        "title_contains": {"type": "string"},
         "at": {
             "type": "object",
             "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "in": {"type": "string"}},
             "required": ["x", "y"],
             "description": (
-                "click / double_click / right_click / hover / drag / wheel on a point instead of an element (a spot "
-                "of a canvas graph): CSS px of the window, or with in (a selector) on that element - a value up to 1 "
-                "a share of its box ({x: 0.5, y: 0.5, in: 'canvas'} is its centre), larger CSS px from its corner."
+                "Pointer actions on a point: CSS px of the window, or with in (a selector) of an "
+                "element - up to 1 a share of its box ({x: 0.5, y: 0.5, in: 'canvas'}: its centre)."
             ),
         },
         "node": {
@@ -5324,12 +5331,12 @@ _STEP_SCHEMA = {
         },
         "nth": {"type": "integer", "description": "Which match (0 = first)."},
         "url": {"type": "string", "description": "goto: the URL."},
-        "key": {"type": "string", "description": "press: Enter, Tab, Escape, ArrowDown, Control+K..."},
+        "key": {"type": "string", "description": "press: Enter, Escape, Control+K..."},
         "value": {
             "type": "string",
             "description": (
-                "select: the option to choose - a native select element's value or label, else the name of the "
-                "option a combobox's list shows (typed into an editable one first when it is not listed)."
+                "select: the option - a select's value or label, else the name a combobox lists (typed into an "
+                "editable one when not listed)."
             ),
         },
         "seconds": {
@@ -5380,7 +5387,7 @@ _STEP_SCHEMA = {
                 "it settled. Default true after a click that opened another page or switched a tab, else false."
             ),
         },
-        "label": {"type": "string", "description": "How the step is named in the action log and callouts."},
+        "label": {"type": "string", "description": "Its name in the action log and callouts."},
         "zoom": {"type": "boolean", "description": "false keeps the automatic camera from zooming on this step."},
         "reset_state": _reset_state_schema(
             "goto: the page it opens starts from a clean state - its origin's localStorage and sessionStorage cleared "
