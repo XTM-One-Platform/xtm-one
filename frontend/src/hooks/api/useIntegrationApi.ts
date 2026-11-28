@@ -380,6 +380,8 @@ export function useCreateGitHubWebhook() {
       org?: boolean;
       /** Generate the integration's webhook secret first when it has none (#2822). */
       ensure_secret?: boolean;
+      /** Sign it even though it already receives unsigned deliveries, which then stop being accepted (#2854). */
+      confirm_unsigned_impact?: boolean;
     }
   >({
     mutationFn: ({ integrationId, ...body }) =>
