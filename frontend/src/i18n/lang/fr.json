@@ -22382,5 +22382,7 @@
   "Open the work item": "Ouvrir l’élément de travail",
   "This work item was deleted.": "Cet élément de travail a été supprimé.",
   "You don't have access to this work item.": "Vous n’avez pas accès à cet élément de travail.",
-  "Case: {title}": "Cas : {title}"
+  "Case: {title}": "Cas : {title}",
+  "Named in evidence, not in inventory": "Cités dans les preuves, absents de l'inventaire",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hôtes qu'une source cite dans ses preuves et que l'inventaire des actifs ne contient pas."
 }

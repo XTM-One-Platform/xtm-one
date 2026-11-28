@@ -22382,5 +22382,7 @@
   "Open the work item": "ワークアイテムを開く",
   "This work item was deleted.": "このワークアイテムは削除されました。",
   "You don't have access to this work item.": "このワークアイテムへのアクセス権がありません。",
-  "Case: {title}": "ケース：{title}"
+  "Case: {title}": "ケース：{title}",
+  "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
 }
