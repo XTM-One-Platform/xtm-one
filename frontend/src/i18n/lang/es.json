@@ -22379,5 +22379,7 @@
   "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
   "Software inventory: {count}": "Inventario de software: {count}",
   "Found by: {sources}": "Encontrado por: {sources}",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} ya recibe entregas sin firmar ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# disparador de asignación} other {# disparadores de asignación}}). Una vez que tenga un secreto, esas entregas dejan de aceptarse hasta que lleven el nuevo secreto."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} ya recibe entregas sin firmar ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# disparador de asignación} other {# disparadores de asignación}}). Una vez que tenga un secreto, esas entregas dejan de aceptarse hasta que lleven el nuevo secreto.",
+  "Named in evidence, not in inventory": "Citados en la evidencia, ausentes del inventario",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts que una fuente cita en su evidencia y que el inventario de activos no contiene."
 }
