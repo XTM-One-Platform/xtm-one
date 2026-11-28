@@ -22318,11 +22318,15 @@
   "An OpenAEV scan finds a new asset": "An OpenAEV scan finds a new asset",
   "An indicator is sighted in your data": "An indicator is sighted in your data",
   "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "The inventory evaluation finds an asset unseen past the threshold or no longer synced",
-  "CTEM loop: queued {position}/{backlog}": "CTEM loop: queued {position}/{backlog}",
-  "Not queued: asks spent": "Not queued: asks spent",
-  "Asked by the next pass.": "Asked by the next pass.",
-  "Asked in about {count, plural, one {# pass} other {# passes}}.": "Asked in about {count, plural, one {# pass} other {# passes}}.",
-  "Most urgent first: severity, then SLA.": "Most urgent first: severity, then SLA.",
-  "Asked {count, plural, one {# time} other {# times}}, no run yet": "Asked {count, plural, one {# time} other {# times}}, no run yet",
-  "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand."
+  "Threat relevance minimum": "Threat relevance minimum",
+  "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.",
+  "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.": "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.",
+  "Close at scoping as not relevant": "Close at scoping as not relevant",
+  "When it runs alone, a case proven not relevant at scoping closes without a person.": "When it runs alone, a case proven not relevant at scoping closes without a person.",
+  "Asked for evidence": "Asked for evidence",
+  "Evidence requested": "Evidence requested",
+  "Evidence received": "Evidence received",
+  "Evidence requests": "Evidence requests",
+  "On {assets}": "On {assets}",
+  "Re-test and closure": "Re-test and closure"
 }

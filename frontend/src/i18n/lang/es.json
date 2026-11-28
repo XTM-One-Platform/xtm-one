@@ -22318,11 +22318,15 @@
   "An OpenAEV scan finds a new asset": "Un escaneo de OpenAEV encuentra un activo nuevo",
   "An indicator is sighted in your data": "Se avista un indicador en sus datos",
   "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "La evaluación del inventario encuentra un activo no visto más allá del umbral o que ya no se sincroniza",
-  "CTEM loop: queued {position}/{backlog}": "Bucle CTEM: en cola {position}/{backlog}",
-  "Not queued: asks spent": "Fuera de la cola: solicitudes agotadas",
-  "Asked by the next pass.": "Se solicita en la próxima pasada.",
-  "Asked in about {count, plural, one {# pass} other {# passes}}.": "Se solicita en unas {count, plural, one {# pasada} other {# pasadas}}.",
-  "Most urgent first: severity, then SLA.": "Lo más urgente primero: severidad y luego SLA.",
-  "Asked {count, plural, one {# time} other {# times}}, no run yet": "Solicitado {count, plural, one {# vez} other {# veces}}, aún sin ejecución",
-  "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "El bucle solicitó al propietario del caso el máximo de veces y ninguna ejecución tomó el caso. Inícielo a mano."
+  "Threat relevance minimum": "Relevancia mínima de una amenaza",
+  "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "De 0 a 100. Por debajo, un caso de amenaza se cierra en el alcance como no relevante. Valor predeterminado: 50.",
+  "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.": "La puntuación de relevancia de una amenaza para su organización, de 0 a 100, calculada a partir del sector, la región, los PIR, la última actividad y la exposición de software. Ejemplo: 50 mantiene una amenaza con 62 y cierra en el alcance una con 16. La leen el analista de relevancia de amenazas y el orquestador de respuesta a amenazas. Vacío: vuelve a 50.",
+  "Close at scoping as not relevant": "Cerrar en el alcance como no relevante",
+  "When it runs alone, a case proven not relevant at scoping closes without a person.": "Cuando se ejecuta sola, un caso probado como no relevante en el alcance se cierra sin una persona.",
+  "Asked for evidence": "Evidencia solicitada",
+  "Evidence requested": "Evidencia solicitada",
+  "Evidence received": "Evidencia recibida",
+  "Evidence requests": "Solicitudes de evidencia",
+  "On {assets}": "En {assets}",
+  "Re-test and closure": "Nueva prueba y cierre"
 }
