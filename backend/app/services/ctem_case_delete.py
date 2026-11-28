@@ -268,9 +268,12 @@ async def cancel_case_work(
     cancelled with *item_result* and ``needs_human`` cleared, so the bell stops asking;
     every armed timer is cancelled with *timer_outcome*. *keep_held* leaves an item a
     run holds (claimed or in progress) to that run: an agent that closes the case from
-    the run answering one of its gates completes that item itself.
+    the run answering one of its gates completes that item itself. A cancelled item
+    that waited on a grouped decision leaves that group's card, and a group left with
+    no live case is closed (#2816).
     """
     from app.models.platform_timer import TIMER_CANCELLED
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
 
     items = [
         i
@@ -282,6 +285,14 @@ async def cancel_case_work(
         item.needs_human = False
         item.completed_at = now
         item.result = item_result.strip()
+    groups = [
+        str(g)
+        for i in items
+        if str(getattr(i, "blocked_reason", None) or "").startswith(GROUPED_REASON_LEAD)
+        for g in (getattr(i, "blocked_on", None) or [])
+    ]
+    if groups:
+        await prune_groups(db, groups, now=now)
     timers = await _armed_timers(db, case)
     for timer in timers:
         timer.state = TIMER_CANCELLED
