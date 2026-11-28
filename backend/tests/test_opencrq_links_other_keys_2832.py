@@ -55,11 +55,61 @@ def test_an_identity_hostname_key_places_a_device_named_otherwise() -> None:
     record = uuid.uuid4()
     plan = links.plan_links(
         PRIMARY_ASSETS,
-        [_link("l1", "sa-1", "LIC-API-01.corp.example.com")],
+        [_link("l1", "sa-1", "LIC API 01")],
         {},
         {},
         [],
         records_by_identity={"hostname:lic-api-01": [record]},
+    )
+    assert [w.record_id for w in plan.add] == [record]
+
+
+def test_an_identity_fqdn_key_places_a_service_named_by_its_fqdn() -> None:
+    record = uuid.uuid4()
+    plan = links.plan_links(
+        PRIMARY_ASSETS,
+        [_link("l1", "sa-1", "LIC-API-01.corp.example.com")],
+        {},
+        {},
+        [],
+        records_by_identity={"fqdn:lic-api-01.corp.example.com": [record]},
+    )
+    assert [w.record_id for w in plan.add] == [record]
+
+
+def test_an_fqdn_name_gives_no_hostname_key_2837() -> None:
+    """#2837: the first label of an FQDN is never a hostname key; a bare name still is."""
+    assert links.identity_keys(["app.a.example.com"]) == ["fqdn:app.a.example.com"]
+    assert links.identity_keys(["https://app.a.example.com/x"]) == ["fqdn:app.a.example.com"]
+    assert links.identity_keys(["app"]) == ["hostname:app"]
+
+
+def test_an_fqdn_never_matches_the_same_short_host_of_another_domain_2837() -> None:
+    """#2837: ``app.a.example.com`` is not the inventory asset ``app`` whose FQDN is ``app.b.example.com``."""
+    record = uuid.uuid4()
+    identity = {"hostname:app": [record], "fqdn:app.b.example.com": [record]}
+    plan = links.plan_links(
+        PRIMARY_ASSETS,
+        [_link("l1", "sa-1", "app.a.example.com")],
+        {},
+        {},
+        [],
+        records_by_identity=identity,
+    )
+    assert not plan.add
+    assert plan.summary()["unplaced_by_reason"] == {"no_inventory_record": 1}
+
+
+def test_a_bare_name_still_matches_the_inventory_hostname_2837() -> None:
+    record = uuid.uuid4()
+    identity = {"hostname:app": [record], "fqdn:app.b.example.com": [record]}
+    plan = links.plan_links(
+        PRIMARY_ASSETS,
+        [_link("l1", "sa-1", "app")],
+        {},
+        {},
+        [],
+        records_by_identity=identity,
     )
     assert [w.record_id for w in plan.add] == [record]
 
