@@ -22377,5 +22377,6 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI n'a pas répondu à ce décompte lors de la dernière lecture. Il est relu au prochain rafraîchissement.",
   "OpenAEV findings: {count}": "Résultats OpenAEV : {count}",
   "Software inventory: {count}": "Inventaire logiciel : {count}",
-  "Found by: {sources}": "Trouvé par : {sources}"
+  "Found by: {sources}": "Trouvé par : {sources}",
+  "Case: {title}": "Cas : {title}"
 }
