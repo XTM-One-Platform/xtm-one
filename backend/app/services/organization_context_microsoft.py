@@ -213,11 +213,23 @@ def intune_software(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def defender_machine_row(machine: dict[str, Any]) -> dict[str, Any]:
-    """A Defender for Endpoint machine as an asset row (source ``defender``), exposure level as a tag."""
+    """A Defender for Endpoint machine as an asset row (source ``defender``).
+
+    Exposure, health, risk, onboarding status and Defender Antivirus mode are tags
+    (``exposure:``, ``health:``, ``risk:``, ``onboarding:``, ``av:``).
+    """
     os_platform = _text(machine.get("osPlatform"), 80)
     category, subcategory = taxonomy(os_platform)
     tags = [f"os:{os_platform.lower()}"] if os_platform else []
-    for key, prefix in (("exposureLevel", "exposure"), ("healthStatus", "health"), ("riskScore", "risk")):
+    # The endpoint protection state (#2863): onboarding and the Defender Antivirus mode, so a loop
+    # asking "is the EDR on and blocking on this device" reads it from the inventory, never a person.
+    for key, prefix in (
+        ("exposureLevel", "exposure"),
+        ("healthStatus", "health"),
+        ("riskScore", "risk"),
+        ("onboardingStatus", "onboarding"),
+        ("defenderAvStatus", "av"),
+    ):
         value = _text(machine.get(key), 40).lower()
         if value and value != "none":
             tags.append(f"{prefix}:{value}")
