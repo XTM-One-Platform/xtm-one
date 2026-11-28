@@ -980,31 +980,51 @@ async def evaluate_open(
     user_id: uuid.UUID | None,
     now: datetime | None = None,
     events: Any = None,
-) -> dict[str, int]:
-    """Every gated signal of the organization decided again; counts by state after. The caller commits.
+    state: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """One page of the gated signals of the organization decided again (#2882). The caller commits.
 
     *user_id* is the evaluating administrator. Each signal is decided with its
     recorder's OpenCRQ read, read once per recorder (#933): an administrator's
     read never lands in another user's signal.
+
+    As :func:`triage_page`: the gated signals (or the ones in *state* alone, a gated
+    state) are read oldest id first after *cursor*, at most *limit* rows (default
+    :data:`TRIAGE_PAGE`, capped at :data:`MAX_BULK`), and decided until *seconds*
+    (default :data:`TRIAGE_DEADLINE_SECONDS`) run out; the first row is always decided.
+    The answer carries ``evaluated`` (rows decided), ``counts`` (by state after),
+    ``deferred`` (rows of the page the deadline left), ``total`` (the whole selection),
+    ``next_cursor`` (``None`` at the end) and ``truncated``: never a silent cap.
     """
+    if state and state not in GATED_STATES:
+        raise ValueError(f"state must be one of: {', '.join(GATED_STATES)}")
+    after: uuid.UUID | None = None
+    if cursor:
+        try:
+            after = uuid.UUID(str(cursor))
+        except ValueError:
+            raise ValueError("cursor must be the next_cursor a previous evaluation answered") from None
+    size = max(1, min(int(limit or TRIAGE_PAGE), MAX_BULK))
+    budget = TRIAGE_DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds))
+    deadline = clock() + budget
+    total, rows = await _gated_page(
+        db, organization_id=organization_id, states=(state,) if state else GATED_STATES, after=after, size=size + 1
+    )
+    more = len(rows) > size
+    rows = rows[:size]
     profile = await _profile(db, organization_id)
     links = await _primary_assets(db, organization_id)
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
-    rows = (
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.organization_id == organization_id, CtemSignal.state.in_(GATED_STATES))
-                .order_by(CtemSignal.last_seen_at.desc())
-                .limit(MAX_BULK)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    await prepare_cve_reads(db, list(rows), profiles={organization_id: profile}, links={organization_id: links})
+    await prepare_cve_reads(db, rows, profiles={organization_id: profile}, links={organization_id: links})
     counts: dict[str, int] = {}
-    for row in rows:
+    decided = 0
+    for index, row in enumerate(rows):
+        if index and clock() >= deadline:
+            break
         reader = scenario_reader(row, user_id)
         if reader not in by_reader:
             by_reader[reader] = await read_scenarios(db, user_id=reader)
@@ -1019,7 +1039,36 @@ async def evaluate_open(
             remote_reads=False,
         )
         counts[row.state] = counts.get(row.state, 0) + 1
-    return counts
+        decided += 1
+    deferred = len(rows) - decided
+    # The deadline stopped the page or the limit cut the selection: resume after the last row decided.
+    next_cursor = str(rows[decided - 1].id) if rows and (deferred or more) else None
+    return {
+        "evaluated": decided,
+        "counts": counts,
+        "deferred": deferred,
+        "total": total,
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None,
+    }
+
+
+async def _gated_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    states: tuple[str, ...],
+    after: uuid.UUID | None,
+    size: int,
+) -> tuple[int, list[CtemSignal]]:
+    """The size of the whole selection, and at most *size* of its rows oldest id first after *after* (#2882)."""
+    where = (CtemSignal.organization_id == organization_id, CtemSignal.state.in_(states))
+    total = int((await db.execute(select(func.count()).select_from(CtemSignal).where(*where))).scalar_one() or 0)
+    statement = select(CtemSignal).where(*where)
+    if after is not None:
+        statement = statement.where(CtemSignal.id > after)
+    rows = (await db.execute(statement.order_by(CtemSignal.id).limit(size))).scalars().all()
+    return total, list(rows)
 
 
 #: How many parked signals one tick decides again after a profile change (#1505); the next tick takes the rest.

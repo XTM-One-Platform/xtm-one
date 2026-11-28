@@ -64,8 +64,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   (`hosted_under` in the reconcile record) and goes to the watchlist with an
   unknown criticality, never to a case of its own.
 - On demand, by an administrator: `POST /api/v1/ctem-signals/{id}/evaluate`
-  (one signal) and `POST /api/v1/ctem-signals/evaluate` (every signal not yet
-  in a case, at most 2,000, newest first), after a policy change or a change
+  (one signal) and `POST /api/v1/ctem-signals/evaluate` (the signals not yet
+  in a case, one page per call, oldest id first after `cursor`, within a 60 s
+  deadline, optionally one gated `state`; the caller loops on `next_cursor`,
+  #2882), after a policy change or a change
   of an asset's criticality. A watchlist signal re-enters the gate this way.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
