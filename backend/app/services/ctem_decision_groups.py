@@ -551,6 +551,119 @@ def _write_group(
     group.last_activity_at = now
 
 
+#: The result of a group card closed because none of its cases is left to decide (#2816).
+EMPTIED_GROUP_RESULT = "No decision left: every case in this grouped decision was closed or deleted."
+#: Most open group cards one :func:`prune_open_groups` pass reads.
+PRUNE_BATCH = 200
+
+
+async def _prune(db: AsyncSession, group: Any, now: datetime) -> bool:
+    """Drop the members of *group* whose case item is finished; close it when none is left. Whether it changed.
+
+    A case delete, a purge or a close cancels the case's item but never names the
+    group (its key names no case), so the card kept the cancelled members (#2816).
+    The caller holds the group's row and commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    spec = dict(group.payload or {}).get("group") or {}
+    members: list[dict[str, Any]] = [dict(m) for m in spec.get("members") or [] if isinstance(m, Mapping)]
+    ids: set[uuid.UUID] = set()
+    for m in members:
+        try:
+            ids.add(uuid.UUID(str(m.get("item_id"))))
+        except ValueError:
+            continue
+    live: set[str] = set()
+    if ids:
+        await db.flush()  # the items this transaction just cancelled are read as cancelled
+        live = {
+            str(i)
+            for i in (
+                await db.execute(
+                    select(WorkItem.id).where(WorkItem.id.in_(ids), WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES))
+                )
+            ).scalars()
+        }
+    kept = [m for m in members if str(m.get("item_id")) in live]
+    if len(kept) == len(members) and kept:
+        return False
+    if not kept:
+        group.status = "cancelled"
+        group.needs_human = False
+        group.completed_at = now
+        group.result = EMPTIED_GROUP_RESULT
+        group.last_activity_at = now
+        return True
+    stored_keys = spec.get("option_keys")
+    _write_group(
+        group,
+        str(spec.get("kind") or FIRST_MEASURE),
+        str(spec.get("recipient") or ""),
+        kept,
+        now,
+        option_keys=[str(k) for k in stored_keys] if isinstance(stored_keys, list) else None,
+    )
+    return True
+
+
+async def prune_groups(db: AsyncSession, group_ids: Sequence[str], *, now: datetime) -> int:
+    """Prune the open groups *group_ids* after their members were cancelled (#2816); how many changed.
+
+    Called by ``ctem_case_delete.cancel_case_work`` with the groups its cancelled
+    items waited on. Each group is locked as :func:`join_group` locks it. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    parsed: list[uuid.UUID] = []
+    for raw in sorted({str(g) for g in group_ids}):
+        try:
+            parsed.append(uuid.UUID(raw))
+        except ValueError:
+            continue
+    changed = 0
+    for group_id in parsed:
+        key = (await db.execute(select(WorkItem.correlation_key).where(WorkItem.id == group_id))).scalar_one_or_none()
+        if not is_group_key(key):
+            continue
+        await _lock(db, str(key))
+        group = (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.id == group_id, WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if group is not None and await _prune(db, group, now):
+            changed += 1
+    return changed
+
+
+async def prune_open_groups(db: AsyncSession, *, now: datetime | None = None, limit: int = PRUNE_BATCH) -> int:
+    """Heal the open group cards left with finished members by earlier deletes (#2816); how many changed.
+
+    The background twin of :func:`prune_groups`, run with :func:`consolidate`. Idempotent. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    ids = (
+        (
+            await db.execute(
+                select(WorkItem.id)
+                .where(
+                    WorkItem.correlation_key.like(f"{GROUP_PREFIX}%"),
+                    WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+                )
+                .order_by(WorkItem.created_at)
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await prune_groups(db, [str(i) for i in ids], now=now or datetime.now(UTC))
+
+
 def _back_to_own_card(item: Any, group: Any, now: datetime) -> None:
     """Give a member whose gate offers no option for the group's answer its own card back (#2801)."""
     item.needs_human = True

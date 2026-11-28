@@ -132,6 +132,8 @@ async def _case_sweep(deadline: float) -> None:
         await ctem_case_loop.publish_pending(pending)
         counts["caught_up"] = await catch_up()
         counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
+        # #2816: group cards left with deleted cases by an earlier delete heal here.
+        counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
         await db.commit()
         if any(counts.values()):
             logger.info("CTEM case sweep: %s", counts)
