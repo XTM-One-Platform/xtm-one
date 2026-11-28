@@ -59,20 +59,20 @@ if TYPE_CHECKING:
 
 # ── Sub-Agent Background Tasks ───────────────────────────────────────────────
 
-#: Characters of the sample item the ``collect_task_results`` answer shows.
-_COLLECTED_SAMPLE_CHARS = 400
+#: Characters ``read_collected`` returns in one read.
+_COLLECTED_READ_CHARS = 20000
 #: Keys the answer lists, the most common first.
 _COLLECTED_KEYS_SHOWN = 20
 #: Keys a per-item example path prefers, in order, when item 0 carries one.
 _COLLECTED_EXAMPLE_KEYS = ("name", "title", "rule_name", "id")
 #: Items the per-item index of the answer lists (#2686), and the characters
 #: of each identifying value it shows.
-_COLLECTED_INDEX_ITEMS = 50
+_COLLECTED_INDEX_ITEMS = 500
 _COLLECTED_INDEX_VALUE_CHARS = 80
 #: Short identifying keys the index shows whole; any ``*_id`` / ``*_ids`` key
 #: is shown too. A long string field is shown by its length only.
 _COLLECTED_INDEX_KEYS = ("name", "title", "rule_name", "id", "pattern_type", "type")
-_COLLECTED_INDEX_LONG_CHARS = 120
+_COLLECTED_INDEX_LONG_CHARS = 39
 
 
 def _index_value(value: object) -> str:
@@ -109,6 +109,23 @@ def _collected_index(items: list[object]) -> list[str]:
     return lines
 
 
+def long_text_fields(data: object, depth: int = 0) -> set[str]:
+    """The keys of the dicts in *data* holding a string of 40+ characters (#2686)."""
+    found: set[str] = set()
+    if depth > 4:
+        return found
+    if isinstance(data, list):
+        for el in data[:200]:
+            found |= long_text_fields(el, depth + 1)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, str) and len(value) >= 40:
+                found.add(str(key))
+            elif isinstance(value, (dict, list)):
+                found |= long_text_fields(value, depth + 1)
+    return found
+
+
 def _path_segment(key: str) -> str:
     """One session-path segment for *key*: ``.key``, or ``["key"]`` when it needs quoting."""
     if key.isidentifier():
@@ -121,12 +138,10 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
     """The ``collect_task_results`` answer: what was stored, told truthfully.
 
     The item count, the keys the items carry (with how many items carry each),
-    one sample item cut to a few hundred characters, and a per-item example
-    path built only from a key item 0 really has, so the path it advertises
+    every item by index with its identifying fields and the length of its long
+    fields (#2686), and a per-item example path built only from a key item 0 really has, so the path it advertises
     resolves.
     """
-    import json as _json
-
     items = list(merged.values())
     counts: dict[str, int] = {}
     for item in items:
@@ -145,10 +160,6 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
     ]
     first = items[0] if items else None
     if isinstance(first, dict):
-        sample = _json.dumps(first, ensure_ascii=False, default=str)
-        if len(sample) > _COLLECTED_SAMPLE_CHARS:
-            sample = sample[:_COLLECTED_SAMPLE_CHARS] + f"... [{len(sample)} characters in all]"
-        lines.append(f"Item 0: {sample}")
         example = next((k for k in _COLLECTED_EXAMPLE_KEYS if k in first), None)
         if example is None:
             example = next((k for k, v in first.items() if not isinstance(v, (dict, list))), None)
@@ -163,10 +174,11 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
         lines.extend(index)
     lines.append(
         "Pass `$collected`, an item path or a field path as a tool argument value: the "
-        "platform resolves it to the real value. A key with a dash, dot or space goes in "
-        'quoted brackets: `["my-key"]`. Never retype an item\'s text: a write call whose '
-        "argument is a near copy of a collected field is refused. To read one task's "
-        "whole answer, call get_full_task_result with its task id."
+        "platform resolves it to the real value and lists it under 'Resolved by reference' "
+        'in the result. A key with a dash, dot or space goes in quoted brackets: `["my-key"]`. '
+        "A long collected field is passed by path only: typed text on it is refused. To write "
+        "every item at once, use the provider's bulk tool (e.g. "
+        "create_opencti_indicators_from_collected); to read one value, call read_collected."
     )
     return "\n".join(lines)
 
@@ -610,7 +622,32 @@ def build_sub_agent_tools(
             lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
+            if status.get("status") == "completed":
+                await _note_uncollected_fields(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
+
+    async def _note_uncollected_fields(task_id: str) -> None:
+        """Record the long text fields of a completed task's structured result (#2686).
+
+        Until ``collect_task_results`` stores them, a write call that types one
+        of these fields is refused with "collect first" (the loop reads the
+        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
+        not JSON records nothing.
+        """
+        import json as _json
+
+        from app.services.sub_agent import get_task_result_by_id
+        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+        if session_vars is None or "$collected" in session_vars:
+            return
+        with contextlib.suppress(Exception):
+            text = await get_task_result_by_id(task_id)
+            parsed = _json.loads(text) if isinstance(text, str) else text
+            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
+            fields.update(long_text_fields(parsed))
+            if fields:
+                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
 
     def _result_file_ids(payload: dict | None) -> list[str]:
         """The produced-file ids a status / result payload carries.
@@ -1023,6 +1060,9 @@ def build_sub_agent_tools(
 
         if session_vars is not None:
             session_vars["$collected"] = result_obj
+            from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+            session_vars.pop(UNCOLLECTED_FIELDS_KEY, None)
             # Persist across turns so a draft-gate / approval pause does not
             # discard the collected data (forcing a costly re-run of the
             # sub-agent conversions). Best-effort: a persistence failure must
@@ -1032,6 +1072,30 @@ def build_sub_agent_tools(
                     await session_persist()
 
         return _collected_summary(merged, task_count, output_key)
+
+    async def _read_collected(path: str) -> str:
+        """One ``$collected`` value by path, whole up to ``_COLLECTED_READ_CHARS`` (#2686)."""
+        import json as _json
+
+        from app.tools.agent_loop import _walk_session_path
+
+        if session_vars is None or "$collected" not in session_vars:
+            return "Nothing is collected in this run: call collect_task_results first."
+        path = (path or "").strip().strip("`")
+        if not path.startswith("$collected"):
+            return "Error: the path starts with $collected, e.g. $collected.rules[0].pattern."
+        ok, value, why = _walk_session_path(session_vars["$collected"], path[len("$collected") :], "$collected")
+        if not ok:
+            return f"Error: could not read {path}: {why}."
+        text = value if isinstance(value, str) else _json.dumps(value, ensure_ascii=False, default=str)
+        cut = ""
+        if len(text) > _COLLECTED_READ_CHARS:
+            cut = f"\n[cut at {_COLLECTED_READ_CHARS} of {len(text)} characters]"
+            text = text[:_COLLECTED_READ_CHARS]
+        return (
+            f"{path} ({len(text)} characters). Pass this path as the argument value to write it; "
+            f"never retype it.\n{text}{cut}"
+        )
 
     async def _clear_collected() -> str:
         """Release ``$collected`` once the orchestration has consumed it.
@@ -1061,6 +1125,7 @@ def build_sub_agent_tools(
     executor.register("cancel_background_task", _cancel_background_task)
     executor.register("collect_task_results", _collect_task_results)
     executor.register("clear_collected", _clear_collected)
+    executor.register("read_collected", _read_collected)
 
     _spawn_desc = (
         "Delegate a task that runs in the background while you keep working. "
@@ -1279,6 +1344,27 @@ def build_sub_agent_tools(
                         },
                     },
                     "required": ["task_ids"],
+                },
+                source="builtin:sub_agent",
+            )
+        )
+        definitions.append(
+            ToolDefinition(
+                name="read_collected",
+                description=(
+                    "Read one value of `$collected` by path (e.g. `$collected.rules[3].pattern`), "
+                    "whole, to check it. Never retype what it returns into a write tool: pass "
+                    "the same path as the argument value instead."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "The path, starting with $collected.",
+                        },
+                    },
+                    "required": ["path"],
                 },
                 source="builtin:sub_agent",
             )

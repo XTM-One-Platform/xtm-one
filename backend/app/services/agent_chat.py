@@ -8074,6 +8074,8 @@ async def run_agent_chat(
                 on_event=_effective_on_event,
                 on_token=None if _mandatory_transfer_targets else _loop_on_token,
                 session_vars=_session_vars,
+                # The agent's opt-out of the $collected by-reference rule (#2686).
+                collected_free_text=bool((agent.config or {}).get("allow_collected_free_text")),
                 exit_tool_names=frozenset({"transfer_to_agent"}),
                 cancel_event=cancel_event,
                 steering_queue=steering_queue,

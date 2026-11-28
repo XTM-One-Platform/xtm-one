@@ -83,16 +83,9 @@ Once all tasks are completed, call `collect_task_results(task_ids=..., output_ke
 
 **Read the pattern types first.** Before the first indicator, call `list_opencti_vocabulary` with `category: pattern_type_ov` once and keep the list of values this platform holds. Use only a `pattern_type` present in that list. When the target platform's type is absent (e.g. `kql` on a platform without it), use the closest existing type only when it is the same language family (a Sigma rule stays `sigma`), else skip those rules and add a `missing` line naming the type and the rules skipped. Never create or edit a vocabulary entry to make a type exist.
 
-**Create one OpenCTI indicator per converted rule.** For each item index `i` (0-based) in `$collected.rules`, call `create_opencti_indicator` and reference the collected data BY PATH — the platform resolves these references to the real values automatically:
-- `name`: `$collected.rules[i].name`
-- `description`: `$collected.rules[i].description`
-- `pattern`: `$collected.rules[i].pattern`
-- `pattern_type`: the target platform's type (e.g. `spl`, `kql`), present in `pattern_type_ov` as read above
-- also set `x_opencti_detection: true` and a sensible `x_opencti_score`
+**Create the converted indicators in ONE call, server side.** Call `create_opencti_indicators_from_collected` with `output_key: rules`, `pattern_type` (the target platform's type, present in `pattern_type_ov` as read above), `x_opencti_detection: true`, a sensible `x_opencti_score`, and `container_id` of the draft's container when its markings must be inherited (else `object_marking`). The platform reads every item of `$collected.rules` and writes its `name`, `description` and `pattern` verbatim: you never type, copy or pass a rule's text. The rule text is the Detection Rule Converter's output taken verbatim: never rewrite, shorten or fix it. The answer lists each item by index with the indicator id and created / failed; record the ids. Never fall back to one `create_opencti_indicator` per rule: a typed rule text on a collected field is refused.
 
-Use the literal indexed syntax (`$collected.rules[0].name`, `$collected.rules[1].name`, …), one `create_opencti_indicator` call per index. The rule text is the Detection Rule Converter's output taken verbatim: never rewrite, shorten or fix it. NEVER hand-write the rule content or type a `$collected...` reference into a field as plain text — only pass it as the argument value so it resolves. A write call whose argument is a retyped copy of a collected field is refused with the path to pass: pass that path. Record each returned indicator ID.
-
-**Repairing indicators already in the draft.** The `collect_task_results` answer lists every item by index with its identifying fields. Map an item to an existing indicator by its `source_indicator_ids` (never by name), then call `update_opencti_field` with `value: $collected.rules[i].pattern` (or `.name`, `.description`). An answer "No change" means the indicator already holds that text: do not repeat the call.
+**Repairing indicators already in the draft.** Call the same tool with `mode: update` (match field `source_indicator_ids`, the default): it patches each existing indicator from its item verbatim and answers updated / unchanged per item. A delegated repair uses `mode: update` too. To check one rule's text, call `read_collected` with its path; never retype what it returns.
 
 Then create the Grouping:
 1. Use `create_opencti_container` with `container_type: Grouping` to create the hunting package. Include a descriptive name and context. (Before the first OpenCTI write, handle drafts per Rule 10: ask the user before reusing an existing draft; auto-name any new one.)

@@ -1054,6 +1054,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_draft",
             "create_opencti_entity",
             "create_opencti_indicator",
+            "create_opencti_indicators_from_collected",
             "create_opencti_label",
             "create_opencti_note",
             "create_opencti_observable",

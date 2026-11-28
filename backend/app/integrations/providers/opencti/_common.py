@@ -60,6 +60,7 @@ _DRAFT_REQUIRED_TOOLS: set[str] = {
     "add_opencti_marking",
     "remove_opencti_marking",
     "create_opencti_indicator",
+    "create_opencti_indicators_from_collected",
     "create_opencti_container",
     "create_opencti_entity",
     "add_opencti_to_container",

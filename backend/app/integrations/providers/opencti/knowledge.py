@@ -83,6 +83,7 @@ from ._common import (
     format_bulk_outcome,
 )
 from .access import _refuse_unapplied
+from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest, text_field
 from .draft_scope import not_found_message
 from .markings import resolve_markings
 from .workflow import (
@@ -3732,6 +3733,128 @@ def register_knowledge(
             lines.append("  Observables created from pattern: Yes")
         return "\n".join(lines)
 
+    # ── 19bis. Write collected indicators server side (#2686) ────────────
+
+    async def _container_marking_ids(container_id: str) -> tuple[list[str], str | None]:
+        """The marking definition ids a container carries, or why they could not be read."""
+        query = """
+        query ContainerMarkings($id: String!) {
+            container(id: $id) { id objectMarking { id } }
+        }
+        """
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, {"id": container_id})
+        if err:
+            return [], err
+        container = data.get("container") or {}
+        if not container:
+            return [], f"Error: container '{container_id}' not found."
+        return [str(m["id"]) for m in container.get("objectMarking") or [] if m.get("id")], None
+
+    async def create_opencti_indicators_from_collected(
+        items: Any = None,
+        pattern_type: str = "",
+        x_opencti_score: int | None = None,
+        x_opencti_detection: bool | None = None,
+        x_opencti_main_observable_type: str = "",
+        mode: str = "create",
+        match_field: str = "source_indicator_ids",
+        field_map: dict[str, str] | None = None,
+        object_marking: list[str] | None = None,
+        container_id: str = "",
+        output_key: str = "",
+    ) -> str:
+        """Write one indicator per collected item, verbatim, with no model copy step.
+
+        ``items`` is the collected list itself (the platform fills it from
+        the collected list ``output_key`` names, e.g. ``$collected.rules``: the model never types an item's text).
+        ``mode="create"`` creates one indicator per item; ``mode="update"``
+        patches the existing indicator(s) the item names in ``match_field``.
+        ``field_map`` maps an indicator field (name, description, pattern,
+        pattern_type) to the item key holding it. Markings come from
+        ``object_marking``, else from ``container_id``'s markings.
+        """
+        del output_key  # consumed by the platform to fill ``items``
+        records = collected_records(items)
+        if records is None:
+            return (
+                "Error: 'items' must be the collected list: pass output_key (e.g. 'rules') "
+                "so the platform reads the collected list output_key names (e.g. $collected.rules), never a typed list."
+            )
+        if not records:
+            return "Error: the collected list holds no item."
+        if mode not in ("create", "update"):
+            return "Error: mode is 'create' or 'update'."
+        fmap = {"name": "name", "description": "description", "pattern": "pattern", "pattern_type": "pattern_type"}
+        fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
+        markings = list(object_marking or [])
+        if not markings and container_id:
+            markings, err = await _container_marking_ids(container_id)
+            if err:
+                return err
+        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        for index, item in enumerate(records):
+            name = text_field(item, fmap["name"])
+            description = text_field(item, fmap["description"])
+            pattern = text_field(item, fmap["pattern"])
+            ptype = pattern_type or text_field(item, fmap["pattern_type"])
+            digest = pattern_digest(pattern)
+            if mode == "create":
+                if not pattern or not ptype:
+                    counts["failed"] += 1
+                    lines.append(f"[{index}] failed: no {'pattern' if not pattern else 'pattern_type'} on the item")
+                    continue
+                answer = await create_opencti_indicator(
+                    name=name,
+                    pattern=pattern,
+                    pattern_type=ptype,
+                    description=description,
+                    x_opencti_score=x_opencti_score,
+                    x_opencti_detection=x_opencti_detection,
+                    x_opencti_main_observable_type=x_opencti_main_observable_type,
+                    object_marking=markings or None,
+                )
+                created_id = indicator_id_of(answer)
+                if created_id is None:
+                    counts["failed"] += 1
+                    lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
+                    continue
+                counts["created"] += 1
+                lines.append(f"[{index}] created {created_id}; pattern sha256 {digest}")
+                continue
+            targets = match_targets(item.get(match_field))
+            if not targets:
+                counts["failed"] += 1
+                lines.append(f"[{index}] failed: the item carries no '{match_field}'")
+                continue
+            for target in targets:
+                outcomes: list[str] = []
+                for field, value in (("name", name), ("description", description), ("pattern", pattern)):
+                    if not value:
+                        continue
+                    answer = await update_opencti_field(entity_id=target, key=field, value=value)
+                    if answer.startswith("No change"):
+                        outcomes.append("unchanged")
+                    elif answer.startswith("Updated"):
+                        outcomes.append("updated")
+                    else:
+                        outcomes.append("failed")
+                        lines.append(f"[{index}] {target} {field} failed: {answer.splitlines()[0][:200]}")
+                for marking in markings:
+                    answer = await add_opencti_marking(entity_id=target, marking_definition_id=marking)
+                    if not answer.startswith("Marking definition "):
+                        outcomes.append("failed")
+                        lines.append(f"[{index}] {target} marking {marking} failed: {answer.splitlines()[0][:200]}")
+                if "failed" in outcomes:
+                    counts["failed"] += 1
+                    continue
+                state = "updated" if "updated" in outcomes else "unchanged"
+                counts[state] += 1
+                lines.append(f"[{index}] {state} {target}; pattern sha256 {digest}")
+        lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
+        return "\n".join(lines)
+
     # ── 20. Create container ─────────────────────────────────────────
 
     async def create_opencti_container(
@@ -5333,6 +5456,7 @@ def register_knowledge(
         get_opencti_container_full,
     )
     executor.register("create_opencti_indicator", create_opencti_indicator)
+    executor.register("create_opencti_indicators_from_collected", create_opencti_indicators_from_collected)
     executor.register("create_opencti_container", create_opencti_container)
     executor.register("create_opencti_entity", create_opencti_entity)
     executor.register("get_opencti_schema_attributes", get_opencti_schema_attributes)
@@ -6930,6 +7054,67 @@ def register_knowledge(
                     },
                 },
                 "required": ["container_id"],
+            },
+            source="integration:opencti",
+        ),
+        # 19bis. Write collected indicators server side (#2686)
+        ToolDefinition(
+            name="create_opencti_indicators_from_collected",
+            priority=0,
+            description=(
+                "Write one indicator per item of a collect_task_results list, verbatim, "
+                "in one call: the platform reads the collected list output_key names (e.g. $collected.rules) server side, so "
+                "no item text is typed. mode 'create' creates one indicator per item "
+                "(name, description, pattern taken from the item); mode 'update' patches "
+                "the existing indicator(s) each item names in match_field (default "
+                "source_indicator_ids), to repair a draft. Markings: object_marking, else "
+                "the markings of container_id. Answers per item: index, id, created / "
+                "updated / unchanged / failed with the reason, and the pattern's sha256 prefix."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "output_key": {
+                        "type": "string",
+                        "description": "The collected list to write, e.g. 'rules' for $collected.rules.",
+                        # The loop fills ``items`` from the collected list output_key names (e.g. $collected.rules).
+                        "x-collected-items": "items",
+                    },
+                    "pattern_type": {
+                        "type": "string",
+                        "description": "Pattern language for every item (else the item's pattern_type).",
+                        "default": "",
+                    },
+                    "x_opencti_score": {"type": "integer", "description": "OpenCTI score 0-100."},
+                    "x_opencti_detection": {"type": "boolean", "description": "Flag as detection rules."},
+                    "x_opencti_main_observable_type": {
+                        "type": "string",
+                        "description": "Main observable type for non-STIX detections.",
+                        "default": "",
+                    },
+                    "mode": {"type": "string", "enum": ["create", "update"], "default": "create"},
+                    "match_field": {
+                        "type": "string",
+                        "description": "update mode: the item key naming the indicator id(s) to patch.",
+                        "default": "source_indicator_ids",
+                    },
+                    "field_map": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                        "description": "Indicator field -> item key, when the item names it otherwise.",
+                    },
+                    "object_marking": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Marking definition ids for every item.",
+                    },
+                    "container_id": {
+                        "type": "string",
+                        "description": "Inherit this container's markings when object_marking is empty.",
+                        "default": "",
+                    },
+                },
+                "required": ["output_key"],
             },
             source="integration:opencti",
         ),
