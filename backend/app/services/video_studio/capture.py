@@ -1235,7 +1235,12 @@ class _Recorder:
     def watch_tabs(self, frame_size: tuple[int, int]) -> None:
         """Note every tab the context opens from now on (a ``target=_blank`` link, ``window.open``)."""
         self.frame_size = frame_size
-        self.rb.context.on("page", self.opened.append)
+        self.rb.context.on("page", self._on_page)
+
+    def _on_page(self, page: Any) -> None:
+        """The context's ``page`` event: a Python function, since Playwright tags its handler (a builtin cannot be), and
+        reading :attr:`opened` at each call, which :meth:`follow_new_tab` rebinds."""
+        self.opened.append(page)
 
     async def _switch_to(self, page: Any) -> None:
         """Record *page* from now on: brought to front, its screencast taking over on the take's clock."""

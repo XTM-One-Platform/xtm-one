@@ -9,6 +9,7 @@ plans exactly what it did before.
 
 from __future__ import annotations
 
+import inspect
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -64,6 +65,13 @@ class _Context:
 
     def on(self, event: str, handler: Callable[[_Tab], None]) -> None:
         assert event == "page"
+        # As Playwright's wrap_handler: a bound method is tagged on its instance, any other handler on itself, which a
+        # builtin such as list.append refuses.
+        tag = "_pw_impl_instance_"
+        if inspect.ismethod(handler):
+            setattr(handler.__self__, tag + handler.__name__, handler)
+        else:
+            setattr(handler, tag, handler)
         self.handlers.append(handler)
 
     def open(self, tab: _Tab) -> None:
@@ -108,6 +116,10 @@ async def test_a_tab_a_step_opens_is_recorded_from_then_on() -> None:
     assert screen.switched == [(second, 2560, 1440)]
     # Nothing opened since: the next step follows nothing.
     assert await recorder.follow_new_tab() == {}
+    # A tab opened after a follow is still seen.
+    third = _Tab("https://c.example/reports/3", "Report 3")
+    context.open(third)
+    assert (await recorder.follow_new_tab())["tab_opened"]["index"] == 2 and recorder.page is third
 
 
 async def test_switch_tab_brings_the_first_tab_back_without_reloading_it() -> None:
