@@ -127,3 +127,35 @@ def test_an_unknown_recommendation_is_refused() -> None:
 def test_preapproved_needs_a_runbook() -> None:
     (option,) = rd.parse_options([{"key": "A", "label": "x", "preapproved": True}])
     assert option.preapproved is False
+
+
+@pytest.mark.parametrize(
+    ("option", "reason"),
+    [
+        ({"key": "A", "label": "Revert to 0a1b2c3d4e5f"}, "hexadecimal id or SHA"),
+        ({"key": "A", "label": "Restore control 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e"}, "UUID"),
+        ({"key": "A", "label": "Patch", "time_to_apply": "by 2026-11-28T22:00Z"}, "machine timestamp"),
+        (
+            {"key": "A", "label": "Patch", "runbook": "rollback-0a1b2c3d4e5f", "preapproved": True},
+            "hexadecimal id or SHA",
+        ),
+    ],
+)
+def test_an_option_a_person_cannot_read_is_refused_with_its_reason(option: dict[str, object], reason: str) -> None:
+    """The card guard's reason reaches the agent before the case lock, on every path (#2899)."""
+    with pytest.raises(rd.DecisionInputError, match=reason):
+        rd.parse_options([option])
+
+
+def test_the_same_option_in_plain_words_is_accepted_and_builds_its_card() -> None:
+    parsed = rd.parse_options([{"key": "A", "label": "Revert to the last signed release"}])
+    ask = rd.decision_ask("Disable HTTP/2", parsed, "A", figures=True, reason="the gate waits (pin wait)")
+    assert ask["options"][0]["label"] == "Revert to the last signed release"
+
+
+def test_a_card_the_guard_refuses_is_a_decision_input_error() -> None:
+    """A case title holding an id makes the card unreadable: a refusal with the reason, not a plain ValueError (#2899)."""
+    with pytest.raises(rd.DecisionInputError, match="UUID"):
+        rd.decision_ask(
+            "Case 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e", _parsed(), "A", figures=True, reason="the gate waits"
+        )
