@@ -150,14 +150,23 @@ async def _raise_autonomy(db: Any, fleet: Any, approver: Any, handoff: BootHando
     await db.commit()
 
 
-async def _member_agent_ids(db: Any, fleet_id: uuid.UUID) -> list[uuid.UUID]:
-    from app.models.fleet import FleetMember
+def home_member_agents_query(fleet_id: uuid.UUID) -> Any:
+    """The agents *fleet_id* owns: its home members, never its ``connected`` rows.
 
-    rows = (
-        await db.execute(
-            select(FleetMember.agent_id).where(FleetMember.fleet_id == fleet_id, FleetMember.agent_id.is_not(None))
-        )
-    ).scalars()
+    A connected agent belongs to another fleet (or to none); its decisions are not
+    this fleet's to answer.
+    """
+    from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+
+    return select(FleetMember.agent_id).where(
+        FleetMember.fleet_id == fleet_id,
+        FleetMember.role == FLEET_ROLE_MEMBER,
+        FleetMember.agent_id.is_not(None),
+    )
+
+
+async def _member_agent_ids(db: Any, fleet_id: uuid.UUID) -> list[uuid.UUID]:
+    rows = (await db.execute(home_member_agents_query(fleet_id))).scalars()
     return [r for r in rows if r is not None]
 
 

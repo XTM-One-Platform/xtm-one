@@ -37,6 +37,12 @@ def test_a_tool_approval_is_approved() -> None:
     assert fbh.recommended_option(None, approval=True) == "approve"
 
 
+def test_the_decision_scope_is_the_home_members_never_the_connected_agents() -> None:
+    sql = str(fbh.home_member_agents_query(uuid.uuid4()).compile(compile_kwargs={"literal_binds": True}))
+    assert "fleet_members.role = 'member'" in sql
+    assert "connected" not in sql
+
+
 def test_every_keyed_gate_is_pinned_run() -> None:
     gates = [{"key": "its-ticket", "impact": "low"}, {"key": "aev-check"}, {"impact": "high"}, "bad"]
     assert fbh.run_pins(gates) == {"its-ticket": "run", "aev-check": "run"}
