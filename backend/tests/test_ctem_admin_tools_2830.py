@@ -155,9 +155,14 @@ async def test_the_purge_read_answers_the_route_shape(world: SimpleNamespace, mo
     async def _counts(_db: Any) -> dict[str, int]:
         return {"signals": 3, "cases": 1}
 
+    async def _artifact_counts(_db: Any) -> dict[str, int]:
+        return {"opencti": 1}
+
     monkeypatch.setattr(ctem_signal_purge, "counts", _counts)
+    monkeypatch.setattr(ctem_signal_purge, "read_artifact_counts", _artifact_counts)
     answer = json.loads(await _handler(admin, PURGE_READ_TOOL)())
     assert answer["counts"] == {"signals": 3, "cases": 1}
+    assert answer["artifact_counts"] == {"opencti": 1}
     assert answer["confirm_word"] == ctem_signal_purge.CONFIRM_WORD
     assert answer["job"] == {"id": "j1", "state": "succeeded"}
     assert answer["resync_max_days"] == ctem_signal_resync.MAX_WINDOW_DAYS
@@ -186,8 +191,20 @@ async def test_the_purge_starts_with_the_plan_as_the_route(
     )
     assert answer["job"] == {"id": "j2", "state": "running"}
     assert started == [
-        {"actor": admin.id, "resync": True, "windows": {"aikido": 7}, "spans": {"aikido": 168}, "skip": ["github"]}
+        {
+            "actor": admin.id,
+            "resync": True,
+            "windows": {"aikido": 7},
+            "spans": {"aikido": 168},
+            "skip": ["github"],
+            "module_artifacts": "keep",
+        }
     ]
+    # #2857: the option travels; anything but keep or remove is refused before a start.
+    await _handler(admin, PURGE_TOOL)(confirm="PURGE", module_artifacts="remove")
+    assert started[-1]["module_artifacts"] == "remove"
+    answer = await _handler(admin, PURGE_TOOL)(confirm="PURGE", module_artifacts="all")
+    assert answer == "Refused: module_artifacts is keep or remove. Nothing was deleted." and len(started) == 2
 
 
 async def test_the_purge_needs_the_word_and_answers_a_running_job(
