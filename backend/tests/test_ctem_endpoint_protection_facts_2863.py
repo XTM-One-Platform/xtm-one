@@ -4,7 +4,7 @@
 
 The Loop Orchestrator holds no Defender or Intune binding (#2354): it reads EDR and device-management
 coverage from the organization inventory those sources sync into. The Defender machine row now carries
-the protection state (onboarding, Defender Antivirus mode) a gate used to ask a person for, and the persona
+the protection state (onboarding, Defender Antivirus status) a gate used to ask a person for, and the persona
 tells the loop to read it and to say "not connected" only when no such source reports an asset.
 """
 
@@ -45,6 +45,12 @@ def test_the_loop_reads_endpoint_protection_facts_before_asking() -> None:
     assert "aggregate_inventory" in line and "`group_by` `source`" in line
     assert "`onboarding:`" in line and "`av:`" in line
     assert "only when no source the inventory holds answers it" in line
+
+
+def test_the_av_tag_is_never_read_as_the_block_mode() -> None:
+    line = next(line for line in _PERSONA.read_text().splitlines() if line.startswith("- Endpoint protection facts"))
+    assert "never its active, passive or block mode" in line
+    assert "block mode stays a fact an evidence request may ask for when no source reports it" in line
 
 
 def test_the_loop_never_says_not_connected_while_a_source_reports_assets() -> None:
