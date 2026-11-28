@@ -2178,9 +2178,13 @@ def _fmt_asset(a: dict[str, Any], base_url: str = "", tag_names: dict[str, str] 
         value = a.get(key)
         if value is not None and value != "":
             lines.append(f"  {label}: {value}")
-    if "asset_internet_facing" in a and a["asset_internet_facing"] is None:
-        # Present but null: say so, so "not set" is never read as "not returned".
+    if a.get("asset_internet_facing") is None:
+        # OpenAEV serialises assets NON_NULL: an unset flag arrives absent, not null.
+        # Say so, so "not set" is never read as "not returned".
         lines.append("  Internet-facing: unset")
+    eol = a.get("endpoint_is_eol")
+    if isinstance(eol, bool):
+        lines.append(f"  End of life: {'yes' if eol else 'no'}")
     if a.get("asset_description"):
         lines.append(f"  Description: {a['asset_description'][:300]}")
     raw_tags = [t.get("tag_id") if isinstance(t, dict) else t for t in a.get("asset_tags") or []]

@@ -481,6 +481,7 @@ async def merge_ctem_cases(
             source_ids=body.case_ids,
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
+            audit_user=user,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

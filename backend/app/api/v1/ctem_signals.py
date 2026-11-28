@@ -581,20 +581,43 @@ async def record_ctem_signal(
     return {"created": created, "signal": signals.to_dict(row)}
 
 
+class SignalEvaluatePage(BaseModel):
+    """One page of the evaluation of the open signals (#2882); every field optional."""
+
+    #: One gated state alone (a held-signal recheck: ``watchlist``); every gated state when left out.
+    state: Literal[scope_gate.GATED_STATES] | None = None  # type: ignore[valid-type]
+    #: Rows per call, oldest id first; the answer's ``next_cursor`` continues the selection.
+    limit: int = Field(default=scope_gate.TRIAGE_PAGE, ge=1, le=scope_gate.MAX_BULK)
+    cursor: uuid.UUID | None = None
+
+
 @router.post("/evaluate")
 async def evaluate_ctem_signals(
+    body: SignalEvaluatePage | None = None,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Run the reconcile and scope gate again on every open signal (after a policy change); counts by state."""
+    """Run the reconcile and scope gate again on the open signals (after a policy change), one page per call.
+
+    #2882: each call decides at most ``limit`` rows after ``cursor`` within a deadline, commits
+    them and answers ``evaluated``, ``counts``, ``deferred``, ``total``, ``next_cursor`` and
+    ``truncated``; the caller posts again with ``next_cursor`` until it is null.
+    """
     _require_xtm_one()
+    page = body or SignalEvaluatePage()
     pending = case_loop.PendingEvents()
-    counts = await scope_gate.evaluate_open(
-        db, organization_id=await _organization_id(db), user_id=admin.id, events=pending
+    answer = await scope_gate.evaluate_open(
+        db,
+        organization_id=await _organization_id(db),
+        user_id=admin.id,
+        events=pending,
+        state=page.state,
+        limit=page.limit,
+        cursor=str(page.cursor) if page.cursor else None,
     )
     await db.commit()
     await case_loop.publish_pending(pending)  # ctem_signal.triaged per changed verdict (#1409)
-    return {"evaluated": sum(counts.values()), "counts": counts}
+    return answer
 
 
 class SignalPurge(BaseModel):
@@ -613,6 +636,9 @@ class SignalPurge(BaseModel):
     #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
     #: ``remove`` deletes those nobody changed since (#2857).
     module_artifacts: Literal["keep", "remove"] = "keep"
+    #: True (default): the manual and agent-recorded signals, which no route reads again, are
+    #: recorded again through the normal intake once the delete is over (#2880).
+    keep_manual: bool = True
 
 
 @router.get("/purge")
@@ -675,6 +701,7 @@ async def purge_ctem_signals(
             spans=planned.get("spans"),
             skip=planned.get("skip"),
             module_artifacts=body.module_artifacts,
+            keep_manual=body.keep_manual,
         )
     except purge.PurgeBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

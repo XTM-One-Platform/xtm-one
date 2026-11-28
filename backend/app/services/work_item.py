@@ -5975,12 +5975,10 @@ async def list_work_items(
         # predicate, and a disabled staleness window yields no clause rather
         # than an early return.
         readable, _ = await _workspace_tiers(db, user_id)
-        # An agent's listing also reads the items handed to it (#858) and the
-        # items filed in its fleets' workspaces (#2381).
-        query = select(WorkItem).where(
-            or_(_visible_clause(uid, readable), _handed_to_clause(reader), _fleet_member_read_clause(reader)),
-            *clauses,
-        )
+        # An agent's listing reads what its get_work_item reads (#2902): the
+        # items handed to it (#858), filed in its fleets' workspaces (#2381)
+        # and the company-managed hand-offs it owns, claims or created (#12120).
+        query = select(WorkItem).where(_visible_clause(uid, readable, reader), *clauses)
 
         if column_order is not None:
             query = query.order_by(*column_order)
@@ -6107,7 +6105,8 @@ async def count_work_items(
         visible_scope = (
             _deletable_clause(uid, is_admin, writable)
             if deletable_only
-            else _visible_clause(uid, readable)
+            # The total counts what list_work_items returns for the same reader (#2902).
+            else _visible_clause(uid, readable, reader)
         )
         count = (
             await db.execute(
@@ -6169,7 +6168,7 @@ async def count_work_items_grouped(*, group_by: str, **filters: Any) -> list[tup
         rows = (
             await db.execute(
                 select(column, total)
-                .where(_visible_clause(uid, readable), *clauses)
+                .where(_visible_clause(uid, readable, reader), *clauses)
                 .group_by(column)
                 .order_by(total.desc())
             )

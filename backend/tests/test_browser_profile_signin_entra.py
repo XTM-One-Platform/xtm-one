@@ -79,6 +79,11 @@ class Sites:
     method_picker: bool = False
     #: The method picker offers "Use my password" (else only the passkey row).
     picker_password: bool = True
+    #: The application's sign-in page offers its own local password form next to a "Continue with Corporate SSO"
+    #: button outside it (an intermediate application delegating to the identity provider).
+    local_form: bool = False
+    #: How often the local password form was posted.
+    local_posts: int = 0
     codes: list[str] = field(default_factory=list)
     stay: list[dict] = field(default_factory=list)
     tokens: set[str] = field(default_factory=set)
@@ -143,6 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
             if self._cookie("app_sid") in s.app_sessions:
                 return self._send(200, _DASHBOARD)
             return self._send(302, location="/login")
+        if path == "/login" and s.local_form:
+            return self._send(200, self._local_login())
         if path == "/login":
             return self._send(
                 200,
@@ -152,8 +159,22 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(302, location=f"{s.idp}/authorize?return_to={quote(s.app + '/acs', safe='')}")
         return self._send(404, _page("Not found", "nothing"))
 
+    def _local_login(self) -> bytes:
+        return _page(
+            "Sign in",
+            "<main><h1>Sign in</h1><form method='post' action='/local'>"
+            "<input type='email' name='email' autocomplete='username'>"
+            "<input type='password' name='password' autocomplete='current-password'>"
+            "<button type='submit' class='signin'>Sign in</button></form>"
+            "<button type='button' class='signin' id='sso' onclick=\"location.href='/sso/start'\">"
+            "Continue with Corporate SSO</button></main>",
+        )
+
     def _app_post(self, path: str, form: dict[str, str]) -> None:
         s = self.sites
+        if path == "/local":
+            s.local_posts += 1
+            return self._send(200, self._local_login())
         if path != "/acs":
             return self._send(404)
         token = form.get("SAMLResponse", "")
@@ -402,7 +423,7 @@ def _profile(sites: Sites, *, totp_secret: str | None = SECRET, password: str = 
         id=uuid.uuid4(),
         name="Entra environment",
         start_url=f"{sites.app}/",
-        login_url=f"{sites.app}/sso/start",
+        login_url=columns.pop("login_url", f"{sites.app}/sso/start"),
         sign_in_timeout_seconds=columns.pop("sign_in_timeout_seconds", 30),
         session_save_timeout_seconds=15,
         mfa_timeout_seconds=columns.pop("mfa_timeout_seconds", 60),
@@ -572,6 +593,25 @@ async def test_a_waiting_challenge_is_answered_as_it_stands_unless_restarted(
     profile.login_config = {"confirm_selector": "#idSIButton9"}
     changed = await signin.start_sign_in(profile, user_id=None, wait_seconds=90)
     assert changed.challenge_id not in (first.challenge_id, restarted.challenge_id), changed
+
+
+# ── An intermediate application's SSO button wins over its local password form ──
+
+
+async def test_the_confirm_button_beside_a_local_password_form_is_taken_never_the_form(
+    sites: Sites, updates: list[dict]
+) -> None:
+    sites.local_form = True
+    # The selector matches the form's own submit button too: only the match outside the form is clicked.
+    profile = _profile(sites, login_url=f"{sites.app}/login", login_config={"confirm_selector": "button.signin"})
+    outcome = await signin.start_sign_in(profile, user_id=None, wait_seconds=120)
+
+    assert outcome.status == signin.STATUS_ACTIVE, outcome
+    assert sites.local_posts == 0  # the local password form was never filled nor posted
+    decisions = _decisions(outcome)
+    assert decisions.count("confirm_clicked") == 1, decisions
+    assert any(d.startswith("totp_submitted") for d in decisions)
+    assert _cookie_hosts(_saved(updates)["storage_state"]) >= {"app.localhost", "idp.localhost"}
 
 
 # ── The password detector only cries "refused" on the error banner ────────

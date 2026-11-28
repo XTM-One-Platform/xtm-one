@@ -911,6 +911,20 @@ def _primary_assets_of(
     return out
 
 
+def _threshold_source(policy: Any) -> str:
+    """Where the scope threshold comes from: ``policy`` when the policy sets one, else ``default``.
+
+    A stored profile is dumped with its defaults (``model_dump``), so every reloaded policy carries
+    ``scope_min_criticality`` in ``model_fields_set``: that set alone cannot tell a chosen threshold
+    from the default. The threshold is the policy's only when it is set and differs from the field's
+    default; a policy holding the default value reads ``default``, which is the value it applies.
+    """
+    default = type(policy).model_fields["scope_min_criticality"].default
+    if "scope_min_criticality" in policy.model_fields_set and policy.scope_min_criticality != default:
+        return "policy"
+    return "default"
+
+
 def _primary_asset_basis(sources: list[dict[str, Any]], criticality: str | None) -> str | None:
     """``proven`` or ``inferred``: the link of the primary asset sources at *criticality*, else ``None`` (#2396).
 
@@ -1206,7 +1220,7 @@ def decide(
         "sources": sources,
         "threshold": threshold,
         # #1591 S3: where the threshold comes from (the policy's scope field, else its default).
-        "threshold_source": "policy" if "scope_min_criticality" in policy.model_fields_set else "default",
+        "threshold_source": _threshold_source(policy),
         "require_risk_scenario": policy.require_risk_scenario,
         "opencrq": {"connected": scenarios.connected, "note": "" if scenarios.connected else scenarios.note},
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],

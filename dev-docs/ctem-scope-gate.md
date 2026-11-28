@@ -64,8 +64,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   (`hosted_under` in the reconcile record) and goes to the watchlist with an
   unknown criticality, never to a case of its own.
 - On demand, by an administrator: `POST /api/v1/ctem-signals/{id}/evaluate`
-  (one signal) and `POST /api/v1/ctem-signals/evaluate` (every signal not yet
-  in a case, at most 2,000, newest first), after a policy change or a change
+  (one signal) and `POST /api/v1/ctem-signals/evaluate` (the signals not yet
+  in a case, one page per call, oldest id first after `cursor`, within a 60 s
+  deadline, optionally one gated `state`; the caller loops on `next_cursor`,
+  #2882), after a policy change or a change
   of an asset's criticality. A watchlist signal re-enters the gate this way.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
@@ -243,7 +245,7 @@ All pass: outcome `case`, state `confirmed`, with a severity.
 
 #2679 (reopened after the 28 Nov 2026 reset retest): `gateway` is a generic product word, and a one-word reference that only closes a longer reference of the same CVE (`Gateway` beside `Panabit Smart Application Gateway`, `tail_refs`) reaches nothing on its own: `JetBrains Gateway`, a `Gateway` app and `@apollo/server-gateway-interface` stay out.
 
-Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default.
+Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default: `policy` only when the policy sets a value other than the default, since a stored profile is dumped with its defaults and every reloaded policy marks the field as set.
 
 OpenCRQ Dependency Rule links come through `assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId` (field `source: rule`, `ruleId`) and are stored with source `rule`; an OpenCRQ supporting asset is matched to an inventory record by its OpenCRQ id, then by name or device hostname.
 

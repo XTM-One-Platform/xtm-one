@@ -215,6 +215,8 @@ async def _refused_signal_replay(_deadline: float) -> None:
     if await _paused():
         return
     await ctem_signal_refused.replay()
+    # #2880: a purge's snapshot of manual signals its job could not replay (its process restarted).
+    await ctem_signal_refused.replay(key=ctem_signal_refused.MANUAL_KEY)
 
 
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).

@@ -266,9 +266,13 @@ async def test_an_admin_evaluation_writes_no_admin_scenario_into_a_user_signal(m
         async def execute(self, statement):
             return _Result()
 
+    async def page(db: object, *, organization_id: object, states: object, after: object, size: int) -> tuple:
+        return 2, [user_signal, system_signal]
+
     monkeypatch.setattr(store, "read_scenarios", read)
     monkeypatch.setattr(store, "_profile", profile)
     monkeypatch.setattr(store, "related_signals", no_related)
+    monkeypatch.setattr(store, "_gated_page", page)
     await store.evaluate_open(_Db(), organization_id=uuid.uuid4(), user_id=admin)
 
     assert sorted(map(str, read_for)) == sorted([str(user), str(admin)])
