@@ -78,6 +78,11 @@ def github(monkeypatch):
         monkeypatch.setattr(webhooks, "integration_egress_route", AsyncMock(return_value=None))
         monkeypatch.setattr(webhooks, "egress_client", lambda **_k: _GitHub(calls, status))
         monkeypatch.setattr(webhooks, "log_audit", AsyncMock())
+        monkeypatch.setattr(
+            webhooks,
+            "_unsigned_receivers",
+            AsyncMock(return_value={"managed_webhooks": 0, "assignment_triggers": 0}),
+        )
         return integration, calls
 
     return setup
@@ -152,6 +157,71 @@ async def test_a_ping_reaches_the_org_hook(github):
     await webhooks.ping_github_webhook(integration_id="int-1", hook_id=7, user=_user(), db=_db())
 
     assert calls == [("POST", f"{webhooks.GITHUB_API}/orgs/acme/hooks/7/pings", None)]
+
+
+async def test_signing_an_integration_with_unsigned_receivers_is_refused_without_confirmation(github, monkeypatch):
+    """#2854: a secret would stop the unsigned deliveries it already gets; nothing is stored or created."""
+    integration, calls = github({"managed_webhooks": [{"hook_id": 3, "repo": "acme/app"}]})
+    monkeypatch.setattr(
+        webhooks, "_unsigned_receivers", AsyncMock(return_value={"managed_webhooks": 1, "assignment_triggers": 2})
+    )
+    before = integration.extra_config_enc
+
+    with pytest.raises(HTTPException) as exc:
+        await webhooks.create_github_webhook(
+            integration_id="int-1",
+            body=webhooks.CreateGitHubWebhookRequest(repo="acme", org=True, ensure_secret=True),
+            request=SimpleNamespace(),
+            user=_user(),
+            db=_db(),
+        )
+
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == webhooks.UNSIGNED_IMPACT_CODE
+    assert (exc.value.detail["managed_webhooks"], exc.value.detail["assignment_triggers"]) == (1, 2)
+    assert calls == []
+    assert integration.extra_config_enc == before
+    assert "webhook_secret" not in json.loads(integration.extra_config_enc)
+
+
+async def test_a_confirmed_signing_stores_the_secret_and_names_the_impact(github, monkeypatch):
+    integration, calls = github({})
+    monkeypatch.setattr(
+        webhooks, "_unsigned_receivers", AsyncMock(return_value={"managed_webhooks": 0, "assignment_triggers": 1})
+    )
+
+    await webhooks.create_github_webhook(
+        integration_id="int-1",
+        body=webhooks.CreateGitHubWebhookRequest(
+            repo="acme", org=True, ensure_secret=True, confirm_unsigned_impact=True
+        ),
+        request=SimpleNamespace(),
+        user=_user(),
+        db=_db(),
+    )
+
+    stored = json.loads(integration.extra_config_enc)
+    assert calls[0][2]["config"]["secret"] == stored["webhook_secret"]
+    audit = webhooks.log_audit.await_args.kwargs
+    assert "1 assignment trigger(s)" in audit["summary"]
+    assert audit["details"]["unsigned_receivers"] == {"managed_webhooks": 0, "assignment_triggers": 1}
+
+
+async def test_an_existing_secret_needs_no_confirmation(github, monkeypatch):
+    _integration_row, calls = github({"webhook_secret": "kept"})
+    receivers = AsyncMock(return_value={"managed_webhooks": 4, "assignment_triggers": 4})
+    monkeypatch.setattr(webhooks, "_unsigned_receivers", receivers)
+
+    await webhooks.create_github_webhook(
+        integration_id="int-1",
+        body=webhooks.CreateGitHubWebhookRequest(repo="acme/app", ensure_secret=True),
+        request=SimpleNamespace(),
+        user=_user(),
+        db=_db(),
+    )
+
+    receivers.assert_not_awaited()
+    assert calls[0][2]["config"]["secret"] == "kept"
 
 
 async def test_a_secret_is_generated_once(github):

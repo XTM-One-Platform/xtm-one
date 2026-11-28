@@ -12,7 +12,7 @@
  *   "Check delivery".
  * A reader sees the line saying what is missing, without controls.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,16 @@ import {
 import { useFormatter } from "@/i18n";
 import { platformOrigin } from "@/lib/base-path";
 import { CopyableUrl } from "@/pages/integration-detail/CopyableUrl";
+
+/** The 409 code of a webhook secret that would stop the unsigned deliveries an integration already receives (#2854). */
+const UNSIGNED_IMPACT_CODE = "webhook_secret_breaks_unsigned";
+
+/** The unsigned receivers a 409 of `ensure_secret` names, or null for any other error (#2854). */
+export function unsignedImpact(e: unknown): { webhooks: number; triggers: number } | null {
+  const detail = (e as { status?: number; detail?: Record<string, unknown> } | null)?.detail;
+  if ((e as { status?: number })?.status !== 409 || !detail || detail.code !== UNSIGNED_IMPACT_CODE) return null;
+  return { webhooks: Number(detail.managed_webhooks) || 0, triggers: Number(detail.assignment_triggers) || 0 };
+}
 
 /** The GitHub events every CTEM GitHub listener reads: one webhook per integration feeds them all (#2822). */
 const GITHUB_CTEM_EVENTS = ["dependabot_alert", "code_scanning_alert"] as const;
@@ -169,11 +179,58 @@ export function SourceWebhookSetup({
   const [target, setTarget] = useState("");
   const [manual, setManual] = useState(!github);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [impact, setImpact] = useState<{ webhooks: number; triggers: number } | null>(null);
+  // Keyboard focus follows the confirmation: onto "Sign and create" when it shows, back to "Create" on Cancel, never
+  // to the page body when the button it was on is disabled or unmounted (#2854, UX round 1 B1).
+  const createRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const backToCreate = useRef(false);
+  useEffect(() => {
+    if (impact) {
+      confirmRef.current?.focus();
+    } else if (backToCreate.current) {
+      backToCreate.current = false;
+      createRef.current?.focus();
+    }
+  }, [impact]);
+  const cancelSign = () => {
+    backToCreate.current = true;
+    setImpact(null);
+  };
   const hook = (managed?.webhooks ?? []).find((w) => w.target === "integration");
   const check = () => {
     setMessage(null);
     void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
   };
+  const createWebhook = (confirmed: boolean) =>
+    create.mutate(
+      {
+        integrationId: integration.id,
+        repo: target.trim(),
+        org: scope === "org",
+        events: [...GITHUB_CTEM_EVENTS],
+        ensure_secret: true,
+        ...(confirmed ? { confirm_unsigned_impact: true } : {}),
+      },
+      {
+        onSuccess: () => {
+          setImpact(null);
+          setMessage({ tone: "ok", text: t_i18n("Webhook created. Waiting for its first delivery.") });
+          void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
+        },
+        onError: (e) => {
+          const refused = unsignedImpact(e);
+          if (refused) {
+            setMessage(null);
+            setImpact(refused);
+            return;
+          }
+          setImpact(null);
+          setMessage({ tone: "error", text: e.message });
+          setManual(true);
+        },
+      },
+    );
   const missing = !integration.webhook_secret_set
     ? t_i18n("No signed webhook reaches XTM One from {name} yet.", { name: integration.name })
     : t_i18n("Waiting for the first delivery from {name}.", { name: integration.name });
@@ -248,34 +305,43 @@ export function SourceWebhookSetup({
           </span>
           <span className="flex h-9 items-center gap-2">
             <Button
-              disabled={!target.trim() || create.isPending}
-              onClick={() =>
-                create.mutate(
-                  {
-                    integrationId: integration.id,
-                    repo: target.trim(),
-                    org: scope === "org",
-                    events: [...GITHUB_CTEM_EVENTS],
-                    ensure_secret: true,
-                  },
-                  {
-                    onSuccess: () => {
-                      setMessage({ tone: "ok", text: t_i18n("Webhook created. Waiting for its first delivery.") });
-                      void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
-                    },
-                    onError: (e) => {
-                      setMessage({ tone: "error", text: e.message });
-                      setManual(true);
-                    },
-                  },
-                )
-              }
+              ref={createRef}
+              disabled={!target.trim() || create.isPending || !!impact}
+              onClick={() => createWebhook(false)}
               data-testid="ctem-path-source-webhook-create"
             >
               {t_i18n("Create the webhook on GitHub")}
             </Button>
             <Button variant="link" size="sm" onClick={() => setManual(true)} data-testid="ctem-path-source-webhook-by-hand">
               {t_i18n("Set it up by hand")}
+            </Button>
+          </span>
+        </span>
+      )}
+      {isAdmin && github && !hook && !manual && impact && (
+        // #2854: signing it stops the deliveries it already receives without a secret; said before anything changes.
+        <span className="flex flex-col gap-2" role="alert" data-testid="ctem-path-source-webhook-unsigned-impact">
+          <span className="flex items-center gap-1.5">
+            <Icon name="triangle-alert" size={16} className="shrink-0 text-feedback-warning-primary" aria-hidden />
+            <span>
+              {t_i18n(
+                "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.",
+                { name: integration.name, webhooks: impact.webhooks, triggers: impact.triggers },
+              )}
+            </span>
+          </span>
+          <span className="flex flex-wrap items-center gap-2">
+            <Button
+              ref={confirmRef}
+              size="sm"
+              disabled={create.isPending}
+              onClick={() => createWebhook(true)}
+              data-testid="ctem-path-source-webhook-confirm-sign"
+            >
+              {t_i18n("Sign and create the webhook")}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={cancelSign} data-testid="ctem-path-source-webhook-cancel-sign">
+              {t_i18n("Cancel")}
             </Button>
           </span>
         </span>
