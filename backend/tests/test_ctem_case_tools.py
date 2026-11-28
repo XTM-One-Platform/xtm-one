@@ -712,6 +712,87 @@ async def test_a_person_answer_is_written_on_the_case(env: SimpleNamespace, monk
     assert [(g.to_value, g.reason, g.evidence) for g in gates] == [("answered", "user-1", "B")]
 
 
+# ── #2930: a failed remediation decision leaves a trace on the case ──
+
+
+async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_remediation_decision as decision_rules
+
+    created = _remediation_env(monkeypatch, pin="wait", threshold=None)
+
+    def _boom(*_args: object, **_kw: object) -> dict[str, Any]:
+        raise ValueError("ask.options is read by a person and holds a UUID")
+
+    monkeypatch.setattr(decision_rules, "decision_ask", _boom)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert answer.startswith("Error: the remediation decision could not be recorded")
+    assert "a note on the case says the decision is still owed" in answer
+    assert f"ctem:remediation:{env.case.id}" in answer
+    assert created == []
+    events = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
+    assert [e.kind for e in events] == ["note"]
+    assert events[0].case_id == env.case.id and events[0].actor == AGENT
+    assert "ctem.remediation.decision" in events[0].reason and "holds a UUID" in events[0].reason
+    assert env.db.commits == 1
+
+
+async def test_an_unexpected_failure_is_noted_by_its_class_only(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_remediation_decision as decision_rules
+
+    _remediation_env(monkeypatch, pin="wait", threshold=None)
+
+    def _boom(*_args: object, **_kw: object) -> dict[str, Any]:
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(decision_rules, "decision_ask", _boom)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert "(an unexpected error)" in answer
+    (note,) = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
+    assert "an unexpected error" in note.reason and "internal detail" not in note.reason
+
+
+async def test_a_failure_before_the_case_is_read_writes_nothing(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _broken(_db: object) -> object:
+        raise RuntimeError("no organization")
+
+    monkeypatch.setattr("app.services.organizations.get_primary", _broken)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert answer.startswith("Error:") and answer.endswith("nothing was changed.")
+    assert env.db.added == [] and env.db.commits == 0
+
+
+def test_a_decision_filed_by_hand_under_the_remediation_key_shows_waiting_on_the_case_page() -> None:
+    """#2930: no gate event on the case, only the item keyed ctem:remediation:<case id>: the page shows it waits."""
+    from app.services import ctem_case_gate_records as gate_records
+
+    case_id = str(uuid.uuid4())
+    assert gate_records.item_keys(case_id)[f"ctem:remediation:{case_id}"] == "ctem.remediation.decision"
+    (record,) = gate_records.resolve(
+        [],
+        [
+            {
+                "gate": "ctem.remediation.decision",
+                "work_item_id": "item-1",
+                "decision": {"status": "open", "created_at": NOW, "ask": {"options": []}},
+            }
+        ],
+    )
+    assert record["key"] == "ctem.remediation.decision" and record["status"] == "waiting"
+    assert record["work_item_id"] == "item-1"
+
+
 # ── #2037: a duplicate is merged by the loop, never deleted ──
 
 
