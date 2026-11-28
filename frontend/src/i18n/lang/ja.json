@@ -20426,6 +20426,7 @@
   "The last sync failed.": "前回の同期に失敗しました。",
   "Check the ticketing integration in the settings.": "設定でチケット連携を確認してください。",
   "Reconnect the Jira integration.": "Jira 連携を再接続してください。",
+  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "設定でチケット管理プロジェクトを修正してください。存在しないか、読み取れません。",
   "Map a Jira status to this case status in the ticketing sync settings.": "チケット同期の設定で、このケースのステータスに Jira のステータスを対応付けてください。",
   "Choose a supported ServiceNow table in the ticketing settings.": "チケット設定で、対応している ServiceNow テーブルを選択してください。",
   "Check the ServiceNow credentials.": "ServiceNow の認証情報を確認してください。",
@@ -22382,5 +22383,10 @@
   "Open the work item": "ワークアイテムを開く",
   "This work item was deleted.": "このワークアイテムは削除されました。",
   "You don't have access to this work item.": "このワークアイテムへのアクセス権がありません。",
-  "Case: {title}": "ケース：{title}"
+  "Case: {title}": "ケース：{title}",
+  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Jira 連携のアカウントに、チケット管理プロジェクトで課題を作成する権限を付与してください。",
+  "Ticketing project not usable": "チケット管理プロジェクトを使用できません",
+  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "設定 > 組織でチケット管理プロジェクトを修正するか、連携のアカウントにそのプロジェクトで課題を作成する権限を付与してください。",
+  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "連携のアカウントは {project} に課題を作成できません。Jira でその権限を付与するか、別のプロジェクトを選択してください。",
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。"
 }
