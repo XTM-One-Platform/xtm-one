@@ -10669,6 +10669,7 @@
   "Exact: {tool}": "そのまま実行：{tool}",
   "Instruction": "指示",
   "View the run": "実行を表示",
+  "This scheduled work item is no longer available.": "このスケジュール済みワークアイテムは利用できなくなりました。",
   "Coming up": "今後の予定",
   "Open in Schedule": "スケジュールで開く",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "今後の予定はありません。チャットでこのエージェントに後で実行することを依頼するか、スケジュールされたアサインメントを設定してください。",
@@ -22353,6 +22354,7 @@
   "Repository (owner/name)": "リポジトリ（owner/name）",
   "owner/name": "owner/name",
   "Webhook created. Waiting for its first delivery.": "Webhook を作成しました。最初の受信を待っています。",
+  "Sign and create the webhook": "署名して Webhook を作成",
   "Create the webhook on GitHub": "GitHub に Webhook を作成",
   "Set it up by hand": "手動で設定",
   "An administrator sets its webhook up.": "管理者が Webhook を設定します。",
@@ -22377,7 +22379,5 @@
   "OpenAEV findings: {count}": "OpenAEV の検出結果: {count}",
   "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
   "Found by: {sources}": "検出元: {sources}",
-  "Open the work item": "ワークアイテムを開く",
-  "This work item was deleted.": "このワークアイテムは削除されました。",
-  "You don't have access to this work item.": "このワークアイテムへのアクセス権がありません。"
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。"
 }
