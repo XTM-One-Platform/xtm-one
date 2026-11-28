@@ -1114,9 +1114,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 case = shown[0]
-                # An option citing a version the case does not carry needs its source (partner 0ae1fa2e).
+                # An option citing a version the case does not carry needs its source (partner 0ae1fa2e),
+                # on a case whose fix is a version only (#2898).
                 fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
-                unbacked = decision_rules.unverified_versions(options, fixed)
+                unbacked = (
+                    decision_rules.unverified_versions(options, fixed)
+                    if decision_rules.checks_versions(case.remediation_kind)
+                    else []
+                )
                 if unbacked and not answered_option:
                     return (
                         f"Refused: the options cite version(s) {', '.join(unbacked)} that this case does not "
@@ -1332,12 +1337,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
+                by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
                     create=bool(create),
                     events=pending,
                     base_url=getattr(app_settings, "frontend_url", "") or "",
+                    by_person=by_person,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)

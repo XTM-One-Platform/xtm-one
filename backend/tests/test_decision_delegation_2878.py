@@ -167,6 +167,8 @@ async def test_the_answer_goes_through_the_router_as_the_administrator_and_is_st
     assert calls[0]["user"] is admin
     assert calls[0]["option"] == "A"
     assert calls[0]["surface"] == "delegate"
+    # #2891: the item trail names the agent as the actor, on behalf of the administrator.
+    assert calls[0]["acting_as"] == "agent CTEM Orchestrator"
     assert "answered by agent CTEM Orchestrator on behalf of Ada Admin" in calls[0]["text"]
     assert result["answered_by"] == "answered by agent CTEM Orchestrator on behalf of Ada Admin"
     assert audits[0]["action"] == delegation.ANSWER_ACTION
