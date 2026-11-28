@@ -73,7 +73,7 @@ import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
 import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
 import { CaseMobilization } from "./ctem/CaseMobilization";
-import { CaseWaitingGates } from "./ctem/CaseWaitingGates";
+import { CaseClosure, CaseScoping } from "./ctem/CasePhaseSections";
 import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind } from "./ctem/case-mobilization";
 import { CaseRunningVersions } from "./ctem/CaseRunningVersions";
 import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
@@ -86,7 +86,6 @@ import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
-import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useAssignments } from "@/hooks/api/useAssignmentApi";
@@ -286,14 +285,7 @@ export default function CtemCaseDetail() {
   );
   // What the loop waits on between runs: its open gate, else the stage the case reached.
   const loopWait = useMemo(
-    () =>
-      caseLoopWait({
-        state: kase?.state,
-        gates: kase?.gates,
-        otherDecisions: kase?.other_decisions,
-        // A New case's place in the catch-up backlog, or its spent asks (#2811).
-        catchUp: kase ? caseCatchUp(kase) : undefined,
-      }),
+    () => caseLoopWait({ state: kase?.state, gates: kase?.gates, otherDecisions: kase?.other_decisions }),
     [kase],
   );
   const loopState = useMemo(() => ({ sources: caseSources(registrations) }), [registrations]);
@@ -926,15 +918,6 @@ export default function CtemCaseDetail() {
         </p>
       )}
 
-      {/* Every waiting decision, whoever works the case (#2464), first: a gate no section owns is answered here. */}
-      <CaseWaitingGates
-        state={kase.state}
-        gates={kase.gates}
-        otherDecisions={kase.other_decisions}
-        history={kase.history}
-        personName={personName}
-      />
-
       {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
         <CaseWorkCard
           work={work}
@@ -946,6 +929,9 @@ export default function CtemCaseDetail() {
 
       <CaseLoopProvider value={loopState}>
         <CaseOpenedBy caseId={kase.id} history={kase.history} />
+
+        {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
+        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
 
         <CaseExploitation entries={kase.exploitation} />
 
@@ -960,6 +946,8 @@ export default function CtemCaseDetail() {
         <CaseTreatmentPlan plan={kase.treatment_plan} />
 
         <CaseMobilization history={kase.history} tickets={kase.tickets} gates={kase.gates} personName={personName} />
+
+        <CaseClosure state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
       <Card>
