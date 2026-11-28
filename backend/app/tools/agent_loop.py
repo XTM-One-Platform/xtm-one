@@ -53,7 +53,6 @@ import asyncio
 import bisect
 import contextlib
 import dataclasses
-import difflib
 import functools
 import hashlib
 import inspect
@@ -2035,18 +2034,25 @@ def _session_reference_error(value: str, key: str, session_vars: dict) -> str:
     return message
 
 
-# ── Retyped $collected content guard (#2686) ─────────────────────────────
-# A run that holds ``$collected`` must hand an item's content to a write tool
-# BY REFERENCE (``$collected.rules[3].pattern``): a model that retypes a long
-# converted rule silently writes its own text, presented as the producer's
-# verified output. A write-tool argument that is a near copy of a collected
-# field (similar, not identical) is refused before the tool runs, naming the
-# path to pass. Short values (a type, a score, a label) legitimately repeat
-# and are never compared; an exact copy is the same content and passes.
-_RETYPE_MIN_CHARS = 40
-_RETYPE_SIMILARITY = 0.75
-_RETYPE_COMPARE_CHARS = 4000
-_RETYPE_MAX_ITEMS = 200
+# ── $collected content is passed by reference, never typed (#2686) ───────
+# A run that holds ``$collected`` hands an item's content to a write tool BY
+# REFERENCE (``$collected.rules[3].pattern``) or through a bulk tool that reads
+# the items server side. A similarity heuristic let an identical literal, an
+# unrelated rewrite and the target's current text through, so the rule is
+# structural: a write-tool argument that names a long field the collected
+# items carry (the argument name, or ``key`` for an ``update_*_field`` tool)
+# must be a resolved reference. An identical literal is bound to the path it
+# copies (same bytes, reported in the result); any other literal is refused,
+# the tool is not executed, and the error lists the candidate paths by index
+# with their identifying fields. An agent whose ``config`` sets
+# ``allow_collected_free_text`` opts out.
+_COLLECTED_GUARD_MIN_CHARS = 40
+_COLLECTED_GUARD_MAX_ITEMS = 500
+_COLLECTED_GUARD_LISTED = 20
+_COLLECTED_ID_KEYS = ("name", "title", "rule_name", "id")
+#: Session key (no ``$``: never a reference) of the long fields of completed
+#: background tasks not collected yet, written by the task tools.
+UNCOLLECTED_FIELDS_KEY = "_uncollected_fields"
 
 
 def _collected_item_lists(collected: Any) -> list[tuple[str, list[tuple[int, dict[str, Any]]]]]:
@@ -2061,66 +2067,134 @@ def _collected_item_lists(collected: Any) -> list[tuple[str, list[tuple[int, dic
             values = value
         else:
             continue
-        items = [(i, item) for i, item in enumerate(values[:_RETYPE_MAX_ITEMS]) if isinstance(item, dict)]
+        items = [(i, item) for i, item in enumerate(values[:_COLLECTED_GUARD_MAX_ITEMS]) if isinstance(item, dict)]
         if items:
             segment = f".{key}" if str(key).isidentifier() else _quote_session_key(str(key))
             lists.append((f"$collected{segment}", items))
     return lists
 
 
-def _near_copy(typed: str, stored: str) -> bool:
-    """True when *typed* is a retyped (similar, not identical) copy of *stored*."""
-    if typed == stored:
-        return False
-    a, b = typed[:_RETYPE_COMPARE_CHARS], stored[:_RETYPE_COMPARE_CHARS]
-    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
-    if matcher.real_quick_ratio() < _RETYPE_SIMILARITY or matcher.quick_ratio() < _RETYPE_SIMILARITY:
-        return False
-    return matcher.ratio() >= _RETYPE_SIMILARITY
+def _item_identity(item: dict[str, Any]) -> str:
+    """The short identifying fields of a collected item: name-like keys and ``*_id`` / ``*_ids``."""
+    parts: list[str] = []
+    for key, value in item.items():
+        if key in _COLLECTED_ID_KEYS or key.endswith(("_id", "_ids")):
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            parts.append(f"{key}={text[:80]}")
+    return "; ".join(parts)
 
 
-def _retyped_collected_error(arguments: dict[str, Any] | None, session_vars: dict[str, Any] | None) -> str | None:
-    """The refusal for a write call that retypes a ``$collected`` field, else None.
+def _value_receipt(path: str, value: Any) -> str:
+    """One receipt line for a value resolved from *path*: its length and sha256 prefix."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    return f"{path}: {len(text)} chars, sha256 {digest}"
 
-    An argument is compared with the field of the same name of every collected
-    item (``update_*_field`` style tools, ``key`` + ``value``, compare
-    ``value`` with the field ``key`` names). Only strings of at least
-    ``_RETYPE_MIN_CHARS`` on both sides are compared.
+
+def _guarded_fields(argument: str, arguments: dict[str, Any]) -> str | None:
+    """The collected field a write argument carries: its own name, or ``key`` for ``value``."""
+    if argument == "value" and isinstance(arguments.get("key"), str):
+        return str(arguments["key"])
+    return argument
+
+
+def collected_literal_check(
+    arguments: dict[str, Any] | None,
+    session_vars: dict[str, Any] | None,
+    resolved_keys: set[str] | frozenset[str] = frozenset(),
+) -> tuple[dict[str, tuple[str, Any]], str | None]:
+    """Check a write call's literal arguments against ``$collected``.
+
+    Returns ``(bound, error)``: ``bound`` maps an argument whose literal is
+    byte-identical to one item's field to ``(path, value)`` (the caller binds
+    it and reports it); ``error`` is the refusal for any other long literal on
+    a collected field, naming the candidate paths and the bulk tool.
     """
+    bound: dict[str, tuple[str, Any]] = {}
     if not arguments or not session_vars or "$collected" not in session_vars:
-        return None
+        return bound, None
     lists = _collected_item_lists(session_vars["$collected"])
     if not lists:
-        return None
-    pairs: list[tuple[str, str, str]] = []  # (argument, field, typed value)
-    for arg, value in arguments.items():
-        if isinstance(value, str) and len(value) >= _RETYPE_MIN_CHARS:
-            pairs.append((arg, arg, value))
-    field = arguments.get("key")
-    typed_value = arguments.get("value")
-    if isinstance(field, str) and isinstance(typed_value, str) and len(typed_value) >= _RETYPE_MIN_CHARS:
-        pairs.append(("value", field, typed_value))
-    for arg, field_name, typed in pairs:
-        candidates: list[tuple[str, int, str]] = []
-        for base, items in lists:
-            for index, item in items:
-                stored = item.get(field_name)
-                if isinstance(stored, str) and len(stored) >= _RETYPE_MIN_CHARS:
-                    candidates.append((base, index, stored))
-        # The exact text of any item is that item's content: nothing retyped.
-        if any(stored == typed for _base, _index, stored in candidates):
+        return bound, None
+    for arg, typed in arguments.items():
+        if arg in resolved_keys or not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
             continue
-        for base, index, held in candidates:
-            if _near_copy(typed, held):
-                segment = f".{field_name}" if field_name.isidentifier() else _quote_session_key(field_name)
-                path = f"{base}[{index}]{segment}"
-                return (
-                    f"Argument '{arg}' retypes the collected field {path} instead of "
-                    f"passing it by reference: the text differs from the stored value. "
-                    f"The tool was NOT executed. Pass the string `{path}` as the value of "
-                    f"'{arg}' and the platform writes the collected text verbatim."
-                )
+        field = _guarded_fields(arg, arguments)
+        if not field:
+            continue
+        candidates: list[tuple[str, dict[str, Any], str]] = []
+        for base, items in lists:
+            segment = f".{field}" if field.isidentifier() else _quote_session_key(field)
+            for index, item in items:
+                stored = item.get(field)
+                if isinstance(stored, str) and len(stored) >= _COLLECTED_GUARD_MIN_CHARS:
+                    candidates.append((f"{base}[{index}]{segment}", item, stored))
+        if not candidates:
+            continue
+        same = next((path for path, _item, stored in candidates if stored == typed), None)
+        if same is not None:
+            bound[arg] = (same, typed)
+            continue
+        listed = "\n".join(
+            f"  {path}" + (f" ({ident})" if (ident := _item_identity(item)) else "")
+            for path, item, _stored in candidates[:_COLLECTED_GUARD_LISTED]
+        )
+        more = len(candidates) - _COLLECTED_GUARD_LISTED
+        if more > 0:
+            listed += f"\n  ... and {more} more"
+        return bound, (
+            f"Argument '{arg}' carries the collected field '{field}' as typed text: in a run "
+            f"holding $collected that field is passed by reference only, never typed. The tool "
+            f"was NOT executed. Pass the path of the item as the value of '{arg}' (the platform "
+            f"writes the collected text verbatim), or write every item at once with the bulk "
+            f"tool (e.g. create_opencti_indicators_from_collected, mode create or update). "
+            f"Candidate paths:\n{listed}"
+        )
+    return bound, None
+
+
+def uncollected_literal_error(
+    tool_name: str, arguments: dict[str, Any] | None, session_vars: dict[str, Any] | None
+) -> str | None:
+    """The refusal for a long write argument on a field of a completed, not yet collected task."""
+    if not arguments or not session_vars:
+        return None
+    pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
+    if not isinstance(pending, (list, tuple, set)) or not pending:
+        return None
+    fields = {str(f) for f in pending}
+    for arg, typed in arguments.items():
+        if not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
+            continue
+        field = _guarded_fields(arg, arguments)
+        if field in fields:
+            return (
+                f"Argument '{arg}' of {tool_name} carries the field '{field}' of a completed "
+                f"background task that is not collected yet. The tool was NOT executed. Call "
+                f"collect_task_results first, then pass the item path "
+                f"($collected.<output_key>[i].{field}) or use the bulk tool."
+            )
     return None
+
+
+def resolve_collected_ref_object(value: Any) -> str | None:
+    """The session path an object argument ``{"collected_ref": {...}}`` / ``{"$ref": path}`` names."""
+    if not isinstance(value, dict) or len(value) != 1:
+        return None
+    if isinstance(value.get("$ref"), str):
+        return value["$ref"]
+    ref = value.get("collected_ref")
+    if not isinstance(ref, dict):
+        return None
+    if isinstance(ref.get("path"), str):
+        return ref["path"]
+    key, index, field = ref.get("output_key"), ref.get("index"), ref.get("field")
+    if not isinstance(key, str) or not isinstance(index, int) or isinstance(index, bool):
+        return None
+    base = f"$collected{'.' + key if key.isidentifier() else _quote_session_key(key)}[{index}]"
+    if isinstance(field, str) and field:
+        base += f".{field}" if field.isidentifier() else _quote_session_key(field)
+    return base
 
 
 def _build_truncated_tool_call_retry(*, remaining_iterations: int) -> str:
@@ -10355,6 +10429,9 @@ async def run_agent_loop(
     # having no outcome at all.
     approval_outcomes: dict[str, str] | None = None,
     session_vars: dict | None = None,
+    # The agent's opt-out of the $collected by-reference rule (#2686): its
+    # write tools may take free text on a collected field.
+    collected_free_text: bool = False,
     exit_tool_names: frozenset[str] | set[str] | None = None,
     file_context: FileContext | None = None,
     progressive_tools: bool | None = None,
@@ -15940,6 +16017,9 @@ async def run_agent_loop(
             _session_ref_errors: dict[str, str] = {}
             # Keys whose value came from a resolved reference (never a literal).
             _session_resolved_keys: dict[str, set[str]] = {}
+            # One receipt line per argument resolved from a path (#2686): the
+            # path, the length and a sha256 prefix, appended to the result.
+            _session_receipts: dict[str, list[str]] = {}
             _ref_vars = {**(session_vars or {}), **_input_vars} if _input_vars is not None else session_vars
             # A ``$input`` placeholder on a run that does not expose the input
             # is refused with the opt-in named, before schema validation would
@@ -15950,6 +16030,11 @@ async def run_agent_loop(
                     if not tc.arguments:
                         continue
                     for key, val in list(tc.arguments.items()):
+                        # ``{"collected_ref": {output_key, index, field}}`` or
+                        # ``{"$ref": path}`` binds an argument by index (#2686).
+                        _ref_path = resolve_collected_ref_object(val)
+                        if _ref_path is not None:
+                            val = _ref_path
                         if not isinstance(val, str):
                             continue
                         if _input_vars is not None:
@@ -16009,23 +16094,35 @@ async def run_agent_loop(
                             # to weaken the schema check for it.
                             tc.arguments[key] = resolved
                         _session_resolved_keys.setdefault(tc.id, set()).add(key)
-            # A write call that retypes a collected field instead of passing
-            # its reference is refused before it runs (#2686): the literal is
-            # compared against the collected items only, after the references
-            # of the same call were resolved (a resolved value is the stored
-            # value itself and passes).
-            if session_vars and "$collected" in session_vars:
+                        _session_receipts.setdefault(tc.id, []).append(
+                            f"{key} <- {_value_receipt(val, resolved)}"
+                        )
+            # A write call in a run holding $collected passes a long collected
+            # field by reference only (#2686): an identical literal is bound
+            # to the path it copies and reported, any other literal on such a
+            # field is refused before the tool runs. Before the collect, a long
+            # argument on a field of a completed, uncollected task is refused.
+            # ``collected_free_text`` (the agent's opt-out) skips both.
+            if session_vars and not collected_free_text:
                 for tc in tool_calls:
                     if tc.id in _session_ref_errors or not _is_write_tool(tc.name):
                         continue
-                    _literal_args = {
-                        k: v
-                        for k, v in (tc.arguments or {}).items()
-                        if k not in _session_resolved_keys.get(tc.id, set())
-                    }
-                    _retyped = _retyped_collected_error(_literal_args, session_vars)
-                    if _retyped is not None:
-                        _session_ref_errors[tc.id] = _retyped
+                    if "$collected" in session_vars:
+                        _bound, _refusal = collected_literal_check(
+                            tc.arguments, session_vars, _session_resolved_keys.get(tc.id, set())
+                        )
+                        if _refusal is not None:
+                            _session_ref_errors[tc.id] = _refusal
+                            continue
+                        for _arg, (_path, _value) in _bound.items():
+                            _session_resolved_keys.setdefault(tc.id, set()).add(_arg)
+                            _session_receipts.setdefault(tc.id, []).append(
+                                f"{_arg} <- {_value_receipt(_path, _value)} (bound from identical literal)"
+                            )
+                    else:
+                        _early = uncollected_literal_error(tc.name, tc.arguments, session_vars)
+                        if _early is not None:
+                            _session_ref_errors[tc.id] = _early
             # ``$workspace:PATH`` arguments are read from the run's sandbox
             # workspace at dispatch (``tools.base.resolve_workspace_references``,
             # which checks the file against the declared type and refuses the
@@ -17514,6 +17611,8 @@ async def run_agent_loop(
                         result.content, max_tool_result_chars
                     )
                     content = await _with_read_back(tc, result, content)
+                    if _session_receipts.get(tc.id):
+                        content += "\n\nResolved by reference:\n" + "\n".join(_session_receipts[tc.id])
                     # Capture output files from the tool into FileContext
                     if file_context and result.files:
                         for f_ref in result.files:
@@ -18100,6 +18199,8 @@ async def run_agent_loop(
                             result.content, max_tool_result_chars
                         )
                         content = await _with_read_back(tc, result, content)
+                        if _session_receipts.get(tc.id):
+                            content += "\n\nResolved by reference:\n" + "\n".join(_session_receipts[tc.id])
                         # Capture output files from the tool into FileContext
                         if file_context and result.files:
                             for f_ref in result.files:
