@@ -2092,6 +2092,28 @@ def _value_receipt(path: str, value: Any) -> str:
     return f"{path}: {len(text)} chars, sha256 {digest}"
 
 
+def _with_receipts(content: str, receipts: list[str] | None) -> str:
+    """*content* with the 'Resolved by reference' receipt lines of its call (#2686).
+
+    A JSON object result stays parseable: the lines go under its
+    ``resolved_by_reference`` key. Any other JSON value is left as is (no key to
+    hold them); a text result gets them appended as a block.
+    """
+    if not receipts:
+        return content
+    stripped = content.strip()
+    if stripped[:1] in ("{", "[") or stripped in ("true", "false", "null"):
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            parsed = None
+        else:
+            if isinstance(parsed, dict):
+                return json.dumps({**parsed, "resolved_by_reference": receipts}, ensure_ascii=False, default=str)
+            return content
+    return content + "\n\nResolved by reference:\n" + "\n".join(receipts)
+
+
 #: A literal at least this similar to an item's field is a copy of it (#2686).
 _COLLECTED_RESEMBLANCE = 0.6
 #: Characters compared for resemblance (bounds the difflib cost).
@@ -17700,8 +17722,7 @@ async def run_agent_loop(
                         result.content, max_tool_result_chars
                     )
                     content = await _with_read_back(tc, result, content)
-                    if _session_receipts.get(tc.id):
-                        content += "\n\nResolved by reference:\n" + "\n".join(_session_receipts[tc.id])
+                    content = _with_receipts(content, _session_receipts.get(tc.id))
                     # Capture output files from the tool into FileContext
                     if file_context and result.files:
                         for f_ref in result.files:
@@ -18288,8 +18309,7 @@ async def run_agent_loop(
                             result.content, max_tool_result_chars
                         )
                         content = await _with_read_back(tc, result, content)
-                        if _session_receipts.get(tc.id):
-                            content += "\n\nResolved by reference:\n" + "\n".join(_session_receipts[tc.id])
+                        content = _with_receipts(content, _session_receipts.get(tc.id))
                         # Capture output files from the tool into FileContext
                         if file_context and result.files:
                             for f_ref in result.files:

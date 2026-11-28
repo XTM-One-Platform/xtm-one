@@ -131,3 +131,15 @@ async def test_loop_fills_items_from_collected_byte_identical(monkeypatch) -> No
     results = [m.content for m in messages if m.role == "tool" and m.tool_call_id == "b1"]
     assert results and results[0].startswith("created 13")
     assert "items <- $collected.rules: " in results[0]
+
+
+def test_the_receipt_keeps_a_json_result_parseable() -> None:
+    from app.tools.agent_loop import _with_receipts
+
+    lines = ["pattern <- $collected.rules[0].pattern: 80 chars, sha256 0123456789ab"]
+    shown = json.loads(_with_receipts('{"valid": false}', lines))
+    assert shown == {"valid": False, "resolved_by_reference": lines}
+    assert _with_receipts("[1, 2]", lines) == "[1, 2]"
+    assert _with_receipts("stored", lines) == "stored\n\nResolved by reference:\n" + lines[0]
+    assert _with_receipts("{not json", lines).endswith(lines[0])
+    assert _with_receipts("stored", None) == "stored"
