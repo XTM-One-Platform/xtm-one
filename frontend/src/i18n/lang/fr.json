@@ -22379,5 +22379,6 @@
   "OpenAEV findings: {count}": "Résultats OpenAEV : {count}",
   "Software inventory: {count}": "Inventaire logiciel : {count}",
   "Found by: {sources}": "Trouvé par : {sources}",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} reçoit déjà des livraisons non signées ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# déclencheur d’affectation} other {# déclencheurs d’affectation}}). Une fois le secret créé, ces livraisons ne sont plus acceptées tant qu’elles ne portent pas le nouveau secret."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} reçoit déjà des livraisons non signées ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# déclencheur d’affectation} other {# déclencheurs d’affectation}}). Une fois le secret créé, ces livraisons ne sont plus acceptées tant qu’elles ne portent pas le nouveau secret.",
+  "Case: {title}": "Cas : {title}"
 }

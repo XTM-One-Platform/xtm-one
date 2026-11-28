@@ -22379,5 +22379,6 @@
   "OpenAEV findings: {count}": "OpenAEV の検出結果: {count}",
   "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
   "Found by: {sources}": "検出元: {sources}",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。"
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。",
+  "Case: {title}": "ケース：{title}"
 }
