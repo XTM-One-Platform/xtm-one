@@ -22382,6 +22382,5 @@
   "Open the work item": "Open the work item",
   "This work item was deleted.": "This work item was deleted.",
   "You don't have access to this work item.": "You don't have access to this work item.",
-  "Named in evidence, not in inventory": "Named in evidence, not in inventory",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold."
+  "Case: {title}": "Case: {title}"
 }
