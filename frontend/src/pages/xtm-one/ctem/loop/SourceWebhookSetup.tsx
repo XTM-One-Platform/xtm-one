@@ -18,6 +18,7 @@ import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { CtemSignalPathSource, CtemSourceIntegration } from "@/hooks/api/useCtemSignalsApi";
 import { useAuthConfig } from "@/hooks/api/useAuthApi";
@@ -67,49 +68,56 @@ function ManualSteps({
   const github = source.provider === "github";
   const url = `${(auth?.base_url || platformOrigin()).replace(/\/$/, "")}/api/hooks/integrations/${integration.id}`;
   return (
+    // Each step stays a list item (its number shows); its layout lives on an inner wrapper (#2822, UX round 1 B4).
     <ol className="flex list-decimal flex-col gap-2 pl-5" data-testid="ctem-path-source-webhook-manual">
-      <li className="flex flex-col gap-1">
-        <span>{t_i18n("Payload URL")}</span>
-        <CopyableUrl url={url} />
+      <li>
+        <div className="flex flex-col gap-1">
+          <span>{t_i18n("Payload URL")}</span>
+          <CopyableUrl url={url} />
+        </div>
       </li>
-      <li className="flex flex-col gap-1">
-        <span>{t_i18n("Secret")}</span>
-        {secret ? (
-          <span className="flex items-center gap-2" data-testid="ctem-path-source-webhook-secret">
-            <code className="flex-1 rounded-sm bg-elevation-hover px-2.5 py-1.5 font-mono-plex break-all select-all">{secret}</code>
-            <CopyIconButton value={secret} label={t_i18n("Copy the secret")} className="shrink-0" />
-          </span>
-        ) : integration.webhook_secret_set ? (
-          <span className="text-default-secondary">{t_i18n("Paste the webhook secret set on the integration.")}</span>
-        ) : github && isAdmin ? (
-          <span className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={generate.isPending}
-              onClick={() =>
-                generate.mutate(
-                  { integrationId: integration.id },
-                  { onSuccess: (r) => setSecret(r.webhook_secret), onError: (e) => setError(e.message) },
-                )
-              }
-              data-testid="ctem-path-source-webhook-generate-secret"
-            >
-              {t_i18n("Generate the secret")}
-            </Button>
-            <span className="text-default-secondary">{t_i18n("Shown once: copy it before you leave.")}</span>
-          </span>
-        ) : (
-          <span className="text-default-secondary">{t_i18n("Set a webhook secret on the integration, then paste it on the provider.")}</span>
-        )}
+      <li>
+        <div className="flex flex-col gap-1">
+          <span>{t_i18n("Secret")}</span>
+          {secret ? (
+            <span className="flex items-center gap-2" data-testid="ctem-path-source-webhook-secret">
+              <code className="flex-1 rounded-sm bg-elevation-hover px-2.5 py-1.5 font-mono-plex break-all select-all">{secret}</code>
+              <CopyIconButton value={secret} label={t_i18n("Copy the secret")} className="shrink-0" />
+            </span>
+          ) : integration.webhook_secret_set ? (
+            <span className="text-default-secondary">{t_i18n("Paste the webhook secret set on the integration.")}</span>
+          ) : github && isAdmin ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={generate.isPending}
+                onClick={() =>
+                  generate.mutate(
+                    { integrationId: integration.id },
+                    { onSuccess: (r) => setSecret(r.webhook_secret), onError: (e) => setError(e.message) },
+                  )
+                }
+                data-testid="ctem-path-source-webhook-generate-secret"
+              >
+                {t_i18n("Generate the secret")}
+              </Button>
+              <span className="text-default-secondary">{t_i18n("Shown once: copy it before you leave.")}</span>
+            </span>
+          ) : (
+            <span className="text-default-secondary">{t_i18n("Set a webhook secret on the integration, then paste it on the provider.")}</span>
+          )}
+        </div>
       </li>
       <li>
         {t_i18n("Content type")}: <code className="text-accent">application/json</code>
       </li>
       {github && (
-        <li className="flex flex-col gap-1">
-          <span>{t_i18n("Events to tick")}</span>
-          <span className="font-mono-plex text-default-secondary">{GITHUB_CTEM_EVENTS.join(", ")}</span>
+        <li>
+          <div className="flex flex-col gap-1">
+            <span>{t_i18n("Events to tick")}</span>
+            <span className="font-mono-plex text-default-secondary">{GITHUB_CTEM_EVENTS.join(", ")}</span>
+          </div>
         </li>
       )}
       {error && (
@@ -210,56 +218,66 @@ export function SourceWebhookSetup({
         </span>
       )}
       {isAdmin && github && !hook && !manual && (
+        // Labels above the fields; the fields and the actions share one 36 px row, so every control sits on one centre
+        // line (#2822, UX round 1 B2 and B3).
         <span className="flex flex-wrap items-end gap-2" data-testid="ctem-path-source-webhook-create-form">
-          <Select value={scope} onValueChange={(v) => setScope(v as "repo" | "org")}>
-            <SelectTrigger id={ids.scope} className="w-40 shrink-0" aria-label={t_i18n("Where")} data-testid="ctem-path-source-webhook-scope">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="org">{t_i18n("Organization")}</SelectItem>
-              <SelectItem value="repo">{t_i18n("Repository")}</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            id={ids.target}
-            className="w-64 min-w-0"
-            aria-label={scope === "org" ? t_i18n("Organization login") : t_i18n("Repository (owner/name)")}
-            placeholder={scope === "org" ? t_i18n("Organization login") : t_i18n("owner/name")}
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            data-testid="ctem-path-source-webhook-target"
-          />
-          <Button
-            size="sm"
-            disabled={!target.trim() || create.isPending}
-            onClick={() =>
-              create.mutate(
-                {
-                  integrationId: integration.id,
-                  repo: target.trim(),
-                  org: scope === "org",
-                  events: [...GITHUB_CTEM_EVENTS],
-                  ensure_secret: true,
-                },
-                {
-                  onSuccess: () => {
-                    setMessage({ tone: "ok", text: t_i18n("Webhook created. Waiting for its first delivery.") });
-                    void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
+          <span className="flex w-40 shrink-0 flex-col gap-1">
+            <Label id={`${ids.scope}-label`}>{t_i18n("Where")}</Label>
+            <Select value={scope} onValueChange={(v) => setScope(v as "repo" | "org")}>
+              <SelectTrigger id={ids.scope} aria-labelledby={`${ids.scope}-label`} data-testid="ctem-path-source-webhook-scope">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="org">{t_i18n("Organization")}</SelectItem>
+                <SelectItem value="repo">{t_i18n("Repository")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </span>
+          <span className="flex w-64 min-w-0 flex-col gap-1">
+            <Label id={`${ids.target}-label`}>
+              {scope === "org" ? t_i18n("Organization login") : t_i18n("Repository (owner/name)")}
+            </Label>
+            <Input
+              id={ids.target}
+              aria-labelledby={`${ids.target}-label`}
+              placeholder={scope === "org" ? undefined : t_i18n("owner/name")}
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              data-testid="ctem-path-source-webhook-target"
+            />
+          </span>
+          <span className="flex h-9 items-center gap-2">
+            <Button
+              disabled={!target.trim() || create.isPending}
+              onClick={() =>
+                create.mutate(
+                  {
+                    integrationId: integration.id,
+                    repo: target.trim(),
+                    org: scope === "org",
+                    events: [...GITHUB_CTEM_EVENTS],
+                    ensure_secret: true,
                   },
-                  onError: (e) => {
-                    setMessage({ tone: "error", text: e.message });
-                    setManual(true);
+                  {
+                    onSuccess: () => {
+                      setMessage({ tone: "ok", text: t_i18n("Webhook created. Waiting for its first delivery.") });
+                      void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
+                    },
+                    onError: (e) => {
+                      setMessage({ tone: "error", text: e.message });
+                      setManual(true);
+                    },
                   },
-                },
-              )
-            }
-            data-testid="ctem-path-source-webhook-create"
-          >
-            {t_i18n("Create the webhook on GitHub")}
-          </Button>
-          <Button variant="link" size="sm" onClick={() => setManual(true)} data-testid="ctem-path-source-webhook-by-hand">
-            {t_i18n("Set it up by hand")}
-          </Button>
+                )
+              }
+              data-testid="ctem-path-source-webhook-create"
+            >
+              {t_i18n("Create the webhook on GitHub")}
+            </Button>
+            <Button variant="link" size="sm" onClick={() => setManual(true)} data-testid="ctem-path-source-webhook-by-hand">
+              {t_i18n("Set it up by hand")}
+            </Button>
+          </span>
         </span>
       )}
       {message && (

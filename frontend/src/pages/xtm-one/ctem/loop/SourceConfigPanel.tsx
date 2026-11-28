@@ -144,8 +144,9 @@ function ConfigSection({ title, testId, children }: { title: string; testId: str
       data-testid={testId}
       aria-label={title}
     >
-      {/* The title sits on the centre line of the section's first row (#2822): rows are 2rem high. */}
-      <h3 className="flex min-h-8 items-center font-medium">{title}</h3>
+      {/* The title sits on the centre line of the section's first row (#2822): rows are 2rem high, and self-start keeps
+          the title 2rem high instead of stretching it to the whole section. */}
+      <h3 className="flex min-h-8 items-center self-start font-medium">{title}</h3>
       <div className="flex min-w-0 flex-col gap-1.5">{children}</div>
     </section>
   );
@@ -216,7 +217,7 @@ function FeedChips({
                 data-current={false}
                 data-path={f.path}
               >
-                <Chip label={f.label} severity="neutral" className="max-w-none shrink-0 cursor-pointer whitespace-nowrap" />
+                <Chip label={f.label} severity="neutral" className="shrink-0 cursor-pointer whitespace-nowrap" />
               </button>
             </Tip>
           );
@@ -234,7 +235,7 @@ function FeedChips({
             {/* The full label in the tooltip when the chip is cut (#2822). */}
             <Tip content={f.label}>
               <span className="inline-flex min-w-0">
-                <Chip label={f.label} severity={current ? "info" : "neutral"} className="max-w-none shrink-0 whitespace-nowrap" />
+                <Chip label={f.label} severity={current ? "info" : "neutral"} className="shrink-0 whitespace-nowrap" />
               </span>
             </Tip>
             {current && <span className="sr-only">{t_i18n("This path")}</span>}
@@ -468,13 +469,16 @@ export function SourceConfig({
           {feeds.length > 1 && (
             <span className="flex min-w-0 flex-col gap-1" data-testid="ctem-path-source-shared">
               <FeedChips pathId={path.id} feeds={feeds} onOpenPath={onOpenPath} />
-              <span className="text-default-secondary">
-                {provisioned
-                  ? t_i18n("Turning off Provisioned stops all of them.")
-                  : passField
-                    ? t_i18n("Turning off the scheduled pass stops all of them.")
-                    : t_i18n("It feeds each of these paths.")}
-              </span>
+              {/* One plain line: when the path switch shows, its note already says the source feeds the others. */}
+              {(provisioned || passField || !canExclude(source)) && (
+                <span className="text-default-secondary">
+                  {provisioned
+                    ? t_i18n("Turning off Provisioned stops all of them.")
+                    : passField
+                      ? t_i18n("Turning off the scheduled pass stops all of them.")
+                      : t_i18n("It feeds each of these paths.")}
+                </span>
+              )}
             </span>
           )}
           {canExclude(source) && (
