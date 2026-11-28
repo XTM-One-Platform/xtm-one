@@ -10669,6 +10669,7 @@
   "Exact: {tool}": "Exact : {tool}",
   "Instruction": "Instruction",
   "View the run": "Voir l'exécution",
+  "This scheduled work item is no longer available.": "Cet élément de travail planifié n'est plus disponible.",
   "Coming up": "À venir",
   "Open in Schedule": "Ouvrir dans Planification",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Rien à venir. Demandez à cet agent, dans un chat, de faire quelque chose plus tard, ou donnez-lui une assignation planifiée.",
@@ -22368,7 +22369,13 @@
   "Start with {source}": "Commencer par {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "Une source à vous : n’importe quel outil envoie du JSON signé à sa propre URL, reliée à ce chemin.",
   "Add a custom webhook source": "Ajouter une source webhook personnalisée",
-  "Open the work item": "Ouvrir l’élément de travail",
-  "This work item was deleted.": "Cet élément de travail a été supprimé.",
-  "You don't have access to this work item.": "Vous n’avez pas accès à cet élément de travail."
+  "No case is open yet: cases open when the loop confirms an exposure.": "Aucun cas ouvert pour l'instant : un cas s'ouvre quand la boucle confirme une exposition.",
+  "This layer needs a setting that is not filled yet. Set it in Settings > Organization.": "Cette couche dépend d'un paramètre pas encore renseigné. Renseignez-le dans Paramètres > Organisation.",
+  "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.": "Aucun résultat OpenAEV ni aucun logiciel de votre inventaire ne relie encore ces vulnérabilités à vos actifs. Vérifiez les logiciels de vos actifs dans CTEM > Inventaire.",
+  "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.": "Cette couche compte les vulnérabilités des logiciels que vous utilisez, et aucun inventaire logiciel n'est renseigné. Ajoutez-le dans Paramètres > Organisation.",
+  "The cases could not be read. They are read again when the page refreshes.": "Les cas n'ont pas pu être lus. Ils sont relus au rafraîchissement de la page.",
+  "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI n'a pas répondu à ce décompte lors de la dernière lecture. Il est relu au prochain rafraîchissement.",
+  "OpenAEV findings: {count}": "Résultats OpenAEV : {count}",
+  "Software inventory: {count}": "Inventaire logiciel : {count}",
+  "Found by: {sources}": "Trouvé par : {sources}"
 }
