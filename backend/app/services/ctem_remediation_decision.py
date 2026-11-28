@@ -177,6 +177,30 @@ def _check_effect_room(option: RemediationOption) -> None:
 #: A version an option's text cites: "9.10.0", "v7.2.6" (two dotted numbers at least),
 #: also when a sentence ends on it ("Upgrade to 9.10.0.").
 _VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+){1,3})(?!\w|\.\d)")
+#: What follows a dotted number that makes it an address, never a version: a CIDR prefix
+#: ("10.0.0.0/24") or a port ("10.0.0.5:443") (#2898).
+_ADDRESS_TAIL = re.compile(r"[/:]\d")
+#: The remediation kinds whose fix is a version, the only ones the version guard reads (#2898):
+#: a ``restore_control`` or ``config`` case has no fixed version to compare an option with.
+VERSIONED_KINDS: tuple[str, ...] = ("upgrade", "patch")
+
+
+def _is_address_or_date(token: str, tail: str) -> bool:
+    """Whether a dotted number is an IPv4 literal, a CIDR, a host:port or a dd.mm.yyyy date (#2898)."""
+    if _ADDRESS_TAIL.match(tail):
+        return True
+    parts = token.split(".")
+    if len(parts) == 4 and all(len(p) <= 3 and int(p) <= 255 for p in parts):
+        return True
+    if len(parts) == 3:
+        day, month, year = (int(p) for p in parts)
+        return len(parts[2]) == 4 and 1 <= day <= 31 and 1 <= month <= 12 and 1900 <= year <= 2199
+    return False
+
+
+def checks_versions(remediation_kind: str | None) -> bool:
+    """Whether the version guard applies to a case of this remediation kind (#2898)."""
+    return (remediation_kind or "") in VERSIONED_KINDS
 
 
 def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
@@ -184,7 +208,8 @@ def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
 
     An option whose text names a version the case does not know is a claim no source backs:
     "upgrade to 9.10.0" on a case whose fixed version is unknown. An option that gives
-    ``version_source`` (the advisory or release note it read) is taken as backed.
+    ``version_source`` (the advisory or release note it read) is taken as backed. An IPv4
+    address, a CIDR, a host:port or a dd.mm.yyyy date is not a version (#2898).
     """
     known = {v.strip().lstrip("vV") for v in fixed if v and v.strip()}
     out: list[str] = []
@@ -193,6 +218,8 @@ def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
             continue
         text = " ".join(str(item.get(k) or "") for k in ("label", "residual_risk", "runbook"))
         for match in _VERSION.finditer(text):
+            if _is_address_or_date(match.group(1), text[match.end() : match.end() + 2]):
+                continue
             if match.group(1) not in known and match.group(1) not in out:
                 out.append(match.group(1))
     return out

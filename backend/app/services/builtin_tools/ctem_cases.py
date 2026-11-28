@@ -1114,9 +1114,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 case = shown[0]
-                # An option citing a version the case does not carry needs its source (partner 0ae1fa2e).
+                # An option citing a version the case does not carry needs its source (partner 0ae1fa2e),
+                # on a case whose fix is a version only (#2898).
                 fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
-                unbacked = decision_rules.unverified_versions(options, fixed)
+                unbacked = (
+                    decision_rules.unverified_versions(options, fixed)
+                    if decision_rules.checks_versions(case.remediation_kind)
+                    else []
+                )
                 if unbacked and not answered_option:
                     return (
                         f"Refused: the options cite version(s) {', '.join(unbacked)} that this case does not "
