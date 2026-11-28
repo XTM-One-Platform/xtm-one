@@ -1352,31 +1352,6 @@ async def _aev_cve_assets(
             return by_cve
 
 
-async def _octi_named_count(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    layer_filter: dict[str, Any] | None,
-    names: list[str],
-    user_id: str,
-) -> int | None:
-    """How many vulnerabilities of the layer *layer_filter* counts carry one of *names*, ``None`` when unread."""
-    specs: list[tuple[str, list[str], dict[str, Any] | None]] = []
-    for start in range(0, len(names), _EXPOSED_NAME_CHUNK):
-        named = {"key": ["name"], "values": names[start : start + _EXPOSED_NAME_CHUNK]}
-        specs.append(
-            (
-                f"chunk{start}",
-                ["Vulnerability"],
-                {"mode": "and", "filters": [named], "filterGroups": [layer_filter] if layer_filter else []},
-            )
-        )
-    counts = await _octi_multi_counts(client, base_url, headers, specs, user_id)
-    if any(key not in counts for key, _t, _f in specs):
-        return None
-    return sum(counts.values())
-
-
 async def _inventory_software_ids(
     client: httpx.AsyncClient,
     base_url: str,
@@ -1413,10 +1388,13 @@ def _exposed_filter(
         )
     if not either:
         return None
+    kept = [layer_filter] if layer_filter else []
+    if len(either) == 1:
+        return {"mode": "and", "filters": either, "filterGroups": kept}
     return {
         "mode": "and",
         "filters": [],
-        "filterGroups": [{"mode": "or", "filters": either, "filterGroups": []}, *([layer_filter] if layer_filter else [])],
+        "filterGroups": [{"mode": "or", "filters": either, "filterGroups": []}, *kept],
     }
 
 
@@ -1483,11 +1461,12 @@ async def _exposed_join(
             exposed_names = sorted(name for name in cves if name not in dropped)
             ids = software_ids or []
             spec: list[tuple[str, list[str], dict[str, Any] | None]] = []
+            both = bool(exposed_names) and bool(ids)
             for key, names, with_ids in (
                 ("exposed", exposed_names, ids),
                 ("observed", sorted(cves), ids),
-                ("findings", exposed_names, []),
-                ("inventory", [], ids),
+                # Each source alone, only when both contribute: otherwise it is the union itself.
+                *((("findings", exposed_names, []), ("inventory", [], ids)) if both else ()),
             ):
                 group = _exposed_filter(layer_filter, names, with_ids)
                 if group is not None:
@@ -1498,8 +1477,10 @@ async def _exposed_join(
         return None
     if any(key not in counts for key, _t, _f in spec):
         return None
-    out = {key: int(counts.get(key, 0)) for key in ("exposed", "observed", "findings", "inventory")}
+    out = {key: int(counts.get(key, 0)) for key in ("exposed", "observed")}
     out["observed"] = max(out["exposed"], out["observed"])
+    out["findings"] = int(counts["findings"]) if both else (out["exposed"] if exposed_names else 0)
+    out["inventory"] = int(counts["inventory"]) if both else (out["exposed"] if ids else 0)
     return out
 
 
