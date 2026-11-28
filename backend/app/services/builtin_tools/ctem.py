@@ -97,6 +97,31 @@ def ctem_tools_for(
     return [d for d in defs if d.name not in carried], executor
 
 
+#: The CTEM reads the platform tools MCP server offers (#2911): no write, no administrator function.
+CTEM_MCP_READ_TOOLS: tuple[str, ...] = ("list_ctem_cases", "get_ctem_case", "list_ctem_signals")
+
+
+async def ctem_mcp_read_tools(db: Any, user: Any) -> tuple[list[ToolDefinition], CallableToolExecutor] | None:
+    """The CTEM reads of ``/mcp/xtm`` for *user* (#2911), ``None`` when they get none.
+
+    An agent of another instance reads a case or its signals through this
+    server instead of asking a CTEM agent over A2A. Offered in XTM One mode to
+    a caller with a CTEM right (administrator, ``view`` or ``decide``), the
+    check of the CTEM pages; each call renders through the caller's own source
+    read, as the case API does. Reads only: every other function of the group
+    is left out of the definitions and the executor.
+    """
+    from app.core.config import settings
+    from app.services import ctem_access
+
+    if settings.is_copilot_like or await ctem_access.level(db, user) is None:
+        return None
+    defs, executor = build_ctem_tools(user_id=str(user.id), agent_id="")
+    for name in {d.name for d in defs} - set(CTEM_MCP_READ_TOOLS):
+        executor.unregister(name)
+    return [d for d in defs if d.name in CTEM_MCP_READ_TOOLS], executor
+
+
 def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
@@ -255,8 +280,10 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 
 __all__ = [
     "CTEM_GROUP",
+    "CTEM_MCP_READ_TOOLS",
     "TRIAGE_TOOL",
     "build_ctem_tools",
+    "ctem_mcp_read_tools",
     "ctem_tools_for",
     "offers_ctem_tools",
 ]
