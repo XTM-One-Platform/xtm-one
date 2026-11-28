@@ -152,7 +152,28 @@ def parse_options(raw: Any) -> list[RemediationOption]:
             )
         )
         _check_effect_room(out[-1])
+        _check_readable(out[-1])
     return out
+
+
+def _check_readable(option: RemediationOption) -> None:
+    """Refuse an option a person could not read on the decision card (#2899).
+
+    The card's guard (``normalize_ask``) refuses a UUID, a hexadecimal id or SHA,
+    a machine timestamp and the like in an option's label and effect. Checked
+    here on the label and the composed effect line, so the refusal names its
+    reason before the case is locked, whether the decision waits or not.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    text = f"{option.label} {_effect_line(option, figures=True, currency='')}"
+    reasons = unreadable_reasons(text)
+    if reasons:
+        raise DecisionInputError(
+            f"option {option.key} is read by a person on the decision card and holds {'; '.join(reasons)}. "
+            "Word the label, residual_risk, time_to_apply, runbook and not_priced_reason in plain words "
+            "and put the id in the case notes"
+        )
 
 
 def _check_effect_room(option: RemediationOption) -> None:
@@ -340,7 +361,11 @@ def decision_ask(
         ask["links"] = [{"label": "The case", "url": case_url}]
     if sla_due_at:
         ask["deadline"] = sla_due_at
-    normalized = normalize_ask(ask)
+    try:
+        normalized = normalize_ask(ask)
+    except ValueError as exc:
+        # The card's own guard: its reason reaches the agent as a refusal, never "an unexpected error" (#2899).
+        raise DecisionInputError(str(exc)) from exc
     if normalized is None:  # pragma: no cover - the ask above is never empty
         raise DecisionInputError("the decision could not be built")
     return normalized
