@@ -127,3 +127,12 @@ def test_an_openaev_finding_replay_carries_no_resync_trigger_name() -> None:
 
 def test_no_silent_reason_names_the_purge() -> None:
     _assert_clean(*ctem_signals.SILENT_REASONS.values())
+
+
+def test_the_intake_refusal_names_no_purge_and_says_when_to_retry() -> None:
+    """#2820: an agent copies the refusal into a case note: neutral, with its code and delay."""
+    refused = ctem_signals.SignalIntakePausedError()
+    _assert_clean(str(refused), ctem_signals.INTAKE_PAUSED_DETAIL, refused.code)
+    assert str(refused) == "Signal intake is busy; nothing was recorded. Retry in 60 seconds (code intake_busy)."
+    assert refused.code == "intake_busy" and refused.retry_after == 60
+    assert "administrator" not in str(refused).lower()

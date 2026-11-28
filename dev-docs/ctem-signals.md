@@ -617,9 +617,20 @@ order:
    on every pod, the status `running` and a second purge out, while a job whose
    process died loses both within one TTL and reads interrupted) is read by `ctem_signals.record_signal`, which
    every source goes through: while it is set each one is refused with
-   `SignalIntakePausedError` (a `SignalError`) and records nothing. The scheduled
-   recheck and case sweep, the attack surface pass and the evidence health pass
-   skip their tick (their cadence slot is left for after the purge).
+   `SignalIntakePausedError` (a `SignalError`) and records nothing. The refusal is
+   neutral and retryable (#2820): `Signal intake is busy; nothing was recorded.
+   Retry in 60 seconds (code intake_busy).`, with `code` `intake_busy` and
+   `retry_after` 60 on the exception; `POST /api/v1/ctem-signals` answers it 503
+   with `Retry-After` and `{code, retry_after, message}`, and `record_ctem_signal(s)`
+   return the same text, which never names the purge or the resync (an agent copies
+   it into a case note). The pause covers step 2 only: it is lifted as soon as the
+   delete step ends (#2820), so live intake runs during the resync, and a live
+   delivery and the resync's replay of the same source object meet on the same
+   recorder and dedupe key (one row, its sightings merged).
+   The scheduled recheck and case sweep, the paced opening, the attack surface,
+   evidence health and inventory passes and the retention pass skip their tick for
+   the whole job (`ctem_signal_purge.job_running`: a job of this process, the
+   pause or the job lock), their cadence slot left for after the purge.
 2. **Purge.** The cases a signal opened or joined (a signal names it, a
    `signal` member, or a `created ... signal` or `signal` event) go 200 at a time
    through `ctem_case_delete.delete_cases`: members, history, open work items,
@@ -634,8 +645,8 @@ order:
    A raised port of path 5 or 7 also leaves a `rearm:<signal key>` mark.
    No other source keeps raised state outside the signal row.
 3. **Resync**, only when the administrator ticked it (unchecked by default),
-   `app.services.ctem_signal_resync`, recording through the paused intake for this
-   step only. It opens with `reraise_held` (#2634): every `rearm:` mark of the
+   `app.services.ctem_signal_resync`, beside live intake (the pause is already
+   lifted; `RESYNC_BYPASS` stays set for this step). It opens with `reraise_held` (#2634): every `rearm:` mark of the
    baseline is raised again at once, dated now, from what the last committed pass
    held (a new host still undeclared on path 7, a held port on path 5 or 7), and
    the mark is replaced by the signal key, so the next pass dedupes on it; the
@@ -689,8 +700,8 @@ order:
    them again) are reported with that reason. The step's counts carry `windows`,
    `routes` (per route: window, read, recorded, capped, errors, skipped) and `by_path`
    (signals and cases per trigger path).
-4. **Resume intake**, always, also after a failure, which the job status and the
-   audit row report.
+4. **Resume intake**, always, also after a failure (a no-op when step 2 already
+   lifted the pause), which the job status and the audit row report.
 
 Sources, trigger paths, webhook sources, exclusions and the case-opening switch
 are never touched. One `audit_logs` row (`entity_type` `ctem_signal_purge`)

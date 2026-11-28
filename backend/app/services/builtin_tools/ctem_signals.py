@@ -413,6 +413,9 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 if hint:
                     answer["hint"] = hint
                 return _dump(answer)
+        except signals.SignalIntakePausedError as exc:
+            # #2820: neutral and retryable (its code and delay are in the text); never the operation behind it.
+            return f"Refused: {exc}"
         except signals.SignalError as exc:
             return f"Refused: {exc}. Nothing was recorded."
         except Exception:

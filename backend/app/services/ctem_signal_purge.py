@@ -10,8 +10,10 @@ run in a strict order, one job at a time on the platform:
    ``ctem_signals.record_signal`` reads: while it is set every source (the OpenCTI
    live trigger and PIR playbook, the OpenAEV, Aikido, GitHub and GitLab
    deliveries, webhook sources, every scheduled pass, the API and the agent tools)
-   is refused with :class:`ctem_signals.SignalIntakePausedError`, so nothing records a
-   signal; the scheduled recheck and case sweep skip their tick.
+   is refused with :class:`ctem_signals.SignalIntakePausedError` (a neutral, retryable
+   refusal, #2820), so nothing records a signal while step 2 deletes. The pause is lifted
+   as soon as step 2 ends (#2820), so live intake runs during the resync; the scheduled
+   passes skip their tick for the whole job (:func:`job_running`).
 2. **Purge.** The cases a signal opened or joined (a signal names it, or its
    history or members say a signal did) are deleted :data:`CASE_BATCH` at a time
    through ``ctem_case_delete.delete_cases``: members, history, open work items,
@@ -22,9 +24,10 @@ run in a strict order, one job at a time on the platform:
    next pass raises the current outside-lens differences again (paths 5, 6, 7).
    No other source keeps raised state outside the signal row: each dedupes
    through the signal upsert, which the purge empties.
-3. **Resync**, only when the administrator asked for it (``ctem_signal_resync``).
-4. **Resume intake**, always, also when step 2 or 3 failed; the failure is
-   reported in the job status and the audit row.
+3. **Resync**, only when the administrator asked for it (``ctem_signal_resync``),
+   beside live intake: a live delivery and its replay meet on the same dedupe key.
+4. **Resume intake**, always, also when step 2 or 3 failed (a no-op when step 2
+   already lifted it); the failure is reported in the job status and the audit row.
 
 Sources and their configuration (trigger paths, webhook sources, exclusions) and
 the case-opening switch are never touched. One audit row for the job: the actor,
@@ -111,6 +114,23 @@ async def intake_paused() -> bool:
     try:
         client = await _redis()
         return bool(await client.exists(PAUSE_KEY))
+    except Exception:
+        return False
+
+
+async def job_running() -> bool:
+    """True while a purge job runs on any pod: a job of this process, the intake pause or the job lock.
+
+    The scheduled CTEM passes skip their tick on it for the whole job (#2820: intake itself reopens
+    after the delete step). A Redis error answers False for the lock: a lost store never stops them for good.
+    """
+    if any(not task.done() for task in _JOBS):
+        return True
+    if await intake_paused():
+        return True
+    try:
+        client = await _redis()
+        return bool(await client.exists(JOB_LOCK_KEY))
     except Exception:
         return False
 
@@ -470,6 +490,10 @@ async def run_job(
             raised = await clear_raised_state(db)
             await db.commit()
         await mark("purge", "done", cases=cases, signals=signals, **raised)
+        # #2820: the destructive step is over, so live intake runs again now, not after the resync: a
+        # live delivery and the resync's replay of the same object meet on the same recorder and dedupe key.
+        # The job lock still holds the scheduled passes and a second purge out until the job ends.
+        await resume_intake()
 
         if status["resync"]:
             await mark("resync", "running")

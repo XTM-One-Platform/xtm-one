@@ -106,12 +106,29 @@ class SignalError(ValueError):
     """A signal refused before anything is written; the message says which field and why."""
 
 
+#: The machine code of a refusal while intake is briefly paused (#2820): retry after ``INTAKE_RETRY_AFTER_SECONDS``.
+INTAKE_BUSY_CODE = "intake_busy"
+#: How long a refused caller waits before it records again (#2820).
+INTAKE_RETRY_AFTER_SECONDS = 60
+#: What a source or an agent is answered while intake is paused (#2528). Neutral on purpose (#2820): an agent
+#: copies it into a case note, so it never names the administrator operation behind it.
+INTAKE_PAUSED_DETAIL = (
+    f"Signal intake is busy; nothing was recorded. Retry in {INTAKE_RETRY_AFTER_SECONDS} seconds "
+    f"(code {INTAKE_BUSY_CODE})."
+)
+
+
 class SignalIntakePausedError(SignalError):
-    """An administrator's purge of every signal holds intake paused (#2528): nothing is recorded."""
+    """Intake is briefly paused (#2528, the destructive step of a purge): nothing is recorded, retry later.
 
+    ``code`` and ``retry_after`` are the machine-readable part (#2820).
+    """
 
-#: What a source is answered while a purge holds intake paused (#2528).
-INTAKE_PAUSED_DETAIL = "Signal intake is paused while an administrator purges every signal; nothing was recorded."
+    code = INTAKE_BUSY_CODE
+    retry_after = INTAKE_RETRY_AFTER_SECONDS
+
+    def __init__(self, detail: str = INTAKE_PAUSED_DETAIL) -> None:
+        super().__init__(detail)
 
 
 @dataclass(frozen=True)
@@ -314,10 +331,10 @@ async def record_signal(
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
     from app.services import ctem_signal_purge as purge
 
-    # #2528: every source records through here, so one check pauses them all during a purge;
-    # the purge job's own resync step records through its bypass.
+    # #2528: every source records through here, so one check pauses them all while a purge deletes;
+    # #2820: the pause ends with the delete step, so live intake runs during the resync.
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
-        raise SignalIntakePausedError(INTAKE_PAUSED_DETAIL)
+        raise SignalIntakePausedError()
     clean = normalize(signal)
     at = now or datetime.now(UTC)
     observed = clean.observed_at or at

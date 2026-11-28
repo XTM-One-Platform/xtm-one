@@ -97,15 +97,7 @@ async def purge_running() -> bool:
     """
     from app.services import ctem_signal_purge as purge
 
-    if any(not task.done() for task in purge._JOBS):
-        return True
-    if await purge.intake_paused():
-        return True
-    try:
-        client = await purge._redis()
-        return bool(await client.exists(purge.JOB_LOCK_KEY))
-    except Exception:
-        return False
+    return await purge.job_running()
 
 
 async def _delete_batch(db: Any, rules: list[Any], limit: int) -> int:
