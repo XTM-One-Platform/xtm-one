@@ -503,6 +503,39 @@ def test_the_policy_rows_are_its_explicit_rules_only() -> None:
     assert cats.policy_rows(oc.parse_profile(LEGACY)) == []
 
 
+def test_the_agent_reads_the_ctem_bars_at_their_default_without_filling_the_policy() -> None:
+    """#2862: a policy never edited still names the bars the CTEM loop applies, marked default."""
+    from app.services import organization_context_categories as cats
+    from app.services import organization_context_injection as inj
+
+    category = cats.get("prioritization_policy")
+    assert category is not None
+    profile = oc.parse_profile(LEGACY)
+    assert cats.agent_rows_of(profile, category) == [
+        {"rule": "relevance_min_score_threat", "value": 50, "default": True},
+        {"rule": "pir_min_score_threat", "value": 75, "default": True},
+        {"rule": "pir_min_score_vulnerability", "value": 70, "default": True},
+    ]
+    assert cats.rows_of(profile, category) == []
+    assert "- prioritization_policy (prioritization policy): not filled" in inj.render_summary(
+        _row(LEGACY), tracked_count=0
+    )
+
+
+def test_a_bar_set_away_from_its_default_is_read_as_set_and_counted_once() -> None:
+    from app.services import organization_context_categories as cats
+
+    category = cats.get("prioritization_policy")
+    assert category is not None
+    profile = oc.parse_profile(LEGACY)
+    profile.prioritization_policy.relevance_min_score_threat = 40
+    rows = cats.agent_rows_of(profile, category)
+    assert rows[0] == {"rule": "relevance_min_score_threat", "value": 40}
+    assert [r["rule"] for r in rows].count("relevance_min_score_threat") == 1
+    assert {"rule": "pir_min_score_threat", "value": 75, "default": True} in rows
+    assert len(cats.rows_of(profile, category)) == 1
+
+
 class _Session:
     async def __aenter__(self) -> _Session:
         return self
@@ -556,7 +589,9 @@ def test_the_assets_category_pages_and_filters_by_query(tool: Callable[..., _Cal
 def test_the_policy_category_answers_its_rules_and_a_query_narrows_them(tool: Callable[..., _Call]) -> None:
     call = tool()
     page = asyncio.run(call(category="prioritization_policy"))
-    assert "rows 1-3 of 3" in page and "cvss_min" in page and "Legacy CRM" in page
+    # 3 explicit rules, then the 3 CTEM bars at their default (#2862).
+    assert "rows 1-6 of 6" in page and "cvss_min" in page and "Legacy CRM" in page
+    assert '"rule": "relevance_min_score_threat", "value": 50, "default": true' in page
     narrowed = asyncio.run(call(category="prioritization_policy", query="ciso"))
     assert "of 1 matching 'ciso'" in narrowed and "CVE-2024-0001" in narrowed
 

@@ -220,6 +220,33 @@ def policy_rows(profile: OrganizationProfile) -> list[dict[str, Any]]:
     return rows
 
 
+#: The bars the CTEM loop judges by (#2862): the seeded personas read them live, so the agent-facing
+#: page names them whatever their value; a bar at its default is marked so and never counted.
+AGENT_VISIBLE_POLICY_BARS: tuple[str, ...] = (
+    "relevance_min_score_threat",
+    "pir_min_score_threat",
+    "pir_min_score_vulnerability",
+)
+
+
+def agent_rows_of(profile: OrganizationProfile, category: Category) -> list[Any]:
+    """The rows an agent reads for a category: ``rows_of``, plus the policy bars left at their default.
+
+    The counts (``exposure_counts``, the category index) keep reading ``rows_of``: a policy at its
+    defaults is still not filled; only the page the agent reads names the bar it applies (#2862).
+    """
+    rows = rows_of(profile, category)
+    if category.field != "prioritization_policy":
+        return rows
+    explicit = {row.get("rule") for row in rows if isinstance(row, dict)}
+    policy = profile.prioritization_policy
+    return rows + [
+        {"rule": name, "value": getattr(policy, name), "default": True}
+        for name in AGENT_VISIBLE_POLICY_BARS
+        if name not in explicit
+    ]
+
+
 def attack_surface_rows(profile: OrganizationProfile) -> list[dict[str, Any]]:
     """The attack surface pass as one row of its settings; none while every setting is the default (#1691)."""
     from app.services.organization_context import AttackSurfacePass
