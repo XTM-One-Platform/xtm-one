@@ -129,6 +129,24 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    front in `prepare_cve_reads` with the connection released (#2516). The loop
    trace's Reconcile step lists `software_refs` as "Software tried" when the
    decision is `subject_unresolved`.
+   **The fixed version read from OpenCTI** (#2829): the OpenCTI listener writes
+   no `fixed_version`, and a software reference that names no version
+   (`Firefox`, `7-Zip`) is verified only against the CVE's fix (#2747). A
+   `new_vulnerability` signal whose evidence names no fix and that reached
+   inventory software with no running version proven has its CVEs read in
+   OpenCTI with the recorder's own access, on the same paths, bounds and cache
+   as the CVE read: the versions of the Software that `remediates` each
+   vulnerability (one per release branch, the #2777 per-branch semantics),
+   else the version a Course of Action names as a plain upgrade. They feed
+   `reach(..., fixed_version=...)`. The decision records
+   `reconcile.fixed_versions`, `reconcile.fixed_version_source` (`evidence`,
+   `opencti_remediates`, `course_of_action`, `none`) and `reconcile.fix_lookup`
+   (`null` when not taken). With no fix known anywhere the signal stays
+   `version_not_verified` as before; a fix read that failed marks the held
+   decision `incomplete` and `recheck_lookup_failed` retries it, and a
+   `version_not_verified` decision with no `fixed_version_source` (taken by a
+   build before #2829) is decided once more by that pass, so held signals need
+   no purge.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
    `not applicable` is written with `incomplete: true`, `lookup_attempts` (the

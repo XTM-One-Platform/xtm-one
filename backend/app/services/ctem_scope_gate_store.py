@@ -613,6 +613,74 @@ async def _with_threat_software(
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
 
 
+def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
+    """#2829: the CVEs whose fixed version OpenCTI is read for, ``[]`` when none is needed.
+
+    Only a version-checked signal (``new_vulnerability``) naming a CVE, whose evidence carries
+    no fixed version, and that reached inventory software with no running version proven: the
+    fix is the only bound a versionless reference (``Firefox``, ``7-Zip``) is checked on (#2747).
+    """
+    if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
+        return []
+    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    if not cves or not gate.version_not_verified(facts, gate.resolve(profile, facts, primary_assets)):
+        return []
+    return cves
+
+
+async def _with_cve_fixes(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    profile: Any,
+    primary_assets: Any,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """*facts* with the fixed versions OpenCTI holds on the signal's CVEs (#2829).
+
+    The Software that ``remediates`` each CVE, else a Course of Action naming a version,
+    read only when :func:`_needs_fixes` says so, with the recorder's own OpenCTI access,
+    once per session, reader and CVE list. Never raises. *remote*, *release* and
+    *reuse_failure* as :func:`_with_cve_software`.
+    """
+    from app.services import ctem_cve_software
+
+    cves = _needs_fixes(profile, facts, primary_assets)
+    if not cves:
+        return facts
+
+    def fixed(found: Any, how: str) -> gate.SignalFacts:
+        versions, source = found if isinstance(found, tuple) and len(found) == 2 else ((), "")
+        return replace(
+            facts,
+            cve_fixes=tuple(str(v) for v in versions or ()),
+            cve_fix_source=str(source or "") if versions else "",
+            fix_lookup=how,
+        )
+
+    if not remote:
+        fallback = _session_hit(db, ("fallback_reader",))
+        hit = _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(cves)))
+        return facts if hit is None else fixed(*hit)
+    try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        reader = scenario_reader(row, fallback)
+        found, how = await _software_read(
+            db,
+            ("cve_fixes", reader, tuple(cves)),
+            lambda: ctem_cve_software.cve_fixes(db, reader, cves, release=release),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:
+        logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
+        found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
+    return fixed(found, how)
+
+
 def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
     """#2631: the CVEs whose scores OpenCTI is read for: a minimum set and a score missing from the evidence."""
     policy = getattr(profile, "prioritization_policy", None)
@@ -681,10 +749,12 @@ async def _with_remote_software(
     reuse_failure: bool = False,
 ) -> gate.SignalFacts:
     """*facts* with the OpenCTI reads the gate takes: the CVEs' software (#2171), the threat's
-    software (#2523), then the CVEs' scores when the policy needs them (#2631)."""
+    software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
+    then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
     facts = await _with_threat_software(db, row, facts, profile, primary_assets, **kw)
+    facts = await _with_cve_fixes(db, row, facts, profile, primary_assets, **kw)
     return await _with_cve_scores(db, row, facts, profile, **kw)
 
 
@@ -1005,6 +1075,10 @@ async def recheck_lookup_failed(
 ) -> dict[str, int]:
     """#2542: the unmatched signals whose OpenCTI software read failed, decided again with the read retried.
 
+    #2829: also the ``version_not_verified`` ones whose OpenCTI fix read failed, or that a build
+    before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
+    decided once more with the read, so the signals held before the fix need no purge.
+
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
     ``cve_lookup`` of :data:`LOOKUP_FAILURES`), taken fewer than
@@ -1021,8 +1095,14 @@ async def recheck_lookup_failed(
     due = or_(
         *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_ATTEMPTS_MAX))
     )
+    # #2829: a ``version_not_verified`` decision whose OpenCTI fix read failed is retried too, and one
+    # decided by a build before #2829 (no ``fixed_version_source``) is decided once more with the read.
     failed = or_(
         decision["incomplete"].as_boolean().is_(True),
+        and_(
+            decision["reason_code"].as_string() == "version_not_verified",
+            decision[("reconcile", "fixed_version_source")].as_string().is_(None),
+        ),
         and_(
             decision["incomplete"].as_boolean().is_(None),
             or_(
@@ -1037,7 +1117,7 @@ async def recheck_lookup_failed(
                 select(CtemSignal)
                 .where(
                     CtemSignal.state == "to_validate",
-                    decision["reason_code"].as_string() == "subject_unresolved",
+                    decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
                     failed,
                     due,
                 )

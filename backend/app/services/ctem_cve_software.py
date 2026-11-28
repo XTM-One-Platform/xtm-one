@@ -57,6 +57,31 @@ query CtemGateCveSoftware($to: [String], $first: Int) {
 """
 
 
+# #2829: the fixed version OpenCTI holds on a CVE, read by the gate before any case exists:
+# the Software versions that ``remediates`` it, else a Course of Action naming a version.
+_OCTI_CVE_FIX_SOFTWARE = """
+query CtemGateCveFixSoftware($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
+    edges { node { from { ... on Software { name version } } } }
+  }
+}
+"""
+
+_OCTI_CVE_FIX_COURSES = """
+query CtemGateCveFixCourses($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["remediates", "mitigates"], fromTypes: ["Course-Of-Action"], first: $first) {
+    edges { node { from { ... on CourseOfAction { name } } } }
+  }
+}
+"""
+
+#: #2829: where the gate's fixed version came from (``reconcile.fixed_version_source``).
+FIX_SOURCE_REMEDIATES = "opencti_remediates"
+FIX_SOURCE_COURSE_OF_ACTION = "course_of_action"
+FIX_SOURCE_EVIDENCE = "evidence"
+FIX_SOURCE_NONE = "none"
+
+
 _OCTI_VULN_SCORES = """
 query CtemGateCveScores($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
@@ -152,6 +177,80 @@ async def read_cve_software(
     return software_names(relations)
 
 
+def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
+    """#2829: the versions of the Software in *relations* (``remediates``), each once, in order (pure)."""
+    from app.services.ctem_fixed_version import parse_version
+
+    out: list[str] = []
+    for rel in relations:
+        text = str(((rel or {}).get("from") or {}).get("version") or "").strip()[:100]
+        if text and parse_version(text) is not None and text not in out:
+            out.append(text)
+    return out
+
+
+def course_of_action_versions(relations: list[dict[str, Any]]) -> list[str]:
+    """#2829: the versions the Courses of Action in *relations* name as a plain upgrade, each once (pure)."""
+    from app.services.ctem_fixed_version import version_from_course_of_action
+
+    out: list[str] = []
+    for rel in relations:
+        version = version_from_course_of_action(((rel or {}).get("from") or {}).get("name"))
+        if version and version not in out:
+            out.append(version)
+    return out
+
+
+def _relations(data: Any) -> list[dict[str, Any]]:
+    return [(e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []]
+
+
+async def read_cve_fixes(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> tuple[tuple[str, ...], str] | None:
+    """#2829: ``(fixed versions, source)`` OpenCTI holds on *cves*; ``None`` when OpenCTI fails.
+
+    The Software versions that ``remediates`` the vulnerabilities first (one per release
+    branch when several, #2777), else the versions a Course of Action names; the source
+    says which (``opencti_remediates``, ``course_of_action``, ``none`` when neither).
+    """
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULNS,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE fix lookup unavailable: %s", err)
+        return None
+    ids = sorted(
+        {
+            str(node["id"])
+            for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []
+            if (node := (e or {}).get("node")) and node.get("id")
+        }
+    )
+    if not ids:
+        return (), FIX_SOURCE_NONE
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_FIX_SOFTWARE, {"to": ids, "first": MAX_RELATIONS})
+    if err:
+        logger.info("CTEM scope gate: OpenCTI remediating software unavailable: %s", err)
+        return None
+    versions = remediating_versions(_relations(data))
+    if versions:
+        return tuple(versions), FIX_SOURCE_REMEDIATES
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_FIX_COURSES, {"to": ids, "first": MAX_RELATIONS})
+    if err:
+        logger.info("CTEM scope gate: OpenCTI courses of action unavailable: %s", err)
+        return None
+    versions = course_of_action_versions(_relations(data))
+    return (tuple(versions), FIX_SOURCE_COURSE_OF_ACTION) if versions else ((), FIX_SOURCE_NONE)
+
+
 async def _read_with_access(
     db: AsyncSession, reader: uuid.UUID | None, cves: list[str], read: Any, *, release: bool, what: str
 ) -> tuple[Any, str]:
@@ -195,6 +294,17 @@ async def cve_scores(
     """
     found, how = await _read_with_access(db, reader, cves, read_cve_scores, release=release, what="CVE scores")
     return (found if found is not None else (None, None, False)), how
+
+
+async def cve_fixes(
+    db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
+) -> tuple[tuple[tuple[str, ...], str], str]:
+    """#2829: ``((fixed versions, source), how the read went)`` for *cves*, read with *reader*'s own access.
+
+    *release* as :func:`cve_software`.
+    """
+    found, how = await _read_with_access(db, reader, cves, read_cve_fixes, release=release, what="CVE fix lookup")
+    return (found if found is not None else ((), FIX_SOURCE_NONE)), how
 
 
 async def cve_software(
