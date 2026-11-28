@@ -116,6 +116,11 @@ INTAKE_PAUSED_DETAIL = (
     f"Signal intake is busy; nothing was recorded. Retry in {INTAKE_RETRY_AFTER_SECONDS} seconds "
     f"(code {INTAKE_BUSY_CODE})."
 )
+#: The same refusal when the signal was kept (#2821): the platform records it once intake reopens, no retry needed.
+INTAKE_KEPT_DETAIL = (
+    f"Signal intake is busy; the signal is kept and recorded automatically once intake reopens, "
+    f"usually within {INTAKE_RETRY_AFTER_SECONDS} seconds: do not retry it (code {INTAKE_BUSY_CODE})."
+)
 
 
 class SignalIntakePausedError(SignalError):
@@ -127,8 +132,10 @@ class SignalIntakePausedError(SignalError):
     code = INTAKE_BUSY_CODE
     retry_after = INTAKE_RETRY_AFTER_SECONDS
 
-    def __init__(self, detail: str = INTAKE_PAUSED_DETAIL) -> None:
-        super().__init__(detail)
+    def __init__(self, detail: str = INTAKE_PAUSED_DETAIL, *, kept: bool = False) -> None:
+        super().__init__(INTAKE_KEPT_DETAIL if kept else detail)
+        #: True when the signal was kept for the replay at resume (#2821): the caller files nothing.
+        self.kept = kept
 
 
 @dataclass(frozen=True)
@@ -333,9 +340,15 @@ async def record_signal(
 
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
-    if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
-        raise SignalIntakePausedError()
     clean = normalize(signal)
+    if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
+        # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
+        from app.services import ctem_signal_refused
+
+        kept = await ctem_signal_refused.keep(
+            organization_id, clean, recorded_via=recorded_via, recorded_by=_clean(recorded_by, 64) or SYSTEM_ACTOR
+        )
+        raise SignalIntakePausedError(kept=kept)
     at = now or datetime.now(UTC)
     observed = clean.observed_at or at
     values = {

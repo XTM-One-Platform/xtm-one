@@ -568,7 +568,8 @@ async def record_ctem_signal(
         # #2820: a short, retryable pause, not a bad body: 503 with Retry-After and the machine code.
         raise HTTPException(
             status_code=503,
-            detail={"code": exc.code, "retry_after": exc.retry_after, "message": str(exc)},
+            # #2821: kept true means the platform records it once intake reopens; the caller need not retry.
+            detail={"code": exc.code, "retry_after": exc.retry_after, "kept": exc.kept, "message": str(exc)},
             headers={"Retry-After": str(exc.retry_after)},
         ) from exc
     except signals.SignalError as exc:
