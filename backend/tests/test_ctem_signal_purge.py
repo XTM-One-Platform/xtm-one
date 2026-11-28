@@ -99,6 +99,49 @@ async def test_the_pause_fails_open_when_redis_is_unreachable(monkeypatch: pytes
 
 
 @pytest.mark.asyncio
+async def test_the_refusal_is_neutral_and_retryable(redis: _Redis) -> None:
+    """#2820: a code and a delay a caller can act on; never the operation behind the pause."""
+    await purge.pause_intake()
+    signal = ctem_signals.SignalInput(
+        trigger_path="new_exposure", source_provider="manual", subject_kind="asset", subject_ref="a.example"
+    )
+    with pytest.raises(ctem_signals.SignalIntakePausedError) as refused:
+        await ctem_signals.record_signal(
+            None,  # type: ignore[arg-type]
+            organization_id=uuid.uuid4(),
+            signal=signal,
+            recorded_via="tool",
+            recorded_by="system",
+        )
+    assert refused.value.code == "intake_busy" and refused.value.retry_after == 60
+    assert str(refused.value) == ctem_signals.INTAKE_PAUSED_DETAIL
+    await purge.resume_intake()
+
+
+@pytest.mark.asyncio
+async def test_live_intake_runs_during_the_resync(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2820: paused for the delete step only; the resync runs beside live intake, the passes still wait."""
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls)
+    seen: dict[str, bool] = {}
+
+    async def _resync(**kw: Any) -> dict[str, Any]:
+        seen["paused"] = await purge.intake_paused()
+        seen["paused_elsewhere"] = purge.PAUSE_KEY in redis.data
+        seen["job_running"] = await purge.job_running()
+        return {"routes": {}}
+
+    assert await purge._take_job() is True
+    status = purge.new_status("j20", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
+    done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions, resync=_resync)
+    assert done["state"] == "done", done["error"]
+    # The delete step itself ran paused.
+    assert calls[:2] == ["cases paused=True", "signals paused=True"]
+    assert seen == {"paused": False, "paused_elsewhere": False, "job_running": True}
+    assert not await purge.job_running()
+
+
+@pytest.mark.asyncio
 async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
     await purge.pause_intake()
     token = purge.RESYNC_BYPASS.set(True)
@@ -252,10 +295,13 @@ async def test_a_failed_resync_still_resumes_intake(redis: _Redis, monkeypatch: 
     _patch_steps(monkeypatch, calls)
 
     async def _resync(**kw: Any) -> dict[str, Any]:
-        assert purge.RESYNC_BYPASS.get() is True and await purge.intake_paused()
+        # #2820: the pause ends with the delete step; the job still runs, so the scheduled passes wait.
+        assert purge.RESYNC_BYPASS.get() is True and not await purge.intake_paused()
+        assert await purge.job_running()
         await kw["progress"]("new_vulnerability", 12)
         raise RuntimeError("OpenCTI answered 502")
 
+    assert await purge._take_job() is True  # the job lock start_job takes
     status = purge.new_status("j3", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
     done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions, resync=_resync)
     assert done["state"] == "failed" and done["error"] == "resync: OpenCTI answered 502"

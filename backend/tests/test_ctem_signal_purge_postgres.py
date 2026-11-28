@@ -25,6 +25,7 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_purge as purge
+from app.services import ctem_signals
 from app.services import organization_context as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -260,6 +261,24 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
                         select(func.count()).select_from(CtemSignal).where(CtemSignal.trigger_path == "surface_drift")
                     )
                 )
+                # #2820: a live agent records while the routes replay, outside the job's bypass: recorded at once.
+                token = purge.RESYNC_BYPASS.set(False)
+                try:
+                    await ctem_signals.record_signal(
+                        db,
+                        organization_id=world["org"],
+                        signal=ctem_signals.SignalInput(
+                            trigger_path="new_vulnerability",
+                            source_provider="opencti",
+                            subject_kind="software",
+                            subject_ref="CVE-2026-2820",
+                        ),
+                        recorded_via="tool",
+                        recorded_by="agent",
+                    )
+                    await db.commit()
+                finally:
+                    purge.RESYNC_BYPASS.reset(token)
             return {"routes": {}}
 
         done = await purge.run_job(status, world["admin"], sessions=sessions, resync=_routes)
@@ -277,6 +296,9 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
         assert seen >= started
         host = (await session.execute(select(CtemSurfaceObservation))).scalar_one()
         assert host.signalled == ["surface_drift:attack_surface:dev.corp.example:new_host"]
+        live = (await session.execute(select(CtemSignal).where(CtemSignal.subject_ref == "CVE-2026-2820"))).scalar_one()
+        # Recorded as any live signal, left new for the scope gate and the case loop, no retry needed.
+        assert live.recorded_via == "tool" and live.state == "new" and live.seen_count == 1
 
         # The next pass that sees the host dedupes on the re-raised key: nothing twice.
         again = await surface.run_pass(session, organization_id=world["org"], profile=profile, reader=_Reader())

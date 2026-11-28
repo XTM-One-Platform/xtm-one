@@ -136,7 +136,8 @@ async def test_a_resync_three_ttls_long_stays_running_paused_and_alone(
 
     assert len(seen) == 18
     assert all(state == "running" for state, _, _, _ in seen)
-    assert all(paused for _, paused, _, _ in seen), "intake reopened on another pod mid-resync"
+    # #2820: intake reopens on every pod once the delete step ends; the job lock keeps the job alone.
+    assert not any(paused for _, paused, _, _ in seen), "intake still paused mid-resync"
     assert not any(second for _, _, second, _ in seen), "a second purge started mid-resync"
     assert all(lock for _, _, _, lock in seen)
     assert done["state"] == "done" and done["error"] is None

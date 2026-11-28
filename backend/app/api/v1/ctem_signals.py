@@ -564,6 +564,13 @@ async def record_ctem_signal(
             recorded_via="api",
             recorded_by=str(user.id),
         )
+    except signals.SignalIntakePausedError as exc:
+        # #2820: a short, retryable pause, not a bad body: 503 with Retry-After and the machine code.
+        raise HTTPException(
+            status_code=503,
+            detail={"code": exc.code, "retry_after": exc.retry_after, "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except signals.SignalError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     pending = await scope_gate.evaluate_after_record(db, row, created=created)

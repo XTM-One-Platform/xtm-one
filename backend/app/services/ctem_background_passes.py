@@ -55,9 +55,10 @@ Pass = Callable[[float], Awaitable[Any]]
 
 
 async def _paused() -> bool:
-    from app.services.ctem_signal_purge import intake_paused
+    """#2528: a purge job runs; #2820: for the whole job, its resync included, though intake reopens after the delete."""
+    from app.services.ctem_signal_purge import job_running
 
-    return bool(await intake_paused())
+    return bool(await job_running())
 
 
 async def _case_expiry(_deadline: float) -> None:
