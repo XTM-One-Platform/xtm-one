@@ -130,6 +130,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         resync_windows: dict[str, Any] | None = None,
         resync_sources: dict[str, Any] | None = None,
         module_artifacts: str = "keep",
+        keep_manual: bool = True,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_artifacts, ctem_signal_resync
@@ -167,6 +168,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 spans=planned.get("spans"),
                 skip=planned.get("skip"),
                 module_artifacts=mode,
+                keep_manual=bool(keep_manual),
             )
         except purge.PurgeBusyError as exc:
             return f"Refused: {exc} Nothing was deleted."
@@ -249,6 +251,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         source_provider: str = "",
         reason_code: str = "",
         since: str = "",
+        cve: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
@@ -273,6 +276,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     source_provider=source_provider or None,
                     reason_code=reason_code or None,
                     since=since_at,
+                    cve=cve or None,
                 )
             return _dump({"total": total, "group_by": list(dict.fromkeys(group_by or ["state"])), "rows": rows})
         except signals.SignalError as exc:
@@ -316,6 +320,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "resync_windows": {"type": "object", "description": "{route: days or null}"},
                     "resync_sources": {"type": "object"},
                     "module_artifacts": {"enum": ["keep", "remove"]},
+                    "keep_manual": {"type": "boolean"},
                 },
                 "required": ["confirm"],
             },
@@ -356,6 +361,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "cve": {"type": "string"},
                 },
                 "required": [],
             },

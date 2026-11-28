@@ -613,6 +613,9 @@ class SignalPurge(BaseModel):
     #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
     #: ``remove`` deletes those nobody changed since (#2857).
     module_artifacts: Literal["keep", "remove"] = "keep"
+    #: True (default): the manual and agent-recorded signals, which no route reads again, are
+    #: recorded again through the normal intake once the delete is over (#2880).
+    keep_manual: bool = True
 
 
 @router.get("/purge")
@@ -675,6 +678,7 @@ async def purge_ctem_signals(
             spans=planned.get("spans"),
             skip=planned.get("skip"),
             module_artifacts=body.module_artifacts,
+            keep_manual=body.keep_manual,
         )
     except purge.PurgeBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
