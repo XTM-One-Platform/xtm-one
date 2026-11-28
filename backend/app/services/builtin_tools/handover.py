@@ -171,6 +171,13 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
     return "\n".join(lines)
 
 
+def _stopped_unfinished(result: Mapping[str, object]) -> bool:
+    """Whether an ``incomplete`` task stopped before its work was done for a
+    reason other than waiting on its own tasks (#2810): it will not continue,
+    so its answer is the caller's to read now."""
+    return bool(result.get("stop_detail")) and result.get("stop_reason") != "waiting_on_tasks"
+
+
 def _schema_violation_line(result: Mapping[str, object]) -> str:
     """The line a completed task's result carries when its answer broke the
     caller's output_schema (#2765), ending with a newline; ``""`` otherwise."""
@@ -598,7 +605,9 @@ def build_sub_agent_tools(
                 continue
             file_ids = _result_file_ids(status)
             suffix = f" ({len(file_ids)} file(s) produced)" if file_ids else ""
-            lines.append(f"{tid[:12]}: {status['status']}{suffix}")
+            # An incomplete task says why it stopped (#2810).
+            detail = f": {status['stop_detail']}" if status.get("stop_detail") else ""
+            lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
         return await _with_result_files("\n".join(lines), finished_file_ids)
@@ -697,6 +706,15 @@ def build_sub_agent_tools(
                     f"  Error: {error[:300].replace(chr(10), ' ')}"
                 )
                 finished_file_ids.extend(file_ids)
+            elif result["status"] == "incomplete" and _stopped_unfinished(result):
+                # Stopped before its work was done (#2810): the reason, then
+                # what it answered, so the caller can change approach.
+                text = result["result"] or ""
+                preview = text[:300].replace("\n", " ")
+                parts.append(
+                    f"{tid[:12]}: incomplete: {result['stop_detail']} ({len(text):,} chars){run_note}\n"
+                    f"  Preview: {preview}..."
+                )
             elif result["status"] != "completed":
                 parts.append(f"{tid[:12]}: still {result['status']}")
             else:
@@ -743,9 +761,17 @@ def build_sub_agent_tools(
             # a partial export is still the parent's to check.
             text = f"Task failed: {result.get('error') or 'no error recorded'}{run_note}"
             return await _with_result_files(text, _result_file_ids(result))
-        if result["status"] != "completed":
+        stopped = result["status"] == "incomplete" and _stopped_unfinished(result)
+        if result["status"] != "completed" and not stopped:
             return f"Task is still {result['status']}. Check back later."
         stored = result["result"] or ""
+        if stopped:
+            # The answer of a task stopped before its work was done, under
+            # the reason (#2810).
+            head = f"Task incomplete: {result['stop_detail']}{run_note}"
+            window = answer_window(stored, offset, max_chars)
+            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
         if not stored:
             return await _with_result_files("Task completed with no output.", _result_file_ids(result))
         window = answer_window(stored, offset, max_chars)

@@ -118,6 +118,9 @@ async def test_a_delegated_task_with_no_model_output_fails_and_wakes_its_parent_
 
 @pytest.mark.asyncio
 async def test_a_delegated_task_stopped_by_its_deadline_after_work_keeps_its_answer() -> None:
+    """Its answer is kept, but the task ends ``incomplete`` with the deadline
+    as its stop reason: a loop cut by its wall clock did not finish (#2810)."""
+
     async def _chat(*_args: Any, **kwargs: Any) -> tuple[str, None]:
         kwargs["loop_outcome_out"]["stop_reason"] = DEADLINE_STOP_REASON
         kwargs["loop_outcome_out"]["deadline_stop_without_output"] = False
@@ -125,8 +128,10 @@ async def test_a_delegated_task_stopped_by_its_deadline_after_work_keeps_its_ans
 
     outcome, task = await _run_task(timeout_seconds=60, deadline_at=None, run_chat=_chat)
 
-    assert outcome.status == "completed"
-    assert task.status == "completed"
+    assert outcome.status != "failed"
+    assert task.status == "incomplete"
+    assert task.result == "Three of the five alerts are triaged."
+    assert (task.metadata_json or {}).get("stop_reason") == DEADLINE_STOP_REASON
 
 
 def test_the_chat_turn_hands_the_flag_to_its_caller() -> None:
