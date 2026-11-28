@@ -22354,6 +22354,7 @@
   "Repository (owner/name)": "Repositorio (propietario/nombre)",
   "owner/name": "propietario/nombre",
   "Webhook created. Waiting for its first delivery.": "Webhook creado. Esperando su primera recepción.",
+  "Sign and create the webhook": "Firmar y crear el webhook",
   "Create the webhook on GitHub": "Crear el webhook en GitHub",
   "Set it up by hand": "Configurarlo a mano",
   "An administrator sets its webhook up.": "Un administrador configura su webhook.",
@@ -22378,5 +22379,5 @@
   "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
   "Software inventory: {count}": "Inventario de software: {count}",
   "Found by: {sources}": "Encontrado por: {sources}",
-  "Case: {title}": "Caso: {title}"
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} ya recibe entregas sin firmar ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# disparador de asignación} other {# disparadores de asignación}}). Una vez que tenga un secreto, esas entregas dejan de aceptarse hasta que lleven el nuevo secreto."
 }
