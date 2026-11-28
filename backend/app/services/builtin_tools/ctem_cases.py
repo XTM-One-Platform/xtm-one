@@ -1952,9 +1952,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="decide_ctem_case_remediation",
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision): options with figures "
-                "and your recommendation. Decided by policy unless the gate waits or the approval threshold "
-                "needs a person (one decision item opens). answered_option records a person's answer."
+                "Remediation decision of a CTEM case (gate ctem.remediation.decision): options and your "
+                "recommendation. Decided by policy unless the gate or the approval threshold waits (a "
+                "decision item). answered_option records a person's answer."
             ),
             input_schema={
                 "type": "object",
@@ -1962,7 +1962,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "options": {
                         "type": "array",
-                        "description": "1 to 6 options; figures from the connected risk quantification, in the organization's currency. Texts over their room are refused.",
+                        "description": "1 to 6 options; figures in the organization's currency. Oversize text is refused.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1975,13 +1975,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": {"type": "string"},
                                 "runbook": {"type": "string"},
                                 "preapproved": {"type": "boolean"},
+                                "sources": {
+                                    "type": "object",
+                                    "description": "Figure name to the scenario, what-if or plan it came from; else refused.",
+                                },
                                 "version_source": {
                                     "type": "string",
                                     "description": "Where a version the option names comes from, when the case has none.",
                                 },
                                 "not_priced_reason": {
                                     "type": "string",
-                                    "description": "Why the option carries no figures; the card prints it after 'not priced:'.",
+                                    "description": "Why a figure is left out (card: not priced).",
                                 },
                             },
                             "required": ["key", "label"],
