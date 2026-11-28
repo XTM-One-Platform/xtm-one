@@ -1389,7 +1389,9 @@ def record_applied_change(
     *change* is ``{integration, kind, pushed, ids, rollback}``: the integration that
     carried it, one of :data:`APPLIED_CHANGE_KINDS`, what was pushed (the indicators
     with their prevention action, scope and expiry; the rule; the setting), the ids
-    the integration returned and how to revert it. One ``applied_change`` event:
+    the integration returned and how to revert it. The ids are required (#2843): a
+    change drafted but never pushed has none, and is a proposal the coordinator
+    outputs as ``proposed_change``, never written here. One ``applied_change`` event:
     ``from`` the integration, ``to`` the kind, ``reason`` what was pushed,
     ``evidence`` ``{ids, rollback}`` as JSON. The rollback is required: a change
     nobody can revert is refused. An open case moves to ``remediating``. The
@@ -1411,6 +1413,10 @@ def record_applied_change(
     if not isinstance(raw_ids, list):
         raise rules.CaseRuleError("applied_change.ids must be the list of ids the integration returned")
     ids = [str(i).strip()[:200] for i in raw_ids if str(i).strip()][:200]
+    if not ids:
+        raise rules.CaseRuleError(
+            "an applied change needs the ids the integration returned; a change not pushed is a proposal"
+        )
     at = now or datetime.now(UTC)
     db.add(
         _event(

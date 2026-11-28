@@ -15,16 +15,16 @@
           "owner_role": {"type": "string"},
           "loss_avoided": {"type": "number"},
           "detections": {"type": "array", "items": {"type": "string"}, "description": "The detection rules drafted for this action."},
-          "mode": {"type": "string", "enum": ["ticket", "applied_change", "both"], "description": "How the action is carried out: a ticket for a person, a change applied through a bound integration under the gate ctem.production_change, or both (applied now, ticket for tracking)."},
+          "mode": {"type": "string", "enum": ["ticket", "applied_change", "proposed_change", "both"], "description": "How the action is carried out: a ticket for a person, a change applied through a bound integration under the gate ctem.production_change (the gate ran and the integration returned ids, read back), a proposed_change (drafted for an integration, not pushed: applied_change with ids empty, plus a ticket draft or the pending gate), or both (applied now, ticket for tracking)."},
           "ticket_draft": {"type": "string", "description": "The ticket body for the ticketing target. Only sync_ctem_case_ticket opens the case ticket, once the case passed Mobilize; this field never files one. Empty for an applied_change action."},
           "applied_change": {
             "type": "object",
-            "description": "For mode applied_change or both: the change applied through a bound integration under ctem.production_change.",
+            "description": "For mode applied_change or both: the change applied through a bound integration under ctem.production_change, with the ids it returned. For mode proposed_change: the change drafted, ids empty.",
             "properties": {
               "integration": {"type": "string", "description": "The bound integration that carries it (the tool's provider and the integration name)."},
               "kind": {"type": "string", "enum": ["ioc_prevention", "detection_rule", "configuration", "control_restored"]},
               "pushed": {"type": "string", "description": "What is pushed: the indicators with their action (block, prevent), scope and expiry; the rule; the setting."},
-              "ids": {"type": "array", "items": {"type": "string"}, "description": "The ids the integration returned; empty while proposed."},
+              "ids": {"type": "array", "items": {"type": "string"}, "description": "The ids the integration returned, required for applied_change and both; empty for proposed_change."},
               "rollback": {"type": "string", "description": "How to revert it: what to delete or set back, by id."}
             },
             "required": ["integration", "kind", "pushed", "rollback"],
