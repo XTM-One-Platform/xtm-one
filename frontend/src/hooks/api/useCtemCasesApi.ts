@@ -132,9 +132,29 @@ export interface CtemCaseSummary {
   waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
+  /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
+  catch_up?: CtemCaseCatchUp | null;
+  /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
+  catch_up_spent?: boolean;
   /** A running version OpenCTI cannot place (#2004): kept and to validate first; priority and SLA unchanged. */
   version_unverified?: boolean;
   version_unverified_reason?: string | null;
+}
+
+/** A case's place in the catch-up backlog (`ctem_case_routing.catch_up_places`, #2345). */
+export interface CtemCaseCatchUp {
+  /** 1: asked by the next pass. */
+  position: number;
+  /** Cases waiting in all. */
+  backlog: number;
+  /** Most cases one pass asks. */
+  batch_size: number;
+  /** Full passes before the one that asks it (0: the next pass). */
+  passes_ahead: number;
+  /** The scheduled pass cadence. */
+  sweep_seconds: number;
+  /** Asks already made with no run (0: never asked). */
+  asked_before: number;
 }
 
 /** Where a synced ticket stands against its case (backend ctem_case_loop.TICKET_SYNC_STATES, #917). */

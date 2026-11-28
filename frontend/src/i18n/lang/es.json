@@ -22328,5 +22328,12 @@
   "Evidence received": "Evidencia recibida",
   "Evidence requests": "Solicitudes de evidencia",
   "On {assets}": "En {assets}",
-  "Re-test and closure": "Nueva prueba y cierre"
+  "Re-test and closure": "Nueva prueba y cierre",
+  "CTEM loop: queued {position}/{backlog}": "Bucle CTEM: en cola {position}/{backlog}",
+  "Not queued: asks spent": "Sin cola: solicitudes agotadas",
+  "Asked by the next pass.": "Se solicita en la próxima pasada.",
+  "Asked in about {count, plural, one {# pass} other {# passes}}.": "Se solicita en unas {count, plural, one {# pasada} other {# pasadas}}.",
+  "Most urgent first: severity, then SLA.": "Lo más urgente primero: severidad y luego SLA.",
+  "Asked {count, plural, one {# time} other {# times}}, no run yet": "Solicitado {count, plural, one {# vez} other {# veces}}, aún sin ejecución",
+  "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "El bucle solicitó al propietario del caso el máximo de veces y ninguna ejecución tomó el caso. Inícielo a mano."
 }

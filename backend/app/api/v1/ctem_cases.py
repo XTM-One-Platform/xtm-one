@@ -307,6 +307,9 @@ async def list_ctem_cases(
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
             version_history.with_asset_count(row, events)
+    # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
+    async with view_of.timed("catch-up"):
+        await case_routing.with_catch_up(db, rows)
     with view_of.timed_sync("visibility"):
         visibility = view_of.list_visibility(cases, view)
     async with view_of.timed("extras"):
@@ -770,6 +773,9 @@ async def get_ctem_case(
             _settings_of(case),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
+    async with view_of.timed("catch-up"):
+        await case_routing.with_catch_up(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 

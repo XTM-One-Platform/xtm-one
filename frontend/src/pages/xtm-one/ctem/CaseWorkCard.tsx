@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
 import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
 import type { CaseAutomation, CaseLoopWait, CaseWork } from "./case-workers";
+import { caseCatchUpAsked, caseCatchUpHint, caseCatchUpLabel } from "./case-catch-up";
 
 interface CaseWorkCardProps {
   work: CaseWork;
@@ -444,9 +445,15 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
           : t_i18n("Running since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
         : wait.kind === "gate"
           ? t_i18n("Waits for a person")
-          : wait.kind === "stage"
-            ? t_i18n(STAGE_WAIT_LABELS[wait.state])
-            : t_i18n("Waits for the next case event.");
+          : wait.kind === "catch_up"
+            ? caseCatchUpLabel(wait.reading, t_i18n)
+            : wait.kind === "stage"
+              ? t_i18n(STAGE_WAIT_LABELS[wait.state])
+              : t_i18n("Waits for the next case event.");
+  // A New case in the catch-up backlog (#2811): the estimated pass and the order rule, and the asks made with no run.
+  const catchUp = work.kind === "on" && wait.kind === "catch_up" ? wait.reading : null;
+  const catchUpHint = catchUp ? caseCatchUpHint(catchUp, t_i18n) : null;
+  const catchUpAsked = catchUp ? caseCatchUpAsked(catchUp, t_i18n) : null;
   return (
     <Card data-testid="ctem-case-work" data-state={work.kind}>
       <CardContent className="flex flex-col gap-4 p-4">
@@ -459,11 +466,21 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
                 <MoreWorkers others={others} unknownAgent={unknownAgent} />
               </span>
               <span
-                className={work.kind === "failed" ? "content-compact text-feedback-error-primary" : "content-compact text-default-secondary"}
+                className={
+                  work.kind === "failed" || catchUp?.kind === "spent"
+                    ? cn("content-compact", work.kind === "failed" ? "text-feedback-error-primary" : "text-feedback-warning-primary")
+                    : "content-compact text-default-secondary"
+                }
                 data-testid="ctem-case-work-state"
+                data-catch-up={catchUp?.kind}
               >
                 {state}
               </span>
+              {catchUpHint && (
+                <span className="content-compact text-default-secondary" data-testid="ctem-case-work-catch-up">
+                  {catchUpAsked ? `${catchUpHint} ${catchUpAsked}.` : catchUpHint}
+                </span>
+              )}
             </span>
           </span>
           {run && (

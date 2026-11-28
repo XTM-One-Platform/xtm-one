@@ -43,6 +43,8 @@ import { CasesViewsPill } from "./ctem/CasesViewsPill";
 import { QuickFilterChips } from "@/components/ui/quick-filter-chips";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
+import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
+import { CatchUpCell } from "./ctem/CatchUpCell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -339,6 +341,12 @@ export default function CtemCases() {
             </span>
           );
         }
+        // A New case waiting in the catch-up backlog says its place, or that its asks are spent (#2811).
+        const catchUp = wait ? null : caseCatchUp(c);
+        const catchUpLabel = catchUp ? caseCatchUpLabel(catchUp, t_i18n) : null;
+        if (catchUp && catchUpLabel) {
+          return <CatchUpCell reading={catchUp} label={catchUpLabel} hint={caseCatchUpHint(catchUp, t_i18n)} />;
+        }
         if (!wait) return <span className="text-default-secondary">-</span>;
         // Never the raw `by`: a person by name, a role or policy in words, else "a person" (UX r1 B3 on #1515).
         const who = caseWaitWhoLabel(caseWaitWho(wait.by, ownerName), t_i18n);
@@ -350,13 +358,14 @@ export default function CtemCases() {
           </span>
         );
       },
-      sortValue: (c) => (c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : ""),
+      sortValue: (c) =>
+        c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : caseCatchUpSort(caseCatchUp(c)),
       csv: (c) =>
         c.state === "waiting_decision" && c.waiting_on
           ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
           : isStalledCase(c)
             ? "nobody"
-            : "",
+            : caseCatchUpCsv(caseCatchUp(c)),
       hideBelow: "6xl",
       hideable: true,
     },

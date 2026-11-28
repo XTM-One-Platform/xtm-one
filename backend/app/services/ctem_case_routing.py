@@ -452,6 +452,83 @@ async def catch_up_places(
     return places
 
 
+async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
+    """The case ids among *case_ids* the catch-up will never ask again (#2811): an orphan the UI warns about.
+
+    An open case owned by an active fleet whose owner was asked :data:`MAX_ASKS`
+    times, with no case automation run answering the last ask and no open case
+    item: it left the backlog (:func:`catch_up_places` names no place for it)
+    and nothing will run it. Never raises: an unreadable read answers an empty set.
+    """
+    wanted = {str(cid) for cid in case_ids}
+    if not wanted:
+        return set()
+    try:
+        fleets = await case_fleets(db)
+        active = {f.token for f in fleets if f.active}
+        if not active:
+            return set()
+        cases = (
+            (
+                await db.execute(
+                    select(CtemCase).where(
+                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]), CtemCase.state.in_(OPEN_STATES)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        owners = {str(c.id): owner_of(c.trigger_path, fleets) for c in cases}
+        owners = {cid: owner for cid, owner in owners.items() if owner in active}
+        if not owners:
+            return set()
+        rows = (
+            await db.execute(
+                select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at).where(
+                    CtemCaseEvent.kind == OWNER_REQUESTED,
+                    CtemCaseEvent.case_id.in_([c.id for c in cases if str(c.id) in owners]),
+                )
+            )
+        ).all()
+        asks: dict[str, tuple[int, datetime | None]] = {}
+        for cid, owner, at in rows:
+            if owners.get(str(cid)) != owner:
+                continue
+            count, last = asks.get(str(cid), (0, None))
+            at = _aware(at)
+            asks[str(cid)] = (count + 1, at if last is None or (at is not None and at > last) else last)
+        spent = {cid: last for cid, (count, last) in asks.items() if count >= MAX_ASKS}
+        if not spent:
+            return set()
+        answered = await _answered_case_ids(db, spent)
+        taken = await _open_case_item_ids(db, sorted(spent), (f.key for f in fleets))
+        return set(spent) - answered - taken
+    except Exception:
+        logger.warning("CTEM case spent asks unreadable; the case read answers without them", exc_info=True)
+        return set()
+
+
+async def with_catch_up(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Add the catch-up reading to each open case row of a list or case read (#2811), in place.
+
+    ``catch_up``: its place in the backlog (:func:`catch_up_places`), on a case
+    still waiting for an ask. ``catch_up_spent``: true on a case whose asks are
+    spent with no run and no open item (:func:`asks_spent`). Absent otherwise.
+    """
+    ids = [row["id"] for row in rows if row.get("id") and row.get("state") in OPEN_STATES]
+    if not ids:
+        return
+    places = await catch_up_places(db, ids)
+    spent = await asks_spent(db, [cid for cid in ids if str(cid) not in places])
+    for row in rows:
+        cid = str(row.get("id"))
+        if cid in places:
+            row["catch_up"] = places[cid]
+        elif cid in spent:
+            row["catch_up_spent"] = True
+
+
 async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     """How many cases one pass may ask each owner token now without overflowing its queue (#2693).
 
