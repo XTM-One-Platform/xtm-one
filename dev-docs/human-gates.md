@@ -124,6 +124,13 @@ widened):
   folds the whole text under "Full context"; the write result says the context
   was cut and that the rest lives in `ask.context_full` (`decision_ask.cut_warnings`).
   A context that fits carries no `context_full`.
+- One deadline per work-item decision (#2924): a `due_at` earlier than
+  `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
+  `ask.deadline` at the create or update write
+  (`decision_ask.ask_with_due_deadline`), so the `decisions` row is re-asked
+  with it and every card surface and `get_work_item` show it. A later
+  `due_at` keeps `ask.deadline` and the write answers a warning naming it. An
+  ask with no deadline keeps the `due_at` fallback of the waiting list.
 - `kind` on an option is new and optional: `approve`, `approve_always`,
   `reject`, `consent` or absent. It drives the push actions and the button
   tones; it never changes what the answer does (the source does).
