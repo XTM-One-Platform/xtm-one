@@ -10669,7 +10669,6 @@
   "Exact: {tool}": "Exacto: {tool}",
   "Instruction": "Instrucción",
   "View the run": "Ver la ejecución",
-  "This scheduled work item is no longer available.": "Este elemento de trabajo programado ya no está disponible.",
   "Coming up": "Próximamente",
   "Open in Schedule": "Abrir en Programación",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Nada próximo. Pida a este agente en un chat que haga algo más tarde, o dele una asignación programada.",
@@ -22377,5 +22376,8 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI no respondió a este recuento en la última lectura. Se vuelve a leer en la próxima actualización.",
   "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
   "Software inventory: {count}": "Inventario de software: {count}",
-  "Found by: {sources}": "Encontrado por: {sources}"
+  "Found by: {sources}": "Encontrado por: {sources}",
+  "Open the work item": "Abrir el elemento de trabajo",
+  "This work item was deleted.": "Este elemento de trabajo se eliminó.",
+  "You don't have access to this work item.": "No tienes acceso a este elemento de trabajo."
 }
