@@ -14,6 +14,13 @@ import pytest
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services import ctem_remediation_decision as rd
 
+#: Where each figure of the options below was read (#2935): a scenario run and two what-ifs.
+SOURCES = {
+    "cost": "treatment plan disable HTTP/2",
+    "expected_loss_before": "scenario run ingress outage",
+    "expected_loss_after": "what-if HTTP/2 off",
+}
+
 OPTIONS = [
     {
         "key": "A",
@@ -24,6 +31,7 @@ OPTIONS = [
         "time_to_apply": "2 h per cluster",
         "runbook": "disable-http2",
         "preapproved": True,
+        "sources": SOURCES,
     },
     {
         "key": "C",
@@ -32,6 +40,7 @@ OPTIONS = [
         "expected_loss_before": 19_600_000,
         "expected_loss_after": 150_000,
         "time_to_apply": "8 weeks",
+        "sources": SOURCES,
     },
 ]
 
@@ -111,7 +120,8 @@ def test_the_waiting_ask_is_a_unified_decision_with_figures() -> None:
         [],
         [{"key": "A"}],
         [{"key": "A", "label": "x"}, {"key": "a", "label": "y"}],
-        [{"key": "A", "label": "x", "cost": -1}],
+        [{"key": "A", "label": "x", "cost": -1, "sources": SOURCES}],
+        [{"key": "A", "label": "x", "cost": 1, "sources": "a scenario"}],
     ],
 )
 def test_bad_options_are_refused(options: list[dict[str, object]]) -> None:

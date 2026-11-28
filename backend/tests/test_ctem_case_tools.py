@@ -603,9 +603,24 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
     assert "updated" in body
 
 
+_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "scenario run", "expected_loss_after": "what-if"}
 _REMEDIATION_OPTIONS = [
-    {"key": "A", "label": "Disable HTTP/2", "cost": 6000, "expected_loss_before": 500, "expected_loss_after": 50},
-    {"key": "B", "label": "Upgrade", "cost": 45000, "expected_loss_before": 500, "expected_loss_after": 10},
+    {
+        "key": "A",
+        "label": "Disable HTTP/2",
+        "cost": 6000,
+        "expected_loss_before": 500,
+        "expected_loss_after": 50,
+        "sources": _FIGURE_SOURCES,
+    },
+    {
+        "key": "B",
+        "label": "Upgrade",
+        "cost": 45000,
+        "expected_loss_before": 500,
+        "expected_loss_after": 10,
+        "sources": _FIGURE_SOURCES,
+    },
 ]
 
 
@@ -710,6 +725,27 @@ async def test_a_person_answer_is_written_on_the_case(env: SimpleNamespace, monk
     assert body == {"decided": True, "option": "B", "by": "user-1"}
     gates = [r for r in env.db.added if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert [(g.to_value, g.reason, g.evidence) for g in gates] == [("answered", "user-1", "B")]
+
+
+async def test_unsourced_figures_are_refused_before_any_gate_or_ticket(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2935 replay: a sourced loss before, an unsourced cost and loss after: refused, nothing written."""
+    created = _remediation_env(monkeypatch, pin=None, threshold=2000)
+    option = {
+        "key": "connect_scanner",
+        "label": "Connect a vulnerability scanner",
+        "cost": 1600,
+        "expected_loss_before": 1702,
+        "expected_loss_after": 1500,
+        "sources": {"expected_loss_before": "scenario runs"},
+    }
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=[option], recommendation="connect_scanner"
+    )
+    assert answer.startswith("Refused: option connect_scanner gives cost, expected_loss_after with no source")
+    assert "not_priced_reason" in answer and answer.endswith("Nothing was changed.")
+    assert created == [] and env.db.added == [] and env.db.commits == 0
 
 
 # ── #2037: a duplicate is merged by the loop, never deleted ──

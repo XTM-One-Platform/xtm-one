@@ -43,7 +43,16 @@ def test_normalize_ask_marks_a_cut_label_and_context() -> None:
 
 def test_remediation_figures_read_in_the_organization_currency() -> None:
     options = rd.parse_options(
-        [{"key": "A", "label": "Patch", "cost": 6000, "expected_loss_before": 100_000, "expected_loss_after": 1000}]
+        [
+            {
+                "key": "A",
+                "label": "Patch",
+                "cost": 6000,
+                "expected_loss_before": 100_000,
+                "expected_loss_after": 1000,
+                "sources": {"cost": "plan A", "expected_loss_before": "scenario A", "expected_loss_after": "what-if A"},
+            }
+        ]
     )
     ask = rd.decision_ask("Chrome", options, "A", figures=True, reason="the gate waits", currency="EUR")
     assert "cost 6,000 EUR" in ask["options"][0]["effect"]
