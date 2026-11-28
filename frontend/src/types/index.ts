@@ -1534,6 +1534,8 @@ export interface ManagedWebhook {
   assignment_id: string | null;
   webhook_url: string;
   created_at: string;
+  /** An organization webhook: `repo` is the organization login (#2822). */
+  org?: boolean;
 }
 
 interface ExtraFieldOption {

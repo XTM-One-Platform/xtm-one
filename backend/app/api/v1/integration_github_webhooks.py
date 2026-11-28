@@ -24,10 +24,16 @@ Endpoints
   GET  /integrations/{id}/github-webhooks          – list managed webhooks
   POST /integrations/{id}/github-webhooks          – create a repo webhook
   DELETE /integrations/{id}/github-webhooks/{hook_id} – remove a repo webhook
+  POST /integrations/{id}/github-webhooks/{hook_id}/ping – ask GitHub for a test delivery
+  POST /integrations/{id}/github-webhooks/secret – generate the webhook secret, answered once
+
+A webhook is created on a repository, or on an organization (``org``); ``ensure_secret`` generates
+the integration's ``webhook_secret`` first when it has none, so the deliveries are signed (#2822).
 """
 
 import json
 import logging
+import secrets
 from datetime import UTC, datetime
 
 import httpx
@@ -61,10 +67,14 @@ _MANAGED_KEY = "managed_webhooks"
 
 
 class CreateGitHubWebhookRequest(BaseModel):
-    repo: str  # "owner/name"
+    repo: str  # "owner/name", or the organization login when ``org`` is true
     events: list[str] = ["push"]
     target: str = "integration"  # "integration" | "assignment"
     assignment_id: str | None = None
+    # An organization webhook (``POST /orgs/{org}/hooks``): every repository of the organization delivers (#2822).
+    org: bool = False
+    # Generate the integration's ``webhook_secret`` when it has none, so the deliveries are signed and trusted (#2822).
+    ensure_secret: bool = False
 
 
 class ManagedWebhook(BaseModel):
@@ -75,6 +85,7 @@ class ManagedWebhook(BaseModel):
     assignment_id: str | None = None
     webhook_url: str
     created_at: str
+    org: bool = False
 
 
 class ManagedWebhookList(BaseModel):
@@ -259,8 +270,11 @@ async def create_github_webhook(
             detail="assignment_id is required when target is 'assignment'",
         )
 
-    # Validate repo format
-    if "/" not in body.repo or body.repo.count("/") != 1:
+    # Validate repo format: owner/name, or an organization login alone for an organization webhook.
+    if body.org:
+        if not body.repo or "/" in body.repo:
+            raise HTTPException(status_code=400, detail="repo must be the organization login when org is true")
+    elif "/" not in body.repo or body.repo.count("/") != 1:
         raise HTTPException(
             status_code=400,
             detail="repo must be in 'owner/name' format",
@@ -272,9 +286,15 @@ async def create_github_webhook(
     # The stored config as written (merged back below) and the webhook secret it names, resolved.
     cfg = _get_extra_config(integration)
     secret = await _webhook_secret(integration)
+    # No secret: a delivery is not trusted. Generated here, kept in the integration's encrypted config only, never
+    # logged or answered (#2822).
+    generated_secret = not secret and body.ensure_secret
+    if generated_secret:
+        secret = secrets.token_hex(32)
+        cfg["webhook_secret"] = secret
 
     # Create webhook via GitHub API
-    gh_url = f"{GITHUB_API}/repos/{body.repo}/hooks"
+    gh_url = f"{GITHUB_API}/orgs/{body.repo}/hooks" if body.org else f"{GITHUB_API}/repos/{body.repo}/hooks"
     gh_payload: dict = {
         "name": "web",
         "active": True,
@@ -360,6 +380,7 @@ async def create_github_webhook(
         assignment_id=body.assignment_id,
         webhook_url=url,
         created_at=datetime.now(UTC).isoformat(),
+        org=body.org,
     )
 
     # Persist to extra_config
@@ -378,12 +399,113 @@ async def create_github_webhook(
         entity_name=integration.name,
         summary=f"Created GitHub webhook on {body.repo} → {body.target}",
         request=request,
-        details={"repo": body.repo, "events": body.events, "target": body.target},
+        details={
+            "repo": body.repo,
+            "org": body.org,
+            "events": body.events,
+            "target": body.target,
+            "secret_generated": generated_secret,
+        },
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
 
     return managed
+
+
+# ---------------------------------------------------------------------------
+# Generate the webhook secret for a webhook made by hand on GitHub
+# ---------------------------------------------------------------------------
+
+
+class GeneratedWebhookSecret(BaseModel):
+    webhook_secret: str
+
+
+@github_webhook_router.post(
+    "/{integration_id}/github-webhooks/secret",
+    response_model=GeneratedWebhookSecret,
+    status_code=status.HTTP_201_CREATED,
+)
+async def generate_github_webhook_secret(
+    integration_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate the integration's webhook secret and answer it once, for a webhook created by hand on GitHub (#2822).
+
+    Refused when a secret is already set: answering it again would reveal it, and replacing it would break the
+    webhooks already signing with it (rotation stays on the integration page). The secret is kept in the
+    integration's encrypted config only, never logged.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
+    if integration.provider != "github":
+        raise HTTPException(status_code=400, detail="Not a GitHub integration")
+    if await _webhook_secret(integration):
+        raise HTTPException(
+            status_code=409,
+            detail="A webhook secret is already set on this integration: paste it on GitHub, or rotate it on the integration page.",
+        )
+    cfg = _get_extra_config(integration)
+    secret = secrets.token_hex(32)
+    cfg["webhook_secret"] = secret
+    _save_extra_config(integration, cfg)
+    await db.flush()
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="integration",
+        entity_id=integration.id,
+        entity_name=integration.name,
+        summary="Generated the GitHub webhook secret",
+        request=request,
+        details={"secret_generated": True},
+    )
+    await db.commit()
+    return GeneratedWebhookSecret(webhook_secret=secret)
+
+
+# ---------------------------------------------------------------------------
+# Ask GitHub to send a test delivery (ping) on a managed webhook
+# ---------------------------------------------------------------------------
+
+
+@github_webhook_router.post(
+    "/{integration_id}/github-webhooks/{hook_id}/ping",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def ping_github_webhook(
+    integration_id: str,
+    hook_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ask GitHub to send a ping to a managed webhook, so its first delivery shows without waiting for an alert (#2822)."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
+    if integration.provider != "github":
+        raise HTTPException(status_code=400, detail="Not a GitHub integration")
+    hook_entry = next(
+        (h for h in _get_extra_config(integration).get(_MANAGED_KEY, []) if h.get("hook_id") == hook_id), None
+    )
+    if not hook_entry:
+        raise HTTPException(status_code=404, detail="Webhook not found in managed list")
+    token = await _resolve_token(integration, user)
+    owner_path = "orgs" if hook_entry.get("org") else "repos"
+    route = await integration_egress_route(db, integration)
+    async with egress_client(timeout=15, route=route) as client:
+        resp = await client.post(
+            f"{GITHUB_API}/{owner_path}/{hook_entry.get('repo', '')}/hooks/{hook_id}/pings",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=422,
+            detail=f"GitHub did not send the test delivery ({resp.status_code}): {_github_message(resp) or resp.text[:300]}",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +542,8 @@ async def delete_github_webhook(
     token = await _resolve_token(integration, user)
 
     # Delete from GitHub (best-effort — the hook may already be gone)
-    gh_url = f"{GITHUB_API}/repos/{repo}/hooks/{hook_id}"
+    owner_path = "orgs" if hook_entry.get("org") else "repos"
+    gh_url = f"{GITHUB_API}/{owner_path}/{repo}/hooks/{hook_id}"
     route = await integration_egress_route(db, integration)
     async with egress_client(timeout=15, route=route) as client:
         resp = await client.delete(

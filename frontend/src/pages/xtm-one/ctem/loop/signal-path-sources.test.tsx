@@ -9,10 +9,18 @@ import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
 import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState, withExclusion } from "./signal-sources";
 
-const state = vi.hoisted(() => ({ admin: true, saved: [] as unknown[] }));
+const state = vi.hoisted(() => ({ admin: true, saved: [] as unknown[], created: [] as unknown[] }));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.admin }) }));
+vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
+  useAuthConfig: () => ({ data: { base_url: "https://one.example" } }),
+}));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({
+  useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
+  useCreateGitHubWebhook: () => ({ isPending: false, mutate: (body: unknown) => state.created.push(body) }),
+  usePingGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
+  useGenerateGitHubWebhookSecret: () => ({ isPending: false, mutate: () => undefined }),
   useIntegrations: () => ({
     data: [
       { id: "i-shodan", name: "Shodan prod", provider: "shodan", status: "connected" },
@@ -326,7 +334,10 @@ describe("the sources side panel (#1445)", () => {
     expect(within(github).getByTestId("ctem-path-source-integration-more").textContent).toBe("+1");
     // The drawer names the source as the list chip does (UX advisory A1 on #2741); the Kind cell holds the kind word alone.
     expect(within(github).getByTestId("ctem-path-source-name").textContent).toBe("GitHub Dependabot");
-    expect(within(github).getByTestId("ctem-path-source-kind").textContent).toBe("Live listener");
+    // The Kind column is one click away in Columns, never drawn by default (#2822).
+    expect(within(github).queryByTestId("ctem-path-source-kind")).toBeNull();
+    // A source not connected shows Connect on its row (#2822).
+    expect(within(aikido).getByTestId("ctem-path-source-row-connect")).toBeTruthy();
     expect(within(aikido).getByTestId("ctem-path-source-integration").textContent).toBe("No integration");
     // A click on the name cell opens the row's configuration in place; the toggle is a chevron with aria-expanded.
     expect(screen.queryAllByTestId("ctem-path-source")).toHaveLength(0);
@@ -406,6 +417,44 @@ describe("the sources side panel (#1445)", () => {
     expect(pathStatus({ status: "enabled", sources: [GH({ integrations: [conn(true)] })] })).toBe("enabled");
     // An older API without the integrations list keeps its status.
     expect(pathStatus({ status: "enabled", sources: [GH({ integrations: undefined })] })).toBe("enabled");
+  });
+
+  it("shows the one next step of an integration that does not deliver: create the GitHub webhook, or the steps by hand (#2822)", () => {
+    state.created.length = 0;
+    open(codePath(GH()));
+    const config = configOf("github");
+    // The integration with no secret gets its setup row; the delivering one none.
+    const setups = within(config).getAllByTestId("ctem-path-source-webhook-setup");
+    expect(setups.map((s) => s.getAttribute("data-integration"))).toEqual(["i-gh-2"]);
+    // The explanation matches the state, never "runs while connected".
+    expect(config.textContent).not.toContain("A live listener runs while its integration is connected.");
+    fireEvent.change(within(setups[0]).getByTestId("ctem-path-source-webhook-target"), { target: { value: "acme" } });
+    fireEvent.click(within(setups[0]).getByTestId("ctem-path-source-webhook-create"));
+    expect(state.created).toEqual([
+      { integrationId: "i-gh-2", repo: "acme", org: true, events: ["dependabot_alert", "code_scanning_alert"], ensure_secret: true },
+    ]);
+    // By hand: the payload URL to copy, the events, the link to GitHub and Check delivery.
+    fireEvent.click(within(setups[0]).getByTestId("ctem-path-source-webhook-by-hand"));
+    const manual = within(setups[0]).getByTestId("ctem-path-source-webhook-manual");
+    expect(manual.textContent).toContain("https://one.example/api/hooks/integrations/i-gh-2");
+    expect(manual.textContent).toContain("dependabot_alert, code_scanning_alert");
+    expect(within(manual).getByTestId("ctem-path-source-webhook-open-github").getAttribute("href")).toBe(
+      "https://github.com/organizations/acme/settings/hooks/new",
+    );
+    expect(within(manual).getByTestId("ctem-path-source-webhook-check")).toBeTruthy();
+  });
+
+  it("says what is missing in the header: sources waiting for their webhook and not connected (#2822)", () => {
+    const waiting = GH({ integrations: [{ id: "i-gh-2", name: "GitHub Labs", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: true }] });
+    const path: CtemSignalPath = { ...codePath(waiting), sources: [waiting, { provider: "aikido", kind: "listener", event: "A new issue", bound: false }] };
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} onClose={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-path-sources-missing").textContent).toBe("1 source waiting for its webhook, 1 not connected");
+    fireEvent.click(screen.getByTestId("ctem-path-sources-start"));
+    expect(screen.getAllByTestId("ctem-path-source-webhook-setup")).toHaveLength(1);
   });
 
   it("lays every integration row on one shared grid, a disconnected row included (UX r1 #2796 B2)", () => {
