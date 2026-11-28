@@ -257,6 +257,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "create_fleet",
             "update_fleet",
             "set_fleet_automations",
+            "reset_fleet",
             "delete_fleet",
             "set_fleet_members",
             "set_fleet_exposure",

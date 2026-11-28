@@ -454,8 +454,9 @@ _ROLE_GATES = {
     # Company-managed fleet creation is admin-only, like the builder's creates;
     # a built-in fleet's seeded automations are paused or resumed by an admin only;
     # update_fleet sets the instructions position for an admin only (#10255);
-    # share_fleet_workspace is for an administrator or the workspace owner (#24).
-    ("services/builtin_tools/fleets.py", "_action"): 4,
+    # share_fleet_workspace is for an administrator or the workspace owner (#24);
+    # reset_fleet factory-resets a built-in fleet for an administrator only (#2858).
+    ("services/builtin_tools/fleets.py", "_action"): 5,
     # update_fleet raises the autonomy level for an administrator's chat agent
     # only, on confirmation (#10439): a permission gate on the caller's role.
     ("services/builtin_tools/fleets.py", "_check_autonomy_raise"): 1,

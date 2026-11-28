@@ -184,7 +184,7 @@ _ZOOM_ACTIONS = {
 }
 _CLICK_ACTIONS = {"click", "double_click", "right_click", "drag", "select"}
 #: The actions the camera stays wide over: the page moves under them on its own (a wheel zooms its canvas).
-_WIDE_ACTIONS = {"goto", "scroll", "wheel"}
+_WIDE_ACTIONS = {"goto", "scroll", "wheel", "switch_tab", "close_tab"}
 
 
 # ── Media handed in by the renderer ───────────────────────────────────────
@@ -841,7 +841,8 @@ def _camera_targets(
         ta = float(event.get("ta", t0))
         t1 = float(event.get("t1") or ta)
         before = event.get("url_before") or url  # a take recorded before it was logged: the previous step's
-        changes_page = bool(before and event.get("url") and event["url"] != before)
+        # A step that opened a browser tab shows another page, like a navigation (#2856).
+        changes_page = bool(before and event.get("url") and event["url"] != before) or bool(event.get("tab_opened"))
         url = event.get("url") or url
         if scrolled := _scroll_window(event):
             wide_over(*scrolled)
@@ -1233,6 +1234,22 @@ def plan_url_track(media: TakeMedia, time_map: list[tuple[float, float]]) -> lis
         track.append([round(t_out, 4), str(url)[:300]])
     if track:
         track[0][0] = 0.0
+    return track
+
+
+def plan_tab_track(media: TakeMedia, time_map: list[tuple[float, float]]) -> list[list[Any]]:
+    """The tab strip a window frame draws (#2856): ``[output second, titles, index in front]`` at each step that
+    opened, switched or closed a browser tab; empty for a take of one tab, whose frame stays as it was."""
+    track: list[list[Any]] = []
+    for event in media.events:
+        tabs = event.get("tabs")
+        if not isinstance(tabs, list) or not tabs:
+            continue
+        t_out = max(0.0, map_inverse(time_map, float(event.get("ta") or event.get("t0") or 0.0)))
+        titles = [str(title)[:80] for title in tabs[:12]]
+        if not track:  # before the first tab step: the take's first tab alone
+            track.append([0.0, titles[:1], 0])
+        track.append([round(t_out, 4), titles, int(event.get("tab_index") or 0)])
     return track
 
 
@@ -2244,6 +2261,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                     "frame": drawn_frame(scene.frame),
                 }
             )
+            if tabs := plan_tab_track(take, time_map):
+                payload["tabs"] = tabs
             if painted := slowed_sparse(take, time_map):
                 payload["painted"] = painted
             if scene.hold_end:

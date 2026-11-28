@@ -47,8 +47,37 @@ _SOURCE = "builtin:ctem_signals"
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
     "Facts and a link. Matched keys (string or list): assets, hostnames, urls, ips; "
-    "software, products, cpe (CPE 2.3); cve, cves. Other keys are kept, never matched."
+    "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
+    "affected_package, fixes [{product, fixed_version, running_versions}]. Other keys are text."
 )
+#: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
+VERSION_FACT_KEYS: tuple[str, ...] = (
+    "fixed_version",
+    "running_version",
+    "installed_version",
+    "affected_package",
+    "fixes",
+)
+
+
+def facts_read(evidence: Any) -> list[str]:
+    """#2883: the evidence keys read as facts (gate and version keys holding a value), in order.
+
+    ``fixes`` counts only when one of its entries names a product and a fixed version.
+    """
+    from app.services.ctem_case_loop import signal_fixes_of
+    from app.services.ctem_scope_gate import evidence_read_keys
+
+    if not isinstance(evidence, dict):
+        return []
+    keys = list(evidence_read_keys(evidence))
+    for name in VERSION_FACT_KEYS:
+        if name == "fixes":
+            if signal_fixes_of(evidence):
+                keys.append(name)
+        elif evidence.get(name) not in (None, "", []):
+            keys.append(name)
+    return keys
 
 
 def evidence_hint(evidence: Any, decision: Any) -> str | None:
@@ -342,6 +371,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         "seen_count": row.seen_count,
                         "case_id": str(row.case_id) if row.case_id else None,
                     }
+                    result["facts_read"] = facts_read(raw.get("evidence"))
                     hint = evidence_hint(raw.get("evidence"), row.decision)
                     if hint:
                         result["hint"] = hint
@@ -420,7 +450,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 await db.commit()
                 await ctem_case_loop.publish_pending(pending)
                 await publish_signal_update(db, row)
-                answer: dict[str, Any] = {"created": created, "signal": signals.to_dict(row)}
+                answer: dict[str, Any] = {
+                    "created": created,
+                    "signal": signals.to_dict(row),
+                    "facts_read": facts_read(evidence),
+                }
                 hint = evidence_hint(evidence, row.decision)
                 if hint:
                     answer["hint"] = hint
