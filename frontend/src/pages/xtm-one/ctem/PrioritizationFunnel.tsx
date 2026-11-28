@@ -198,8 +198,9 @@ export interface PrioritizationFunnelProps {
   /** The case counts by state (`GET /ctem-cases`): the cases node fans out into them. */
   caseStates?: FunnelCaseStates;
   /**
-   * Compact only (#1621): the last step "In a case", the vulnerabilities (the funnel's unit) an open
-   * case carries and the cases resolved in the window (`GET /ctem-cases/overview`); absent, no step.
+   * The vulnerabilities (the funnel's unit) an open case carries and the cases resolved in the window
+   * (`GET /ctem-cases/overview`). Compact (#1621): the last step "In a case"; absent, no step. Both
+   * variants: the floor of "need action", never a false 0 under open cases (#2877).
    */
   inCase?: { count: number; resolved: number; days: number } | null;
 }
@@ -287,6 +288,8 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
   const n = (value: number) => figures.count(value);
   const exact = (value: number) => figures.exactCount(value);
   const threshold = exact(funnel.epss_threshold);
+  // Never a false 0 (#2877): what an open case carries needs action, whatever a layer above could not read.
+  const needsAction = Math.max(funnel.needs_action, inCase?.count ?? 0);
 
   const nameOf = (layer: CtemFunnelLayer) => t_i18n(FUNNEL_LAYER_COPY[layer.key].name);
   const definitionOf = (layer: CtemFunnelLayer) =>
@@ -301,6 +304,50 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
     if (layer.reason === "assets_not_linked") return t_i18n("Not linked");
     if (layer.reason === "no_software") return t_i18n("No software inventory");
     return t_i18n("Not available yet");
+  };
+  /** Why a layer has no count, in plain words (#2877): the "i" tooltip and the accessible name; null on a live layer. */
+  const whyText = (layer: CtemFunnelLayer) => {
+    if (layer.state === "live" && layer.count !== null) return null;
+    if (layer.state === "not_configured") {
+      return isCasesLayer(layer)
+        ? t_i18n("No case is open yet: cases open when the loop confirms an exposure.")
+        : t_i18n("This layer needs a setting that is not filled yet. Set it in Settings > Organization.");
+    }
+    if (layer.reason === "assets_not_linked") {
+      return t_i18n("No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.");
+    }
+    if (layer.reason === "no_software") {
+      return t_i18n("This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.");
+    }
+    if (isCasesLayer(layer)) return t_i18n("The cases could not be read. They are read again when the page refreshes.");
+    return t_i18n("OpenCTI did not answer this count at the last read. It is read again at the next refresh.");
+  };
+  /** The "i" next to a layer without a count: its reason on hover and focus (#2877). */
+  const whyIcon = (layer: CtemFunnelLayer) => {
+    const why = whyText(layer);
+    if (!why || sample) return null;
+    return (
+      <Tip content={<p className="max-w-64">{why}</p>}>
+        <span
+          tabIndex={0}
+          role="img"
+          aria-label={why}
+          className={cn("inline-flex shrink-0 items-center rounded-sm text-default-secondary outline-none", BUTTON_ROLE_FOCUS_RING)}
+          data-testid={`ctem-funnel-why-${layer.key}`}
+        >
+          <Icon name="info" size={16} aria-hidden />
+        </span>
+      </Tip>
+    );
+  };
+  /** Each source of the Exposed count (#2877): OpenAEV findings and the device inventory; null elsewhere. */
+  const sourcesText = (layer: CtemFunnelLayer) => {
+    const sources = layer.sources;
+    if (layer.key !== "exposed" || !sources) return null;
+    const parts: string[] = [];
+    if (sources.findings != null) parts.push(t_i18n("OpenAEV findings: {count}", { count: exact(sources.findings) }));
+    if (sources.inventory != null) parts.push(t_i18n("Software inventory: {count}", { count: exact(sources.inventory) }));
+    return parts.length > 0 ? t_i18n("Found by: {sources}", { sources: parts.join(", ") }) : null;
   };
   /** What the business impact and policy layers read from the live configuration (#1980); null elsewhere. */
   const scopeText = (layer: CtemFunnelLayer) => {
@@ -337,7 +384,7 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
   const accessibleName = (row: FunnelRow) => {
     const layer = row.layer;
     const value = layer.count !== null ? exact(layer.count) : stateText(layer);
-    return [nameOf(layer), casesUnit(layer) ?? value, dropText(row, exact)].filter(Boolean).join(", ");
+    return [nameOf(layer), casesUnit(layer) ?? value, whyText(layer), dropText(row, exact)].filter(Boolean).join(", ");
   };
   /** Where a layer's link leads, in words (#11954); null when it is not a link. */
   const destinationOf = (layer: CtemFunnelLayer) => {
@@ -365,6 +412,8 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
           {nameOf(row.layer)}: {casesUnit(row.layer) ?? (row.layer.count !== null ? exact(row.layer.count) : stateText(row.layer))}
         </p>
         <p>{definitionOf(row.layer)}</p>
+        {whyText(row.layer) && <p data-testid={`ctem-funnel-why-text-${row.layer.key}`}>{whyText(row.layer)}</p>}
+        {sourcesText(row.layer) && <p data-testid={`ctem-funnel-sources-${row.layer.key}`}>{sourcesText(row.layer)}</p>}
         {reachabilityText(row.layer) && <p>{reachabilityText(row.layer)}</p>}
         {scopeText(row.layer) && <p data-testid={`ctem-funnel-scope-${row.layer.key}`}>{scopeText(row.layer)}</p>}
         {dropText(row, exact) && <p>{dropText(row, exact)}</p>}
@@ -492,7 +541,7 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
       nameOf(row.layer),
       casesUnit(row.layer) ?? (row.layer.count !== null ? exact(row.layer.count) : stateText(row.layer)),
       step?.removed != null ? exact(step.removed) : "",
-      step && step.removed != null ? reasonOf(step) : "",
+      step && step.removed != null ? reasonOf(step) : (whyText(row.layer) ?? ""),
     ];
   });
   const bandPath = flowBandPath(layout);
@@ -505,11 +554,11 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
           <p
             className="content-compact text-default-secondary"
             data-testid="ctem-funnel-needs-action"
-            title={n(funnel.needs_action) !== exact(funnel.needs_action) ? exact(funnel.needs_action) : undefined}
+            title={n(needsAction) !== exact(needsAction) ? exact(needsAction) : undefined}
           >
             {t_i18n("{count, plural, one {{shown} vulnerability needs action} other {{shown} vulnerabilities need action}}", {
-              count: funnel.needs_action,
-              shown: n(funnel.needs_action),
+              count: needsAction,
+              shown: n(needsAction),
             })}
           </p>
         </div>
@@ -627,9 +676,10 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
                     <TruncatedText text={reasonOf(step)} />
                   </span>
                 </>
-              ) : (
+              ) : layer.state === "live" && layer.count !== null ? null : (
                 <>
                   <span className="shrink-0 text-default-secondary">{stateText(layer)}</span>
+                  {whyIcon(layer)}
                   {cta && !sample && (
                     <Link
                       to={hrefOf(layer) ?? funnelSettingsHref(layer.key)}
@@ -741,7 +791,7 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
       {casesLive && (
         <p className="content-compact text-default-secondary" data-testid="ctem-flow-outcome">
           {t_i18n("{count, plural, one {# issue} other {# issues}} grouped into {cases, plural, one {# open case} other {# open cases}}", {
-            count: funnel.needs_action,
+            count: needsAction,
             cases: casesRow?.layer.count ?? 0,
           })}
         </p>
@@ -785,6 +835,8 @@ export function PrioritizationFunnelWithCases({
   // yet" with no fan instead of handing the page to the error boundary (UX r1
   // B2 on #11678); a previous answer kept by the query is not shown as current.
   const { data: read, isError } = useCtemCases({ throwOnError: false });
+  const { data: overview } = useCtemCasesOverview();
+  const inCase = overview ? { count: overview.funnel.in_case, resolved: overview.funnel.resolved_recent, days: overview.funnel.resolved_window_days } : null;
   const data = isError ? undefined : read;
   const cases = funnelCasesOf(data);
   const caseStates: FunnelCaseStates | undefined = data
@@ -798,7 +850,7 @@ export function PrioritizationFunnelWithCases({
     : undefined;
   return (
     <div className="space-y-3">
-      <PrioritizationFunnel variant="stage" funnel={withCasesLayer(funnel, cases)} openctiUrl={openctiUrl} caseStates={caseStates} readAt={readAt} />
+      <PrioritizationFunnel variant="stage" funnel={withCasesLayer(funnel, cases)} openctiUrl={openctiUrl} caseStates={caseStates} readAt={readAt} inCase={inCase} />
       <SignalGateCounts />
     </div>
   );
