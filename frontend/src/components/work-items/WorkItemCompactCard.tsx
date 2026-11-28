@@ -23,6 +23,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { Icon } from "@filigran/design-system";
 import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { WorkItemAgent } from "@/components/work-items/WorkItemContextParts";
 import { useFormatter } from "@/i18n";
@@ -37,13 +38,23 @@ export function WorkItemCompactCard({ item }: { item: WorkItem }) {
   const note = newestNoteLine(item.description);
   return (
     <div className="my-2 rounded-sm border border-elevation-subtle-soft layer-1 bg-elevation-default p-3" data-testid="work-item-compact-card">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Icon name="list-checks" size={16} className="shrink-0 text-accent" aria-hidden />
-        <TruncatedText text={item.title} className="content-base font-medium" />
-        <Badge variant="secondary" className="content-caption" data-testid="work-item-compact-status">
-          {t_i18n(STATUS_LABELS[item.status])}
-        </Badge>
-        <Badge variant="secondary" className="content-caption">{t_i18n(PRIORITY_LABELS[item.priority])}</Badge>
+      {/* The title row of the scheduled card (UX round 1 B1, B2, #2884): the title
+          truncates on the icon's line, the badges keep it, the action sits right. */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Icon name="list-checks" size={16} className="shrink-0 text-accent" aria-hidden />
+          <TruncatedText text={item.title} className="min-w-0 flex-1 content-base font-medium" />
+          <Badge variant="secondary" className="shrink-0 content-caption" data-testid="work-item-compact-status">
+            {t_i18n(STATUS_LABELS[item.status])}
+          </Badge>
+          <Badge variant="secondary" className="shrink-0 content-caption">{t_i18n(PRIORITY_LABELS[item.priority])}</Badge>
+        </div>
+        <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1">
+          <Link to={workItemPath(item.id)} data-testid="work-item-compact-link">
+            <Icon name="arrow-up-right" size={16} aria-hidden />
+            {t_i18n("Open the work item")}
+          </Link>
+        </Button>
       </div>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pl-6 content-compact">
         <dt className="text-default-secondary">{t_i18n("Owner agent")}</dt>
@@ -67,11 +78,6 @@ export function WorkItemCompactCard({ item }: { item: WorkItem }) {
           </>
         )}
       </dl>
-      <div className="mt-2 pl-6">
-        <Link to={workItemPath(item.id)} className="content-compact text-accent hover:underline" data-testid="work-item-compact-link">
-          {t_i18n("Open the work item")}
-        </Link>
-      </div>
     </div>
   );
 }
