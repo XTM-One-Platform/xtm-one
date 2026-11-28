@@ -57,6 +57,27 @@ def test_an_asset_is_declared_by_one_of_its_ips_when_names_differ() -> None:
     assert found[0].evidence["declared_by"] == "ip"
 
 
+def test_a_foreign_name_on_a_declared_ip_stays_out_of_scope() -> None:
+    """A provider name outside the owned domains on a declared address is context, never the asset."""
+    profile = _profile({"name": "eu-west-worker-009", "internet_facing": "no", "ip": ["198.51.100.4"]})
+    declared = surface._declared(profile)
+    assert surface.declared_match(declared, "tenant.other-hosting.net", "198.51.100.4") == (None, "")
+    assert surface.declared_match(declared, "worker-009.filigran.io", "198.51.100.4")[1] == "ip"
+    assert surface.declared_match(declared, "198.51.100.4", "198.51.100.4")[1] == "ip"
+    out_of_scope: dict[str, str] = {}
+    found = surface.diff(
+        profile,
+        [_obs("tenant.other-hosting.net", "198.51.100.4", 443)],
+        {"seed.filigran.io": _base("seed.filigran.io", 443)},
+        now=NOW,
+        provider="shodan",
+        previous=PREVIOUS,
+        out_of_scope=out_of_scope,
+    )
+    assert [f for f in found if f.host == "tenant.other-hosting.net"] == []
+    assert out_of_scope == {"tenant.other-hosting.net": "198.51.100.4"}
+
+
 def test_a_bare_hostname_declares_only_a_name_under_an_owned_domain() -> None:
     profile = _profile({"name": "Application server", "hostname": "app"})
     owned = _diff(profile, _obs("app.filigran.io", "203.0.113.30", 22, 443), _base("app.filigran.io", 22))
