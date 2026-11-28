@@ -1,6 +1,6 @@
 // Every chat card renders the shared UnavailableCard when its object is gone:
 // same frame and icon for a deleted video, presentation, report,
-// investigation or scheduled work item.
+// investigation or work item.
 
 import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
@@ -57,7 +57,7 @@ describe.each([
   ["presentation", <PresentationCard key="p" presentationId={ID} />, "This presentation is no longer available."],
   ["report", <ReportCard key="r" reportId={ID} />, "This report is no longer available."],
   ["investigation", <InvestigationBlock key="i" investigationId={ID} />, "This investigation is no longer available."],
-  ["scheduled work item", <ScheduledWorkItemCard key="w" workItemId={ID} />, "This scheduled work item is no longer available."],
+  ["work item", <ScheduledWorkItemCard key="w" workItemId={ID} />, "This work item was deleted."],
 ])("the %s chat card, object gone", (_kind, ui, copy) => {
   it("renders the shared unavailable card", () => {
     renderCard(ui);

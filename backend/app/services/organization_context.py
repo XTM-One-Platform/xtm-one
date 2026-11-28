@@ -792,6 +792,8 @@ class TicketingSync(BaseModel):
     on_reopen: Literal["reopen", "linked"] = "reopen"
     #: Put the case's due date (its SLA) on the ticket.
     due_date_from_sla: bool = True
+    #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
+    max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
 
 
 class AttackSurfacePass(BaseModel):

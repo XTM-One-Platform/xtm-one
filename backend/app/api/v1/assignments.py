@@ -2094,10 +2094,11 @@ async def delete_run(
     ).scalar_one_or_none()
     if locked is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    # Clean up any file attachments associated with this run
-    from app.services.file_cleanup import delete_file_attachments
+    # Clean up the file attachments of this run, except those a live object
+    # (a deck, a report, a video) still names: those are detached and kept.
+    from app.services.file_cleanup import delete_run_files
 
-    await delete_file_attachments(db, assignment_run_id=run.id)
+    await delete_run_files(db, [run.id])
     # Decrement assignment execution_count, in SQL: a run finishing may write
     # it meanwhile.
     if run.assignment_id is not None:

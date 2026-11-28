@@ -526,6 +526,81 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     assert counts["pushed"] == 1 and adapter.tickets["ITS-1"].status == "open"
 
 
+class _CountSession(FakeSession):
+    """Answers the daily ticket count of ``tickets_opened_since`` (#2901)."""
+
+    def __init__(self, opened: int = 0) -> None:
+        super().__init__()
+        self.opened = opened
+
+    async def execute(self, _statement):
+        opened = self.opened
+        return type("R", (), {"scalar": lambda self: opened})()
+
+
+@pytest.mark.asyncio
+async def test_manual_create_on_refuses_an_agent_create_and_a_person_still_creates():
+    """#2901: create_on manual binds an agent's create=true; a person's create opens the ticket."""
+    manual = TicketingSync(create_on="manual")
+    case = _case(severity="P1")
+    adapter = FakeAdapter()
+    refused = await tk.sync_case(FakeSession(), case, adapter, manual, integration="i", create=True, now=NOW)
+    assert adapter.created == 0 and case.tickets == [] and not refused.created
+    assert refused.refused["code"] == tk.REFUSED_MANUAL and "kept for a person" in refused.refused["reason"]
+    assert refused.notes == [refused.refused["reason"]] and not refused.error
+    done = await tk.sync_case(
+        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
+    )
+    assert done.action == "created" and adapter.created == 1 and not done.refused
+    # Idempotence unchanged: a replayed create finds the same ticket.
+    again = await tk.sync_case(
+        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
+    )
+    assert adapter.created == 1 and again.action != "created"
+
+
+@pytest.mark.asyncio
+async def test_a_severity_the_rule_does_not_cover_is_refused_to_an_agent():
+    """#2901: mobilize_p1 and a P2 case: the agent's create opens nothing."""
+    adapter = FakeAdapter()
+    case = _case(severity="P2")
+    outcome = await tk.sync_case(
+        FakeSession(), case, adapter, TicketingSync(create_on="mobilize_p1"), integration="i", create=True, now=NOW
+    )
+    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_SEVERITY
+    covered = await tk.sync_case(
+        FakeSession(), _case(severity="P2"), adapter, SYNC, integration="i", create=True, now=NOW
+    )
+    assert covered.action == "created" and adapter.created == 1
+
+
+@pytest.mark.asyncio
+async def test_the_daily_cap_refuses_an_agent_create_with_the_reset_time():
+    """#2901: max_tickets_per_day reached: refused with the reset; under it, or for a person, it creates once."""
+    capped = TicketingSync(max_tickets_per_day=2)
+    adapter = FakeAdapter()
+    case = _case(severity="P1")
+    outcome = await tk.sync_case(_CountSession(2), case, adapter, capped, integration="i", create=True, now=NOW)
+    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_DAILY_CAP
+    assert outcome.refused["resets_at"] == "2026-11-22T00:00:00+00:00"
+    assert outcome.refused["resets_at"] in outcome.refused["reason"]
+    person = await tk.sync_case(
+        _CountSession(2), _case(severity="P1"), adapter, capped, integration="i", create=True, by_person=True, now=NOW
+    )
+    assert person.action == "created" and adapter.created == 1
+    after = await tk.sync_case(
+        _CountSession(0), case, adapter, capped, integration="i", create=True, now=NOW + timedelta(days=1)
+    )
+    assert after.action == "created" and adapter.created == 2
+    again = await tk.sync_case(_CountSession(0), case, adapter, capped, integration="i", create=True, now=NOW)
+    assert adapter.created == 2 and again.action != "created"
+
+
+def test_the_daily_window_is_the_utc_day():
+    start, resets = tk.day_window(datetime(2026, 11, 21, 23, 59, tzinfo=UTC))
+    assert start.isoformat() == "2026-11-21T00:00:00+00:00" and resets.isoformat() == "2026-11-22T00:00:00+00:00"
+
+
 def test_a_done_ticket_waiting_for_its_retest_is_not_reopened():
     case = _case(state="remediating")
     done = {"key": "ITS-1", "status": "done", "at": NOW.isoformat(), "sync": {"state": "in_sync"}}
@@ -569,9 +644,12 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
     # Without create, a P3 case not yet mobilized gets no ticket.
     answer = await tk.sync_one(FakeSession(), case, now=NOW)
     assert answer["connected"] and answer["ticket"] is None and adapter.created == 0
-    # The Mobilize decision: create opens it once, a retry finds it again.
+    # An agent's create on a P3 case the default rule does not cover is kept for a person (#2901).
     answer = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
-    assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1"
+    assert answer["refused"]["code"] == tk.REFUSED_SEVERITY and answer["ticket"] is None and adapter.created == 0
+    # A person's Mobilize decision: create opens it once, a retry finds it again.
+    answer = await tk.sync_one(FakeSession(), case, create=True, by_person=True, now=NOW)
+    assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1" and "refused" not in answer
     again = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
     assert again["action"] == "pulled" and adapter.created == 1
     # A resolved case is never given a new ticket by create.
