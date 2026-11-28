@@ -17,8 +17,11 @@ records every kept signal through ``ctem_signals.record_signal`` and the scope g
 a live delivery. The purge job replays right after the delete step lifts the pause;
 the CTEM background passes replay too (``ctem_background_passes``), so a pause a
 lost pod left to its TTL is drained as well. A kept signal a replay refuses for a
-reason other than the pause (a source switched off meanwhile, a field now invalid)
-is dropped and logged; a pause back mid-replay stops it with the rest kept.
+reason other than the pause (a ``ctem_signals.SignalError``: a source switched off
+meanwhile, a field now invalid) or a malformed kept entry is dropped and logged; any
+other failure (a database or lock error, a failure of the scope gate or the publish,
+#2849) keeps it, counted ``left``, for the next replay, the TTL still bounding it; a
+pause back mid-replay stops it with the rest kept.
 """
 
 from __future__ import annotations
@@ -136,7 +139,11 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
 
 
 async def replay(sessions: Any = None) -> dict[str, int]:
-    """Record every kept signal now intake is open; ``{recorded, dropped, left}``. Never raises."""
+    """Record every kept signal now intake is open; ``{recorded, dropped, left}``. Never raises.
+
+    ``dropped``: refused for good (a ``SignalError`` other than the pause, a malformed
+    entry), removed. ``left``: kept for the next replay (a pause back, a transient failure).
+    """
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signals
 
@@ -160,11 +167,17 @@ async def replay(sessions: Any = None) -> dict[str, int]:
             counts["recorded"] += 1
         except ctem_signals.SignalIntakePausedError:
             # Paused again (another purge): what is left stays kept for the next replay.
-            counts["left"] = len(fields) - index
+            counts["left"] += len(fields) - index
             return counts
-        except Exception:
+        except (ValueError, KeyError, TypeError):
+            # A SignalError (a ValueError) or a malformed entry: refused for good, dropped.
             logger.warning("CTEM refused signals: kept signal %s dropped, its replay was refused", field, exc_info=True)
             counts["dropped"] += 1
+        except Exception:
+            # Transient (database, lock, scope gate, publish): kept for the next replay (#2849).
+            logger.warning("CTEM refused signals: kept signal %s left for the next replay", field, exc_info=True)
+            counts["left"] += 1
+            continue
         try:
             await client.hdel(KEY, field)
         except Exception:

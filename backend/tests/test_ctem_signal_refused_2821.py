@@ -198,6 +198,39 @@ async def test_a_kept_signal_the_replay_refuses_is_dropped_not_retried_forever(
     assert await refused.kept_count() == 0
 
 
+@pytest.mark.parametrize("failure", [RuntimeError("lock timeout"), ConnectionError("database gone")])
+async def test_a_transient_replay_failure_keeps_the_signal_for_the_next_replay(
+    redis: _Redis, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """#2849: only a deterministic refusal drops a kept signal; a transient failure keeps it, counted left."""
+    await purge.pause_intake()
+    await _refuse(_cve(["a"]))
+    await purge.resume_intake()
+
+    async def _transient(sessions: Any, entry: dict[str, Any]) -> None:
+        raise failure
+
+    monkeypatch.setattr(refused, "_record_one", _transient)
+    assert await refused.replay(sessions=object()) == {"recorded": 0, "dropped": 0, "left": 1}
+    assert await refused.kept_count() == 1
+
+    async def _ok(sessions: Any, entry: dict[str, Any]) -> None:
+        return None
+
+    monkeypatch.setattr(refused, "_record_one", _ok)
+    assert await refused.replay(sessions=object()) == {"recorded": 1, "dropped": 0, "left": 0}
+    assert await refused.kept_count() == 0
+
+
+async def test_a_malformed_kept_entry_is_dropped(redis: _Redis) -> None:
+    """#2849: an entry that cannot be read back is refused for good, never retried."""
+    await purge.resume_intake()
+    client = await refused._redis()
+    await client.hset(refused.KEY, "org:tool:k", "{not json")
+    assert await refused.replay(sessions=object()) == {"recorded": 0, "dropped": 1, "left": 0}
+    assert await refused.kept_count() == 0
+
+
 async def test_the_purge_replays_right_after_the_delete_step(
     redis: _Redis, monkeypatch: pytest.MonkeyPatch, recorded: list[dict[str, Any]]
 ) -> None:

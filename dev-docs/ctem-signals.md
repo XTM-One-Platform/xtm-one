@@ -635,10 +635,13 @@ order:
    `record_ctem_signal(s)` answer `kept` instead of `Refused`. Right after the delete
    step lifts the pause (and at the end of a job that failed before), the job replays
    them through `record_signal` and the scope gate, so each case opens or joins as
-   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`); the
-   CTEM background passes replay too (first pass), so a pause a lost pod left to its
-   TTL is drained. A store that is full or unreachable falls back to the retryable
-   refusal. No agent files a retry work item: none has a consumer.
+   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`, and
+   `left` when some stay kept); the CTEM background passes replay too (first pass), so
+   a pause a lost pod left to its TTL is drained. A replay drops a kept signal only on a
+   deterministic refusal (a `SignalError` other than the pause, or a malformed kept
+   entry); any other failure (database, lock timeout, scope gate, publish) keeps it,
+   counted `left`, for the next replay within the 7 days (#2849). A store that is full
+   or unreachable falls back to the retryable refusal. No agent files a retry work item: none has a consumer.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
    the whole job (`ctem_signal_purge.job_running`: a job of this process, the

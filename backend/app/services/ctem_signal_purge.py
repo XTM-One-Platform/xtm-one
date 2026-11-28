@@ -184,7 +184,8 @@ async def resume_intake() -> None:
 
 
 async def _replay_refused(sessions: Any) -> dict[str, int]:
-    """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``). Never raises."""
+    """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``, ``left`` when any
+    stays kept for the next replay, #2849). Never raises."""
     from app.services import ctem_signal_refused
 
     try:
@@ -192,7 +193,10 @@ async def _replay_refused(sessions: Any) -> dict[str, int]:
     except Exception:
         logger.warning("CTEM signal purge: the refused signals were not replayed (the passes retry)", exc_info=True)
         return {}
-    return {"replayed": done["recorded"], "dropped": done["dropped"]} if done["recorded"] or done["dropped"] else {}
+    counts = {"replayed": done["recorded"], "dropped": done["dropped"]} if done["recorded"] or done["dropped"] else {}
+    if done.get("left"):
+        counts["left"] = done["left"]
+    return counts
 
 
 # ── what the purge removes ──────────────────────────────────────────────
