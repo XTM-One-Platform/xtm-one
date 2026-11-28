@@ -1339,7 +1339,90 @@ def build_fleet_tools(
 
         return await _run(_action, write=True)
 
-    # ── delete_fleet ──────────────────────────────────────────────────
+    # ── reset_fleet ───────────────────────────────────────────────────
+
+    async def _reset_fleet(fleet_id: str, dry_run: object = True, confirm_name: str = "") -> str:
+        """Factory reset of a built-in fleet (#2858): the REST route's rules, answered as text."""
+        from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, reset_builtin_fleet
+
+        parsed, err, _provided = _builder._parse_bool_arg(True if dry_run is None else dry_run, "dry_run")
+        if err:
+            return err
+        preview = parsed is not False
+
+        async def _action(db: AsyncSession, user: User) -> str:
+            fleet = await _manageable_fleet(db, user, _one_id(fleet_id, "fleet_id"), action="reset", builtin_ok=True)
+            if not user.is_admin:
+                raise _RefusedError("Only an administrator can reset a fleet. Nothing was saved.")
+            if not preview and str(confirm_name or "").strip() != fleet.name:
+                raise _RefusedError(f"{RESET_CONFIRM_MISMATCH} Pass confirm_name. Nothing was saved.")
+            outcome = await reset_builtin_fleet(db, fleet, actor=user, dry_run=preview)
+            if not preview and outcome.changed:
+                await _audit(
+                    db,
+                    user,
+                    fleet,
+                    "fleet_reset",
+                    f"Reset fleet '{fleet.name}' to its factory state",
+                    fleet_id=str(fleet.id),
+                    before=outcome.before,
+                    changes=outcome.audit_details(),
+                )
+                if outcome.autonomy_level:
+                    await _audit(
+                        db,
+                        user,
+                        fleet,
+                        "autonomy_level_change",
+                        f"Reset the autonomy level of fleet '{fleet.name}' to {outcome.autonomy_level}",
+                        **{
+                            "from": outcome.before.get("autonomy_level"),
+                            "to": outcome.autonomy_level,
+                            "pins_from": outcome.before.get("approval_pins") or {},
+                            "pins_to": {},
+                            "reason": "fleet_reset",
+                        },
+                    )
+            return await _reset_answer(db, user, fleet, outcome, preview)
+
+        return await _run(_action, write=True)
+
+    async def _reset_answer(db: AsyncSession, user: User, fleet: Fleet, outcome: Any, preview: bool) -> str:
+        """What the reset counts or did, then the fleet read back (#2858)."""
+        head = (
+            f"Dry run, nothing was saved. A factory reset of fleet **{fleet.name}** would change:"
+            if preview
+            else f"Fleet **{fleet.name}** reset to its factory state:"
+        )
+        lines = [
+            head,
+            f"  • Automations set back to not set up: {outcome.automations}; run-as cleared: {outcome.run_as_cleared}",
+            f"  • Agents rewritten from the seed: {outcome.agents}; bindings removed: {outcome.bindings}",
+            f"  • Pins: {outcome.pins}; added gates: {outcome.gates}; autonomy level: "
+            + (outcome.autonomy_level or "unchanged"),
+            f"  • Settings: {', '.join(outcome.settings) or 'none'}; documentation restored: "
+            + ("yes" if outcome.documentation else "no"),
+            f"  • Kept: {int(outcome.before.get('open_gates') or 0)} open decision item(s), "
+            f"{int(outcome.before.get('open_items') or 0)} open work item(s)",
+        ]
+        if outcome.held_by_stop:
+            lines.append(
+                f"  • Held by an emergency stop (the reset is refused until they resume): {', '.join(outcome.held_by_stop)}"
+            )
+        if preview:
+            lines.append(f"  • To apply: dry_run=false and confirm_name exactly {fleet.name!r}, once the user agrees.")
+        else:
+            since = outcome.value_measured_since_to or "unchanged"
+            lines.append(
+                f"  • Value measured since: {since} (reset); was {outcome.value_measured_since_from or 'unset'}"
+            )
+            await db.flush()
+            lines.append(f"  • Read back: level {_level_text(fleet.autonomy_level)}")
+            lines.extend(_automation_lines(await _automation_state(db, user, fleet)))
+        lines.append(f"  • Page: {fleet_link(fleet.id)}")
+        return "\n".join(lines)
+
+    # ── delete_fleet
 
     async def _delete_fleet(fleet_id: str) -> str:
         from app.services.fleets import fleet_members
@@ -2463,6 +2546,23 @@ def build_fleet_tools(
             source=_source(),
         ),
         ToolDefinition(
+            name="reset_fleet",
+            description=(
+                "Admin: factory-reset a built-in fleet. dry_run (default) counts; dry_run=false needs "
+                "confirm_name equal to the fleet name."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "fleet_id": fleet_ref,
+                    "dry_run": {"type": "boolean", "default": True},
+                    "confirm_name": {"type": "string"},
+                },
+                "required": ["fleet_id"],
+            },
+            source=_source(),
+        ),
+        ToolDefinition(
             name="delete_fleet",
             description=("Delete a fleet; its agents (left with no home fleet) and workspace are kept."),
             input_schema={"type": "object", "properties": {"fleet_id": fleet_ref}, "required": ["fleet_id"]},
@@ -2648,11 +2748,9 @@ def build_fleet_tools(
         ToolDefinition(
             name="export_fleet_spec",
             description=(
-                "Export a fleet as a spec (apiVersion xtm-one/fleet/v1): metadata, orchestrator, each home member "
-                "with its role label, parent, exposure, handovers and agent bundle (no secrets; an agent the user "
-                "cannot manage travels as a reference), and the connected agents. bundles=false answers the "
-                "structure only and writes the full spec to a conversation file (file_id), as does a spec too "
-                "long to answer inline. apply_fleet_spec takes the spec or that file_id."
+                "Export a fleet as a spec (xtm-one/fleet/v1): members with role, parent, exposure, handovers and "
+                "agent bundle, no secrets. bundles=false, or a long spec, writes it to a file (file_id) for "
+                "apply_fleet_spec."
             ),
             input_schema={
                 "type": "object",
@@ -2671,12 +2769,10 @@ def build_fleet_tools(
         ToolDefinition(
             name="apply_fleet_spec",
             description=(
-                "Apply a fleet spec (from export_fleet_spec: spec as an object or JSON / YAML text, or file_id). "
-                "Idempotent: the fleet is found by slug among the user's fleets, each member by its key (an agent "
-                "slug): a managed agent with that slug is adopted, never edited, else created from its bundle; a "
-                "reference-only member is adopted by slug. Home members left out are removed (agents kept). "
-                "dry_run (default true) writes nothing: show the plan, then apply with dry_run=false. Unresolved "
-                "references block the apply unless allow_partial."
+                "Apply a fleet spec (object or JSON / YAML text, or file_id). Idempotent by slug: a managed agent "
+                "with a member's slug is adopted, never edited, else created from its bundle; home members left "
+                "out are removed (agents kept). dry_run (default true) writes nothing. Unresolved references "
+                "block unless allow_partial."
             ),
             input_schema={
                 "type": "object",
@@ -2741,6 +2837,7 @@ def build_fleet_tools(
     executor.register("update_fleet", _update_fleet)
     executor.register("delete_fleet", _delete_fleet)
     executor.register("set_fleet_automations", _set_fleet_automations)
+    executor.register("reset_fleet", _reset_fleet)
     executor.register("set_fleet_members", _set_fleet_members)
     executor.register("set_fleet_exposure", _set_fleet_exposure)
     executor.register("share_fleet_workspace", _share_fleet_workspace)

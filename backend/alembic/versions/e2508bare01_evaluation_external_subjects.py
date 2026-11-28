@@ -18,7 +18,7 @@ Downgrade deletes the external-subject rows (they cannot exist before this
 revision), puts the two-column CHECK back and drops the columns and the table.
 
 Revision ID: e2508bare01
-Revises: d2736intdeliv1
+Revises: d2878decdeleg1
 Create Date: 2026-11-26 12:00:00.000000
 """
 
@@ -34,7 +34,7 @@ from app.core.migration_ddl import (
 )
 
 revision: str = "e2508bare01"
-down_revision: str | Sequence[str] | None = "d2736intdeliv1"
+down_revision: str | Sequence[str] | None = "d2878decdeleg1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

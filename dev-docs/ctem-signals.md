@@ -578,8 +578,8 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 
 | Function | Route or code | Notes |
 | --- | --- | --- |
-| `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, confirm word, resync routes and default windows, the running or last job |
-| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
+| `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, artifact counts per module, confirm word, resync routes and default windows, the running or last job |
+| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
 | `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id` or every gated signal (`MAX_BULK`); a signal that opened a case is refused |
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`; no rows |
@@ -747,17 +747,40 @@ order:
    `routes` (per route: window, read, recorded, capped, errors, skipped) and `by_path`
    (signals and cases per trigger path).
 4. **Resume intake**, always, also after a failure (a no-op when step 2 already
-   lifted the pause), which the job status and the audit row report.
+   lifted the pause), which the job status and the audit row report. A step still
+   `running` at the end (the job was cancelled under it) is closed `failed` with
+   the job and named in `error` (#2857): a job never reads `done` beside a
+   running step.
+
+**Module artifacts (#2857).** `module_artifacts` is `keep` (default: nothing
+changes in the modules) or `remove`. With `remove`, step 2 reads, before it
+deletes each case, the module objects the case recorded on its history
+(`ctem_case_artifacts.artifacts_of`): the OpenCTI threat package (the Grouping,
+its security coverage and, while drafted, its draft) and every OpenAEV scenario
+of the validation. Nothing is searched by name. Once the cases and signals are
+gone, `ctem_case_artifacts.remove_artifacts` deletes each with the
+administrator's own access (drafts first: what lived only in a deleted draft goes
+with it), and keeps, naming why: an object created before the case (a package
+reused, a scenario adopted), one whose `updated_at` is past the case's newest
+history event plus `EDIT_GRACE` (10 min; a person changed it; not applied to the
+security coverage, which the case delete's own `retire_coverage` writes just
+before), one whose times
+cannot be read, a draft no longer open, a recurring scenario, and everything of a
+module the administrator has no access to. The `purge` step's counts carry
+`artifacts_removed` and `artifacts_kept` per module and `artifacts` (each
+`{case_id, module, type, id, action}`, at most 200).
 
 Sources, trigger paths, webhook sources, exclusions and the case-opening switch
 are never touched. One `audit_logs` row (`entity_type` `ctem_signal_purge`)
 holds the actor, the resync choice and the counts per step.
 
 `GET /api/v1/ctem-signals/purge` (administrators): the live counts
-(`{signals, cases}`), the confirmation word, the resync routes with their
+(`{signals, cases}`), `artifact_counts` (the objects a `remove` purge would
+consider per module, before the module checks; null when unreadable), the
+confirmation word, the resync routes with their
 default windows (`resync_routes`, each with `selectable`; `resync_max_days`,
 `resync_units`) and the running or last job.
-`POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?}`
+`POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?, module_artifacts?}`
 (administrators): 422 without the word `PURGE` or on a window it refuses, 409
 while a job runs, else 202 with the job's first status (its `windows` filled
 in with the defaults). A non-administrator gets 403 on both.

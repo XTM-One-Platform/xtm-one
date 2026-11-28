@@ -278,6 +278,7 @@ def build_funnel(
     reachability: dict[str, int] | None = None,
     exposed: Any = None,
     observed: Any = None,
+    exposed_sources: dict[str, Any] | None = None,
     business: Any = None,
     business_scope: dict[str, Any] | None = None,
     policy: Any = None,
@@ -303,6 +304,10 @@ def build_funnel(
     unreachable, ``None`` when they could not be joined to the profile assets;
     ``observed`` the count of them found on any asset (a vulnerability found on
     no asset is never exposed, #2268), shown as ``observed`` on the layer.
+
+    ``exposed_sources`` splits ``exposed`` by evidence (``findings``: OpenAEV
+    findings, ``inventory``: the device inventory, #2877), shown as ``sources``
+    on the layer; the two overlap, ``exposed`` is their union.
 
     ``business_scope`` and ``policy_scope`` are the ``business`` and ``policy``
     parts of :func:`funnel_scope` (``None``: not configured); ``business`` and
@@ -362,7 +367,13 @@ def build_funnel(
     elif exposed_n is None:
         add("exposed", None, NOT_AVAILABLE, extra={"reason": EXPOSED_NOT_LINKED, "reachability": dict(split)})
     else:
-        add("exposed", exposed_n, LIVE, extra={"reachability": dict(split), "observed": _count(observed)})
+        sources = {k: _count(v) for k, v in (exposed_sources or {}).items() if _count(v) is not None}
+        add(
+            "exposed",
+            exposed_n,
+            LIVE,
+            extra={"reachability": dict(split), "observed": _count(observed), "sources": sources or None},
+        )
     for key, count, scope in (("business_impact", business, business_scope), ("policy", policy, policy_scope)):
         scope = scope or {}
         facts = {

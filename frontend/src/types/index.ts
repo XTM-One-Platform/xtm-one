@@ -5833,6 +5833,8 @@ export interface CtemFunnelLayer {
   reason?: string | null;
   /** The reachability split of the profile assets, on the Exposed layer (`services/asset_reachability.py`). */
   reachability?: CtemFunnelReachability | null;
+  /** Exposed (#2877): the count each evidence source finds alone (OpenAEV findings, the device inventory); they overlap, the count is their union. */
+  sources?: { findings?: number | null; inventory?: number | null } | null;
   /** Business impact (#1980): the primary assets reached and the inventory assets supporting them. */
   primary_assets?: number;
   supporting_assets?: number;

@@ -339,20 +339,32 @@ def client(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
     async def _counts(_db: Any) -> dict[str, int]:
         return {"signals": 4400, "cases": 37}
 
+    async def _artifact_counts(_db: Any) -> dict[str, int]:
+        return {"opencti": 2, "openaev": 1}
+
     started: list[bool] = []
 
     async def _start(
-        actor: Any, *, resync: bool, windows: Any = None, spans: Any = None, skip: Any = None
+        actor: Any,
+        *,
+        resync: bool,
+        windows: Any = None,
+        spans: Any = None,
+        skip: Any = None,
+        module_artifacts: str = "keep",
     ) -> dict[str, Any]:
         if started:
             raise purge.PurgeBusyError(purge.BUSY_DETAIL)
         started.append(resync)
-        return purge.new_status("job", actor, resync=resync, windows=windows, spans=spans, skip=skip)
+        return purge.new_status(
+            "job", actor, resync=resync, windows=windows, spans=spans, skip=skip, module_artifacts=module_artifacts
+        )
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_current_user] = _user
     monkeypatch.setattr("app.services.ctem_access.group_right", _right)
     monkeypatch.setattr(purge, "counts", _counts)
+    monkeypatch.setattr(purge, "read_artifact_counts", _artifact_counts)
     monkeypatch.setattr(purge, "start", _start)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
@@ -371,8 +383,9 @@ async def test_an_admin_reads_the_live_counts(client: httpx.AsyncClient) -> None
         answer = await http.get("/api/v1/ctem-signals/purge")
     assert answer.status_code == 200
     body = answer.json()
-    assert {k: body[k] for k in ("counts", "confirm_word", "job")} == {
+    assert {k: body[k] for k in ("counts", "artifact_counts", "confirm_word", "job")} == {
         "counts": {"signals": 4400, "cases": 37},
+        "artifact_counts": {"opencti": 2, "openaev": 1},
         "confirm_word": "PURGE",
         "job": None,
     }
