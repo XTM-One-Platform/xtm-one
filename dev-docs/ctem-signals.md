@@ -762,7 +762,9 @@ gone, `ctem_case_artifacts.remove_artifacts` deletes each with the
 administrator's own access (drafts first: what lived only in a deleted draft goes
 with it), and keeps, naming why: an object created before the case (a package
 reused, a scenario adopted), one whose `updated_at` is past the case's newest
-history event plus `EDIT_GRACE` (10 min; a person changed it), one whose times
+history event plus `EDIT_GRACE` (10 min; a person changed it; not applied to the
+security coverage, which the case delete's own `retire_coverage` writes just
+before), one whose times
 cannot be read, a draft no longer open, a recurring scenario, and everything of a
 module the administrator has no access to. The `purge` step's counts carry
 `artifacts_removed` and `artifacts_kept` per module and `artifacts` (each

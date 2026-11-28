@@ -149,6 +149,14 @@ async def test_remove_deletes_the_grouping_coverage_and_scenario(modules: _Modul
     assert artifacts.tally(out)["artifacts_removed"] == {"opencti": 2, "openaev": 1}
 
 
+async def test_the_coverage_retired_by_the_case_delete_is_still_removed(modules: _Modules) -> None:
+    # delete_cases -> retire_coverage writes the coverage at purge time, hours after the case.
+    modules.edited = {"cov-1"}
+    out = await artifacts.remove_artifacts(CREDS, artifacts.artifacts_of("c1", _history(), T0))
+    assert modules.deleted == ["grp-1", "cov-1", "sc-1"]
+    assert {o["action"] for o in out} == {"removed"}
+
+
 async def test_an_edited_artifact_is_kept_and_named(modules: _Modules) -> None:
     modules.edited = {"grp-1"}
     out = await artifacts.remove_artifacts(CREDS, artifacts.artifacts_of("c1", _history(), T0))

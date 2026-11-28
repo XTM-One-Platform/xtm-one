@@ -17,7 +17,8 @@ that deletes the case can find them without a second register:
 unless the case did not create it or a person changed it after the case last
 did: an object created before the case (a package reused, a scenario adopted)
 is kept, an object whose ``updated_at`` is later than the case's newest
-history event plus :data:`EDIT_GRACE` is kept and named, as is one whose state
+history event plus :data:`EDIT_GRACE` is kept and named (not the security
+coverage: the case delete's ``retire_coverage`` writes it just before), as is one whose state
 cannot be read, a drafted package whose draft is no longer open, and a
 recurring scenario. Only
 ids the case recorded are ever touched: nothing is searched by name. The
@@ -121,6 +122,12 @@ def created_before(created: Any, case_created_at: Any) -> bool | None:
     return made < born - EDIT_GRACE
 
 
+# The case delete itself writes these right before the removal (``retire_coverage``
+# sets ``auto_enrichment_disable``), so their ``updated_at`` is the purge's own
+# write, never a person's edit: only the creation check applies to them.
+_SELF_EDITED = frozenset({"security_coverage"})
+
+
 def _verdict(created: Any, updated: Any, art: dict[str, Any]) -> str | None:
     """Why *art* is kept, from its module timestamps, else ``None`` (pure)."""
     before = created_before(created, art.get("case_created_at"))
@@ -128,6 +135,8 @@ def _verdict(created: Any, updated: Any, art: dict[str, Any]) -> str | None:
         return "kept: its creation time could not be read"
     if before:
         return f"kept: created before the case ({created})"
+    if art.get("type") in _SELF_EDITED:
+        return None
     edited = edited_after(updated, art.get("touched_at"))
     if edited is None:
         return "kept: its last change could not be read"
