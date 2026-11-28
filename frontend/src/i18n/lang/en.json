@@ -10670,7 +10670,6 @@
   "Exact: {tool}": "Exact: {tool}",
   "Instruction": "Instruction",
   "View the run": "View the run",
-  "This scheduled work item is no longer available.": "This scheduled work item is no longer available.",
   "Coming up": "Coming up",
   "Open in Schedule": "Open in Schedule",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.",
@@ -20427,7 +20426,6 @@
   "The last sync failed.": "The last sync failed.",
   "Check the ticketing integration in the settings.": "Check the ticketing integration in the settings.",
   "Reconnect the Jira integration.": "Reconnect the Jira integration.",
-  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Fix the ticketing project in the settings: it does not exist or cannot be read.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Map a Jira status to this case status in the ticketing sync settings.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Choose a supported ServiceNow table in the ticketing settings.",
   "Check the ServiceNow credentials.": "Check the ServiceNow credentials.",
@@ -22355,6 +22353,7 @@
   "Repository (owner/name)": "Repository (owner/name)",
   "owner/name": "owner/name",
   "Webhook created. Waiting for its first delivery.": "Webhook created. Waiting for its first delivery.",
+  "Sign and create the webhook": "Sign and create the webhook",
   "Create the webhook on GitHub": "Create the webhook on GitHub",
   "Set it up by hand": "Set it up by hand",
   "An administrator sets its webhook up.": "An administrator sets its webhook up.",
@@ -22379,9 +22378,8 @@
   "OpenAEV findings: {count}": "OpenAEV findings: {count}",
   "Software inventory: {count}": "Software inventory: {count}",
   "Found by: {sources}": "Found by: {sources}",
-  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Grant the Jira integration's account the permission to create issues in the ticketing project.",
-  "Ticketing project not usable": "Ticketing project not usable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.",
-  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.",
-  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.",
+  "Open the work item": "Open the work item",
+  "This work item was deleted.": "This work item was deleted.",
+  "You don't have access to this work item.": "You don't have access to this work item."
 }

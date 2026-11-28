@@ -10669,7 +10669,6 @@
   "Exact: {tool}": "Exacto: {tool}",
   "Instruction": "Instrucción",
   "View the run": "Ver la ejecución",
-  "This scheduled work item is no longer available.": "Este elemento de trabajo programado ya no está disponible.",
   "Coming up": "Próximamente",
   "Open in Schedule": "Abrir en Programación",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Nada próximo. Pida a este agente en un chat que haga algo más tarde, o dele una asignación programada.",
@@ -20427,7 +20426,6 @@
   "The last sync failed.": "La última sincronización falló.",
   "Check the ticketing integration in the settings.": "Compruebe la integración de tickets en la configuración.",
   "Reconnect the Jira integration.": "Vuelva a conectar la integración de Jira.",
-  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Corrija el proyecto de tickets en la configuración: no existe o no se puede leer.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Asocie un estado de Jira a este estado del caso en la configuración de sincronización de tickets.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Elija una tabla de ServiceNow compatible en la configuración de tickets.",
   "Check the ServiceNow credentials.": "Compruebe las credenciales de ServiceNow.",
@@ -22355,6 +22353,7 @@
   "Repository (owner/name)": "Repositorio (propietario/nombre)",
   "owner/name": "propietario/nombre",
   "Webhook created. Waiting for its first delivery.": "Webhook creado. Esperando su primera recepción.",
+  "Sign and create the webhook": "Firmar y crear el webhook",
   "Create the webhook on GitHub": "Crear el webhook en GitHub",
   "Set it up by hand": "Configurarlo a mano",
   "An administrator sets its webhook up.": "Un administrador configura su webhook.",
@@ -22379,9 +22378,8 @@
   "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
   "Software inventory: {count}": "Inventario de software: {count}",
   "Found by: {sources}": "Encontrado por: {sources}",
-  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Conceda a la cuenta de la integración de Jira el permiso para crear incidencias en el proyecto de tickets.",
-  "Ticketing project not usable": "Proyecto de tickets no utilizable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrija el proyecto de tickets en Configuración > Organización, o conceda a la cuenta de la integración el permiso para crear incidencias en él.",
-  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "La cuenta de la integración no puede crear incidencias en {project}. Concédale ese permiso en Jira o elija otro proyecto.",
-  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} no existe o no se puede leer con la cuenta de la integración. Elija otro proyecto."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} ya recibe entregas sin firmar ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# disparador de asignación} other {# disparadores de asignación}}). Una vez que tenga un secreto, esas entregas dejan de aceptarse hasta que lleven el nuevo secreto.",
+  "Open the work item": "Abrir el elemento de trabajo",
+  "This work item was deleted.": "Este elemento de trabajo se eliminó.",
+  "You don't have access to this work item.": "No tienes acceso a este elemento de trabajo."
 }
