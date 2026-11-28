@@ -22368,5 +22368,7 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, one {# non connectée} other {# non connectées}}",
   "Start with {source}": "Commencer par {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "Une source à vous : n’importe quel outil envoie du JSON signé à sa propre URL, reliée à ce chemin.",
-  "Add a custom webhook source": "Ajouter une source webhook personnalisée"
+  "Add a custom webhook source": "Ajouter une source webhook personnalisée",
+  "Case: {title}": "Cas : {title}",
+  "Case: {title} ({facts})": "Cas : {title} ({facts})"
 }
