@@ -22317,5 +22317,12 @@
   "A security advisory is published on one of your repositories": "リポジトリのいずれかでセキュリティアドバイザリが公開された",
   "An OpenAEV scan finds a new asset": "OpenAEV のスキャンが新しい資産を検出した",
   "An indicator is sighted in your data": "データ内でインジケーターが観測された",
-  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "インベントリ評価で、しきい値を超えて未確認の資産、または同期されなくなった資産が見つかった"
+  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "インベントリ評価で、しきい値を超えて未確認の資産、または同期されなくなった資産が見つかった",
+  "CTEM loop: queued {position}/{backlog}": "CTEM ループ: 待機中 {position}/{backlog}",
+  "Not queued: asks spent": "キュー外: 依頼回数の上限",
+  "Asked by the next pass.": "次回のパスで依頼されます。",
+  "Asked in about {count, plural, one {# pass} other {# passes}}.": "約 {count, plural, one {# 回} other {# 回}} 後のパスで依頼されます。",
+  "Most urgent first: severity, then SLA.": "緊急度の高い順: 重大度、次に SLA。",
+  "Asked {count, plural, one {# time} other {# times}}, no run yet": "{count, plural, one {# 回} other {# 回}}依頼済み、まだ実行なし",
+  "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "ループはケースの所有者に上限回数まで依頼しましたが、どの実行もケースを処理していません。手動で開始してください。"
 }
