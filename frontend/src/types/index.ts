@@ -6564,6 +6564,12 @@ export interface WorkItemCtemCase {
   id: string;
   title: string;
   state: string | null;
+  /** The case's priority as the case page shows it (#2876): critical, high, medium or low. */
+  priority?: string | null;
+  /** The loop severity, when the case has one (#2876). */
+  severity?: string | null;
+  /** The SLA due date, ISO 8601, when the case has one (#2876). */
+  sla_due_at?: string | null;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }

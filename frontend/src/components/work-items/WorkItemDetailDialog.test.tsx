@@ -569,11 +569,28 @@ describe("the work item detail", () => {
         expect(open.textContent).toContain("Open the case");
         expect(open.getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
         expect(open.getAttribute("target")).toBeNull();
-        expect(within(card).getByTestId("work-item-case-title").textContent).toBe("Patch the VPN gateways");
+        expect(within(card).getByTestId("work-item-case-title").textContent).toBe("Case: Patch the VPN gateways (Validating)");
         // Above the options: the link comes first in document order.
         const options = within(card).getByTestId("work-item-decision-options");
         expect(open.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(within(card).getAllByTestId("work-item-decision-link").map((a) => a.textContent)).toEqual(["FIN-798"]);
+      });
+
+      it("names the case with its priority, state and SLA on an evidence decision (#2876)", () => {
+        openDialog(
+          waiting({
+            correlation_key: `ctem:evidence:${CASE_ID}`,
+            ctem_case: { ...kase, state: "waiting_decision", priority: "critical", sla_due_at: "2026-12-01T09:00:00Z" },
+            ask,
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).getByTestId("work-item-case-link").getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
+        expect(within(card).getByTestId("work-item-case-title").textContent).toBe(
+          "Case: Patch the VPN gateways (Critical, Waiting for decision)",
+        );
+        expect(within(card).getByTestId("work-item-case-sla").textContent).toContain("SLA due");
       });
 
       it("shows the link on an answered item too, outside the card", () => {
