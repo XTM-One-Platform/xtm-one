@@ -234,6 +234,7 @@ async def _answer_all(fleet_id: uuid.UUID, approver_id: uuid.UUID, handoff: Boot
                     option=option,
                     text=None if approval else handoff.note,
                     surface=ANSWER_SURFACE,
+                    acting_as=f"system:boot-handoff:{handoff.key}",
                 )
                 await db.commit()
             answered += 1

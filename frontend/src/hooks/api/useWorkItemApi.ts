@@ -16,7 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /** Work-item queue API hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, notFoundIsOrdinary } from "@/lib/api";
+import { api, isForbiddenError, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
 import type { Visibility } from "@/lib/visibility";
 import type {
@@ -280,8 +280,9 @@ interface BulkDeleteWorkItemsRequest {
 
 /**
  * One work item by id (the chat card, a run's "Scheduled" link). A deleted or
- * invisible item answers 404, which its callers show as gone: thrown, it
- * replaced the whole conversation (or the video editor around its rail).
+ * invisible item answers 404, a refused read 403, which its callers show as
+ * gone with the reason (#2879): thrown, it replaced the whole conversation
+ * (or the video editor around its rail).
  */
 export function useWorkItem(id: string | null | undefined) {
   return useQuery<WorkItem>({
@@ -289,6 +290,7 @@ export function useWorkItem(id: string | null | undefined) {
     queryFn: () => api.get(`/work-items/${id}`),
     enabled: !!id,
     ...notFoundIsOrdinary,
+    throwOnError: (error, query) => !isForbiddenError(error) && notFoundIsOrdinary.throwOnError(error, query),
   });
 }
 

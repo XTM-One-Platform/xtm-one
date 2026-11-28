@@ -1332,12 +1332,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
+                by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
                     create=bool(create),
                     events=pending,
                     base_url=getattr(app_settings, "frontend_url", "") or "",
+                    by_person=by_person,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)
