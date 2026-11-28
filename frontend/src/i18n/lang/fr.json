@@ -22317,5 +22317,16 @@
   "A security advisory is published on one of your repositories": "Un avis de sécurité est publié sur l’un de vos dépôts",
   "An OpenAEV scan finds a new asset": "Un scan OpenAEV trouve un nouvel actif",
   "An indicator is sighted in your data": "Un indicateur est observé dans vos données",
-  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "L’évaluation de l’inventaire trouve un actif non vu au-delà du seuil ou qui n’est plus synchronisé"
+  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "L’évaluation de l’inventaire trouve un actif non vu au-delà du seuil ou qui n’est plus synchronisé",
+  "Threat relevance minimum": "Pertinence minimale d’une menace",
+  "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "De 0 à 100. En dessous, un cas de menace est clos au cadrage comme non pertinent. Par défaut : 50.",
+  "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.": "Le score de pertinence d’une menace pour votre organisation, de 0 à 100, calculé à partir du secteur, de la région, des PIR, de la dernière activité et de l’exposition logicielle. Exemple : 50 garde une menace notée 62 et clôt au cadrage une menace notée 16. Lu par l’analyste de pertinence des menaces et l’orchestrateur de réponse aux menaces. Vide : retour à 50.",
+  "Close at scoping as not relevant": "Clore au cadrage comme non pertinent",
+  "When it runs alone, a case proven not relevant at scoping closes without a person.": "Quand elle s’exécute seule, un cas prouvé non pertinent au cadrage est clos sans personne.",
+  "Asked for evidence": "Preuve demandée",
+  "Evidence requested": "Preuve demandée",
+  "Evidence received": "Preuve reçue",
+  "Evidence requests": "Demandes de preuve",
+  "On {assets}": "Sur {assets}",
+  "Re-test and closure": "Re-test et clôture"
 }

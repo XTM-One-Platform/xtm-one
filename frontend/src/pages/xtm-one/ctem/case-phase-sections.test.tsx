@@ -1,0 +1,169 @@
+// Every decision inside its phase (#2798, Sam 28 Nov 2026): the scoping gate and
+// the evidence requests in Scoping, the end-of-loop closes in "Re-test and
+// closure", no standalone "Waits for a decision" block; each section left out
+// while it holds nothing (#2786).
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
+import en from "@/i18n/lang/en.json";
+import es from "@/i18n/lang/es.json";
+import fr from "@/i18n/lang/fr.json";
+import ja from "@/i18n/lang/ja.json";
+import { renderWithProviders } from "@/testing/providers";
+
+const state = vi.hoisted(() => ({ byId: {} as Record<string, unknown> }));
+
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, user: { ctem_access: null } }) }));
+vi.mock("@/hooks/api/useWorkItemApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useWorkItemApi")>()),
+  useWorkItem: (id: string | null | undefined) => ({ data: id ? state.byId[id] : undefined, isLoading: false, refetch: vi.fn() }),
+  useWorkItems: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
+}));
+vi.mock("@/components/work-items/WorkItemDecisionCard", () => ({
+  WorkItemDecisionCard: ({ item }: { item: { id: string } }) => <div data-testid="unified-decision-card" data-item={item.id} />,
+}));
+
+const { CaseClosure, CaseScoping, evidenceRequests } = await import("./CasePhaseSections");
+const { isClosureDecision, isScopingDecision } = await import("./CaseWaitingGates");
+
+function rec(over: Partial<CtemCaseGateRecord>): CtemCaseGateRecord {
+  return {
+    key: "ctem.scoping.not_relevant",
+    phase: "prioritization",
+    status: "waiting",
+    asked_at: "2026-11-28T06:00:00Z",
+    asked_of: { type: "admins", name: null },
+    asked_by_agent: null,
+    deadline: null,
+    answered_at: null,
+    answered_by: null,
+    surface: null,
+    option: null,
+    comment: null,
+    reason: null,
+    passed_at: null,
+    wait_seconds: 600,
+    decision_id: null,
+    work_item_id: "wi-scope",
+    decision_filed: true,
+    recorded_on_case: true,
+    next: null,
+    ...over,
+  };
+}
+
+function ev(over: Partial<CtemCaseEvent>): CtemCaseEvent {
+  return { at: "2026-11-28T07:00:00Z", kind: "evidence_request", to: "open", reason: "confirm polkit version", evidence: "39 Linux servers", ...over } as CtemCaseEvent;
+}
+
+const OPEN = (id: string) => ({ id, status: "blocked", needs_human: true, ask: { question: "Close?", options: [] } });
+
+beforeEach(() => {
+  state.byId = {};
+});
+
+describe("Which section owns a decision (#2798)", () => {
+  it("puts the scoping gate and evidence decisions in Scoping, the end-of-loop closes in closure", () => {
+    expect(isScopingDecision(rec({}))).toBe(true);
+    expect(isScopingDecision(rec({ key: "ctem:evidence", phase: null }))).toBe(true);
+    expect(isClosureDecision(rec({ key: "ctem.close_without_retest", phase: "validation" }))).toBe(true);
+    expect(isClosureDecision(rec({ key: "ctem.accept_risk", phase: "remediation" }))).toBe(true);
+    // A gate another section answers belongs to neither.
+    expect(isScopingDecision(rec({ key: "ctem.analyst_review" }))).toBe(false);
+    expect(isClosureDecision(rec({ key: "ctem.mobilize", phase: "remediation" }))).toBe(false);
+  });
+});
+
+describe("evidenceRequests (#2798)", () => {
+  it("keeps one request per fact with its newest status", () => {
+    const history = [ev({}), ev({ at: "2026-11-28T08:00:00Z", to: "answered", evidence: null }), ev({ reason: "confirm kernel", evidence: "web-01" })];
+    expect(evidenceRequests(history)).toEqual([
+      { what: "confirm polkit version", assets: "39 Linux servers", status: "answered", at: "2026-11-28T08:00:00Z" },
+      { what: "confirm kernel", assets: "web-01", status: "open", at: "2026-11-28T07:00:00Z" },
+    ]);
+    expect(evidenceRequests(undefined)).toEqual([]);
+  });
+});
+
+describe("Scoping section (#2798)", () => {
+  it("answers the waiting scoping gate in place, with no standalone card", () => {
+    state.byId["wi-scope"] = OPEN("wi-scope");
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="waiting_decision" gates={[rec({})]} history={[]} />
+      </MemoryRouter>,
+    );
+    const section = screen.getByTestId("ctem-case-scoping");
+    expect(section).toHaveTextContent("Scoping");
+    expect(within(section).getByTestId("ctem-case-waiting-gate")).toHaveTextContent("Close at scoping as not relevant");
+    expect(within(section).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-scope");
+  });
+
+  it("lists the evidence requests with their assets", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[ev({})]} />
+      </MemoryRouter>,
+    );
+    const row = screen.getByTestId("ctem-case-evidence-request");
+    expect(row.getAttribute("data-status")).toBe("open");
+    expect(row).toHaveTextContent("Evidence requested");
+    expect(row).toHaveTextContent("confirm polkit version");
+    expect(row).toHaveTextContent("On 39 Linux servers");
+  });
+
+  it("shows the decided scoping close as a record", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="resolved" gates={[rec({ status: "passed_automatically", passed_at: "2026-11-28T07:00:00Z", work_item_id: null })]} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-scoping-record")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-case-waiting-gate")).toBeNull();
+  });
+
+  it("is left out while it holds nothing", () => {
+    const { container } = renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[rec({ key: "ctem.close_without_retest", phase: "validation" })]} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector("[data-testid='ctem-case-scoping']")).toBeNull();
+  });
+});
+
+describe("Re-test and closure section (#2798)", () => {
+  it("answers a waiting close without re-test in place, never in Scoping", () => {
+    state.byId["wi-close"] = OPEN("wi-close");
+    const gates = [rec({ key: "ctem.close_without_retest", phase: "validation", work_item_id: "wi-close" })];
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="waiting_decision" gates={gates} history={[]} />
+        <CaseClosure state="waiting_decision" gates={gates} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId("ctem-case-scoping")).toBeNull();
+    const section = screen.getByTestId("ctem-case-closure");
+    expect(section).toHaveTextContent("Re-test and closure");
+    expect(within(section).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-close");
+  });
+
+  it("has every new word in the four catalogs", () => {
+    const keys = [
+      "Close at scoping as not relevant",
+      "When it runs alone, a case proven not relevant at scoping closes without a person.",
+      "Asked for evidence",
+      "Evidence requested",
+      "Evidence received",
+      "Evidence requests",
+      "On {assets}",
+      "Re-test and closure",
+      "Scoping",
+    ];
+    for (const catalog of [en, fr, es, ja] as Record<string, string>[])
+      for (const key of keys) expect(catalog[key], `${key} is in every catalog`).toBeTruthy();
+  });
+});

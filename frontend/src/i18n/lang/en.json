@@ -22317,5 +22317,16 @@
   "A security advisory is published on one of your repositories": "A security advisory is published on one of your repositories",
   "An OpenAEV scan finds a new asset": "An OpenAEV scan finds a new asset",
   "An indicator is sighted in your data": "An indicator is sighted in your data",
-  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
+  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "The inventory evaluation finds an asset unseen past the threshold or no longer synced",
+  "Threat relevance minimum": "Threat relevance minimum",
+  "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.",
+  "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.": "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.",
+  "Close at scoping as not relevant": "Close at scoping as not relevant",
+  "When it runs alone, a case proven not relevant at scoping closes without a person.": "When it runs alone, a case proven not relevant at scoping closes without a person.",
+  "Asked for evidence": "Asked for evidence",
+  "Evidence requested": "Evidence requested",
+  "Evidence received": "Evidence received",
+  "Evidence requests": "Evidence requests",
+  "On {assets}": "On {assets}",
+  "Re-test and closure": "Re-test and closure"
 }

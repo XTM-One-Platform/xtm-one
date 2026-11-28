@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The decisions a case waits on, at the top of its page (#2464): one line per
- * waiting gate record, "Waits for <recipient>: <gate>". The decision is
+ * The decisions a case waits on, inside the phase section they belong to (#2798,
+ * Sam 28 Nov 2026: no standalone "Waits for a decision" block on the page; the
+ * Scoping and "Re-test and closure" sections mount it with `include`), one line per
+ * waiting gate record, "Waits for <recipient>: <gate>" (#2464). The decision is
  * answered on the page: no link away while its card renders in place (here or
  * in its section); "Open the decision", a DS button, only when the viewer
  * cannot read the item on the page. Read from the case's resolved records
@@ -17,11 +19,10 @@ import { useRef } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { workItemPath } from "@/lib/task-routes";
-import { GATE_LABEL, REMEDIATION_GATE } from "./case-gates";
+import { GATE_LABEL, REMEDIATION_GATE, SCOPING_GATE } from "./case-gates";
 import { CASE_FACT_ICON, CaseCardTitleText } from "./case-icons";
 import { CaseGateDecision, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
 import { CollapseFrame, useCollapseOut } from "./GateApplyingNotice";
@@ -32,6 +33,22 @@ import { VALIDATION_GATE } from "./case-validation";
 
 /** The gates a section of the case page answers in place. */
 const SECTION_GATES: ReadonlySet<string> = new Set([REVIEW_GATE, VALIDATION_GATE, REMEDIATION_GATE, ...MOBILIZATION_GATES]);
+
+/** Whether a waiting record belongs to the Scoping section (#2798): the scoping gate, a scoping-phase gate no other section owns, an evidence decision. */
+export function isScopingDecision(record: Pick<CtemCaseGateRecord, "key" | "phase">): boolean {
+  if (SECTION_GATES.has(record.key)) return false;
+  return (
+    record.key === SCOPING_GATE ||
+    record.phase === "prioritization" ||
+    record.phase === "discovery" ||
+    record.key.startsWith("ctem:evidence")
+  );
+}
+
+/** Whether a waiting record belongs to the "Re-test and closure" section (#2798): every gate no section owns that is not of scoping. */
+export function isClosureDecision(record: Pick<CtemCaseGateRecord, "key" | "phase">): boolean {
+  return !SECTION_GATES.has(record.key) && !isScopingDecision(record);
+}
 
 /** Who a decision was asked of when the viewer may not see the name. @i18n-keys */
 const RECIPIENT_FALLBACK = {
@@ -90,6 +107,7 @@ export function CaseWaitingGates({
   otherDecisions,
   history,
   personName,
+  include,
 }: {
   state: CtemCaseState | null | undefined;
   gates?: readonly CtemCaseGateRecord[];
@@ -97,9 +115,11 @@ export function CaseWaitingGates({
   otherDecisions?: readonly CtemCaseGateRecord[];
   history: readonly CtemCaseEvent[];
   personName?: (id: string) => string | null;
+  /** The records of the phase section that mounts it (#2798); every waiting record when absent. */
+  include?: (record: CtemCaseGateRecord) => boolean;
 }) {
   const { t_i18n } = useFormatter();
-  const live = waitingGateRecords(state, gates, otherDecisions);
+  const live = waitingGateRecords(state, gates, otherDecisions).filter((record) => !include || include(record));
   // The last waiting records stay for the collapse once the loop applied them (#2746): the card folds away, never jumps.
   const kept = useRef<CtemCaseGateRecord[]>(live);
   if (live.length > 0) kept.current = live;
@@ -118,9 +138,8 @@ export function CaseWaitingGates({
 
   return (
     <CollapseFrame closing={frame.closing} testId="ctem-case-waiting-gates-frame">
-    <Card data-testid="ctem-case-waiting-gates">
-      <CardHeader>
-        <CardTitle>
+    <div className="space-y-3 content-base" data-testid="ctem-case-waiting-gates">
+        <p className="font-medium">
           {answeredPhase === "failed" ? (
             <CaseCardTitleText icon="circle-alert">{t_i18n("Decision not applied")}</CaseCardTitleText>
           ) : answeredPhase === "applying" ? (
@@ -128,9 +147,7 @@ export function CaseWaitingGates({
           ) : (
             <CaseCardTitleText icon={CASE_FACT_ICON.wait}>{t_i18n("Waits for a decision")}</CaseCardTitleText>
           )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 content-base">
+        </p>
         <ul className="space-y-1">
           {waiting.map((record) => (
             <WaitingGateLine key={record.key} record={record} recipient={recipient(record)} />
@@ -150,8 +167,7 @@ export function CaseWaitingGates({
             ))}
           </div>
         )}
-      </CardContent>
-    </Card>
+    </div>
     </CollapseFrame>
   );
 }
