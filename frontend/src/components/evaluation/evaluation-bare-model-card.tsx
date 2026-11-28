@@ -24,6 +24,7 @@ import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { Tip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { EVALUATION_TERMS } from "@/lib/evaluation-glossary";
+import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useAddBareModel, useRemoveBareModel, useSetBareModelBaseline } from "@/hooks/api/useEvaluationApi";
 import { useFormatter } from "@/i18n";
 import type { EvaluationExternalSubject } from "@/types";
@@ -50,6 +51,8 @@ export function EvaluationBareModelCard({ evaluationId, subjects, canManage, edi
   const addBareModel = useAddBareModel();
   const removeBareModel = useRemoveBareModel();
   const setBaseline = useSetBareModelBaseline();
+  // Every control below calls a route behind the AI gate: unavailable, and visibly so, with AI off.
+  const aiOff = useAiActionDisabled();
   const ids = { name: useId(), systemPrompt: useId(), temperature: useId() };
   const [name, setName] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -144,7 +147,7 @@ export function EvaluationBareModelCard({ evaluationId, subjects, canManage, edi
                         className="h-7 w-7 p-0 text-default-secondary"
                         aria-label={(subject.is_baseline ? t_i18n("Clear the baseline") : t_i18n("Set as baseline")) + ` ${subject.name}`}
                         aria-pressed={!!subject.is_baseline}
-                        disabled={setBaseline.isPending}
+                        disabled={setBaseline.isPending || aiOff}
                         onClick={() => handleBaseline(subject)}
                       >
                         <Icon name="star" className="h-3.5 w-3.5" />
@@ -158,6 +161,7 @@ export function EvaluationBareModelCard({ evaluationId, subjects, canManage, edi
                         size="sm"
                         className="h-7 w-7 p-0 text-default-secondary hover:text-feedback-error-primary transition-all"
                         aria-label={t_i18n("Remove bare model") + ` ${subject.name}`}
+                        disabled={removeBareModel.isPending || aiOff}
                         onClick={() => handleRemove(subject)}
                       >
                         <Icon name="x" className="h-3.5 w-3.5" />
@@ -221,7 +225,7 @@ export function EvaluationBareModelCard({ evaluationId, subjects, canManage, edi
               />
             </div>
             <div className="flex justify-end">
-              <Button size="sm" disabled={!canAdd} onClick={handleAdd}>
+              <Button size="sm" disabled={!canAdd || aiOff} onClick={handleAdd}>
                 <Icon name="plus" className="h-3.5 w-3.5" />
                 {t_i18n("Add bare model")}
               </Button>
