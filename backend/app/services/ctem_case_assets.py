@@ -66,8 +66,12 @@ _MAX_LINE_ASSETS = 10
 _MAX_CONTEXT_CHARS = 800
 
 
-def _key(value: object) -> str:
-    """A name folded as ``organization_assets.name_key`` stores it (pure)."""
+def asset_key(value: object) -> str:
+    """A name folded as ``organization_assets.name_key`` stores it (pure).
+
+    The one identity of an asset name: the case's ``assets`` list and its counts
+    (``ctem_cases.aggregates``) both fold with it, so they never disagree (#2860).
+    """
     return " ".join(str(value or "").split()).casefold()
 
 
@@ -81,7 +85,7 @@ async def resolve_names(
     """
     from app.models.organization_asset import OrganizationAsset
 
-    keys = list(dict.fromkeys(_key(n)[:300] for n in names if _key(n)))
+    keys = list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
     if not keys or organization_id is None:
         return None
     try:
@@ -187,7 +191,7 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
         for r in rows or ()
         if isinstance(r, dict)
         and not r.get("asset_id")
-        and _key(r.get("name"))
+        and asset_key(r.get("name"))
         and r.get("provenance", PROVENANCE_ISSUE) in _NAMED_PROVENANCES
     ]
     if not targets:
@@ -196,7 +200,7 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
     if resolved is None:
         return
     for row in targets:
-        hit = resolved.get(_key(row["name"])[:300])
+        hit = resolved.get(asset_key(row["name"])[:300])
         if hit is None:
             row["resolved"] = False
             continue
@@ -213,7 +217,7 @@ def attach_run_order(
     assets: list[dict[str, Any]] = []
     unresolved: list[str] = []
     for name in order:
-        hit = resolved.get(_key(name)[:300])
+        hit = resolved.get(asset_key(name)[:300])
         if hit is None:
             unresolved.append(name)
             continue
@@ -262,12 +266,12 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
             continue
         provenance = PROVENANCE_INVENTORY if issue.get("assets_from") == PROVENANCE_INVENTORY else PROVENANCE_ISSUE
         for name in issue.get("assets") or ():
-            if _key(name) and _key(name) not in seen:
-                seen.add(_key(name))
+            if asset_key(name) and asset_key(name) not in seen:
+                seen.add(asset_key(name))
                 out.append({"name": str(name).strip(), "provenance": provenance})
     for asset in attached:
-        if _key(asset.get("name")) not in seen:
-            seen.add(_key(asset.get("name")))
+        if asset_key(asset.get("name")) not in seen:
+            seen.add(asset_key(asset.get("name")))
             out.append(dict(asset))
     return out
 
@@ -277,12 +281,12 @@ def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]])
     rows = answer.setdefault("assets", [])
     for row in rows:
         row.setdefault("provenance", PROVENANCE_ISSUE)
-    names = {_key(r.get("name")) for r in rows}
+    names = {asset_key(r.get("name")) for r in rows}
     added = 0
     for asset in attached:
-        if _key(asset.get("name")) in names:
+        if asset_key(asset.get("name")) in names:
             continue
-        names.add(_key(asset.get("name")))
+        names.add(asset_key(asset.get("name")))
         rows.append(
             {
                 "name": asset.get("name"),

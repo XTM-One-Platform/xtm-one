@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
+from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import compare_versions, fold_by_platform, smallest_fixing_every
 
 #: Actor of the transitions recompute and the expiry sweep make.
@@ -817,10 +818,20 @@ def default_priority(members: Iterable[SourceIssue]) -> str:
 def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
     """The counts and maxima a case carries for its list row."""
     members = list(members)
-    assets = {a for m in members for a in m.assets}
+    # #2860: an asset is counted by the folded name the case's ``assets`` list uses, so two members
+    # spelling one host differently (case, spacing) count it once and the count matches the list.
+    assets = {asset_key(a) for m in members for a in m.assets} - {""}
     # #2396: a primary asset is proven when one member reaches it through a recorded link, else inferred.
-    proven = {j for m in members for j in m.primary_assets if j not in m.inferred_primary_assets}
-    inferred = {j for m in members for j in m.primary_assets} - proven
+    proven: set[str] = set()
+    reached: set[str] = set()
+    for m in members:
+        inferred_here = {asset_key(j) for j in m.inferred_primary_assets}
+        for j in m.primary_assets:
+            if key := asset_key(j):
+                reached.add(key)
+                if key not in inferred_here:
+                    proven.add(key)
+    inferred = reached - proven
     cvss = [m.cvss for m in members if m.cvss is not None]
     epss = [m.epss for m in members if m.epss is not None]
     seen = [m.first_seen_at for m in members if m.first_seen_at is not None]
