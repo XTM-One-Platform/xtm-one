@@ -10670,7 +10670,6 @@
   "Exact: {tool}": "Exact: {tool}",
   "Instruction": "Instruction",
   "View the run": "View the run",
-  "This scheduled work item is no longer available.": "This scheduled work item is no longer available.",
   "Coming up": "Coming up",
   "Open in Schedule": "Open in Schedule",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.",
@@ -22379,5 +22378,8 @@
   "OpenAEV findings: {count}": "OpenAEV findings: {count}",
   "Software inventory: {count}": "Software inventory: {count}",
   "Found by: {sources}": "Found by: {sources}",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.",
+  "Open the work item": "Open the work item",
+  "This work item was deleted.": "This work item was deleted.",
+  "You don't have access to this work item.": "You don't have access to this work item."
 }
