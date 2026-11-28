@@ -114,6 +114,7 @@ async def test_an_archive_write_stamps_its_items_and_drops_the_oldest_past_the_h
         writer=COMPANY_AGENT,
         is_company_managed=True,
         archive=True,
+        archive_evict=True,
     )
     runs = out["value"]["runs"]
     assert value_size(out["value"]) <= 600
@@ -138,6 +139,7 @@ async def test_an_archive_write_never_drops_the_items_it_archives(monkeypatch, l
         writer=COMPANY_AGENT,
         is_company_managed=True,
         archive=True,
+        archive_evict=True,
     )
     assert [g["n"] for g in out["value"]["gaps"]] == [100, 101, 102, 103, 104]
     assert value_size(out["value"]) <= 900
@@ -160,6 +162,51 @@ async def test_an_archive_write_that_cannot_fit_is_refused_and_commits_nothing(m
             archive=True,
         )
     assert session.committed is False
+
+
+@pytest.mark.asyncio
+async def test_an_archive_write_that_would_evict_is_refused_by_default_and_commits_nothing(monkeypatch, limits):
+    """#2859: an explicit archive write never evicts what the archive holds silently."""
+    limits(0, 60_000)
+    first = {"source_key": "src", "fields": {"a": "x" * 49_000}, ARCHIVE_STAMP: "2026-11-27T00:00:00+00:00"}
+    session = _Session(_state({"entries": [first]}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    with pytest.raises(ValueError) as refused:
+        await shared_state_service.upsert_state(
+            user_id=str(uuid.uuid4()),
+            key="arc",
+            append={"entries": [{"source_key": "src", "fields": {"b": "y" * 21_000}}]},
+            writer=COMPANY_AGENT,
+            is_company_managed=True,
+            archive=True,
+        )
+    message = str(refused.value)
+    assert "hard limit 60000" in message and "1 oldest item(s)" in message
+    assert "archive_evict=true" in message and "new archive_key" in message
+    assert session.committed is False
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_eviction_is_counted_and_noted_on_the_archive(monkeypatch, limits):
+    limits(0, 60_000)
+    first = {"source_key": "src", "fields": {"a": "x" * 49_000}, ARCHIVE_STAMP: "2026-11-27T00:00:00+00:00"}
+    state = _state({"entries": [first]})
+    session = _Session(state)
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    out = await shared_state_service.upsert_state(
+        user_id=str(uuid.uuid4()),
+        key="arc",
+        append={"entries": [{"source_key": "src", "fields": {"b": "y" * 21_000}}]},
+        writer=COMPANY_AGENT,
+        is_company_managed=True,
+        archive=True,
+        archive_evict=True,
+    )
+    assert out["archive_trimmed"] == 1
+    assert out["archive_trimmed_chars"] == value_size(first)
+    assert [e["fields"].keys() for e in out["value"]["entries"]] == [{"b": 0}.keys()]
+    note = state.notes[-1]["note"]
+    assert note.startswith("evicted 1 oldest item(s)") and "src 2026-11-27T00:00:00+00:00" in note
 
 
 def test_drop_archived_before_keeps_unstamped_and_recent_items():
