@@ -123,6 +123,9 @@ def judged(monkeypatch):
     async def source_signal_members(db, seen):
         return set()
 
+    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+        return []  # a signal member the cached view lacks is read fresh (#2839): none readable here
+
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         calls.append(f"case:{user_id}")
         issues = {m: rules.SourceIssue(source="opencti", external_id=m.split(":", 1)[1], name=m) for m in members}
@@ -130,6 +133,7 @@ def judged(monkeypatch):
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
     monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)
     monkeypatch.setattr(view_of, "source_signal_members", source_signal_members)
     return calls
