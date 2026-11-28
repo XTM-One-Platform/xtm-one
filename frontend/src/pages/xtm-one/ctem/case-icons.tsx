@@ -33,6 +33,8 @@ export const CASE_SECTION_ICON = {
   running_versions: "layers",
   treatment_plan: "wrench",
   validation: "shield-check",
+  scoping: "file-search",
+  closure: "rotate-ccw",
 } as const satisfies Record<string, IconName>;
 
 /** The icon of each kind of fact a decision or an event carries. */
@@ -82,6 +84,7 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   treatment_plan: "wrench",
   threat_package: "package-check",
   applied_change: "send",
+  evidence_request: "file-search",
   scenario: "custom/openaev",
   run: "bot",
 };

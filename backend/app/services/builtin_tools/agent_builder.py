@@ -4359,7 +4359,7 @@ def build_agent_builder_tool(
         if status == "completed":
             return f"{label} completed. The agent answered:\n\n{result.get('result') or '(no output)'}"
         if status in ("failed", "cancelled", "incomplete"):
-            return f"{label} {status}: {result.get('error') or 'no error recorded'}"
+            return f"{label} {status}: {result.get('error') or result.get('stop_detail') or 'no error recorded'}"
         return f"{label} is still {status}. Call run_agent_once(task_id='{tid}') to keep waiting for its answer."
 
     # ── list_integration_tools ────────────────────────────────────────
