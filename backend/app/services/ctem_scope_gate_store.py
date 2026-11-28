@@ -1624,7 +1624,9 @@ async def triage_page(
 
     The selection is read oldest id first after *cursor* (the ``next_cursor`` of the
     previous page), at most *limit* rows (capped at :data:`MAX_BULK`), and decided until
-    *seconds* run out. The answer carries ``matched`` (rows read), ``handled``, ``total``
+    *seconds* run out. The answer carries ``matched`` (rows decided, the deadline's ``deferred``
+    rows left out, so a caller that reports ``matched`` never counts a deferred row as done),
+    ``handled`` (same as ``matched``), ``total``
     (the whole selection), ``counts``, ``next_cursor`` (``None`` at the end) and
     ``truncated`` (rows of the selection are left for a next page): never a silent cap.
     A dry run adds ``signals``, each row's outcome.
@@ -1662,7 +1664,7 @@ async def triage_page(
     # (triage always decides the first row, so a non-empty page moves the cursor).
     next_cursor = str(rows[handled - 1].id) if rows and (handled < len(rows) or more) else None
     answer: dict[str, Any] = {
-        "matched": len(rows),
+        "matched": handled,
         "handled": handled,
         "total": total,
         "counts": counts,

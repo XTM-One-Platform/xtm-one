@@ -104,6 +104,8 @@ async def test_the_deadline_answers_the_cursor_of_the_last_signal_decided(backlo
     # Past the deadline the rest of the page is left as it is; the first row is always decided.
     answer = await _page(limit=100, seconds=0)
     assert answer["handled"] == 1 and answer["counts"]["deferred"] == 99
+    # matched counts the rows decided, never the deferred ones (the Signals page reports it).
+    assert answer["matched"] == 1
     assert answer["next_cursor"] == str(backlog["rows"][0].id)
     assert backlog["rows"][1].state == "to_validate"
     resumed = await _page(limit=100, cursor=answer["next_cursor"])

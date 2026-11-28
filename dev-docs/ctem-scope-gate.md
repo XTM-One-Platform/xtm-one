@@ -50,7 +50,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   is written and no `ctem_signal.triaged` event is raised. Each call is one
   page (#2838, route and tool): at most `limit` signals (at most 2000; default
   200 on the tool, 2000 on the route the Signals page posts once) after `cursor`, oldest id first, decided within a 60 s deadline; the
-  answer carries `total` (the whole selection), `matched`, `handled`,
+  answer carries `total` (the whole selection), `matched` (the signals
+  decided, deferred ones excluded, as the Signals page reports it), `handled`,
   `next_cursor` (pass it back; `null` at the end) and `truncated`, so a held
   backlog larger than one page is walked page by page and never cut silently.
   A page the deadline stops counts the rest under `deferred` and its cursor
