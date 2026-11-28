@@ -10669,7 +10669,6 @@
   "Exact: {tool}": "そのまま実行：{tool}",
   "Instruction": "指示",
   "View the run": "実行を表示",
-  "This scheduled work item is no longer available.": "このスケジュール済みワークアイテムは利用できなくなりました。",
   "Coming up": "今後の予定",
   "Open in Schedule": "スケジュールで開く",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "今後の予定はありません。チャットでこのエージェントに後で実行することを依頼するか、スケジュールされたアサインメントを設定してください。",
@@ -22380,6 +22379,7 @@
   "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
   "Found by: {sources}": "検出元: {sources}",
   "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。",
-  "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
+  "Open the work item": "ワークアイテムを開く",
+  "This work item was deleted.": "このワークアイテムは削除されました。",
+  "You don't have access to this work item.": "このワークアイテムへのアクセス権がありません。"
 }
