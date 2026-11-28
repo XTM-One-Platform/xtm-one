@@ -18416,9 +18416,11 @@
   "The sync could not run": "同期を実行できませんでした",
   "The syncs could not run": "同期を実行できませんでした",
   "{count, plural, one {# sync failed} other {# syncs failed}}": "{count, plural, other {# 件の同期が失敗しました}}",
+  "{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}": "{count, plural, other {# 件の同期が警告付きで実行されました}}",
   "{count, plural, one {# sync started} other {# syncs started}}": "{count, plural, other {# 件の同期を開始しました}}",
   "Run all syncs": "すべての同期を実行",
   "The sync ran and failed": "同期は実行されましたが失敗しました",
+  "The sync ran with a warning": "同期は実行されましたが警告があります",
   "The sync was not saved. Try again in a moment.": "同期は保存されていません。しばらくしてからもう一度お試しください。",
   "The time the run starts, in the time zone below.": "実行を開始する時刻 (下のタイムゾーン) です。",
   "This import runs again on the schedule below, with the same filters and the same choice for the rows that left.": "このインポートは、同じフィルターと、なくなった行に対する同じ選択で、下のスケジュールに従って再実行されます。",
@@ -22300,15 +22302,5 @@
   "Turn off the outside lens?": "外部ビューをオフにしますか?",
   "Turn off the evidence health pass?": "エビデンス健全性パスをオフにしますか?",
   "{count, plural, one {# path stops receiving its signals:} other {# paths stop receiving its signals:}}": "{count, plural, other {# 件のパスがシグナルを受け取らなくなります:}}",
-  "Threat relevance minimum": "脅威の関連度の最小値",
-  "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "0〜100。これを下回る脅威ケースは、スコーピングで関連なしとしてクローズされます。既定値: 50。",
-  "The relevance score of a threat to your organization, from 0 to 100, read from sector, region, PIR, last activity and software exposure. Example: 50 keeps a threat scored 62 and closes one scored 16 at scoping. Read by the Threat Relevance Analyst and the threat response orchestrator. Empty: back to 50.": "組織に対する脅威の関連度スコア (0〜100)。業種、地域、PIR、最終活動、ソフトウェアの露出から算出されます。例: 50 の場合、スコア 62 の脅威は残り、スコア 16 の脅威はスコーピングでクローズされます。脅威関連度アナリストと脅威対応オーケストレーターが読み取ります。空欄: 50 に戻ります。",
-  "Close at scoping as not relevant": "スコーピングで関連なしとしてクローズ",
-  "When it runs alone, a case proven not relevant at scoping closes without a person.": "単独で実行されると、スコーピングで関連なしと証明されたケースは人を介さずにクローズされます。",
-  "Asked for evidence": "証拠を依頼",
-  "Evidence requested": "証拠を依頼済み",
-  "Evidence received": "証拠を受領",
-  "Evidence requests": "証拠の依頼",
-  "On {assets}": "対象: {assets}",
-  "Re-test and closure": "再テストとクローズ"
+  "{count, plural, one {# warning} other {# warnings}}": "{count, plural, other {# 件の警告}}"
 }

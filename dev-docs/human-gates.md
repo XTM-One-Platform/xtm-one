@@ -43,7 +43,7 @@ false whatever is stored, and a built-in member of a built-in fleet never gets
 an in-run approval card (`hitl_whitelist.seeded_fleet_member`). A seeded gate
 that waits is one decision item between steps; the agent reads the answer and
 decides the next state itself. The CTEM loop fleets (#916,
-CTEM-34) declare one key per loop stage (`ctem.scoping.not_relevant`, #2798, `ctem.validation.non_readonly`,
+CTEM-34) declare one key per loop stage (`ctem.validation.non_readonly`,
 `ctem.analyst_review`, `ctem.remediation.decision`, `ctem.mobilize`,
 `ctem.production_change`, `ctem.accept_risk`, `ctem.close_without_retest`);
 out of the box two gates wait per case, the OpenAEV validation (one decision
@@ -598,8 +598,13 @@ is the button's description). The recommended tile is accented and carries a
 small "Recommended" pill; there is no separate column. An effect is clamped
 to 3 lines; "Show more" shows under the tile, outside the button, only when
 the clamp actually cuts the text (measured on the rendered span and followed
-on resize, never a character count). A leading "Recommended:" an agent wrote
-into an effect is dropped at render; the ask guard refuses it (S1). With options, free text folds behind
+on resize, never a character count). The card is the only place that marks
+the recommendation, from `ask.recommendation`: the ask guard refuses a
+'recommended' marker in an option label or effect (`(recommended)`,
+`[Recommended]`, a leading `Recommended:`, a trailing `- recommended`; the word
+in a sentence stays), and the backend renderers (tool text, Teams, Slack,
+Google Chat, WhatsApp, answer links) drop such a marker from an ask stored
+before the guard, so a card never shows two recommendations (#2799). With options, free text folds behind
 "Answer differently"; without options it stays open. The header holds the
 question, who asks (the owner agent, named when the reader may see it), the
 sources (`ask.links`) and the deadline. After the answer, every surface and
