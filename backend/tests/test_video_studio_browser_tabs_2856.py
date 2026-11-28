@@ -202,7 +202,7 @@ async def test_a_tab_a_pointer_step_opens_is_followed_by_that_step(monkeypatch: 
 async def test_a_tab_opened_before_a_step_is_dropped_when_it_starts() -> None:
     recorder, _rb, context, first, _screen = _recorder()
     context.open(_Tab("https://s.example/popup", "Popup"))
-    await recorder.run_step(1, TakeStep.model_validate({"action": "marker"}))
+    await recorder.run_step(1, TakeStep.model_validate({"action": "marker", "label": "popup"}))
     assert await recorder.follow_new_tab() == {} and recorder.page is first and recorder.tabs == [first]
 
 
