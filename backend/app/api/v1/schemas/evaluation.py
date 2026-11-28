@@ -424,7 +424,7 @@ class CreateExternalSubjectRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     kind: Literal["bare_model", "imported_answers"] = "bare_model"
-    name: str = Field(..., min_length=1, max_length=255)
+    name: str = Field(..., min_length=1, max_length=200)
     # Blank or absent: no system message, as a person typing in a chat.
     system_prompt: str | None = Field(None, max_length=100_000)
     # Absent: the vendors' default, 1.0.
@@ -481,7 +481,7 @@ class UpdateExternalSubjectRequest(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    name: str = Field(..., min_length=1, max_length=255)
+    name: str = Field(..., min_length=1, max_length=200)
 
 
 class EvaluationFamilyConflict(BaseModel):

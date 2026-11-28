@@ -341,7 +341,7 @@ export function EvaluationBareModelCard({
                     ? t_i18n("e.g. GPT, as people use it")
                     : t_i18n("e.g. ChatGPT app")
                 }
-                maxLength={255}
+                maxLength={200}
               />
             </div>
             {bare && (
