@@ -491,10 +491,15 @@ async def _name_moved_repository(
         f"{err} GitHub redirects {requested} to {full_name}, the repository that held that name "
         "before a rename; the name may now belong to another repository."
     )
+    only_if = f"{_NUMBERS_PER_REPOSITORY} Use repo='{full_name}' only if the renamed repository is the one you meant."
+    candidate_url = f"{_BASE_URL}/repos/{_enc(target_owner)}/{_enc(requested_name)}"
+    if request_path_error(candidate_url):
+        # Outside the repository Scope(s): never read it, never report whether it exists.
+        return f"{redirect} {only_if}"
     candidate, candidate_id = await _read_full_name(
         client,
         provider,
-        f"{_BASE_URL}/repos/{_enc(target_owner)}/{_enc(requested_name)}",
+        candidate_url,
         f"look for a repository named {target_owner}/{requested_name}",
         headers,
     )
@@ -504,10 +509,7 @@ async def _name_moved_repository(
             f"and {full_name} is the renamed one. {_NUMBERS_PER_REPOSITORY} "
             "Check which repository holds the issue or pull request you want before calling again."
         )
-    return (
-        f"{redirect} No repository named {target_owner}/{requested_name} was found. "
-        f"{_NUMBERS_PER_REPOSITORY} Use repo='{full_name}' only if the renamed repository is the one you meant."
-    )
+    return f"{redirect} No repository named {target_owner}/{requested_name} was found. {only_if}"
 
 
 # ---------------------------------------------------------------------------
