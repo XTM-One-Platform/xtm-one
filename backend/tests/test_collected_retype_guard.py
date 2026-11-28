@@ -53,9 +53,19 @@ def test_near_copy_is_refused_with_candidates_by_index() -> None:
 
 
 def test_unrelated_literal_is_refused() -> None:
+    """An unrelated rewrite on a call that names the item (its name or its path) is refused."""
     rewritten = "index=main sourcetype=powershell | search CommandLine=*DownloadString* | stats count by host"
-    _bound, error = collected_literal_check({"pattern": rewritten}, _SESSION)
+    _bound, error = collected_literal_check({"name": "cradle", "pattern": rewritten}, _SESSION)
     assert error is not None and "$collected.rules[0].pattern" in error
+    _bound, error = collected_literal_check({"name": "$collected.rules[0].name", "pattern": rewritten}, _SESSION)
+    assert error is not None and "allow_collected_free_text" in error
+
+
+def test_own_text_on_a_field_sharing_a_name_passes() -> None:
+    """A Grouping description written by the agent while $collected is held is not an item's text."""
+    summary = "Threat hunt package: detection rules converted from the intrusion set's indicators."
+    args = {"container_type": "Grouping", "name": "Hunt package", "description": summary, "context": "hunt"}
+    assert collected_literal_check(args, _SESSION) == ({}, None)
 
 
 def test_stored_text_of_the_target_is_refused() -> None:
@@ -76,7 +86,11 @@ def test_identical_literal_is_bound_to_its_path() -> None:
 
 
 def test_short_values_and_fields_the_items_lack_pass() -> None:
-    args = {"name": "cradle v2", "pattern_type": "sigma", "x_note": "A hand-written summary of the whole hunt package."}
+    args = {
+        "name": "cradle v2",
+        "pattern_type": "sigma",
+        "description": "A hand-written summary of the whole hunt package.",
+    }
     assert collected_literal_check(args, _SESSION) == ({}, None)
 
 

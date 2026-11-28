@@ -3841,9 +3841,11 @@ def register_knowledge(
                     else:
                         outcomes.append("failed")
                         lines.append(f"[{index}] {target} {field} failed: {answer.splitlines()[0][:200]}")
-                if markings:
-                    for marking in markings:
-                        await add_opencti_marking(entity_id=target, marking_definition_id=marking)
+                for marking in markings:
+                    answer = await add_opencti_marking(entity_id=target, marking_definition_id=marking)
+                    if not answer.startswith("Marking definition "):
+                        outcomes.append("failed")
+                        lines.append(f"[{index}] {target} marking {marking} failed: {answer.splitlines()[0][:200]}")
                 if "failed" in outcomes:
                     counts["failed"] += 1
                     continue

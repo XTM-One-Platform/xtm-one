@@ -53,6 +53,7 @@ import asyncio
 import bisect
 import contextlib
 import dataclasses
+import difflib
 import functools
 import hashlib
 import inspect
@@ -2091,6 +2092,47 @@ def _value_receipt(path: str, value: Any) -> str:
     return f"{path}: {len(text)} chars, sha256 {digest}"
 
 
+#: A literal at least this similar to an item's field is a copy of it (#2686).
+_COLLECTED_RESEMBLANCE = 0.6
+#: Characters compared for resemblance (bounds the difflib cost).
+_COLLECTED_RESEMBLANCE_CHARS = 4000
+
+
+def _identity_values(item: dict[str, Any]) -> set[str]:
+    """The identifying string values of a collected item (name-like keys, ``*_id`` / ``*_ids``)."""
+    values: set[str] = set()
+    for key, value in item.items():
+        if key not in _COLLECTED_ID_KEYS and not key.endswith(("_id", "_ids")):
+            continue
+        for one in value if isinstance(value, list) else [value]:
+            if isinstance(one, str) and one:
+                values.add(one)
+    return values
+
+
+def _call_values(arguments: dict[str, Any], skip: str) -> set[str]:
+    """The string values (and string list elements) of a call's arguments other than *skip*."""
+    values: set[str] = set()
+    for arg, value in arguments.items():
+        if arg == skip:
+            continue
+        for one in value if isinstance(value, list) else [value]:
+            if isinstance(one, str) and one:
+                values.add(one)
+    return values
+
+
+def _resembles(typed: str, stored: str) -> bool:
+    """Whether *typed* is a copy of *stored*: equal, or at least ``_COLLECTED_RESEMBLANCE`` similar."""
+    if typed == stored:
+        return True
+    left, right = typed[:_COLLECTED_RESEMBLANCE_CHARS], stored[:_COLLECTED_RESEMBLANCE_CHARS]
+    matcher = difflib.SequenceMatcher(None, left, right, autojunk=False)
+    if matcher.real_quick_ratio() < _COLLECTED_RESEMBLANCE or matcher.quick_ratio() < _COLLECTED_RESEMBLANCE:
+        return False
+    return matcher.ratio() >= _COLLECTED_RESEMBLANCE
+
+
 def _guarded_fields(argument: str, arguments: dict[str, Any]) -> str | None:
     """The collected field a write argument carries: its own name, or ``key`` for ``value``."""
     if argument == "value" and isinstance(arguments.get("key"), str):
@@ -2107,8 +2149,13 @@ def collected_literal_check(
 
     Returns ``(bound, error)``: ``bound`` maps an argument whose literal is
     byte-identical to one item's field to ``(path, value)`` (the caller binds
-    it and reports it); ``error`` is the refusal for any other long literal on
-    a collected field, naming the candidate paths and the bulk tool.
+    it and reports it); ``error`` is the refusal for a long literal on
+    a collected field that targets an item: the call names the item (an
+    identifying value of the item, e.g. its ``source_indicator_ids`` or its
+    name, appears in another argument) or the literal resembles the item's
+    field. A literal on a field that merely shares a name with an item field
+    (a container description written by the agent) passes. The refusal names
+    the candidate paths, the bulk tool and the opt-out.
     """
     bound: dict[str, tuple[str, Any]] = {}
     if not arguments or not session_vars or "$collected" not in session_vars:
@@ -2135,6 +2182,15 @@ def collected_literal_check(
         if same is not None:
             bound[arg] = (same, typed)
             continue
+        others = _call_values(arguments, arg)
+        targeted = any(
+            (_identity_values(item) & others)
+            or any(value.startswith(path[: -len(segment)]) for value in others if value.startswith("$collected"))
+            or _resembles(typed, stored)
+            for path, item, stored in candidates
+        )
+        if not targeted:
+            continue
         listed = "\n".join(
             f"  {path}" + (f" ({ident})" if (ident := _item_identity(item)) else "")
             for path, item, _stored in candidates[:_COLLECTED_GUARD_LISTED]
@@ -2148,7 +2204,9 @@ def collected_literal_check(
             f"was NOT executed. Pass the path of the item as the value of '{arg}' (the platform "
             f"writes the collected text verbatim), or write every item at once with the bulk "
             f"tool (e.g. create_opencti_indicators_from_collected, mode create or update). "
-            f"Candidate paths:\n{listed}"
+            f"Text of your own (a summary) is accepted when the call names no collected item "
+            f"and the text does not copy one; an agent that writes such text on purpose sets "
+            f"config.allow_collected_free_text. Candidate paths:\n{listed}"
         )
     return bound, None
 
