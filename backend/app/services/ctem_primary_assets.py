@@ -107,6 +107,13 @@ def decision_unmatched_assets(decision: Any) -> list[str]:
     return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
 
 
+def decision_unmatched_assets_more(decision: Any) -> int:
+    """How many more hosts the decision's evidence named past the recorded cap (#2890), 0 when none."""
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    raw = reconcile.get("unmatched_assets_more") if isinstance(reconcile, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
 def decision_scope_kinds(decision: Any) -> list[str]:
     """What put a gate decision in scope, by kind, each once in order (#2635).
 

@@ -8,10 +8,10 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { CaseAssetsNotInInventory, notInInventoryRows } from "./CaseAssetsNotInInventory";
 
-function draw(names: string[] | undefined) {
+function draw(names: string[] | undefined, more?: number) {
   return renderWithProviders(
     <MemoryRouter>
-      <CaseAssetsNotInInventory names={names} />
+      <CaseAssetsNotInInventory names={names} more={more} />
     </MemoryRouter>,
   );
 }
@@ -30,6 +30,18 @@ describe("CaseAssetsNotInInventory", () => {
       { name: "ghost-1", signals: 2 },
       { name: "ghost-2", signals: 0 },
     ]);
+  });
+
+  it("past the cap, lists the first page of 50 hosts and says how many more are not listed", () => {
+    const names = Array.from({ length: 50 }, (_, i) => `ghost-${String(i).padStart(2, "0")}`);
+    draw(names, 10);
+    expect(screen.getAllByTestId("ctem-case-asset-not-in-inventory-row")).toHaveLength(10);
+    expect(screen.getByRole("img", { name: "Assets not listed" })).toBeInTheDocument();
+  });
+
+  it("shows no more-assets tip when every host is listed", () => {
+    draw(["ghost-1"]);
+    expect(screen.queryByRole("img", { name: "Assets not listed" })).toBeNull();
   });
 
   it("renders nothing when the case has none", () => {

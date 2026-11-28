@@ -922,7 +922,7 @@ export default function CtemCaseDetail() {
       )}
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
-      <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} />
+      <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">

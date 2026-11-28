@@ -476,6 +476,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
   assets_not_in_inventory?: string[];
+  /** How many more such hosts were counted past the server's caps, never listed (#2890). */
+  more_assets_not_in_inventory?: number;
   issues: CtemCaseIssue[];
   history: CtemCaseEvent[];
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */

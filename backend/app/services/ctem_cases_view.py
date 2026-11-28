@@ -236,6 +236,7 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["inferred_primary_assets"] = tuple(data.get("inferred_primary_assets") or ())
     data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
     data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
+    data["assets_not_in_inventory_more"] = int(data.get("assets_not_in_inventory_more") or 0)
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
@@ -1015,6 +1016,8 @@ def _visible_issue(
             # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
             if issue.assets_not_in_inventory:
                 out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
+            if issue.assets_not_in_inventory_more:
+                out["assets_not_in_inventory_more"] = issue.assets_not_in_inventory_more
             # #2755: the CVE facts its enrichment read, so the case's CVE rollups agree with its aggregates.
             if issue.cve:
                 out.update(
@@ -1625,6 +1628,8 @@ def hydrate(
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
         # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
         "assets_not_in_inventory": case_assets.not_in_inventory(issues),
+        # ...and how many more past the caps, so the list's total stays true (#2890).
+        "more_assets_not_in_inventory": case_assets.more_not_in_inventory(issues),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
         "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),

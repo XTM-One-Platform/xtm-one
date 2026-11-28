@@ -18,7 +18,11 @@ from app.services import ctem_case_assets as case_assets
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_scope_gate as gate
-from app.services.ctem_primary_assets import decision_assets, decision_unmatched_assets
+from app.services.ctem_primary_assets import (
+    decision_assets,
+    decision_unmatched_assets,
+    decision_unmatched_assets_more,
+)
 from app.services.organization_context import AssetEntry, OrganizationProfile
 
 NOW = datetime.now(UTC)
@@ -95,6 +99,7 @@ def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
         name="CVE-2026-1",
         assets=tuple(decision_assets(decision)),
         assets_not_in_inventory=tuple(decision_unmatched_assets(decision)),
+        assets_not_in_inventory_more=decision_unmatched_assets_more(decision),
     )
 
 
@@ -139,3 +144,33 @@ def test_a_cached_view_round_trips_the_hosts_not_in_inventory() -> None:
     legacy = view_of._issue_json(issue)
     legacy.pop("assets_not_in_inventory")
     assert view_of._issue_from_json(legacy).assets_not_in_inventory == ()
+    capped = _signal("s-2", {"reconcile": {"unmatched_assets": ["ghost-1"], "unmatched_assets_more": 4}})
+    assert view_of._issue_from_json(view_of._issue_json(capped)).assets_not_in_inventory_more == 4
+    assert view_of._issue_from_json(legacy).assets_not_in_inventory_more == 0
+
+
+def test_decision_unmatched_assets_more_reads_a_positive_count_only() -> None:
+    assert decision_unmatched_assets_more({"reconcile": {"unmatched_assets_more": 7}}) == 7
+    assert decision_unmatched_assets_more({"reconcile": {"unmatched_assets_more": -1}}) == 0
+    assert decision_unmatched_assets_more({"reconcile": {"unmatched_assets_more": True}}) == 0
+    assert decision_unmatched_assets_more({}) == 0 and decision_unmatched_assets_more(None) == 0
+
+
+def test_sixty_hosts_list_fifty_and_count_ten_more_on_the_case() -> None:
+    hosts = [f"ghost-{i:02d}" for i in range(60)]
+    issue = _signal("s-1", {"reconcile": {"unmatched_assets": hosts}})
+    read = _read(issue)
+    assert len(read["assets_not_in_inventory"]) == case_assets.MAX_ATTACHED == 50
+    assert read["more_assets_not_in_inventory"] == 10
+
+
+def test_the_more_count_adds_each_visible_signals_past_cap_count() -> None:
+    issues: list[dict[str, Any]] = [
+        {"assets_not_in_inventory": ["ghost-1"], "assets_not_in_inventory_more": 3},
+        {"restricted": True, "assets_not_in_inventory_more": 9},
+        {"assets_not_in_inventory": ["ghost-2"]},
+    ]
+    assert case_assets.more_not_in_inventory(issues) == 3
+    assert case_assets.more_not_in_inventory([]) == 0
+    alone = _read(_signal("s-1", {"reconcile": {"unmatched_assets": ["ghost-1"]}}))
+    assert alone["more_assets_not_in_inventory"] == 0

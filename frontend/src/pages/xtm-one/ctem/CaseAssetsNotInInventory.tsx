@@ -6,10 +6,12 @@
  * does not hold. They are part of the patch scope but no inventory row stands behind
  * them, so they are listed apart from Affected assets and never counted in its total.
  * Each row counts the case's signals that named the host. Nothing renders when the
- * case has none.
+ * case has none. Past the server's caps, the total counts every host and a toolbar
+ * tip says how many are not listed, as Affected assets does.
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { InfoTip } from "@/components/ui/info-tip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -41,9 +43,12 @@ export function notInInventoryRows(names: string[], issues: readonly NamingIssue
 export function CaseAssetsNotInInventory({
   names,
   issues,
+  more = 0,
 }: {
   names: string[] | undefined;
   issues?: readonly NamingIssue[];
+  /** How many more hosts the server counted past its caps, never named (#2890). */
+  more?: number;
 }) {
   const { t_i18n, intl } = useFormatter();
   if (!names || names.length === 0) return null;
@@ -91,6 +96,15 @@ export function CaseAssetsNotInInventory({
           defaultPageSize={10}
           exportName="ctem-case-assets-not-in-inventory"
           urlKey="ni_"
+          totalAll={rows.length + more}
+          toolbar={
+            more > 0 ? (
+              <InfoTip
+                label={t_i18n("Assets not listed")}
+                content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count: more })}
+              />
+            ) : undefined
+          }
           emptyLabel={t_i18n("No asset")}
           rowTestId="ctem-case-asset-not-in-inventory-row"
         />

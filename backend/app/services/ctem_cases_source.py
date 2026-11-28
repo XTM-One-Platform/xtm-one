@@ -1661,6 +1661,7 @@ async def _signal_members(
         decision_primary_assets,
         decision_scope_kinds,
         decision_unmatched_assets,
+        decision_unmatched_assets_more,
     )
     from app.services.ctem_scope_gate import signal_cve_ids
 
@@ -1690,6 +1691,7 @@ async def _signal_members(
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
             # #2890: the hosts its evidence named that the inventory lacks, kept apart from the matched ones.
             assets_not_in_inventory=tuple(decision_unmatched_assets(s.decision or {})),
+            assets_not_in_inventory_more=decision_unmatched_assets_more(s.decision or {}),
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),

@@ -184,6 +184,8 @@ class SourceIssue:
     scope_kinds: tuple[str, ...] = ()
     #: A signal member (#2890): the hosts its evidence named that the inventory lacks, never in ``assets``.
     assets_not_in_inventory: tuple[str, ...] = ()
+    #: How many more such hosts its decision counted past the recorded cap (#2890).
+    assets_not_in_inventory_more: int = 0
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
