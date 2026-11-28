@@ -22329,11 +22329,11 @@
   "Evidence requests": "証拠の依頼",
   "On {assets}": "対象: {assets}",
   "Re-test and closure": "再テストとクローズ",
-  "CTEM loop: queued {position}/{backlog}": "CTEM ループ: 待機中 {position}/{backlog}",
-  "Not queued: asks spent": "キュー外: 依頼回数の上限",
+  "CTEM loop: queued {position}/{backlog}": "CTEM ループ：待機中 {position}/{backlog}",
+  "Not queued: asks spent": "キュー外：依頼回数の上限",
   "Asked by the next pass.": "次回のパスで依頼されます。",
   "Asked in about {count, plural, one {# pass} other {# passes}}.": "約 {count, plural, one {# 回} other {# 回}} 後のパスで依頼されます。",
-  "Most urgent first: severity, then SLA.": "緊急度の高い順: 重大度、次に SLA。",
+  "Most urgent first: severity, then SLA.": "緊急度の高い順：重大度、次に SLA。",
   "Asked {count, plural, one {# time} other {# times}}, no run yet": "{count, plural, one {# 回} other {# 回}}依頼済み、まだ実行なし",
   "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "ループはケースの所有者に上限回数まで依頼しましたが、どの実行もケースを処理していません。手動で開始してください。"
 }

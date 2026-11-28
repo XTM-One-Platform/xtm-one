@@ -11,6 +11,7 @@ import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseCatchUp, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import CtemCases from "../CtemCases";
 import { CaseWorkCard } from "./CaseWorkCard";
+import { CatchUpCell } from "./CatchUpCell";
 import { caseCatchUp, caseCatchUpAsked, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./case-catch-up";
 import { caseLoopWait, type CaseAutomation } from "./case-workers";
 
@@ -139,6 +140,17 @@ function row(over: Record<string, unknown>) {
     ...over,
   };
 }
+
+describe("the catch-up cell's tooltip", () => {
+  it("leads with the full label the cell may cut, then the hint, on focus", async () => {
+    renderWithProviders(
+      <CatchUpCell reading={{ kind: "queued", place: PLACE }} label="CTEM loop: queued 260/294" hint="Asked in about 2 passes." />,
+    );
+    screen.getByTestId("ctem-case-waits-on-queued").focus();
+    const tips = await screen.findAllByTestId("ctem-case-waits-on-tip");
+    expect(tips[0]).toHaveTextContent("CTEM loop: queued 260/294Asked in about 2 passes.");
+  });
+});
 
 describe("the cases list's Waits on cell", () => {
   it("names the queued place, warns on spent asks and keeps '-' and the decision wait", async () => {
