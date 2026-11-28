@@ -307,8 +307,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_READ_TOOL,
             description=(
-                "Administrator: what a CTEM signal purge would delete, the resync routes with their default "
-                "windows, and the running or last purge job with its per-step status."
+                "Administrator: what a CTEM signal purge would delete, resync routes with default windows, "
+                "the running or last purge job with per-step status."
             ),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -317,9 +317,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_TOOL,
             description=(
-                "Destructive admin purge of all CTEM signals and their cases. "
+                "Destructive admin purge of all CTEM signals and cases. "
                 "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drop their unedited module objects."
+                "module_artifacts remove: drop unedited module objects."
             ),
             input_schema={
                 "type": "object",
@@ -338,7 +338,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=RUN_PASS_TOOL,
             description=(
-                "Administrator: run one CTEM pass now instead of at its cadence; counts, or why it was skipped. "
+                "Administrator: run one CTEM pass now; counts, or why it was skipped. "
                 "inside_state is inventory_staleness. Refused during a purge."
             ),
             input_schema={
@@ -351,8 +351,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Administrator: rerun the CTEM gate on signal_id, or on a page of open signals "
-                "(state, limit 200; pass next_cursor as cursor until null)."
+                "Administrator: rerun the CTEM gate on signal_id or a page of open signals "
+                "(state, limit 200; next_cursor as cursor until null)."
             ),
             input_schema={
                 "type": "object",
@@ -368,7 +368,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=COUNT_TOOL,
-            description="Administrator: CTEM signal counts grouped by the given dimensions, no rows.",
+            description="Administrator: CTEM signal counts by group_by, no rows.",
             input_schema={
                 "type": "object",
                 "properties": {
