@@ -22381,5 +22381,6 @@
   "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} ya recibe entregas sin firmar ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# disparador de asignación} other {# disparadores de asignación}}). Una vez que tenga un secreto, esas entregas dejan de aceptarse hasta que lleven el nuevo secreto.",
   "Open the work item": "Abrir el elemento de trabajo",
   "This work item was deleted.": "Este elemento de trabajo se eliminó.",
-  "You don't have access to this work item.": "No tienes acceso a este elemento de trabajo."
+  "You don't have access to this work item.": "No tienes acceso a este elemento de trabajo.",
+  "Case: {title}": "Caso: {title}"
 }
