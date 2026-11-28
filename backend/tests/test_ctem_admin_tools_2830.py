@@ -228,7 +228,6 @@ async def test_a_bad_resync_window_is_refused_before_anything_is_deleted(
     [
         ("attack_surface", ctem_attack_surface),
         ("evidence_health", ctem_evidence_health),
-        ("opencrq", ctem_evidence_health),
         ("inside_state", ctem_inventory_staleness),
         ("inventory_staleness", ctem_inventory_staleness),
     ],

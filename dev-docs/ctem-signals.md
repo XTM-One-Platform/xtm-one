@@ -568,7 +568,7 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | --- | --- | --- |
 | `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, confirm word, resync routes and default windows, the running or last job |
 | `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
-| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (alias `opencrq`: control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
+| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id` or every gated signal (`MAX_BULK`); a signal that opened a case is refused |
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`; no rows |
 

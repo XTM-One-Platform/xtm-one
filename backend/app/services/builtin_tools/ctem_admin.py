@@ -53,7 +53,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (PURGE_READ_TOOL, PURGE_TOOL, RUN_PASS_
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
 PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_staleness")
-PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness", "opencrq": "evidence_health"}
+PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -314,7 +314,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=RUN_PASS_TOOL,
             description=(
                 "Administrator: run one CTEM pass now instead of at its cadence; counts, or why it was skipped. "
-                "inside_state is inventory_staleness, opencrq is evidence_health. Refused during a purge."
+                "inside_state is inventory_staleness. Refused during a purge."
             ),
             input_schema={
                 "type": "object",
