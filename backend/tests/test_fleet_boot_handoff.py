@@ -80,6 +80,37 @@ async def test_a_database_without_the_fleet_is_untouched(monkeypatch: pytest.Mon
     assert await fbh.apply_handoff(handoff) is False
 
 
+class _AnswerSession(_Session):
+    async def commit(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_each_answer_names_the_handoff_as_its_actor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2891: the stamp reads 'by system:boot-handoff:<key> on behalf of' the approver, as the audit row does."""
+    import app.core.database as database
+
+    approver = object()
+    monkeypatch.setattr(database, "async_session", lambda: _AnswerSession(approver))
+
+    async def _decisions(_db: Any, _fleet: Any) -> list[tuple[str, dict[str, Any] | None, bool]]:
+        return [("work_item:x", _ask("A"), False), ("run:y", None, True)]
+
+    calls: list[tuple[Any, dict[str, Any]]] = []
+
+    async def _answer(_db: Any, raw_id: str, user: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append((user, {"raw_id": raw_id, **kwargs}))
+        return {}
+
+    monkeypatch.setattr(fbh, "_open_decisions", _decisions)
+    monkeypatch.setattr("app.services.decision_router.answer_decision", _answer)
+    handoff = fbh.BootHandoff(key="k", fleet_id=uuid.uuid4(), approver_email="a@b.c", approved_on="today")
+    assert await fbh._answer_all(handoff.fleet_id, uuid.uuid4(), handoff) == (2, 0, 0)
+    assert [kwargs["acting_as"] for _user, kwargs in calls] == ["system:boot-handoff:k"] * 2
+    assert all(user is approver for user, _kwargs in calls)
+    assert [kwargs["option"] for _user, kwargs in calls] == ["A", "approve"]
+
+
 @pytest.mark.asyncio
 async def test_a_handoff_already_marked_never_runs_again(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.core.database as database

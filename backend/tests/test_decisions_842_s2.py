@@ -245,3 +245,22 @@ async def test_unknown_surface_is_recorded_as_router(monkeypatch):
     assert seen == {"surface": "router", "contextvar": "router"}
     assert out["id"] == f"flow_run:{RID}"
     assert hooks.answer_surface.get() is None
+
+
+async def test_the_actor_reaches_the_engine_and_a_click_carries_none(monkeypatch):
+    """#2891: a component answering on a person's behalf names itself; a click names nobody else."""
+    seen = []
+
+    async def _resolve(db, raw):
+        return router.DecisionRef("flow_run", RID), None
+
+    async def _dispatch(db, ref, row, user, **kwargs):
+        seen.append(kwargs["acting_as"])
+        return {"source_type": "flow_run", "source_id": str(RID), "status": "running"}
+
+    monkeypatch.setattr(router, "resolve", _resolve)
+    monkeypatch.setattr(router, "_dispatch", _dispatch)
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok", acting_as=" system:boot-handoff:k ")
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok", acting_as="  ")
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok")
+    assert seen == ["system:boot-handoff:k", None, None]

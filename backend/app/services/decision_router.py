@@ -139,6 +139,7 @@ async def _dispatch(
     text: str | None,
     decisions: list[Any] | None,
     surface: str,
+    acting_as: str | None = None,
 ) -> dict[str, Any]:
     if ref.source_type == "run":
         from app.api.v1.assignments import answer_paused_run
@@ -172,7 +173,9 @@ async def _dispatch(
             body = RespondToHumanInputRequest(decisions=decisions)
         else:
             body = RespondToHumanInputRequest(response=run_response(row.ask if row else None, option, text))
-        run = await answer_paused_run(db, ref.source_id, user, body, surface="decision_router", answered_from=surface)
+        run = await answer_paused_run(
+            db, ref.source_id, user, body, surface="decision_router", answered_from=surface, acting_as=acting_as
+        )
         return {"source_type": "run", "source_id": str(run.id), "status": run.status}
     if ref.source_type == "flow_run":
         from app.api.v1.flow_runs import answer_flow_park
@@ -193,6 +196,7 @@ async def _dispatch(
             option=option,
             text=text,
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
+            acting_as=acting_as,
             writer=person_writer(is_admin=bool(getattr(user, "is_admin", False))),
         )
     except (CompanyManagedWriteRefusedError, ScheduledWorkItemError) as exc:
@@ -215,15 +219,31 @@ async def answer_decision(
     text: str | None = None,
     decisions: list[Any] | None = None,
     surface: str | None = None,
+    acting_as: str | None = None,
 ) -> dict[str, Any]:
-    """Answer the decision *raw_id* names, as *user*, through its engine."""
+    """Answer the decision *raw_id* names, as *user*, through its engine.
+
+    *acting_as* names the component that answers on *user*'s behalf (a boot
+    handoff, a delegated agent), the actor of its audit row: the answer stamp
+    then reads "by <acting_as> on behalf of <user>" (#2891). None for a click.
+    """
     if not (option or (text and text.strip()) or decisions):
         raise HTTPException(status_code=400, detail="An answer needs an option, a text or decisions.")
     where = surface if surface in SURFACES else "router"
     ref, row = await resolve(db, raw_id)
     token = answer_surface.set(where)
     try:
-        result = await _dispatch(db, ref, row, user, option=option, text=text, decisions=decisions, surface=where)
+        result = await _dispatch(
+            db,
+            ref,
+            row,
+            user,
+            option=option,
+            text=text,
+            decisions=decisions,
+            surface=where,
+            acting_as=(acting_as or "").strip()[:300] or None,
+        )
     except HTTPException as exc:
         await _record_refusal(db, row, user, where, exc)
         raise

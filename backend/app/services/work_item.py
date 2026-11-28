@@ -5259,6 +5259,7 @@ async def answer_work_item(
     option: str | None = None,
     text: str | None = None,
     answered_by: str | None = None,
+    acting_as: str | None = None,
     writer: CompanyManagedWriter,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
@@ -5274,6 +5275,10 @@ async def answer_work_item(
     stays blocked on the person with its ask, nothing is dispatched (#1719);
     the same keep-waiting answer sent again (same option, same words) writes
     nothing, so a second click never stacks a second note (#2500).
+
+    *acting_as* names a component answering on the person's behalf (a boot
+    handoff, a delegated agent): stored as ``payload.answer.actor`` and the
+    note reads "ANSWERED by <acting_as> on behalf of <answered_by>" (#2891).
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5333,6 +5338,8 @@ async def answer_work_item(
             answer["text"] = words
         if answered_by:
             answer["answered_by"] = answered_by
+        if acting_as:
+            answer["actor"] = acting_as
         from app.services.decision_ask import keeps_waiting
 
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
@@ -5352,6 +5359,8 @@ async def answer_work_item(
                 db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said}"
             )
         who = f" by {answered_by}" if answered_by else ""
+        if acting_as:
+            who = f" by {acting_as} on behalf of {answered_by or 'a person'}"
         if keeps_waiting(chosen):
             # "Keep waiting" (#1719): the answer is recorded, the item stays as it
             # is, still waiting with its ask and blockers, and nothing dispatches it.

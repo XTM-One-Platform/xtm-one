@@ -309,6 +309,7 @@ async def answer_as_delegate(
         option=picked,
         text=answer_text if not _is_approval_option(picked) else (words or None),
         surface=DELEGATE_SURFACE,
+        acting_as=f"agent {agent_name}",
     )
     await log_system_audit(
         db,
