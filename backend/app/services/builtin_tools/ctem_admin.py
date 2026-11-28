@@ -1,0 +1,365 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""The CTEM administrator tools (#2830): run the loop end to end from an agent.
+
+Five functions of the ``ctem`` group, each the agent side of an administrator
+route of ``api/v1/ctem-signals`` (or of the resync step for a pass), with the
+route's gate re-read at each call: the person the turn or run acts for must be
+an administrator, else nothing is read or changed.
+
+- ``get_ctem_signal_purge``: ``GET /ctem-signals/purge`` (counts, resync routes
+  and default windows, the running or last job).
+- ``purge_ctem_signals``: ``POST /ctem-signals/purge`` (confirmation word,
+  ``resync``, ``resync_windows``, ``resync_sources``); ``always_ask``: every call
+  waits for a person, as the other destructive tools; the job audits itself.
+- ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
+  for one name), refused while a purge job runs.
+- ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` or
+  ``POST /ctem-signals/{id}/evaluate``.
+- ``count_ctem_signals``: the signals counted by trigger path, state, gate
+  ``reason_code`` or source, no rows (``ctem_signals.count_signals``).
+
+XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+from app.tools.base import CallableToolExecutor, ToolDefinition
+
+from ._shared import logger
+
+PURGE_READ_TOOL = "get_ctem_signal_purge"
+PURGE_TOOL = "purge_ctem_signals"
+RUN_PASS_TOOL = "run_ctem_pass"  # noqa: S105 - a tool name, not a password
+EVALUATE_TOOL = "evaluate_ctem_signals"
+COUNT_TOOL = "count_ctem_signals"
+CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (PURGE_READ_TOOL, PURGE_TOOL, RUN_PASS_TOOL, EVALUATE_TOOL, COUNT_TOOL)
+_SOURCE = "builtin:ctem"
+#: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
+PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_staleness")
+PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness", "opencrq": "evidence_health"}
+NOT_ADMIN = (
+    "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
+    "turn acts for is not one. Nothing was read or changed."
+)
+PURGE_RUNNING = "Refused: a purge of the signals is running; wait for it to end (get_ctem_signal_purge). Nothing ran."
+
+
+def _dump(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def _uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value).strip()) if value else None
+    except ValueError:
+        return None
+
+
+async def purge_running() -> bool:
+    """Whether a purge job runs now: its status reads ``running`` or signal intake is paused."""
+    from app.services import ctem_signal_purge as purge
+
+    status = await purge.read_status()
+    return bool((status or {}).get("state") == "running" or await purge.intake_paused())
+
+
+def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
+    """The five administrator functions, acting for *user_id*; the admin gate is re-read at each call."""
+    scope = _uuid(user_id)
+
+    async def _admin(db: Any) -> tuple[Any, uuid.UUID | None, str]:
+        """The acting administrator and the organization, or the fact that stops the call."""
+        from app.models.user import User
+        from app.services.organizations import get_primary
+
+        user = await db.get(User, scope) if scope else None
+        if user is None or not getattr(user, "is_admin", False):
+            return None, None, NOT_ADMIN
+        primary = await get_primary(db)
+        if primary is None:
+            return user, None, "No organization is set up yet: there is nothing to read or run."
+        return user, primary.id, ""
+
+    async def _purge_read() -> str:
+        from app.core.database import async_session
+        from app.services import ctem_signal_purge as purge
+        from app.services import ctem_signal_resync as resync
+
+        try:
+            async with async_session() as db:
+                _user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                counts = await purge.counts(db)
+            return _dump(
+                {
+                    "counts": counts,
+                    "confirm_word": purge.CONFIRM_WORD,
+                    "resync_routes": resync.describe_windows(),
+                    "resync_max_days": resync.MAX_WINDOW_DAYS,
+                    "resync_units": list(resync.UNITS),
+                    "job": await purge.read_status(),
+                }
+            )
+        except Exception:
+            logger.warning("CTEM purge read failed", exc_info=True)
+            return "Error: the purge state could not be read right now. Say so; do not guess it."
+
+    async def _purge(
+        confirm: str = "",
+        resync: bool = False,
+        resync_windows: dict[str, Any] | None = None,
+        resync_sources: dict[str, Any] | None = None,
+    ) -> str:
+        from app.core.database import async_session
+        from app.services import ctem_signal_purge as purge
+        from app.services import ctem_signal_resync
+
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                actor = SimpleNamespace(id=user.id, email=getattr(user, "email", None))
+        except Exception:
+            logger.warning("CTEM purge: the acting person could not be read", exc_info=True)
+            return "Error: the purge could not be started right now. Say so; nothing was deleted."
+        if str(confirm or "").strip() != purge.CONFIRM_WORD:
+            return f"Refused: confirm must be {purge.CONFIRM_WORD}. Nothing was deleted."
+        windows: dict[str, int | None] | None = None
+        planned: dict[str, Any] = {}
+        try:
+            if resync and resync_sources is not None:
+                planned = ctem_signal_resync.plan(resync_windows, resync_sources)
+                windows = planned["windows"]
+            elif resync:
+                windows = ctem_signal_resync.validate_windows(resync_windows)
+        except ctem_signal_resync.WindowError as exc:
+            return f"Refused: {exc}. Nothing was deleted."
+        try:
+            job = await purge.start(
+                actor, resync=bool(resync), windows=windows, spans=planned.get("spans"), skip=planned.get("skip")
+            )
+        except purge.PurgeBusyError as exc:
+            return f"Refused: {exc} Nothing was deleted."
+        except Exception:
+            logger.warning("CTEM purge start failed", exc_info=True)
+            return "Error: the purge could not be started right now. Say so; nothing was deleted."
+        return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
+
+    async def _run_pass(name: str = "") -> str:
+        from app.core.database import async_session
+        from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+        from app.services.ctem_signal_resync import pass_outcome
+
+        wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
+        if wanted not in PASSES:
+            return f"Refused: name is one of {', '.join((*PASSES, *PASS_ALIASES))}. Nothing ran."
+        module = {
+            "attack_surface": ctem_attack_surface,
+            "evidence_health": ctem_evidence_health,
+            "inventory_staleness": ctem_inventory_staleness,
+        }[wanted]
+        try:
+            async with async_session() as db:
+                _user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+            if await purge_running():
+                return PURGE_RUNNING
+            # As the purge resync does: the cadence slot is given back so the pass runs now.
+            await module.release_pass_slot()
+            async with async_session() as db:
+                try:
+                    outcome = pass_outcome(await module.scheduled_pass(db))
+                except Exception as exc:
+                    await db.rollback()
+                    logger.warning("CTEM pass %s failed", wanted, exc_info=True)
+                    outcome = {"recorded": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            return _dump({"pass": wanted, **outcome})
+        except Exception:
+            logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
+            return "Error: the pass could not run right now. Say so; do not guess its outcome."
+
+    async def _evaluate(signal_id: str = "") -> str:
+        from app.core.database import async_session
+        from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_scope_gate_store as scope_gate
+        from app.services import ctem_signals as signals
+
+        sid = _uuid(signal_id)
+        if signal_id and sid is None:
+            return "Refused: signal_id is not a UUID. Nothing was evaluated."
+        try:
+            async with async_session() as db:
+                user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact
+                pending = case_loop.PendingEvents()
+                if sid is None:
+                    counts = await scope_gate.evaluate_open(db, organization_id=org_id, user_id=user.id, events=pending)
+                    await db.commit()
+                    await case_loop.publish_pending(pending)
+                    return _dump({"evaluated": sum(counts.values()), "counts": counts})
+                row = await signals.get_signal(db, sid, organization_id=org_id, recorded_by=None)
+                if row is None:
+                    return "No such signal."
+                decision = await scope_gate.evaluate_one(db, row, evaluator_id=user.id, events=pending)
+                if decision is None:
+                    return "Refused: this signal opened a case; the case step owns it now. Nothing was evaluated."
+                await db.commit()
+                await case_loop.publish_pending(pending)
+                return _dump({"evaluated": 1, "signal": signals.to_dict(row)})
+        except Exception:
+            logger.warning("CTEM signal evaluation failed", exc_info=True)
+            return "Error: the signals could not be evaluated right now. Say so; do not guess the outcome."
+
+    async def _count(
+        group_by: list[str] | None = None,
+        state: str = "",
+        trigger_path: str = "",
+        source_provider: str = "",
+        reason_code: str = "",
+        since: str = "",
+    ) -> str:
+        from app.core.database import async_session
+        from app.services import ctem_signals as signals
+
+        from .ctem_signals import _since
+
+        since_at = _since(since)
+        if since and since_at is None:
+            return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact
+                total, rows = await signals.count_signals(
+                    db,
+                    organization_id=org_id,
+                    recorded_by=None,
+                    group_by=list(group_by or ["state"]),
+                    state=state or None,
+                    trigger_path=trigger_path or None,
+                    source_provider=source_provider or None,
+                    reason_code=reason_code or None,
+                    since=since_at,
+                )
+            return _dump({"total": total, "group_by": list(dict.fromkeys(group_by or ["state"])), "rows": rows})
+        except signals.SignalError as exc:
+            return f"Refused: {exc}."
+        except Exception:
+            logger.warning("CTEM signal count failed", exc_info=True)
+            return "Error: the signals could not be counted right now. Say so; do not guess them."
+
+    from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
+    from app.services.ctem_signals import COUNT_DIMENSIONS
+
+    executor = CallableToolExecutor()
+    executor.register(PURGE_READ_TOOL, _purge_read)
+    executor.register(PURGE_TOOL, _purge)
+    executor.register(RUN_PASS_TOOL, _run_pass)
+    executor.register(EVALUATE_TOOL, _evaluate)
+    executor.register(COUNT_TOOL, _count)
+    definitions = [
+        ToolDefinition(
+            name=PURGE_READ_TOOL,
+            description=(
+                "Administrator: what a CTEM signal purge would delete, the resync routes with their default "
+                "windows, and the running or last purge job with its per-step status."
+            ),
+            input_schema={"type": "object", "properties": {}, "required": []},
+            source=_SOURCE,
+            read_only=True,
+        ),
+        ToolDefinition(
+            name=PURGE_TOOL,
+            description=(
+                "Administrator, destructive, asks a person: purge every CTEM signal and the cases they opened, "
+                "optionally resync from the sources. confirm is the word get_ctem_signal_purge names; "
+                "resync_sources is {route: {enabled, window, unit}}. Answers the job."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "confirm": {"type": "string"},
+                    "resync": {"type": "boolean"},
+                    "resync_windows": {"type": "object", "description": "{route: days or null}"},
+                    "resync_sources": {"type": "object"},
+                },
+                "required": ["confirm"],
+            },
+            source=_SOURCE,
+            always_ask=True,
+        ),
+        ToolDefinition(
+            name=RUN_PASS_TOOL,
+            description=(
+                "Administrator: run one CTEM pass now instead of at its cadence; counts, or why it was skipped. "
+                "inside_state is inventory_staleness, opencrq is evidence_health. Refused during a purge."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"name": {"type": "string", "enum": [*PASSES, *PASS_ALIASES]}},
+                "required": ["name"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name=EVALUATE_TOOL,
+            description=(
+                "Administrator: run the CTEM reconcile and scope gate again on one signal (signal_id) "
+                "or on every open signal; counts by state."
+            ),
+            input_schema={"type": "object", "properties": {"signal_id": {"type": "string"}}, "required": []},
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name=COUNT_TOOL,
+            description="Administrator: CTEM signal counts grouped by the given dimensions, no rows.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "group_by": {"type": "array", "items": {"type": "string", "enum": list(COUNT_DIMENSIONS)}},
+                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
+                    "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
+                    "source_provider": {"type": "string"},
+                    "reason_code": {"type": "string"},
+                    "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                },
+                "required": [],
+            },
+            source=_SOURCE,
+            read_only=True,
+        ),
+    ]
+    return definitions, executor
+
+
+__all__ = [
+    "COUNT_TOOL",
+    "CTEM_ADMIN_TOOL_NAMES",
+    "EVALUATE_TOOL",
+    "PURGE_READ_TOOL",
+    "PURGE_TOOL",
+    "RUN_PASS_TOOL",
+    "build_ctem_admin_tools",
+]

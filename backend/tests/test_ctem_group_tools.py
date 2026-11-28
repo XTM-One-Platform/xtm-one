@@ -38,11 +38,12 @@ from app.services.builtin_tools import (
     offers_ctem_tools,
 )
 from app.services.builtin_tools.ctem import TRIAGE_TOOL
+from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES
 from app.services.builtin_tools.ctem_repair import PASSES_TOOL
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
-ALL = (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL)
+ALL = (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL, *CTEM_ADMIN_TOOL_NAMES)
 
 
 @pytest.fixture
@@ -91,11 +92,12 @@ def test_no_function_is_offered_twice(xtm_one: None) -> None:
     names = [d.name for d in wired[0]]
     assert len(names) == len(set(names))
     assert {"update_ctem_case", "record_ctem_signal", TRIAGE_TOOL, "get_ctem_case"} <= set(names)
-    # A built-in agent carrying both suites by slug gains the triage tool and the passes read.
+    # A built-in agent carrying both suites by slug gains the triage tool, the passes read and the
+    # administrator functions (#2830).
     orchestrator = _agent("ctem-vuln-prioritization-orchestrator", builtin=True)
     wired = ctem_tools_for(orchestrator, ["ctem"], user_id=str(uuid.uuid4()))
     assert wired is not None
-    assert [d.name for d in wired[0]] == [TRIAGE_TOOL, PASSES_TOOL]
+    assert [d.name for d in wired[0]] == [TRIAGE_TOOL, PASSES_TOOL, *CTEM_ADMIN_TOOL_NAMES]
 
 
 class _Db:
