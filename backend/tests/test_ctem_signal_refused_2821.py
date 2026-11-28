@@ -272,6 +272,7 @@ def test_no_ctem_persona_tells_an_agent_to_file_a_retry_item(name: str) -> None:
     assert "retry item" not in text
     assert "Never file a work item to retry a signal" in text
     assert "When `record_ctem_signal` answers `kept`" in text
+    assert "call it at most once more after the delay it names" in text
 
 
 def test_every_work_item_key_the_ctem_personas_name_for_an_agent_inbox_has_a_seeded_consumer() -> None:

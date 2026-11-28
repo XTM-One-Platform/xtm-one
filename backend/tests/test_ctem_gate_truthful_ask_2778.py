@@ -73,7 +73,7 @@ def test_both_orchestrators_state_only_real_effects_pending_retries_and_provable
     text = (_PERSONAS / name).read_text(encoding="utf-8")
     assert "Each effect states only what really happens and its preconditions" in text
     # #2821: pending, never tracked, and never a retry work item no assignment takes.
-    assert "is written as pending, never as tracked in a case, and no work item is filed to retry it" in text
+    assert "is written as pending, never as tracked in a case, and no work item is filed for it" in text
     assert "a `create_work_item` answer saying no inbox takes the item is a failure" in text
     assert "An absence is stated only for asset classes that carry software data" in text
     assert "classes without it are listed as not verified" in text
