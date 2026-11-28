@@ -245,3 +245,57 @@ async def test_unknown_surface_is_recorded_as_router(monkeypatch):
     assert seen == {"surface": "router", "contextvar": "router"}
     assert out["id"] == f"flow_run:{RID}"
     assert hooks.answer_surface.get() is None
+
+
+async def test_the_actor_reaches_the_engine_and_a_click_carries_none(monkeypatch):
+    """#2891: a component answering on a person's behalf names itself; a click names nobody else."""
+    seen = []
+
+    async def _resolve(db, raw):
+        return router.DecisionRef("flow_run", RID), None
+
+    async def _dispatch(db, ref, row, user, **kwargs):
+        seen.append(kwargs["acting_as"])
+        return {"source_type": "flow_run", "source_id": str(RID), "status": "running"}
+
+    monkeypatch.setattr(router, "resolve", _resolve)
+    monkeypatch.setattr(router, "_dispatch", _dispatch)
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok", acting_as=" system:boot-handoff:k ")
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok", acting_as="  ")
+    await router.answer_decision(None, f"flow_run:{RID}", object(), text="ok")
+    assert seen == ["system:boot-handoff:k", None, None]
+
+
+async def test_the_flow_run_engine_receives_the_actor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2891: a flow Ask-user park answered on a person's behalf gets the actor too; a click passes none."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.api.v1 import flow_runs as flow_runs_api
+
+    seen: list[tuple[str, str, str | None]] = []
+
+    async def _answer_flow_park(
+        db: Any, user: Any, run_id: str, response: str, *, acting_as: str | None = None
+    ) -> SimpleNamespace:
+        seen.append((run_id, response, acting_as))
+        return SimpleNamespace(id=RID, status="running")
+
+    monkeypatch.setattr(flow_runs_api, "answer_flow_park", _answer_flow_park)
+    ref = router.DecisionRef("flow_run", RID)
+    for actor in ("agent Delegate", None):
+        out = await router._dispatch(
+            cast(AsyncSession, None),
+            ref,
+            None,
+            object(),
+            option=None,
+            text="ok",
+            decisions=None,
+            surface="router",
+            acting_as=actor,
+        )
+        assert out == {"source_type": "flow_run", "source_id": str(RID), "status": "running"}
+    assert seen == [(str(RID), "ok", "agent Delegate"), (str(RID), "ok", None)]

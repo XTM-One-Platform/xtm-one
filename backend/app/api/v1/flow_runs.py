@@ -260,10 +260,15 @@ async def respond_flow_run(
     return _run_summary(run)
 
 
-async def answer_flow_park(db: AsyncSession, user: User, run_id: str, response: str) -> FlowRun:
+async def answer_flow_park(
+    db: AsyncSession, user: User, run_id: str, response: str, *, acting_as: str | None = None
+) -> FlowRun:
     """Answer a flow run's Ask-user park as *user*: the one path the respond
     endpoint and the decisions router (#842, S2) both take, so the access rule
-    and the refusals cannot drift between them."""
+    and the refusals cannot drift between them.
+
+    *acting_as* names the component answering on *user*'s behalf (#2891): it is
+    stored as ``waiting["actor"]`` next to ``responded_by``; a click passes none."""
     response = response.strip()
     if not response:
         raise HTTPException(status_code=422, detail="A response is required.")
@@ -287,6 +292,8 @@ async def answer_flow_park(db: AsyncSession, user: User, run_id: str, response: 
     if option:
         waiting["option"] = option
     waiting["responded_by"] = user.email or str(user.id)
+    if acting_as:
+        waiting["actor"] = acting_as
     state["waiting"] = waiting
     run.state = state
     from app.models.decision_hooks import answer_actor
