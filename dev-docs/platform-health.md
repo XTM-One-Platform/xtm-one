@@ -367,7 +367,12 @@ out; a local `0.0.0` build or an unreadable list records nothing) and
 `fetch_ssl_context`, administrator-trusted certificates included; an `http` URL or an
 unreachable host records nothing for itself, and the finding of a former host, once
 `FRONTEND_URL` moved, goes through `close_out` and resolves after two passes; an
-unreachable host keeps its own open finding). The module is listed in `PLATFORM_INTERNAL` of
+unreachable host keeps its own open finding). `xtm_one.ticketing_target` (#2887, hourly,
+`TICKETING_CHECK_INTERVAL`; warning, configuration, subject the integration and the project)
+reads the declared CTEM ticketing target on its system with `ctem_ticketing.check_target`
+(`dev-docs/ctem-ticketing.md`): a project that does not exist or a missing create permission
+fails; no target, no credential or an unreachable system records nothing, and a target no
+longer declared closes out. The module is listed in `PLATFORM_INTERNAL` of
 `tests/test_egress_funnel.py`. Sandbox create latency is still owed: the
 `xtmone_sandbox_create_seconds` histogram is per process, so the check needs a shared store
 first (a later slice).

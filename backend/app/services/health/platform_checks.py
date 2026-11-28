@@ -38,6 +38,7 @@ Check                              Severity    Category       Fails when
 ``xtm_one.maintenance_stalled``    warning     availability   the hourly maintenance (retention sweeps, purges) has not completed in two hours
 ``xtm_one.version_behind``         info/warn   configuration  a newer XTM One release is published (two or more: warning), read daily
 ``xtm_one.certificate_expiry``     warning     security       the TLS certificate of the public URL expires within 21 days or is refused, read daily
+``xtm_one.ticketing_target``       warning     configuration  the CTEM ticketing project is missing or the integration may not create in it, read hourly
 =================================  ==========  =============  ==============================================
 
 The per-subject checks answer one result per subject (an integration, a server, a
@@ -50,8 +51,8 @@ runs in the XTM One modes (``xtm_one`` and ``ai_disabled``) and records nothing
 in the Copilot modes (``settings.is_copilot_like``), so no XTM One finding ever exists there.
 Unlike the agent checks it does not read the AI switch: these reads run with AI
 switched off too (``ai_disabled``). Each check reads a setting or one row,
-calls no model and is never metered; only the two daily checks below reach
-the network.
+calls no model and is never metered; only the two daily checks below and the
+hourly ticketing target check reach the network.
 
 The quota check reads the counters the gates read and moves none of them.
 
@@ -120,6 +121,8 @@ PROVIDER_ERROR_RATIO = 0.05
 PROVIDER_MIN_TRACES = 20
 #: How often the slow checks run (section 3, "Scheduling": version behind, certificate expiry).
 DAILY_CHECK_INTERVAL = timedelta(days=1)
+#: How often the declared CTEM ticketing target is read on its system (#2887).
+TICKETING_CHECK_INTERVAL = timedelta(hours=1)
 #: The public release list of XTM One the version check reads.
 RELEASES_URL = "https://api.github.com/repos/XTM-One-Platform/xtm-one/releases"
 #: Newer releases from which being behind is a warning (one newer release is info).
@@ -763,6 +766,45 @@ async def certificate_expiry(db: AsyncSession, now: datetime) -> list[CheckResul
     return results + await close_out(db, check_id, results)
 
 
+async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """The CTEM ticketing project is missing or the integration may not create in it (#2887).
+
+    Read on the system with the integration's credential, so the gap shows before the
+    first Mobilize instead of as a stalled case. No target, no credential or an
+    unreachable system records nothing for itself; a target no longer declared closes out.
+    """
+    from app.services import organization_context as oc
+    from app.services.ctem_ticketing import check_target
+
+    check_id = "xtm_one.ticketing_target"
+    row = await oc.current_version(db)
+    profile = oc.parse_profile(row.profile) if row is not None else None
+    target = getattr(profile, "ticketing", None)
+    integration = (getattr(target, "integration", "") or "").strip()
+    project = (getattr(target, "project", "") or "").strip()
+    if not integration or not project:
+        return await close_out(db, check_id, [])
+    checked = await check_target(db, profile)
+    subject = {"integration_id": integration, "project": project}
+    if checked.ok is None:  # nothing to judge: the finding of this target stands
+        return [r for r in await close_out(db, check_id, []) if r.subject != subject]
+    results = [
+        _result(
+            check_id,
+            "warning",
+            "configuration",
+            not checked.ok,
+            subject=subject,
+            evidence={"values": {"project": project, "error": checked.problem[:200]}, "source": "ticketing"},
+            recommendation=(
+                "Fix the ticketing project in Settings > Organization, or grant the integration's account "
+                "the permission to create issues in it."
+            ),
+        )
+    ]
+    return results + await close_out(db, check_id, results)
+
+
 for _check_id, _run in (
     ("xtm_one.registration_token", registration_token),
     ("xtm_one.licence", licence),
@@ -791,3 +833,12 @@ for _check_id, _run in (
     ("xtm_one.certificate_expiry", certificate_expiry),
 ):
     register_check(Check(check_id=_check_id, module=MODULE, interval=DAILY_CHECK_INTERVAL, run=_platform_check(_run)))
+
+register_check(
+    Check(
+        check_id="xtm_one.ticketing_target",
+        module=MODULE,
+        interval=TICKETING_CHECK_INTERVAL,
+        run=_platform_check(ticketing_target),
+    )
+)

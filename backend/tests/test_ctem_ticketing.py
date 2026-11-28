@@ -590,4 +590,144 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
         "choose_servicenow_table",
         "check_servicenow_credentials",
         "relink_case",
+        "fix_ticketing_project",
+        "grant_jira_create_permission",
     }
+
+
+def test_a_jira_failure_names_its_own_fix_2887() -> None:
+    # A missing project, a missing permission and a lost connection are three different fixes.
+    assert tk.jira_failure(404, "Issue does not exist").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(400, "valid project is required").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(403, "You do not have permission").fix_code == "grant_jira_create_permission"
+    assert tk.jira_failure(401, "Unauthorized").fix_code == "reconnect_jira"
+    assert tk.jira_failure(None, "connection refused").fix_code == "reconnect_jira"
+    assert tk.jira_failure(400, "Field 'summary' is required").fix_code == "reconnect_jira"
+
+
+class _Resp:
+    def __init__(self, status: int, body: dict[str, Any] | None = None) -> None:
+        import json
+
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self._body = body or {}
+        self.content = json.dumps(self._body).encode()
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+def _jira_answers(monkeypatch: pytest.MonkeyPatch, answers: dict[str, _Resp | None]) -> list[str]:
+    """Patch the Jira request helper: each path suffix answers its response (None: transport failure)."""
+    from app.integrations.providers.jira import _common as jira
+
+    calls: list[str] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        calls.append(url)
+        for suffix, resp in answers.items():
+            if suffix in url:
+                if resp is None:
+                    return None, "Jira unreachable"
+                if not resp.is_success:
+                    return resp, f"Jira {resp.status_code}: {resp.json()}"
+                return resp, None
+        return _Resp(200, {}), None
+
+    monkeypatch.setattr(jira, "jira_request", request)
+    return calls
+
+
+async def test_a_sync_create_on_a_missing_project_records_the_project_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    _jira_answers(monkeypatch, {"/issue": _Resp(400, {"errors": {"project": "valid project is required"}})})
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "NOPE")
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(404)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(403)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "grant_jira_create_permission"
+    _jira_answers(monkeypatch, {"/issue": _Resp(401)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "reconnect_jira"
+
+
+def _permissions(**held: bool) -> _Resp:
+    return _Resp(200, {"permissions": {name: {"havePermission": value} for name, value in held.items()}})
+
+
+async def test_the_jira_target_check_reads_the_project_and_the_create_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "ITS")
+    calls = _jira_answers(
+        monkeypatch,
+        {
+            "/project/ITS": _Resp(200, {"key": "ITS"}),
+            "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=True),
+        },
+    )
+    assert (await adapter.check_target()).ok is True
+    assert any("/project/ITS" in url for url in calls)
+
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(404)})
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+
+    _jira_answers(
+        monkeypatch,
+        {"/project/ITS": _Resp(200), "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=False)},
+    )
+    denied = await adapter.check_target()
+    assert denied.ok is False and denied.fix_code == "grant_jira_create_permission"
+    assert "CREATE_ISSUES" in denied.problem
+
+    # A lost credential or an unreachable Jira is nothing to judge: never a refusal.
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(401)})
+    assert (await adapter.check_target()).ok is None
+    _jira_answers(monkeypatch, {"/project/ITS": None})
+    assert (await adapter.check_target()).ok is None
+
+
+async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.organization_context import OrganizationProfile
+
+    profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
+
+    async def judged(ok: bool | None, fix_code: str = ""):
+        async def check(db, prof):
+            return tk.TargetCheck(ok=ok, problem="the project NOPE does not exist", fix_code=fix_code)
+
+        monkeypatch.setattr(tk, "check_target", check)
+        return await tk.target_problem(_IntegrationSession("jira"), profile)
+
+    problem = await judged(False, "fix_ticketing_project")
+    assert problem and problem.startswith("ticketing.project:")
+    assert await judged(True) is None
+    # Jira unreachable or the credential lost: the save goes through.
+    assert await judged(None) is None
+
+
+async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.servicenow import _common as sn
+
+    rows: list[dict[str, str]] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        assert "sys_user_group" in url
+        return _Resp(200, {"result": rows}), None
+
+    monkeypatch.setattr(sn, "sn_request", request)
+    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident", group="Network team")
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+    rows.append({"sys_id": "abc"})
+    assert (await adapter.check_target()).ok is True
+    assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True

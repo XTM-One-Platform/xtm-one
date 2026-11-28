@@ -63,7 +63,52 @@ FIX_CODES = (
     "choose_servicenow_table",
     "check_servicenow_credentials",
     "relink_case",
+    "fix_ticketing_project",
+    "grant_jira_create_permission",
 )
+
+#: The fixes a settings save refuses on (``target_problem``, #2887): the target is
+#: wrong, not the connection. A credential or a network failure never blocks a save.
+TARGET_FIX_CODES = frozenset({"fix_ticketing_project", "grant_jira_create_permission"})
+
+#: The Jira statuses whose response the adapter reads to type its failure (#2887).
+_JIRA_TYPED_STATUSES = {400, 401, 403, 404}
+
+
+def jira_failure(status: int | None, message: str) -> TicketingError:
+    """The typed failure of a Jira call (#2887): a missing project, a missing permission, or the connection.
+
+    404, and a 400 that names the project ("valid project is required", "project ...
+    doesn't exist"), mean the project (or the issue in it) cannot be read; 403 a
+    permission the integration's account lacks; 401, a transport failure and any
+    other answer keep ``reconnect_jira``.
+    """
+    text = message or "Jira did not answer"
+    if status == 404 or (status == 400 and "project" in text.lower()):
+        return TicketingError(
+            text,
+            fix="fix the ticketing project in Settings: it does not exist or cannot be read",
+            fix_code="fix_ticketing_project",
+        )
+    if status == 403:
+        return TicketingError(
+            text,
+            fix="grant the Jira integration's account the permission to create issues in the ticketing project",
+            fix_code="grant_jira_create_permission",
+        )
+    return TicketingError(text, fix="reconnect the Jira integration", fix_code="reconnect_jira")
+
+
+@dataclass(frozen=True)
+class TargetCheck:
+    """Whether the declared ticketing target can take tickets (#2887).
+
+    ``ok`` is ``None`` when the system could not be reached: nothing to judge.
+    """
+
+    ok: bool | None
+    problem: str = ""
+    fix_code: str = ""
 
 
 class TicketingError(Exception):
@@ -537,14 +582,49 @@ class JiraAdapter:
     async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
         from app.integrations.providers.jira._common import api3, jira_request
 
-        resp, err = await jira_request(method, f"{api3(self.base)}/{path}", action, headers=self.headers, **kwargs)
-        if err or resp is None:
-            raise TicketingError(
-                err or f"Jira did not answer to {action}",
-                fix="reconnect the Jira integration",
-                fix_code="reconnect_jira",
+        resp, err = await jira_request(
+            method,
+            f"{api3(self.base)}/{path}",
+            action,
+            headers=self.headers,
+            expected_statuses=_JIRA_TYPED_STATUSES,
+            **kwargs,
+        )
+        if err or resp is None or not resp.is_success:
+            raise jira_failure(
+                resp.status_code if resp is not None else None, err or f"Jira did not answer to {action}"
             )
         return resp.json() if resp.content else {}
+
+    async def check_target(self) -> TargetCheck:
+        """The project exists and the account holds BROWSE_PROJECTS and CREATE_ISSUES in it (#2887)."""
+        from urllib.parse import quote
+
+        if not self.project:
+            return TargetCheck(ok=True)
+        try:
+            await self._call("get", f"project/{quote(self.project, safe='')}", f"read the project {self.project}")
+            data = await self._call(
+                "get",
+                "mypermissions",
+                f"read the permissions on {self.project}",
+                params={"projectKey": self.project, "permissions": "BROWSE_PROJECTS,CREATE_ISSUES"},
+            )
+        except TicketingError as exc:
+            if exc.fix_code in TARGET_FIX_CODES:
+                return TargetCheck(ok=False, problem=str(exc), fix_code=exc.fix_code)
+            return TargetCheck(ok=None, problem=str(exc), fix_code=exc.fix_code)
+        held = (data or {}).get("permissions") or {}
+        missing = [
+            name for name in ("BROWSE_PROJECTS", "CREATE_ISSUES") if not (held.get(name) or {}).get("havePermission")
+        ]
+        if missing:
+            return TargetCheck(
+                ok=False,
+                problem=f"the Jira integration's account lacks {', '.join(missing)} on the project {self.project}",
+                fix_code="grant_jira_create_permission",
+            )
+        return TargetCheck(ok=True)
 
     def _remote(self, issue: dict[str, Any]) -> RemoteTicket:
         status = ((issue.get("fields") or {}).get("status")) or {}
@@ -675,6 +755,33 @@ class ServiceNowAdapter:
             url=record_url(self.base, self.table, sys_id),
             status=map_status(state, status_map=self.status_map, table=self.table),
             external_status=state,
+        )
+
+    async def check_target(self) -> TargetCheck:
+        """The assignment group, when set, exists by name or sys_id (#2887)."""
+        from app.integrations.providers.servicenow._common import table_url
+
+        if not self.group:
+            return TargetCheck(ok=True)
+        try:
+            rows = await self._call(
+                "get",
+                table_url(self.base, "sys_user_group"),
+                f"read the assignment group {self.group}",
+                params={
+                    "sysparm_query": f"name={self.group}^ORsys_id={self.group}",
+                    "sysparm_limit": 1,
+                    "sysparm_fields": "sys_id",
+                },
+            )
+        except TicketingError as exc:
+            return TargetCheck(ok=None, problem=str(exc), fix_code=exc.fix_code)
+        if isinstance(rows, list) and rows:
+            return TargetCheck(ok=True)
+        return TargetCheck(
+            ok=False,
+            problem=f"the ServiceNow assignment group {self.group!r} does not exist",
+            fix_code="fix_ticketing_project",
         )
 
     def _url(self, sys_id: str = "") -> str:
@@ -1169,21 +1276,51 @@ async def target_problem(db: AsyncSession, profile: Any) -> str | None:
 
     A ServiceNow target takes only a table the sync maps (``SERVICENOW_TABLES``): the
     state numbers differ per table, so another table would read and write wrong states.
+    A declared project (Jira) or assignment group (ServiceNow) is read with the
+    integration's credential (#2887): a project that does not exist or a missing
+    create permission refuses the save on ``ticketing.project``; a credential or
+    network failure is logged and never blocks it.
     """
     from app.models.integration import Integration
 
     target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     record_type = (getattr(getattr(target, "sync", None), "record_type", "") or "").strip()
-    if not integration_id or not record_type:
+    project = (getattr(target, "project", "") or "").strip()
+    if not integration_id or not (record_type or project):
         return None
     try:
         integration = await db.get(Integration, uuid.UUID(integration_id))
     except ValueError:
         return None
-    if integration is None or integration.provider != "servicenow" or record_type in SERVICENOW_TABLES:
+    if integration is None:
         return None
-    return (
-        f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
-        f"use one of {', '.join(SERVICENOW_TABLES)}"
-    )
+    if integration.provider == "servicenow" and record_type and record_type not in SERVICENOW_TABLES:
+        return (
+            f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
+            f"use one of {', '.join(SERVICENOW_TABLES)}"
+        )
+    if not project or integration.provider not in ADAPTERS:
+        return None
+    checked = await check_target(db, profile)
+    if checked.ok is False:
+        return f"ticketing.project: {checked.problem}"
+    return None
+
+
+async def check_target(db: AsyncSession, profile: Any) -> TargetCheck:
+    """Whether the declared ticketing target can take tickets (#2887), for the save and Platform Health.
+
+    ``ok`` ``None``: nothing to judge (no target, no credential, the system unreachable).
+    """
+    try:
+        adapter = await adapter_for(db, profile)
+        if isinstance(adapter, str):
+            return TargetCheck(ok=None, problem=adapter)
+        check = getattr(adapter, "check_target", None)
+        if check is None:
+            return TargetCheck(ok=None)
+        return cast(TargetCheck, await check())
+    except Exception:
+        logger.warning("CTEM ticketing target not checked", exc_info=True)
+        return TargetCheck(ok=None)
