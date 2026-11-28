@@ -22377,5 +22377,6 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI did not answer this count at the last read. It is read again at the next refresh.",
   "OpenAEV findings: {count}": "OpenAEV findings: {count}",
   "Software inventory: {count}": "Software inventory: {count}",
-  "Found by: {sources}": "Found by: {sources}"
+  "Found by: {sources}": "Found by: {sources}",
+  "Case: {title}": "Case: {title}"
 }
