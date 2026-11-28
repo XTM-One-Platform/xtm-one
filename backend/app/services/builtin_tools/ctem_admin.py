@@ -25,7 +25,8 @@ an administrator, else nothing is read or changed.
   waits for a person, as the other destructive tools; the job audits itself.
 - ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
   for one name), refused while a purge job runs.
-- ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` or
+- ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` (one page under a
+  deadline, ``state``, ``limit``, ``cursor``: #2882) or
   ``POST /ctem-signals/{id}/evaluate``.
 - ``count_ctem_signals``: the signals counted by trigger path, state, gate
   ``reason_code`` or source, no rows (``ctem_signals.count_signals``).
@@ -209,7 +210,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
             return "Error: the pass could not run right now. Say so; do not guess its outcome."
 
-    async def _evaluate(signal_id: str = "") -> str:
+    async def _evaluate(signal_id: str = "", state: str = "", limit: int = 0, cursor: str = "") -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_scope_gate_store as scope_gate
@@ -225,10 +226,22 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     return fact
                 pending = case_loop.PendingEvents()
                 if sid is None:
-                    counts = await scope_gate.evaluate_open(db, organization_id=org_id, user_id=user.id, events=pending)
+                    try:
+                        # #2882: one page under a deadline; the caller loops on next_cursor.
+                        page = await scope_gate.evaluate_open(
+                            db,
+                            organization_id=org_id,
+                            user_id=user.id,
+                            events=pending,
+                            state=state or None,
+                            limit=limit or None,
+                            cursor=cursor or None,
+                        )
+                    except ValueError as exc:
+                        return f"Refused: {exc}. Nothing was evaluated."
                     await db.commit()
                     await case_loop.publish_pending(pending)
-                    return _dump({"evaluated": sum(counts.values()), "counts": counts})
+                    return _dump(page)
                 row = await signals.get_signal(db, sid, organization_id=org_id, recorded_by=None)
                 if row is None:
                     return "No such signal."
@@ -338,10 +351,19 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Administrator: run the CTEM reconcile and scope gate again on one signal (signal_id) "
-                "or on every open signal; counts by state."
+                "Administrator: rerun the CTEM gate on signal_id, or on a page of open signals "
+                "(state, limit 200; pass next_cursor as cursor until null)."
             ),
-            input_schema={"type": "object", "properties": {"signal_id": {"type": "string"}}, "required": []},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "signal_id": {"type": "string"},
+                    "state": {"type": "string"},
+                    "limit": {"type": "integer"},
+                    "cursor": {"type": "string"},
+                },
+                "required": [],
+            },
             source=_SOURCE,
         ),
         ToolDefinition(
