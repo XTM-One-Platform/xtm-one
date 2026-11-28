@@ -95,6 +95,18 @@ def decision_assets(decision: Any) -> list[str]:
     return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
 
 
+def decision_unmatched_assets(decision: Any) -> list[str]:
+    """The hosts a gate decision's evidence named that the inventory lacks, each once, in order (#2890).
+
+    Read from ``reconcile.unmatched_assets``, apart from :func:`decision_assets`: they are never
+    counted as matched assets, only listed on the case as named in evidence, not in inventory.
+    """
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    raw = reconcile.get("unmatched_assets") if isinstance(reconcile, dict) else None
+    names = raw if isinstance(raw, list) else []
+    return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
+
+
 def decision_scope_kinds(decision: Any) -> list[str]:
     """What put a gate decision in scope, by kind, each once in order (#2635).
 

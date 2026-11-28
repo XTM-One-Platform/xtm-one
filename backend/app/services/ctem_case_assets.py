@@ -276,6 +276,23 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
     return out
 
 
+def not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The hosts the visible issues' evidence named that the inventory lacks, each once (#2890, pure).
+
+    Folded by :func:`asset_key`, first spelling kept; a host also among the issues' matched assets
+    is left out, so the two lists never overlap and the matched count stays honest.
+    """
+    visible = [i for i in issues if not i.get("restricted")]
+    matched = {asset_key(n) for i in visible for n in i.get("assets") or ()}
+    out: dict[str, str] = {}
+    for issue in visible:
+        for name in issue.get("assets_not_in_inventory") or ():
+            key = asset_key(name)
+            if key and key not in matched:
+                out.setdefault(key, str(name).strip())
+    return list(out.values())[:MAX_ATTACHED]
+
+
 def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The case page's affected assets with the attached ones the issues do not name (pure)."""
     rows = answer.setdefault("assets", [])

@@ -224,6 +224,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["primary_assets"] = list(issue.primary_assets)
     out["inferred_primary_assets"] = list(issue.inferred_primary_assets)
     out["scope_kinds"] = list(issue.scope_kinds)
+    out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -234,6 +235,7 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["primary_assets"] = tuple(data.get("primary_assets") or ())
     data["inferred_primary_assets"] = tuple(data.get("inferred_primary_assets") or ())
     data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
+    data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
@@ -1010,6 +1012,9 @@ def _visible_issue(
             # #2635: the inventory assets its gate decision matched, so the case lists and counts them.
             if issue.assets:
                 out["assets"] = list(issue.assets)
+            # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
+            if issue.assets_not_in_inventory:
+                out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
             # #2755: the CVE facts its enrichment read, so the case's CVE rollups agree with its aggregates.
             if issue.cve:
                 out.update(
@@ -1618,6 +1623,8 @@ def hydrate(
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
+        # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
+        "assets_not_in_inventory": case_assets.not_in_inventory(issues),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
         "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),

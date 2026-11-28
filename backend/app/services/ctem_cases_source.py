@@ -1656,7 +1656,12 @@ async def _signal_members(
     if ids is not None:  # one case's signals (#1986)
         statement = statement.where(cast(CtemSignal.id, String).in_(ids))
     rows = (await db.execute(statement)).scalars().all()
-    from app.services.ctem_primary_assets import decision_assets, decision_primary_assets, decision_scope_kinds
+    from app.services.ctem_primary_assets import (
+        decision_assets,
+        decision_primary_assets,
+        decision_scope_kinds,
+        decision_unmatched_assets,
+    )
     from app.services.ctem_scope_gate import signal_cve_ids
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
@@ -1683,6 +1688,8 @@ async def _signal_members(
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
             scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
+            # #2890: the hosts its evidence named that the inventory lacks, kept apart from the matched ones.
+            assets_not_in_inventory=tuple(decision_unmatched_assets(s.decision or {})),
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),
