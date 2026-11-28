@@ -29,6 +29,9 @@ Endpoints
 
 A webhook is created on a repository, or on an organization (``org``); ``ensure_secret`` generates
 the integration's ``webhook_secret`` first when it has none, so the deliveries are signed (#2822).
+An integration that already receives deliveries without a secret (a webhook this route made, or an
+assignment trigger pinned to it) stops accepting them once the secret exists: ``ensure_secret`` is
+then refused with 409 ``webhook_secret_breaks_unsigned`` unless ``confirm_unsigned_impact`` (#2854).
 """
 
 import json
@@ -39,6 +42,8 @@ from datetime import UTC, datetime
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -46,8 +51,10 @@ from app.api.v1.helpers import get_user_group_ids, get_user_integration
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.egress import egress_client
+from app.core.json_sql import when_json_parseable
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations.providers.github import GITHUB_API
+from app.models.assignment import Assignment
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.integration_credentials import require_oauth_credentials_usable
@@ -59,6 +66,9 @@ logger = logging.getLogger(__name__)
 github_webhook_router = APIRouter()
 
 _MANAGED_KEY = "managed_webhooks"
+
+#: The 409 ``detail.code`` of an ``ensure_secret`` that would stop unsigned deliveries being accepted (#2854).
+UNSIGNED_IMPACT_CODE = "webhook_secret_breaks_unsigned"
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +85,8 @@ class CreateGitHubWebhookRequest(BaseModel):
     org: bool = False
     # Generate the integration's ``webhook_secret`` when it has none, so the deliveries are signed and trusted (#2822).
     ensure_secret: bool = False
+    # The caller read that the integration's unsigned deliveries stop being accepted once the secret exists (#2854).
+    confirm_unsigned_impact: bool = False
 
 
 class ManagedWebhook(BaseModel):
@@ -107,6 +119,38 @@ async def _webhook_secret(integration) -> str:
     """The ``webhook_secret`` GitHub signs deliveries with, a vault reference resolved (#6080)."""
     cfg = await reveal_json_field(integration, "extra_config_enc") if integration.extra_config_enc else None
     return str((cfg if isinstance(cfg, dict) else {}).get("webhook_secret") or "")
+
+
+async def _unsigned_receivers(db: AsyncSession, integration_id: str, cfg: dict) -> dict[str, int]:
+    """What already receives this integration's deliveries without a secret (#2854).
+
+    ``managed_webhooks``: the webhooks this route made on GitHub, signed with nothing while the integration has no
+    secret. ``assignment_triggers``: the enabled assignments whose integration-event trigger is pinned to it. A secret
+    makes the webhook routes refuse every delivery that does not carry it, so both stop until they do.
+    """
+    managed = cfg.get(_MANAGED_KEY)
+    pinned = cast(Assignment.trigger_config, JSONB)["integration_id"].as_string() == integration_id
+    triggers = (
+        await db.execute(
+            select(func.count())
+            .select_from(Assignment)
+            .where(
+                Assignment.trigger_type == "integration_event",
+                Assignment.enabled.is_(True),
+                when_json_parseable(Assignment.trigger_config, pinned),
+            )
+        )
+    ).scalar_one()
+    return {"managed_webhooks": len(managed) if isinstance(managed, list) else 0, "assignment_triggers": int(triggers or 0)}
+
+
+def _unsigned_impact_line(receivers: dict[str, int]) -> str:
+    """One sentence naming what stops accepting unsigned deliveries (#2854)."""
+    return (
+        f"{receivers['managed_webhooks']} existing webhook(s) and {receivers['assignment_triggers']} assignment "
+        "trigger(s) receive this integration's deliveries without a secret; they stop being accepted until they "
+        "carry the new secret."
+    )
 
 
 def _save_extra_config(integration, cfg: dict) -> None:
@@ -289,7 +333,20 @@ async def create_github_webhook(
     # No secret: a delivery is not trusted. Generated here, kept in the integration's encrypted config only, never
     # logged or answered (#2822).
     generated_secret = not secret and body.ensure_secret
+    receivers = {"managed_webhooks": 0, "assignment_triggers": 0}
     if generated_secret:
+        # Unsigned deliveries already reach it: the secret would make them refused, so the caller confirms (#2854).
+        receivers = await _unsigned_receivers(db, str(integration.id), cfg)
+        if any(receivers.values()) and not body.confirm_unsigned_impact:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": UNSIGNED_IMPACT_CODE,
+                    "message": _unsigned_impact_line(receivers)
+                    + " Confirm to sign it, or set the webhook up by hand with the secret.",
+                    **receivers,
+                },
+            )
         secret = secrets.token_hex(32)
         cfg["webhook_secret"] = secret
 
@@ -397,7 +454,8 @@ async def create_github_webhook(
         entity_type="integration",
         entity_id=integration.id,
         entity_name=integration.name,
-        summary=f"Created GitHub webhook on {body.repo} → {body.target}",
+        summary=f"Created GitHub webhook on {body.repo} → {body.target}"
+        + (f". Secret generated: {_unsigned_impact_line(receivers)}" if any(receivers.values()) else ""),
         request=request,
         details={
             "repo": body.repo,
@@ -405,6 +463,7 @@ async def create_github_webhook(
             "events": body.events,
             "target": body.target,
             "secret_generated": generated_secret,
+            "unsigned_receivers": receivers,
         },
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.

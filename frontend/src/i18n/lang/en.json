@@ -22354,6 +22354,7 @@
   "Repository (owner/name)": "Repository (owner/name)",
   "owner/name": "owner/name",
   "Webhook created. Waiting for its first delivery.": "Webhook created. Waiting for its first delivery.",
+  "Sign and create the webhook": "Sign and create the webhook",
   "Create the webhook on GitHub": "Create the webhook on GitHub",
   "Set it up by hand": "Set it up by hand",
   "An administrator sets its webhook up.": "An administrator sets its webhook up.",
@@ -22368,5 +22369,6 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, one {# not connected} other {# not connected}}",
   "Start with {source}": "Start with {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.",
-  "Add a custom webhook source": "Add a custom webhook source"
+  "Add a custom webhook source": "Add a custom webhook source",
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret."
 }
