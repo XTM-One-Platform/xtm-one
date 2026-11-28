@@ -579,13 +579,16 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | Function | Route or code | Notes |
 | --- | --- | --- |
 | `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, artifact counts per module, confirm word, resync routes and default windows, the running or last job |
-| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
+| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
 | `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
-| `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
+| `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id` or every gated signal (`MAX_BULK`); a signal that opened a case is refused |
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`; no rows |
 
 `list_ctem_signals` takes a `reason_code` filter (the same JSON read of
-`decision.reason_code`).
+`decision.reason_code`). `list_ctem_signals` and `count_ctem_signals` take a
+`cve` filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched
+in `subject_ref`, `subject_label` and the evidence text, never a longer id;
+anything but a CVE id is refused.
 
 ## 6bis. Signal events and the CTEM signal trigger (#1409)
 
@@ -770,6 +773,25 @@ module the administrator has no access to. The `purge` step's counts carry
 `artifacts_removed` and `artifacts_kept` per module and `artifacts` (each
 `{case_id, module, type, id, action}`, at most 200).
 
+**Manual and agent signals (#2880).** No resync route reads a signal recorded
+through the API or a tool (`recorded_via` `api` or `tool`) again. With
+`keep_manual` true (default), step 2 first keeps each of them as recorded
+(recorder, provider, subject, evidence, dedupe key) in the Redis hash
+`ctem_signal_refused.MANUAL_KEY`; a snapshot that cannot keep every one fails
+the job before any delete. Once intake reopens the job records them again
+through `record_signal`, as the recorder did, so the scope gate opens or joins
+their case as for a live record; the replayed signal names nothing of the
+purge. `purge.counts.manual_kept`, then `manual_replayed`,
+`manual_not_replayed` and `manual_left` on the resync step (or on resume
+without a resync); what is left the background pass replays. With
+`keep_manual` false they are dropped and `purge.counts.manual_dropped` says
+how many. `purge.removed_case_ids` lists the deleted case ids by trigger path
+(at most 500 per path; `counts.cases` is the total). Every deleted case keeps
+its tombstone (`ctem_case_delete.deleted_case_answer`, its title and path
+included), answered by id or by an 8+ character prefix on every case tool.
+`merge_cases` with `audit_user` writes one `audit_logs` row (`action` `merge`)
+per merged-away case (the API route and the `merge_ctem_cases` tool pass it).
+
 Sources, trigger paths, webhook sources, exclusions and the case-opening switch
 are never touched. One `audit_logs` row (`entity_type` `ctem_signal_purge`)
 holds the actor, the resync choice and the counts per step.
@@ -780,7 +802,7 @@ consider per module, before the module checks; null when unreadable), the
 confirmation word, the resync routes with their
 default windows (`resync_routes`, each with `selectable`; `resync_max_days`,
 `resync_units`) and the running or last job.
-`POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?, module_artifacts?}`
+`POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?, module_artifacts?, keep_manual?}`
 (administrators): 422 without the word `PURGE` or on a window it refuses, 409
 while a job runs, else 202 with the job's first status (its `windows` filled
 in with the defaults). A non-administrator gets 403 on both.
