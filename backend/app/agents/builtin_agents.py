@@ -2358,9 +2358,10 @@ CTEM_FLEET_AGENTS: list[dict] = [
         # The blackboard (ctem:f1:state) and the approval / re-test queue
         # (ctem:f1:<id> work items, needs_human for every environment write).
         "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
-        # A control_decay case reads EDR and device-management coverage from the
-        # organization inventory those sources sync into (#2354), never through a
-        # template binding here: an unconnected one would be announced as missing.
+        # EDR and device-management coverage and protection state (onboarding,
+        # health, antivirus status: #2863) are read from the organization inventory
+        # those sources sync into (#2354), never through a template binding here:
+        # an unconnected one would be announced as missing.
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         "memory_user_enabled": False,
     },

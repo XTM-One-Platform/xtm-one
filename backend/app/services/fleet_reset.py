@@ -65,6 +65,7 @@ from app.services.fleets import FleetActionRefusedError, fleet_members
 
 RESET_REFUSED_CUSTOM = "Only a built-in fleet can be reset to its factory state; a custom fleet has no factory state."
 RESET_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resetting a fleet."
+RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
 RESET_REFUSED_HELD_BY_STOP = (
     "An emergency stop holds automations of this fleet ({names}). Resume them before resetting the fleet."
 )

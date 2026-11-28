@@ -1782,7 +1782,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "applied_change": {
                         "type": "object",
                         "description": (
-                            "A fix applied through a bound integration, read back: pushed, ids, how to revert."
+                            "A fix pushed through a bound integration, read back: pushed, ids, how to revert."
                         ),
                         "properties": {
                             "integration": {"type": "string"},
@@ -1794,7 +1794,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "ids": {"type": "array", "items": {"type": "string"}},
                             "rollback": {"type": "string"},
                         },
-                        "required": ["integration", "kind", "pushed", "rollback"],
+                        "required": ["integration", "kind", "pushed", "ids", "rollback"],
                     },
                     "evidence_request": {
                         "type": "object",

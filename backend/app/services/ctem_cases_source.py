@@ -1693,9 +1693,23 @@ async def _signal_members(
 
 
 def signal_running_version(evidence: Any) -> str | None:
-    """The running version(s) a signal's evidence reports, joined, else ``None`` (#2755, pure)."""
-    raw = evidence.get("running_version") if isinstance(evidence, dict) else None
-    values = raw if isinstance(raw, list) else [raw]
+    """The running version(s) a signal's evidence reports, joined, else ``None`` (#2755, pure).
+
+    Read from ``running_version`` and ``installed_version`` (a string or a list each), and from
+    the ``running_versions`` of each ``fixes`` entry (#2883) when every product it names carries
+    them: a product without its running version leaves the signal unverified.
+    """
+    from app.services.ctem_case_loop import signal_fixes_of
+
+    if not isinstance(evidence, dict):
+        return None
+    values: list[Any] = []
+    for name in ("running_version", "installed_version"):
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    fixes = signal_fixes_of(evidence)
+    if fixes and all(f["running_versions"] for f in fixes):
+        values.extend(v for f in fixes for v in f["running_versions"])
     found = list(dict.fromkeys(str(v).strip() for v in values if isinstance(v, (str, int, float)) and str(v).strip()))
     return ", ".join(found)[:200] or None
 

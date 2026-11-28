@@ -147,9 +147,29 @@ async def test_an_archive_drops_its_oldest_items_past_the_list_cap(monkeypatch, 
         writer=COMPANY_AGENT,
         is_company_managed=True,
         archive=True,
+        archive_evict=True,
     )
     assert [r["n"] for r in out["value"]["runs"]] == [2, 3, 10, 11]
     assert out["archive_trimmed"] == 2
+
+
+@pytest.mark.asyncio
+async def test_an_archive_past_the_list_cap_is_refused_without_archive_evict(monkeypatch, caps):
+    """#2859: the list cap never evicts silently either."""
+    caps(items=4)
+    old = [{"n": i, ARCHIVE_STAMP: "2026-11-01T00:00:00+00:00"} for i in range(4)]
+    session = _Session(_list_state({"runs": old}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    with pytest.raises(ValueError, match="2 oldest item"):
+        await shared_state_service.upsert_state(
+            user_id=str(uuid.uuid4()),
+            key="metrics-archive",
+            append={"runs": [{"n": 10}, {"n": 11}]},
+            writer=COMPANY_AGENT,
+            is_company_managed=True,
+            archive=True,
+        )
+    assert session.committed is False
 
 
 def test_compact_value_cuts_lists_to_the_cap_and_the_size_to_the_limit(caps):

@@ -201,7 +201,7 @@ from app.services.fleet_doc_on_create import (
     schedule_pending_sections,
 )
 from app.services.fleet_flow import build_fleet_flow
-from app.services.fleet_reset import reset_builtin_fleet
+from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, reset_builtin_fleet
 from app.services.fleet_runs import fleet_cost
 from app.services.fleet_views import (
     HealthFleetStarts,
@@ -3211,9 +3211,6 @@ async def unset_fleet_automations(
         # The case paths it gave back go to their next owner at once (#1966).
         await catch_up_after_change(fleet)
     return await _control_response(db, fleet, outcome.changed)
-
-
-RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
 
 
 @router.post("/{fleet_id}/reset", response_model=FleetResetResponse)
