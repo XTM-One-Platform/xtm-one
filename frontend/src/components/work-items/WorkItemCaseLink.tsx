@@ -32,7 +32,7 @@ import { CASE_PRIORITY_LABEL, CASE_STATE_LABEL } from "@/pages/xtm-one/ctem/case
 import type { WorkItem, WorkItemCtemCase } from "@/types";
 
 /** The English labels of the case's priority and state, in that order, the unknown ones left out. Pure. */
-export function caseFacts(kase: Pick<WorkItemCtemCase, "priority" | "state">): string[] {
+function caseFacts(kase: Pick<WorkItemCtemCase, "priority" | "state">): string[] {
   const priority = kase.priority ? CASE_PRIORITY_LABEL[kase.priority as CtemCasePriority] : undefined;
   const state = kase.state ? CASE_STATE_LABEL[kase.state as CtemCaseState] : undefined;
   return [priority, state].filter((label): label is string => Boolean(label));
