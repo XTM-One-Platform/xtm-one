@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -74,6 +75,26 @@ SUB_AGENT_TASK_COMPLETED = "sub_agent.task.completed"
 # ─── Event dataclass ───────────────────────────────────────────────────
 
 ListenerFn = Callable[["Event"], Coroutine[Any, Any, None]]
+
+#: Context variables a listener never inherits from the emitter, each with the
+#: value it runs with instead. A listener reacts to an event; it does not act
+#: on the emitter's behalf, so a scope the emitter holds (an A2A partner's
+#: task, #2841) is not lent to the work the listener starts.
+_LISTENER_RESETS: list[tuple[contextvars.ContextVar[Any], Any]] = []
+
+
+def reset_for_listeners(var: contextvars.ContextVar[Any], value: Any) -> None:
+    """Run every event-bus listener with *var* set to *value*, whatever the emitter holds (idempotent)."""
+    if all(existing is not var for existing, _ in _LISTENER_RESETS):
+        _LISTENER_RESETS.append((var, value))
+
+
+def _listener_context() -> contextvars.Context:
+    """A copy of the emitter's context with the variables of :func:`reset_for_listeners` reset."""
+    ctx = contextvars.copy_context()
+    for var, value in _LISTENER_RESETS:
+        ctx.run(var.set, value)
+    return ctx
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,14 +171,16 @@ class EventBus:
         if not matched:
             return
 
+        # Each listener runs in its own copy of the context, the reset variables
+        # reset (reset_for_listeners), on both paths.
         if wait:
             await asyncio.gather(
-                *(self._safe_call(fn, event) for fn in matched),
+                *(asyncio.create_task(self._safe_call(fn, event), context=_listener_context()) for fn in matched),
                 return_exceptions=True,
             )
         else:
             for fn in matched:
-                task = asyncio.create_task(self._safe_call(fn, event))
+                task = asyncio.create_task(self._safe_call(fn, event), context=_listener_context())
                 self._background_tasks.add(task)
                 task.add_done_callback(self._background_tasks.discard)
 
