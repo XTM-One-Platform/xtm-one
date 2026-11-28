@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -187,6 +187,83 @@ def should_create(case: CtemCase, sync: Any) -> bool:
         return False
     wanted = ("P1",) if create_on == "mobilize_p1" else ("P1", "P2")
     return (case.severity or "") in wanted
+
+
+#: Why an agent's ``create`` opened nothing (#2901): the stable code and the sentence the answer carries.
+REFUSED_MANUAL = "create_on_manual"
+REFUSED_SEVERITY = "create_on_severity"
+REFUSED_DAILY_CAP = "daily_cap_reached"
+_KEPT = "The case keeps its Mobilize decision; nothing is lost."
+
+
+def creation_refusal(case: CtemCase, sync: Any) -> dict[str, str] | None:
+    """Whether ``create_on`` keeps the ticket of *case* for a person (#2901), ``None`` when an agent may open it.
+
+    ``manual`` keeps every ticket for a person; ``mobilize_p1`` or
+    ``mobilize_p1_p2`` keep a case whose severity the rule does not cover.
+    """
+    if should_create(case, sync):
+        return None
+    if getattr(sync, "create_on", "mobilize_p1_p2") == "manual":
+        return {
+            "code": REFUSED_MANUAL,
+            "reason": (
+                "the organization's ticketing settings keep ticket creation manual: "
+                f"kept for a person, who opens it from the case. {_KEPT}"
+            ),
+        }
+    return {
+        "code": REFUSED_SEVERITY,
+        "reason": (
+            f"the organization's ticketing settings open tickets by themselves for other severities than "
+            f"{case.severity or 'unset'}: kept for a person, who opens it from the case. {_KEPT}"
+        ),
+    }
+
+
+def day_window(now: datetime) -> tuple[datetime, datetime]:
+    """The UTC day *now* falls in, the window of ``max_tickets_per_day``: its start and its reset time."""
+    start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1)
+
+
+async def tickets_opened_since(db: AsyncSession, organization_id: Any, integration: str, since: datetime) -> int:
+    """How many case tickets of *integration* the organization's cases got since *since* (first ``ticket`` events)."""
+    from sqlalchemy import func, select
+
+    found = await db.execute(
+        select(func.count())
+        .select_from(CtemCaseEvent)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCaseEvent.kind == "ticket",
+            CtemCaseEvent.from_value.is_(None),
+            CtemCaseEvent.at >= since,
+            CtemCaseEvent.evidence.like(f"{integration}:%"),
+        )
+    )
+    return int(found.scalar() or 0)
+
+
+async def cap_refusal(
+    db: AsyncSession, case: CtemCase, sync: Any, *, integration: str, now: datetime
+) -> dict[str, str] | None:
+    """The refusal of an agent's ticket once ``max_tickets_per_day`` is reached (#2901), ``None`` under the cap."""
+    cap = getattr(sync, "max_tickets_per_day", None)
+    if not cap:
+        return None
+    start, resets = day_window(now)
+    if await tickets_opened_since(db, case.organization_id, integration, start) < cap:
+        return None
+    return {
+        "code": REFUSED_DAILY_CAP,
+        "reason": (
+            f"the organization's ticketing settings allow {cap} new tickets a day and the cap is reached: "
+            f"kept until {resets.isoformat()}; a create call after that time opens it. {_KEPT}"
+        ),
+        "resets_at": resets.isoformat(),
+    }
 
 
 #: Status categories each system reports, in order: the first name that matches wins.
@@ -362,6 +439,8 @@ class SyncOutcome:
     notes: list[str] = field(default_factory=list)
     #: The step :func:`sync_case` took: ``created``, ``pushed``, ``pulled`` or ``none``.
     action: str = "none"
+    #: Why an agent's ``create`` opened nothing (#2901): ``{code, reason, resets_at?}``, else empty.
+    refused: dict[str, str] = field(default_factory=dict)
 
 
 async def ensure_ticket(
@@ -1069,14 +1148,19 @@ async def sync_case(
     events: case_loop.PendingEvents | None = None,
     now: datetime | None = None,
     create: bool = False,
+    by_person: bool = False,
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
     No managed ticket: create it only on *create*, the Mobilization role's
     call that the gate ``ctem.mobilize`` holds (an open case only); otherwise
-    say whether the settings ask one for this case. A case state the ticket
-    must follow: push it. Otherwise pull the ticket's status, and a ticket
-    that reached done queues the re-test.
+    say whether the settings ask one for this case. ``create_on`` binds an
+    agent's *create* (#2901): ``manual``, a severity the rule does not cover,
+    or ``max_tickets_per_day`` reached opens nothing and answers ``refused``;
+    *by_person* (a person's answered Mobilize decision on the case) creates
+    whatever the rule says. A case state the ticket must follow: push it.
+    Otherwise pull the ticket's status, and a ticket that reached done queues
+    the re-test.
     """
     now = now or datetime.now(UTC)
     ticket = managed_ticket(case)
@@ -1085,6 +1169,12 @@ async def sync_case(
             due = case.state in OPEN_STATES and should_create(case, sync)
             note = "the settings ask a ticket once the case passes Mobilize" if due else "no ticket asked for this case"
             return SyncOutcome(notes=[note])
+        if not by_person:
+            refused = creation_refusal(case, sync) or await cap_refusal(
+                db, case, sync, integration=integration, now=now
+            )
+            if refused:
+                return SyncOutcome(notes=[refused["reason"]], refused=refused)
         outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
@@ -1119,10 +1209,12 @@ async def sync_one(
     events: case_loop.PendingEvents | None = None,
     base_url: str = "",
     now: datetime | None = None,
+    by_person: bool = False,
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
-    Answers what was done and the case's ticket with its sync state. No
+    Answers what was done and the case's ticket with its sync state; a
+    creation the settings keep for a person answers ``refused`` (#2901). No
     ticketing declared: ``connected`` false with the reason and the settings
     link, never an error.
     """
@@ -1145,8 +1237,9 @@ async def sync_one(
         events=events,
         now=now,
         create=create,
+        by_person=by_person,
     )
-    return {
+    answer: dict[str, Any] = {
         "connected": True,
         "action": outcome.action,
         "created": outcome.created,
@@ -1155,6 +1248,34 @@ async def sync_one(
         "notes": outcome.notes,
         "ticket": managed_ticket(case),
     }
+    if outcome.refused:
+        answer["refused"] = outcome.refused
+    return answer
+
+
+#: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
+_MOBILIZE_ITEM_PREFIXES = ("ctem:f1:case-mobilize:", "ctem:f2:mobilize:")
+
+
+async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
+    """Whether a person answered the ``ctem.mobilize`` decision of *case_id* (#2901): their create opens the ticket."""
+    from sqlalchemy import select
+
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+
+    keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
+    found = await db.execute(
+        select(Decision.id)
+        .join(WorkItem, WorkItem.id == Decision.source_id)
+        .where(
+            Decision.source_type == "work_item",
+            Decision.status == "answered",
+            WorkItem.correlation_key.in_(keys),
+        )
+        .limit(1)
+    )
+    return found.scalar() is not None
 
 
 def _raise_retest(
