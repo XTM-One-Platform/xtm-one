@@ -339,6 +339,11 @@ def deleted_case_text(case_id: str, row: Any) -> str:
     text_out = f"Case {case_id} was deleted on {when} by {who}"
     reason = details.get("reason")
     text_out += f" ({reason})." if reason else "."
+    case = details.get("case") or {}
+    title, path = case.get("title") or getattr(row, "entity_name", None), details.get("trigger_path")
+    if title or path:
+        # #2880: what it was, never more than its title and path.
+        text_out += " It was" + (f" {title!r}" if title else " a case") + (f" on path {path}" if path else "") + "."
     package = (details.get("case") or {}).get("threat_package")
     if package:
         name = f" {package['name']}" if package.get("name") else ""
@@ -347,6 +352,33 @@ def deleted_case_text(case_id: str, row: Any) -> str:
             f"page {package.get('url') or 'none'}) is left in OpenCTI."
         )
     return text_out + " A new case on the same fix has a new id: find it with list_ctem_cases."
+
+
+async def deleted_with_prefix(db: AsyncSession, prefix: str, *, limit: int = 5) -> list[uuid.UUID]:
+    """The deleted case ids that start with *prefix* (#2880), from their delete audit rows, at most *limit*.
+
+    A case read by an 8+ character prefix of a deleted case answers its tombstone, as a full id
+    does (#2328), never a bare miss. *prefix* follows ``organization_asset_store.id_prefix``.
+    """
+    from sqlalchemy import String, cast
+
+    from app.models.audit_log import AuditLog
+    from app.services.organization_asset_store import id_prefix
+
+    text = id_prefix(prefix)
+    if text is None:
+        return []
+    rows = await db.execute(
+        select(AuditLog.entity_id)
+        .where(
+            AuditLog.entity_type == "ctem_case",
+            AuditLog.action == "delete",
+            cast(AuditLog.entity_id, String).like(f"{text}%"),
+        )
+        .distinct()
+        .limit(max(1, limit))
+    )
+    return [r for r in rows.scalars() if r is not None]
 
 
 async def deleted_case_answer(db: AsyncSession, case_id: uuid.UUID) -> str | None:
@@ -623,7 +655,13 @@ async def delete_cases(
             entity_id=case.id,
             entity_name=case.title[:255] if case.title else None,
             summary=f"Deleted CTEM case {case.title!r}" + (f": {note}" if note else ""),
-            details={"reason": note or None, "case": deletion.summary(), "deleted_at": now.isoformat()},
+            details={
+                "reason": note or None,
+                "case": deletion.summary(),
+                "deleted_at": now.isoformat(),
+                # #2880: the path the case came from, for the tombstone and the purge's breakdown.
+                "trigger_path": getattr(case, "trigger_path", None),
+            },
         )
     released: list[uuid.UUID] = []
     if not dry_run:

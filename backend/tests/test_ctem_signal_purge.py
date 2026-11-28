@@ -157,7 +157,7 @@ async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
 
 
 def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str = "") -> None:
-    async def _cases(sessions: Any, actor_id: Any, *, progress: Any) -> int:
+    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, **_kw: Any) -> int:
         calls.append(f"cases paused={purge._LOCAL['paused']}")
         if fail == "cases":
             raise RuntimeError("database gone")
@@ -182,8 +182,17 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
     monkeypatch.setattr(purge, "clear_raised_state", _raised)
+
+    async def _snapshot(sessions: Any) -> dict[str, int]:
+        return {"kept": 0, "not_kept": 0}
+
+    async def _replay(sessions: Any) -> dict[str, int]:
+        return {}
+
     monkeypatch.setattr(purge, "_audit", _audit)
     monkeypatch.setattr(purge, "_announce", _announce)
+    monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+    monkeypatch.setattr(purge, "_replay_manual", _replay)
 
 
 class _Session:
@@ -352,12 +361,20 @@ def client(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
         spans: Any = None,
         skip: Any = None,
         module_artifacts: str = "keep",
+        keep_manual: bool = True,
     ) -> dict[str, Any]:
         if started:
             raise purge.PurgeBusyError(purge.BUSY_DETAIL)
         started.append(resync)
         return purge.new_status(
-            "job", actor, resync=resync, windows=windows, spans=spans, skip=skip, module_artifacts=module_artifacts
+            "job",
+            actor,
+            resync=resync,
+            windows=windows,
+            spans=spans,
+            skip=skip,
+            module_artifacts=module_artifacts,
+            keep_manual=keep_manual,
         )
 
     app.dependency_overrides[get_db] = _db
