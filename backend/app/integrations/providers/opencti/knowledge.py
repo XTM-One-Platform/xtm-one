@@ -3767,7 +3767,7 @@ def register_knowledge(
         """Write one indicator per collected item, verbatim, with no model copy step.
 
         ``items`` is the collected list itself (the platform fills it from
-        ``$collected.<output_key>``: the model never types an item's text).
+        the collected list ``output_key`` names, e.g. ``$collected.rules``: the model never types an item's text).
         ``mode="create"`` creates one indicator per item; ``mode="update"``
         patches the existing indicator(s) the item names in ``match_field``.
         ``field_map`` maps an indicator field (name, description, pattern,
@@ -3779,7 +3779,7 @@ def register_knowledge(
         if records is None:
             return (
                 "Error: 'items' must be the collected list: pass output_key (e.g. 'rules') "
-                "so the platform reads $collected.<output_key>, never a typed list."
+                "so the platform reads the collected list output_key names (e.g. $collected.rules), never a typed list."
             )
         if not records:
             return "Error: the collected list holds no item."
@@ -7061,7 +7061,7 @@ def register_knowledge(
             priority=0,
             description=(
                 "Write one indicator per item of a collect_task_results list, verbatim, "
-                "in one call: the platform reads $collected.<output_key> server side, so "
+                "in one call: the platform reads the collected list output_key names (e.g. $collected.rules) server side, so "
                 "no item text is typed. mode 'create' creates one indicator per item "
                 "(name, description, pattern taken from the item); mode 'update' patches "
                 "the existing indicator(s) each item names in match_field (default "
@@ -7075,7 +7075,7 @@ def register_knowledge(
                     "output_key": {
                         "type": "string",
                         "description": "The collected list to write, e.g. 'rules' for $collected.rules.",
-                        # The loop fills ``items`` from $collected.<output_key>.
+                        # The loop fills ``items`` from the collected list output_key names (e.g. $collected.rules).
                         "x-collected-items": "items",
                     },
                     "pattern_type": {

@@ -2172,7 +2172,7 @@ def uncollected_literal_error(
                 f"Argument '{arg}' of {tool_name} carries the field '{field}' of a completed "
                 f"background task that is not collected yet. The tool was NOT executed. Call "
                 f"collect_task_results first, then pass the item path "
-                f"($collected.<output_key>[i].{field}) or use the bulk tool."
+                f"(e.g. $collected.rules[3].{field}) or use the bulk tool."
             )
     return None
 
