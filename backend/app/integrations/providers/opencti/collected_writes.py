@@ -56,6 +56,12 @@ def match_targets(value: Any) -> list[str]:
     return []
 
 
+def text_field(item: dict[str, Any], key: str) -> str:
+    """The string *item* holds under *key*, else ``""``."""
+    value = item.get(key)
+    return value if isinstance(value, str) else ""
+
+
 def pattern_digest(pattern: str) -> str:
     """The sha256 prefix the receipt shows for a written pattern."""
     return hashlib.sha256((pattern or "").encode("utf-8")).hexdigest()[:12]

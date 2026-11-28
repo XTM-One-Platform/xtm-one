@@ -2181,13 +2181,15 @@ def resolve_collected_ref_object(value: Any) -> str | None:
     """The session path an object argument ``{"collected_ref": {...}}`` / ``{"$ref": path}`` names."""
     if not isinstance(value, dict) or len(value) != 1:
         return None
-    if isinstance(value.get("$ref"), str):
-        return value["$ref"]
+    direct = value.get("$ref")
+    if isinstance(direct, str):
+        return direct
     ref = value.get("collected_ref")
     if not isinstance(ref, dict):
         return None
-    if isinstance(ref.get("path"), str):
-        return ref["path"]
+    path = ref.get("path")
+    if isinstance(path, str):
+        return path
     key, index, field = ref.get("output_key"), ref.get("index"), ref.get("field")
     if not isinstance(key, str) or not isinstance(index, int) or isinstance(index, bool):
         return None
@@ -16094,9 +16096,7 @@ async def run_agent_loop(
                             # to weaken the schema check for it.
                             tc.arguments[key] = resolved
                         _session_resolved_keys.setdefault(tc.id, set()).add(key)
-                        _session_receipts.setdefault(tc.id, []).append(
-                            f"{key} <- {_value_receipt(val, resolved)}"
-                        )
+                        _session_receipts.setdefault(tc.id, []).append(f"{key} <- {_value_receipt(val, resolved)}")
             # A tool whose schema marks an argument ``x-collected-items`` (a bulk
             # writer) receives the whole list ``$collected.<that argument>`` in
             # the argument it names, read server side: no item is typed (#2686).
@@ -16116,9 +16116,13 @@ async def run_agent_loop(
                             "was NOT executed. Call collect_task_results first."
                         )
                         break
-                    _ok, _list, _why = _walk_session_path(session_vars["$collected"], _path[len("$collected") :], "$collected")
+                    _ok, _list, _why = _walk_session_path(
+                        session_vars["$collected"], _path[len("$collected") :], "$collected"
+                    )
                     if not _ok:
-                        _session_ref_errors[tc.id] = f"{tc.name} could not read {_path}: {_why}. The tool was NOT executed."
+                        _session_ref_errors[tc.id] = (
+                            f"{tc.name} could not read {_path}: {_why}. The tool was NOT executed."
+                        )
                         break
                     tc.arguments[_target] = json.dumps(_list, ensure_ascii=False, default=str)
                     _session_injected_keys.setdefault(tc.id, set()).add(_target)

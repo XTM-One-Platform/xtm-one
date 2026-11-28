@@ -109,6 +109,23 @@ def _collected_index(items: list[object]) -> list[str]:
     return lines
 
 
+def long_text_fields(data: object, depth: int = 0) -> set[str]:
+    """The keys of the dicts in *data* holding a string of 40+ characters (#2686)."""
+    found: set[str] = set()
+    if depth > 4:
+        return found
+    if isinstance(data, list):
+        for el in data[:200]:
+            found |= long_text_fields(el, depth + 1)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, str) and len(value) >= 40:
+                found.add(str(key))
+            elif isinstance(value, (dict, list)):
+                found |= long_text_fields(value, depth + 1)
+    return found
+
+
 def _path_segment(key: str) -> str:
     """One session-path segment for *key*: ``.key``, or ``["key"]`` when it needs quoting."""
     if key.isidentifier():
@@ -596,7 +613,32 @@ def build_sub_agent_tools(
             lines.append(f"{tid[:12]}: {status['status']}{suffix}")
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
+            if status.get("status") == "completed":
+                await _note_uncollected_fields(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
+
+    async def _note_uncollected_fields(task_id: str) -> None:
+        """Record the long text fields of a completed task's structured result (#2686).
+
+        Until ``collect_task_results`` stores them, a write call that types one
+        of these fields is refused with "collect first" (the loop reads the
+        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
+        not JSON records nothing.
+        """
+        import json as _json
+
+        from app.services.sub_agent import get_task_result_by_id
+        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+        if session_vars is None or "$collected" in session_vars:
+            return
+        with contextlib.suppress(Exception):
+            text = await get_task_result_by_id(task_id)
+            parsed = _json.loads(text) if isinstance(text, str) else text
+            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
+            fields.update(long_text_fields(parsed))
+            if fields:
+                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
 
     def _result_file_ids(payload: dict | None) -> list[str]:
         """The produced-file ids a status / result payload carries.
@@ -992,6 +1034,9 @@ def build_sub_agent_tools(
 
         if session_vars is not None:
             session_vars["$collected"] = result_obj
+            from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+            session_vars.pop(UNCOLLECTED_FIELDS_KEY, None)
             # Persist across turns so a draft-gate / approval pause does not
             # discard the collected data (forcing a costly re-run of the
             # sub-agent conversions). Best-effort: a persistence failure must

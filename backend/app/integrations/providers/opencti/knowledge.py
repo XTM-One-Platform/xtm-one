@@ -83,7 +83,7 @@ from ._common import (
     format_bulk_outcome,
 )
 from .access import _refuse_unapplied
-from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest
+from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest, text_field
 from .draft_scope import not_found_message
 from .markings import resolve_markings
 from .workflow import (
@@ -3795,10 +3795,10 @@ def register_knowledge(
         lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         for index, item in enumerate(records):
-            name = item.get(fmap["name"]) if isinstance(item.get(fmap["name"]), str) else ""
-            description = item.get(fmap["description"]) if isinstance(item.get(fmap["description"]), str) else ""
-            pattern = item.get(fmap["pattern"]) if isinstance(item.get(fmap["pattern"]), str) else ""
-            ptype = pattern_type or (item.get(fmap["pattern_type"]) if isinstance(item.get(fmap["pattern_type"]), str) else "")
+            name = text_field(item, fmap["name"])
+            description = text_field(item, fmap["description"])
+            pattern = text_field(item, fmap["pattern"])
+            ptype = pattern_type or text_field(item, fmap["pattern_type"])
             digest = pattern_digest(pattern)
             if mode == "create":
                 if not pattern or not ptype:
@@ -5454,9 +5454,7 @@ def register_knowledge(
         get_opencti_container_full,
     )
     executor.register("create_opencti_indicator", create_opencti_indicator)
-    executor.register(
-        "create_opencti_indicators_from_collected", create_opencti_indicators_from_collected
-    )
+    executor.register("create_opencti_indicators_from_collected", create_opencti_indicators_from_collected)
     executor.register("create_opencti_container", create_opencti_container)
     executor.register("create_opencti_entity", create_opencti_entity)
     executor.register("get_opencti_schema_attributes", get_opencti_schema_attributes)

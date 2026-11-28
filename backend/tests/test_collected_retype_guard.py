@@ -1,13 +1,21 @@
-"""#2686: a write call that retypes a ``$collected`` field is refused.
+"""#2686: a collected field reaches a write tool by reference only.
 
-A run that holds converted rules in ``$collected`` must hand them to a write
-tool by reference (``$collected.rules[i].pattern``). A literal that is a near
-copy of a collected field (the model's own rewrite of the rule) is refused with
-the path to pass; an exact copy, a short value or free text passes.
+A run that holds converted rules in ``$collected`` hands them to a write tool
+by path (``$collected.rules[i].pattern``), by ``collected_ref``, or through a
+bulk tool that reads them server side. A byte-identical literal is bound to the
+path it copies and reported; any other literal on a collected field (a near
+copy, an unrelated rewrite, the target's current text) is refused with the
+candidate paths by index. Before the collect, a long argument on a field of a
+completed task is refused.
 """
 
-from app.services.builtin_tools.handover import _collected_summary
-from app.tools.agent_loop import _retyped_collected_error
+from app.services.builtin_tools.handover import _collected_summary, long_text_fields
+from app.tools.agent_loop import (
+    UNCOLLECTED_FIELDS_KEY,
+    collected_literal_check,
+    resolve_collected_ref_object,
+    uncollected_literal_error,
+)
 from app.tools.base import CallableToolExecutor, CompositeToolExecutor, ToolDefinition
 
 _PATTERN = (
@@ -20,52 +28,90 @@ _DESCRIPTION = "Detects a PowerShell download cradle used by the intrusion set t
 _SESSION = {
     "$collected": {
         "rules": {
-            "_item_0": {"name": "cradle", "description": _DESCRIPTION, "pattern": _PATTERN},
+            "_item_0": {
+                "name": "cradle",
+                "description": _DESCRIPTION,
+                "pattern": _PATTERN,
+                "source_indicator_ids": ["indicator--a"],
+            },
             "_item_1": {"name": "other", "description": "x" * 60, "pattern": "y" * 200},
         }
     }
 }
 
 
-def test_retyped_pattern_is_refused_with_the_path() -> None:
-    retyped = _PATTERN.replace("Suspicious", "Malicious").replace("condition: selection", "condition: all of them")
-    error = _retyped_collected_error({"pattern": retyped, "pattern_type": "sigma"}, _SESSION)
+def test_near_copy_is_refused_with_candidates_by_index() -> None:
+    retyped = _PATTERN.replace("Suspicious", "Malicious")
+    bound, error = collected_literal_check({"pattern": retyped, "pattern_type": "sigma"}, _SESSION)
+    assert bound == {}
     assert error is not None
     assert "$collected.rules[0].pattern" in error
+    assert "$collected.rules[1].pattern" in error
+    assert 'source_indicator_ids=["indicator--a"]' in error
     assert "NOT executed" in error
+    assert "create_opencti_indicators_from_collected" in error
 
 
-def test_exact_copy_passes() -> None:
-    assert _retyped_collected_error({"pattern": _PATTERN, "description": _DESCRIPTION}, _SESSION) is None
+def test_unrelated_literal_is_refused() -> None:
+    rewritten = "index=main sourcetype=powershell | search CommandLine=*DownloadString* | stats count by host"
+    _bound, error = collected_literal_check({"pattern": rewritten}, _SESSION)
+    assert error is not None and "$collected.rules[0].pattern" in error
 
 
-def test_short_values_and_unrelated_text_pass() -> None:
-    args = {
-        "name": "cradle v2",
-        "pattern_type": "sigma",
-        "description": "A hand-written summary of the whole hunt package.",
-    }
-    assert _retyped_collected_error(args, _SESSION) is None
-
-
-def test_update_field_value_is_compared_with_the_named_field() -> None:
-    retyped = _PATTERN.replace("Net.WebClient", "System.Net.WebClient")
-    error = _retyped_collected_error({"id": "indicator--1", "key": "pattern", "value": retyped}, _SESSION)
+def test_stored_text_of_the_target_is_refused() -> None:
+    """The indicator's current text (ratio < 0.75 to the item) is a literal too."""
+    stored = "[process:command_line MATCHES 'IEX.*']" + " " * 10
+    _bound, error = collected_literal_check({"id": "indicator--a", "key": "pattern", "value": stored}, _SESSION)
     assert error is not None
-    assert "$collected.rules[0].pattern" in error
-    assert "'value'" in error
+    assert "'value'" in error and "indicator--a" in error
+
+
+def test_identical_literal_is_bound_to_its_path() -> None:
+    bound, error = collected_literal_check({"pattern": _PATTERN, "description": _DESCRIPTION}, _SESSION)
+    assert error is None
+    assert bound == {
+        "pattern": ("$collected.rules[0].pattern", _PATTERN),
+        "description": ("$collected.rules[0].description", _DESCRIPTION),
+    }
+
+
+def test_short_values_and_fields_the_items_lack_pass() -> None:
+    args = {"name": "cradle v2", "pattern_type": "sigma", "x_note": "A hand-written summary of the whole hunt package."}
+    assert collected_literal_check(args, _SESSION) == ({}, None)
+
+
+def test_resolved_keys_are_not_checked() -> None:
+    assert collected_literal_check({"pattern": "z" * 80}, _SESSION, {"pattern"}) == ({}, None)
 
 
 def test_no_collected_no_check() -> None:
-    assert _retyped_collected_error({"pattern": _PATTERN + " "}, {}) is None
-    assert _retyped_collected_error({"pattern": _PATTERN + " "}, None) is None
+    assert collected_literal_check({"pattern": _PATTERN + " "}, {}) == ({}, None)
+    assert collected_literal_check({"pattern": _PATTERN + " "}, None) == ({}, None)
 
 
 def test_list_shaped_collected_and_quoted_key() -> None:
     session = {"$collected": {"my-rules": [{"pattern": _PATTERN}]}}
-    error = _retyped_collected_error({"pattern": _PATTERN.replace("windows", "linux")}, session)
+    _bound, error = collected_literal_check({"pattern": _PATTERN.replace("windows", "linux")}, session)
     assert error is not None
     assert '$collected["my-rules"][0].pattern' in error
+
+
+def test_collected_ref_object_names_a_path() -> None:
+    assert resolve_collected_ref_object({"collected_ref": {"output_key": "rules", "index": 3, "field": "pattern"}}) == (
+        "$collected.rules[3].pattern"
+    )
+    assert resolve_collected_ref_object({"collected_ref": {"path": "$collected.rules[0]"}}) == "$collected.rules[0]"
+    assert resolve_collected_ref_object({"$ref": "$collected.rules[1].name"}) == "$collected.rules[1].name"
+    assert resolve_collected_ref_object({"collected_ref": {"output_key": "rules", "index": True}}) is None
+    assert resolve_collected_ref_object("plain") is None
+
+
+def test_write_before_collect_is_refused() -> None:
+    session = {UNCOLLECTED_FIELDS_KEY: sorted(long_text_fields({"rules": [{"pattern": _PATTERN, "name": "x"}]}))}
+    error = uncollected_literal_error("create_opencti_indicator", {"pattern": _PATTERN}, session)
+    assert error is not None and "collect_task_results first" in error
+    assert uncollected_literal_error("create_opencti_indicator", {"name": "x"}, session) is None
+    assert uncollected_literal_error("create_opencti_indicator", {"pattern": _PATTERN}, {}) is None
 
 
 def _loop_with_create_indicator() -> tuple[CompositeToolExecutor, list[dict[str, str]]]:
@@ -96,7 +142,7 @@ def _loop_with_create_indicator() -> tuple[CompositeToolExecutor, list[dict[str,
     return composite, executed
 
 
-async def _run_loop(monkeypatch, pattern_arg: str):  # type: ignore[no-untyped-def]
+async def _run_loop(monkeypatch, pattern_arg: str, opt_out: bool = False):  # type: ignore[no-untyped-def]
     from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
     from app.tools import agent_loop as al
     from app.tools.base import ToolCall
@@ -149,6 +195,7 @@ async def _run_loop(monkeypatch, pattern_arg: str):  # type: ignore[no-untyped-d
         max_iterations=5,
         progressive_tools=False,
         session_vars={"$collected": {"rules": {k: dict(v) for k, v in _SESSION["$collected"]["rules"].items()}}},
+        collected_free_text=opt_out,
     )
     results = [m.content for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     return executed, results
@@ -163,7 +210,22 @@ async def test_loop_refuses_a_retyped_pattern_and_does_not_execute(monkeypatch) 
 async def test_loop_passes_the_reference_verbatim(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     executed, results = await _run_loop(monkeypatch, "$collected.rules[0].pattern")
     assert executed == [{"name": "cradle", "pattern": _PATTERN}]
-    assert results == ["created indicator--1"]
+    assert results and results[0].startswith("created indicator--1")
+    assert "Resolved by reference:" in results[0]
+    assert "$collected.rules[0].pattern: " in results[0] and "sha256" in results[0]
+
+
+async def test_loop_binds_an_identical_literal_and_says_so(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    executed, results = await _run_loop(monkeypatch, _PATTERN)
+    assert executed == [{"name": "cradle", "pattern": _PATTERN}]
+    assert "(bound from identical literal)" in results[0]
+
+
+async def test_loop_opt_out_lets_free_text_through(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    executed, _results = await _run_loop(
+        monkeypatch, "free text written by the agent on purpose, long enough", opt_out=True
+    )
+    assert executed == [{"name": "cradle", "pattern": "free text written by the agent on purpose, long enough"}]
 
 
 def test_summary_lists_every_item_by_index() -> None:
