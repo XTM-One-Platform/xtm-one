@@ -22354,6 +22354,7 @@
   "Repository (owner/name)": "Dépôt (propriétaire/nom)",
   "owner/name": "propriétaire/nom",
   "Webhook created. Waiting for its first delivery.": "Webhook créé. En attente de sa première réception.",
+  "Sign and create the webhook": "Signer et créer le webhook",
   "Create the webhook on GitHub": "Créer le webhook sur GitHub",
   "Set it up by hand": "Le configurer à la main",
   "An administrator sets its webhook up.": "Un administrateur configure son webhook.",
@@ -22378,6 +22379,5 @@
   "OpenAEV findings: {count}": "Résultats OpenAEV : {count}",
   "Software inventory: {count}": "Inventaire logiciel : {count}",
   "Found by: {sources}": "Trouvé par : {sources}",
-  "Named in evidence, not in inventory": "Cités dans les preuves, absents de l'inventaire",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hôtes qu'une source cite dans ses preuves et que l'inventaire des actifs ne contient pas."
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} reçoit déjà des livraisons non signées ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# déclencheur d’affectation} other {# déclencheurs d’affectation}}). Une fois le secret créé, ces livraisons ne sont plus acceptées tant qu’elles ne portent pas le nouveau secret."
 }

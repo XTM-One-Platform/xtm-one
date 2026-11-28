@@ -141,8 +141,6 @@ class SignalFacts:
 ASSET_EVIDENCE_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "urls", "ips")
 #: #2701: ``reconcile.scope`` of a signal whose evidence names its assets: those assets are the whole reach.
 EVIDENCE_ASSETS_SCOPE = "evidence_assets"
-#: #2890: the most unmatched evidence assets a decision record keeps.
-UNMATCHED_ASSETS_CAP = 50
 SOFTWARE_EVIDENCE_KEYS: tuple[str, ...] = ("software", "products", "cpe")
 READ_EVIDENCE_KEYS: tuple[str, ...] = (
     *ASSET_EVIDENCE_KEYS,
@@ -370,10 +368,6 @@ class Resolution:
     #: #2777: the profile assets joined only because their product list names a typed software row:
     #: they say the product is present, never that an affected version runs.
     product_assets: list[str] = field(default_factory=list)
-    #: #2890: the asset values the evidence names that match no profile asset, asset group, primary asset
-    #: or inventory asset, each once by its stable key, in the evidence's own spelling. They are a fact
-    #: about exposure (a source sees a host the inventory lacks), never a match, so they never resolve.
-    unmatched_assets: list[str] = field(default_factory=list)
 
     @property
     def resolved(self) -> bool:
@@ -754,7 +748,6 @@ def resolve(
     if not narrow and evidence_keys and primary_assets is not None:
         # An inventory asset the profile's capped list does not hold still names the reach.
         narrow = any(evidence_keys & r.keys for r in primary_assets.reachers)
-    out.unmatched_assets = _unmatched_evidence_assets(profile, facts, primary_assets)
     if narrow:
         out.scope = EVIDENCE_ASSETS_SCOPE
     if facts.subject_kind == "identity":
@@ -798,32 +791,6 @@ def resolve(
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
-
-
-def _unmatched_evidence_assets(
-    profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None
-) -> list[str]:
-    """#2890: the evidence asset values no profile asset, group, primary asset or inventory asset names.
-
-    Each once by :func:`stable_key` (``ghost-1`` and ``GHOST-1`` are one host), in the first spelling
-    the evidence gives; the subject reference and the source id are never part of it.
-    """
-    known: set[str] = set()
-    for asset in profile.assets_exposure:
-        known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
-    for group in profile.asset_groups:
-        known |= {stable_key(group.name), stable_key(group.external_id)}
-    for pa in profile.primary_assets:
-        known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
-    if primary_assets is not None:
-        for reacher in primary_assets.reachers:
-            known |= reacher.keys
-    out: dict[str, str] = {}
-    for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
-        key = stable_key(value)
-        if key and key not in known:
-            out.setdefault(key, value)
-    return list(out.values())
 
 
 def _resolve_shipped(profile: OrganizationProfile, software: list[str], out: Resolution) -> None:
@@ -942,6 +909,20 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def _threshold_source(policy: Any) -> str:
+    """Where the scope threshold comes from: ``policy`` when the policy sets one, else ``default``.
+
+    A stored profile is dumped with its defaults (``model_dump``), so every reloaded policy carries
+    ``scope_min_criticality`` in ``model_fields_set``: that set alone cannot tell a chosen threshold
+    from the default. The threshold is the policy's only when it is set and differs from the field's
+    default; a policy holding the default value reads ``default``, which is the value it applies.
+    """
+    default = type(policy).model_fields["scope_min_criticality"].default
+    if "scope_min_criticality" in policy.model_fields_set and policy.scope_min_criticality != default:
+        return "policy"
+    return "default"
 
 
 def _primary_asset_basis(sources: list[dict[str, Any]], criticality: str | None) -> str | None:
@@ -1094,10 +1075,6 @@ def decide(
             # model cap (more assets may match than the list holds: a reader never counts it as the total).
             "assets": list(dict.fromkeys(a.name for a in resolution.assets)),
             "assets_capped": len(profile.assets_exposure) >= PROFILE_ASSET_CAP,
-            # #2890: the hosts the evidence names that the inventory lacks, apart from the matched assets,
-            # and how many were cut past the cap.
-            "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
-            "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
             "asset_groups": resolution.groups,
             "primary_assets_named": resolution.named_primary_assets,
             "products": resolution.products,
@@ -1243,7 +1220,7 @@ def decide(
         "sources": sources,
         "threshold": threshold,
         # #1591 S3: where the threshold comes from (the policy's scope field, else its default).
-        "threshold_source": "policy" if "scope_min_criticality" in policy.model_fields_set else "default",
+        "threshold_source": _threshold_source(policy),
         "require_risk_scenario": policy.require_risk_scenario,
         "opencrq": {"connected": scenarios.connected, "note": "" if scenarios.connected else scenarios.note},
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],
