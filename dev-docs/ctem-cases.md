@@ -195,7 +195,14 @@ With it:
   With no version outcome it marks the case "to validate" ("no running version
   reported") unless an OpenCTI issue of the same CVE is in the case, whose
   outcomes judge it; the KEV count counts such a CVE once, from the OpenCTI
-  member;
+  member. The signal reports its own versions as evidence facts (#2755,
+  #2883): `running_version` or `installed_version` (a string or a list), and
+  `fixes`, a list of `{product, fixed_version, running_versions}`
+  (`ctem_case_loop.signal_fixes_of`). `fixes` sets the CVE case's
+  `fixed_versions` (`{product: version}`, and `fixed_version` when every
+  product shares one); its running versions clear "to validate" only when every
+  product it names carries them. Versions written in any other key stay text,
+  never parsed; `record_ctem_signal` answers `facts_read`, the keys it read;
 - the upgrade members of one product fold onto ONE key, the smallest version
   that fixes every member (the greatest of their fixed versions), titled
   "Upgrade <vendor product> to <version>";
