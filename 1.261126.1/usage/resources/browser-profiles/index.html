@@ -3959,7 +3959,7 @@
 <h2 id="sign-in">Sign in</h2>
 <p><code>Sign in</code> runs the sign-in in the platform's own browser, in the profile's own session: signing in to the application in a tab of your own browser does not sign the profile in.</p>
 <ul>
-<li><strong>Single sign-on</strong>: an application that sends you to a hosted identity provider (SAML or OpenID Connect) works like a first-party sign-in form. Set the sign-in URL to the page that starts the single sign-on, or set <code>confirm_selector</code> to the application's single sign-on button. The sign-in follows the whole way back to the application and is done only once the start URL shows the signed-in application.</li>
+<li><strong>Single sign-on</strong>: an application that sends you to a hosted identity provider (SAML or OpenID Connect) works like a first-party sign-in form. Set the sign-in URL to the page that starts the single sign-on, or set <code>confirm_selector</code> to the application's single sign-on button. The button is clicked on every page of the way that shows it, and a page showing both its own password form and that button (an intermediate application with "Continue with Corporate SSO") goes through the button: its password form is never filled. The sign-in follows the whole way back to the application and is done only once the start URL shows the signed-in application.</li>
 <li><strong>MFA</strong>: with the account's TOTP secret (the key an authenticator app is enrolled with, as base32 or as the <code>otpauth://</code> link of its QR code), the sign-in answers the code prompt by itself. Paste the secret, or pick it <strong>From a vault</strong> (a 1Password item's one-time password field, or a vault secret holding the key): the platform checks it is a real key - when you save it, or when it reads it from the vault. A password manager's own reference syntax (<code>op://...</code>, a <code>${...}</code> placeholder) is refused, saying how to pick it from a vault instead. Without a TOTP secret, an MFA prompt pauses the sign-in, with the platform's browser kept open on the prompt for 5 minutes (<code>MFA window</code>): type the code on the profile's card, or give it to the assistant in the chat. A push approval shows the screenshot of the prompt and the number to enter in your authenticator app; the sign-in continues by itself once you approve.</li>
 <li><strong>Passkeys and security keys</strong>: when the account's default MFA method is a passkey, Windows Hello or a FIDO security key, the platform's browser cannot use it (there is no device to tap). The sign-in detects this, backs out to "Sign in another way", and chooses a code method instead - an authenticator code (which it answers from the TOTP secret) or a text message. Give the profile the account's TOTP secret so these accounts sign in unattended; if the account offers only a passkey and a phone-approval push, the sign-in asks you to approve the push.</li>
 <li><strong>Test a sign-in</strong>: <code>Test sign-in</code> on the profile's card runs the whole sign-in once without saving anything, and shows where it got to - the steps it took and the page it ended on. Use it to check a profile signs in cleanly without touching the session a recording relies on.</li>
@@ -4007,7 +4007,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 17, 2026 15:06:51 UTC"><span class="timeago" datetime="2026-11-17T15:06:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 17, 2026 15:06:51 UTC">2026-11-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 22:35:05 UTC"><span class="timeago" datetime="2026-11-28T22:35:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 22:35:05 UTC">2026-11-28</span>
   </span>
 
     
@@ -4034,6 +4034,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
+          
+          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
+        </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
           
