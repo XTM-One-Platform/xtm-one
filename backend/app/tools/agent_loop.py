@@ -16097,6 +16097,33 @@ async def run_agent_loop(
                         _session_receipts.setdefault(tc.id, []).append(
                             f"{key} <- {_value_receipt(val, resolved)}"
                         )
+            # A tool whose schema marks an argument ``x-collected-items`` (a bulk
+            # writer) receives the whole list ``$collected.<that argument>`` in
+            # the argument it names, read server side: no item is typed (#2686).
+            for tc in tool_calls:
+                if tc.id in _session_ref_errors or not tc.arguments:
+                    continue
+                _props = (_lookup_tool_schema(tc.name) or {}).get("properties") or {}
+                for _src, _spec in _props.items():
+                    _target = _spec.get("x-collected-items") if isinstance(_spec, dict) else None
+                    _key = tc.arguments.get(_src)
+                    if not isinstance(_target, str) or not isinstance(_key, str) or not _key:
+                        continue
+                    _path = f"$collected{'.' + _key if _key.isidentifier() else _quote_session_key(_key)}"
+                    if not session_vars or "$collected" not in session_vars:
+                        _session_ref_errors[tc.id] = (
+                            f"{tc.name} reads {_path}, and nothing is collected in this run. The tool "
+                            "was NOT executed. Call collect_task_results first."
+                        )
+                        break
+                    _ok, _list, _why = _walk_session_path(session_vars["$collected"], _path[len("$collected") :], "$collected")
+                    if not _ok:
+                        _session_ref_errors[tc.id] = f"{tc.name} could not read {_path}: {_why}. The tool was NOT executed."
+                        break
+                    tc.arguments[_target] = json.dumps(_list, ensure_ascii=False, default=str)
+                    _session_injected_keys.setdefault(tc.id, set()).add(_target)
+                    _session_resolved_keys.setdefault(tc.id, set()).add(_target)
+                    _session_receipts.setdefault(tc.id, []).append(f"{_target} <- {_value_receipt(_path, _list)}")
             # A write call in a run holding $collected passes a long collected
             # field by reference only (#2686): an identical literal is bound
             # to the path it copies and reported, any other literal on such a
