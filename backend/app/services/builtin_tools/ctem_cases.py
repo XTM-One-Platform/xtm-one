@@ -1104,6 +1104,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             decision_rules.recommended(parsed, recommendation)
         except decision_rules.DecisionInputError as exc:
             return f"Refused: {exc}. Nothing was changed."
+        # Set once the case is read and visible: a failure after it leaves a note on the case (#2930).
+        seen_case: uuid.UUID | None = None
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
@@ -1114,6 +1116,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 case = shown[0]
+                seen_case = case.id
                 # An option citing a version the case does not carry needs its source (partner 0ae1fa2e).
                 fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
                 unbacked = decision_rules.unverified_versions(options, fixed)
@@ -1201,7 +1204,43 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
             logger.warning("CTEM remediation decision failed", exc_info=True)
-            return _write_failed(exc, wanted, "the remediation decision could not be recorded")
+            answer = _write_failed(exc, wanted, "the remediation decision could not be recorded")
+            if seen_case is None or not answer.startswith("Error:"):
+                return answer  # no case read, or busy and retryable: nothing to trace
+            noted = await _note_failed_remediation(seen_case, exc)
+            owed = "a note on the case says the decision is still owed" if noted else "nothing was changed"
+            return (
+                f"{answer.removesuffix(' Say so; nothing was changed.')} Say so; {owed}. A decision filed by hand "
+                f"instead is keyed ctem:remediation:{seen_case}, so the case page shows it."
+            )
+
+    async def _note_failed_remediation(case_uuid: uuid.UUID, exc: BaseException) -> bool:
+        """Write on the case that its remediation decision could not be recorded (#2930), in its own session.
+
+        The decision's transaction is rolled back, so without it the case reads as
+        waiting on nothing. Best effort: ``False`` when the note itself fails.
+        """
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.core.database import async_session
+        from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_remediation_decision as decision_rules
+
+        # A refusal a person can read is quoted; any other failure is named by its class only.
+        why = str(exc).strip() if type(exc) is ValueError else ""
+        kind = "a database error" if isinstance(exc, SQLAlchemyError) else "an unexpected error"
+        reason = (
+            f"The remediation decision ({decision_rules.GATE_KEY}) could not be recorded "
+            f"({why or kind}); the case still waits for it."
+        )
+        try:
+            async with async_session() as db:
+                db.add(case_loop._event(case_uuid, agent_id, "note", datetime.now(UTC), reason=reason[:1000]))
+                await db.commit()
+            return True
+        except Exception:
+            logger.warning("CTEM remediation failure note not written", exc_info=True)
+            return False
 
     async def _opencrq_readable(db: AsyncSession) -> bool:
         """Whether the acting user may read OpenCRQ figures (the option figures are left out otherwise)."""
