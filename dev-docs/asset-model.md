@@ -622,8 +622,14 @@ repository): an inventory asset, never a primary asset.
   id, else the single ASSET whose record name, hostname, FQDN or URL host is the name (candidates count per merged
   asset, so a device Intune and OpenAEV both report is one match, linked through its smallest record id), else the
   single asset of the same loose name (apostrophes dropped, hyphen, underscore, dot and space one separator,
-  #1978); none or several assets are reported (`not_in_inventory`, `ambiguous`, the first 50 listed and the totals
-  in `not_in_inventory_count` and `ambiguous_count`), never created. A link already held by another record of the
+  #1978). #2832: between the OpenCRQ record and the name, any record (of any source) whose external id is the
+  OpenCRQ id; the link's derived name and hostname count as names; after the name, the `hostname` / `fqdn`
+  identity keys of `organization_asset_identifiers`; and the links still unplaced read their supporting asset
+  detail once (`supportingAssets.getSupportingAsset`, at most `MAX_DETAIL_READS` = 300 per sync) for its URL host,
+  `properties.hostname` / `fqdn` / `url`, then are planned again. None or several assets are reported
+  (`not_in_inventory`, `ambiguous`, the first 50 listed and the totals in `not_in_inventory_count` and
+  `ambiguous_count`; #2832: `unplaced`, the first 50 with `opencrq_id`, `reason` (`no_inventory_record`,
+  `several_assets`), the keys `tried` and an admin `hint`, and `unplaced_by_reason`), never created. A link already held by another record of the
   same asset is kept as it is. A manual link is never touched; a synced link a person removes through
   `PUT /primary-assets/{name}/links` becomes a tombstone the sync never adds back; a link OpenCRQ dropped is deleted
   at the next sync. The sync's run result carries the link summary under `links`. Migration `v1591pallinks01`.
