@@ -6720,6 +6720,14 @@ async def execute_assignment_run(
                     run_person_chosen=_run_person_chosen(run, assignment),
                 )
                 composite.add_tools(wi_defs, wi_exec)
+                # An administrator's decision delegation offers its answer tool (#2878).
+                from app.services.builtin_tools.decision_delegate import (
+                    build_decision_delegate_tools,
+                    holds_delegation,
+                )
+
+                if await holds_delegation(db, agent.id):
+                    composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
 
             # --- Scheduling (core: every agent, whatever its built-in tools) ---
             # For the person the run acts for; a run acting for nobody has
