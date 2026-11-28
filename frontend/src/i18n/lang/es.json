@@ -22317,5 +22317,12 @@
   "A security advisory is published on one of your repositories": "Se publica un aviso de seguridad en uno de sus repositorios",
   "An OpenAEV scan finds a new asset": "Un escaneo de OpenAEV encuentra un activo nuevo",
   "An indicator is sighted in your data": "Se avista un indicador en sus datos",
-  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "La evaluación del inventario encuentra un activo no visto más allá del umbral o que ya no se sincroniza"
+  "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "La evaluación del inventario encuentra un activo no visto más allá del umbral o que ya no se sincroniza",
+  "CTEM loop: queued {position}/{backlog}": "Bucle CTEM: en cola {position}/{backlog}",
+  "Not queued: asks spent": "Fuera de la cola: solicitudes agotadas",
+  "Asked by the next pass.": "Se solicita en la próxima pasada.",
+  "Asked in about {count, plural, one {# pass} other {# passes}}.": "Se solicita en unas {count, plural, one {# pasada} other {# pasadas}}.",
+  "Most urgent first: severity, then SLA.": "Lo más urgente primero: severidad y luego SLA.",
+  "Asked {count, plural, one {# time} other {# times}}, no run yet": "Solicitado {count, plural, one {# vez} other {# veces}}, aún sin ejecución",
+  "The loop asked the case's owner the most times it asks and no run took the case. Start it by hand.": "El bucle solicitó al propietario del caso el máximo de veces y ninguna ejecución tomó el caso. Inícielo a mano."
 }

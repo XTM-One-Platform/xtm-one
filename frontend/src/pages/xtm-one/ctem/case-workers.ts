@@ -23,6 +23,7 @@
  * "Worked by".
  */
 import type { CtemCaseGateRecord, CtemCaseRun, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import type { CaseCatchUp } from "./case-catch-up";
 
 /** The fields of an assignment the reader needs. */
 interface CaseAssignment {
@@ -263,6 +264,8 @@ export type CaseLoopWait =
   | { kind: "gate"; gate: string; workItemId: string | null; title?: string | null }
   /** No gate is open: the stage the case reached. */
   | { kind: "stage"; state: CtemCaseState }
+  /** A New case waiting in the catch-up backlog, or whose asks are spent (#2811). */
+  | { kind: "catch_up"; reading: Exclude<CaseCatchUp, { kind: "none" }> }
   /** Nothing the page can name. */
   | { kind: "unknown" };
 
@@ -276,12 +279,15 @@ export function caseLoopWait(input: {
   gates: readonly CtemCaseGateRecord[] | undefined;
   /** The open decisions keyed outside the gate catalog (#2782): the row names one by its title. */
   otherDecisions?: readonly CtemCaseGateRecord[];
+  /** The catch-up reading of a New case (`caseCatchUp`, #2811): what the loop waits on before it starts. */
+  catchUp?: CaseCatchUp;
 }): CaseLoopWait {
   const waiting = [...(input.gates ?? []), ...(input.otherDecisions ?? [])].filter((g) => g.status === "waiting");
   if (waiting.length > 0) {
     const gate = waiting.reduce((a, b) => ((a.asked_at ?? "") >= (b.asked_at ?? "") ? a : b));
     return { kind: "gate", gate: gate.key, workItemId: gate.work_item_id, title: gate.title ?? null };
   }
+  if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };
   return input.state ? { kind: "stage", state: input.state } : { kind: "unknown" };
 }
 

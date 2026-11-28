@@ -86,6 +86,7 @@ import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
+import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useAssignments } from "@/hooks/api/useAssignmentApi";
@@ -285,7 +286,14 @@ export default function CtemCaseDetail() {
   );
   // What the loop waits on between runs: its open gate, else the stage the case reached.
   const loopWait = useMemo(
-    () => caseLoopWait({ state: kase?.state, gates: kase?.gates, otherDecisions: kase?.other_decisions }),
+    () =>
+      caseLoopWait({
+        state: kase?.state,
+        gates: kase?.gates,
+        otherDecisions: kase?.other_decisions,
+        // A New case's place in the catch-up backlog, or its spent asks (#2811).
+        catchUp: kase ? caseCatchUp(kase) : undefined,
+      }),
     [kase],
   );
   const loopState = useMemo(() => ({ sources: caseSources(registrations) }), [registrations]);
