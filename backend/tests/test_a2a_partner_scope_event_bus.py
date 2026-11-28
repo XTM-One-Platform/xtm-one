@@ -9,6 +9,7 @@ are its own. The task's own hops (consult, transfer, delegation,
 ``delegate_to_assignment``) keep the scope (``test_a2a_identity_boundary.py``).
 """
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -99,8 +100,15 @@ def _delegation_payload() -> dict:
 
 
 async def _drain(bus: EventBus) -> None:
-    while bus._background_tasks:
-        await next(iter(bus._background_tasks))
+    """Await every background listener task, the ones a listener emits included.
+
+    Awaiting a task that is already done does not yield to the loop, so the
+    ``discard`` done-callback it scheduled never runs and a loop on the set alone
+    spins on that finished task forever. Wait on the pending tasks only, until
+    none is left.
+    """
+    while pending := [task for task in bus._background_tasks if not task.done()]:
+        await asyncio.gather(*pending)
 
 
 @pytest.mark.parametrize("wait", [False, True], ids=["background", "awaited"])

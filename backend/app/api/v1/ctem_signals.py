@@ -610,6 +610,9 @@ class SignalPurge(BaseModel):
     #: false leaves it out of the resync (not queried at all); ``unit`` is ``days`` (default) or
     #: ``hours``. Overlaid on ``resync_windows``; validated by the server.
     resync_sources: dict[str, dict[str, Any]] | None = None
+    #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
+    #: ``remove`` deletes those nobody changed since (#2857).
+    module_artifacts: Literal["keep", "remove"] = "keep"
 
 
 @router.get("/purge")
@@ -617,14 +620,16 @@ async def get_ctem_signal_purge(
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """What a purge would delete now (``{signals, cases}``), the confirmation word, the resync routes
-    with their default windows (#2578), and the running or last job."""
+    """What a purge would delete now (``{signals, cases}``), the module artifacts a ``remove`` purge
+    would consider per module (#2857), the confirmation word, the resync routes with their default
+    windows (#2578), and the running or last job."""
     _require_xtm_one()
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signal_resync as resync
 
     return {
         "counts": await purge.counts(db),
+        "artifact_counts": await purge.read_artifact_counts(db),
         "confirm_word": purge.CONFIRM_WORD,
         "resync_routes": resync.describe_windows(),
         "resync_max_days": resync.MAX_WINDOW_DAYS,
@@ -664,7 +669,12 @@ async def purge_ctem_signals(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         job = await purge.start(
-            admin, resync=body.resync, windows=windows, spans=planned.get("spans"), skip=planned.get("skip")
+            admin,
+            resync=body.resync,
+            windows=windows,
+            spans=planned.get("spans"),
+            skip=planned.get("skip"),
+            module_artifacts=body.module_artifacts,
         )
     except purge.PurgeBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

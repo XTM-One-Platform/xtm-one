@@ -108,9 +108,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 if fact:
                     return fact
                 counts = await purge.counts(db)
+                artifact_counts = await purge.read_artifact_counts(db)
             return _dump(
                 {
                     "counts": counts,
+                    "artifact_counts": artifact_counts,
                     "confirm_word": purge.CONFIRM_WORD,
                     "resync_routes": resync.describe_windows(),
                     "resync_max_days": resync.MAX_WINDOW_DAYS,
@@ -127,10 +129,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         resync: bool = False,
         resync_windows: dict[str, Any] | None = None,
         resync_sources: dict[str, Any] | None = None,
+        module_artifacts: str = "keep",
     ) -> str:
         from app.core.database import async_session
+        from app.services import ctem_case_artifacts, ctem_signal_resync
         from app.services import ctem_signal_purge as purge
-        from app.services import ctem_signal_resync
 
         try:
             async with async_session() as db:
@@ -143,6 +146,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         if str(confirm or "").strip() != purge.CONFIRM_WORD:
             return f"Refused: confirm must be {purge.CONFIRM_WORD}. Nothing was deleted."
+        mode = str(module_artifacts or ctem_case_artifacts.KEEP).strip()
+        if mode not in ctem_case_artifacts.MODES:
+            return "Refused: module_artifacts is keep or remove. Nothing was deleted."
         windows: dict[str, int | None] | None = None
         planned: dict[str, Any] = {}
         try:
@@ -155,7 +161,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return f"Refused: {exc}. Nothing was deleted."
         try:
             job = await purge.start(
-                actor, resync=bool(resync), windows=windows, spans=planned.get("spans"), skip=planned.get("skip")
+                actor,
+                resync=bool(resync),
+                windows=windows,
+                spans=planned.get("spans"),
+                skip=planned.get("skip"),
+                module_artifacts=mode,
             )
         except purge.PurgeBusyError as exc:
             return f"Refused: {exc} Nothing was deleted."
@@ -293,9 +304,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_TOOL,
             description=(
-                "Administrator, destructive, asks a person: purge every CTEM signal and the cases they opened, "
-                "optionally resync from the sources. confirm is the word get_ctem_signal_purge names; "
-                "resync_sources is {route: {enabled, window, unit}}. Answers the job."
+                "Destructive admin purge of all CTEM signals and their cases. "
+                "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
+                "module_artifacts remove: drop their unedited module objects."
             ),
             input_schema={
                 "type": "object",
@@ -304,6 +315,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "resync": {"type": "boolean"},
                     "resync_windows": {"type": "object", "description": "{route: days or null}"},
                     "resync_sources": {"type": "object"},
+                    "module_artifacts": {"enum": ["keep", "remove"]},
                 },
                 "required": ["confirm"],
             },
