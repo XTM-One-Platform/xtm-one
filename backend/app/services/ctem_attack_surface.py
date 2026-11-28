@@ -716,6 +716,9 @@ async def _record_findings(
 REARM_PREFIX = "rearm:"
 #: The paths whose held keys the purge re-arms and a resync may re-raise from the baseline.
 REARMED_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: The ``origin`` evidence of a finding raised again from the baseline (#2815): machine provenance
+#: for the audit, never a word of the subject.
+REARM_ORIGIN = "baseline_reraise"
 
 
 def rearm_mark(dedupe_key: str) -> str:
@@ -729,9 +732,18 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
     A new-host mark raises the drift again unless the host is declared now; a port mark raises
     its path's port finding again (a declared host's port is ``new_exposure``, an undeclared
     host's ``surface_drift``). Keys of other paths are recomputed by every pass, never re-raised here.
+
+    #2815: each reason is worded exactly as a normal pass words the same finding; where it came
+    from is machine evidence only (``origin`` and ``baseline_pass_at``, never drawn on screen).
     """
     asset = declared.get(row.host) or (declared.get(host_key(row.ip)) if row.ip else None)
-    base: dict[str, Any] = {"source": SOURCE, "hostnames": [row.host], "ports": list(row.ports), "re_raised": "purge"}
+    base: dict[str, Any] = {
+        "source": SOURCE,
+        "hostnames": [row.host],
+        "ports": list(row.ports),
+        "origin": REARM_ORIGIN,
+        "baseline_pass_at": row.last_seen_at.isoformat(),
+    }
     if row.ip:
         base["ips"] = [row.ip]
     out: list[Finding] = []
@@ -746,7 +758,7 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
                     Finding(
                         "surface_drift",
                         row.host,
-                        "a host neither declared nor seen before the last pass, held when the signals were purged",
+                        "a host neither declared nor seen by an earlier pass",
                         "new_host",
                         {**base, "baseline": "absent"},
                     )
@@ -758,10 +770,10 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
             continue
         port = detail.removeprefix("port:")
         if asset is not None and path == "new_exposure":
-            reason = f"{asset.name} answers on {port}, held by the last pass when the signals were purged"
+            reason = f"{asset.name} answers on {port}, not seen by the previous pass"
             out.append(Finding(path, row.host, reason, detail, {**base, "asset": asset.name, "new_port": port}))
         elif asset is None and path == "surface_drift":
-            reason = f"an undeclared host answers on {port}, held by the last pass when the signals were purged"
+            reason = f"an undeclared host answers on {port}, not seen by the previous pass"
             out.append(Finding(path, row.host, reason, detail, {**base, "new_port": port}))
     return list({f.dedupe_key: f for f in out}.values())
 

@@ -54,7 +54,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /** Why a path that is on records nothing, in plain words (#2642): the code the API answers, never its English detail. @i18n-keys */
 const SILENT_REASON_LABEL = {
-  never_evaluated: "The inventory has not been evaluated yet: it is evaluated daily and after a purge",
+  never_evaluated: "The inventory has not been evaluated yet: it is evaluated daily",
   no_asset_past_threshold: "No asset is past the threshold and every synced asset still has its sync",
   upstream_sync_failed: "An inventory sync failed: its assets are not judged stale until it reads again",
   listener_never_fired: "No source of this path has sent an event yet",

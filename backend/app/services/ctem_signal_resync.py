@@ -335,7 +335,8 @@ def delivery(node: dict[str, Any], *, pir_id: str = "") -> dict[str, Any] | None
             extension["pir_information"] = [{"pir_id": pir_id, "pir_score": score}]
         payload["xtm_source"] = "pir_playbook"
     data["extensions"] = {OPENCTI_EXTENSION: extension}
-    payload["_opencti_event"] = {"message": "resync after a purge of every signal"}
+    # #2815: no event message, the listener would copy it into the evidence or the label; a replay
+    # records exactly what a live update without a message records.
     return payload
 
 
@@ -845,8 +846,8 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
         "resource_type": "FINDING",
         "resource_id": finding.id,
         "message": f"{what} on {where}" if where else what,
-        "trigger_name": "resync after a purge of every signal",
     }
+    # #2815: no trigger name either: nothing of the replay reaches what a reader sees.
     if base_url:
         meta["platform_url"] = base_url.rstrip("/")
     return {"_openaev_event": meta}
