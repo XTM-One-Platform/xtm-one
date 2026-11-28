@@ -40,6 +40,17 @@ def test_a_later_due_date_keeps_the_sla_and_warns() -> None:
     assert warning is not None and SLA.isoformat() in warning and "later" in warning
 
 
+def test_a_written_later_deadline_brought_back_to_due_at_warns() -> None:
+    # An ask-only write whose ask.deadline is later than the stored due_at.
+    ask, warning = ask_with_due_deadline(_ask(), SLA - timedelta(hours=4), deadline_written=True)
+    assert deadline_of(ask) == SLA - timedelta(hours=4)
+    assert warning is not None and SLA.isoformat() in warning and "due_at" in warning
+
+
+def test_update_flags_an_ask_only_deadline_write() -> None:
+    assert "deadline_written=deadline_written" in inspect.getsource(wi.update_work_item)
+
+
 def test_the_same_due_date_changes_nothing() -> None:
     original = _ask()
     ask, warning = ask_with_due_deadline(original, SLA)

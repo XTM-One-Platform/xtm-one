@@ -290,7 +290,9 @@ def _deadline(value: object) -> str | None:
     return parsed.astimezone(UTC).isoformat()
 
 
-def ask_with_due_deadline(ask: Any, due_at: datetime | None) -> tuple[Any, str | None]:
+def ask_with_due_deadline(
+    ask: Any, due_at: datetime | None, *, deadline_written: bool = False
+) -> tuple[Any, str | None]:
     """The ask whose deadline is the item's due date when that is earlier, and a warning (#2924).
 
     One deadline per decision work item: a due date set before the ask's deadline
@@ -298,6 +300,8 @@ def ask_with_due_deadline(ask: Any, due_at: datetime | None) -> tuple[Any, str |
     every card surface show. A later due date leaves the ask's deadline, and the
     warning says so to the writer instead of dropping it silently. An ask with no
     deadline is returned as is: the waiting list falls back to the due date (#2453).
+    deadline_written: the write sets ask.deadline and not due_at, so a deadline
+    brought back to the stored earlier due date is said to the writer too.
     """
     if due_at is None or not isinstance(ask, dict) or not ask.get("deadline"):
         return ask, None
@@ -309,10 +313,15 @@ def ask_with_due_deadline(ask: Any, due_at: datetime | None) -> tuple[Any, str |
     if stored is None or due is None or due == stored:
         return ask, None
     if datetime.fromisoformat(due) < datetime.fromisoformat(stored):
+        if deadline_written:
+            return {**ask, "deadline": due}, (
+                f"ask.deadline {stored} is later than the item's due_at {due}: the card keeps due_at as the "
+                "decision's deadline; write a later due_at with the ask to extend it"
+            )
         return {**ask, "deadline": due}, None
     return ask, (
         f"due_at {due} is later than the decision's deadline {stored} (ask.deadline, the case SLA on a CTEM gate): "
-        "the card keeps that deadline; give an earlier due_at or write ask.deadline to change it"
+        "the card keeps that deadline; give an earlier due_at, or write ask.deadline with this due_at to move it"
     )
 
 

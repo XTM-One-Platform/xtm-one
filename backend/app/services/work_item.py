@@ -3093,7 +3093,10 @@ async def update_work_item(
             from app.services.decision_ask import ask_with_due_deadline
 
             # One deadline per decision: an earlier due date is the card's "answer needed by" (#2924).
-            item.ask, due_warning = ask_with_due_deadline(item.ask, item.due_at)
+            # An ask.deadline written without a due_at and brought back to the stored
+            # earlier due date is said to the writer, never reverted silently.
+            deadline_written = due_at is None and isinstance(new_ask, dict) and bool(new_ask.get("deadline"))
+            item.ask, due_warning = ask_with_due_deadline(item.ask, item.due_at, deadline_written=deadline_written)
             if due_warning:
                 ask_warnings.append(due_warning)
         if item.status != "blocked" and previous_status == "blocked":

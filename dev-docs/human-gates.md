@@ -130,7 +130,10 @@ widened):
   (`decision_ask.ask_with_due_deadline`), so the `decisions` row is re-asked
   with it and every card surface and `get_work_item` show it. A later
   `due_at` keeps `ask.deadline` and the write answers a warning naming it. An
-  ask with no deadline keeps the `due_at` fallback of the waiting list.
+  ask-only write whose `ask.deadline` is later than the stored `due_at` is
+  brought back to `due_at` with a warning too: extending it takes a later
+  `due_at` in the same write. An ask with no deadline keeps the `due_at`
+  fallback of the waiting list.
 - `kind` on an option is new and optional: `approve`, `approve_always`,
   `reject`, `consent` or absent. It drives the push actions and the button
   tones; it never changes what the answer does (the source does).
