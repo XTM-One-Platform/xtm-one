@@ -1271,8 +1271,12 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     )
 
 
-async def target_problem(db: AsyncSession, profile: Any) -> str | None:
+async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """Why the profile's ticketing settings cannot be saved, or ``None`` (the settings save calls it).
+
+    The refusal is the 422 ``detail`` as is: ``field`` (the profile path), ``code``
+    (a fix code the settings form words in the reader's language and draws on the
+    field, #2887 UX B1), ``message`` (the English sentence, logs and API clients).
 
     A ServiceNow target takes only a table the sync maps (``SERVICENOW_TABLES``): the
     state numbers differ per table, so another table would read and write wrong states.
@@ -1296,15 +1300,24 @@ async def target_problem(db: AsyncSession, profile: Any) -> str | None:
     if integration is None:
         return None
     if integration.provider == "servicenow" and record_type and record_type not in SERVICENOW_TABLES:
-        return (
-            f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
-            f"use one of {', '.join(SERVICENOW_TABLES)}"
-        )
+        return {
+            "field": "ticketing.sync.record_type",
+            "code": "unsupported_record_type",
+            "message": (
+                f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
+                f"use one of {', '.join(SERVICENOW_TABLES)}"
+            ),
+        }
     if not project or integration.provider not in ADAPTERS:
         return None
     checked = await check_target(db, profile)
     if checked.ok is False:
-        return f"ticketing.project: {checked.problem}"
+        return {
+            "field": "ticketing.project",
+            "code": checked.fix_code or "fix_ticketing_project",
+            "project": project,
+            "message": f"ticketing.project: {checked.problem}",
+        }
     return None
 
 

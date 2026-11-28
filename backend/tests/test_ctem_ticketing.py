@@ -224,7 +224,7 @@ def _profile(record_type: str):
 
 async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     problem = await tk.target_problem(_IntegrationSession("servicenow"), _profile("sn_vul_vulnerable_item"))
-    assert problem and "record_type" in problem
+    assert problem and problem["field"] == "ticketing.sync.record_type" and "record_type" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("change_request")) is None
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("")) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
@@ -709,7 +709,11 @@ async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(mon
         return await tk.target_problem(_IntegrationSession("jira"), profile)
 
     problem = await judged(False, "fix_ticketing_project")
-    assert problem and problem.startswith("ticketing.project:")
+    # The 422 detail names the field and the fix code the form draws on it (UX B1), never only English.
+    assert problem and problem["field"] == "ticketing.project" and problem["code"] == "fix_ticketing_project"
+    assert problem["project"] == "NOPE" and problem["message"].startswith("ticketing.project:")
+    denied = await judged(False, "grant_jira_create_permission")
+    assert denied and denied["code"] == "grant_jira_create_permission"
     assert await judged(True) is None
     # Jira unreachable or the credential lost: the save goes through.
     assert await judged(None) is None
