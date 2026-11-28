@@ -141,7 +141,10 @@ async def _unsigned_receivers(db: AsyncSession, integration_id: str, cfg: dict) 
             )
         )
     ).scalar_one()
-    return {"managed_webhooks": len(managed) if isinstance(managed, list) else 0, "assignment_triggers": int(triggers or 0)}
+    return {
+        "managed_webhooks": len(managed) if isinstance(managed, list) else 0,
+        "assignment_triggers": int(triggers or 0),
+    }
 
 
 def _unsigned_impact_line(receivers: dict[str, int]) -> str:

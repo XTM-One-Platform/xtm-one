@@ -208,7 +208,7 @@ async def test_a_confirmed_signing_stores_the_secret_and_names_the_impact(github
 
 
 async def test_an_existing_secret_needs_no_confirmation(github, monkeypatch):
-    integration, calls = github({"webhook_secret": "kept"})
+    _integration_row, calls = github({"webhook_secret": "kept"})
     receivers = AsyncMock(return_value={"managed_webhooks": 4, "assignment_triggers": 4})
     monkeypatch.setattr(webhooks, "_unsigned_receivers", receivers)
 
