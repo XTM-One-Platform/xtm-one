@@ -621,17 +621,71 @@ async def select_signals(
     state: str | None = None,
     trigger_path: str | None = None,
     limit: int = 2000,
+    after: uuid.UUID | None = None,
+    by_id: bool = False,
 ) -> list[CtemSignal]:
-    """The signals the reader may see, by id or by filter, newest sighting first (#1505 triage)."""
-    statement = _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by)
+    """The signals the reader may see, by id or by filter, newest sighting first (#1505 triage).
+
+    *by_id* (or an *after* cursor) orders them by id instead, the ones after *after* only: a
+    page chain that a state change cannot reorder, so each signal is read once (#2838).
+    """
+    statement = _selection(
+        select(CtemSignal),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+        ids=ids,
+        state=state,
+        trigger_path=trigger_path,
+    )
+    if after is not None:
+        statement = statement.where(CtemSignal.id > after)
+    if by_id or after is not None:
+        statement = statement.order_by(CtemSignal.id)
+    else:
+        statement = statement.order_by(CtemSignal.last_seen_at.desc(), CtemSignal.id)
+    statement = statement.limit(max(1, int(limit)))
+    return list((await db.execute(statement)).scalars())
+
+
+async def count_selected(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    ids: list[uuid.UUID] | None = None,
+    state: str | None = None,
+    trigger_path: str | None = None,
+) -> int:
+    """How many signals :func:`select_signals` matches with no limit and no cursor (#2838 triage pages)."""
+    statement = _selection(
+        select(func.count()).select_from(CtemSignal),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+        ids=ids,
+        state=state,
+        trigger_path=trigger_path,
+    )
+    return int((await db.execute(statement)).scalar_one() or 0)
+
+
+def _selection(
+    statement: Any,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    ids: list[uuid.UUID] | None,
+    state: str | None,
+    trigger_path: str | None,
+) -> Any:
+    """*statement* narrowed to the signals the reader may see that match the triage selection."""
+    statement = _visible(statement, organization_id=organization_id, recorded_by=recorded_by)
     if ids is not None:
         statement = statement.where(CtemSignal.id.in_(ids))
     if state:
         statement = statement.where(CtemSignal.state == state)
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
-    statement = statement.order_by(CtemSignal.last_seen_at.desc(), CtemSignal.id).limit(max(1, int(limit)))
-    return list((await db.execute(statement)).scalars())
+    return statement
 
 
 async def get_signal(

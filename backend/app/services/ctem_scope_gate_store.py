@@ -1541,11 +1541,15 @@ async def triage(
     evaluator_id: uuid.UUID | None,
     now: datetime | None = None,
     outcomes: list[dict[str, Any]] | None = None,
+    deadline: float | None = None,
 ) -> dict[str, int]:
     """Dismiss, restore or re-check *rows* (#1505); counts ``changed``, ``skipped`` and by state after. The caller commits.
 
     With *outcomes*, one entry per row is appended (id, state before and after,
     ``changed``, ``skipped`` or ``unchanged``): a dry run reads them, then rolls back.
+
+    *deadline* (a ``time.monotonic()`` value, #2838) is read before every row but the
+    first: past it the rest of *rows* is left as it is and counted under ``deferred``.
 
     ``dismiss`` moves a signal that opened no case to ``discarded`` with the
     actor's name; ``restore`` decides a dismissed one again; ``recheck`` runs the
@@ -1561,7 +1565,10 @@ async def triage(
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
     if action != "dismiss":
         await prepare_cve_reads(db, [row for row in rows if (action == "restore") == dismissed(row)])
-    for row in rows:
+    for index, row in enumerate(rows):
+        if index and deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = len(rows) - index
+            break
         before = row.state
         if action == "dismiss":
             if row.state not in GATED_STATES or dismissed(row):
@@ -1589,6 +1596,82 @@ async def triage(
         counts[row.state] = counts.get(row.state, 0) + 1
         _outcome(outcomes, row, before, "changed" if changed else "unchanged")
     return counts
+
+
+#: #2838: the signals one triage call by filter decides when the caller names no ``limit``.
+TRIAGE_PAGE = 200
+#: #2838: the seconds one triage call spends deciding before it answers with the next cursor.
+TRIAGE_DEADLINE_SECONDS = 60.0
+
+
+async def triage_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    action: str,
+    actor: str,
+    evaluator_id: uuid.UUID | None,
+    ids: list[uuid.UUID] | None = None,
+    state: str | None = None,
+    trigger_path: str | None = None,
+    limit: int = TRIAGE_PAGE,
+    cursor: str | None = None,
+    dry_run: bool = False,
+    seconds: float = TRIAGE_DEADLINE_SECONDS,
+) -> dict[str, Any]:
+    """One page of a triage by ids or filter (#2838); the caller commits, or rolls back a dry run.
+
+    The selection is read oldest id first after *cursor* (the ``next_cursor`` of the
+    previous page), at most *limit* rows (capped at :data:`MAX_BULK`), and decided until
+    *seconds* run out. The answer carries ``matched`` (rows read), ``handled``, ``total``
+    (the whole selection), ``counts``, ``next_cursor`` (``None`` at the end) and
+    ``truncated`` (rows of the selection are left for a next page): never a silent cap.
+    A dry run adds ``signals``, each row's outcome.
+    """
+    after: uuid.UUID | None = None
+    if cursor:
+        try:
+            after = uuid.UUID(str(cursor))
+        except ValueError:
+            raise ValueError("cursor must be the next_cursor a previous triage answered") from None
+    size = max(1, min(int(limit or TRIAGE_PAGE), MAX_BULK))
+    selection: dict[str, Any] = {
+        "organization_id": organization_id,
+        "recorded_by": recorded_by,
+        "ids": ids or None,
+        "state": state or None,
+        "trigger_path": trigger_path or None,
+    }
+    total = await signals.count_selected(db, **selection)
+    rows = await signals.select_signals(db, **selection, limit=size + 1, after=after, by_id=True)
+    more = len(rows) > size
+    rows = rows[:size]
+    outcomes: list[dict[str, Any]] | None = [] if dry_run else None
+    counts = await triage(
+        db,
+        rows,
+        action=action,
+        actor=actor,
+        evaluator_id=evaluator_id,
+        outcomes=outcomes,
+        deadline=time.monotonic() + max(0.0, float(seconds)),
+    )
+    handled = len(rows) - counts.get("deferred", 0)
+    # The deadline stopped the page or the limit cut the selection: resume after the last row decided
+    # (triage always decides the first row, so a non-empty page moves the cursor).
+    next_cursor = str(rows[handled - 1].id) if rows and (handled < len(rows) or more) else None
+    answer: dict[str, Any] = {
+        "matched": len(rows),
+        "handled": handled,
+        "total": total,
+        "counts": counts,
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None,
+    }
+    if dry_run:
+        answer = {"dry_run": True, **answer, "signals": outcomes}
+    return answer
 
 
 def _outcome(outcomes: list[dict[str, Any]] | None, row: CtemSignal, before: str, outcome: str) -> None:

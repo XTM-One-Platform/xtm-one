@@ -47,7 +47,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `dry_run: true` (route and `triage_ctem_signals`, #2341) runs the same
   selection and decisions, answers `signals` (id, state before and after,
   `changed`, `unchanged` or `skipped`) with the counts, and rolls back: nothing
-  is written and no `ctem_signal.triaged` event is raised. An
+  is written and no `ctem_signal.triaged` event is raised. Each call is one
+  page (#2838, route and tool): at most `limit` signals (at most 2000; default
+  200 on the tool, 2000 on the route the Signals page posts once) after `cursor`, oldest id first, decided within a 60 s deadline; the
+  answer carries `total` (the whole selection), `matched`, `handled`,
+  `next_cursor` (pass it back; `null` at the end) and `truncated`, so a held
+  backlog larger than one page is walked page by page and never cut silently.
+  A page the deadline stops counts the rest under `deferred` and its cursor
+  resumes after the last signal decided. An
   administrator also has `POST /api/v1/ctem-signals/add-to-inventory`: one
   profile version declares the subjects of the selected unmatched signals (a
   host an asset, a software a tech stack product, an identity its email domain

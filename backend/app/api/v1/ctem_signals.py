@@ -755,6 +755,10 @@ class SignalTriage(BaseModel):
     filter: TriageFilter | None = None
     #: Run the same selection and decisions, answer each signal's outcome, write nothing (#2341).
     dry_run: bool = False
+    #: #2838: rows per call, oldest id first; the answer's ``next_cursor`` continues the selection.
+    #: The Signals page posts once per action, so the default stays the former cap; the deadline bounds it.
+    limit: int = Field(default=scope_gate.MAX_BULK, ge=1, le=scope_gate.MAX_BULK)
+    cursor: uuid.UUID | None = None
 
 
 @router.post("/triage")
@@ -763,36 +767,39 @@ async def triage_ctem_signals(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Dismiss, restore or re-check the signals the caller may read (#1505), at most 2000 per call.
+    """Dismiss, restore or re-check the signals the caller may read (#1505), one page per call (#2838).
 
     Anyone who reads signals triages the ones they read (an administrator: the
     organization's). A signal that opened a case is skipped. A confirmed signal
     opens its case at the next sweep, so a bulk re-check never floods cases.
+    Each call decides at most ``limit`` rows after ``cursor`` within a deadline and
+    answers ``total``, ``next_cursor`` and ``truncated``: a large selection is
+    walked page by page, never cut silently.
     """
     _require_xtm_one()
     if bool(body.ids) == (body.filter is not None):
         raise HTTPException(status_code=422, detail="Give either ids or a filter")
     organization_id = await _organization_id(db)
-    rows = await signals.select_signals(
+    actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
+    answer = await scope_gate.triage_page(
         db,
         organization_id=organization_id,
         recorded_by=await _writer(db, user),
+        action=body.action,
+        actor=actor,
+        evaluator_id=user.id,
         ids=body.ids or None,
         state=body.filter.state if body.filter else None,
         trigger_path=body.filter.trigger_path if body.filter else None,
-        limit=scope_gate.MAX_BULK,
+        limit=body.limit,
+        cursor=str(body.cursor) if body.cursor else None,
+        dry_run=body.dry_run,
     )
-    actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
     if body.dry_run:
-        outcomes: list[dict[str, Any]] = []
-        counts = await scope_gate.triage(
-            db, rows, action=body.action, actor=actor, evaluator_id=user.id, outcomes=outcomes
-        )
         await db.rollback()
-        return {"dry_run": True, "matched": len(rows), "counts": counts, "signals": outcomes}
-    counts = await scope_gate.triage(db, rows, action=body.action, actor=actor, evaluator_id=user.id)
-    await db.commit()
-    return {"matched": len(rows), "counts": counts}
+    else:
+        await db.commit()
+    return answer
 
 
 class SignalInventoryAdd(BaseModel):

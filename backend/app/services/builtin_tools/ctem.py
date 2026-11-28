@@ -111,13 +111,22 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         scope = None
 
     async def _triage(
-        action: str = "", ids: list[str] | None = None, state: str = "", trigger_path: str = "", dry_run: bool = False
+        action: str = "",
+        ids: list[str] | None = None,
+        state: str = "",
+        trigger_path: str = "",
+        dry_run: bool = False,
+        limit: int = 0,
+        cursor: str = "",
     ) -> str:
-        """Dismiss, restore or re-check signals, as ``POST /ctem-signals/triage`` (#1505), for the acting person."""
+        """Dismiss, restore or re-check signals, as ``POST /ctem-signals/triage`` (#1505), for the acting person.
+
+        One page per call (#2838): *limit* rows after *cursor*, decided within the call's deadline; the
+        answer's ``next_cursor`` continues the selection and ``truncated`` says rows are left.
+        """
         from app.core.database import async_session
         from app.services import ctem_access
         from app.services import ctem_scope_gate_store as scope_gate
-        from app.services import ctem_signals as signals
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -134,6 +143,11 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
             return "Give either ids or a filter (state, trigger_path)."
         if len(wanted) > scope_gate.MAX_BULK:
             return f"At most {scope_gate.MAX_BULK} signals at once."
+        if cursor:
+            try:
+                uuid.UUID(str(cursor))
+            except ValueError:
+                return "cursor must be the next_cursor a previous triage answered."
         try:
             async with async_session() as db:
                 primary = await get_primary(db)
@@ -153,27 +167,27 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
                 from .ctem_signals import reader_scope
 
                 whole, _block = await reader_scope(db, scope, agent_reach=True)
-                rows = await signals.select_signals(
+                actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
+                answer = await scope_gate.triage_page(
                     db,
                     organization_id=primary.id,
                     recorded_by=None if whole else str(user.id),
+                    action=action,
+                    actor=actor,
+                    evaluator_id=user.id,
                     ids=wanted or None,
                     state=state or None,
                     trigger_path=trigger_path or None,
-                    limit=scope_gate.MAX_BULK,
+                    limit=limit or scope_gate.TRIAGE_PAGE,
+                    cursor=cursor or None,
+                    dry_run=dry_run,
                 )
-                actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
                 if dry_run:
                     # Same selection and decisions, nothing written (#2341).
-                    outcomes: list[dict[str, Any]] = []
-                    counts = await scope_gate.triage(
-                        db, rows, action=action, actor=actor, evaluator_id=user.id, outcomes=outcomes
-                    )
                     await db.rollback()
-                    return _dump({"dry_run": True, "matched": len(rows), "counts": counts, "signals": outcomes})
-                counts = await scope_gate.triage(db, rows, action=action, actor=actor, evaluator_id=user.id)
-                await db.commit()
-                return _dump({"matched": len(rows), "counts": counts})
+                else:
+                    await db.commit()
+                return _dump(answer)
         except Exception:
             logger.warning("CTEM signal triage failed", exc_info=True)
             return "Error: the signals could not be triaged right now. Say so; do not guess the outcome."
@@ -203,7 +217,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         name=TRIAGE_TOOL,
         description=(
             "Dismiss, restore or re-check CTEM signals by ids or filter; case-opening signals "
-            "are skipped. dry_run: preview only."
+            "are skipped. dry_run: preview only. One page per call: pass next_cursor back until it is null."
         ),
         input_schema={
             "type": "object",
@@ -213,6 +227,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
                 "state": {"type": "string", "enum": list(SIGNAL_STATES)},
                 "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
                 "dry_run": {"type": "boolean"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "Rows per page (200)."},
+                "cursor": {"type": "string", "description": "next_cursor of the previous page."},
             },
             "required": ["action"],
         },
