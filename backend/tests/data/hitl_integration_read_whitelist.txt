@@ -453,6 +453,7 @@ defender:list_defender_ti_articles
 defender:list_defender_vulnerabilities
 defender:list_defender_vulnerability_machines
 docusign:get_docusign_envelope
+docusign:get_docusign_user
 docusign:list_docusign_envelopes
 docusign:list_docusign_templates
 domaintools:check_domaintools_brand_monitor
