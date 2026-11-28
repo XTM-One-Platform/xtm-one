@@ -335,6 +335,8 @@ _ann_index_task: asyncio.Task | None = None
 _a2a_reaper_task: asyncio.Task | None = None
 _a2a_client_sweep_task: asyncio.Task | None = None
 _a2a_owed_cancel_task: asyncio.Task | None = None
+#: One-off boot tasks in flight: a reference keeps each alive until it ends.
+_BACKGROUND_ONE_OFFS: set[asyncio.Task] = set()
 _branding_refresh_task: asyncio.Task | None = None
 _security_options_refresh_task: asyncio.Task | None = None
 
@@ -2250,6 +2252,14 @@ async def _do_all_startup_work() -> None:
 
     # Bindings whose integration gained its direction after them (#11786).
     await _a2a_converge_exposures_once()
+
+    # One-off handoffs of a fleet's decisions an administrator approved
+    # outside the platform (#2871): a no-op on a database without the fleet.
+    from app.services.fleet_boot_handoff import run_boot_handoffs
+
+    _boot_handoff_task = asyncio.create_task(run_boot_handoffs(), name="fleet-boot-handoffs")
+    _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
+    _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
