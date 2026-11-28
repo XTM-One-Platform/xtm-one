@@ -230,8 +230,11 @@ def fix_of(signal: CtemSignal) -> CaseFix:
             # #2700: one (CVE, product, asset) exposure is one manual case whatever the subject spelling;
             # an open case on the former spelling is still joined.
             aliases = (key,) if key != exposure else ()
-            return CaseFix(
-                key=exposure, kind=kind, title=_TITLES[kind].format(subject=subject)[:COLUMN_MAX], aliases=aliases
+            return _with_product_fixes(
+                CaseFix(
+                    key=exposure, kind=kind, title=_TITLES[kind].format(subject=subject)[:COLUMN_MAX], aliases=aliases
+                ),
+                evidence,
             )
     cve = signal_cve(signal) if kind == "patch" and signal.subject_kind == "vulnerability" else ""
     if cve:
@@ -240,7 +243,9 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         aliases = (key,) if key != canonical else ()
         # A subject that is only a STIX id is titled on the CVE; any other keeps its own words.
         shown = subject if subject and not subject.startswith("vulnerability--") else cve
-        return CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases)
+        return _with_product_fixes(
+            CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
+        )
     decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     asset = (signal.subject_ref or "").strip()
     if decay and asset:
@@ -373,6 +378,66 @@ def source_fix_of(evidence: dict[str, Any]) -> CaseFix | None:
 
 #: Most platforms a case keeps a fix for (the evidence is source data, bounded).
 MAX_FIXED_PLATFORMS = 12
+
+
+#: Most running versions kept per product of a ``fixes`` entry (#2883).
+MAX_FIX_RUNNING_VERSIONS = 20
+
+
+def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
+    """The ``fixes`` facts of a signal's evidence, cleaned and bounded (#2883, pure).
+
+    Each entry is ``{product, fixed_version, running_versions}``: the version that fixes the
+    CVE on that product and the versions the organization runs. Two entries of one product
+    keep the highest fixed version and every running version. An entry without a product or
+    a fixed version is dropped; nothing is read from free text.
+    """
+    from app.services.ctem_fixed_version import compare_versions
+
+    raw = evidence.get("fixes") if isinstance(evidence, dict) else None
+    out: dict[str, dict[str, Any]] = {}
+    for entry in raw if isinstance(raw, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        product = " ".join(str(entry.get("product") or "").split())[:80]
+        fixed = str(entry.get("fixed_version") or "").strip()[:100]
+        if not product or not fixed:
+            continue
+        running_raw = entry.get("running_versions")
+        running = [
+            str(v).strip()[:100]
+            for v in (running_raw if isinstance(running_raw, list) else [running_raw])
+            if isinstance(v, (str, int, float)) and str(v).strip()
+        ]
+        kept = out.get(product.casefold())
+        if kept is None:
+            if len(out) >= MAX_FIXED_PLATFORMS:
+                continue
+            out[product.casefold()] = {"product": product, "fixed_version": fixed, "running_versions": running}
+            continue
+        if (compare_versions(fixed, kept["fixed_version"]) or 0) > 0:
+            kept["fixed_version"] = fixed
+        kept["running_versions"] = [*kept["running_versions"], *running]
+    for entry in out.values():
+        entry["running_versions"] = list(dict.fromkeys(entry["running_versions"]))[:MAX_FIX_RUNNING_VERSIONS]
+    return list(out.values())
+
+
+def _with_product_fixes(fix: CaseFix, evidence: dict[str, Any]) -> CaseFix:
+    """*fix* of a CVE case with the fixed version of each product its signal's ``fixes`` names (#2883).
+
+    ``fixed_versions`` then holds ``{product: version}`` (a CVE case is never an upgrade case, so no
+    inventory comparison reads it per platform); ``fixed_version`` is set when every product shares
+    one version. Without ``fixes`` the fix is returned unchanged.
+    """
+    fixes = signal_fixes_of(evidence)
+    if not fixes:
+        return fix
+    by_product = {f["product"]: f["fixed_version"] for f in fixes}
+    versions = set(by_product.values())
+    fix.fixed_versions = by_product
+    fix.fixed_version = next(iter(versions)) if len(versions) == 1 else None
+    return fix
 
 
 def platform_fixes_of(raw: Any) -> dict[str, str]:
@@ -665,6 +730,10 @@ async def open_from_signal(
         case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
+        # #2883: the per-product fixes a joining CVE signal names; an upgrade case keeps its per-platform map.
+        if case.remediation_kind != "upgrade" and not case.fixed_versions and fix.fixed_versions:
+            case.fixed_versions = dict(fix.fixed_versions)
+            case.fixed_version = case.fixed_version or fix.fixed_version
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
