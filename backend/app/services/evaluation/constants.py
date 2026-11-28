@@ -21,3 +21,11 @@ Never inline these literals.
 # selected model. The column is ``NOT NULL``. Must never collide with a real
 # provider model id.
 MODEL_INDEPENDENT = "model-independent"
+
+# ``EvaluationRun.execution_mode`` of a bare-model subject's run (#2508): one call
+# to the model with the entry alone, no persona, autonomous directive or tool.
+BARE_MODEL_EXECUTION_MODE = "bare_model"
+
+# The temperature a bare model runs at when its subject sets none: the default of
+# the vendors' APIs and chat applications, not an agent's 0.7.
+BARE_MODEL_DEFAULT_TEMPERATURE = 1.0

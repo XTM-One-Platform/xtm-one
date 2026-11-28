@@ -14,6 +14,15 @@ test("a run that ran in LLM Only is labeled, and only that run", () => {
   }
 });
 
+test("a bare model's run is labeled as one, not as LLM Only", () => {
+  const badges = runModeBadges({ execution_mode: "bare_model" });
+  assert.equal(badges.bareModel, true);
+  assert.equal(badges.llmOnly, false);
+  for (const mode of ["llm_only", "full_loop", "skip_llm", "flow", null, undefined]) {
+    assert.equal(runModeBadges({ execution_mode: mode }).bareModel, false, String(mode));
+  }
+});
+
 test("fallen-back entries are counted when there are any", () => {
   assert.equal(runModeBadges({ execution_mode: "full_loop", fallback_entries: 3 }).fallbackEntries, 3);
   assert.equal(runModeBadges({ execution_mode: "full_loop", fallback_entries: 0 }).fallbackEntries, 0);

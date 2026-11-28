@@ -128,6 +128,17 @@ The `Settings` card holds how the agents run during an evaluation.
 
 In both modes, an agent whose output format is JSON delivers bare JSON, as in a chat. In Full Loop, an entry whose agent run fails is recorded with its error and scored 0.
 
+### Compare with a bare model
+
+To see what your agents add over the way people work without them, handing the document and a prompt to a general-purpose model, add a bare model in the `Bare models` card of the `Configuration` tab (select `Edit configuration`). A bare model receives each entry's prompt and files and nothing else: no persona, tool, knowledge base or memory, and no instruction that nobody will answer its questions. It runs once per model of the evaluation, and on each agent's own model when `Use agent's own model` is on, so each agent reads beside the same model bare. Its answers are judged and scored like an agent's, and you can mark it as the `Baseline` to compare the agents with it.
+
+- `System prompt`: optional. Left empty, the model receives the entry alone, as in a chat window.
+- `Temperature`: optional, from 0 to 2. Left empty, the vendors' default, 1.
+
+Both are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
+
+The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
+
 In both modes, a run measures the model it names: every model call of the evaluated agent goes to that model, and the agents it hands work to in Full Loop run on their own models alone. The failover to another provider or to the fallback model, and the switch to a cheaper model when a budget runs out, keep a chat answering but do not apply to an evaluation run. When the provider refuses the model, for example because its key or gateway policy does not allow it, each entry fails with that error, is left out of the scores, and a run where no entry could be scored ends `Failed`.
 
 ### Run mode and timeout

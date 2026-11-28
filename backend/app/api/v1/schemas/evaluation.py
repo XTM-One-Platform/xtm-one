@@ -399,6 +399,43 @@ class EvaluationFlowSummary(BaseModel):
     is_baseline: bool = False
 
 
+class EvaluationExternalSubjectSummary(BaseModel):
+    """An external subject of the evaluation (#2508): a bare model it defines itself."""
+
+    id: str
+    kind: str
+    name: str
+    system_prompt: str | None = None
+    temperature: float | None = None
+    tags: dict | None = None
+    is_baseline: bool = False
+
+
+class CreateExternalSubjectRequest(BaseModel):
+    """A bare model (#2508): the entry's prompt and files handed to a model, nothing else.
+
+    ``system_prompt`` and ``temperature`` shape every answer and are fixed at
+    creation: a different setup is a new subject.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["bare_model"] = "bare_model"
+    name: str = Field(..., min_length=1, max_length=255)
+    # Blank or absent: no system message, as a person typing in a chat.
+    system_prompt: str | None = Field(None, max_length=100_000)
+    # Absent: the vendors' default, 1.0.
+    temperature: float | None = Field(None, ge=0.0, le=2.0)
+
+
+class UpdateExternalSubjectRequest(BaseModel):
+    """Rename an external subject; what shapes its answers never changes."""
+
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(..., min_length=1, max_length=255)
+
+
 class EvaluationFamilyConflict(BaseModel):
     """A linked dataset whose family no longer matches the evaluation after an update
     changed the evaluation's family."""
@@ -449,6 +486,8 @@ class EvaluationResponse(BaseModel):
     agents: list[EvaluationAgentSummary] = []
     # Flow subjects (#8257): never in ``agent_ids`` or ``agents``.
     flows: list[EvaluationFlowSummary] = []
+    # External subjects (#2508), bare models: never in ``agent_ids`` or ``agents``.
+    external_subjects: list[EvaluationExternalSubjectSummary] = []
     entry_count: int = 0
     dataset_count: int = 0
     has_active_runs: bool = False
@@ -497,10 +536,12 @@ class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str
     evaluation_name: str = ""
-    # The subject (#8257): an agent (``agent_id``) or a flow (``flow_id``).
-    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name either one.
+    # The subject (#8257, #2508): an agent (``agent_id``), a flow (``flow_id``)
+    # or an external subject (``external_subject_id``, a bare model).
+    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name any of them.
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     subject_kind: str = "agent"
     agent_name: str = ""
     agent_slug: str = ""
@@ -747,6 +788,7 @@ class CorrelationPoint(BaseModel):
     run_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     x: float
     y: float
@@ -1211,14 +1253,17 @@ class RunTagsResponse(BaseModel):
 
 
 class SetBaselineRequest(BaseModel):
-    """Designate (or clear, when ``agent_id`` is null) the baseline agent."""
+    """Designate the baseline subject: an agent (``agent_id``) or an external
+    subject (``external_subject_id``, #2508), at most one; neither clears it."""
 
     agent_id: str | None = None
+    external_subject_id: str | None = None
 
 
 class BaselineResponse(BaseModel):
     evaluation_id: str
     baseline_agent_id: str | None = None
+    baseline_external_subject_id: str | None = None
 
 
 class SetAgentTagsRequest(BaseModel):
@@ -1275,6 +1320,7 @@ class RunSearchResultItem(BaseModel):
     evaluation_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     status: str
     score: float | None = None
