@@ -5280,7 +5280,7 @@ _STEP_SCHEMA = {
         },
         "tab": {
             "type": "integer",
-            "description": "switch_tab: tab index (0 first); new tabs are followed.",
+            "description": "switch_tab: index from 0; new tabs followed.",
         },
         "url_contains": {"type": "string", "description": "switch_tab: or title_contains."},
         "title_contains": {"type": "string"},
