@@ -22368,5 +22368,7 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, one {# not connected} other {# not connected}}",
   "Start with {source}": "Start with {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.",
-  "Add a custom webhook source": "Add a custom webhook source"
+  "Add a custom webhook source": "Add a custom webhook source",
+  "Named in evidence, not in inventory": "Named in evidence, not in inventory",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold."
 }
