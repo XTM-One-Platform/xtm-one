@@ -62,7 +62,7 @@ def build_decision_delegate_tools(agent_id: str) -> tuple[list[ToolDefinition], 
         ToolDefinition(
             name=DELEGATE_TOOL,
             description=(
-                "Answer a waiting decision (work_item:<id> or run:<id>) with one of its option keys, "
+                "Answer a waiting decision (its id, e.g. work_item:UUID or run:UUID) with one of its option keys, "
                 "as the administrator whose delegation covers it. Only when that person agreed."
             ),
             input_schema={

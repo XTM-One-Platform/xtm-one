@@ -267,6 +267,24 @@ The three current endpoints stay as they are and call the same dispatch, so
 legacy clients, the Teams card answer and runs paused before the change keep
 answering.
 
+**Decision delegation (#2878).** An administrator may let one named agent
+answer, on their behalf, the decisions of one fleet or one workspace
+(`decision_delegations`, `services/decision_delegation.py`, routes
+`/api/v1/decisions/delegations`). Default off: no row, no delegation. A fleet
+delegation covers the work items of the fleet's workspace and the work items
+and paused runs of its home members; a workspace delegation covers its work
+items and the paused runs of the home members of the fleets it hosts. Only an
+agent holding an active delegation is offered `answer_decision_as_delegate`
+(decision id, option key, text), which answers through this router as the
+delegating administrator, under the surface `delegate`, so the recipient rule
+above still applies. The answer text and the work item's answer stamp read
+"answered by agent X on behalf of Y" (a tool approval keeps its rejection
+reason alone, the audit row names the agent), and an audit row
+`decision_delegate_answer` names both. Grant and revoke are audited; a revoked
+delegation, an administrator who no longer is one, or a decision outside the
+scope answers nothing. A delegation never changes a fleet's autonomy level or
+its pins.
+
 ## 7. F. Long waits (decided: F3)
 
 A run that waits long holds a worker slot of nothing but also its assignment's

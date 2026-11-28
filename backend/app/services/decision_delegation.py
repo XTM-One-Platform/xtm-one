@@ -284,7 +284,8 @@ async def answer_as_delegate(
     from app.services.audit import log_system_audit
     from app.services.decision_router import answer_decision
 
-    if not (option or "").strip():
+    picked = (option or "").strip()
+    if not picked:
         raise DelegationError("a delegated answer names one of the decision's options")
     row = await covering_delegation(db, agent_id, raw_id)
     if row is None:
@@ -305,8 +306,8 @@ async def answer_as_delegate(
         db,
         raw_id,
         admin,
-        option=option.strip(),
-        text=answer_text if not _is_approval_option(option) else (words or None),
+        option=picked,
+        text=answer_text if not _is_approval_option(picked) else (words or None),
         surface=DELEGATE_SURFACE,
     )
     await log_system_audit(
@@ -316,10 +317,10 @@ async def answer_as_delegate(
         action=ANSWER_ACTION,
         entity_type="decision",
         entity_name=raw_id,
-        summary=f"Decision {raw_id} {stamp}: {option.strip()}",
+        summary=f"Decision {raw_id} {stamp}: {picked}",
         details={
             "decision_id": raw_id,
-            "option": option.strip(),
+            "option": picked,
             "delegation_id": str(row.id),
             "delegate_agent_id": str(row.delegate_agent_id),
             "on_behalf_of_user_id": str(admin.id),

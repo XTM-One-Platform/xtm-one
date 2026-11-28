@@ -95,7 +95,7 @@ async def test_no_covering_delegation_answers_nothing(monkeypatch: pytest.Monkey
 
     answered: list[Any] = []
 
-    async def _answer(*a: Any, **k: Any) -> dict:
+    async def _answer(*a: Any, **k: Any) -> dict[str, Any]:
         answered.append((a, k))
         return {}
 
@@ -146,13 +146,13 @@ async def test_the_answer_goes_through_the_router_as_the_administrator_and_is_st
     )
     agent = SimpleNamespace(id=row.delegate_agent_id, name="CTEM Orchestrator")
     db = _Db({row.on_behalf_of_user_id: admin, row.delegate_agent_id: agent})
-    calls: list[dict] = []
-    audits: list[dict] = []
+    calls: list[dict[str, Any]] = []
+    audits: list[dict[str, Any]] = []
 
     async def _covering(*_a: Any, **_k: Any) -> DecisionDelegation:
         return row
 
-    async def _answer(_db: Any, raw_id: str, user: Any, **kwargs: Any) -> dict:
+    async def _answer(_db: Any, raw_id: str, user: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append({"raw_id": raw_id, "user": user, **kwargs})
         return {"decision_id": raw_id, "status": "answered"}
 
@@ -179,12 +179,12 @@ async def test_a_tool_approval_keeps_the_stamp_off_its_rejection_reason(monkeypa
     row = _row("fleet", uuid.uuid4())
     admin = SimpleNamespace(id=row.on_behalf_of_user_id, is_admin=True, is_active=True, full_name="A", email="a@x")
     db = _Db({row.on_behalf_of_user_id: admin})
-    calls: list[dict] = []
+    calls: list[dict[str, Any]] = []
 
     async def _covering(*_a: Any, **_k: Any) -> DecisionDelegation:
         return row
 
-    async def _answer(_db: Any, raw_id: str, user: Any, **kwargs: Any) -> dict:
+    async def _answer(_db: Any, raw_id: str, user: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs)
         return {}
 
@@ -213,7 +213,7 @@ async def test_a_former_administrator_answers_nothing(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_the_tool_reports_a_refusal_and_answers_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _refuse(*_a: Any, **_k: Any) -> dict:
+    async def _refuse(*_a: Any, **_k: Any) -> dict[str, Any]:
         raise delegation.DelegationError("no active decision delegation lets this agent answer this decision")
 
     class _Session:
@@ -235,7 +235,7 @@ async def test_the_tool_reports_a_refusal_and_answers_nothing(monkeypatch: pytes
 
 @pytest.mark.asyncio
 async def test_the_tool_reports_an_engine_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _refuse(*_a: Any, **_k: Any) -> dict:
+    async def _refuse(*_a: Any, **_k: Any) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="This decision is no longer waiting")
 
     class _Session:

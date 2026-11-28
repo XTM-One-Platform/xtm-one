@@ -161,6 +161,7 @@ async def grant_decision_delegation(
     body: DelegationGrant,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
 ) -> dict[str, Any]:
     """Let an agent answer a fleet's or a workspace's decisions on the caller's behalf; audited, revocable."""
     from app.services import decision_delegation as delegation
@@ -185,6 +186,7 @@ async def revoke_decision_delegation(
     delegation_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
 ) -> dict[str, Any]:
     """End a decision delegation; the row stays for the audit."""
     from app.services import decision_delegation as delegation
