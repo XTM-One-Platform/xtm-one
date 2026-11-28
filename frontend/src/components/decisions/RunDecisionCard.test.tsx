@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
-import { DecisionCard, effectText, orderedOptions } from "@/components/decisions/DecisionCard";
+import { DecisionCard, effectText, orderedOptions, withoutRecommendedMark } from "@/components/decisions/DecisionCard";
 import {
   approvalDecisionView,
   approvalDecisions,
@@ -103,6 +103,40 @@ describe("decision view helpers", () => {
     expect(view.recommendation).toBe("A");
     expect(view.context).toEqual(["line 1", "line 2"]);
     expect(view.technical).toBeTruthy();
+  });
+
+  it("drops a 'recommended' mark stored in a label or an effect, never the word in a sentence (#2895)", () => {
+    expect(withoutRecommendedMark("Connect the scanner (recommended)")).toBe("Connect the scanner");
+    expect(withoutRecommendedMark("Patch now [Recommended]")).toBe("Patch now");
+    expect(withoutRecommendedMark("Recommended: patch now")).toBe("patch now");
+    expect(withoutRecommendedMark("Patch now - recommended")).toBe("Patch now");
+    expect(withoutRecommendedMark("Corriger maintenant (recommandée)")).toBe("Corriger maintenant");
+    expect(withoutRecommendedMark("Apply the vendor's recommended patch")).toBe("Apply the vendor's recommended patch");
+    expect(withoutRecommendedMark("(recommended)")).toBe("(recommended)");
+    expect(effectText("Ships the fix tonight - recommended")).toBe("Ships the fix tonight");
+  });
+
+  it("shows one recommendation on an ask stored before the #2799 guard (#2895)", () => {
+    const item = {
+      id: "w5",
+      title: "T",
+      ask: {
+        question: "Which path?",
+        options: [
+          { key: "a", label: "Connect the scanner (recommended)" },
+          { key: "b", label: "Deploy the agent then run the scenario (recommended)", effect: "Runs the scenario - recommended" },
+          { key: "c", label: "Apply the vendor's recommended patch" },
+        ],
+        recommendation: "a",
+      },
+    } as unknown as WorkItem;
+    renderWithProviders(<DecisionCard view={workItemDecisionView(item, t)} canAnswer onAnswer={vi.fn()} testId="rm" />);
+    const labels = screen.getAllByTestId("rm-option-label").map((el) => el.textContent);
+    expect(labels).toEqual(["Connect the scanner", "Deploy the agent then run the scenario", "Apply the vendor's recommended patch"]);
+    expect(screen.getAllByTestId("rm-recommended")).toHaveLength(1);
+    expect(screen.getByTestId("rm-effect").textContent).toBe("Runs the scenario");
+    const pill = screen.getByTestId("rm-recommended").closest("li");
+    expect(pill?.getAttribute("data-option")).toBe("a");
   });
 
   it("folds the whole context under Full context when the card's cap cut it, and offers none otherwise (#2800)", () => {
