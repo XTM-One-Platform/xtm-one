@@ -22354,7 +22354,6 @@
   "Repository (owner/name)": "Dépôt (propriétaire/nom)",
   "owner/name": "propriétaire/nom",
   "Webhook created. Waiting for its first delivery.": "Webhook créé. En attente de sa première réception.",
-  "Sign and create the webhook": "Signer et créer le webhook",
   "Create the webhook on GitHub": "Créer le webhook sur GitHub",
   "Set it up by hand": "Le configurer à la main",
   "An administrator sets its webhook up.": "Un administrateur configure son webhook.",
@@ -22370,5 +22369,13 @@
   "Start with {source}": "Commencer par {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "Une source à vous : n’importe quel outil envoie du JSON signé à sa propre URL, reliée à ce chemin.",
   "Add a custom webhook source": "Ajouter une source webhook personnalisée",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} reçoit déjà des livraisons non signées ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# déclencheur d’affectation} other {# déclencheurs d’affectation}}). Une fois le secret créé, ces livraisons ne sont plus acceptées tant qu’elles ne portent pas le nouveau secret."
+  "No case is open yet: cases open when the loop confirms an exposure.": "Aucun cas ouvert pour l'instant : un cas s'ouvre quand la boucle confirme une exposition.",
+  "This layer needs a setting that is not filled yet. Set it in Settings > Organization.": "Cette couche dépend d'un paramètre pas encore renseigné. Renseignez-le dans Paramètres > Organisation.",
+  "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.": "Aucun résultat OpenAEV ni aucun logiciel de votre inventaire ne relie encore ces vulnérabilités à vos actifs. Vérifiez les logiciels de vos actifs dans CTEM > Inventaire.",
+  "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.": "Cette couche compte les vulnérabilités des logiciels que vous utilisez, et aucun inventaire logiciel n'est renseigné. Ajoutez-le dans Paramètres > Organisation.",
+  "The cases could not be read. They are read again when the page refreshes.": "Les cas n'ont pas pu être lus. Ils sont relus au rafraîchissement de la page.",
+  "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI n'a pas répondu à ce décompte lors de la dernière lecture. Il est relu au prochain rafraîchissement.",
+  "OpenAEV findings: {count}": "Résultats OpenAEV : {count}",
+  "Software inventory: {count}": "Inventaire logiciel : {count}",
+  "Found by: {sources}": "Trouvé par : {sources}"
 }

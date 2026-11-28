@@ -22354,7 +22354,6 @@
   "Repository (owner/name)": "リポジトリ（owner/name）",
   "owner/name": "owner/name",
   "Webhook created. Waiting for its first delivery.": "Webhook を作成しました。最初の受信を待っています。",
-  "Sign and create the webhook": "署名して Webhook を作成",
   "Create the webhook on GitHub": "GitHub に Webhook を作成",
   "Set it up by hand": "手動で設定",
   "An administrator sets its webhook up.": "管理者が Webhook を設定します。",
@@ -22370,5 +22369,13 @@
   "Start with {source}": "{source} から始める",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "独自のソース：任意のツールが署名付き JSON を専用 URL に送信し、このパスに対応付けます。",
   "Add a custom webhook source": "カスタム Webhook ソースを追加",
-  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。"
+  "No case is open yet: cases open when the loop confirms an exposure.": "まだ開いているケースはありません。ループが露出を確認するとケースが開きます。",
+  "This layer needs a setting that is not filled yet. Set it in Settings > Organization.": "このレイヤーには未設定の設定が必要です。設定 > 組織で設定してください。",
+  "No OpenAEV finding and no software of your inventory links these vulnerabilities to your assets yet. Check the software of your assets in CTEM > Inventory.": "これらの脆弱性をアセットに結び付ける OpenAEV の検出結果もインベントリのソフトウェアもまだありません。CTEM > インベントリでアセットのソフトウェアを確認してください。",
+  "This layer counts the vulnerabilities of the software you run, and no software inventory is set. Add it in Settings > Organization.": "このレイヤーは使用中のソフトウェアの脆弱性を数えますが、ソフトウェアインベントリが設定されていません。設定 > 組織で追加してください。",
+  "The cases could not be read. They are read again when the page refreshes.": "ケースを読み取れませんでした。ページの更新時に再度読み取られます。",
+  "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "前回の読み取りで OpenCTI がこの件数に応答しませんでした。次回の更新時に再度読み取られます。",
+  "OpenAEV findings: {count}": "OpenAEV の検出結果: {count}",
+  "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
+  "Found by: {sources}": "検出元: {sources}"
 }
