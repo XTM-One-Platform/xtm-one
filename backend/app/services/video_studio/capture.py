@@ -1308,8 +1308,10 @@ class _Recorder:
             if len(self.tabs) < 2:
                 raise TakeError(f"Step {index} (close_tab): the take has one tab open, which it records; none closed.")
             closing = self.page
+            closed_index = self.tabs.index(closing)
             self.tabs.remove(closing)
-            target = self.tabs[-1]
+            # The tab opened before the closed one (the first when the closed one was), not the last open (#2870).
+            target = self.tabs[max(closed_index - 1, 0)]
             with contextlib.suppress(Exception):  # a tab its page closed already
                 await closing.close()
         ta = self.now()
@@ -1627,6 +1629,8 @@ class _Recorder:
         animations move over (``motion``). Every step keeps the spans the page asked to move over (``painting``,
         :meth:`painting`). Its ``url`` is where the page is once it played (:func:`current_url`)."""
         since = await self._motion_clock() if step.action in MOTION_ACTIONS else None
+        # A tab opened before this step (``window.open`` from a script) is never attributed to it (#2870).
+        self.opened.clear()
         await self._play(index, step)
         if self.events and self.events[-1].get("step") == index:
             self.events[-1]["url"] = await current_url(self.page)
@@ -2053,6 +2057,8 @@ class _Recorder:
                     t1 = self.now()
         if wrong_menu is None:
             await self.settle()
+            # A pointer click that opened a browser tab: the take follows it, as after an ordinary click (#2870).
+            logged.update(await self.follow_new_tab())
         if target is not None and target.logged:
             logged["target"] = target.logged
         if target is not None and target.located:

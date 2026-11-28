@@ -236,7 +236,7 @@ async def test_the_purge_replays_right_after_the_delete_step(
 ) -> None:
     order: list[str] = []
 
-    async def _cases(sessions: Any, actor_id: Any, *, progress: Any) -> int:
+    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, **_kw: Any) -> int:
         # A source pushes during the delete step: refused and kept.
         exc = await _refuse(_cve(["host-1"]), via="listener")
         order.append(f"refused kept={exc.kept}")
@@ -266,6 +266,11 @@ async def test_the_purge_replays_right_after_the_delete_step(
     monkeypatch.setattr(purge, "_audit", _noop)
     monkeypatch.setattr(purge, "_announce", _noop)
     monkeypatch.setattr(ctem_signal_resync, "reraise_held", _reraise)
+
+    async def _snapshot(_sessions: Any) -> dict[str, int]:
+        return {"kept": 0, "not_kept": 0}
+
+    monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
 
     class _Session:
         async def __aenter__(self) -> _Session:

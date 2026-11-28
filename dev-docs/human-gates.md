@@ -285,6 +285,16 @@ delegation, an administrator who no longer is one, or a decision outside the
 scope answers nothing. A delegation never changes a fleet's autonomy level or
 its pins.
 
+An answer given on a person's behalf names its real actor (#2891):
+`answer_decision(..., acting_as=...)` carries it to every engine. A work item
+stores it as `payload.answer.actor` and its note reads "ANSWERED by <actor> on
+behalf of <person>"; a paused run's `human_input_history` entry carries
+`actor`; a flow run's Ask-user park stores it as `waiting.actor` next to
+`responded_by`. The boot handoff (#2871) acts as `system:boot-handoff:<key>`, the
+delegate as `agent <name>`, the same component its audit row names. A click
+carries no actor; the decision row still records the person by id, so the
+recipient rule and the resume are unchanged.
+
 ## 7. F. Long waits (decided: F3)
 
 A run that waits long holds a worker slot of nothing but also its assignment's
@@ -629,8 +639,11 @@ the recommendation, from `ask.recommendation`: the ask guard refuses a
 'recommended' marker in an option label or effect (`(recommended)`,
 `[Recommended]`, a leading `Recommended:`, a trailing `- recommended`; the word
 in a sentence stays), and the backend renderers (tool text, Teams, Slack,
-Google Chat, WhatsApp, answer links) drop such a marker from an ask stored
-before the guard, so a card never shows two recommendations (#2799). With options, free text folds behind
+Google Chat, WhatsApp, answer links) and the web `DecisionCard`
+(`withoutRecommendedMark`: work item detail, Waiting for you, case page,
+decision link page; label, effect and the recorded answer) drop such a marker
+from an ask stored before the guard, so a card never shows two recommendations
+(#2799, #2895). With options, free text folds behind
 "Answer differently"; without options it stays open. The header holds the
 question, who asks (the owner agent, named when the reader may see it), the
 sources (`ask.links`) and the deadline. After the answer, every surface and

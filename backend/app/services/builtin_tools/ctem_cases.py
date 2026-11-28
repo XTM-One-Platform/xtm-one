@@ -140,6 +140,17 @@ async def resolve_case_id(db: AsyncSession, case_id: str, organization_id: uuid.
     if merged:
         ids = ", ".join(str(m.case_id) for m in merged)
         return None, f"case_id {case_id!r} matches several merged cases: {ids}. Pass the full id."
+    # A deleted case's prefix answers its tombstone (#2880), as its full id does (#2328).
+    from app.services.ctem_case_delete import deleted_case_answer, deleted_with_prefix
+
+    deleted = await deleted_with_prefix(db, str(case_id or ""))
+    if len(deleted) == 1:
+        answer = await deleted_case_answer(db, deleted[0])
+        if answer:
+            return None, answer
+    if deleted:
+        ids = ", ".join(str(d) for d in deleted)
+        return None, f"case_id {case_id!r} matches several deleted cases: {ids}. Pass the full id."
     return None, f"No case {case_id}. case_id is the id list_ctem_cases answers, or its first 8+ characters."
 
 
@@ -157,6 +168,13 @@ async def missing_case_answer(
         merged = await store.merged_into(db, wanted, organization_id=organization_id)
         if merged is not None:
             return merged.answer()
+    if wanted is not None:
+        # Every case tool answers a deleted case's tombstone (#2880), not only the reads (#2328).
+        from app.services.ctem_case_delete import deleted_case_answer
+
+        deleted = await deleted_case_answer(db, wanted)
+        if deleted:
+            return deleted
     return f"No case {case_id}."
 
 
@@ -1314,12 +1332,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
+                by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
                     create=bool(create),
                     events=pending,
                     base_url=getattr(app_settings, "frontend_url", "") or "",
+                    by_person=by_person,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)
@@ -1351,6 +1372,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         history and signals of the others, so a reconcile maps them to it.
         """
         from app.core.database import async_session
+        from app.models.user import User
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
 
@@ -1380,6 +1402,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     source_ids=[s for s in sources if s],
                     actor=agent_id,
                     reason=(reason or "").strip() or None,
+                    # #2880: one audit row per merged-away case, for the person the agent acts for.
+                    audit_user=await db.get(User, scope) if scope else None,
                 )
                 await db.commit()
                 shown = await _shown(db, target, org_id, vertical)

@@ -10,7 +10,7 @@ Hosts: ``account-d.docusign.com`` (demo) / ``account.docusign.com``
 ``/oauth/userinfo``) for the REST API.
 
 Endpoints used:
-  - /oauth/userinfo - the accounts of the token, their base_uri
+  - /oauth/userinfo - the signed-in user, the accounts of the token, their base_uri
   - /oauth/token - the JWT Grant
   - /v2.1/accounts/{accountId}/envelopes - create, list
   - /v2.1/accounts/{accountId}/envelopes/{id} - status, send, void
@@ -234,9 +234,10 @@ async def jwt_grant_token(
 
 async def resolve_account(
     environment: str, access_token: str, account_id: str = ""
-) -> tuple[dict[str, str] | None, str | None]:
-    """``{account_id, account_name, base_url}`` of *account_id* (or the default
-    account) for *access_token*, from ``/oauth/userinfo``; cached per token."""
+) -> tuple[dict[str, Any] | None, str | None]:
+    """``{account_id, account_name, base_url, user_id, user_name, user_email,
+    other_accounts}`` of *account_id* (or the default account) for
+    *access_token*, from ``/oauth/userinfo``; cached per token."""
     cache_key = app_token_cache_key("docusign-account", environment, account_id, access_token)
     cached = get_cached_app_token(cache_key)
     if cached:
@@ -254,7 +255,10 @@ async def resolve_account(
         )
     if err:
         return None, err
-    accounts = [a for a in (resp.json() or {}).get("accounts", []) if isinstance(a, dict)]
+    info = resp.json() or {}
+    if not isinstance(info, dict):
+        info = {}
+    accounts = [a for a in info.get("accounts", []) if isinstance(a, dict)]
     chosen = None
     wanted = (account_id or "").strip().lower()
     if wanted:
@@ -276,6 +280,13 @@ async def resolve_account(
         "account_id": str(chosen.get("account_id", "")),
         "account_name": str(chosen.get("account_name", "")),
         "base_url": f"{base_uri}/restapi/v2.1/accounts/{quote(str(chosen.get('account_id', '')), safe='')}",
+        "base_uri": base_uri,
+        "user_id": str(info.get("sub", "")),
+        "user_name": str(info.get("name", "")),
+        "user_email": str(info.get("email", "")),
+        "other_accounts": [
+            f"{a.get('account_name', '?')} ({a.get('account_id', '?')})" for a in accounts if a is not chosen
+        ],
     }
     set_cached_app_token(cache_key, json.dumps(account), 3600)
     return account, None
@@ -314,9 +325,20 @@ async def validate_connection(token: str) -> tuple[bool, str]:
     if err:
         return False, err
     name = (resp.json() or {}).get("accountName") or account["account_name"]
+    user = signed_in_user(account)
     return True, (
-        f"DocuSign is connected: account '{name}' ({account['account_id']}, {fields['environment']})."
+        f"DocuSign is connected{f' as {user}' if user else ''}: account '{name}' "
+        f"({account['account_id']}, {fields['environment']})."
     )
+
+
+def signed_in_user(account: dict) -> str:
+    """``name (email)`` of the user ``/oauth/userinfo`` names, or ``""``."""
+    name = str(account.get("user_name") or "").strip()
+    email = str(account.get("user_email") or "").strip()
+    if name and email:
+        return f"{name} ({email})"
+    return name or email
 
 
 # ---------------------------------------------------------------------------
@@ -971,6 +993,28 @@ def build_tools(
             return err
         return f"Envelope {envelope_id} resent to {', '.join(str(p['email']) for p in pending)}."
 
+    # ── Identity ─────────────────────────────────────────────────────────
+
+    async def get_docusign_user() -> str:
+        """The user and account the connection acts as, from /oauth/userinfo."""
+        access, err = await _access_token(fields)
+        if err or not access:
+            return err or "Error: no DocuSign credential."
+        account, err = await resolve_account(environment, access, fields["account_id"])
+        if err or account is None:
+            return err or "Error: no DocuSign account."
+        lines = [
+            f"Signed in as: {signed_in_user(account) or '(no name or email in /oauth/userinfo)'}"
+            + (f", user id {account['user_id']}" if account.get("user_id") else ""),
+            f"Account: {account.get('account_name') or '?'} ({account.get('account_id') or '?'}), "
+            f"{environment}, base URI {account.get('base_uri') or '?'}",
+            f"Auth: {'JWT Grant' if fields['mode'] == 'jwt' else 'OAuth'}",
+        ]
+        others = account.get("other_accounts") or []
+        if others:
+            lines.append(f"Other accounts of this user: {', '.join(others)}")
+        return "\n".join(lines)
+
     # ── Templates ────────────────────────────────────────────────────────
 
     async def list_docusign_templates(search_text: str = "", count: int = 50) -> str:
@@ -1054,6 +1098,7 @@ def build_tools(
         ("resend_docusign_envelope", resend_docusign_envelope),
         ("list_docusign_templates", list_docusign_templates),
         ("create_docusign_envelope_from_template", create_docusign_envelope_from_template),
+        ("get_docusign_user", get_docusign_user),
     ):
         executor.register(name, fn)
 
@@ -1269,6 +1314,15 @@ def build_tools(
                 },
                 "required": ["template_id", "template_roles"],
             },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="get_docusign_user",
+            description=(
+                "Read who the DocuSign connection acts as: the signed-in user (name, email, user id), the "
+                "account used (name, id, environment, base URI), the auth mode and the user's other accounts."
+            ),
+            input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
         ),
     ]

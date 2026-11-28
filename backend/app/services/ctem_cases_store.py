@@ -802,8 +802,12 @@ async def merge_cases(
     actor: str,
     reason: str | None = None,
     now: datetime | None = None,
+    audit_user: Any = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
+
+    *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
+    merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -859,6 +863,25 @@ async def merge_cases(
                 at=now,
             )
         )
+        if audit_user is not None:
+            from app.services.audit import log_audit
+
+            await log_audit(
+                db,
+                user=audit_user,
+                action="merge",
+                entity_type="ctem_case",
+                entity_id=source_id,
+                entity_name=source.title[:255] if source.title else None,
+                summary=f"Merged CTEM case {source.title!r} into {target_id}",
+                details={
+                    "into": str(target_id),
+                    "actor": actor,
+                    "reason": reason,
+                    "trigger_path": source.trigger_path,
+                    "merged_at": now.isoformat(),
+                },
+            )
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned

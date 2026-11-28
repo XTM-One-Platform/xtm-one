@@ -198,6 +198,7 @@ async def test_the_purge_starts_with_the_plan_as_the_route(
             "spans": {"aikido": 168},
             "skip": ["github"],
             "module_artifacts": "keep",
+            "keep_manual": True,
         }
     ]
     # #2857: the option travels; anything but keep or remove is refused before a start.
@@ -316,15 +317,36 @@ async def test_evaluate_every_open_signal(world: SimpleNamespace, monkeypatch: p
     world.db = _Db(admin)
     seen: list[Any] = []
 
-    async def _open(_db: Any, *, organization_id: Any, user_id: Any, events: Any) -> dict[str, int]:
-        seen.append((organization_id, user_id))
-        return {"watchlist": 2, "dismissed": 1}
+    page = {
+        "evaluated": 3,
+        "counts": {"watchlist": 2, "discarded": 1},
+        "deferred": 0,
+        "total": 3,
+        "next_cursor": None,
+        "truncated": False,
+    }
+
+    async def _open(_db: Any, *, organization_id: Any, user_id: Any, events: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append((organization_id, user_id, kwargs))
+        return page
 
     monkeypatch.setattr(scope_gate, "evaluate_open", _open)
     answer = json.loads(await _handler(admin, EVALUATE_TOOL)())
-    assert answer == {"evaluated": 3, "counts": {"watchlist": 2, "dismissed": 1}}
-    assert seen == [(ORG, admin.id)]
+    assert answer == page
+    assert seen == [(ORG, admin.id, {"state": None, "limit": None, "cursor": None})]
     assert world.db.commits == 1
+    # #2882: state, limit and cursor reach the page; a bad cursor is refused with nothing committed.
+    cursor = str(uuid.uuid4())
+    await _handler(admin, EVALUATE_TOOL)(state="watchlist", limit=50, cursor=cursor)
+    assert seen[-1][2] == {"state": "watchlist", "limit": 50, "cursor": cursor}
+
+    async def _bad(*_a: Any, **_k: Any) -> Any:
+        raise ValueError("cursor must be the next_cursor a previous evaluation answered")
+
+    monkeypatch.setattr(scope_gate, "evaluate_open", _bad)
+    refused = await _handler(admin, EVALUATE_TOOL)(cursor="nope")
+    assert refused.startswith("Refused: cursor must be")
+    assert world.db.commits == 2
 
 
 async def test_evaluate_one_signal_and_the_case_owned_refusal(

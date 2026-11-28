@@ -14,28 +14,39 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /**
- * The card a ``[[WORK_ITEM:uuid]]`` marker renders in the chat: the
- * main surface of a one-off action. Read by id, so it always shows the item as
- * it is now - scheduled, running, done with its proof, blocked or missed.
+ * The card a ``[[WORK_ITEM:uuid]]`` marker renders in the chat. Read by id, so
+ * it always shows the item as it is now. A scheduled one-off gets its schedule
+ * card (scheduled, running, done with its proof, blocked or missed); any other
+ * readable work item gets the compact work-item card (#2879). Only an item the
+ * server answers 404 or 403 for is unavailable, with that reason worded.
  */
 import { Icon } from "@filigran/design-system";
 import { UnavailableCard } from "@/components/chat/UnavailableCard";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
+import { isForbiddenError } from "@/lib/api";
 import { isScheduledItem } from "@/lib/scheduled-work-items";
 import { ScheduleActions } from "./ScheduleActions";
 import { ScheduleStateBadge, ScheduledDetails } from "./ScheduledDetails";
+import { WorkItemCompactCard } from "./WorkItemCompactCard";
 
 export function ScheduledWorkItemCard({ workItemId }: { workItemId: string }) {
   const { t_i18n } = useFormatter();
-  const { data: item, isLoading, isError } = useWorkItem(workItemId);
+  const { data: item, isLoading, isError, error } = useWorkItem(workItemId);
 
   if (isLoading) {
     return <div className="my-2 h-16 animate-pulse rounded-sm border border-elevation-subtle-soft layer-1 bg-elevation-default" />;
   }
-  if (isError || !item || !isScheduledItem(item)) {
-    return <UnavailableCard message={t_i18n("This scheduled work item is no longer available.")} />;
+  if (isError || !item) {
+    return (
+      <UnavailableCard
+        message={isForbiddenError(error) ? t_i18n("You don't have access to this work item.") : t_i18n("This work item was deleted.")}
+      />
+    );
+  }
+  if (!isScheduledItem(item)) {
+    return <WorkItemCompactCard item={item} />;
   }
   return (
     // The same DS elevation surface and border as the loading state: no accent tint (UX round 3 B2, #10911).

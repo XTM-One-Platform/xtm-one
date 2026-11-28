@@ -5259,6 +5259,7 @@ async def answer_work_item(
     option: str | None = None,
     text: str | None = None,
     answered_by: str | None = None,
+    acting_as: str | None = None,
     writer: CompanyManagedWriter,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
@@ -5274,6 +5275,10 @@ async def answer_work_item(
     stays blocked on the person with its ask, nothing is dispatched (#1719);
     the same keep-waiting answer sent again (same option, same words) writes
     nothing, so a second click never stacks a second note (#2500).
+
+    *acting_as* names a component answering on the person's behalf (a boot
+    handoff, a delegated agent): stored as ``payload.answer.actor`` and the
+    note reads "ANSWERED by <acting_as> on behalf of <answered_by>" (#2891).
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5333,6 +5338,8 @@ async def answer_work_item(
             answer["text"] = words
         if answered_by:
             answer["answered_by"] = answered_by
+        if acting_as:
+            answer["actor"] = acting_as
         from app.services.decision_ask import keeps_waiting
 
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
@@ -5352,6 +5359,8 @@ async def answer_work_item(
                 db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said}"
             )
         who = f" by {answered_by}" if answered_by else ""
+        if acting_as:
+            who = f" by {acting_as} on behalf of {answered_by or 'a person'}"
         if keeps_waiting(chosen):
             # "Keep waiting" (#1719): the answer is recorded, the item stays as it
             # is, still waiting with its ask and blockers, and nothing dispatches it.
@@ -5975,12 +5984,10 @@ async def list_work_items(
         # predicate, and a disabled staleness window yields no clause rather
         # than an early return.
         readable, _ = await _workspace_tiers(db, user_id)
-        # An agent's listing also reads the items handed to it (#858) and the
-        # items filed in its fleets' workspaces (#2381).
-        query = select(WorkItem).where(
-            or_(_visible_clause(uid, readable), _handed_to_clause(reader), _fleet_member_read_clause(reader)),
-            *clauses,
-        )
+        # An agent's listing reads what its get_work_item reads (#2902): the
+        # items handed to it (#858), filed in its fleets' workspaces (#2381)
+        # and the company-managed hand-offs it owns, claims or created (#12120).
+        query = select(WorkItem).where(_visible_clause(uid, readable, reader), *clauses)
 
         if column_order is not None:
             query = query.order_by(*column_order)
@@ -6107,7 +6114,8 @@ async def count_work_items(
         visible_scope = (
             _deletable_clause(uid, is_admin, writable)
             if deletable_only
-            else _visible_clause(uid, readable)
+            # The total counts what list_work_items returns for the same reader (#2902).
+            else _visible_clause(uid, readable, reader)
         )
         count = (
             await db.execute(
@@ -6169,7 +6177,7 @@ async def count_work_items_grouped(*, group_by: str, **filters: Any) -> list[tup
         rows = (
             await db.execute(
                 select(column, total)
-                .where(_visible_clause(uid, readable), *clauses)
+                .where(_visible_clause(uid, readable, reader), *clauses)
                 .group_by(column)
                 .order_by(total.desc())
             )
