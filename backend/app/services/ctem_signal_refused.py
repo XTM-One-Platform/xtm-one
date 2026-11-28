@@ -36,6 +36,9 @@ logger = logging.getLogger(__name__)
 
 #: The Redis hash of the refused signals, one field per organization, recorder and dedupe key.
 KEY = "ctem:signals:refused"
+#: The Redis hash of the manual and agent-recorded signals a purge snapshots before its delete (#2880):
+#: no route re-reads them, so they are recorded again through the same intake once the delete is over.
+MANUAL_KEY = "ctem:signals:purge-manual"
 #: At most this many refused signals are kept; past it a refusal is not kept and its caller retries.
 MAX_KEPT = 5000
 #: How long the kept signals live without a replay (a lost store never keeps them for good).
@@ -76,27 +79,30 @@ def _entry(organization_id: uuid.UUID, signal: Any, recorded_via: str, recorded_
     )
 
 
-async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, recorded_by: str) -> bool:
-    """Keep one refused, normalized *signal* for the replay; False when it could not be kept (full, store down)."""
+async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, recorded_by: str, key: str = KEY) -> bool:
+    """Keep one refused, normalized *signal* for the replay; False when it could not be kept (full, store down).
+
+    *key* is the hash it goes to: :data:`KEY` (refused during a pause) or :data:`MANUAL_KEY` (a purge's snapshot, #2880).
+    """
     field = _field(organization_id, recorded_by, signal.dedupe_key or "")
     try:
         client = await _redis()
-        if not await client.hexists(KEY, field) and int(await client.hlen(KEY)) >= MAX_KEPT:
-            logger.warning("CTEM refused signals: %d already kept, this refusal is not kept", MAX_KEPT)
+        if not await client.hexists(key, field) and int(await client.hlen(key)) >= MAX_KEPT:
+            logger.warning("CTEM refused signals: %d already kept in %s, this one is not kept", MAX_KEPT, key)
             return False
-        await client.hset(KEY, field, _entry(organization_id, signal, recorded_via, recorded_by))
-        await client.expire(KEY, TTL_SECONDS)
+        await client.hset(key, field, _entry(organization_id, signal, recorded_via, recorded_by))
+        await client.expire(key, TTL_SECONDS)
         return True
     except Exception:
         logger.warning("CTEM refused signals: a refused signal could not be kept", exc_info=True)
         return False
 
 
-async def kept_count() -> int:
+async def kept_count(key: str = KEY) -> int:
     """How many refused signals wait for a replay; 0 when the store cannot be read."""
     try:
         client = await _redis()
-        return int(await client.hlen(KEY))
+        return int(await client.hlen(key))
     except Exception:
         return 0
 
@@ -138,8 +144,8 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
         await publish_signal_update(db, row)
 
 
-async def replay(sessions: Any = None) -> dict[str, int]:
-    """Record every kept signal now intake is open; ``{recorded, dropped, left}``. Never raises.
+async def replay(sessions: Any = None, *, key: str = KEY) -> dict[str, int]:
+    """Record every kept signal of *key* now intake is open; ``{recorded, dropped, left}``. Never raises.
 
     ``dropped``: refused for good (a ``SignalError`` other than the pause, a malformed
     entry), removed. ``left``: kept for the next replay (a pause back, a transient failure).
@@ -152,10 +158,10 @@ async def replay(sessions: Any = None) -> dict[str, int]:
         from app.core.database import async_session as sessions
     try:
         if await purge.intake_paused():
-            counts["left"] = await kept_count()
+            counts["left"] = await kept_count(key)
             return counts
         client = await _redis()
-        kept = await client.hgetall(KEY)
+        kept = await client.hgetall(key)
     except Exception:
         logger.warning("CTEM refused signals: the kept signals could not be read", exc_info=True)
         return counts
@@ -179,7 +185,7 @@ async def replay(sessions: Any = None) -> dict[str, int]:
             counts["left"] += 1
             continue
         try:
-            await client.hdel(KEY, field)
+            await client.hdel(key, field)
         except Exception:
             logger.info(
                 "CTEM refused signals: %s not removed after its replay (its dedupe key absorbs a repeat)", field

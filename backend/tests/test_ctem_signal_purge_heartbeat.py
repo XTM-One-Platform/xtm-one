@@ -80,7 +80,7 @@ class _Session:
 
 
 def _patch_steps(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _cases(sessions: Any, actor_id: Any, *, progress: Any) -> int:
+    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, **_kw: Any) -> int:
         return 0
 
     async def _signals(sessions: Any, *, progress: Any) -> int:
@@ -104,6 +104,15 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(purge, "_announce", _noop)
     monkeypatch.setattr(purge, "_hold_recompute", _noop)
     monkeypatch.setattr(ctem_signal_resync, "reraise_held", _reraise)
+
+    async def _snapshot(sessions: Any) -> dict[str, int]:
+        return {"kept": 0, "not_kept": 0}
+
+    async def _replay(sessions: Any) -> dict[str, int]:
+        return {}
+
+    monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+    monkeypatch.setattr(purge, "_replay_manual", _replay)
 
 
 @pytest.mark.asyncio

@@ -49,7 +49,12 @@ NOT_CONNECTED = "No ticketing connected"
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
+#: A Jira name is only sent when the project's priority scheme offers it
+#: (:meth:`JiraAdapter.resolve_priority`): else the severity takes the scheme's
+#: priority of the same rank (:data:`SEVERITY_RANK`), never a name Jira refuses (#2894).
 DEFAULT_JIRA_PRIORITY = {"P1": "Highest", "P2": "High", "P3": "Medium"}
+#: The rank of each severity in a priority scheme read highest first.
+SEVERITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
 DEFAULT_SERVICENOW_URGENCY = {"P1": "1", "P2": "2", "P3": "3"}
 
 
@@ -63,6 +68,7 @@ FIX_CODES = (
     "choose_servicenow_table",
     "check_servicenow_credentials",
     "relink_case",
+    "fix_ticketing_field",
 )
 
 
@@ -92,6 +98,9 @@ class TicketDraft:
     labels: tuple[str, ...] = ()
     record_type: str = ""
     link: str = ""
+    #: The case severity the priority was mapped from (``P1``..``P3``), so an
+    #: adapter can map it again onto the scheme the target accepts.
+    severity: str = ""
 
 
 @dataclass(frozen=True)
@@ -238,6 +247,7 @@ def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "
         labels=labels,
         record_type=getattr(sync, "record_type", "") or "",
         link=link,
+        severity=severity,
     )
 
 
@@ -520,6 +530,18 @@ def _mark(
 # --- Adapters ----------------------------------------------------------------
 
 
+def _jira_field_errors(resp: Any) -> dict[str, str]:
+    """The fields a Jira 400 refused (``errors`` of its body), ``{}`` for any other failure."""
+    if resp is None or getattr(resp, "status_code", 0) != 400:
+        return {}
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    errors = body.get("errors") if isinstance(body, dict) else None
+    return {str(k): str(v) for k, v in errors.items()} if isinstance(errors, dict) else {}
+
+
 class JiraAdapter:
     """Jira Cloud on the provider's REST v3 helpers (``integrations/providers/jira/_common.py``)."""
 
@@ -530,6 +552,9 @@ class JiraAdapter:
         self.headers = headers
         self.project = project
         self.status_map = status_map or {}
+        #: The priority names the project offers, per issue type, read once per
+        #: adapter (one sync pass); ``None`` when the scheme could not be read.
+        self._priorities: dict[str, list[str] | None] = {}
 
     def _browse(self, key: str) -> str:
         return f"{self.base}/browse/{key}" if key else ""
@@ -537,14 +562,100 @@ class JiraAdapter:
     async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
         from app.integrations.providers.jira._common import api3, jira_request
 
-        resp, err = await jira_request(method, f"{api3(self.base)}/{path}", action, headers=self.headers, **kwargs)
-        if err or resp is None:
+        resp, err = await jira_request(
+            method, f"{api3(self.base)}/{path}", action, headers=self.headers, expected_statuses=set(), **kwargs
+        )
+        if err or resp is None or not resp.is_success:
+            fields = _jira_field_errors(resp)
+            if fields:
+                names = ", ".join(sorted(fields))
+                raise TicketingError(
+                    err or f"Jira refused {action}: {names}",
+                    fix=f"fix the Jira field {names} in the ticketing sync settings",
+                    fix_code="fix_ticketing_field",
+                )
             raise TicketingError(
                 err or f"Jira did not answer to {action}",
                 fix="reconnect the Jira integration",
                 fix_code="reconnect_jira",
             )
         return resp.json() if resp.content else {}
+
+    async def allowed_priorities(self, issue_type: str) -> list[str] | None:
+        """The priority names the project accepts on *issue_type*, highest first.
+
+        Read from the create metadata of the project; ``[]`` when the create
+        screen has no priority field, ``None`` when the metadata cannot be read.
+        """
+        name = issue_type or "Task"
+        if name in self._priorities:
+            return self._priorities[name]
+        allowed: list[str] | None = None
+        try:
+            types = await self._call(
+                "get",
+                f"issue/createmeta/{self.project}/issuetypes",
+                f"read the issue types of {self.project}",
+                params={"maxResults": 200},
+            )
+            type_id = next(
+                (
+                    str(row.get("id"))
+                    for row in (types.get("issueTypes") or types.get("values") or [])
+                    if str(row.get("name") or "").casefold() == name.casefold()
+                ),
+                "",
+            )
+            if type_id:
+                meta = await self._call(
+                    "get",
+                    f"issue/createmeta/{self.project}/issuetypes/{type_id}",
+                    f"read the fields of {name} in {self.project}",
+                    params={"maxResults": 200},
+                )
+                allowed = []
+                for row in meta.get("fields") or meta.get("results") or meta.get("values") or []:
+                    if row.get("fieldId") == "priority" or row.get("key") == "priority":
+                        allowed = [str(v.get("name")) for v in row.get("allowedValues") or [] if v.get("name")]
+                        break
+        except TicketingError as exc:
+            logger.warning("Jira priority scheme of %s not read: %s", self.project, exc)
+        self._priorities[name] = allowed
+        return allowed
+
+    async def resolve_priority(self, draft: TicketDraft) -> str:
+        """The priority to send for *draft*: a name the project offers, or ``""`` (none sent).
+
+        The mapped name when the scheme offers it; else the scheme's priority of the
+        severity's rank (P1 the highest, P2 the next, P3 the next); nothing when the
+        scheme cannot be read or has no priority field (#2894).
+        """
+        if not draft.priority:
+            return ""
+        allowed = await self.allowed_priorities(draft.record_type)
+        if not allowed:
+            logger.warning(
+                "CTEM ticket in %s sent without a priority: the project's priority scheme %s",
+                self.project,
+                "could not be read" if allowed is None else "has no priority field",
+            )
+            return ""
+        for name in allowed:
+            if name.casefold() == draft.priority.casefold():
+                return name
+        rank = SEVERITY_RANK.get(draft.severity)
+        if rank is None:
+            logger.warning("CTEM ticket in %s: priority %r not offered, none sent", self.project, draft.priority)
+            return ""
+        chosen = allowed[min(rank, len(allowed) - 1)]
+        logger.info(
+            "CTEM ticket in %s: priority %r not offered, %s takes %r",
+            self.project,
+            draft.priority,
+            draft.severity,
+            chosen,
+        )
+        return chosen
 
     def _remote(self, issue: dict[str, Any]) -> RemoteTicket:
         status = ((issue.get("fields") or {}).get("status")) or {}
@@ -574,8 +685,9 @@ class JiraAdapter:
             "description": text_to_adf(draft.description),
             "labels": [*draft.labels, draft.correlation],
         }
-        if draft.priority:
-            fields["priority"] = {"name": draft.priority}
+        priority = await self.resolve_priority(draft)
+        if priority:
+            fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
         created = await self._call(
@@ -588,8 +700,9 @@ class JiraAdapter:
 
     async def update(self, key: str, draft: TicketDraft, *, status: str | None = None) -> RemoteTicket:
         fields: dict[str, Any] = {"summary": draft.title}
-        if draft.priority:
-            fields["priority"] = {"name": draft.priority}
+        priority = await self.resolve_priority(draft)
+        if priority:
+            fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
         await self._call("put", f"issue/{key}", f"update {key}", json={"fields": fields})
@@ -1175,15 +1288,46 @@ async def target_problem(db: AsyncSession, profile: Any) -> str | None:
     target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     record_type = (getattr(getattr(target, "sync", None), "record_type", "") or "").strip()
-    if not integration_id or not record_type:
+    if not integration_id:
         return None
     try:
         integration = await db.get(Integration, uuid.UUID(integration_id))
     except ValueError:
         return None
-    if integration is None or integration.provider != "servicenow" or record_type in SERVICENOW_TABLES:
+    if integration is None:
         return None
-    return (
-        f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
-        f"use one of {', '.join(SERVICENOW_TABLES)}"
-    )
+    if integration.provider == "servicenow" and record_type and record_type not in SERVICENOW_TABLES:
+        return (
+            f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
+            f"use one of {', '.join(SERVICENOW_TABLES)}"
+        )
+    if integration.provider == "jira":
+        return await _jira_priority_problem(db, profile)
+    return None
+
+
+async def _jira_priority_problem(db: AsyncSession, profile: Any) -> str | None:
+    """The first ``priority_map`` value the Jira project does not offer, named with the allowed ones (#2894).
+
+    Only a scheme read from the project refuses a save: a scheme that cannot be
+    read (network, credential) is logged and the save goes on.
+    """
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
+    custom = {k: str(v).strip() for k, v in (getattr(sync, "priority_map", {}) or {}).items() if str(v or "").strip()}
+    if not custom:
+        return None
+    adapter = await adapter_for(db, profile)
+    if not isinstance(adapter, JiraAdapter):
+        return None
+    allowed = await adapter.allowed_priorities(getattr(sync, "record_type", "") or "")
+    if not allowed:
+        logger.warning("Jira priority map of %s not checked: no priority scheme read", adapter.project)
+        return None
+    offered = {name.casefold() for name in allowed}
+    for severity in sorted(custom):
+        if custom[severity].casefold() not in offered:
+            return (
+                f"ticketing.sync.priority_map.{severity}: the Jira project {adapter.project} has no priority "
+                f"{custom[severity]!r}; use one of {', '.join(allowed)}"
+            )
+    return None
