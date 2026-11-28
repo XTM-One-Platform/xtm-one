@@ -22377,5 +22377,7 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI did not answer this count at the last read. It is read again at the next refresh.",
   "OpenAEV findings: {count}": "OpenAEV findings: {count}",
   "Software inventory: {count}": "Software inventory: {count}",
-  "Found by: {sources}": "Found by: {sources}"
+  "Found by: {sources}": "Found by: {sources}",
+  "Named in evidence, not in inventory": "Named in evidence, not in inventory",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold."
 }

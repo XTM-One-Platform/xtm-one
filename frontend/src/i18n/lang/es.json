@@ -22377,5 +22377,7 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "OpenCTI no respondió a este recuento en la última lectura. Se vuelve a leer en la próxima actualización.",
   "OpenAEV findings: {count}": "Hallazgos de OpenAEV: {count}",
   "Software inventory: {count}": "Inventario de software: {count}",
-  "Found by: {sources}": "Encontrado por: {sources}"
+  "Found by: {sources}": "Encontrado por: {sources}",
+  "Named in evidence, not in inventory": "Citados en la evidencia, ausentes del inventario",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts que una fuente cita en su evidencia y que el inventario de activos no contiene."
 }
