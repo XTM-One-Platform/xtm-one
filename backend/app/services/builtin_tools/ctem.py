@@ -27,7 +27,9 @@ keeps its own, so the group never offers the same function twice.
 One CTEM group (#2443): the former ``ctem_read`` (#1337) and ``ctem_repair``
 (#1778) groups are renamed into this one (``RENAMED_BUILTIN_GROUPS``). It serves
 the enriched ``get_ctem_case`` read (who opened it, why each empty section is
-empty) and the administrator read ``list_ctem_attack_surface_passes``. The
+empty), the administrator read ``list_ctem_attack_surface_passes`` and the
+administrator functions of ``ctem_admin.py`` (purge, passes now, evaluate,
+counts; #2830). The
 inventory is read with the organization inventory functions (``search_assets``),
 not here.
 """
@@ -49,11 +51,12 @@ _SOURCE = f"builtin:{CTEM_GROUP}"
 
 
 def _names() -> tuple[str, ...]:
+    from .ctem_admin import CTEM_ADMIN_TOOL_NAMES
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
     from .ctem_repair import PASSES_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
 
-    return (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL)
+    return (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL, *CTEM_ADMIN_TOOL_NAMES)
 
 
 def offers_ctem_tools(builtin_tool_ids: Any) -> bool:
@@ -209,6 +212,12 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     repair_defs, repair_exec = build_ctem_repair_tools(user_id=user_id)
     passes = next(d for d in repair_defs if d.name == PASSES_TOOL)
     executor.register(PASSES_TOOL, repair_exec.handler(PASSES_TOOL))  # type: ignore[arg-type]
+    # The administrator functions that run the loop end to end (#2830): purge, passes, evaluate, counts.
+    from .ctem_admin import build_ctem_admin_tools
+
+    admin_defs, admin_exec = build_ctem_admin_tools(user_id=user_id)
+    for name in (d.name for d in admin_defs):
+        executor.register(name, admin_exec.handler(name))  # type: ignore[arg-type]
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_scope_gate_store import TRIAGE_ACTIONS
@@ -239,6 +248,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         triage,
         *(dataclasses.replace(d, source=_SOURCE) for d in case_defs),
         dataclasses.replace(passes, source=_SOURCE),
+        *admin_defs,
     ]
     return definitions, executor
 
