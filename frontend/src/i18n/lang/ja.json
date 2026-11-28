@@ -22354,6 +22354,7 @@
   "Repository (owner/name)": "リポジトリ（owner/name）",
   "owner/name": "owner/name",
   "Webhook created. Waiting for its first delivery.": "Webhook を作成しました。最初の受信を待っています。",
+  "Sign and create the webhook": "署名して Webhook を作成",
   "Create the webhook on GitHub": "GitHub に Webhook を作成",
   "Set it up by hand": "手動で設定",
   "An administrator sets its webhook up.": "管理者が Webhook を設定します。",
@@ -22368,5 +22369,6 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, other {# 件が未接続}}",
   "Start with {source}": "{source} から始める",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "独自のソース：任意のツールが署名付き JSON を専用 URL に送信し、このパスに対応付けます。",
-  "Add a custom webhook source": "カスタム Webhook ソースを追加"
+  "Add a custom webhook source": "カスタム Webhook ソースを追加",
+  "{name} already receives unsigned deliveries ({webhooks, plural, one {# webhook} other {# webhooks}}, {triggers, plural, one {# assignment trigger} other {# assignment triggers}}). Once it has a secret, those deliveries stop being accepted until they carry the new secret.": "{name} は署名なしの配信をすでに受信しています（{webhooks, plural, other {Webhook # 件}}、{triggers, plural, other {アサインメントトリガー # 件}}）。シークレットを設定すると、新しいシークレットを付けるまでそれらの配信は受け付けられなくなります。"
 }
