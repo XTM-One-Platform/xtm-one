@@ -22114,7 +22114,7 @@
   "Purge not started": "消去を開始できませんでした",
   "Counting what the purge deletes": "消去対象を集計しています",
   "{count, plural, one {# case} other {# cases}}": "{count, plural, other {# 件のケース}}",
-  "Signal intake is paused while the purge runs: events pushed by the sources meanwhile are not recorded.": "消去の実行中はシグナルの受信が一時停止されます。その間にソースから送られたイベントは記録されません。",
+  "Signal intake is paused while the signals are deleted: events the sources push meanwhile are kept and recorded once the deletion ends.": "シグナルの削除中はシグナルの受信が一時停止されます。その間にソースから送られたイベントは保持され、削除の完了後に記録されます。",
   "Resync signals from sources after the purge": "消去後にソースからシグナルを再同期",
   "Purging all signals": "すべてのシグナルを消去しています",
   "Purge finished": "消去が完了しました",
