@@ -240,7 +240,7 @@ def job(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     seen: dict[str, Any] = {"removed": None}
 
-    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, collect: Any = None) -> int:
+    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, collect: Any = None, **_kw: Any) -> int:
         seen["collect"] = collect
         if collect is not None:
             collect.extend(artifacts.artifacts_of("c1", _history(), T0))
@@ -270,6 +270,12 @@ def job(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(purge, "_announce", _nothing)
     monkeypatch.setattr(purge, "_replay_refused", _nothing)
     monkeypatch.setattr(purge, "_hold_recompute", _nothing)
+
+    async def _snapshot(_sessions: Any) -> dict[str, int]:
+        return {"kept": 0, "not_kept": 0}
+
+    monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+    monkeypatch.setattr(purge, "_replay_manual", _nothing)
     return seen
 
 

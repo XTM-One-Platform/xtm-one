@@ -131,6 +131,20 @@ def test_the_threshold_says_where_it_comes_from() -> None:
     assert set_.record["scope"]["threshold_source"] == "policy"
 
 
+def test_a_stored_policy_without_a_scope_threshold_reads_default() -> None:
+    # A profile version is stored with model_dump, defaults included: reloaded, the policy carries
+    # scope_min_criticality in model_fields_set although it never set one (ctem.one, 28 Nov 2026).
+    stored = oc.parse_profile(_profile().model_dump(mode="json"))
+    assert "scope_min_criticality" in stored.prioritization_policy.model_fields_set
+    decision = gate.decide(stored, _cve(), primary_assets=_index(), today=TODAY)
+    assert decision.record["scope"]["threshold"] == "high"
+    assert decision.record["scope"]["threshold_source"] == "default"
+    chosen = oc.parse_profile(_profile(scope_min_criticality="medium").model_dump(mode="json"))
+    decided = gate.decide(chosen, _cve(), primary_assets=_index(), today=TODAY)
+    assert decided.record["scope"]["threshold"] == "medium"
+    assert decided.record["scope"]["threshold_source"] == "policy"
+
+
 def _fleet(count: int) -> pa.PrimaryAssetIndex:
     """*count* Windows laptops in one group linked to the workstations, one also linked directly."""
     link = pa.Link(_key(WORKSTATIONS), "rule", ("stores",))

@@ -278,10 +278,32 @@ async def read_artifact_counts(db: AsyncSession) -> dict[str, int] | None:
         return None
 
 
-async def _case_batch(db: AsyncSession, actor: Any, *, reason: str, collect: list[dict[str, Any]] | None = None) -> int:
+#: At most this many removed case ids are listed per trigger path in the job status (#2880).
+REMOVED_IDS_PER_PATH = 500
+
+
+def _note_removed(removed: dict[str, list[str]] | None, rows: list[CtemCase]) -> None:
+    """Add the ids of *rows* to *removed*, by trigger path, bounded (#2880)."""
+    if removed is None:
+        return
+    for row in rows:
+        ids = removed.setdefault(str(row.trigger_path or "unknown"), [])
+        if len(ids) < REMOVED_IDS_PER_PATH:
+            ids.append(str(row.id))
+
+
+async def _case_batch(
+    db: AsyncSession,
+    actor: Any,
+    *,
+    reason: str,
+    collect: list[dict[str, Any]] | None = None,
+    removed: dict[str, list[str]] | None = None,
+) -> int:
     """Delete the next :data:`CASE_BATCH` signal cases; how many. The caller commits.
 
-    *collect*, when given, receives the module artifacts of the cases deleted (#2857).
+    *collect*, when given, receives the module artifacts of the cases deleted (#2857);
+    *removed* the ids of the cases deleted, by trigger path (#2880).
     """
     from app.services import ctem_case_delete as case_delete
 
@@ -297,6 +319,7 @@ async def _case_batch(db: AsyncSession, actor: Any, *, reason: str, collect: lis
     await case_delete.delete_cases(db, rows, actor=actor, reason=reason, dry_run=False)
     if collect is not None:
         collect.extend(found)
+    _note_removed(removed, rows)
     return len(rows)
 
 
@@ -306,11 +329,13 @@ async def purge_cases(
     *,
     progress: Callable[[int], Awaitable[None]],
     collect: list[dict[str, Any]] | None = None,
+    removed: dict[str, list[str]] | None = None,
 ) -> int:
     """Every signal case deleted, one transaction per batch; the total.
 
     *collect* receives the module artifacts of the cases deleted (#2857); a batch
     retried after a lock wait adds its artifacts once, after its delete ran.
+    *removed* receives the deleted case ids by trigger path, once committed (#2880).
     """
     from sqlalchemy.exc import DBAPIError
 
@@ -324,10 +349,17 @@ async def purge_cases(
             async with sessions() as db:
                 actor = await db.get(User, actor_id)
                 batch: list[dict[str, Any]] | None = [] if collect is not None else None
-                done = await _case_batch(db, actor, reason="Purge of every CTEM signal (#2528)", collect=batch)
+                ids: dict[str, list[str]] | None = {} if removed is not None else None
+                done = await _case_batch(
+                    db, actor, reason="Purge of every CTEM signal (#2528)", collect=batch, removed=ids
+                )
                 await db.commit()
                 if collect is not None and batch:
                     collect.extend(batch)
+                if removed is not None and ids:
+                    for path, listed in ids.items():
+                        kept = removed.setdefault(path, [])
+                        kept.extend(listed[: max(0, REMOVED_IDS_PER_PATH - len(kept))])
         except DBAPIError as exc:
             if case_delete.is_lock_wait(exc) and tries < LOCK_RETRIES:
                 tries += 1
@@ -339,6 +371,76 @@ async def purge_cases(
             return total
         total += done
         await progress(total)
+
+
+#: How a signal came in when a person or an agent recorded it (#2880): no resync route reads it again.
+MANUAL_INTAKES: tuple[str, ...] = ("api", "tool")
+
+
+async def snapshot_manual(sessions: Any) -> dict[str, int]:
+    """Keep every manual or agent-recorded signal for its replay after the delete (#2880); the counts.
+
+    A signal recorded through the API or a tool (``recorded_via`` api or tool, any provider) has no
+    source a resync reads again: without this a purge loses it, and its case, for good. Each is kept
+    as it was recorded (same recorder, provider, subject, evidence and dedupe key) in
+    ``ctem_signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
+    reopens, so it opens or joins its case as a live record would. Never raises: a signal that cannot
+    be kept is counted ``not_kept``.
+    """
+    from app.services import ctem_signal_refused as kept_store
+
+    counts = {"kept": 0, "not_kept": 0}
+    try:
+        async with sessions() as db:
+            rows = list(
+                (
+                    await db.execute(
+                        select(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES)).order_by(CtemSignal.id)
+                    )
+                ).scalars()
+            )
+    except Exception:
+        logger.error("CTEM signal purge: the manual signals could not be read before the delete", exc_info=True)
+        raise
+    for row in rows:
+        ok = await kept_store.keep(
+            row.organization_id,
+            row,
+            recorded_via=row.recorded_via,
+            recorded_by=row.recorded_by,
+            key=kept_store.MANUAL_KEY,
+        )
+        counts["kept" if ok else "not_kept"] += 1
+    return counts
+
+
+async def count_manual(sessions: Any) -> int:
+    """How many manual or agent-recorded signals a ``keep_manual: false`` purge drops for good (#2880)."""
+    async with sessions() as db:
+        return int(
+            (
+                await db.execute(
+                    select(func.count()).select_from(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES))
+                )
+            ).scalar_one()
+        )
+
+
+async def _replay_manual(sessions: Any) -> dict[str, int]:
+    """The manual signals the snapshot kept, recorded again (#2880).
+
+    ``manual_replayed`` recorded through the intake, ``manual_not_replayed`` refused by it for
+    good, ``manual_left`` still kept (intake paused again): the background pass replays those.
+    A signal a route already brought back is the same row (same recorder and dedupe key), never a second one.
+    """
+    from app.services import ctem_signal_refused as kept_store
+
+    counts = await kept_store.replay(sessions, key=kept_store.MANUAL_KEY)
+    return {
+        "manual_replayed": int(counts.get("recorded") or 0),
+        "manual_not_replayed": int(counts.get("dropped") or 0),
+        "manual_left": int(counts.get("left") or 0),
+    }
 
 
 async def purge_signals(sessions: Any, *, progress: Callable[[int], Awaitable[None]]) -> int:
@@ -525,11 +627,14 @@ def new_status(
     spans: dict[str, int | None] | None = None,
     skip: list[str] | None = None,
     module_artifacts: str = "keep",
+    keep_manual: bool = True,
 ) -> dict[str, Any]:
     return {
         "id": job_id,
         # keep (default) or remove the module objects the purged cases created (#2857).
         "module_artifacts": module_artifacts,
+        # The manual and agent-recorded signals are recorded again after the delete (#2880), unless false.
+        "keep_manual": keep_manual,
         # The resync window per route the administrator chose (#2578), defaults filled in.
         "windows": windows if resync else None,
         # The same in hours, and the routes and passes left unticked (#2745); None: from windows.
@@ -583,12 +688,31 @@ async def run_job(
         async def signals_done(n: int) -> None:
             await mark("purge", "running", signals=n)
 
+        # #2880: no route re-reads a manual or agent-recorded signal: kept before the delete, recorded
+        # again once intake reopens. A snapshot that cannot keep every one stops the job before any delete.
+        keeping = status.get("keep_manual", True) is not False
+        if keeping:
+            snapshot = await snapshot_manual(sessions)
+            if snapshot["kept"]:
+                await mark("purge", "running", manual_kept=snapshot["kept"])
+            if snapshot["not_kept"]:
+                raise RuntimeError(
+                    f"{snapshot['not_kept']} manual signals could not be kept for their replay; nothing was deleted"
+                )
+        else:
+            dropped = await count_manual(sessions)
+            if dropped:
+                await mark("purge", "running", manual_dropped=dropped)
         removing = status.get("module_artifacts") == "remove"
         found: list[dict[str, Any]] = []
+        removed_ids: dict[str, list[str]] = {}
         if removing:
-            cases = await purge_cases(sessions, actor_id, progress=cases_done, collect=found)
+            cases = await purge_cases(sessions, actor_id, progress=cases_done, collect=found, removed=removed_ids)
         else:
-            cases = await purge_cases(sessions, actor_id, progress=cases_done)
+            cases = await purge_cases(sessions, actor_id, progress=cases_done, removed=removed_ids)
+        # #2880: which cases went, by trigger path (bounded per path; ``cases`` is the full count).
+        if removed_ids:
+            status["steps"]["purge"]["removed_case_ids"] = removed_ids
         signals = await purge_signals(sessions, progress=signals_done)
         async with sessions() as db:
             raised = await clear_raised_state(db)
@@ -605,6 +729,10 @@ async def run_job(
         status["steps"]["resume"]["state"] = "done"
         status["steps"]["resume"]["counts"].update(await _replay_refused(sessions))
         await _write_status(status)
+        replayed: dict[str, int] = await _replay_manual(sessions) if keeping else {}
+        if not status["resync"]:
+            status["steps"]["resume"]["counts"].update(replayed)
+            await _write_status(status)
 
         if status["resync"]:
             await mark("resync", "running")
@@ -642,7 +770,7 @@ async def run_job(
                 )
             finally:
                 RESYNC_BYPASS.reset(token)
-            await mark("resync", "done", **result)
+            await mark("resync", "done", **result, **replayed)
     except Exception as exc:
         from app.core.utils import format_exception_message
 
@@ -657,11 +785,7 @@ async def run_job(
             await heartbeat
         # #2857: a step still running here was cut under the job (a cancellation is no Exception):
         # it closes with the job, never a done job beside a running step.
-        cut = [name for name in STEPS if name != "resume" and status["steps"][name]["state"] == "running"]
-        for name in cut:
-            status["steps"][name]["state"] = "failed"
-        if cut and not status["error"]:
-            status["error"] = f"{cut[0]}: stopped before its end"
+        _close_running_steps(status)
         if not status["resync"] and not status["error"]:
             await _hold_recompute(sessions)
         await resume_intake()
@@ -672,11 +796,27 @@ async def run_job(
         status["step"] = "resume"
         status["state"] = "failed" if status["error"] else "done"
         status["finished_at"] = _now()
+        # #2880: a late progress write could not leave a step running in what was just closed.
+        _close_running_steps(status)
         await _write_status(status)
         await _audit(sessions, actor_id, status)
         await _release_job()
         await _announce(status)
     return status
+
+
+def _close_running_steps(status: dict[str, Any]) -> None:
+    """A step still ``running`` in a job that ended closes as ``failed`` with a reason (#2857, #2880).
+
+    Never a ``done`` job beside a ``running`` step: a step cut under the job (a cancellation, a
+    progress write that came late) says it stopped before its end; the counts it reached stay.
+    ``resume`` is closed by the job itself.
+    """
+    cut = [name for name in STEPS if name != "resume" and status["steps"][name]["state"] == "running"]
+    for name in cut:
+        status["steps"][name]["state"] = "failed"
+    if cut and not status["error"]:
+        status["error"] = f"{cut[0]}: stopped before its end"
 
 
 async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: list[dict[str, Any]]) -> dict[str, Any]:
@@ -798,12 +938,14 @@ async def start(
     spans: dict[str, int | None] | None = None,
     skip: list[str] | None = None,
     module_artifacts: str = "keep",
+    keep_manual: bool = True,
 ) -> dict[str, Any]:
     """Start a job in the background as *actor* (an administrator); its first status. :class:`PurgeBusyError` when one runs.
 
     *windows* are the resync windows already validated (``ctem_signal_resync.validate_windows``);
     *spans* and *skip* the per-source plan (``ctem_signal_resync.plan``, #2745), when one was sent.
-    *module_artifacts* is ``keep`` (default) or ``remove`` (#2857).
+    *module_artifacts* is ``keep`` (default) or ``remove`` (#2857). *keep_manual* (default true)
+    records the manual and agent-recorded signals again after the delete (#2880).
     """
     if not await _take_job():
         raise PurgeBusyError(BUSY_DETAIL)
@@ -815,6 +957,7 @@ async def start(
         spans=spans,
         skip=skip,
         module_artifacts=module_artifacts,
+        keep_manual=keep_manual,
     )
     await _write_status(status)
     task = asyncio.create_task(run_job(status, actor.id), name=f"ctem-signal-purge:{status['id']}")

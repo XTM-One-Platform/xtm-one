@@ -230,6 +230,150 @@ async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
 
 
+ITS_SCHEME = ["Blocker", "High", "Medium", "Low"]
+
+
+def _jira(scheme: list[str] | None = ITS_SCHEME) -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
+    """A Jira adapter on a fake REST: a project whose Task offers *scheme* (``None``: the metadata fails)."""
+    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    calls: list[tuple[str, str, dict]] = []
+
+    async def _call(method, path, action, **kwargs):
+        calls.append((method, path, kwargs))
+        if path.startswith("issue/createmeta/"):
+            if scheme is None:
+                raise tk.TicketingError("Jira is down", fix="reconnect", fix_code="reconnect_jira")
+            if path.endswith("/issuetypes"):
+                return {"issueTypes": [{"id": "10001", "name": "Bug"}, {"id": "10002", "name": "Task"}]}
+            return {"fields": [{"fieldId": "priority", "allowedValues": [{"name": n} for n in scheme]}]}
+        if method == "post" and path == "issue":
+            return {"key": "ITS-7"}
+        return {"key": "ITS-7", "fields": {"status": {"name": "To Do"}}}
+
+    adapter._call = _call  # type: ignore[method-assign]
+    return adapter, calls
+
+
+def _sent_priority(calls: list[tuple[str, str, dict]], method: str) -> object:
+    body = next(kw["json"] for m, path, kw in calls if m == method and path.startswith("issue") and "json" in kw)
+    return body["fields"].get("priority")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("severity", "expected"), [("P1", {"name": "Blocker"}), ("P2", {"name": "High"}), ("P3", {"name": "Medium"})]
+)
+async def test_jira_create_sends_a_priority_the_project_offers(severity, expected):
+    # #2894: no priority_map and a scheme without Highest: the severity takes the scheme's rank.
+    adapter, calls = _jira()
+    await adapter.create(tk.draft_of(_case(severity=severity), SYNC))
+    assert _sent_priority(calls, "post") == expected
+
+
+@pytest.mark.asyncio
+async def test_jira_priority_map_value_in_the_scheme_is_sent_unchanged_and_the_scheme_read_once():
+    adapter, calls = _jira()
+    sync = TicketingSync(priority_map={"P1": "high"})
+    await adapter.create(tk.draft_of(_case(severity="P1"), sync))
+    await adapter.update("ITS-7", tk.draft_of(_case(severity="P1"), sync))
+    assert _sent_priority(calls, "post") == {"name": "High"}
+    assert _sent_priority(calls, "put") == {"name": "High"}
+    assert sum(1 for _m, path, _kw in calls if path.startswith("issue/createmeta/")) == 2
+
+
+@pytest.mark.asyncio
+async def test_jira_create_sends_no_priority_when_the_scheme_cannot_be_read():
+    adapter, calls = _jira(None)
+    remote = await adapter.create(tk.draft_of(_case(severity="P1"), SYNC))
+    assert remote.key == "ITS-7"
+    assert _sent_priority(calls, "post") is None
+
+
+class _Resp:
+    def __init__(self, status: int, body: object) -> None:
+        self.status_code = status
+        self._body = body
+        self.content = b"x"
+        self.is_success = 200 <= status < 300
+
+    def json(self) -> object:
+        return self._body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "fix_code"),
+    [
+        (400, {"errors": {"priority": "The priority selected is invalid."}}, "fix_ticketing_field"),
+        (401, {"errorMessages": ["unauthorized"]}, "reconnect_jira"),
+        (400, {"errorMessages": ["bad"]}, "reconnect_jira"),
+    ],
+)
+async def test_a_jira_field_refusal_is_typed_never_a_reconnect(monkeypatch, status, body, fix_code):
+    from app.integrations.providers.jira import _common
+
+    async def _request(method, url, action, **kwargs):
+        return _Resp(status, body), f"Jira {status}"
+
+    monkeypatch.setattr(_common, "jira_request", _request)
+    with pytest.raises(tk.TicketingError) as raised:
+        await tk.JiraAdapter("https://jira.example", {}, "ITS")._call("post", "issue", "create")
+    assert raised.value.fix_code == fix_code
+    if fix_code == "fix_ticketing_field":
+        assert "priority" in raised.value.fix
+
+
+@pytest.mark.asyncio
+async def test_a_failed_jira_create_records_the_field_fix_code():
+    db, adapter, case = FakeSession(), FakeAdapter(), _case()
+    await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)
+
+    async def _refuse(key, draft, *, status=None):
+        raise tk.TicketingError("Jira refused update: priority", fix="fix priority", fix_code="fix_ticketing_field")
+
+    adapter.update = _refuse  # type: ignore[method-assign]
+    case.state = "resolved"
+    await tk.push_case_state(db, case, adapter, SYNC, now=NOW)
+    assert case.tickets[-1]["sync"]["state"] == "error"
+    assert case.tickets[-1]["sync"]["fix_code"] == "fix_ticketing_field"
+
+
+def _jira_profile(priority_map: dict[str, str]):
+    from app.services.organization_context import OrganizationProfile
+
+    return OrganizationProfile(
+        ticketing=TicketingTarget(
+            integration=str(uuid.uuid4()), project="ITS", sync=TicketingSync(priority_map=priority_map)
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(monkeypatch):
+    adapter, _calls = _jira()
+
+    async def _adapter_for(db, profile):
+        return adapter
+
+    monkeypatch.setattr(tk, "adapter_for", _adapter_for)
+    problem = await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"}))
+    assert problem and problem.startswith("ticketing.sync.priority_map.P1:")
+    assert "Blocker, High, Medium, Low" in problem
+    assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Blocker"})) is None
+    assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({})) is None
+
+
+@pytest.mark.asyncio
+async def test_settings_save_goes_on_when_the_jira_scheme_cannot_be_read(monkeypatch):
+    adapter, _calls = _jira(None)
+
+    async def _adapter_for(db, profile):
+        return adapter
+
+    monkeypatch.setattr(tk, "adapter_for", _adapter_for)
+    assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"})) is None
+
+
 def test_create_rule_follows_the_settings():
     assert tk.should_create(_case(severity="P1"), SYNC)
     assert tk.should_create(_case(severity="P2"), SYNC)
@@ -590,4 +734,5 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
         "choose_servicenow_table",
         "check_servicenow_credentials",
         "relink_case",
+        "fix_ticketing_field",
     }
