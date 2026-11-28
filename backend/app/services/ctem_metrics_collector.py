@@ -1205,6 +1205,63 @@ async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[
     return list(profile.assets_exposure), list(profile.asset_groups)
 
 
+def _asset_proven_unreachable(name: str, fields: Any, groups: list[Any]) -> bool:
+    """Whether the canonical asset *name* with its *fields* (``{field: {value: ...}}``) is proven unreachable (#2877)."""
+    from app.services.asset_reachability import UNREACHABLE, asset_reachability
+
+    flat: dict[str, Any] = {
+        key: (value.get("value") if isinstance(value, dict) else value) for key, value in (fields or {}).items()
+    }
+    flat["name"] = name
+    return asset_reachability(flat, groups)[0] == UNREACHABLE
+
+
+async def _inventory_exposed_labels(
+    db: AsyncSession | None, stack: list[dict[str, Any]], rows: tuple[list[Any], list[Any]] | None
+) -> list[str] | None:
+    """The stack labels the device inventory shows installed on an asset not proven unreachable (#2877).
+
+    The inventory evidence the scope gate reads (#2829, #2835): a product the
+    organization runs on a reachable asset, or one of unknown reachability
+    (rule 1 of :mod:`app.services.asset_reachability`), is exposed even when no
+    OpenAEV finding names it. ``None`` when the inventory cannot be read.
+    """
+    if db is None or not stack:
+        return None
+    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
+    from app.services import organization_context as org_context
+    from app.services.organization_software_store import display_name
+
+    inst = OrganizationAssetSoftware
+    try:
+        row = await org_context.current_version(db)
+        if row is None:
+            return None
+        pairs = (
+            await db.execute(
+                select(inst.vendor, inst.product, OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields)
+                .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
+                .where(inst.organization_id == row.organization_id)
+            )
+        ).all()
+    except Exception as exc:  # the inventory evidence is best-effort: the OpenAEV join still counts
+        logger.info("CTEM inventory exposure unreadable: %s", format_exception_message(exc))
+        return None
+    groups = list(rows[1]) if rows else []
+    by_label = {str(e["label"]).strip().lower(): str(e["label"]) for e in stack if e.get("label")}
+    unreachable: dict[Any, bool] = {}
+    out: set[str] = set()
+    for vendor, product, asset_id, name, fields in pairs:
+        label = by_label.get(display_name(vendor or "", product or "").lower())
+        if label is None or label in out:
+            continue
+        if asset_id not in unreachable:
+            unreachable[asset_id] = _asset_proven_unreachable(name or "", fields, groups)
+        if not unreachable[asset_id]:
+            out.add(label)
+    return sorted(out)
+
+
 def _profile_reachability(rows: tuple[list[Any], list[Any]] | None) -> dict[str, int] | None:
     """The reachability split of the profile *rows* (:func:`_profile_asset_rows`), ``None`` when none is held.
 
@@ -1295,29 +1352,50 @@ async def _aev_cve_assets(
             return by_cve
 
 
-async def _octi_named_count(
+async def _inventory_software_ids(
     client: httpx.AsyncClient,
     base_url: str,
     headers: dict[str, str],
-    layer_filter: dict[str, Any] | None,
-    names: list[str],
+    stack: list[dict[str, Any]],
+    labels: list[str],
     user_id: str,
-) -> int | None:
-    """How many vulnerabilities of the layer *layer_filter* counts carry one of *names*, ``None`` when unread."""
-    specs: list[tuple[str, list[str], dict[str, Any] | None]] = []
-    for start in range(0, len(names), _EXPOSED_NAME_CHUNK):
-        named = {"key": ["name"], "values": names[start : start + _EXPOSED_NAME_CHUNK]}
-        specs.append(
-            (
-                f"chunk{start}",
-                ["Vulnerability"],
-                {"mode": "and", "filters": [named], "filterGroups": [layer_filter] if layer_filter else []},
-            )
-        )
-    counts = await _octi_multi_counts(client, base_url, headers, specs, user_id)
-    if any(key not in counts for key, _t, _f in specs):
+) -> list[str] | None:
+    """The OpenCTI Software ids of the stack entries *labels* names, ``None`` when unread (#2877)."""
+    sub = [e for e in stack if e.get("label") in set(labels)]
+    if not sub:
+        return []
+    software, _complete, err = await _read_stack_software(client, base_url, headers, _OCTI_STACK_SOFTWARE, sub)
+    if err:
+        logger.info("CTEM exposed inventory software unavailable for user %s: %s", user_id, err)
         return None
-    return sum(counts.values())
+    return sorted({node["id"] for node in software if node.get("id") and _stack_matches(node, sub)})
+
+
+def _exposed_filter(
+    layer_filter: dict[str, Any] | None, names: list[str], software_ids: list[str]
+) -> dict[str, Any] | None:
+    """The layer's vulnerabilities named in *names* OR carried by *software_ids* (``has``); ``None`` when both empty."""
+    either: list[dict[str, Any]] = [
+        {"key": ["name"], "values": names[start : start + _EXPOSED_NAME_CHUNK]}
+        for start in range(0, len(names), _EXPOSED_NAME_CHUNK)
+    ]
+    if software_ids:
+        either.append(
+            {
+                "key": ["regardingOf"],
+                "values": [{"key": "relationship_type", "values": ["has"]}, {"key": "id", "values": software_ids}],
+            }
+        )
+    if not either:
+        return None
+    kept = [layer_filter] if layer_filter else []
+    if len(either) == 1:
+        return {"mode": "and", "filters": either, "filterGroups": kept}
+    return {
+        "mode": "and",
+        "filters": [],
+        "filterGroups": [{"mode": "or", "filters": either, "filterGroups": []}, *kept],
+    }
 
 
 async def _exposed_join(
@@ -1327,25 +1405,35 @@ async def _exposed_join(
     rows: tuple[list[Any], list[Any]] | None,
     tailored: Any,
     user_id: str,
-) -> tuple[int, int] | None:
-    """The Exposed layer's counts: ``(exposed, observed)`` of the last live layer (#12351, #2268).
+    *,
+    stack: list[dict[str, Any]] | None = None,
+    inventory_labels: list[str] | None = None,
+) -> dict[str, int] | None:
+    """The Exposed layer's counts of the last live layer (#12351, #2268, #2877).
 
-    The join: OpenAEV's CVE findings name the assets each CVE was found on.
-    ``observed`` counts the layer's vulnerabilities found on at least one
-    asset; ``exposed`` those found on at least one asset not proven
-    unreachable in the profile (:func:`~app.services.asset_reachability.unreachable_keys`;
-    an asset the profile does not hold, or of unknown reachability, stays in:
-    rule 1). A vulnerability found on no asset is not exposed: it is counted
-    apart (``observed``), never passed through (partner gap abb45061). Both
-    are OpenCTI counts of the CVE names under that layer's filter. ``None``
-    when the join cannot be made: no profile asset, OpenCTI or OpenAEV not
-    read, findings past the cap, a layer without a countable filter.
+    Two sources of evidence, joined as a union. OpenAEV's CVE findings name
+    the assets each CVE was found on; a CVE stays in when one of them is not
+    proven unreachable in the profile
+    (:func:`~app.services.asset_reachability.unreachable_keys`, rule 1). The
+    device inventory (*inventory_labels*, :func:`_inventory_exposed_labels`)
+    names the stack software installed on an asset not proven unreachable: the
+    layer's vulnerabilities of that software stay in too, so an exploitable
+    vulnerability on a reachable workstation is never "not exposed" for want
+    of a finding (#2877). A vulnerability found on no asset is not exposed
+    (partner gap abb45061).
+
+    Answers ``{exposed, observed, findings, inventory}``: ``exposed`` the
+    union, ``findings`` and ``inventory`` each source alone (the tooltip
+    split), ``observed`` the union plus the CVEs found on an unreachable
+    asset. ``None`` when the join cannot be made: no profile asset, OpenCTI
+    not read, OpenAEV connected but its findings unread or past the cap,
+    neither source available, a layer without a countable filter.
     """
-    if rows is None or not {"opencti", "openaev"} <= present:
+    if rows is None or "opencti" not in present:
         return None
     octi, aev = creds.get("opencti"), creds.get("openaev")
     inputs = (stage_facts.get("prioritization") or {}).get("funnel_inputs")
-    if not octi or not aev or not inputs:
+    if not octi or not inputs:
         return None
     basis = _exposed_basis(inputs, (tailored.get("funnel_tailored") if isinstance(tailored, dict) else None) or {})
     if basis is None:
@@ -1355,27 +1443,45 @@ async def _exposed_join(
 
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            by_cve = await _aev_cve_assets(aev[0], aev[1], client)
-            if by_cve is None:
+            with_aev = bool(aev) and "openaev" in present
+            by_cve = await _aev_cve_assets(aev[0], aev[1], client) if with_aev and aev else None
+            if with_aev and by_cve is None:
+                # Findings unread or past the cap: a partial read could drop an exposed CVE.
                 return None
-            dropped = set(unreachable_keys(by_cve, *rows))
-            exposed_names = sorted(name for name in by_cve if name not in dropped)
-            exposed = (
-                await _octi_named_count(client, octi[0], octi[1], layer_filter, exposed_names, user_id)
-                if exposed_names
-                else 0
+            software_ids = (
+                await _inventory_software_ids(client, octi[0], octi[1], stack or [], inventory_labels, user_id)
+                if inventory_labels
+                else ([] if inventory_labels is not None else None)
             )
-            observed = (
-                await _octi_named_count(client, octi[0], octi[1], layer_filter, sorted(by_cve), user_id)
-                if by_cve
-                else 0
-            )
+            if by_cve is None and not software_ids:
+                # No finding read and no inventory evidence: a 0 here would be a guess, never a count.
+                return None
+            cves = by_cve or {}
+            dropped = set(unreachable_keys(cves, *rows))
+            exposed_names = sorted(name for name in cves if name not in dropped)
+            ids = software_ids or []
+            spec: list[tuple[str, list[str], dict[str, Any] | None]] = []
+            both = bool(exposed_names) and bool(ids)
+            for key, names, with_ids in (
+                ("exposed", exposed_names, ids),
+                ("observed", sorted(cves), ids),
+                # Each source alone, only when both contribute: otherwise it is the union itself.
+                *((("findings", exposed_names, []), ("inventory", [], ids)) if both else ()),
+            ):
+                group = _exposed_filter(layer_filter, names, with_ids)
+                if group is not None:
+                    spec.append((key, ["Vulnerability"], group))
+            counts = await _octi_multi_counts(client, octi[0], octi[1], spec, user_id) if spec else {}
     except Exception as exc:  # the join is best-effort: Exposed then stays not available
         logger.warning("CTEM exposed join error (user %s): %s", user_id, format_exception_message(exc))
         return None
-    if exposed is None or observed is None:
+    if any(key not in counts for key, _t, _f in spec):
         return None
-    return exposed, max(exposed, observed)
+    out = {key: int(counts.get(key, 0)) for key in ("exposed", "observed")}
+    out["observed"] = max(out["exposed"], out["observed"])
+    out["findings"] = int(counts["findings"]) if both else (out["exposed"] if exposed_names else 0)
+    out["inventory"] = int(counts["inventory"]) if both else (out["exposed"] if ids else 0)
+    return out
 
 
 # ── Cyber collector ──────────────────────────────────────────────────────────
@@ -2506,7 +2612,7 @@ def _attach_funnel(
     stage_facts: dict[str, dict[str, Any]],
     present: set[str],
     reachability: dict[str, int] | None = None,
-    exposed: tuple[int, int] | None = None,
+    exposed: dict[str, int] | None = None,
     scope: dict[str, dict[str, Any]] | None = None,
     scope_counts: dict[str, int] | None = None,
 ) -> None:
@@ -2536,8 +2642,9 @@ def _attach_funnel(
         asset_findings=prio.get("findings_cve") if "openaev" in present else None,
         filters=_funnel_link_filters(tailored),
         reachability=reachability,
-        exposed=exposed[0] if exposed else None,
-        observed=exposed[1] if exposed else None,
+        exposed=exposed.get("exposed") if exposed else None,
+        observed=exposed.get("observed") if exposed else None,
+        exposed_sources={k: exposed[k] for k in ("findings", "inventory") if k in exposed} if exposed else None,
         business=(scope_counts or {}).get("business"),
         business_scope=(scope or {}).get("business"),
         policy=(scope_counts or {}).get("policy"),
@@ -2576,6 +2683,10 @@ async def build_posture_for_user(
     asset_rows = await _profile_asset_rows(db) if vertical == VERTICAL_CYBER else None
     reachability = _profile_reachability(asset_rows)
     scope = await _funnel_scope(db, stack) if vertical == VERTICAL_CYBER else None
+    # The device inventory's evidence for the Exposed layer (#2877), read in the same DB phase.
+    inventory_labels = (
+        await _inventory_exposed_labels(db, stack, asset_rows) if vertical == VERTICAL_CYBER and asset_rows else None
+    )
 
     creds: dict[str, tuple[str, dict[str, str]] | None] = {}
     for provider in dict.fromkeys(p for p, _ in collectors):
@@ -2662,7 +2773,9 @@ async def build_posture_for_user(
             disc["threat_informed_coverage_pct"] = pct(len(covered_t), len(threat))
         if tailored is not None and "opencti" in present:
             stage_facts.setdefault("prioritization", {}).update(tailored)
-        exposed = await _exposed_join(creds, stage_facts, present, asset_rows, tailored, user_id)
+        exposed = await _exposed_join(
+            creds, stage_facts, present, asset_rows, tailored, user_id, stack=stack, inventory_labels=inventory_labels
+        )
         _attach_funnel(stage_facts, present, reachability, exposed, scope, scope_counts)
 
     logger.info(

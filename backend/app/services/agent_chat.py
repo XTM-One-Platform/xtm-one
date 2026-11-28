@@ -5177,6 +5177,14 @@ async def run_agent_chat(
                 acting_admin=bool(getattr(user_record, "is_admin", False)),
             )
             composite.add_tools(wi_defs, wi_exec)
+            # An administrator's decision delegation offers its answer tool (#2878).
+            from app.services.builtin_tools.decision_delegate import (
+                build_decision_delegate_tools,
+                holds_delegation,
+            )
+
+            if await holds_delegation(db, agent.id):
+                composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
 
         # --- Cross-run shared-state tools (built-in, opt-in) ---
         if "shared_state" in agent_builtin_tool_ids:

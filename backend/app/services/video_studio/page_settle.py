@@ -109,6 +109,10 @@ _MOST_SPANS = 20
 EMPTY_MARK = " (empty)"
 
 
+#: The steps that bring another browser tab to front.
+_TAB_STEPS = frozenset({"switch_tab", "close_tab"})
+
+
 def until_settled(step: Any, events: list[dict]) -> bool:
     """Whether a ``wait`` *step* holds until its page settled: its ``until_settled``, else whether the step before it
     (its markers aside) was a click that opened another page or switched a tab - logged in *events*."""
@@ -129,14 +133,15 @@ def opened_page(event: dict) -> bool:
     if event.get("action") == "goto":
         return True
     navigated = bool(event.get("url_before")) and event.get("url") != event.get("url_before")
-    return navigated or bool(event.get("tab"))
+    # A browser tab it opened, or a tab step, shows another page (#2856).
+    return navigated or bool(event.get("tab")) or bool(event.get("tab_opened")) or event.get("action") in _TAB_STEPS
 
 
 def _same_route(event: dict) -> bool:
     """Whether a click's address changed in its query or fragment alone (``?layout=radial``): a view's state kept in
     its address, the page itself kept."""
     before, after = event.get("url_before"), event.get("url")
-    if event.get("action") == "goto" or event.get("tab") or not before or not after:
+    if event.get("action") == "goto" or event.get("tab") or event.get("tab_opened") or not before or not after:
         return False
     a, b = urlsplit(str(before)), urlsplit(str(after))
     return (a.scheme, a.netloc, a.path.rstrip("/")) == (b.scheme, b.netloc, b.path.rstrip("/"))

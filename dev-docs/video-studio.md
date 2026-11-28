@@ -32,10 +32,21 @@ what it gates, what it keeps and what turning it off removes are in
 
 ## Capture: a recording
 
+Browser tabs. A take records one browser context and follows its tabs: a
+step that opens a tab (a `target=_blank` link, `window.open`) is followed,
+the screencast moving to that tab on the take's clock, its event logging
+`tab_opened`, `tabs` (titles) and `tab_index`. `switch_tab` brings a tab back
+to front as it was left, with no reload (`tab` index, `url_contains` or
+`title_contains`); `close_tab` closes the tab in front and records the tab
+before it. The checks read a tab step as a navigation (`page_settle`), the
+camera stays wide over it, and a `window` frame draws a tab strip above its
+address bar (`plan_tab_track`). A take of one tab logs and plans what it did
+before.
+
 `record_take` drives a `TakeScript` (`spec.py`): a start URL, up to 200 steps
 (`goto`, `click`, `double_click`, `right_click`, `type`, `press`, `hover`,
 `drag`, `wheel`, `scroll`, `select`, `wait`, `wait_for`, `highlight`, `pause`,
-`marker`), a viewport (1600x900) and
+`marker`, `switch_tab`, `close_tab`), a viewport (1600x900) and
 a pixel ratio (1, 1.5, 2 default: a recording is sharp on a screen
 insert of a 4K render - 1.5 is the balance for a 1080p video, 1 the smoothest
 capture; a recording too small for its quad fails the render as a `soft
