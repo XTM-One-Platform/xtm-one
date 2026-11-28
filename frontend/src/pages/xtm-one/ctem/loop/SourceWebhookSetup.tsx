@@ -12,7 +12,7 @@
  *   "Check delivery".
  * A reader sees the line saying what is missing, without controls.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -180,6 +180,23 @@ export function SourceWebhookSetup({
   const [manual, setManual] = useState(!github);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [impact, setImpact] = useState<{ webhooks: number; triggers: number } | null>(null);
+  // Keyboard focus follows the confirmation: onto "Sign and create" when it shows, back to "Create" on Cancel, never
+  // to the page body when the button it was on is disabled or unmounted (#2854, UX round 1 B1).
+  const createRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const backToCreate = useRef(false);
+  useEffect(() => {
+    if (impact) {
+      confirmRef.current?.focus();
+    } else if (backToCreate.current) {
+      backToCreate.current = false;
+      createRef.current?.focus();
+    }
+  }, [impact]);
+  const cancelSign = () => {
+    backToCreate.current = true;
+    setImpact(null);
+  };
   const hook = (managed?.webhooks ?? []).find((w) => w.target === "integration");
   const check = () => {
     setMessage(null);
@@ -288,6 +305,7 @@ export function SourceWebhookSetup({
           </span>
           <span className="flex h-9 items-center gap-2">
             <Button
+              ref={createRef}
               disabled={!target.trim() || create.isPending || !!impact}
               onClick={() => createWebhook(false)}
               data-testid="ctem-path-source-webhook-create"
@@ -313,10 +331,16 @@ export function SourceWebhookSetup({
             </span>
           </span>
           <span className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={create.isPending} onClick={() => createWebhook(true)} data-testid="ctem-path-source-webhook-confirm-sign">
+            <Button
+              ref={confirmRef}
+              size="sm"
+              disabled={create.isPending}
+              onClick={() => createWebhook(true)}
+              data-testid="ctem-path-source-webhook-confirm-sign"
+            >
               {t_i18n("Sign and create the webhook")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setImpact(null)} data-testid="ctem-path-source-webhook-cancel-sign">
+            <Button variant="ghost" size="sm" onClick={cancelSign} data-testid="ctem-path-source-webhook-cancel-sign">
               {t_i18n("Cancel")}
             </Button>
           </span>
