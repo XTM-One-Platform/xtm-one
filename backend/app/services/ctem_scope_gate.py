@@ -128,6 +128,13 @@ class SignalFacts:
     cve_kev: bool = False
     #: #2631: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     score_lookup: str = ""
+    #: #2829: the fixed versions OpenCTI holds on the signal's CVEs (one per release branch), read by the
+    #: store when the evidence names none and a CVE reached inventory software with no version proven.
+    cve_fixes: tuple[str, ...] = ()
+    #: #2829: where they came from: ``opencti_remediates`` or ``course_of_action`` (``""`` when none).
+    cve_fix_source: str = ""
+    #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    fix_lookup: str = ""
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -679,6 +686,30 @@ def evidence_branch_fixes(evidence: dict[str, Any]) -> list[str]:
     return found
 
 
+#: #2829: ``reconcile.fixed_version_source`` values: the evidence, OpenCTI's ``remediates`` Software,
+#: a Course of Action naming a version, or nothing known.
+FIX_SOURCE_EVIDENCE = "evidence"
+FIX_SOURCE_REMEDIATES = "opencti_remediates"
+FIX_SOURCE_COURSE_OF_ACTION = "course_of_action"
+FIX_SOURCE_NONE = "none"
+
+
+def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
+    """#2829: the fixed versions the gate checks a versionless reference on, and where they came from (pure).
+
+    The evidence's own (:func:`evidence_branch_fixes`) first; else the ones the store read from
+    OpenCTI (``remediates`` Software, else a Course of Action); else ``([], "none")``, and a
+    versionless reference stays unverified (#2747).
+    """
+    found = evidence_branch_fixes(facts.evidence)
+    if found:
+        return found, FIX_SOURCE_EVIDENCE
+    read = [v for v in dict.fromkeys(str(f).strip()[:100] for f in facts.cve_fixes) if v]
+    if read and facts.cve_fix_source in {FIX_SOURCE_REMEDIATES, FIX_SOURCE_COURSE_OF_ACTION}:
+        return read, facts.cve_fix_source
+    return [], FIX_SOURCE_NONE
+
+
 def resolve(
     profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None = None
 ) -> Resolution:
@@ -750,7 +781,7 @@ def resolve(
     if primary_assets is not None:
         refs = list(dict.fromkeys([*software, *out.products]))
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=evidence_branch_fixes(facts.evidence) or None
+            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None
         )
         out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow)
     if out.products and not narrow:
@@ -998,6 +1029,7 @@ def decide(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )
     incomplete = not resolution.resolved and any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
+    fixes, fix_source = signal_fixes(facts)
     # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
     # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
     unproven_reach = (
@@ -1041,6 +1073,11 @@ def decide(
             # #2523: the software read from OpenCTI for a threat subject, and how that read went.
             "threat_software": list(facts.threat_software),
             "threat_lookup": threat_lookup,
+            # #2829: the fixed versions a versionless reference was checked on, where they came from,
+            # and how the OpenCTI fix read went ("" when the store took none).
+            "fixed_versions": fixes,
+            "fixed_version_source": fix_source,
+            "fix_lookup": facts.fix_lookup or None,
             "hosted_under": resolution.hosted_domains,
             "primary_assets": resolution.primary_assets,
             "inventory_links_read": bool(primary_assets is not None and primary_assets.loaded),
@@ -1112,6 +1149,9 @@ def decide(
     if unverified:
         # #2628: a CVE reached only through inventory software whose running version nobody
         # verified (no asset key; #2777: a typed software row proves presence only) is a candidate, never a case.
+        # #2829: when the OpenCTI fix read failed, the store retries it (``recheck_lookup_failed``).
+        if facts.fix_lookup and facts.fix_lookup not in LOOKUP_SETTLED:
+            record["incomplete"] = True
         return done(
             "to_validate",
             "version not verified: the CVE matched inventory software only, no running version proven",
