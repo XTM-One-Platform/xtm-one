@@ -1658,6 +1658,15 @@ def apply_polled_ci(
     return out, done
 
 
+def recently_polled_ids(now_mono: float) -> list[uuid.UUID]:
+    """The items this process read within :data:`CI_POLL_QUIET_SECONDS` of *now_mono*.
+
+    The pass leaves them out of its query, so a full window of items read on the
+    previous pass never hides the next ones (#2919).
+    """
+    return [item_id for item_id, at in _ci_polled.items() if now_mono - at < CI_POLL_QUIET_SECONDS]
+
+
 def _parse_time(value: Any) -> datetime | None:
     """An aware datetime from an ISO-8601 text (``Z`` accepted), ``None`` otherwise. Pure."""
     if not isinstance(value, str) or not value:
@@ -1876,6 +1885,10 @@ async def poll_pull_request_ci(now: datetime | None = None) -> dict:
         return counts
     now = now or _now()
     now_mono = time.monotonic()
+    # Left out in SQL, before the window's limit: what the Python filters below
+    # refuse anyway would otherwise fill the window, oldest first, and starve the
+    # item parked last (#2919).
+    recently_polled = recently_polled_ids(now_mono)
     try:
         async with async_session() as db:
             rows = (
@@ -1892,8 +1905,10 @@ async def poll_pull_request_ci(now: datetime | None = None) -> dict:
                             ),
                             WorkItem.action_mode.is_(None),
                             WorkItem.user_id.is_not(None),
+                            or_(WorkItem.needs_human.is_not(True), WorkItem.status == "open"),
                             WorkItem.last_activity_at <= now - timedelta(seconds=CI_POLL_MIN_AGE_SECONDS),
                             cast(WorkItem.payload, Text).ilike('%"pull_requests"%'),
+                            *([WorkItem.id.not_in(recently_polled)] if recently_polled else []),
                         )
                         .order_by(WorkItem.last_activity_at.asc())
                         .limit(CI_POLL_MAX_ITEMS * 4)
