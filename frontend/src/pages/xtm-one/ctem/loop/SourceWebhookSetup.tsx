@@ -224,7 +224,7 @@ export function SourceWebhookSetup({
           <span className="flex w-40 shrink-0 flex-col gap-1">
             <Label id={`${ids.scope}-label`}>{t_i18n("Where")}</Label>
             <Select value={scope} onValueChange={(v) => setScope(v as "repo" | "org")}>
-              <SelectTrigger id={ids.scope} aria-labelledby={`${ids.scope}-label`} data-testid="ctem-path-source-webhook-scope">
+              <SelectTrigger id={ids.scope} aria-labelledby={`${ids.scope}-label`} className="w-full" data-testid="ctem-path-source-webhook-scope">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

@@ -201,7 +201,7 @@ function FeedChips({
   const { t_i18n } = useFormatter();
   const ordered = [...feeds].sort((a, b) => Number(b.path === pathId) - Number(a.path === pathId));
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="ctem-path-source-feeds">
+    <span className="flex min-h-8 min-w-0 flex-wrap items-center gap-1.5" data-testid="ctem-path-source-feeds">
       {ordered.map((f) => {
         const current = f.path === pathId;
         if (!current && onOpenPath) {
