@@ -1425,7 +1425,6 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     cached: it judges only these members.
     """
     from app.services.ctem_cases_view import ViewerView
-    from app.services.organizations import get_primary
 
     vertical = normalize_vertical(vertical)
     out = SourceRead()
@@ -1452,13 +1451,27 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     for issue in opened:
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
-    signal_ids = wanted.get("signal") or []
-    primary = await get_primary(db) if signal_ids else None
-    if primary is not None:
-        for issue in await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=signal_ids):
-            view.issues[issue.member_id] = issue
-            view.open_ids.add(issue.member_id)
+    for issue in await signal_member_issues(db, user_id, wanted.get("signal") or []):
+        view.issues[issue.member_id] = issue
+        view.open_ids.add(issue.member_id)
     return view
+
+
+async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+    """The signal members *ids* (bare signal ids) *user_id* may read, with their facts, read now (#2839).
+
+    What :func:`read_view` puts in ``view.issues`` for a signal on a case, for the given signals
+    only: a signal that joined a case after a cached view was built is read here, never empty.
+    No id, or no primary organization: nothing is read.
+    """
+    from app.services.organizations import get_primary
+
+    if not ids:
+        return []
+    primary = await get_primary(db)
+    if primary is None:
+        return []
+    return await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=list(ids))
 
 
 def with_primary_assets(

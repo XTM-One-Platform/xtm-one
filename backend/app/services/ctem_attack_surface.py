@@ -335,18 +335,23 @@ def _declared(profile: Any) -> _Declared:
 def declared_match(declared: dict[str, Any], host: str, ip: str = "") -> tuple[Any, str]:
     """The declared asset an observed *host* (and its *ip*) is, with the key kind that matched.
 
-    ``(None, "")`` when none. A bare hostname matches only a name whose first label equals it
-    and that lies under an owned domain of the index.
+    ``(None, "")`` when none. An IP key matches only an observed name under an owned domain of
+    the index, or the address itself: another name a provider reports on a declared address
+    (reverse DNS of a shared hosting IP, another tenant's name) stays foreign. A bare hostname
+    matches only a name whose first label equals it and that lies under an owned domain.
     """
     by = getattr(declared, "by", {})
+    domains = getattr(declared, "domains", [])
     key = host_key(host)
     if key and key in declared:
         return declared[key], by.get(key, "name")
-    for ip_key in _ip_keys(ip) if ip else []:
-        if ip_key in declared:
-            return declared[ip_key], by.get(ip_key, "ip")
+    # The address itself, or a name under an owned domain; any other name on the address stays foreign.
+    if ip and key and (key in _ip_keys(ip) or _owned_domain(key, domains)):
+        for ip_key in _ip_keys(ip):
+            if ip_key in declared:
+                return declared[ip_key], by.get(ip_key, "ip")
     hostnames = getattr(declared, "hostnames", {})
-    if key and "." in key and hostnames and _owned_domain(key, getattr(declared, "domains", [])):
+    if key and "." in key and hostnames and _owned_domain(key, domains):
         asset = hostnames.get(key.split(".", 1)[0])
         if asset is not None:
             return asset, "hostname"

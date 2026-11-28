@@ -193,8 +193,12 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
         seen.update(kw)
         return [_row(ref=f"h{i}.example.com") for i in range(150)]
 
+    async def _count(_db: object, **_kw: object) -> int:
+        return 150
+
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(signals, "select_signals", _select)
+    monkeypatch.setattr(signals, "count_selected", _count)
 
     async def _decide(_db, _user):
         return "decide"
@@ -226,7 +230,14 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
         )
         unknown = await http.post("/api/v1/ctem-signals/triage", json={"action": "delete", "ids": [str(uuid.uuid4())]})
     assert ok.status_code == 200, ok.text
-    assert ok.json() == {"matched": 150, "counts": {"changed": 150, "skipped": 0, "discarded": 150}}
+    assert ok.json() == {
+        "matched": 150,
+        "handled": 150,
+        "total": 150,
+        "counts": {"changed": 150, "skipped": 0, "discarded": 150},
+        "next_cursor": None,
+        "truncated": False,
+    }
     assert seen["recorded_by"] is None and seen["state"] == "to_validate"
     assert both.status_code == 422 and unknown.status_code == 422
 

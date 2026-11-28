@@ -391,11 +391,35 @@ async def viewer_view(
     """
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
+    if members:
+        view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
     async with timed("signals"):
         signals = await signal_members(db, user_id) | await source_signal_members(db, seen)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
+
+
+async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: list[str]) -> ViewerView:
+    """*view* with the facts of the signal members of *members* it lacks, read now (#2839).
+
+    A signal's facts (CVE, scores, assets, first seen) live in ``view.issues``, filled when the view
+    was built: a signal that joined the case after that (a cached or an older generation's view)
+    would render empty. The missing ones are read fresh into a copy; the cached view is never
+    changed, and nothing is read when no signal member is missing.
+    """
+    prefix = f"{SIGNAL_SOURCE}:"
+    missing = [m for m in members if m.startswith(prefix) and m not in view.issues]
+    if not missing:
+        return view
+    from app.services import ctem_cases_source as source
+
+    async with timed("signal-facts"):
+        fresh = await source.signal_member_issues(db, user_id, [m[len(prefix) :] for m in missing])
+    if not fresh:
+        return view
+    read = {issue.member_id: issue for issue in fresh}
+    return replace(view, issues={**view.issues, **read}, open_ids=view.open_ids | set(read))
 
 
 def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
@@ -631,6 +655,8 @@ async def _stale_view(
     view = await _older_view(client, user_id, vertical, generation)
     if view is None or _age_seconds(view) > VIEW_TTL_SECONDS:
         return None
+    # A signal member is not judged by the older view (#2839): it may have joined the case after it,
+    # so its facts are absent there; :func:`viewer_view` reads the missing ones fresh.
     product = [m for m in members if not m.startswith(f"{SIGNAL_SOURCE}:")]
     if not all(m in view.issues or m in view.unavailable for m in product):
         return None

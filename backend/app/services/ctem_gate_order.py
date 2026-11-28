@@ -270,7 +270,7 @@ def missing_case_message(subject: str) -> str:
 UNCHECKED_CASE_CLAIM_MESSAGE = (
     "this gate card says another case tracks part of the exposure, and no existing case id is cited in "
     "blocked_reason: the platform cannot check that case exists. Cite its id in blocked_reason, or, when "
-    "record_ctem_signal was refused or not yet recorded, write the exposure as pending with its retry item "
+    "record_ctem_signal was refused or not yet recorded, write the exposure as pending "
     "instead of tracked in a case"
 )
 

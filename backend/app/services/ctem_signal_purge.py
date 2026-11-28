@@ -11,9 +11,11 @@ run in a strict order, one job at a time on the platform:
    live trigger and PIR playbook, the OpenAEV, Aikido, GitHub and GitLab
    deliveries, webhook sources, every scheduled pass, the API and the agent tools)
    is refused with :class:`ctem_signals.SignalIntakePausedError` (a neutral, retryable
-   refusal, #2820), so nothing records a signal while step 2 deletes. The pause is lifted
-   as soon as step 2 ends (#2820), so live intake runs during the resync; the scheduled
-   passes skip their tick for the whole job (:func:`job_running`).
+   refusal, #2820), so nothing records a signal while step 2 deletes; the refused signal
+   is kept (``ctem_signal_refused``, #2821) and recorded once the pause lifts. The pause
+   covers step 2 only: it is lifted as soon as step 2 ends (#2820), the kept signals are
+   replayed then, and live intake runs during the resync; the scheduled passes skip
+   their tick for the whole job (:func:`job_running`).
 2. **Purge.** The cases a signal opened or joined (a signal names it, or its
    history or members say a signal did) are deleted :data:`CASE_BATCH` at a time
    through ``ctem_case_delete.delete_cases``: members, history, open work items,
@@ -26,8 +28,9 @@ run in a strict order, one job at a time on the platform:
    through the signal upsert, which the purge empties.
 3. **Resync**, only when the administrator asked for it (``ctem_signal_resync``),
    beside live intake: a live delivery and its replay meet on the same dedupe key.
-4. **Resume intake**, always, also when step 2 or 3 failed (a no-op when step 2
-   already lifted it); the failure is reported in the job status and the audit row.
+4. **End the job**, always, also when step 2 or 3 failed: intake is resumed if step 2
+   did not get to lift the pause, the kept signals are replayed, and the failure is
+   reported in the job status and the audit row.
 
 Sources and their configuration (trigger paths, webhook sources, exclusions) and
 the case-opening switch are never touched. One audit row for the job: the actor,
@@ -178,6 +181,22 @@ async def resume_intake() -> None:
         await client.delete(PAUSE_KEY)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not lifted in Redis (its TTL ends it)", exc_info=True)
+
+
+async def _replay_refused(sessions: Any) -> dict[str, int]:
+    """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``, ``left`` when any
+    stays kept for the next replay, #2849). Never raises."""
+    from app.services import ctem_signal_refused
+
+    try:
+        done = await ctem_signal_refused.replay(sessions)
+    except Exception:
+        logger.warning("CTEM signal purge: the refused signals were not replayed (the passes retry)", exc_info=True)
+        return {}
+    counts = {"replayed": done["recorded"], "dropped": done["dropped"]} if done["recorded"] or done["dropped"] else {}
+    if done.get("left"):
+        counts["left"] = done["left"]
+    return counts
 
 
 # ── what the purge removes ──────────────────────────────────────────────
@@ -494,6 +513,10 @@ async def run_job(
         # live delivery and the resync's replay of the same object meet on the same recorder and dedupe key.
         # The job lock still holds the scheduled passes and a second purge out until the job ends.
         await resume_intake()
+        # #2821: what the delete step refused is recorded now, before the resync.
+        status["steps"]["resume"]["state"] = "done"
+        status["steps"]["resume"]["counts"].update(await _replay_refused(sessions))
+        await _write_status(status)
 
         if status["resync"]:
             await mark("resync", "running")
@@ -547,6 +570,9 @@ async def run_job(
         if not status["resync"] and not status["error"]:
             await _hold_recompute(sessions)
         await resume_intake()
+        if status["steps"]["resume"]["state"] != "done":
+            # The job failed before step 2 lifted the pause: the refused signals are replayed now (#2821).
+            status["steps"]["resume"]["counts"].update(await _replay_refused(sessions))
         status["steps"]["resume"]["state"] = "done"
         status["step"] = "resume"
         status["state"] = "failed" if status["error"] else "done"

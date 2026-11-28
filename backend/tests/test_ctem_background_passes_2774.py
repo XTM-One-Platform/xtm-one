@@ -49,6 +49,7 @@ def test_main_starts_and_stops_the_ctem_task() -> None:
 
 def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
     assert [name for name, _ in passes.PASSES] == [
+        "refused-signal replay",
         "case expiry",
         "new-signal recheck",
         "signal inbox",

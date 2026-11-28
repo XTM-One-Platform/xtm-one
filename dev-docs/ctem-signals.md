@@ -321,6 +321,18 @@ routes and the durable inbox pass it, the provider route passes
 `oauth_default`) and records nothing for a source that integration was taken
 off (`integration_excluded`, cached like the path exclusions).
 
+An integration used on a webhook listener that has no secret or no delivery yet shows its
+one next step under its row in the path drawer (`SourceWebhookSetup`): for GitHub, an
+administrator creates the webhook through the integration
+(`POST /integrations/{id}/github-webhooks` with `org` for an organization webhook,
+`events` `dependabot_alert` and `code_scanning_alert`, `ensure_secret` generating the
+integration's `webhook_secret` when it has none, kept in its encrypted config only), then
+asks GitHub for a test delivery (`/github-webhooks/{hook_id}/ping`). By hand: the payload
+URL, the secret generated once and shown once (`/github-webhooks/secret`, refused 409
+once a secret is set), the content type, the events and the GitHub settings link. The
+drawer header counts the sources waiting for their webhook and those not connected; a
+source not connected shows Connect on its row.
+
 ## 3. Model (`ctem_signals`, migration `c826ctemsignals1`)
 
 One row per `(organization_id, recorded_by, dedupe_key)`.
@@ -646,6 +658,21 @@ order:
    delete step ends (#2820), so live intake runs during the resync, and a live
    delivery and the resync's replay of the same source object meet on the same
    recorder and dedupe key (one row, its sightings merged).
+   A refused signal is kept (#2821, `app.services.ctem_signal_refused`): normalized,
+   in the Redis hash `ctem:signals:refused`, one field per organization, recorder and
+   dedupe key (the latest sighting wins), at most 5,000 and 7 days. The refusal then
+   reads `the signal is kept and recorded automatically once intake reopens ... do not
+   retry it`, the exception carries `kept` true, the API's 503 detail `kept`, and
+   `record_ctem_signal(s)` answer `kept` instead of `Refused`. Right after the delete
+   step lifts the pause (and at the end of a job that failed before), the job replays
+   them through `record_signal` and the scope gate, so each case opens or joins as
+   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`, and
+   `left` when some stay kept); the CTEM background passes replay too (first pass), so
+   a pause a lost pod left to its TTL is drained. A replay drops a kept signal only on a
+   deterministic refusal (a `SignalError` other than the pause, or a malformed kept
+   entry); any other failure (database, lock timeout, scope gate, publish) keeps it,
+   counted `left`, for the next replay within the 7 days (#2849). A store that is full
+   or unreachable falls back to the retryable refusal. No agent files a retry work item: none has a consumer.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
    the whole job (`ctem_signal_purge.job_running`: a job of this process, the

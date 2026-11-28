@@ -81,6 +81,24 @@ _PARTNER_TASK: ContextVar[bool] = ContextVar("a2a_partner_task", default=False)
 _PARTNER_PRINCIPAL: ContextVar[PartnerPrincipal | None] = ContextVar("a2a_partner_principal", default=None)
 
 
+def _register_listener_resets() -> None:
+    """Keep the scope off the event bus (#2841).
+
+    An event a partner task raises (a work item it cancels, a signal it records)
+    is heard by listeners that start internal work: platform-event assignment
+    runs, flows, task watches. That work reacts to the event; it is not a hop of
+    the task, so it runs outside the scope, its audit and builder surface its own.
+    The task's own hops (a consult, a transfer, a delegation, an assignment it
+    starts with ``delegate_to_assignment``) never go through the bus and keep it."""
+    from app.services.event_bus import reset_for_listeners
+
+    reset_for_listeners(_PARTNER_TASK, False)
+    reset_for_listeners(_PARTNER_PRINCIPAL, None)
+
+
+_register_listener_resets()
+
+
 @contextlib.contextmanager
 def partner_task_scope(active: bool = True, *, principal: PartnerPrincipal | None = None) -> Iterator[None]:
     """Scope in which the work answers an A2A partner's task; a no-op when *active* is false.
