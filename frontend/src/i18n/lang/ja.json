@@ -22381,5 +22381,7 @@
   "Found by: {sources}": "検出元: {sources}",
   "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Jira 連携のアカウントに、チケット管理プロジェクトで課題を作成する権限を付与してください。",
   "Ticketing project not usable": "チケット管理プロジェクトを使用できません",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "設定 > 組織でチケット管理プロジェクトを修正するか、連携のアカウントにそのプロジェクトで課題を作成する権限を付与してください。"
+  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "設定 > 組織でチケット管理プロジェクトを修正するか、連携のアカウントにそのプロジェクトで課題を作成する権限を付与してください。",
+  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "連携のアカウントは {project} に課題を作成できません。Jira でその権限を付与するか、別のプロジェクトを選択してください。",
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。"
 }

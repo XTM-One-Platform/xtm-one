@@ -22381,5 +22381,7 @@
   "Found by: {sources}": "Trouvé par : {sources}",
   "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Accordez au compte de l’intégration Jira le droit de créer des tickets dans le projet de ticketing.",
   "Ticketing project not usable": "Projet de ticketing inutilisable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrigez le projet de ticketing dans Paramètres > Organisation, ou accordez au compte de l’intégration le droit d’y créer des tickets."
+  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrigez le projet de ticketing dans Paramètres > Organisation, ou accordez au compte de l’intégration le droit d’y créer des tickets.",
+  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "Le compte de l’intégration ne peut pas créer de tickets dans {project}. Accordez-lui cette permission dans Jira, ou choisissez un autre projet.",
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} n’existe pas ou ne peut pas être lu avec le compte de l’intégration. Choisissez un autre projet."
 }
