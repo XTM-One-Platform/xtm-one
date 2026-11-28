@@ -244,8 +244,13 @@ _STEP_ACTIONS = frozenset(
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     }
 )
+#: Steps that change which browser tab the take records (#2856): one context, so a tab opened by a step keeps the
+#: session; the take records whichever tab is in front.
+TAB_ACTIONS = frozenset({"switch_tab", "close_tab"})
 #: Steps that point at an element of the page.
 LOCATOR_ACTIONS = frozenset(
     {"click", "double_click", "right_click", "drag", "type", "hover", "select", "wait_for", "highlight"}
@@ -349,6 +354,8 @@ class TakeStep(_Strict):
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     ]
     #: A CSS or Playwright selector (``text=``, ``role=``, ``#id``, ``.class``).
     selector: str | None = Field(None, max_length=500)
@@ -404,6 +411,11 @@ class TakeStep(_Strict):
     zoom: bool | None = None
     #: ``goto``: the page it opens starts from a clean state (:class:`PageReset`; ``true`` the default one).
     reset_state: bool | PageReset | None = None
+    #: ``switch_tab``: the tab brought to front, by its index in opening order (0: the take's first tab), or the
+    #: first open tab whose address or title holds ``url_contains`` / ``title_contains``.
+    tab: int | None = Field(None, ge=0, le=20)
+    url_contains: str | None = Field(None, min_length=1, max_length=500)
+    title_contains: str | None = Field(None, min_length=1, max_length=200)
 
     @property
     def wait_seconds(self) -> float:
@@ -462,6 +474,13 @@ class TakeStep(_Strict):
             raise ValueError("scroll needs by (pixels), to (top / bottom) or an element to scroll into view")
         if action == "marker" and not self.label:
             raise ValueError("marker needs a label")
+        picked = (self.tab is not None) + (self.url_contains is not None) + (self.title_contains is not None)
+        if picked and action != "switch_tab":
+            raise ValueError(
+                "tab, url_contains and title_contains go with a switch_tab: they name the tab it brings to front"
+            )
+        if action == "switch_tab" and picked != 1:
+            raise ValueError("switch_tab names one tab: tab (its index, 0 the first), url_contains or title_contains")
         return self
 
 
