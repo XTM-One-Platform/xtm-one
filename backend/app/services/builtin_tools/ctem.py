@@ -225,8 +225,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     triage = ToolDefinition(
         name=TRIAGE_TOOL,
         description=(
-            "Dismiss, restore or re-check CTEM signals by ids or filter; case-opening signals "
-            "are skipped. dry_run: preview only. One page per call: pass next_cursor back until it is null."
+            "Dismiss, restore or re-check CTEM signals by ids or filter (case-opening ones skipped); "
+            "dry_run previews. Paged by next_cursor."
         ),
         input_schema={
             "type": "object",
@@ -236,8 +236,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
                 "state": {"type": "string", "enum": list(SIGNAL_STATES)},
                 "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
                 "dry_run": {"type": "boolean"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "Rows per page (200)."},
-                "cursor": {"type": "string", "description": "next_cursor of the previous page."},
+                "limit": {"type": "integer", "maximum": 2000},
+                "cursor": {"type": "string"},
             },
             "required": ["action"],
         },
