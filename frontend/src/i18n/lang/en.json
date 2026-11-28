@@ -22369,6 +22369,5 @@
   "Start with {source}": "Start with {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.",
   "Add a custom webhook source": "Add a custom webhook source",
-  "Case: {title}": "Case: {title}",
-  "Case: {title} ({facts})": "Case: {title} ({facts})"
+  "Case: {title}": "Case: {title}"
 }

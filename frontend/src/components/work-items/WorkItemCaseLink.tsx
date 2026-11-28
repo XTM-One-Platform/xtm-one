@@ -19,24 +19,25 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * to the case page, in the app. The backend derives the case from the gate key
  * and sends it only when the reader may read it (`item.ctem_case`), so the
  * button never leads to a 404. The case page's Back returns to the item.
- * Beside it, the case row (#2876): "Case: <title> (<priority>, <state>)" and its
- * SLA due date, so the person deciding sees which case the decision is about.
+ * Beside it, the case row (#2876): "Case: <title>" with the same urgency and
+ * state chips as the case page header, and, while the case is open, the shared
+ * SLA countdown with "SLA due <date>" in its tooltip (UX round 1 on #2881, B1-B4).
  */
 import { Icon } from "@filigran/design-system";
 import { Link, useLocation } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
-import type { CtemCasePriority, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
+import { isOpenCaseState, type CtemCasePriority, type CtemCaseSeverity, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
-import { CASE_PRIORITY_LABEL, CASE_STATE_LABEL } from "@/pages/xtm-one/ctem/cases-shared";
+import { cn } from "@/lib/utils";
+import { CaseUrgencyChip, slaCountdown, slaSentence } from "@/pages/xtm-one/ctem/case-loop";
+import { CASE_PRIORITY_LABEL, CASE_STATE_LABEL, CaseStateChip } from "@/pages/xtm-one/ctem/cases-shared";
 import type { WorkItem, WorkItemCtemCase } from "@/types";
 
-/** The English labels of the case's priority and state, in that order, the unknown ones left out. Pure. */
-function caseFacts(kase: Pick<WorkItemCtemCase, "priority" | "state">): string[] {
-  const priority = kase.priority ? CASE_PRIORITY_LABEL[kase.priority as CtemCasePriority] : undefined;
-  const state = kase.state ? CASE_STATE_LABEL[kase.state as CtemCaseState] : undefined;
-  return [priority, state].filter((label): label is string => Boolean(label));
-}
+const SEVERITIES: ReadonlySet<string> = new Set(["P1", "P2", "P3"]);
 
 /** The ask's links without the ones that open *kase* (the agent linked it too). Pure. */
 export function linksWithoutCase<T extends { url: string }>(links: readonly T[], kase: WorkItemCtemCase | null | undefined): T[] {
@@ -47,20 +48,18 @@ export function linksWithoutCase<T extends { url: string }>(links: readonly T[],
 export function WorkItemCaseLink({ item }: { item: WorkItem }) {
   const { t_i18n, intl } = useFormatter();
   const location = useLocation();
+  const now = useNow();
   const kase = item.ctem_case;
   if (!kase) return null;
-  const facts = caseFacts(kase)
-    .map((label) => t_i18n(label))
-    .join(", ");
-  const row = kase.title
-    ? facts
-      ? t_i18n("Case: {title} ({facts})", { title: kase.title, facts })
-      : t_i18n("Case: {title}", { title: kase.title })
-    : null;
-  const due = kase.sla_due_at ? intl.formatDate(kase.sla_due_at, { dateStyle: "medium", timeStyle: "short" }) : null;
+  const severity = kase.severity && SEVERITIES.has(kase.severity) ? (kase.severity as CtemCaseSeverity) : null;
+  const priority = kase.priority && kase.priority in CASE_PRIORITY_LABEL ? (kase.priority as CtemCasePriority) : null;
+  const state = kase.state && kase.state in CASE_STATE_LABEL ? (kase.state as CtemCaseState) : null;
+  // The countdown runs only while the case is worked in, as on every other case surface.
+  const countdown = isOpenCaseState(kase.state) ? slaCountdown(kase.sla_due_at, now) : null;
+  const dueDate = kase.sla_due_at ? intl.formatDate(kase.sla_due_at, { dateStyle: "medium", timeStyle: "short" }) : null;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="work-item-case">
-      <Button asChild className="gap-1.5">
+    <div className="flex min-w-0 items-center gap-3" data-testid="work-item-case">
+      <Button asChild className="shrink-0 gap-1.5">
         <Link
           to={kase.path}
           state={{ backTo: `${location.pathname}${location.search}`, backLabel: "Back to the work item" }}
@@ -70,16 +69,39 @@ export function WorkItemCaseLink({ item }: { item: WorkItem }) {
           {t_i18n("Open the case")}
         </Link>
       </Button>
-      {row && (
-        <span className="content-compact min-w-0 truncate text-default-primary" title={row} data-testid="work-item-case-title">
-          {row}
-        </span>
-      )}
-      {due && (
-        <span className="content-caption shrink-0 text-default-secondary" data-testid="work-item-case-sla">
-          {t_i18n("SLA due {date}", { date: due })}
-        </span>
-      )}
+      {/* One flex child beside the button: a wrap lands under the title, never under the button. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        {kase.title && (
+          <span className="min-w-0 max-w-full" data-testid="work-item-case-title">
+            <TruncatedText text={t_i18n("Case: {title}", { title: kase.title })} className="content-compact text-default-primary" />
+          </span>
+        )}
+        {(severity || priority) && (
+          <span className="shrink-0" data-testid="work-item-case-urgency">
+            <CaseUrgencyChip severity={severity} priority={(priority ?? "low") as CtemCasePriority} />
+          </span>
+        )}
+        {state && (
+          <span className="shrink-0" data-testid="work-item-case-state">
+            <CaseStateChip state={state} />
+          </span>
+        )}
+        {countdown && (
+          <Tip content={dueDate ? t_i18n("SLA due {date}", { date: dueDate }) : null}>
+            <span
+              tabIndex={0}
+              className={cn(
+                "content-caption shrink-0",
+                countdown.late ? "text-feedback-error-primary" : "text-default-secondary",
+                TIP_WRAP_FOCUS_RING,
+              )}
+              data-testid="work-item-case-sla"
+            >
+              {slaSentence(countdown, t_i18n, intl.locale)}
+            </span>
+          </Tip>
+        )}
+      </div>
     </div>
   );
 }
