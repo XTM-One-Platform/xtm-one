@@ -20426,7 +20426,6 @@
   "The last sync failed.": "La dernière synchronisation a échoué.",
   "Check the ticketing integration in the settings.": "Vérifiez l’intégration de ticketing dans les paramètres.",
   "Reconnect the Jira integration.": "Reconnectez l’intégration Jira.",
-  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Corrigez le projet de ticketing dans les paramètres : il n’existe pas ou ne peut pas être lu.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Associez un statut Jira à ce statut de cas dans les paramètres de synchronisation du ticketing.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Choisissez une table ServiceNow prise en charge dans les paramètres de ticketing.",
   "Check the ServiceNow credentials.": "Vérifiez les identifiants ServiceNow.",
@@ -22383,9 +22382,5 @@
   "Open the work item": "Ouvrir l’élément de travail",
   "This work item was deleted.": "Cet élément de travail a été supprimé.",
   "You don't have access to this work item.": "Vous n’avez pas accès à cet élément de travail.",
-  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Accordez au compte de l’intégration Jira le droit de créer des tickets dans le projet de ticketing.",
-  "Ticketing project not usable": "Projet de ticketing inutilisable",
-  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrigez le projet de ticketing dans Paramètres > Organisation, ou accordez au compte de l’intégration le droit d’y créer des tickets.",
-  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "Le compte de l’intégration ne peut pas créer de tickets dans {project}. Accordez-lui cette permission dans Jira, ou choisissez un autre projet.",
-  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} n’existe pas ou ne peut pas être lu avec le compte de l’intégration. Choisissez un autre projet."
+  "Case: {title}": "Cas : {title}"
 }
