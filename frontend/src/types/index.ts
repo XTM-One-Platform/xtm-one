@@ -5833,6 +5833,8 @@ export interface CtemFunnelLayer {
   reason?: string | null;
   /** The reachability split of the profile assets, on the Exposed layer (`services/asset_reachability.py`). */
   reachability?: CtemFunnelReachability | null;
+  /** Exposed (#2877): the count each evidence source finds alone (OpenAEV findings, the device inventory); they overlap, the count is their union. */
+  sources?: { findings?: number | null; inventory?: number | null } | null;
   /** Business impact (#1980): the primary assets reached and the inventory assets supporting them. */
   primary_assets?: number;
   supporting_assets?: number;
@@ -6564,12 +6566,6 @@ export interface WorkItemCtemCase {
   id: string;
   title: string;
   state: string | null;
-  /** The case's priority as the case page shows it (#2876): critical, high, medium or low. */
-  priority?: string | null;
-  /** The loop severity, when the case has one (#2876). */
-  severity?: string | null;
-  /** The SLA due date, ISO 8601, when the case has one (#2876). */
-  sla_due_at?: string | null;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }
