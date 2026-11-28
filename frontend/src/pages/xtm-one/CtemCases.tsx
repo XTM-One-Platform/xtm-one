@@ -44,8 +44,7 @@ import { QuickFilterChips } from "@/components/ui/quick-filter-chips";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
 import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
-import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
+import { CatchUpCell } from "./ctem/CatchUpCell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -346,18 +345,7 @@ export default function CtemCases() {
         const catchUp = wait ? null : caseCatchUp(c);
         const catchUpLabel = catchUp ? caseCatchUpLabel(catchUp, t_i18n) : null;
         if (catchUp && catchUpLabel) {
-          const hint = caseCatchUpHint(catchUp, t_i18n);
-          return (
-            <Tip content={hint}>
-              <span
-                tabIndex={0}
-                className={cn("block max-w-[14rem]", TIP_WRAP_FOCUS_RING, catchUp.kind === "spent" && "text-feedback-warning-primary")}
-                data-testid={catchUp.kind === "spent" ? "ctem-case-waits-on-spent" : "ctem-case-waits-on-queued"}
-              >
-                <span className="block truncate">{catchUpLabel}</span>
-              </span>
-            </Tip>
-          );
+          return <CatchUpCell reading={catchUp} label={catchUpLabel} hint={caseCatchUpHint(catchUp, t_i18n)} />;
         }
         if (!wait) return <span className="text-default-secondary">-</span>;
         // Never the raw `by`: a person by name, a role or policy in words, else "a person" (UX r1 B3 on #1515).
