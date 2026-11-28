@@ -10669,7 +10669,6 @@
   "Exact: {tool}": "Exact : {tool}",
   "Instruction": "Instruction",
   "View the run": "Voir l'exécution",
-  "This scheduled work item is no longer available.": "Cet élément de travail planifié n'est plus disponible.",
   "Coming up": "À venir",
   "Open in Schedule": "Ouvrir dans Planification",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Rien à venir. Demandez à cet agent, dans un chat, de faire quelque chose plus tard, ou donnez-lui une assignation planifiée.",
@@ -22368,5 +22367,8 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, one {# non connectée} other {# non connectées}}",
   "Start with {source}": "Commencer par {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "Une source à vous : n’importe quel outil envoie du JSON signé à sa propre URL, reliée à ce chemin.",
-  "Add a custom webhook source": "Ajouter une source webhook personnalisée"
+  "Add a custom webhook source": "Ajouter une source webhook personnalisée",
+  "Open the work item": "Ouvrir l’élément de travail",
+  "This work item was deleted.": "Cet élément de travail a été supprimé.",
+  "You don't have access to this work item.": "Vous n’avez pas accès à cet élément de travail."
 }
