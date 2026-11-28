@@ -376,12 +376,32 @@ export function useCreateGitHubWebhook() {
       events: string[];
       target?: "integration" | "assignment";
       assignment_id?: string;
+      /** An organization webhook: `repo` is then the organization login (#2822). */
+      org?: boolean;
+      /** Generate the integration's webhook secret first when it has none (#2822). */
+      ensure_secret?: boolean;
     }
   >({
     mutationFn: ({ integrationId, ...body }) =>
       api.post(`/integrations/${integrationId}/github-webhooks`, body),
     onSuccess: (_data, vars) =>
       qc.invalidateQueries({ queryKey: ["github-webhooks", vars.integrationId] }),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Asks GitHub for a test delivery (a ping) on a managed webhook (#2822). */
+export function usePingGitHubWebhook() {
+  return useMutation<void, Error, { integrationId: string; hookId: number }>({
+    mutationFn: ({ integrationId, hookId }) => api.post(`/integrations/${integrationId}/github-webhooks/${hookId}/ping`, {}),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Generates the integration's webhook secret, answered once, for a webhook made by hand on GitHub (#2822). */
+export function useGenerateGitHubWebhookSecret() {
+  return useMutation<{ webhook_secret: string }, Error, { integrationId: string }>({
+    mutationFn: ({ integrationId }) => api.post(`/integrations/${integrationId}/github-webhooks/secret`, {}),
     meta: { suppressGlobalErrorToast: true },
   });
 }

@@ -30,6 +30,7 @@ import {
   passIntegrationIds,
 } from "@/lib/organization-profile";
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
+import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
 import { EvidenceHealthRunAsRow } from "./EvidenceHealthRunAsRow";
 import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
@@ -40,6 +41,7 @@ import {
   connectHref,
   connectNeedsAdmin,
   isWebhookListener,
+  noDeliveryYet,
   profilePassField,
   sourceKey,
   sourceState,
@@ -89,15 +91,18 @@ function SourceIntegrationRows({
         const state = integrationState(i);
         const name = i.id === "oauth_default" ? t_i18n("OAuth default app") : i.name;
         return (
-          <li
-            key={i.id}
-            className="col-span-4 grid grid-cols-subgrid items-center"
+          <li key={i.id} className="col-span-4 grid grid-cols-subgrid gap-y-1.5">
+          <div
+            // One centre line for every cell of the row, the name included (#2822): each cell is a flex box of one height.
+            className="col-span-4 grid min-h-8 grid-cols-subgrid items-center [&>*]:flex [&>*]:min-h-8 [&>*]:items-center"
             data-testid="ctem-path-source-integration-row"
             data-integration={i.id}
             data-state={state}
           >
             <Tip content={name}>
-              <span className="min-w-0 truncate font-medium" data-testid="ctem-path-source-integration-name">{name}</span>
+              <span className="min-w-0 font-medium" data-testid="ctem-path-source-integration-name">
+                <span className="min-w-0 truncate">{name}</span>
+              </span>
             </Tip>
             <span className={cn("min-w-0 break-words", state !== "connected" && "text-default-secondary")} data-testid="ctem-path-source-integration-state">
               {t_i18n(INTEGRATION_STATE_LABEL[state])}
@@ -117,6 +122,13 @@ function SourceIntegrationRows({
                 testId="ctem-path-source-integration-use"
               />
             )}
+          </div>
+          {/* Its one next step, on its own row, full width (#2822): never a status alone. */}
+          {needsWebhookSetup(i) && (
+            <div className="col-span-4">
+              <SourceWebhookSetup source={source} integration={i} isAdmin={isAdmin} />
+            </div>
+          )}
           </li>
         );
       })}
@@ -132,7 +144,8 @@ function ConfigSection({ title, testId, children }: { title: string; testId: str
       data-testid={testId}
       aria-label={title}
     >
-      <h3 className="pt-1.5 font-medium">{title}</h3>
+      {/* The title sits on the centre line of the section's first row (#2822): rows are 2rem high. */}
+      <h3 className="flex min-h-8 items-center font-medium">{title}</h3>
       <div className="flex min-w-0 flex-col gap-1.5">{children}</div>
     </section>
   );
@@ -218,7 +231,12 @@ function FeedChips({
             aria-current={current ? "true" : undefined}
           >
             {current && <Icon name="check" size={16} className="text-feedback-info-primary" aria-hidden />}
-            <Chip label={f.label} severity={current ? "info" : "neutral"} className="max-w-none shrink-0 whitespace-nowrap" />
+            {/* The full label in the tooltip when the chip is cut (#2822). */}
+            <Tip content={f.label}>
+              <span className="inline-flex min-w-0">
+                <Chip label={f.label} severity={current ? "info" : "neutral"} className="max-w-none shrink-0 whitespace-nowrap" />
+              </span>
+            </Tip>
             {current && <span className="sr-only">{t_i18n("This path")}</span>}
           </span>
         );
@@ -330,13 +348,25 @@ export function SourceConfig({
   return (
     <div className="flex flex-col" data-testid="ctem-path-source" data-provider={source.provider} data-kind={source.kind} data-state={state}>
       <div className="flex flex-col gap-0.5 pb-2.5 content-compact" data-testid="ctem-path-source-header">
-        {source.event && <p>{t_i18n(source.event)}</p>}
+        {/* The event is on the row already (#2822): a webhook listener's header says what it does now, in its state's words. */}
+        {source.event && !webhookListener && <p>{t_i18n(source.event)}</p>}
+        {webhookListener && (
+          <p className="text-default-secondary" data-testid="ctem-path-source-honest-state">
+            {state === "waiting"
+              ? t_i18n("It records nothing until a signed webhook from one of its integrations reaches XTM One.")
+              : state === "bound" && noDeliveryYet(source)
+                ? t_i18n("On, but no delivery has reached XTM One yet.")
+                : state === "bound"
+                  ? t_i18n("Each delivery from its integrations is recorded as it arrives.")
+                  : t_i18n("Off: no integration is used on it.")}
+          </p>
+        )}
         {provisioned && state !== "not_connected" && (
           <p className="text-default-secondary">
             {t_i18n("XTM One provisions this source in its platform when you turn it on, as the run-as user you pick. Fleets and agents never turn it off.")}
           </p>
         )}
-        {source.kind === "listener" && !provisioned && state !== "not_connected" && (
+        {source.kind === "listener" && !provisioned && !webhookListener && state !== "not_connected" && (
           <p className="text-default-secondary">{t_i18n("A live listener runs while its integration is connected.")}</p>
         )}
       </div>
@@ -443,7 +473,7 @@ export function SourceConfig({
                   ? t_i18n("Turning off Provisioned stops all of them.")
                   : passField
                     ? t_i18n("Turning off the scheduled pass stops all of them.")
-                    : t_i18n("Turning it off stops all of them.")}
+                    : t_i18n("It feeds each of these paths.")}
               </span>
             </span>
           )}
@@ -451,7 +481,7 @@ export function SourceConfig({
             // One path alone: "Use on this path" never asks (#2784).
             <LabelledSwitch
               label={t_i18n("Use on this path")}
-              note={feeds.length > 1 ? t_i18n("Taking it off this path keeps it on for the others.") : undefined}
+              note={feeds.length > 1 ? t_i18n("Off here, it still feeds the other paths.") : t_i18n("It feeds this path only.")}
               checked={!source.excluded}
               disabled={!isAdmin || saving}
               onCheckedChange={toggleUse}

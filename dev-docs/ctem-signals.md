@@ -321,6 +321,18 @@ routes and the durable inbox pass it, the provider route passes
 `oauth_default`) and records nothing for a source that integration was taken
 off (`integration_excluded`, cached like the path exclusions).
 
+An integration used on a webhook listener that has no secret or no delivery yet shows its
+one next step under its row in the path drawer (`SourceWebhookSetup`): for GitHub, an
+administrator creates the webhook through the integration
+(`POST /integrations/{id}/github-webhooks` with `org` for an organization webhook,
+`events` `dependabot_alert` and `code_scanning_alert`, `ensure_secret` generating the
+integration's `webhook_secret` when it has none, kept in its encrypted config only), then
+asks GitHub for a test delivery (`/github-webhooks/{hook_id}/ping`). By hand: the payload
+URL, the secret generated once and shown once (`/github-webhooks/secret`, refused 409
+once a secret is set), the content type, the events and the GitHub settings link. The
+drawer header counts the sources waiting for their webhook and those not connected; a
+source not connected shows Connect on its row.
+
 ## 3. Model (`ctem_signals`, migration `c826ctemsignals1`)
 
 One row per `(organization_id, recorded_by, dedupe_key)`.

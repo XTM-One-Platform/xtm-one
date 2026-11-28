@@ -27,6 +27,7 @@
  */
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { Chip, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
@@ -71,6 +72,8 @@ import {
   sourceKey,
   sourceStateIcon,
   noDeliveryYet,
+  connectHref,
+  connectNeedsAdmin,
 } from "./signal-sources";
 
 function providerName(provider: string): string {
@@ -222,6 +225,7 @@ export function SignalPathSourcesSheet({
     );
 
   const status = path ? pathStatus(path) : null;
+  const navigate = useNavigate();
   // Every source of the path, a provider with no integration here included: the detail is where it is found (#2506).
   const rows: SourceTableRow[] = (path?.sources ?? []).map((source) => ({
     key: sourceKey(source),
@@ -233,6 +237,16 @@ export function SignalPathSourcesSheet({
     integrations: sourceIntegrationList(source, platformSources, integrations),
     runAs: runAsUsers(source, platformSources),
   }));
+  // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
+  const waitingCount = rows.filter((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source))).length;
+  const notConnectedCount = rows.filter((r) => r.state === "not_connected").length;
+  const missing = [
+    ...(waitingCount
+      ? [t_i18n("{count, plural, one {# source waiting for its webhook} other {# sources waiting for their webhook}}", { count: waitingCount })]
+      : []),
+    ...(notConnectedCount ? [t_i18n("{count, plural, one {# not connected} other {# not connected}}", { count: notConnectedCount })] : []),
+  ];
+  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source)));
   const columns: DataTableColumn<SourceTableRow>[] = [
     {
       key: "name",
@@ -265,6 +279,8 @@ export function SignalPathSourcesSheet({
       key: "kind",
       header: "Kind",
       hideable: true,
+      // One word repeated on most rows (#2822): one click away in Columns, never drawn by default.
+      defaultHidden: true,
       // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). The kind word
       // alone fits 96 px and wraps whole when longer; its spare width went to Integrations (UX advisory A5 on #2741).
       width: 96,
@@ -324,7 +340,23 @@ export function SignalPathSourcesSheet({
       width: 160,
       sortValue: (row) => STATE_RANK[row.state],
       csv: (row) => t_i18n(rowStateLabel(row)),
-      cell: (row) => <SourceStatus row={row} platformSources={platformSources} />,
+      // A source not connected shows its next step on its row (#2822): Connect, never a passive word.
+      cell: (row) =>
+        row.state === "not_connected" && (isAdmin || !connectNeedsAdmin(row.source)) ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(connectHref(row.source));
+            }}
+            data-testid="ctem-path-source-row-connect"
+          >
+            {t_i18n("Connect")}
+          </Button>
+        ) : (
+          <SourceStatus row={row} platformSources={platformSources} />
+        ),
     },
     {
       key: "count_30d",
@@ -420,18 +452,31 @@ export function SignalPathSourcesSheet({
               <div className="flex min-w-0 flex-col gap-1">
                 <h2 className="title-sm">{t_i18n(path.label)}</h2>
                 {path.description && <p className="content-compact text-default-secondary">{t_i18n(path.description)}</p>}
-                <span>
+                <span className="flex flex-wrap items-center gap-2">
                   <Chip label={pathStatusLabel(path, t_i18n)} severity={PATH_STATUS_TONE[status]} data-testid="ctem-path-sources-status" />
+                  {/* What is missing, in a few words, and where to start (#2822). */}
+                  {missing.length > 0 && (
+                    <span className="content-compact text-default-secondary" data-testid="ctem-path-sources-missing">
+                      {missing.join(", ")}
+                    </span>
+                  )}
+                  {firstToFix && isAdmin && (
+                    <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
+                      {t_i18n("Start with {source}", { source: firstToFix.name })}
+                    </Button>
+                  )}
                 </span>
               </div>
             </div>
             {/* The panel's own action sits in its header beside Close, out of the table toolbar (UX round 1 on #2509, B4). */}
             <span className="flex shrink-0 items-center gap-2">
               {isAdmin && (
-                <Button variant="secondary" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
-                  <Icon name="plus" size={16} aria-hidden />
-                  {t_i18n("Add a signed webhook")}
-                </Button>
+                <Tip content={t_i18n("A source of your own: any tool posts signed JSON to its own URL, mapped to this path.")}>
+                  <Button variant="ghost" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
+                    <Icon name="plus" size={16} aria-hidden />
+                    {t_i18n("Add a custom webhook source")}
+                  </Button>
+                </Tip>
               )}
               <Button variant="ghost" size="sm" onClick={onClose} data-testid="ctem-path-sources-close">
                 <Icon name="x" size={16} aria-hidden />
