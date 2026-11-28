@@ -69,8 +69,15 @@ def trigger(monkeypatch):
 
     async def _trigger(payload: dict) -> dict:
         assignment = SimpleNamespace(
-            id=uuid.uuid4(), agent_id=uuid.uuid4(), name="Supervise", enabled=True, delay=None,
-            timeout_seconds=300, max_iterations=None, user_id=uuid.uuid4(), run_as_user_id=None,
+            id=uuid.uuid4(),
+            agent_id=uuid.uuid4(),
+            name="Supervise",
+            enabled=True,
+            delay=None,
+            timeout_seconds=300,
+            max_iterations=None,
+            user_id=uuid.uuid4(),
+            run_as_user_id=None,
             is_company_managed=True,
         )
         agent = SimpleNamespace(enabled=True, name="Supervisor", max_iterations=None)
