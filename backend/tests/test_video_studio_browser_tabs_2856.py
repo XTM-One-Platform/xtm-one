@@ -153,6 +153,75 @@ async def test_close_tab_returns_to_the_tab_before_and_a_missing_tab_is_named() 
         await recorder.run_step(4, TakeStep.model_validate({"action": "close_tab"}))
 
 
+class _Mouse:
+    """A page's mouse whose click opens *opens* in the context, as a ``target=_blank`` link under the pointer."""
+
+    def __init__(self, context: _Context, opens: _Tab | None) -> None:
+        self.context, self.opens = context, opens
+
+    async def move(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def click(self, *_args: Any, **_kwargs: Any) -> None:
+        if self.opens is not None:
+            self.context.open(self.opens)
+
+
+def _pointed(recorder: capture._Recorder, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pointer step's point found at once and the cursor already on it."""
+
+    async def target(_step: TakeStep) -> capture.pointer.Target:
+        return capture.pointer.Target((10.0, 10.0), {"x": 0.0, "y": 0.0, "width": 20.0, "height": 20.0})
+
+    async def move_to(_x: float, _y: float) -> None:
+        return None
+
+    monkeypatch.setattr(recorder, "_target", target)
+    monkeypatch.setattr(recorder, "move_to", move_to)
+
+
+async def test_a_tab_a_pointer_step_opens_is_followed_by_that_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder, _rb, context, first, screen = _recorder()
+    _pointed(recorder, monkeypatch)
+    # A tab the page opened by itself before the step (window.open from a script) is not the step's.
+    stale = _Tab("https://s.example/popup", "Popup")
+    context.open(stale)
+    second = _Tab("https://b.example/groupings/7", "Grouping 7")
+    cast(Any, first).mouse = _Mouse(context, second)
+    step = TakeStep.model_validate({"action": "click", "at": {"x": 10, "y": 10}, "hover_ms": 0})
+    assert capture.drives_pointer(step)
+    await recorder.run_step(1, step)
+    event = recorder.events[-1]
+    assert event["tab_opened"] == {"index": 1, "url": "https://b.example/groupings/7"}
+    assert recorder.page is second and recorder.tabs == [first, second]
+    assert screen.switched == [(second, 2560, 1440)]
+    # Nothing left queued for the next step.
+    assert await recorder.follow_new_tab() == {}
+
+
+async def test_a_tab_opened_before_a_step_is_dropped_when_it_starts() -> None:
+    recorder, _rb, context, first, _screen = _recorder()
+    context.open(_Tab("https://s.example/popup", "Popup"))
+    await recorder.run_step(1, TakeStep.model_validate({"action": "marker"}))
+    assert await recorder.follow_new_tab() == {} and recorder.page is first and recorder.tabs == [first]
+
+
+async def test_close_tab_records_the_tab_opened_before_the_closed_one() -> None:
+    recorder, _rb, context, first, _screen = _recorder()
+    second = _Tab("https://b.example/groupings/7", "Grouping 7")
+    third = _Tab("https://c.example/reports/3", "Report 3")
+    for tab in (second, third):
+        context.open(tab)
+        await recorder.follow_new_tab()
+    await recorder.run_step(2, TakeStep.model_validate({"action": "switch_tab", "tab": 1}))
+    await recorder.run_step(3, TakeStep.model_validate({"action": "close_tab"}))
+    assert second.closed and recorder.page is first and recorder.tabs == [first, third]
+    assert recorder.events[-1]["tab_index"] == 0
+    # The first tab closed: the one after it, now first, is recorded.
+    await recorder.run_step(4, TakeStep.model_validate({"action": "close_tab"}))
+    assert first.closed and recorder.page is third and recorder.tabs == [third]
+
+
 def test_switch_tab_names_exactly_one_tab() -> None:
     with pytest.raises(ValidationError, match="names one tab"):
         TakeStep.model_validate({"action": "switch_tab"})
