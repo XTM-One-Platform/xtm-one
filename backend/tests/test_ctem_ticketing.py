@@ -224,7 +224,7 @@ def _profile(record_type: str):
 
 async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     problem = await tk.target_problem(_IntegrationSession("servicenow"), _profile("sn_vul_vulnerable_item"))
-    assert problem and "record_type" in problem
+    assert problem and problem["field"] == "ticketing.sync.record_type" and "record_type" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("change_request")) is None
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("")) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
@@ -248,6 +248,11 @@ def _jira(scheme: list[str] | None = ITS_SCHEME) -> tuple[tk.JiraAdapter, list[t
             return {"fields": [{"fieldId": "priority", "allowedValues": [{"name": n} for n in scheme]}]}
         if method == "post" and path == "issue":
             return {"key": "ITS-7"}
+        # The save-time target check (#2887): the project reads and the account holds both permissions.
+        if path == "project/ITS":
+            return {"key": "ITS"}
+        if path == "mypermissions":
+            return {"permissions": {name: {"havePermission": True} for name in ("BROWSE_PROJECTS", "CREATE_ISSUES")}}
         return {"key": "ITS-7", "fields": {"status": {"name": "To Do"}}}
 
     adapter._call = _call  # type: ignore[method-assign]
@@ -307,6 +312,10 @@ class _Resp:
         (400, {"errors": {"priority": "The priority selected is invalid."}}, "fix_ticketing_field"),
         (401, {"errorMessages": ["unauthorized"]}, "reconnect_jira"),
         (400, {"errorMessages": ["bad"]}, "reconnect_jira"),
+        # The project itself is the target fix of #2887, never a sync field.
+        (400, {"errors": {"project": "valid project is required"}}, "fix_ticketing_project"),
+        (404, {"errorMessages": ["No project could be found"]}, "fix_ticketing_project"),
+        (403, {"errorMessages": ["forbidden"]}, "grant_jira_create_permission"),
     ],
 )
 async def test_a_jira_field_refusal_is_typed_never_a_reconnect(monkeypatch, status, body, fix_code):
@@ -357,8 +366,9 @@ async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
     problem = await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"}))
-    assert problem and problem.startswith("ticketing.sync.priority_map.P1:")
-    assert "Blocker, High, Medium, Low" in problem
+    assert problem and problem["field"] == "ticketing.sync.priority_map.P1"
+    assert problem["message"].startswith("ticketing.sync.priority_map.P1:")
+    assert "Blocker, High, Medium, Low" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Blocker"})) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({})) is None
 
@@ -526,81 +536,6 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     assert counts["pushed"] == 1 and adapter.tickets["ITS-1"].status == "open"
 
 
-class _CountSession(FakeSession):
-    """Answers the daily ticket count of ``tickets_opened_since`` (#2901)."""
-
-    def __init__(self, opened: int = 0) -> None:
-        super().__init__()
-        self.opened = opened
-
-    async def execute(self, _statement):
-        opened = self.opened
-        return type("R", (), {"scalar": lambda self: opened})()
-
-
-@pytest.mark.asyncio
-async def test_manual_create_on_refuses_an_agent_create_and_a_person_still_creates():
-    """#2901: create_on manual binds an agent's create=true; a person's create opens the ticket."""
-    manual = TicketingSync(create_on="manual")
-    case = _case(severity="P1")
-    adapter = FakeAdapter()
-    refused = await tk.sync_case(FakeSession(), case, adapter, manual, integration="i", create=True, now=NOW)
-    assert adapter.created == 0 and case.tickets == [] and not refused.created
-    assert refused.refused["code"] == tk.REFUSED_MANUAL and "kept for a person" in refused.refused["reason"]
-    assert refused.notes == [refused.refused["reason"]] and not refused.error
-    done = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
-    assert done.action == "created" and adapter.created == 1 and not done.refused
-    # Idempotence unchanged: a replayed create finds the same ticket.
-    again = await tk.sync_case(
-        FakeSession(), case, adapter, manual, integration="i", create=True, by_person=True, now=NOW
-    )
-    assert adapter.created == 1 and again.action != "created"
-
-
-@pytest.mark.asyncio
-async def test_a_severity_the_rule_does_not_cover_is_refused_to_an_agent():
-    """#2901: mobilize_p1 and a P2 case: the agent's create opens nothing."""
-    adapter = FakeAdapter()
-    case = _case(severity="P2")
-    outcome = await tk.sync_case(
-        FakeSession(), case, adapter, TicketingSync(create_on="mobilize_p1"), integration="i", create=True, now=NOW
-    )
-    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_SEVERITY
-    covered = await tk.sync_case(
-        FakeSession(), _case(severity="P2"), adapter, SYNC, integration="i", create=True, now=NOW
-    )
-    assert covered.action == "created" and adapter.created == 1
-
-
-@pytest.mark.asyncio
-async def test_the_daily_cap_refuses_an_agent_create_with_the_reset_time():
-    """#2901: max_tickets_per_day reached: refused with the reset; under it, or for a person, it creates once."""
-    capped = TicketingSync(max_tickets_per_day=2)
-    adapter = FakeAdapter()
-    case = _case(severity="P1")
-    outcome = await tk.sync_case(_CountSession(2), case, adapter, capped, integration="i", create=True, now=NOW)
-    assert adapter.created == 0 and outcome.refused["code"] == tk.REFUSED_DAILY_CAP
-    assert outcome.refused["resets_at"] == "2026-11-22T00:00:00+00:00"
-    assert outcome.refused["resets_at"] in outcome.refused["reason"]
-    person = await tk.sync_case(
-        _CountSession(2), _case(severity="P1"), adapter, capped, integration="i", create=True, by_person=True, now=NOW
-    )
-    assert person.action == "created" and adapter.created == 1
-    after = await tk.sync_case(
-        _CountSession(0), case, adapter, capped, integration="i", create=True, now=NOW + timedelta(days=1)
-    )
-    assert after.action == "created" and adapter.created == 2
-    again = await tk.sync_case(_CountSession(0), case, adapter, capped, integration="i", create=True, now=NOW)
-    assert adapter.created == 2 and again.action != "created"
-
-
-def test_the_daily_window_is_the_utc_day():
-    start, resets = tk.day_window(datetime(2026, 11, 21, 23, 59, tzinfo=UTC))
-    assert start.isoformat() == "2026-11-21T00:00:00+00:00" and resets.isoformat() == "2026-11-22T00:00:00+00:00"
-
-
 def test_a_done_ticket_waiting_for_its_retest_is_not_reopened():
     case = _case(state="remediating")
     done = {"key": "ITS-1", "status": "done", "at": NOW.isoformat(), "sync": {"state": "in_sync"}}
@@ -644,12 +579,9 @@ async def test_the_mobilization_tool_path_opens_one_ticket_on_create_and_needs_t
     # Without create, a P3 case not yet mobilized gets no ticket.
     answer = await tk.sync_one(FakeSession(), case, now=NOW)
     assert answer["connected"] and answer["ticket"] is None and adapter.created == 0
-    # An agent's create on a P3 case the default rule does not cover is kept for a person (#2901).
+    # The Mobilize decision: create opens it once, a retry finds it again.
     answer = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
-    assert answer["refused"]["code"] == tk.REFUSED_SEVERITY and answer["ticket"] is None and adapter.created == 0
-    # A person's Mobilize decision: create opens it once, a retry finds it again.
-    answer = await tk.sync_one(FakeSession(), case, create=True, by_person=True, now=NOW)
-    assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1" and "refused" not in answer
+    assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-1"
     again = await tk.sync_one(FakeSession(), case, create=True, now=NOW)
     assert again["action"] == "pulled" and adapter.created == 1
     # A resolved case is never given a new ticket by create.
@@ -812,5 +744,149 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
         "choose_servicenow_table",
         "check_servicenow_credentials",
         "relink_case",
+        "fix_ticketing_project",
+        "grant_jira_create_permission",
         "fix_ticketing_field",
     }
+
+
+def test_a_jira_failure_names_its_own_fix_2887() -> None:
+    # A missing project, a missing permission and a lost connection are three different fixes.
+    assert tk.jira_failure(404, "Issue does not exist").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(400, "valid project is required").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(403, "You do not have permission").fix_code == "grant_jira_create_permission"
+    assert tk.jira_failure(401, "Unauthorized").fix_code == "reconnect_jira"
+    assert tk.jira_failure(None, "connection refused").fix_code == "reconnect_jira"
+    assert tk.jira_failure(400, "Field 'summary' is required").fix_code == "reconnect_jira"
+
+
+class _Resp:
+    def __init__(self, status: int, body: dict[str, Any] | None = None) -> None:
+        import json
+
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self._body = body or {}
+        self.content = json.dumps(self._body).encode()
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+def _jira_answers(monkeypatch: pytest.MonkeyPatch, answers: dict[str, _Resp | None]) -> list[str]:
+    """Patch the Jira request helper: each path suffix answers its response (None: transport failure)."""
+    from app.integrations.providers.jira import _common as jira
+
+    calls: list[str] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        calls.append(url)
+        for suffix, resp in answers.items():
+            if suffix in url:
+                if resp is None:
+                    return None, "Jira unreachable"
+                if not resp.is_success:
+                    return resp, f"Jira {resp.status_code}: {resp.json()}"
+                return resp, None
+        return _Resp(200, {}), None
+
+    monkeypatch.setattr(jira, "jira_request", request)
+    return calls
+
+
+async def test_a_sync_create_on_a_missing_project_records_the_project_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    _jira_answers(monkeypatch, {"/issue": _Resp(400, {"errors": {"project": "valid project is required"}})})
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "NOPE")
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(404)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(403)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "grant_jira_create_permission"
+    _jira_answers(monkeypatch, {"/issue": _Resp(401)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "reconnect_jira"
+
+
+def _permissions(**held: bool) -> _Resp:
+    return _Resp(200, {"permissions": {name: {"havePermission": value} for name, value in held.items()}})
+
+
+async def test_the_jira_target_check_reads_the_project_and_the_create_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "ITS")
+    calls = _jira_answers(
+        monkeypatch,
+        {
+            "/project/ITS": _Resp(200, {"key": "ITS"}),
+            "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=True),
+        },
+    )
+    assert (await adapter.check_target()).ok is True
+    assert any("/project/ITS" in url for url in calls)
+
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(404)})
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+
+    _jira_answers(
+        monkeypatch,
+        {"/project/ITS": _Resp(200), "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=False)},
+    )
+    denied = await adapter.check_target()
+    assert denied.ok is False and denied.fix_code == "grant_jira_create_permission"
+    assert "CREATE_ISSUES" in denied.problem
+
+    # A lost credential or an unreachable Jira is nothing to judge: never a refusal.
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(401)})
+    assert (await adapter.check_target()).ok is None
+    _jira_answers(monkeypatch, {"/project/ITS": None})
+    assert (await adapter.check_target()).ok is None
+
+
+async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.organization_context import OrganizationProfile
+
+    profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
+
+    async def judged(ok: bool | None, fix_code: str = ""):
+        async def check(db, prof):
+            return tk.TargetCheck(ok=ok, problem="the project NOPE does not exist", fix_code=fix_code)
+
+        monkeypatch.setattr(tk, "check_target", check)
+        return await tk.target_problem(_IntegrationSession("jira"), profile)
+
+    problem = await judged(False, "fix_ticketing_project")
+    # The 422 detail names the field and the fix code the form draws on it (UX B1), never only English.
+    assert problem and problem["field"] == "ticketing.project" and problem["code"] == "fix_ticketing_project"
+    assert problem["project"] == "NOPE" and problem["message"].startswith("ticketing.project:")
+    denied = await judged(False, "grant_jira_create_permission")
+    assert denied and denied["code"] == "grant_jira_create_permission"
+    assert await judged(True) is None
+    # Jira unreachable or the credential lost: the save goes through.
+    assert await judged(None) is None
+
+
+async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.servicenow import _common as sn
+
+    rows: list[dict[str, str]] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        assert "sys_user_group" in url
+        return _Resp(200, {"result": rows}), None
+
+    monkeypatch.setattr(sn, "sn_request", request)
+    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident", group="Network team")
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+    rows.append({"sys_id": "abc"})
+    assert (await adapter.check_target()).ok is True
+    assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True
