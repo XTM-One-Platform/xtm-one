@@ -158,6 +158,34 @@ async def test_a_renamed_repository_whose_name_is_free_reports_the_redirect_with
 
 
 @pytest.mark.asyncio
+async def test_a_renamed_repository_never_looks_up_a_candidate_outside_the_scope() -> None:
+    reused = httpx.Response(200, json={"id": 99, "full_name": "neworg/foo"})
+    reads: list[str] = []
+    renamed = _renamed(reused)
+
+    async def fake(
+        client: object, method: str, url: str, provider: str, action: str, **kwargs: object
+    ) -> tuple[httpx.Response | None, str | None]:
+        reads.append(url)
+        return await renamed(client, method, url, provider, action, **kwargs)
+
+    token = _common._REPO_SCOPE.set(frozenset({"oldorg/foo"}))
+    try:
+        with patch(_HTTP_SAFE_REQUEST, new=fake):
+            _resp, err = await _common.safe_request(
+                None, "get", f"{OLD}/issues/2815", "GitHub", "get issue", headers={}
+            )
+    finally:
+        _common._REPO_SCOPE.reset(token)
+
+    assert "https://api.github.com/repos/neworg/foo" not in reads
+    assert err
+    assert "GitHub redirects oldorg/foo to neworg/foo-legacy" in err
+    assert "neworg/foo exists" not in err and "No repository named" not in err
+    assert "numbers are per repository" in err
+
+
+@pytest.mark.asyncio
 async def test_a_plain_transfer_keeps_the_call_again_form() -> None:
     async def fake(
         client: object, method: str, url: str, provider: str, action: str, **kwargs: object
