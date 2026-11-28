@@ -281,14 +281,76 @@ def in_scope(host: str, ip: str, domains: Iterable[str], ranges: Iterable[str]) 
     return bool(_owned_domain(host, domains) or (ip and _in_ranges(ip, ranges)) or _in_ranges(host, ranges))
 
 
-def _declared(profile: Any) -> dict[str, Any]:
-    """The profile's assets by every key a host can match (name, external id)."""
-    out: dict[str, Any] = {}
+class _Declared(dict[str, Any]):
+    """The profile's assets by every exact key a host can match, plus the bare hostnames (#2840).
+
+    ``by`` names the identity field each exact key came from; ``hostnames`` holds the bare
+    ``hostname`` of each asset, matched by :func:`declared_match` only against an observed name
+    under one of ``domains`` (the owned domains), never across domains on a first label alone.
+    """
+
+    def __init__(self, domains: Iterable[str] = ()) -> None:
+        super().__init__()
+        self.by: dict[str, str] = {}
+        self.hostnames: dict[str, Any] = {}
+        self.domains: list[str] = list(domains)
+
+    def add(self, key: str, asset: Any, by: str) -> None:
+        if key and key not in self:
+            self[key] = asset
+            self.by[key] = by
+
+
+def _ip_keys(value: object) -> list[str]:
+    from app.services.organization_asset_identity import normalize_identifier
+
+    keys = [host_key(value), normalize_identifier("ip", value)]
+    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
+def _declared(profile: Any) -> _Declared:
+    """The profile's assets by every key a host can match: name, external id, FQDN, IP (#2840).
+
+    The first asset holding a key keeps it. A bare ``hostname`` is kept apart (see :class:`_Declared`).
+    """
+    from app.services.organization_asset_identity import normalize_identifier
+
+    out = _Declared(getattr(profile, "owned_domains", []) or [])
     for asset in getattr(profile, "assets_exposure", []) or []:
-        for key in (host_key(asset.name), host_key(asset.external_id)):
-            if key:
-                out.setdefault(key, asset)
+        out.add(host_key(asset.name), asset, "name")
+        out.add(host_key(asset.external_id), asset, "external_id")
+        out.add(normalize_identifier("fqdn", getattr(asset, "fqdn", "")), asset, "fqdn")
+        for ip in getattr(asset, "ip", None) or []:
+            for key in _ip_keys(ip):
+                out.add(key, asset, "ip")
+        raw = getattr(asset, "hostname", "") or ""
+        # #2837: a hostname key only from a bare name, never the first label of an FQDN.
+        if raw and not normalize_identifier("fqdn", raw):
+            bare = normalize_identifier("hostname", raw)
+            if bare:
+                out.hostnames.setdefault(bare, asset)
     return out
+
+
+def declared_match(declared: dict[str, Any], host: str, ip: str = "") -> tuple[Any, str]:
+    """The declared asset an observed *host* (and its *ip*) is, with the key kind that matched.
+
+    ``(None, "")`` when none. A bare hostname matches only a name whose first label equals it
+    and that lies under an owned domain of the index.
+    """
+    by = getattr(declared, "by", {})
+    key = host_key(host)
+    if key and key in declared:
+        return declared[key], by.get(key, "name")
+    for ip_key in _ip_keys(ip) if ip else []:
+        if ip_key in declared:
+            return declared[ip_key], by.get(ip_key, "ip")
+    hostnames = getattr(declared, "hostnames", {})
+    if key and "." in key and hostnames and _owned_domain(key, getattr(declared, "domains", [])):
+        asset = hostnames.get(key.split(".", 1)[0])
+        if asset is not None:
+            return asset, "hostname"
+    return None, ""
 
 
 def diff(
@@ -328,7 +390,7 @@ def diff(
     foreign: dict[str, str] = {}
     for obs in observations:
         name = host_key(obs.host)
-        if not name or name in declared or (obs.ip and host_key(obs.ip) in declared):
+        if not name or declared_match(declared, name, obs.ip)[0] is not None:
             continue
         if not in_scope(name, obs.ip, domains, ranges):
             foreign.setdefault(name, obs.ip)
@@ -366,7 +428,7 @@ def diff(
         seen.add(host)
         if host in foreign:
             continue
-        asset = declared.get(host) or (declared.get(host_key(obs.ip)) if obs.ip else None)
+        asset, declared_by = declared_match(declared, host, obs.ip)
         before = baseline.get(host)
         owned = _owned_domain(host, domains)
         # path 6: a name that resolves to nothing, or an owned name pointing outside the owned ranges.
@@ -400,7 +462,7 @@ def diff(
                         host,
                         f"{asset.name} is declared not internet-facing and answers",
                         "answers",
-                        _evidence(obs, asset=asset.name, declared_internet_facing="no"),
+                        _evidence(obs, asset=asset.name, declared_by=declared_by, declared_internet_facing="no"),
                     )
                 )
             if before is not None:
@@ -414,7 +476,13 @@ def diff(
                                 + (f" ({port.product})" if port.product else "")
                                 + ", not seen by the previous pass",
                                 f"port:{port.key}",
-                                _evidence(obs, asset=asset.name, new_port=port.key, previous_ports=list(before.ports)),
+                                _evidence(
+                                    obs,
+                                    asset=asset.name,
+                                    declared_by=declared_by,
+                                    new_port=port.key,
+                                    previous_ports=list(before.ports),
+                                ),
                             )
                         )
             continue
@@ -466,7 +534,7 @@ def diff(
             unread_ranges and (_in_ranges(before.ip, unread_ranges) or _in_ranges(host, unread_ranges))
         ):
             continue  # its scope was not read by this pass: unseen proves nothing
-        if host not in declared and not in_scope(host, before.ip, domains, ranges):
+        if declared_match(declared, host, before.ip)[0] is None and not in_scope(host, before.ip, domains, ranges):
             continue
         days = max(stale_days, (now - before.last_seen_at).days)
         found.append(
@@ -736,7 +804,7 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
     #2815: each reason is worded exactly as a normal pass words the same finding; where it came
     from is machine evidence only (``origin`` and ``baseline_pass_at``, never drawn on screen).
     """
-    asset = declared.get(row.host) or (declared.get(host_key(row.ip)) if row.ip else None)
+    asset, declared_by = declared_match(declared, row.host, row.ip)
     base: dict[str, Any] = {
         "source": SOURCE,
         "hostnames": [row.host],
@@ -771,7 +839,8 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
         port = detail.removeprefix("port:")
         if asset is not None and path == "new_exposure":
             reason = f"{asset.name} answers on {port}, not seen by the previous pass"
-            out.append(Finding(path, row.host, reason, detail, {**base, "asset": asset.name, "new_port": port}))
+            evidence = {**base, "asset": asset.name, "declared_by": declared_by, "new_port": port}
+            out.append(Finding(path, row.host, reason, detail, evidence))
         elif asset is None and path == "surface_drift":
             reason = f"an undeclared host answers on {port}, not seen by the previous pass"
             out.append(Finding(path, row.host, reason, detail, {**base, "new_port": port}))
