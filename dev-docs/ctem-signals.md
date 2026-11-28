@@ -556,6 +556,25 @@ Any other agent reads the signals through the read-only built-in group
 the case reads; `dev-docs/ctem-cases.md` section 8.1). It never records a
 signal.
 
+### 6.1 Administrator functions: run the loop end to end (#2830)
+
+The `ctem` group also carries five administrator functions
+(`builtin_tools/ctem_admin.py`), so an agent (a partner orchestrator over A2A
+included) runs a reset and the passes itself. Each re-reads at call time that
+the person the turn or run acts for is an administrator, as the route does;
+anyone else is answered `Refused: ...` and nothing is read or changed.
+
+| Function | Route or code | Notes |
+| --- | --- | --- |
+| `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, confirm word, resync routes and default windows, the running or last job |
+| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
+| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
+| `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id` or every gated signal (`MAX_BULK`); a signal that opened a case is refused |
+| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`; no rows |
+
+`list_ctem_signals` takes a `reason_code` filter (the same JSON read of
+`decision.reason_code`).
+
 ## 6bis. Signal events and the CTEM signal trigger (#1409)
 
 Two platform events (`services/platform_events.PLATFORM_EVENTS`, listed by
@@ -635,13 +654,10 @@ order:
    `record_ctem_signal(s)` answer `kept` instead of `Refused`. Right after the delete
    step lifts the pause (and at the end of a job that failed before), the job replays
    them through `record_signal` and the scope gate, so each case opens or joins as
-   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`, and
-   `left` when some stay kept); the CTEM background passes replay too (first pass), so
-   a pause a lost pod left to its TTL is drained. A replay drops a kept signal only on a
-   deterministic refusal (a `SignalError` other than the pause, or a malformed kept
-   entry); any other failure (database, lock timeout, scope gate, publish) keeps it,
-   counted `left`, for the next replay within the 7 days (#2849). A store that is full
-   or unreachable falls back to the retryable refusal. No agent files a retry work item: none has a consumer.
+   for a live delivery, its counts on the `resume` step (`replayed`, `dropped`); the
+   CTEM background passes replay too (first pass), so a pause a lost pod left to its
+   TTL is drained. A store that is full or unreachable falls back to the retryable
+   refusal. No agent files a retry work item: none has a consumer.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
    the whole job (`ctem_signal_purge.job_running`: a job of this process, the

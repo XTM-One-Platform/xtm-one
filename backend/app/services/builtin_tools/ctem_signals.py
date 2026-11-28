@@ -446,6 +446,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         signal_id: str = "",
         source_provider: str = "",
         since: str = "",
+        reason_code: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
@@ -464,6 +465,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             lens=lens or None,
             source_provider=source_provider or None,
             since=since_at,
+            reason_code=reason_code or None,
         )
         try:
             async with async_session() as db:
@@ -597,6 +599,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "signal_id": {"type": "string"},
                     "source_provider": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "reason_code": {"type": "string", "description": "The gate decision's reason_code."},
                 },
                 "required": [],
             },

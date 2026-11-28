@@ -442,6 +442,7 @@ async def list_signals(
     since: datetime | None = None,
     limit: int = 50,
     offset: int = 0,
+    reason_code: str | None = None,
 ) -> tuple[list[CtemSignal], int, dict[str, int]]:
     """One page of signals, newest sighting first, the total and the counts by state.
 
@@ -449,7 +450,8 @@ async def list_signals(
     a user id reads only the signals recorded for that user. The counts are of
     the same filters except ``state``. ``source_provider`` keeps one provider
     (case-insensitive, as stored lower-case); ``since`` keeps the signals last
-    seen at or after it (#1782).
+    seen at or after it (#1782); ``reason_code`` keeps the signals whose gate decision
+    carries it (#2830).
     """
     for name, value, allowed in (
         ("state", state, SIGNAL_STATES),
@@ -459,6 +461,8 @@ async def list_signals(
         if value is not None and value not in allowed:
             raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
     base = _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by)
+    if reason_code and reason_code.strip():
+        base = base.where(_reason_code_column() == reason_code.strip())
     if trigger_path:
         base = base.where(CtemSignal.trigger_path == trigger_path)
     if lens:
@@ -484,6 +488,65 @@ async def list_signals(
         )
     ).scalars()
     return list(rows), total, counts
+
+
+#: The dimensions ``count_signals`` groups by (#2830).
+COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source")
+
+
+def _reason_code_column() -> Any:
+    """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided)."""
+    return CtemSignal.decision["reason_code"].as_string()
+
+
+async def count_signals(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    group_by: list[str] | tuple[str, ...],
+    state: str | None = None,
+    trigger_path: str | None = None,
+    source_provider: str | None = None,
+    reason_code: str | None = None,
+    since: datetime | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
+
+    Same visibility and filters as :func:`list_signals`; rows sorted by count, the largest first.
+    A signal the gate has not decided yet counts under ``reason_code`` ``None``.
+    """
+    dimensions = list(dict.fromkeys(group_by))
+    unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
+    if unknown or not dimensions:
+        raise SignalError(f"group_by takes one or more of: {', '.join(COUNT_DIMENSIONS)}")
+    for name, value, allowed in (("state", state, SIGNAL_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
+        if value is not None and value not in allowed:
+            raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
+    columns = {
+        "trigger_path": CtemSignal.trigger_path,
+        "state": CtemSignal.state,
+        "reason_code": _reason_code_column(),
+        "source": CtemSignal.source_provider,
+    }
+    chosen = [columns[d] for d in dimensions]
+    statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
+    if state:
+        statement = statement.where(CtemSignal.state == state)
+    if trigger_path:
+        statement = statement.where(CtemSignal.trigger_path == trigger_path)
+    if source_provider and source_provider.strip():
+        statement = statement.where(CtemSignal.source_provider == source_provider.strip().lower())
+    if reason_code and reason_code.strip():
+        statement = statement.where(_reason_code_column() == reason_code.strip())
+    if since is not None:
+        statement = statement.where(CtemSignal.last_seen_at >= since)
+    rows: list[dict[str, Any]] = []
+    for record in (await db.execute(statement.group_by(*chosen))).all():
+        *values, number = record
+        rows.append({**dict(zip(dimensions, values, strict=True)), "count": int(number)})
+    rows.sort(key=lambda r: (-r["count"], [str(r[d]) for d in dimensions]))
+    return sum(r["count"] for r in rows), rows
 
 
 async def counts_by_path(
