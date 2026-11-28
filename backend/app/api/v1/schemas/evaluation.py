@@ -412,20 +412,68 @@ class EvaluationExternalSubjectSummary(BaseModel):
 
 
 class CreateExternalSubjectRequest(BaseModel):
-    """A bare model (#2508): the entry's prompt and files handed to a model, nothing else.
+    """An external subject (#2508): a bare model (the entry's prompt and files
+    handed to a model, nothing else) or imported answers (collected outside the
+    platform and imported by hand, never run).
 
-    ``system_prompt`` and ``temperature`` shape every answer and are fixed at
-    creation: a different setup is a new subject.
+    A bare model's ``system_prompt`` and ``temperature`` shape every answer and
+    are fixed at creation: a different setup is a new subject. Imported answers
+    take neither.
     """
 
     model_config = {"extra": "forbid"}
 
-    kind: Literal["bare_model"] = "bare_model"
+    kind: Literal["bare_model", "imported_answers"] = "bare_model"
     name: str = Field(..., min_length=1, max_length=255)
     # Blank or absent: no system message, as a person typing in a chat.
     system_prompt: str | None = Field(None, max_length=100_000)
     # Absent: the vendors' default, 1.0.
     temperature: float | None = Field(None, ge=0.0, le=2.0)
+
+    @model_validator(mode="after")
+    def _imported_answers_take_no_setup(self) -> "CreateExternalSubjectRequest":
+        if self.kind == "imported_answers" and (
+            (self.system_prompt and self.system_prompt.strip()) or self.temperature is not None
+        ):
+            raise ValueError("Imported answers take no system prompt or temperature: nothing runs them")
+        return self
+
+
+class AnswerSheetFile(BaseModel):
+    id: str
+    filename: str
+
+
+class AnswerSheetEntry(BaseModel):
+    """One entry an import can answer, named by its dataset and position."""
+
+    dataset_id: str
+    dataset_name: str
+    position: int
+    description: str | None = None
+    input_prompt: str
+    files: list[AnswerSheetFile] = []
+
+
+class ImportedAnswerItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    dataset_id: str
+    position: int = Field(..., ge=0)
+    answer: str = Field(..., max_length=1_000_000)
+
+
+class ImportAnswersRequest(BaseModel):
+    """Answers collected outside the platform (#2508), one per entry answered.
+
+    ``label`` says where they come from (``ChatGPT app, GPT-5``): the run's
+    model column shows it.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    label: str = Field(..., min_length=1, max_length=100)
+    answers: list[ImportedAnswerItem] = Field(..., min_length=1, max_length=10_000)
 
 
 class UpdateExternalSubjectRequest(BaseModel):

@@ -8430,7 +8430,17 @@ export interface MetricExclusion {
 }
 
 /** The mode an evaluation run executed in, as the run recorded it. */
-type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_model";
+type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_model" | "imported";
+
+/** One entry an import of answers can answer (#2508), named by its dataset and position. */
+export interface AnswerSheetEntry {
+  dataset_id: string;
+  dataset_name: string;
+  position: number;
+  description: string | null;
+  input_prompt: string;
+  files: { id: string; filename: string }[];
+}
 
 /**
  * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
@@ -8440,7 +8450,8 @@ type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_
  */
 export interface EvaluationExternalSubject {
   id: string;
-  kind: "bare_model";
+  /** `imported_answers`: answers collected outside the platform, imported by hand; never run. */
+  kind: "bare_model" | "imported_answers";
   name: string;
   system_prompt: string | null;
   /** `null`: the vendors' default, 1.0. */

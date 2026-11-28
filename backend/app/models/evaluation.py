@@ -265,9 +265,11 @@ SUBJECT_EXTERNAL = "external"
 SUBJECT_CHECK = "num_nonnulls(agent_id, flow_id, external_subject_id) = 1"
 
 # What an external subject is (#2508): a provider model called once per entry
-# with the entry alone, outside the agent harness.
+# with the entry alone, outside the agent harness; or answers produced outside
+# the platform (a vendor's chat application) and imported by hand, never run.
 EXTERNAL_KIND_BARE_MODEL = "bare_model"
-EXTERNAL_SUBJECT_KINDS: tuple[str, ...] = (EXTERNAL_KIND_BARE_MODEL,)
+EXTERNAL_KIND_IMPORTED_ANSWERS = "imported_answers"
+EXTERNAL_SUBJECT_KINDS: tuple[str, ...] = (EXTERNAL_KIND_BARE_MODEL, EXTERNAL_KIND_IMPORTED_ANSWERS)
 
 
 class _Subject:
@@ -307,6 +309,11 @@ class EvaluationExternalSubject(Base):
     reads beside that model bare. Its ``system_prompt`` and ``temperature`` are
     fixed at creation: they shape every answer, and a run records no snapshot
     of them, so a different setup is a new subject.
+
+    An ``imported_answers`` subject is never run: each import of answers
+    collected elsewhere (a vendor's chat application, used as people use it)
+    becomes one run, scored like any other. It has no system prompt or
+    temperature.
     """
 
     __tablename__ = "evaluation_external_subjects"

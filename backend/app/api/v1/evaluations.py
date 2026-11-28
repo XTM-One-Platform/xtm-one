@@ -72,6 +72,7 @@ from app.api.v1.schemas.evaluation import (
     AddAgentsRequest,
     AgentTagsResponse,
     AlwaysAskToolsResponse,
+    AnswerSheetEntry,
     BaselineResponse,
     BundleReviewResponse,
     BundleReviewsRequest,
@@ -88,6 +89,7 @@ from app.api.v1.schemas.evaluation import (
     EvaluationRunResponse,
     ExtractorSampleResultResponse,
     FamilyInfoResponse,
+    ImportAnswersRequest,
     ImportedAgentSettings,
     MetricCatalogEntry,
     MetricResponse,
@@ -150,6 +152,7 @@ from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.aggregation import counts_in_headlines
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
+from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
 from app.services.evaluation.dataset_family_compatibility import (
     check_family_compatibility,
@@ -2446,6 +2449,7 @@ async def replay_run(
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
     _refuse_comparison_runs([original])
+    _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
     # A saved model no provider would answer is refused up front, as the Run
     # button does, instead of a run created to fail.
@@ -4647,7 +4651,7 @@ async def add_external_subject(
         entity_type="evaluation",
         entity_id=str(evaluation.id),
         entity_name=evaluation.name,
-        summary=f"Added bare model subject {subject.name}",
+        summary=f"Added {subject.kind.replace('_', ' ')} subject {subject.name}",
         details={"external_subject_id": str(subject.id), "kind": subject.kind},
     )
     await db.commit()
@@ -4706,6 +4710,85 @@ async def remove_external_subject(
         )
     )
     await db.commit()
+
+
+@router.get(
+    "/{evaluation_id}/external-subjects/{subject_id}/answer-sheet",
+    response_model=list[AnswerSheetEntry],
+)
+async def get_answer_sheet(
+    evaluation_id: str,
+    subject_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The entries an import of answers can answer (#2508): each prompt and the names of its files."""
+    from app.services.evaluation.imported_answers import answer_sheet
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    sid = parse_path_id(subject_id, not_found_detail="Subject is not linked to this evaluation")
+    await _get_linked_external_subject_or_404(db, evaluation.id, sid)
+    return await answer_sheet(db, evaluation)
+
+
+@router.post(
+    "/{evaluation_id}/external-subjects/{subject_id}/answers",
+    response_model=EvaluationRunResponse,
+)
+async def import_external_answers(
+    evaluation_id: str,
+    subject_id: str,
+    body: ImportAnswersRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Import answers collected outside the platform (#2508) as one run, and score it.
+
+    Nothing runs: the stored answers are scored in the background as a rescore
+    scores them (the judge calls its model, hence the AI gate). The run reads
+    ``running`` until then.
+    """
+    from app.services.evaluation.imported_answers import ImportedAnswer, ImportRefusedError, import_answers
+    from app.services.orchestration_engine import notify_orchestration_wake
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    require_admin_for_company_managed(evaluation, user)
+    sid = parse_path_id(subject_id, not_found_detail="Subject is not linked to this evaluation")
+    _, subject = await _get_linked_external_subject_or_404(db, evaluation.id, sid)
+    _require_runnable_family(evaluation)
+    await _require_dataset_families_set(db, evaluation)
+    answers: list[ImportedAnswer] = []
+    for item in body.answers:
+        dataset_id = safe_uuid(item.dataset_id)
+        if dataset_id is None:
+            raise HTTPException(status_code=422, detail=f"Not a dataset id: {item.dataset_id}")
+        answers.append(ImportedAnswer(dataset_id, item.position, item.answer))
+    try:
+        run = await import_answers(db, evaluation, subject, label=body.label.strip() or body.label, answers=answers)
+    except ImportRefusedError as refused:
+        await db.rollback()
+        raise HTTPException(status_code=refused.status_code, detail=refused.detail) from None
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Imported {len(answers)} answers for {subject.name}",
+        details={"external_subject_id": str(subject.id), "run_id": str(run.id), "label": run.model_id},
+    )
+    await db.commit()
+    await notify_orchestration_wake()
+    await db.refresh(run)
+    return await _build_run_response(db, run)
 
 
 async def _get_linked_agent_or_404(
@@ -4909,6 +4992,13 @@ def _refuse_comparison_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...
     """
     if any(run.placebo_comparison_id is not None for run in runs):
         raise HTTPException(status_code=422, detail=COMPARISON_RUN_REFUSAL)
+
+
+def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...]) -> None:
+    """A run of imported answers (#2508) never runs again: 422. Its answers were
+    produced outside the platform; only importing new ones scores new ones."""
+    if any(getattr(run, "execution_mode", None) == IMPORTED_ANSWERS_EXECUTION_MODE for run in runs):
+        raise HTTPException(status_code=422, detail=IMPORTED_ANSWERS_NOT_RUN)
 
 
 def _launch_concurrency(evaluation: Evaluation) -> int:
@@ -5249,6 +5339,7 @@ async def trigger_evaluation_from_runs(
             detail="Baseline run(s) not found in this evaluation: " + ", ".join(missing),
         )
     _refuse_comparison_runs(baseline_runs)
+    _refuse_imported_runs(baseline_runs)
 
     # Every saved model no provider would answer, refused up front as the Run
     # button does.

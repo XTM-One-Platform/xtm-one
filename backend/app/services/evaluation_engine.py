@@ -57,6 +57,7 @@ from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import (
+    EXTERNAL_KIND_BARE_MODEL,
     Evaluation,
     EvaluationEpisode,
     EvaluationExternalSubject,
@@ -79,6 +80,7 @@ from app.services.evaluation.aggregation import (
 from app.services.evaluation.constants import (
     BARE_MODEL_DEFAULT_TEMPERATURE,
     BARE_MODEL_EXECUTION_MODE,
+    IMPORTED_ANSWERS_NOT_RUN,
 )
 from app.services.evaluation.extraction import record_extracted_prediction
 from app.services.evaluation.extraction.pipeline import (
@@ -3378,6 +3380,13 @@ async def execute_evaluation_run(
                 if external is None and external_subject_of(run) is not None
                 else "Agent not found"
             )
+            run.completed_at = datetime.now(UTC)
+            await db.commit()
+            return
+        if external is not None and external.kind != EXTERNAL_KIND_BARE_MODEL:
+            # Imported answers (#2508) are scored when they are imported; no run calls a model for them.
+            run.status = "failed"
+            run.error = IMPORTED_ANSWERS_NOT_RUN
             run.completed_at = datetime.now(UTC)
             await db.commit()
             return

@@ -1,10 +1,14 @@
-"""A bare model as evaluation subject (#2508).
+"""A bare model, and imported answers, as evaluation subjects (#2508).
 
 The way people work without an agent: the entry's prompt and files handed to a
 model, nothing else. An evaluation defines the subject itself
 (``EvaluationExternalSubject``); a launch gives it one run per model, beside
 the agents; the engine calls the model with no persona, autonomous directive or
 tool, and scores the answer like any other. The agent path is unchanged.
+
+Imported answers stand for a vendor's chat application, which no API call
+reproduces: answers collected there are imported by hand, each import one run
+whose stored answers the rescore path scores. Nothing ever runs them.
 """
 
 from __future__ import annotations
@@ -22,12 +26,18 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - register model metadata
 from app.models.evaluation import (
     EXTERNAL_KIND_BARE_MODEL,
+    EXTERNAL_KIND_IMPORTED_ANSWERS,
     SUBJECT_EXTERNAL,
     EvaluationAgent,
     EvaluationExternalSubject,
     EvaluationRun,
 )
-from app.services.evaluation.constants import BARE_MODEL_DEFAULT_TEMPERATURE, BARE_MODEL_EXECUTION_MODE
+from app.services.evaluation.constants import (
+    BARE_MODEL_DEFAULT_TEMPERATURE,
+    BARE_MODEL_EXECUTION_MODE,
+    IMPORTED_ANSWERS_EXECUTION_MODE,
+    IMPORTED_ANSWERS_NOT_RUN,
+)
 from app.services.evaluation.fingerprint import compute_input_fingerprint
 from app.services.evaluation.framing import classify_execution_anomaly
 from app.services.evaluation.launch import check_runs_served
@@ -355,6 +365,7 @@ async def _routes():
     from app.core.database import get_db
     from app.core.security import create_access_token
     from app.models.agent import Agent
+    from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
     from app.models.evaluation import Evaluation
     from app.models.user import User
     from tests.scratch_database import ALL_TABLES, scratch_database
@@ -366,9 +377,15 @@ async def _routes():
             s.add_all([admin, agent])
             await s.flush()
             evaluation = Evaluation(name="Eval", family="PROSE", user_id=admin.id)
-            s.add(evaluation)
+            dataset = Dataset(name="Reports", family="PROSE")
+            s.add_all([evaluation, dataset])
             await s.flush()
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
+            s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id))
+            s.add_all(
+                DatasetEntry(dataset_id=dataset.id, position=i, input_prompt=f"Summarise report {i}", expected_answer="a")
+                for i in range(2)
+            )
             await s.commit()
 
         api = FastAPI()
@@ -479,3 +496,165 @@ async def test_each_bare_model_run_names_its_subject():
     assert [(r["subject_kind"], r["external_subject_id"], r["agent_id"], r["agent_name"]) for r in runs] == [
         (SUBJECT_EXTERNAL, subject_id, None, "GPT bare")
     ]
+
+
+# --- Imported answers --------------------------------------------------------
+
+
+async def _imported_subject(client, evaluation) -> str:
+    response = await client.post(
+        f"/api/v1/evaluations/{evaluation.id}/external-subjects",
+        json={"kind": EXTERNAL_KIND_IMPORTED_ANSWERS, "name": "ChatGPT app"},
+    )
+    return response.json()["external_subjects"][0]["id"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_no_groups_or_terms")
+async def test_imported_answers_take_no_setup_and_are_never_launched(monkeypatch):
+    from app.services.evaluation import launch
+
+    async def _served(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(launch, "check_models_served", _served)
+
+    async with _routes() as (client, sessions, evaluation, _agent):
+        base = f"/api/v1/evaluations/{evaluation.id}/external-subjects"
+        refused = await client.post(
+            base, json={"kind": EXTERNAL_KIND_IMPORTED_ANSWERS, "name": "x", "temperature": 0.5}
+        )
+        await _imported_subject(client, evaluation)
+        async with sessions() as s:
+            evaluation_row = await s.get(type(evaluation), evaluation.id)
+            plan = await launch.plan_launch(s, evaluation_row, model_ids=["gpt-x"], use_default=False)
+            # Alone, it leaves nothing to run, and the refusal says why.
+            await s.execute(sa.delete(EvaluationAgent).where(EvaluationAgent.agent_id.is_not(None)))
+            with pytest.raises(launch.LaunchRefusedError) as nothing:
+                await launch.plan_launch(s, evaluation_row, model_ids=["gpt-x"], use_default=False)
+
+    assert refused.status_code == 422
+    assert plan.external_subject_ids == []
+    assert nothing.value.detail == "Nothing to run: imported answers are scored when they are imported."
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_no_groups_or_terms")
+async def test_an_import_stores_one_run_and_stages_its_scoring():
+    from app.models.evaluation import EvaluationResult
+    from app.models.orchestration import OrchestrationExecution
+
+    async with _routes() as (client, sessions, evaluation, _agent):
+        subject_id = await _imported_subject(client, evaluation)
+        base = f"/api/v1/evaluations/{evaluation.id}/external-subjects/{subject_id}"
+        sheet = (await client.get(f"{base}/answer-sheet")).json()
+        dataset_id = sheet[0]["dataset_id"]
+        imported = await client.post(
+            f"{base}/answers",
+            json={"label": "ChatGPT app, GPT-5", "answers": [{"dataset_id": dataset_id, "position": 1, "answer": "B"}]},
+        )
+        async with sessions() as s:
+            run = await s.get(EvaluationRun, uuid.UUID(imported.json()["id"]))
+            results = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalars().all()
+            execution = await s.get(OrchestrationExecution, run.owner_execution_id)
+
+    assert [(e["position"], e["input_prompt"], e["files"]) for e in sheet] == [
+        (0, "Summarise report 0", []),
+        (1, "Summarise report 1", []),
+    ]
+    assert imported.status_code == 200
+    assert (run.status, run.model_id, run.execution_mode) == ("running", "ChatGPT app, GPT-5", IMPORTED_ANSWERS_EXECUTION_MODE)
+    # A partial import says what it left out.
+    assert (run.completed_entries, run.total_entries) == (1, 2)
+    assert run.pinned_dataset_versions == {dataset_id: 1}
+    assert [(r.agent_output, r.version_entry_id is not None) for r in results] == [("B", True)]
+    assert (execution.payload["kind"], execution.payload["previous_statuses"]) == (
+        "rescore_runs",
+        {str(run.id): "completed"},
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_no_groups_or_terms")
+@pytest.mark.parametrize(
+    ("answers", "detail"),
+    [
+        ([{"position": 5, "answer": "A"}], "These entries are not in the evaluation's datasets"),
+        ([{"position": 0, "answer": "  "}], "is blank"),
+        ([{"position": 0, "answer": "A"}, {"position": 0, "answer": "B"}], "Two answers for entry 0"),
+    ],
+    ids=["unknown-entry", "blank", "duplicate"],
+)
+async def test_an_import_refuses_what_it_cannot_score(answers, detail):
+    async with _routes() as (client, sessions, evaluation, _agent):
+        subject_id = await _imported_subject(client, evaluation)
+        base = f"/api/v1/evaluations/{evaluation.id}/external-subjects/{subject_id}"
+        dataset_id = (await client.get(f"{base}/answer-sheet")).json()[0]["dataset_id"]
+        response = await client.post(
+            f"{base}/answers",
+            json={"label": "app", "answers": [{"dataset_id": dataset_id, **a} for a in answers]},
+        )
+        async with sessions() as s:
+            runs = (await s.execute(select(EvaluationRun))).scalars().all()
+
+    assert response.status_code == 422
+    assert detail in response.json()["detail"]
+    assert runs == []
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_no_groups_or_terms")
+async def test_imported_answers_are_scored_and_never_run_again(monkeypatch):
+    from app.models.evaluation import EvaluationResult
+    from app.services import evaluation_engine as ee
+
+    async def _judge(*_args, **kwargs):
+        assert kwargs["available_tools"] == []
+        return {"score": 70.0, "sub_scores": {k: 70 for k in ee.SUB_SCORE_WEIGHTS}, "evaluator_reasoning": "ok"}
+
+    monkeypatch.setattr(ee, "score_result", _judge)
+
+    async with _routes() as (client, sessions, evaluation, _agent):
+        subject_id = await _imported_subject(client, evaluation)
+        base = f"/api/v1/evaluations/{evaluation.id}/external-subjects/{subject_id}"
+        dataset_id = (await client.get(f"{base}/answer-sheet")).json()[0]["dataset_id"]
+        run_id = (
+            await client.post(
+                f"{base}/answers",
+                json={
+                    "label": "app",
+                    "answers": [{"dataset_id": dataset_id, "position": p, "answer": f"answer {p}"} for p in (0, 1)],
+                },
+            )
+        ).json()["id"]
+        async with sessions() as s:
+            run = await s.get(EvaluationRun, uuid.UUID(run_id))
+            scored = await ee.rescore_run(
+                s, run_id, previous_status="completed", execution_id=run.owner_execution_id
+            )
+        replay = await client.post(f"/api/v1/evaluations/runs/{run_id}/replay", json={})
+        async with sessions() as s:
+            stored = await s.get(EvaluationRun, uuid.UUID(run_id))
+            scores = (
+                await s.execute(select(EvaluationResult.score).where(EvaluationResult.run_id == stored.id))
+            ).scalars().all()
+            # Its run never calls a model, whoever starts it.
+            again = EvaluationRun(
+                evaluation_id=evaluation.id,
+                external_subject_id=uuid.UUID(subject_id),
+                model_id="app",
+                trigger_reason="manual",
+                status="pending",
+            )
+            s.add(again)
+            await s.commit()
+            again_id = again.id
+        async with sessions() as s:
+            await ee.execute_evaluation_run(s, str(again_id))
+        async with sessions() as s:
+            failed = await s.get(EvaluationRun, again_id)
+
+    assert (scored, stored.status, stored.score) == (2, "completed", 70.0)
+    assert scores == [70.0, 70.0]
+    assert (replay.status_code, replay.json()["detail"]) == (422, IMPORTED_ANSWERS_NOT_RUN)
+    assert (failed.status, failed.error) == ("failed", IMPORTED_ANSWERS_NOT_RUN)

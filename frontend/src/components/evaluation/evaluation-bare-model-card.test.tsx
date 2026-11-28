@@ -49,7 +49,7 @@ describe("EvaluationBareModelCard", () => {
     expect(screen.getByText("System prompt: Answer in French. · Temperature 0.2")).toBeInTheDocument();
     // Read-only: no form, no removal.
     expect(screen.queryByRole("button", { name: "Add bare model" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Remove bare model/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remove from the evaluation/ })).toBeNull();
   });
 
   it("adds a bare model with no system message when the prompt is blank", async () => {
@@ -87,7 +87,7 @@ describe("EvaluationBareModelCard", () => {
     renderWithProviders(<EvaluationBareModelCard evaluationId="e-1" subjects={[GPT]} canManage editing />);
 
     await user.click(screen.getByRole("button", { name: "Set as baseline GPT bare" }));
-    await user.click(screen.getByRole("button", { name: "Remove bare model GPT bare" }));
+    await user.click(screen.getByRole("button", { name: "Remove from the evaluation GPT bare" }));
 
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/evaluations/e-1/external-subjects/s-1"));
     expect(api.put).toHaveBeenCalledWith("/evaluations/e-1/baseline", { external_subject_id: "s-1" });

@@ -23,16 +23,22 @@ import { type RecordedRunMode, runModeBadges } from "./run-mode";
 
 /**
  * A run's recorded mode: **LLM Only** when it ran in LLM Only, **Bare model**
- * for a bare model's run, and how many of its entries fell back to LLM Only
+ * for a bare model's run, **Imported answers** for answers imported by hand,
+ * and how many of its entries fell back to LLM Only
  * (older runs only). Nothing otherwise.
  */
 export function RunModeBadge({ run, className }: { run: RecordedRunMode; className?: string }) {
   const { t_i18n } = useFormatter();
-  const { llmOnly, bareModel, fallbackEntries } = runModeBadges(run);
-  if (!llmOnly && !bareModel && fallbackEntries === 0) return null;
+  const { llmOnly, bareModel, imported, fallbackEntries } = runModeBadges(run);
+  if (!llmOnly && !bareModel && !imported && fallbackEntries === 0) return null;
   const { llmOnly: llmOnlyStyle, fallback: fallbackStyle } = RUN_MODE_BADGE_CONFIG;
   // One call to the model, styled alike: with the agent's persona (LLM Only) or the entry alone (a bare model).
-  const singleCall = bareModel
+  const singleCall = imported
+    ? {
+        label: t_i18n("Imported answers"),
+        note: t_i18n("These answers were collected outside the platform and imported by hand; nothing ran here, so no performance is measured."),
+      }
+    : bareModel
     ? {
         label: t_i18n("Bare model"),
         note: t_i18n(

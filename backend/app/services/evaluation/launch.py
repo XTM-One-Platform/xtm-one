@@ -39,7 +39,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationPlaceboComparison, EvaluationRun
+from app.models.evaluation import (
+    EXTERNAL_KIND_BARE_MODEL,
+    Evaluation,
+    EvaluationAgent,
+    EvaluationExternalSubject,
+    EvaluationPlaceboComparison,
+    EvaluationRun,
+)
 from app.models.user import User
 from app.services.evaluation.constants import MODEL_INDEPENDENT
 from app.services.evaluation.fanout import evaluation_has_runs, resolve_effective_models
@@ -265,10 +272,25 @@ async def plan_launch(
     ).all()
     agent_ids = [link.agent_id for link in links if link.agent_id is not None]
     flow_ids = [link.flow_id for link in links if link.flow_id is not None]
-    external_subject_ids = [
-        link.external_subject_id for link in links if link.external_subject_id is not None
-    ]
+    linked_external = [link.external_subject_id for link in links if link.external_subject_id is not None]
+    # Imported answers are never run: each import is a run of its own.
+    external_subject_ids = (
+        list(
+            (
+                await db.execute(
+                    select(EvaluationExternalSubject.id).where(
+                        EvaluationExternalSubject.id.in_(linked_external),
+                        EvaluationExternalSubject.kind == EXTERNAL_KIND_BARE_MODEL,
+                    )
+                )
+            ).scalars()
+        )
+        if linked_external
+        else []
+    )
     if not agent_ids and not flow_ids and not external_subject_ids:
+        if linked_external:
+            raise LaunchRefusedError("Nothing to run: imported answers are scored when they are imported.")
         raise LaunchRefusedError("No agents in this evaluation")
     if agent_ids and not use_default and not model_ids:
         raise LaunchRefusedError("No models configured")
