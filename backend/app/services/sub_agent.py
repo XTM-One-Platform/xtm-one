@@ -101,6 +101,7 @@ from app.services.run_ledger import (
     EVALUATION_CHAIN_KEY,
     EVALUATION_TOOL_APPROVAL_KEY,
     NO_CONTINUATION_KEY,
+    STOPPED_UNFINISHED_OUTCOME,
     with_task_ledger,
 )
 from app.services.sub_agent_files import (
@@ -1111,6 +1112,83 @@ async def create_sub_agent_task(
     return task
 
 
+#: The stop of a loop that waited on its own background tasks: the one
+#: ``incomplete`` ending a wait-budget continuation picks up.
+WAITING_ON_TASKS_STOP_REASON = "waiting_on_tasks"
+
+#: What each unfinished ending of a delegated task's loop means, as the caller
+#: reads it after ``incomplete:`` (#2810). Keyed by the loop's own stop reasons
+#: (``agent_loop``) and wind-down codes (the ``wind_down`` field of the system
+#: message the loop appended), plus ``loop_breaker`` for a failure brake the
+#: loop breaker's refusals engaged.
+_UNFINISHED_TASK_DETAILS: dict[str, str] = {
+    "loop_breaker": "tools withdrawn by the loop breaker after {refusals} refused repeated call(s)",
+    "tool_failure_brake": "tools withdrawn after repeated failures of one tool",
+    "rejected_work_brake": "tools withdrawn after repeated rejected results of one tool",
+    "max_iterations": "iteration cap reached",
+    "deadline": "wall-clock budget spent",
+    "timeout": "wall-clock budget spent",
+    "budget_exhausted": "run budget spent",
+    "budget_stop": "run budget spent",
+    "degenerate_repetition": "answer stopped as a degenerate repetition",
+    "iteration_backstop": "forced final answer after the loop stopped",
+}
+
+#: The wind-down codes, most specific first: a brake names why the tools went
+#: away, the backstop only that a final answer was forced afterwards.
+_WIND_DOWN_ORDER = ("tool_failure_brake", "rejected_work_brake", "budget_stop", "iteration_backstop")
+
+
+def unfinished_task_stop(stop_reason: str | None, messages: Iterable[object]) -> tuple[str, str] | None:
+    """``(code, detail)`` when a delegated task's loop stopped before its work was
+    done for a reason other than waiting on its own tasks, else ``None`` (#2810).
+
+    Read off the loop's ``stop_reason`` and the ``wind_down`` / ``not_run``
+    fields of its transcript, never off the answer text. A natural end turn,
+    ``waiting_on_tasks`` (the wait-budget path) and an answer off its output
+    schema (delivered ``completed`` and partial, #2765) answer ``None``.
+    """
+    if stop_reason == WAITING_ON_TASKS_STOP_REASON:
+        return None
+    wind_downs: set[str] = set()
+    refusals = 0
+    for message in messages or ():
+        role = getattr(message, "role", None)
+        wind_down = getattr(message, "wind_down", None)
+        if wind_down and role == "system":
+            wind_downs.add(str(wind_down))
+        if role == "tool" and getattr(message, "not_run", None) == "loop_breaker":
+            refusals += 1
+    code: str | None = None
+    if "tool_failure_brake" in wind_downs and refusals:
+        code = "loop_breaker"
+    elif "tool_failure_brake" in wind_downs or "rejected_work_brake" in wind_downs:
+        code = next(c for c in _WIND_DOWN_ORDER if c in wind_downs)
+    elif stop_reason in _UNFINISHED_TASK_DETAILS:
+        code = str(stop_reason)
+    else:
+        code = next((c for c in _WIND_DOWN_ORDER if c in wind_downs), None)
+    if code is None:
+        return None
+    detail = _UNFINISHED_TASK_DETAILS[code].format(refusals=refusals)
+    if refusals and code != "loop_breaker":
+        detail = f"{detail} ({refusals} call(s) refused by the loop breaker)"
+    return code, detail
+
+
+def task_stop_detail(task: SubAgentTask) -> str | None:
+    """Why an ``incomplete`` task stopped, as the caller reads it, or ``None``."""
+    if getattr(task, "status", None) != "incomplete":
+        return None
+    meta = task.metadata_json if isinstance(task.metadata_json, dict) else {}
+    detail = meta.get("stop_detail")
+    if detail:
+        return str(detail)
+    if meta.get("stop_reason", WAITING_ON_TASKS_STOP_REASON) == WAITING_ON_TASKS_STOP_REASON:
+        return "wait budget spent with background tasks still running"
+    return str(meta.get("stop_reason"))
+
+
 def _serialize_task_status(task: SubAgentTask) -> dict:
     """Shape a ``SubAgentTask`` into the status dict the tools/LLM consume.
 
@@ -1120,6 +1198,8 @@ def _serialize_task_status(task: SubAgentTask) -> dict:
     return {
         "task_id": str(task.id),
         "status": task.status,
+        # Why an ``incomplete`` task stopped (#2810); ``None`` otherwise.
+        "stop_detail": task_stop_detail(task),
         "target_agent_id": str(task.target_agent_id),
         "task_description": task.task_description[:TRUNCATE_LABEL],
         "created_at": task.created_at.isoformat() if task.created_at else None,
@@ -1366,6 +1446,8 @@ async def get_task_result(
         # A completed answer that broke the caller's output_schema (#2765).
         "partial": bool((task.metadata_json or {}).get("partial")),
         "stop_reason": (task.metadata_json or {}).get("stop_reason"),
+        # Why an ``incomplete`` task stopped, in words (#2810).
+        "stop_detail": task_stop_detail(task),
         "schema_errors": list((task.metadata_json or {}).get("schema_errors") or []),
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
@@ -4308,10 +4390,15 @@ async def _execute_sub_agent_task(
                     for i in (loop_outcome.get("pending_task_ids") or [])
                     if i
                 ]
-                is_incomplete = stop_reason == "waiting_on_tasks"
+                is_incomplete = stop_reason == WAITING_ON_TASKS_STOP_REASON
+                # Every other ending before the work was done (the loop
+                # breaker, a failure brake, the iteration cap, the wall clock,
+                # the budget, a forced final answer) is incomplete too, never
+                # completed (#2810); it starts no continuation.
+                unfinished = None if is_incomplete else unfinished_task_stop(stop_reason, chat_messages)
                 meta = dict(task2.metadata_json or {})
                 continuation_depth = int(meta.get("wait_continuation_depth") or 0)
-                terminal_status = "incomplete" if is_incomplete else "completed"
+                terminal_status = "incomplete" if is_incomplete or unfinished else "completed"
                 task2.status = terminal_status
                 # Only unwrap a fenced payload when the WHOLE response is a
                 # single code block. The previous first-to-last-fence splice
@@ -4356,6 +4443,17 @@ async def _execute_sub_agent_task(
                         "stop_reason": stop_reason,
                         "pending_task_ids": pending_ids,
                         "outcome": "wait_budget_exhausted",
+                    }
+                elif unfinished is not None:
+                    task2.metadata_json = {
+                        **(task2.metadata_json or {}),
+                        "stop_reason": unfinished[0],
+                        "stop_detail": unfinished[1],
+                        "loop_stop_reason": stop_reason,
+                        "outcome": STOPPED_UNFINISHED_OUTCOME,
+                        # No wait-budget continuation follows this ending: an
+                        # evaluation's wait must not look for one.
+                        NO_CONTINUATION_KEY: True,
                     }
                 elif loop_outcome.get("schema_errors"):
                     # The answer is still off the caller's output_schema after
@@ -4407,9 +4505,9 @@ async def _execute_sub_agent_task(
             await db.commit()
             if task2 and task2.status == "incomplete":
                 logger.info(
-                    "Sub-agent task %s ended incomplete (waiting_on_tasks, "
-                    "pending=%s)",
+                    "Sub-agent task %s ended incomplete (%s, pending=%s)",
                     task_id,
+                    (task2.metadata_json or {}).get("stop_reason"),
                     (task2.metadata_json or {}).get("pending_task_ids"),
                 )
             else:
@@ -4438,6 +4536,11 @@ async def _execute_sub_agent_task(
                 if task2 is not None and task2.status == "incomplete"
                 else "completed"
             )
+            unfinished_task = bool(
+                task2 is not None
+                and task2.status == "incomplete"
+                and (task2.metadata_json or {}).get("outcome") == STOPPED_UNFINISHED_OUTCOME
+            )
             # Real-time UI signal for the terminal state — published
             # AFTER delivery so the frontend's conversation refetch picks up
             # the delivered completion notice in the same invalidation.
@@ -4453,16 +4556,19 @@ async def _execute_sub_agent_task(
                 status=terminal_event,
             )
 
-            if terminal_event == "completed":
+            if terminal_event == "completed" or unfinished_task:
+                # A task stopped unfinished wakes its parent like a finished
+                # one, with the reason (#2810): no continuation will.
                 _schedule_parent_wake_if_needed(
                     task2,
                     agent_name=agent_name,
-                    terminal_status="completed",
+                    terminal_status=terminal_event,
                 )
 
             if (
                 task2 is not None
                 and task2.status == "incomplete"
+                and not unfinished_task
                 and continuation_depth < _MAX_WAIT_CONTINUATIONS
             ):
                 continued = await _spawn_wait_budget_continuation(
