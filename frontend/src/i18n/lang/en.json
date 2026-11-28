@@ -10670,7 +10670,6 @@
   "Exact: {tool}": "Exact: {tool}",
   "Instruction": "Instruction",
   "View the run": "View the run",
-  "This scheduled work item is no longer available.": "This scheduled work item is no longer available.",
   "Coming up": "Coming up",
   "Open in Schedule": "Open in Schedule",
   "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.": "Nothing coming up. Ask this agent in a chat to do something later, or give it a scheduled assignment.",
@@ -22368,5 +22367,8 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, one {# not connected} other {# not connected}}",
   "Start with {source}": "Start with {source}",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.",
-  "Add a custom webhook source": "Add a custom webhook source"
+  "Add a custom webhook source": "Add a custom webhook source",
+  "Open the work item": "Open the work item",
+  "This work item was deleted.": "This work item was deleted.",
+  "You don't have access to this work item.": "You don't have access to this work item."
 }
