@@ -22368,5 +22368,7 @@
   "{count, plural, one {# not connected} other {# not connected}}": "{count, plural, other {# 件が未接続}}",
   "Start with {source}": "{source} から始める",
   "A source of your own: any tool posts signed JSON to its own URL, mapped to this path.": "独自のソース：任意のツールが署名付き JSON を専用 URL に送信し、このパスに対応付けます。",
-  "Add a custom webhook source": "カスタム Webhook ソースを追加"
+  "Add a custom webhook source": "カスタム Webhook ソースを追加",
+  "Case: {title}": "ケース：{title}",
+  "Case: {title} ({facts})": "ケース：{title}（{facts}）"
 }
