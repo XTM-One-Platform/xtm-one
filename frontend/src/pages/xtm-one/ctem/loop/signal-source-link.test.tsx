@@ -137,4 +137,23 @@ describe("signal source link", () => {
     expect(within(facts).queryByTestId("ctem-signal-source-pivot")).toBeNull();
     expect(within(facts).getByTestId("ctem-signal-source")).toHaveTextContent("OpenCTI");
   });
+
+  // #2815: a signal raised again from the stored baseline keeps its provenance for the audit, never on screen.
+  it("never draws the internal origin of a signal raised again", async () => {
+    get.mockResolvedValue({
+      ...regression,
+      evidence: { ...regression.evidence, origin: "baseline_reraise", baseline_pass_at: "2026-11-27T16:00:00Z" },
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={[`/ctem/signals?signal=${ID}`]}>
+        <SignalTraceBody id={ID} />
+      </MemoryRouter>,
+    );
+    const facts = await screen.findByTestId("ctem-signal-facts");
+    const evidence = within(facts).getByTestId("ctem-signal-evidence");
+    expect(evidence).toHaveTextContent("scenario_score_degraded");
+    expect(evidence).not.toHaveTextContent("baseline_reraise");
+    expect(evidence).not.toHaveTextContent("origin");
+    expect(evidence).not.toHaveTextContent("baseline_pass_at");
+  });
 });

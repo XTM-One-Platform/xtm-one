@@ -365,7 +365,7 @@ describe("SignalSourcesPanel", () => {
     const t = ((key: string) => key) as Parameters<typeof silentReasonText>[1];
     const fmt = (iso: string) => iso;
     expect(silentReasonText({ code: "never_evaluated", detail: "x" }, t, fmt)).toBe(
-      "The inventory has not been evaluated yet: it is evaluated daily and after a purge",
+      "The inventory has not been evaluated yet: it is evaluated daily",
     );
     expect(silentReasonText({ code: "listener_never_fired", detail: "x" }, t, fmt)).toBe("No source of this path has sent an event yet");
     expect(silentReasonText({ code: "no_asset_past_threshold", detail: "x" }, t, fmt)).toBe(

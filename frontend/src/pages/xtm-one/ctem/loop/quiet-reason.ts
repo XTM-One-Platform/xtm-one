@@ -19,7 +19,7 @@ const QUIET_REASON_TEXT: Record<string, string> = {
   no_pass_completed: "No pass has completed yet: a pass whose provider read fails records nothing and is retried later",
   empty_read: "The last pass ({at}) read no host: the provider answered nothing for {scopes}",
   rearmed:
-    "{count, plural, one {# host re-armed by the signal purge waits for the next pass that sees it (last pass {at})} other {# hosts re-armed by the signal purge wait for the next pass that sees them (last pass {at})}}",
+    "{count, plural, one {# host waits for the next pass that sees it (last pass {at})} other {# hosts wait for the next pass that sees them (last pass {at})}}",
   baseline: "The first pass ({at}) set the baseline: it raises no drift",
   withheld:
     "{count, plural, one {The last pass ({at}) withheld # new host: a partial read, or known to the provider before the previous pass} other {The last pass ({at}) withheld # new hosts: a partial read, or known to the provider before the previous pass}}",

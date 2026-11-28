@@ -22,7 +22,8 @@ describe("quietReasonText (#2634, UX round 1 on #2654)", () => {
 
   it("counts hosts with a real plural", () => {
     expect(quietReasonText({ code: "withheld", at: "2026-11-27T00:00:00Z", count: 1 }, t, date)).toContain("withheld 1 new host:");
-    expect(quietReasonText({ code: "rearmed", at: "2026-11-27T00:00:00Z", count: 3 }, t, date)).toMatch(/^3 hosts re-armed/);
+    expect(quietReasonText({ code: "rearmed", at: "2026-11-27T00:00:00Z", count: 3 }, t, date)).toMatch(/^3 hosts wait for the next pass that sees them/);
+    expect(quietReasonText({ code: "rearmed", at: "2026-11-27T00:00:00Z", count: 3 }, t, date)).not.toMatch(/purge|re-arm|resync|held/i);
   });
 
   it("names the setting by its label, never its key", () => {

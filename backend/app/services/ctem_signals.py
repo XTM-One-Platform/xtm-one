@@ -789,7 +789,7 @@ async def user_reads_signal(db: AsyncSession, user_id: str, signal_id: Any) -> b
 
 #: Why a path that is on records nothing (#2642), the codes ``silent_reason`` answers.
 SILENT_REASONS: dict[str, str] = {
-    "never_evaluated": "The inventory has not been evaluated yet; it is evaluated daily and after a purge",
+    "never_evaluated": "The inventory has not been evaluated yet; it is evaluated daily",
     "no_asset_past_threshold": "No asset is past the threshold and every synced asset still has its sync",
     "upstream_sync_failed": "An inventory sync failed: the assets it owns are not judged stale until it reads again",
     "inventory_truncated": "No evaluated asset is past the threshold, but the inventory is larger than one evaluation reads",

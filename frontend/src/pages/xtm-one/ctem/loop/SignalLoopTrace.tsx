@@ -63,6 +63,9 @@ const SOURCE_LINK_KEYS = ["link", "platform_url"] as const;
 /** Evidence keys that are the source object's id for the pivot (path 11 `opencti_id`), not a fact. */
 const SOURCE_ID_KEYS = ["opencti_id"] as const;
 
+/** Machine provenance of a signal raised again from the stored baseline (#2815): kept for the audit, never a fact on screen. */
+const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at"] as const;
+
 /** The link to the source object a signal's evidence carries, if any. */
 export function signalSourceLink(evidence: Record<string, unknown> | null | undefined): string | undefined {
   for (const key of SOURCE_LINK_KEYS) {
@@ -580,6 +583,7 @@ function useSignalFacts(signal: CtemSignal) {
   const evidence = Object.entries(signal.evidence ?? {})
     .filter(([key]) => !(SOURCE_LINK_KEYS as readonly string[]).includes(key))
     .filter(([key]) => !(SOURCE_ID_KEYS as readonly string[]).includes(key))
+    .filter(([key]) => !(INTERNAL_EVIDENCE_KEYS as readonly string[]).includes(key))
     .filter(([key]) => !shownKeys.includes(key))
     .map(([key, value]) => ({ key, value: evidenceText(value) }))
     .filter((row) => row.value);
