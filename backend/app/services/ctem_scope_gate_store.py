@@ -23,6 +23,7 @@ signal that opened a case (``case_opened``) is never moved back. Design:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -795,6 +796,8 @@ async def prepare_cve_reads(
     for row in rows:
         if row.state not in GATED_STATES:
             continue
+        # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
+        await asyncio.sleep(0)
         try:
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
@@ -1217,6 +1220,8 @@ async def _decide_again(
         if deadline is not None and time.monotonic() >= deadline:
             counts["deferred"] = len(rows) - index
             break
+        # One signal's decision per slice of the event loop (#2900): a batch never blocks the web pod.
+        await asyncio.sleep(0)
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
             by_reader[reader] = await read_scenarios(db, user_id=reader)
@@ -1323,8 +1328,6 @@ async def drain_new(
     *deadline* (a ``time.monotonic()`` value, #2774) is also read before every row of a
     batch: past it the batch stops, what was decided is committed, the rest waits.
     """
-    import asyncio
-
     size = max(1, int(batch))
     started = clock()
     totals: dict[str, int] = {}
