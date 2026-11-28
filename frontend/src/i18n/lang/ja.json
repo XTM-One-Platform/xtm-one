@@ -22377,5 +22377,7 @@
   "OpenCTI did not answer this count at the last read. It is read again at the next refresh.": "前回の読み取りで OpenCTI がこの件数に応答しませんでした。次回の更新時に再度読み取られます。",
   "OpenAEV findings: {count}": "OpenAEV の検出結果: {count}",
   "Software inventory: {count}": "ソフトウェアインベントリ: {count}",
-  "Found by: {sources}": "検出元: {sources}"
+  "Found by: {sources}": "検出元: {sources}",
+  "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
 }
