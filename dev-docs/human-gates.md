@@ -289,7 +289,8 @@ An answer given on a person's behalf names its real actor (#2891):
 `answer_decision(..., acting_as=...)` carries it to every engine. A work item
 stores it as `payload.answer.actor` and its note reads "ANSWERED by <actor> on
 behalf of <person>"; a paused run's `human_input_history` entry carries
-`actor`. The boot handoff (#2871) acts as `system:boot-handoff:<key>`, the
+`actor`; a flow run's Ask-user park stores it as `waiting.actor` next to
+`responded_by`. The boot handoff (#2871) acts as `system:boot-handoff:<key>`, the
 delegate as `agent <name>`, the same component its audit row names. A click
 carries no actor; the decision row still records the person by id, so the
 recipient rule and the resume are unchanged.

@@ -183,7 +183,7 @@ async def _dispatch(
         # The option's key, with the note after it when one is typed (#842, S6):
         # answer_flow_park reads the key back as {{ask.option}}.
         response = run_response(row.ask if row else None, option, text)
-        flow_run = await answer_flow_park(db, user, str(ref.source_id), response)
+        flow_run = await answer_flow_park(db, user, str(ref.source_id), response, acting_as=acting_as)
         return {"source_type": "flow_run", "source_id": str(flow_run.id), "status": flow_run.status}
     from app.services import work_item as work_item_service
     from app.services.company_managed_writes import CompanyManagedWriteRefusedError, person_writer
