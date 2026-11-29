@@ -326,6 +326,13 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/shared_state.py", "_visible_state_query"): (
         "orders the visible rows of a company-managed agent's lookup; it filters nothing"
     ),
+    # The company-managed unique slot (#2938, uq_shared_states_managed_owner_key)
+    # is (owner_agent_id, key) over company-managed unfiled rows: the probe asks
+    # whether that index slot is taken, to refuse a create that would collide.
+    ("services/shared_state.py", "_key_held_out_of_sight"): (
+        "probes the company-managed unique index slot of a key before a create (#2938); "
+        "answers a refusal, lists nothing to a caller"
+    ),
     # Platform Health fleet seed (#8261) finds its own rows: the fleet's agents,
     # assignments, fleet and skills are company-managed by construction, and a
     # personal row holding a fleet slug or role is never adopted. No caller's read.
