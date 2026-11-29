@@ -1,0 +1,264 @@
+"""manage_openaev_payload update sends the full payload body (xtm-one #3092).
+
+OpenAEV's PUT /api/payloads/{id} binds PayloadUpdateInput as a full replace:
+payload_name is required, payload_platforms must not be empty, and every other
+field left out is reset (command, architecture, expectations, parsers,
+remediations, arguments, prerequisites, cleanup, tags, attack patterns,
+domains). The tool reads the stored payload and lays the caller's fields over
+it before the PUT; a 5xx answer is quoted instead of the generic outage line.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+
+from app.integrations.providers.openaev import _common, build_tools
+from app.integrations.providers.openaev.testing import payload_update_body
+from app.tools.base import CallableToolExecutor, ToolCall
+
+TOKEN = "https://demo.openaev.io||test-token"
+
+PARSERS: list[dict[str, Any]] = [
+    {
+        "output_parser_id": "op1",
+        "output_parser_mode": "STDOUT",
+        "output_parser_type": "REGEX",
+        "output_parser_contract_output_elements": [
+            {
+                "contract_output_element_id": "e1",
+                "contract_output_element_type": "text",
+                "contract_output_element_rule": "version (\\S+)",
+                "contract_output_element_key": "version",
+                "contract_output_element_name": "Version",
+                "contract_output_element_is_finding": False,
+                "contract_output_element_tags": ["tag-a"],
+            }
+        ],
+    },
+    {
+        "output_parser_id": "op2",
+        "output_parser_mode": "STDERR",
+        "output_parser_type": "REGEX",
+        "output_parser_contract_output_elements": [
+            {
+                "contract_output_element_id": "e2",
+                "contract_output_element_type": "cve",
+                "contract_output_element_rule": "(CVE-\\d+-\\d+)",
+                "contract_output_element_key": "cve",
+                "contract_output_element_name": "CVE",
+                "contract_output_element_is_finding": True,
+                "contract_output_element_tags": [{"tag_id": "tag-b"}],
+            }
+        ],
+    },
+]
+
+STORED: dict[str, Any] = {
+    "payload_id": "p1",
+    "payload_type": "Command",
+    "payload_name": "Chrome version check",
+    "payload_description": "Old text",
+    "payload_platforms": ["Windows"],
+    "command_executor": "psh",
+    "command_content": "Get-Item chrome.exe",
+    "payload_execution_arch": "x86_64",
+    "payload_expectations": ["VULNERABILITY"],
+    "payload_expected_security_platforms": {"DETECTION": ["EDR"]},
+    "payload_arguments": [{"key": "path", "type": "text", "default_value": "C:\\"}],
+    "payload_prerequisites": [],
+    "payload_cleanup_executor": None,
+    "payload_cleanup_command": None,
+    "payload_output_parsers": PARSERS,
+    "payload_detection_remediations": [
+        {
+            "detection_remediation_id": "dr1",
+            "detection_remediation_payload_id": "p1",
+            "detection_remediation_security_platform": "sp1",
+            "detection_remediation_values": "query",
+            "author_rule": "HUMAN",
+            "detection_remediation_created_at": "2026-11-01T00:00:00Z",
+        }
+    ],
+    "payload_tags": ["ai-fork-src:src1"],
+    "payload_attack_patterns": [{"attack_pattern_id": "ap1"}],
+    "payload_domains": ["d1"],
+    "payload_status": "VERIFIED",
+    "payload_source": "MANUAL",
+    "payload_created_at": "2026-11-01T00:00:00Z",
+}
+
+
+class _Resp:
+    def __init__(self, data: Any) -> None:
+        self._data = data
+
+    def json(self) -> Any:
+        return self._data
+
+
+class _Api:
+    """GET answers the stored payload, PUT records the body it receives."""
+
+    def __init__(self, stored: Any) -> None:
+        self.stored = stored
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(
+        self, base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any
+    ) -> tuple[_Resp, None]:
+        self.calls.append({"method": method, "path": path, "json": kw.get("json"), "kw": kw})
+        if method == "get":
+            return _Resp(self.stored), None
+        return _Resp({}), None
+
+
+async def _call(monkeypatch: pytest.MonkeyPatch, api: Any, **arguments: Any) -> Any:
+    from app.integrations.providers.openaev import testing
+
+    monkeypatch.setattr(testing, "_api", api)
+    executor = CallableToolExecutor()
+    build_tools(TOKEN, executor)
+    return await executor.execute_tool(
+        ToolCall(
+            id="call-update",
+            name="manage_openaev_payload",
+            arguments={"action": "update", "payload_id": "p1", **arguments},
+        )
+    )
+
+
+def _put(api: _Api) -> dict[str, Any]:
+    puts = [c for c in api.calls if c["method"] == "put"]
+    assert len(puts) == 1, api.calls
+    return puts[0]["json"]
+
+
+async def test_a_description_change_keeps_every_stored_field(monkeypatch):
+    api = _Api(STORED)
+    result = await _call(monkeypatch, api, description="New text")
+    assert not result.is_error, result.content
+    assert api.calls[0]["method"] == "get"
+    body = _put(api)
+    assert body["payload_description"] == "New text"
+    assert body["payload_name"] == "Chrome version check"
+    assert body["payload_platforms"] == ["Windows"]
+    assert body["command_executor"] == "psh"
+    assert body["command_content"] == "Get-Item chrome.exe"
+    assert body["payload_execution_arch"] == "x86_64"
+    assert body["payload_expectations"] == ["VULNERABILITY"]
+    assert body["payload_expected_security_platforms"] == {"DETECTION": ["EDR"]}
+    assert body["payload_arguments"] == STORED["payload_arguments"]
+    assert body["payload_tags"] == ["ai-fork-src:src1"]
+    assert body["payload_attack_patterns"] == ["ap1"]
+    assert body["payload_domains"] == ["d1"]
+    assert len(body["payload_output_parsers"]) == 2
+    tags = [
+        element["contract_output_element_tags"]
+        for parser in body["payload_output_parsers"]
+        for element in parser["output_parser_contract_output_elements"]
+    ]
+    assert tags == [["tag-a"], ["tag-b"]]
+    assert body["payload_detection_remediations"] == [
+        {
+            "detection_remediation_id": "dr1",
+            "detection_remediation_security_platform": "sp1",
+            "detection_remediation_values": "query",
+            "author_rule": "HUMAN",
+        }
+    ]
+    # Only the description changed against what the payload held.
+    changed = {k for k in body if body[k] != STORED.get(k)}
+    assert changed <= {
+        "payload_description",
+        "payload_attack_patterns",
+        "payload_detection_remediations",
+    }
+
+
+async def test_an_update_without_name_never_sends_a_blank_name(monkeypatch):
+    api = _Api(STORED)
+    result = await _call(monkeypatch, api, description="New text")
+    assert not result.is_error, result.content
+    assert _put(api)["payload_name"] == "Chrome version check"
+
+    nameless = {**STORED, "payload_name": ""}
+    api = _Api(nameless)
+    result = await _call(monkeypatch, api, description="New text")
+    assert "payload_name (pass name)" in result.content
+    assert not [c for c in api.calls if c["method"] == "put"]
+
+
+async def test_the_caller_fields_win_over_the_stored_ones(monkeypatch):
+    api = _Api(STORED)
+    result = await _call(
+        monkeypatch,
+        api,
+        name="Renamed",
+        config='{"command_content": "Get-Item msedge.exe", "payload_tags": []}',
+    )
+    assert not result.is_error, result.content
+    body = _put(api)
+    assert body["payload_name"] == "Renamed"
+    assert body["command_content"] == "Get-Item msedge.exe"
+    assert body["payload_tags"] == []
+    assert body["command_executor"] == "psh"
+
+
+async def test_a_blank_platform_list_keeps_the_stored_platforms(monkeypatch):
+    api = _Api(STORED)
+    result = await _call(monkeypatch, api, config='{"payload_platforms": []}')
+    assert not result.is_error, result.content
+    assert _put(api)["payload_platforms"] == ["Windows"]
+
+
+def test_a_stored_null_expectation_list_is_sent_empty():
+    body, refusal = payload_update_body({**STORED, "payload_expectations": None}, {})
+    assert not refusal
+    assert body["payload_expectations"] == []
+
+
+def test_an_unreadable_stored_payload_refuses_the_update():
+    body, refusal = payload_update_body(None, {"payload_description": "x"})
+    assert body == {}
+    assert "Nothing was written" in refusal
+
+
+async def test_a_server_error_quotes_the_openaev_answer(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=STORED)
+        return httpx.Response(
+            500,
+            json={"message": "Command executor cannot be null for a Command payload"},
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def api(base_url, headers, method, path, action, **kw):
+        return await _common._api(base_url, {}, method, path, action, client=client, **kw)
+
+    result = await _call(monkeypatch, api, description="New text")
+    await client.aclose()
+    assert "Command executor cannot be null for a Command payload" in result.content
+    assert "temporarily unavailable" not in result.content
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_a_gateway_error_keeps_the_generic_outage_line(monkeypatch, status):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=STORED)
+        return httpx.Response(status, json={"message": "upstream connect error"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def api(base_url, headers, method, path, action, **kw):
+        return await _common._api(base_url, {}, method, path, action, client=client, **kw)
+
+    result = await _call(monkeypatch, api, description="New text")
+    await client.aclose()
+    assert "upstream connect error" not in result.content
+    assert "change what is sent" not in result.content

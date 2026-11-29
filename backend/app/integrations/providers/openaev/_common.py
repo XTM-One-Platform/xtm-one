@@ -36,6 +36,7 @@ from app.integrations.http import (
     RefreshFn,
     clip_text,
     is_not_found_error,
+    provider_error_detail,
     safe_request,
 )
 from app.integrations.http import (
@@ -1863,6 +1864,7 @@ async def _api(
     tenant_id: str = "",
     retry_transient: bool = False,
     scoped: bool = True,
+    quote_server_error: bool = False,
 ) -> tuple[httpx.Response | None, str | None]:
     """Execute a single OpenAEV REST call.
 
@@ -1883,6 +1885,10 @@ async def _api(
     many times. Never set it on a non-idempotent mutation (a double-apply risk).
     A 5xx that still fails after the retry gets an anti-spin hint appended so the
     model does not immediately re-fire the same call.
+
+    Set *quote_server_error* on a write whose 5xx is OpenAEV refusing the body
+    (a full-replace PUT): the error quotes OpenAEV's answer instead of the
+    generic outage line (xtm-one #3092).
     """
     scope_hint = ""
     if not tenant_id and scoped:
@@ -1929,7 +1935,18 @@ async def _api(
             retry_statuses=(
                 _OPENAEV_TRANSIENT_RETRY_STATUSES if retry_transient else None
             ),
+            # An empty set opts in to the failed response, so a 5xx can be quoted.
+            expected_statuses=set() if quote_server_error else None,
         )
+    if (
+        err
+        and resp is not None
+        and resp.status_code >= 500
+        # A gateway or proxy outage (502/503/504) keeps the generic outage line:
+        # only OpenAEV's own refusal of the body is quoted.
+        and resp.status_code not in TRANSIENT_RETRY_STATUSES
+    ):
+        err = _server_refusal(resp, action) or err
     if err:
         err = _annotate_cross_tenant_404(_annotate_not_found(err), path)
         if retry_transient:
@@ -2096,6 +2113,18 @@ async def scoped_safe_request(
         )
     resp, err = await safe_request(client, method, url, provider, action, **kwargs)
     return resp, _with_scope_hint(_annotate_cross_tenant_404(err, url), hint)
+
+
+def _server_refusal(resp: httpx.Response, action: str) -> str:
+    """A 5xx quoted with OpenAEV's own answer, or empty when the body says nothing."""
+    detail = provider_error_detail(resp)
+    if not detail:
+        return ""
+    return (
+        f"Error: OpenAEV server error ({resp.status_code}) while trying to {action}. "
+        f"OpenAEV answered: {detail}. The same request fails the same way: change "
+        "what is sent before trying again."
+    )
 
 
 def _degrade_after_transient_retry(err: str) -> str:
