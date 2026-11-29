@@ -193,7 +193,9 @@ def inject_targets_line(
     empty list is flagged. Ids asked by the
     write (*asked_asset_ids*, *asked_asset_group_ids*) and missing from the
     stored relations are named: OpenAEV drops an unknown id or an id of another
-    tenant without an error.
+    tenant without an error. Ids stored BEYOND a non-empty asked list are named
+    too: OpenAEV adds the asset groups of the tag rules matching a scenario's
+    tags on inject creation, which widens the scope the caller asked for.
     """
     if not inject_carries_relations(inject):
         return ""
@@ -210,6 +212,9 @@ def inject_targets_line(
     missing += [g for g in asked_asset_group_ids or [] if g not in groups]
     if missing:
         line += f" Not stored: {', '.join(missing)}; unknown id or another tenant."
+    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids)
+    if added:
+        line += f" Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {', '.join(added)}."
     content = inject.get("inject_content")
     if not isinstance(content, dict) or not content.get("target_selector"):
         return line
@@ -227,6 +232,30 @@ def inject_targets_line(
             "is stored: the injector receives no target."
         )
     return line
+
+
+def extra_target_ids(
+    inject: Any,
+    asked_asset_ids: list[str] | None = None,
+    asked_asset_group_ids: list[str] | None = None,
+) -> list[str]:
+    """The ids an inject stores beyond a non-empty asked list, assets then groups.
+
+    An asked list that is None or empty asks for nothing in particular: no id
+    of that relation is extra.
+    """
+    if not inject_carries_relations(inject):
+        return []
+    out: list[str] = []
+    if asked_asset_ids:
+        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in asked_asset_ids]
+    if asked_asset_group_ids:
+        out += [
+            g
+            for g in _relation_ids(inject.get("inject_asset_groups"), "asset_group_id")
+            if g not in asked_asset_group_ids
+        ]
+    return out
 
 
 def _manual_content_targets(content: dict[str, Any]) -> list[str]:

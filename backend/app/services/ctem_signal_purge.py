@@ -57,7 +57,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -380,12 +380,23 @@ async def purge_cases(
 
 #: How a signal came in when a person or an agent recorded it (#2880): no resync route reads it again.
 MANUAL_INTAKES: tuple[str, ...] = ("api", "tool")
+#: The provider a manual signal is recorded under (#2971): ``keep_manual`` keeps only these.
+MANUAL_PROVIDER = "manual"
+
+
+def _manual() -> Any:
+    """The signals a purge keeps (#2880, #2971): recorded through the API or a tool under ``manual``.
+
+    A signal an agent recorded under another provider (an integration it read, ``defender``...)
+    names a source the resync owns or one no path declares: it is not manual and goes with the purge.
+    """
+    return and_(CtemSignal.recorded_via.in_(MANUAL_INTAKES), CtemSignal.source_provider == MANUAL_PROVIDER)
 
 
 async def snapshot_manual(sessions: Any) -> dict[str, int]:
-    """Keep every manual or agent-recorded signal for its replay after the delete (#2880); the counts.
+    """Keep every manual signal for its replay after the delete (#2880); the counts.
 
-    A signal recorded through the API or a tool (``recorded_via`` api or tool, any provider) has no
+    A signal recorded through the API or a tool under ``manual`` (:func:`_manual`, #2971) has no
     source a resync reads again: without this a purge loses it, and its case, for good. Each is kept
     as it was recorded (same recorder, provider, subject, evidence and dedupe key) in
     ``ctem_signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
@@ -397,13 +408,7 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
     counts = {"kept": 0, "not_kept": 0}
     try:
         async with sessions() as db:
-            rows = list(
-                (
-                    await db.execute(
-                        select(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES)).order_by(CtemSignal.id)
-                    )
-                ).scalars()
-            )
+            rows = list((await db.execute(select(CtemSignal).where(_manual()).order_by(CtemSignal.id))).scalars())
     except Exception:
         logger.error("CTEM signal purge: the manual signals could not be read before the delete", exc_info=True)
         raise
@@ -414,21 +419,17 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
             recorded_via=row.recorded_via,
             recorded_by=row.recorded_by,
             key=kept_store.MANUAL_KEY,
+            recorded_by_agent_id=row.recorded_by_agent_id,
+            recorded_by_run_id=row.recorded_by_run_id,
         )
         counts["kept" if ok else "not_kept"] += 1
     return counts
 
 
 async def count_manual(sessions: Any) -> int:
-    """How many manual or agent-recorded signals a ``keep_manual: false`` purge drops for good (#2880)."""
+    """How many manual signals a ``keep_manual: false`` purge drops for good (#2880, #2971)."""
     async with sessions() as db:
-        return int(
-            (
-                await db.execute(
-                    select(func.count()).select_from(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES))
-                )
-            ).scalar_one()
-        )
+        return int((await db.execute(select(func.count()).select_from(CtemSignal).where(_manual()))).scalar_one())
 
 
 async def _replay_manual(sessions: Any) -> dict[str, int]:
