@@ -28,15 +28,16 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSoftware,
+    OrganizationAssetSource,
     OrganizationSoftware,
     OrganizationSoftwareDependency,
     OrganizationSoftwareVersion,
@@ -77,8 +78,14 @@ ASSET_GROUP_FIELDS: tuple[str, ...] = (
     "os_family",
     "environment",
     "owner",
+    "status",
     "source",
+    "last_seen_age",
 )
+#: The buckets of ``last_seen_age``: days since the newest sighting by any source, upper bound included.
+LAST_SEEN_AGE_BUCKETS: tuple[tuple[str, int], ...] = (("0-7d", 7), ("8-30d", 30), ("31-90d", 90))
+LAST_SEEN_OLDER = "over-90d"
+LAST_SEEN_NEVER = "never"
 #: Fields a software aggregation groups by.
 SOFTWARE_GROUP_FIELDS: tuple[str, ...] = ("software_type", "vendor", "origin", "cpe_state")
 
@@ -131,6 +138,7 @@ def _filters(
     subcategory: Sequence[str] | str = (),
     source: Sequence[str] | str = (),
     group: Sequence[str] | str = (),
+    status: Sequence[str] | str = (),
 ) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for name, value in (
@@ -141,6 +149,7 @@ def _filters(
         ("subcategory", subcategory),
         ("source", source),
         ("group", group),
+        ("status", status),
     ):
         values = [value] if isinstance(value, str) else list(value or ())
         values = [str(v).strip() for v in values if str(v or "").strip()]
@@ -715,11 +724,19 @@ async def aggregate_inventory(
     entity: str = "assets",
     group_by: str = "category",
     query: str = "",
+    unseen_for_days: int | None = None,
+    now: datetime | None = None,
     **filters: Any,
 ) -> dict[str, Any]:
-    """Counts of assets (or software) per value of one field, computed by PostgreSQL."""
+    """Counts of assets (or software) per value of one field, computed by PostgreSQL.
+
+    ``last_seen_age`` buckets the assets by the days since their newest sighting by any source
+    (``never``: no source dated one). *unseen_for_days* keeps the assets no source has seen for
+    that many days, never-seen included: the stale assets.
+    """
     entity = (entity or "assets").strip().lower()
     field = (group_by or "").strip().lower()
+    at = now or datetime.now(UTC)
     if entity == "software":
         if field not in SOFTWARE_GROUP_FIELDS:
             raise QueryError(f"software group_by is one of: {', '.join(SOFTWARE_GROUP_FIELDS)}")
@@ -739,6 +756,29 @@ async def aggregate_inventory(
     if field not in ASSET_GROUP_FIELDS:
         raise QueryError(f"assets group_by is one of: {', '.join(ASSET_GROUP_FIELDS)}")
     where = store._asset_where(organization_id, q=str(query or ""), filters=_filters(**filters))
+    if unseen_for_days is not None:
+        try:
+            days = int(unseen_for_days)
+        except (TypeError, ValueError):
+            raise QueryError("unseen_for_days is a whole number of days") from None
+        if days < 0:
+            raise QueryError("unseen_for_days is 0 or more")
+        where.append(OrganizationAsset.id.not_in(_seen_since(organization_id, at - timedelta(days=days))))
+    if field == "last_seen_age":
+        newest = _newest_sighting(organization_id)
+        bucket = _age_bucket(newest.c.seen, at)
+        rows = (
+            await db.execute(
+                select(bucket, func.count())
+                .select_from(OrganizationAsset)
+                .outerjoin(newest, newest.c.asset_id == OrganizationAsset.id)
+                .where(*where)
+                .group_by(bucket)
+            )
+        ).all()
+        order = [label for label, _ in LAST_SEEN_AGE_BUCKETS] + [LAST_SEEN_OLDER, LAST_SEEN_NEVER]
+        counted = {str(v): int(c) for v, c in rows}
+        return _buckets([(b, counted[b]) for b in order if b in counted], entity, field)
     if field == "source":
         rec = OrganizationAssetRecord
         rows = (
@@ -772,6 +812,30 @@ async def aggregate_inventory(
             )
         ).all()
     return _buckets(rows, entity, field)
+
+
+def _seen_since(organization_id: uuid.UUID, cutoff: datetime) -> Any:
+    """The assets one of whose sources saw them at or after *cutoff*."""
+    src = OrganizationAssetSource
+    return select(src.asset_id).where(src.organization_id == organization_id, src.last_seen_at >= cutoff)
+
+
+def _newest_sighting(organization_id: uuid.UUID) -> Any:
+    """Per asset, the newest ``last_seen_at`` of its sources (a subquery: ``asset_id``, ``seen``)."""
+    src = OrganizationAssetSource
+    return (
+        select(src.asset_id.label("asset_id"), func.max(src.last_seen_at).label("seen"))
+        .where(src.organization_id == organization_id)
+        .group_by(src.asset_id)
+        .subquery()
+    )
+
+
+def _age_bucket(seen: Any, at: datetime) -> Any:
+    """The ``last_seen_age`` bucket of a sighting column, as a SQL CASE."""
+    whens = [(seen.is_(None), LAST_SEEN_NEVER)]
+    whens += [(seen >= at - timedelta(days=days), label) for label, days in LAST_SEEN_AGE_BUCKETS]
+    return case(*whens, else_=LAST_SEEN_OLDER)
 
 
 def _buckets(rows: Sequence[Any], entity: str, field: str, *, distinct_total: int | None = None) -> dict[str, Any]:
