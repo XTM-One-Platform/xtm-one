@@ -13140,6 +13140,7 @@
   "{count, plural, one {# note} other {# notes}}": "{count, plural, one {# note} other {# notes}}",
   "Announced": "Annoncé",
   "Priority": "Priorité",
+  "Priority: {priority}": "Priorité : {priority}",
   "a person's decision": "la décision d'une personne",
   "{count, plural, one {# more pull request or issue} other {# more pull requests or issues}}": "{count, plural, one {# autre pull request ou ticket} other {# autres pull requests ou tickets}}",
   "Blocked with no reason: nothing says what it waits for. Set the items, pull requests or issues it waits for, a reason, or that it needs a person.": "Bloqué sans raison : rien ne dit ce qu'il attend. Indiquez les éléments, pull requests ou tickets qu'il attend, une raison, ou qu'il a besoin d'une personne.",
