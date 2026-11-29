@@ -866,9 +866,15 @@ default windows (`resync_routes`, each with `selectable`; `resync_max_days`,
 while a job runs, else 202 with the job's first status (its `windows` filled
 in with the defaults). A non-administrator gets 403 on both.
 
-A job whose process restarts mid-job never writes its end: its status stays
-`running` while the job lock and the intake pause expire (2 h). `read_status`
-reports such a status (`running` with no job lock) as interrupted (#2539):
+A job whose process restarts mid-job never writes its end. The job lock and the
+intake pause hold the owning process's token, and that process keeps a liveness
+key `ctem:signals:purge-alive` (90 s TTL, refreshed every 30 s by the heartbeat,
+#3129); a lock or pause whose owner's liveness key is gone belongs to a dead
+process: it holds neither intake nor a second job, `_take_job` takes it over (a
+new purge or a resume; one taker wins through the liveness key's `nx` write), and
+the status reads interrupted within 90 s instead of the lock's 2 h. A lock valued
+`1` (a pod of an older build) keeps the TTL rule. `read_status` reports such a
+status (`running` with no live job lock) as interrupted (#2539):
 `state` `failed`, `interrupted` true, a reason in `error`, the step it reached
 failed and the counts reached kept. Its steps say what is true now:
 `intake_paused` reads `PAUSE_KEY`; once the pause is gone, intake runs again, so

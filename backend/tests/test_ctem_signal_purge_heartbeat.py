@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2652: a purge resync longer than the pause TTL keeps its job lock and intake pause; a dead job loses both."""
+"""#2652: a purge resync longer than the pause TTL keeps its job lock and intake pause; a dead job loses both.
+
+#3129: a dead job is read interrupted within the liveness TTL (90 s), not the lock's 2 h.
+"""
 
 from __future__ import annotations
 
@@ -185,6 +188,86 @@ async def test_the_heartbeat_stops_with_the_job(redis: _ExpiringRedis, monkeypat
     await asyncio.sleep(25 * SCALE)  # past one heartbeat interval: nothing writes the keys back
     assert not await redis.exists(purge.JOB_LOCK_KEY) and not await redis.exists(purge.PAUSE_KEY)
     assert not [t for t in asyncio.all_tasks() if (t.get_name() or "").startswith("ctem-signal-purge-heartbeat")]
+
+
+def _resync_cut_on_another_pod() -> dict[str, Any]:
+    status = purge.new_status("cut", SimpleNamespace(id=ADMIN), resync=True)
+    status["step"] = "resync"
+    for step in ("pause", "purge"):
+        status["steps"][step]["state"] = "done"
+    status["steps"]["resync"] = {"state": "running", "counts": {"paths": {"vulnerability": 231}}}
+    return status
+
+
+@pytest.mark.asyncio
+async def test_a_job_whose_pod_died_reads_interrupted_and_resumable_within_the_liveness_ttl(
+    redis: _ExpiringRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3129: the dead pod's lock and pause last 2 h; its liveness key 90 s, and the status reads it."""
+    monkeypatch.setattr(purge, "PAUSE_TTL_SECONDS", 7200)
+    dead = "pod-a:7:deadbeef"
+    await redis.set(purge.JOB_LOCK_KEY, dead, ex=7200)
+    await redis.set(purge.PAUSE_KEY, dead, ex=7200)
+    await redis.set(purge.ALIVE_KEY, dead, ex=purge.ALIVE_TTL_SECONDS)
+    await purge._write_status(_resync_cut_on_another_pod())
+    purge._LOCAL["status"] = None  # this pod never ran it
+
+    assert (await purge.read_status())["state"] == "running"  # type: ignore[index]
+    assert await purge._take_job() is False and await purge.job_running()
+
+    await asyncio.sleep((purge.ALIVE_TTL_SECONDS + 1) * SCALE)  # the pod restarted: nothing refreshes
+    assert await redis.exists(purge.JOB_LOCK_KEY)  # the 2 h lock is still there
+    read = await purge.read_status()
+    assert read is not None and read["state"] == "failed" and read["interrupted"] is True
+    assert read["error"] == purge.INTERRUPTED_ERROR and read["intake_paused"] is False
+    assert not await purge.intake_paused() and not await purge.job_running()
+    view = purge.resume_view(read)
+    assert view["resumable"] is True and "vulnerability" not in view["routes"] and view["routes"]
+
+    # The resume takes the dead job's lock over; a second taker is kept out.
+    assert await purge._take_job() is True
+    assert await redis.get(purge.JOB_LOCK_KEY) == purge._OWNER
+    assert await purge._take_job() is False
+
+
+@pytest.mark.asyncio
+async def test_a_resync_longer_than_the_liveness_ttl_on_a_live_pod_never_reads_interrupted(
+    redis: _ExpiringRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3129 keeps #2652: the heartbeat refreshes the liveness key well inside its TTL."""
+    monkeypatch.setattr(purge, "PAUSE_TTL_SECONDS", 7200)
+    _patch_steps(monkeypatch)
+    seen: list[tuple[str | None, bool]] = []
+
+    async def _slow_source(**kw: Any) -> dict[str, Any]:
+        # 300 test seconds, more than three liveness TTLs, read every 10 as another pod would.
+        for _ in range(30):
+            await asyncio.sleep(10 * SCALE)
+            await kw["on_read"]()
+            status = await purge.read_status()
+            seen.append((status and status["state"], await purge._take_job()))
+        await kw["progress"]("vulnerability", 30)
+        return {"routes": {}}
+
+    assert await purge._take_job() is True
+    status = purge.new_status("live", SimpleNamespace(id=ADMIN), resync=True)
+    done = await purge.run_job(status, ADMIN, sessions=_Session, resync=_slow_source)
+
+    assert len(seen) == 30
+    assert all(state == "running" for state, _ in seen), seen
+    assert not any(second for _, second in seen), "a second purge took the live job's lock"
+    assert done["state"] == "done"
+    assert not await redis.exists(purge.JOB_LOCK_KEY) and not await redis.exists(purge.ALIVE_KEY)
+
+
+@pytest.mark.asyncio
+async def test_a_lock_written_by_an_older_build_keeps_the_ttl_rule(redis: _ExpiringRedis) -> None:
+    """A lock valued 1 (a pod of the previous build mid-rollout) has no liveness key: running until its TTL."""
+    await redis.set(purge.JOB_LOCK_KEY, "1", ex=60)
+    await purge._write_status(_resync_cut_on_another_pod())
+    await asyncio.sleep((purge.ALIVE_TTL_SECONDS // 3) * SCALE)
+    assert (await purge.read_status())["state"] == "running"  # type: ignore[index]
+    assert await purge._take_job() is False
 
 
 def test_the_route_count_matches_the_progress_reports_of_one_resync() -> None:

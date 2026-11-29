@@ -80,6 +80,10 @@ class _Redis:
     async def exists(self, key: str) -> int:
         return int(key in self.keys)
 
+    async def get(self, key: str) -> str | None:
+        # A key written by a build without the liveness key (#3129): held until its TTL.
+        return "1" if key in self.keys else None
+
 
 @pytest.mark.asyncio
 async def test_a_running_purge_is_seen_through_the_pause_the_lock_or_a_local_job(monkeypatch):
