@@ -43,7 +43,8 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
   }),
 }));
 
-const { GitHubWebhookTargets, githubHookHref } = await import("./GitHubWebhookTargets");
+const { GitHubWebhookTargets } = await import("./GitHubWebhookTargets");
+const { githubHookHref } = await import("@/components/integrations/ManagedWebhookRow");
 
 const integration = {
   id: "int-1",
@@ -89,18 +90,24 @@ describe("GitHubWebhookTargets (#2962)", () => {
 
     // The list reads each webhook's status on GitHub.
     expect(state.queried[0]).toEqual(["int-1", true, true]);
-    const rows = screen.getAllByTestId("ctem-path-source-webhook-target-row");
-    expect(rows.map((r) => within(r).getByTestId("ctem-path-source-webhook-target-name").textContent)).toEqual(["acme", "acme-labs/app", "gone"]);
-    expect(within(rows[0]).getByTestId("ctem-path-source-webhook-target-delivery").textContent).toContain("Last delivery:");
-    expect(within(rows[1]).getByTestId("ctem-path-source-webhook-target-delivery").textContent).toContain("HTTP 500");
-    expect(within(rows[2]).getByTestId("ctem-path-source-webhook-target-delivery").textContent).toBe("Not found on GitHub");
-    expect(within(rows[0]).getByTestId("ctem-path-source-webhook-target-open").getAttribute("href")).toBe(
+    const rows = screen.getAllByTestId("managed-webhook-row");
+    expect(rows.map((r) => within(r).getByTestId("managed-webhook-name").textContent)).toEqual(["acme", "acme-labs/app", "gone"]);
+    expect(within(rows[0]).getByTestId("managed-webhook-meta").textContent).toContain("Last delivery:");
+    expect(within(rows[1]).getByTestId("managed-webhook-meta").textContent).toContain("HTTP 500");
+    expect(within(rows[2]).getByTestId("managed-webhook-meta").textContent).toBe("Not found on GitHub");
+    expect(within(rows[0]).getByTestId("managed-webhook-open").getAttribute("href")).toBe(
       "https://github.com/organizations/acme/settings/hooks/1",
     );
     expect(githubHookHref({ repo: "acme-labs/app", org: false, hook_id: 2 })).toBe("https://github.com/acme-labs/app/settings/hooks/2");
     // A test delivery goes to the one webhook.
-    fireEvent.click(within(rows[1]).getByTestId("ctem-path-source-webhook-ping"));
+    fireEvent.click(within(rows[1]).getByTestId("managed-webhook-ping"));
     expect(state.pinged).toEqual([{ integrationId: "int-1", hookId: 2 }]);
+    // Icon actions: each carries its accessible name; Remove names the webhook it removes (UX round 1 B3 on #2988).
+    expect(within(rows[1]).getByTestId("managed-webhook-ping").getAttribute("aria-label")).toBe("Send a test delivery");
+    expect(within(rows[1]).getByTestId("managed-webhook-open").getAttribute("aria-label")).toBe("Open on GitHub");
+    expect(within(rows[1]).getByTestId("managed-webhook-remove").getAttribute("aria-label")).toBe("Remove acme-labs/app");
+    // The name is a focusable tooltip trigger, so a cut name stays readable whole (UX round 1 B1).
+    expect(within(rows[1]).getByTestId("managed-webhook-name").getAttribute("tabindex")).toBe("0");
   });
 
   it("adds a second organization after the first delivered, the reachable organizations suggested", async () => {
@@ -127,7 +134,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
     state.hooks = [hook(1, "acme", true), hook(2, "acme-labs", true)];
     const view = renderWithProviders(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
 
-    fireEvent.click(within(screen.getAllByTestId("ctem-path-source-webhook-target-row")[0]).getByTestId("ctem-path-source-webhook-target-remove"));
+    fireEvent.click(within(screen.getAllByTestId("managed-webhook-row")[0]).getByTestId("managed-webhook-remove"));
     // Nothing is deleted before the confirmation.
     expect(state.deleted).toEqual([]);
     expect(screen.getByRole("dialog").textContent).toContain("Remove the webhook on acme?");
@@ -137,7 +144,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
 
     expect(state.deleted).toEqual([{ integrationId: "int-1", hookId: 1 }]);
     view.rerender(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
-    expect(screen.getAllByTestId("ctem-path-source-webhook-target-row").map((r) => r.getAttribute("data-hook"))).toEqual(["2"]);
+    expect(screen.getAllByTestId("managed-webhook-row").map((r) => r.getAttribute("data-hook"))).toEqual(["2"]);
   });
 
   it("draws nothing while the first setup offers the form and no webhook exists yet", () => {

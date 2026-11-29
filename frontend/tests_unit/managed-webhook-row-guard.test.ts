@@ -1,0 +1,29 @@
+// @vitest-environment node
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * Every list of managed GitHub webhooks draws its rows with the shared ManagedWebhookRow (UX round 1 B4 of #2988,
+ * #2962): the CTEM signal sources and Integrations > GitHub > Webhooks carried two row markups that already drew
+ * differently (one a hover-only trash icon, the other labelled buttons that wrapped at 1080). Static, like the other
+ * design-system guards.
+ */
+
+const SRC = path.resolve(__dirname, "../src");
+const USERS = ["pages/xtm-one/ctem/loop/GitHubWebhookTargets.tsx", "pages/integration-detail/WebhooksCard.tsx"];
+
+describe("managed GitHub webhook rows", () => {
+  it.each(USERS)("%s draws its rows with ManagedWebhookRow", async (file) => {
+    const source = await readFile(path.join(SRC, file), "utf8");
+    expect(source).toContain('from "@/components/integrations/ManagedWebhookRow"');
+    expect(source).toContain("<ManagedWebhookRow");
+  });
+
+  it("the row never wraps and keeps every action reachable by name", async () => {
+    const source = await readFile(path.join(SRC, "components/integrations/ManagedWebhookRow.tsx"), "utf8");
+    expect(source).not.toContain("flex-wrap");
+    expect(source).toContain('t_i18n("Remove {name}", { name: hook.repo })');
+    expect(source).not.toContain("group-hover:opacity-100");
+  });
+});

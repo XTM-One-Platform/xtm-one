@@ -8,13 +8,14 @@
  * - GitHubWebhookCreateForm: Where (organization or repository), the login or owner/name (the organizations the
  *   integration reaches suggested), "Create the webhook on GitHub"; the unsigned-impact confirmation of #2854.
  * - GitHubWebhookTargets: the list (name, scope, last delivery as GitHub reports it), per webhook Send a test
- *   delivery, Open on GitHub and Remove (confirmed), and "Add an organization or repository" at any time.
+ *   delivery, Open on GitHub and Remove (confirmed), and "Add an organization or repository" at any time. Each row is
+ *   the shared ManagedWebhookRow, the one markup of Integrations > GitHub > Webhooks too (UX round 1 B4 on #2988).
  */
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ManagedWebhookRow } from "@/components/integrations/ManagedWebhookRow";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -41,13 +42,6 @@ export function unsignedImpact(e: unknown): { webhooks: number; triggers: number
   const detail = (e as { status?: number; detail?: Record<string, unknown> } | null)?.detail;
   if ((e as { status?: number })?.status !== 409 || !detail || detail.code !== UNSIGNED_IMPACT_CODE) return null;
   return { webhooks: Number(detail.managed_webhooks) || 0, triggers: Number(detail.assignment_triggers) || 0 };
-}
-
-/** The webhook's own settings page on GitHub (#2962). */
-export function githubHookHref(hook: Pick<ManagedWebhook, "repo" | "org" | "hook_id">): string {
-  return hook.org
-    ? `https://github.com/organizations/${encodeURIComponent(hook.repo)}/settings/hooks/${hook.hook_id}`
-    : `https://github.com/${hook.repo}/settings/hooks/${hook.hook_id}`;
 }
 
 /** The webhooks of an integration that feed its CTEM listeners (not an assignment's own webhook). */
@@ -260,7 +254,6 @@ export function GitHubWebhookTargets({
   const [scope, setScope] = useState<"repo" | "org">("org");
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [removing, setRemoving] = useState<ManagedWebhook | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const hooks = integrationHooks(data?.webhooks);
   const showAdd = hooks.length > 0 || !firstSetupOpen;
@@ -270,9 +263,7 @@ export function GitHubWebhookTargets({
     void qc.invalidateQueries({ queryKey: ["github-webhooks", integration.id] });
     void qc.invalidateQueries({ queryKey: ["ctem-signals", "paths"] });
   };
-  const confirmRemove = () => {
-    const hook = removing;
-    if (!hook) return;
+  const removeHook = (hook: ManagedWebhook) =>
     remove.mutate(
       { integrationId: integration.id, hookId: hook.hook_id },
       {
@@ -285,73 +276,44 @@ export function GitHubWebhookTargets({
         onError: (e) => setMessage({ tone: "error", text: e.message }),
       },
     );
-  };
 
   return (
-    <div className="flex flex-col gap-2" data-testid="ctem-path-source-webhook-targets" data-integration={integration.id}>
+    // The same inset and padding as the first-setup block, so both start on one left edge (UX round 1 B2 on #2988).
+    <div
+      className="flex flex-col gap-2 rounded-sm bg-elevation-hover p-3"
+      data-testid="ctem-path-source-webhook-targets"
+      data-integration={integration.id}
+    >
       {hooks.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={t_i18n("Webhooks on GitHub")}>
           {hooks.map((hook) => {
             const line = deliveryLine(hook, t_i18n, intl);
             return (
-              <li
+              <ManagedWebhookRow
                 key={hook.hook_id}
-                className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1"
-                data-testid="ctem-path-source-webhook-target-row"
-                data-hook={hook.hook_id}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Icon name={hook.org ? "building-2" : "folder"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
-                  <span className="min-w-0 truncate font-medium" data-testid="ctem-path-source-webhook-target-name">
-                    {hook.repo}
-                  </span>
-                  <span className="text-default-secondary">{hook.org ? t_i18n("Organization") : t_i18n("Repository")}</span>
-                </span>
-                <span
-                  className={line.tone === "error" ? "text-feedback-error-primary" : "text-default-secondary"}
-                  data-testid="ctem-path-source-webhook-target-delivery"
-                >
-                  {line.text}
-                </span>
-                <span className="ml-auto flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={ping.isPending}
-                    onClick={() =>
-                      ping.mutate(
-                        { integrationId: integration.id, hookId: hook.hook_id },
-                        {
-                          onSuccess: () => {
-                            setMessage({ tone: "ok", text: t_i18n("GitHub sent a test delivery to {target}.", { target: hook.repo }) });
-                            refresh();
-                          },
-                          onError: (e) => setMessage({ tone: "error", text: e.message }),
-                        },
-                      )
-                    }
-                    data-testid="ctem-path-source-webhook-ping"
-                  >
-                    {t_i18n("Send a test delivery")}
-                  </Button>
-                  <Button asChild variant="ghost" size="sm">
-                    <a href={githubHookHref(hook)} target="_blank" rel="noreferrer" data-testid="ctem-path-source-webhook-target-open">
-                      <Icon name="external-link" size={16} aria-hidden />
-                      {t_i18n("Open on GitHub")}
-                    </a>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setRemoving(hook)}
-                    aria-label={`${t_i18n("Remove")}: ${hook.repo}`}
-                    data-testid="ctem-path-source-webhook-target-remove"
-                  >
-                    <Icon name="trash-2" size={16} aria-hidden />
-                    {t_i18n("Remove")}
-                  </Button>
-                </span>
-              </li>
+                hook={hook}
+                meta={line.text}
+                metaTone={line.tone}
+                pinging={ping.isPending}
+                onPing={() =>
+                  ping.mutate(
+                    { integrationId: integration.id, hookId: hook.hook_id },
+                    {
+                      onSuccess: () => {
+                        setMessage({ tone: "ok", text: t_i18n("GitHub sent a test delivery to {target}.", { target: hook.repo }) });
+                        refresh();
+                      },
+                      onError: (e) => setMessage({ tone: "error", text: e.message }),
+                    },
+                  )
+                }
+                removing={remove.isPending}
+                onRemove={() => removeHook(hook)}
+                removeDescription={t_i18n(
+                  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
+                  { name: integration.name },
+                )}
+              />
             );
           })}
         </ul>
@@ -390,19 +352,6 @@ export function GitHubWebhookTargets({
           {message.text}
         </span>
       )}
-      <ConfirmDialog
-        open={!!removing}
-        onOpenChange={(open) => {
-          if (!open) setRemoving(null);
-        }}
-        title={t_i18n("Remove the webhook on {target}?", { target: removing?.repo ?? "" })}
-        description={t_i18n(
-          "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
-          { name: integration.name },
-        )}
-        confirmLabel={t_i18n("Remove the webhook")}
-        onConfirm={confirmRemove}
-      />
     </div>
   );
 }

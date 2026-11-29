@@ -4822,7 +4822,6 @@
   "Remove the tool \"{name}\": it was imported without an implementation.": "Quitar la herramienta \"{name}\": se importó sin implementación.",
   "Remove user": "Quitar el usuario",
   "Remove webhook": "Eliminar webhook",
-  "Remove webhook from repository": "Eliminar el webhook del repositorio",
   "Remove {name} from this channel": "Quitar a {name} de este canal",
   "Removed": "Eliminado",
   "Removed from catalog": "Retirado del catálogo",
@@ -22457,5 +22456,6 @@
   "Add an organization or repository": "Añadir una organización o un repositorio",
   "Remove the webhook on {target}?": "¿Eliminar el webhook de {target}?",
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "El webhook se elimina en GitHub y sus alertas dejan de llegar a XTM One. Las demás organizaciones y repositorios de {name} siguen entregando.",
-  "Remove the webhook": "Eliminar el webhook"
+  "Remove the webhook": "Eliminar el webhook",
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "El webhook se elimina en GitHub y sus eventos dejan de llegar a {platform}."
 }

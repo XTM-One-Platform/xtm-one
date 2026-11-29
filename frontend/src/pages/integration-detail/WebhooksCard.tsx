@@ -5,7 +5,6 @@ import {
   Webhook,
   Globe,
   Plus,
-  Trash2,
   GitBranch,
   ChevronDown,
   ChevronUp,
@@ -16,7 +15,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
-import { Tip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { offersSlackEventsUrl } from "@/lib/slack-events";
@@ -30,6 +28,7 @@ import {
 } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
 import type { Integration, ProviderCatalogItem, IntegrationElement } from "@/types";
+import { ManagedWebhookRow } from "@/components/integrations/ManagedWebhookRow";
 import { CopyableUrl } from "./CopyableUrl";
 import { showsAnyWebhooksBlock, webhooksCardBlocks } from "./webhooks-card-blocks";
 import { formatTimeAgo } from "@/lib/relative-time";
@@ -299,31 +298,19 @@ function GitHubWebhookManager({
           <Spinner size="sm" tone="inherit" /> {t_i18n("Loading webhooks...")}
         </div>
       ) : webhooks.length > 0 ? (
-        <div className="space-y-1.5">
+        // The shared row of every managed GitHub webhook list, the CTEM signal sources included (#2962, UX B4 on #2988).
+        <ul className="flex flex-col gap-1" aria-label={t_i18n("Webhooks on GitHub")}>
           {webhooks.map((wh) => (
-            <div
+            <ManagedWebhookRow
               key={wh.hook_id}
-              className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2 group"
-            >
-              <GitBranch className="h-3.5 w-3.5 text-default-secondary shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="content-compact font-medium truncate">{wh.repo}</p>
-                <p className="text-[9px] text-default-secondary">
-                  {wh.events.join(", ")} · {wh.target === "assignment" ? t_i18n("per-assignment") : t_i18n("integration")} · {formatTimeAgo(intl, wh.created_at)}
-                </p>
-              </div>
-              <Tip content={t_i18n("Remove webhook from repository")}>
-                <button aria-label={t_i18n("Remove webhook from repository")}
-                  className="shrink-0 rounded-sm p-1 text-default-secondary hover:text-feedback-error-primary transition-colors opacity-0 group-hover:opacity-100"
-                  onClick={() => handleDelete(wh.hook_id, wh.repo)}
-                  disabled={deleteWebhook.isPending}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </Tip>
-            </div>
+              hook={wh}
+              meta={`${wh.events.join(", ")} · ${wh.target === "assignment" ? t_i18n("per-assignment") : t_i18n("integration")} · ${formatTimeAgo(intl, wh.created_at)}`}
+              removing={deleteWebhook.isPending}
+              onRemove={() => handleDelete(wh.hook_id, wh.repo)}
+              removeDescription={t_i18n("The webhook is deleted on GitHub and its events stop reaching {platform}.", { platform: platformName })}
+            />
           ))}
-        </div>
+        </ul>
       ) : (
         <p className="content-caption text-default-secondary italic py-1">
           {t_i18n("No managed webhooks yet. Click \"Add Webhook\" to create one.")}
