@@ -22435,5 +22435,11 @@
   "Ticketing project not usable": "Ticketing project not usable",
   "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.",
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.",
-  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project."
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project.",
+  "The ticketing project does not exist or cannot be read: fix it in the settings": "The ticketing project does not exist or cannot be read: fix it in the settings",
+  "The integration's account may not create issues in the ticketing project": "The integration's account may not create issues in the ticketing project",
+  "The ticketing project could not be checked": "The ticketing project could not be checked",
+  "The ticket could not be created. Next attempt on {date}.": "The ticket could not be created. Next attempt on {date}.",
+  "The ticket could not be created.": "The ticket could not be created.",
+  "Ticket not created yet": "Ticket not created yet"
 }

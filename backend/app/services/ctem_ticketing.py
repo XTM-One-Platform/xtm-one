@@ -408,11 +408,84 @@ def needs_reopen(case: CtemCase, ticket: dict[str, Any]) -> bool:
 
 
 def managed_ticket(case: CtemCase) -> dict[str, Any] | None:
-    """The ticket the sync manages on *case* (the newest one carrying a sync record)."""
+    """The ticket the sync manages on *case* (the newest one carrying a sync record, a pending creation aside)."""
     for ticket in reversed(list(case.tickets or [])):
-        if isinstance(ticket, dict) and ticket.get("sync"):
+        if isinstance(ticket, dict) and ticket.get("sync") and not is_pending_creation(ticket):
             return ticket
     return None
+
+
+#: The first retry of a failed creation waits this long; each failure doubles it (#2888).
+RETRY_FIRST = timedelta(minutes=5)
+#: The longest wait between two retries of a failed creation (#2888).
+RETRY_MAX = timedelta(hours=6)
+
+
+def is_pending_creation(ticket: object) -> bool:
+    """Whether a ticket entry is a creation that failed after the Mobilize decision (#2888): no key yet."""
+    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("pending_create"))
+
+
+def pending_creation(case: CtemCase) -> dict[str, Any] | None:
+    """The failed creation the scheduled pass retries on *case* (#2888), else ``None``."""
+    for ticket in reversed(list(case.tickets or [])):
+        if isinstance(ticket, dict) and is_pending_creation(ticket):
+            return ticket
+    return None
+
+
+def retry_delay(attempts: int) -> timedelta:
+    """The wait before the next retry after *attempts* failed creations: doubling from 5 minutes, at most 6 hours."""
+    delay: timedelta = RETRY_FIRST * (2 ** max(attempts - 1, 0))
+    return min(delay, RETRY_MAX)
+
+
+def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
+    """Whether the back-off of a pending creation has run out at *now*."""
+    due = _when((ticket.get("sync") or {}).get("next_retry_at"))
+    return due is None or due <= now
+
+
+def _record_failed_creation(
+    case: CtemCase, adapter: Any, correlation: str, exc: TicketingError, *, integration: str, now: datetime
+) -> None:
+    """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
+
+    One entry per case, replaced at each failure: no key (nothing was created),
+    ``sync.state`` ``error`` with the error, the typed fix and its code, the
+    attempts and when the scheduled pass retries. Written directly, never through
+    ``record_ticket``: it raises no ``ticket`` event, so it neither moves the case
+    nor counts in the daily cap. The caller commits.
+    """
+    previous = pending_creation(case)
+    attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
+    entry = {
+        "integration": (integration or "").strip()[:80],
+        "key": "",
+        "url": None,
+        "status": "open",
+        "at": (previous or {}).get("at") or now.isoformat(),
+        "sync": _sync_record(
+            "error",
+            now,
+            adapter,
+            correlation,
+            pending_create=True,
+            error=str(exc)[:500],
+            fix=exc.fix,
+            fix_code=exc.fix_code,
+            attempts=attempts,
+            next_retry_at=(now + retry_delay(attempts)).isoformat(),
+        ),
+    }
+    kept = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
+    case.tickets = [*kept, entry][-20:]
+
+
+def _drop_pending_creation(case: CtemCase) -> None:
+    """Remove the pending creation entry of *case* once its ticket exists or the case closed (#2888)."""
+    if pending_creation(case) is not None:
+        case.tickets = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
 
 
 def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **extra: Any) -> dict[str, Any]:
@@ -453,7 +526,11 @@ async def ensure_ticket(
     base_url: str = "",
     now: datetime | None = None,
 ) -> SyncOutcome:
-    """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one."""
+    """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
+
+    A refused creation is kept on the case as a pending entry with its error and
+    fix (#2888), which the scheduled pass retries; a success replaces it.
+    """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
     if managed_ticket(case) is not None:
@@ -468,7 +545,9 @@ async def ensure_ticket(
     except TicketingError as exc:
         outcome.error = str(exc)
         logger.warning("CTEM ticket for case %s not created: %s", case.id, exc)
+        _record_failed_creation(case, adapter, draft.correlation, exc, integration=integration, now=now)
         return outcome
+    _drop_pending_creation(case)
     case_loop.record_ticket(
         db,
         case,
@@ -1160,11 +1239,29 @@ async def sync_case(
     *by_person* (a person's answered Mobilize decision on the case) creates
     whatever the rule says. A case state the ticket must follow: push it.
     Otherwise pull the ticket's status, and a ticket that reached done queues
-    the re-test.
+    the re-test. A creation that failed after the decision (a pending entry,
+    #2888) is retried by any call once its back-off ran out, until it succeeds
+    or the case leaves the open states; ``find(correlation)`` keeps it to one ticket.
     """
     now = now or datetime.now(UTC)
     ticket = managed_ticket(case)
     if ticket is None:
+        pending = pending_creation(case)
+        if pending is not None and case.state not in OPEN_STATES:
+            _drop_pending_creation(case)
+            return SyncOutcome(notes=["the case left the open states: the failed ticket creation is no longer retried"])
+        if pending is not None and not create:
+            # The Mobilize decision was taken and the creation failed (#2888): retry it, the gate already passed.
+            if not retry_due(pending, now):
+                return SyncOutcome(notes=["the failed ticket creation is retried after its back-off"])
+            capped = await cap_refusal(db, case, sync, integration=integration, now=now)
+            if capped:
+                # The daily cap still binds the retry: it waits for the next window, the entry kept.
+                return SyncOutcome(notes=[capped["reason"]], refused=capped)
+            outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+            outcome.action = "created"
+            _frame_if_moved(events, case, outcome, now)
+            return outcome
         if not (create and case.state in OPEN_STATES):
             due = case.state in OPEN_STATES and should_create(case, sync)
             note = "the settings ask a ticket once the case passes Mobilize" if due else "no ticket asked for this case"

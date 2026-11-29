@@ -176,6 +176,10 @@ export interface CtemCaseTicket {
     fix?: string;
     /** The stable code of the fix (backend ctem_ticketing.FIX_CODES): the UI words it in the reader's language. */
     fix_code?: string;
+    /** A creation that failed after the Mobilize decision (#2888): no key yet, retried by the scheduled pass. */
+    pending_create?: boolean;
+    attempts?: number;
+    next_retry_at?: string;
   };
 }
 

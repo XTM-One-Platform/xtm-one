@@ -459,12 +459,96 @@ async def test_cut_integration_gives_out_of_date_with_its_since_then_error_with_
     assert case.tickets[0]["sync"]["state"] == "in_sync"
 
 
+class _RefusingAdapter(FakeAdapter):
+    """Refuses the creation the way Jira refuses a project the account cannot create in (#2888)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refuse = True
+
+    async def create(self, draft: tk.TicketDraft):
+        if self.refuse:
+            raise tk.jira_failure(400, "Jira refused create: project: The target project doesn't exist")
+        return await super().create(draft)
+
+
 @pytest.mark.asyncio
-async def test_failed_create_writes_nothing_on_the_case():
-    db, adapter, case = FakeSession(), FakeAdapter(), _case()
-    adapter.fail = "project ITS not found"
+async def test_a_failed_create_is_kept_on_the_case_with_its_fix_and_no_ticket_event_2888():
+    db, adapter, case = FakeSession(), _RefusingAdapter(), _case()
     outcome = await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)
-    assert outcome.error and case.tickets == []
+    assert outcome.error and not outcome.created
+    [entry] = case.tickets
+    assert entry["key"] == "" and tk.is_pending_creation(entry)
+    assert entry["sync"]["state"] == "error"
+    assert entry["sync"]["fix_code"] == "fix_ticketing_project"
+    assert entry["sync"]["attempts"] == 1
+    assert entry["sync"]["next_retry_at"] == (NOW + tk.RETRY_FIRST).isoformat()
+    # Not a ticket: no managed ticket, no ticket event, the case does not move.
+    assert tk.managed_ticket(case) is None and db.added == [] and case.state == "remediating"
+    # A second failure replaces the entry and doubles the back-off.
+    later = NOW + timedelta(minutes=6)
+    await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=later)
+    [entry] = case.tickets
+    assert entry["sync"]["attempts"] == 2
+    assert entry["sync"]["next_retry_at"] == (later + timedelta(minutes=10)).isoformat()
+
+
+def test_the_retry_back_off_doubles_and_is_capped_2888():
+    assert [tk.retry_delay(n) for n in (1, 2, 3)] == [timedelta(minutes=m) for m in (5, 10, 20)]
+    assert tk.retry_delay(30) == tk.RETRY_MAX
+
+
+@pytest.mark.asyncio
+async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticket_2888(monkeypatch):
+    from app.services import ctem_case_loop as case_loop
+    from app.services import organization_context as oc
+
+    org = uuid.uuid4()
+    decided = _case(organization_id=org, severity="P1")
+    undecided = _case(organization_id=org, severity="P1")
+    adapter = _RefusingAdapter()
+    row = type("V", (), {"organization_id": org, "profile": {"ticketing": {"integration": "i", "project": "ITS"}}})()
+
+    async def _current(db, organization_id=None):
+        return row
+
+    async def _adapter(db, profile):
+        return adapter
+
+    monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(tk, "adapter_for", _adapter)
+    db = _SyncSession([decided, undecided])
+    events = case_loop.PendingEvents()
+    # The Mobilize decision was answered: the gated create is refused by Jira.
+    refused = await tk.sync_case(db, decided, adapter, SYNC, integration="i", create=True, now=NOW)
+    assert refused.error and tk.pending_creation(decided) is not None
+    # Within the back-off the pass does not call the system again.
+    counts = await tk.sync_cases(db, events=events, now=NOW + timedelta(minutes=1))
+    assert counts["created"] == 0 and counts["errors"] == 0
+    # Still refused after the back-off: one more attempt, still pending, counted as an error.
+    counts = await tk.sync_cases(db, events=events, now=NOW + timedelta(minutes=6))
+    assert counts["errors"] == 1 and tk.pending_creation(decided)["sync"]["attempts"] == 2
+    # Access granted: the next due pass creates the ticket, and repeated passes keep it to one.
+    adapter.refuse = False
+    later = NOW + timedelta(hours=1)
+    for _ in range(3):
+        await tk.sync_cases(db, events=events, now=later)
+    assert adapter.created == 1
+    assert tk.pending_creation(decided) is None
+    assert [t["key"] for t in decided.tickets] == ["ITS-1"]
+    assert tk.managed_ticket(decided)["sync"]["state"] == "in_sync"
+    # A case with no Mobilize decision is never opened by the pass.
+    assert undecided.tickets == []
+
+
+@pytest.mark.asyncio
+async def test_a_case_that_left_the_open_states_stops_the_retry_2888():
+    db, adapter, case = FakeSession(), _RefusingAdapter(), _case()
+    await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)
+    case.state = "resolved"
+    adapter.refuse = False
+    outcome = await tk.sync_case(db, case, adapter, SYNC, integration="jira", now=NOW + timedelta(hours=1))
+    assert adapter.created == 0 and case.tickets == [] and not outcome.created
 
 
 @pytest.mark.asyncio
