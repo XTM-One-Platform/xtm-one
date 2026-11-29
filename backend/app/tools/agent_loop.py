@@ -6264,6 +6264,14 @@ def _compact_schema(schema: dict[str, Any]) -> str:
 # Nested values are coerced through ``items`` / ``properties`` so a
 # ``["1", "2"]`` for an integer array also lands. Recursion is bounded.
 #
+# An explicit ``null`` on an OPTIONAL property whose schema provably refuses
+# ``null`` is read as "no value" and the key is dropped (top level and nested
+# objects, array items included): models write ``null`` for a field they have
+# nothing for, and rejecting the whole call costs a full turn for an intent
+# that is not ambiguous. A required key, or a schema that may admit ``null``
+# (``"null"`` in ``type``, a null branch, an enum / const holding it, a
+# ``$ref`` or no ``type`` at all), keeps its ``None`` for the validator.
+#
 # ``anyOf`` / ``oneOf`` unions are the one place a coercion could change a
 # VALID value's meaning, so two guards apply there: a value that already
 # validates against the union is left untouched (``{"id": "001"}`` under an
@@ -6294,6 +6302,48 @@ def _declared_types(prop_schema: Any) -> set[str]:
             if out:
                 return out
     return set()
+
+
+def _refuses_null(prop_schema: Any) -> bool:
+    """Does *prop_schema* provably refuse ``null``?
+
+    True only when every reading of the schema declares a ``type`` without
+    ``null``: a ``$ref``, an ``allOf`` / ``not`` / ``if``, a missing ``type``,
+    an enum or const holding ``None`` all read as "may admit null", so the
+    value is left for the validator to judge.
+    """
+    if not isinstance(prop_schema, dict):
+        return False
+    if any(key in prop_schema for key in ("$ref", "$dynamicRef", "allOf", "not", "if")):
+        return False
+    if "const" in prop_schema and prop_schema["const"] is None:
+        return False
+    enum = prop_schema.get("enum")
+    if isinstance(enum, list) and any(item is None for item in enum):
+        return False
+    if _is_union(prop_schema):
+        alternatives = [
+            alt for key in ("anyOf", "oneOf") if isinstance(prop_schema.get(key), list) for alt in prop_schema[key]
+        ]
+        if not alternatives or not all(_refuses_null(alt) for alt in alternatives):
+            return False
+        # A sibling ``type`` only narrows the union; it never adds ``null``.
+        return "null" not in _declared_types({"type": prop_schema.get("type")})
+    declared = prop_schema.get("type")
+    if isinstance(declared, str):
+        return declared != "null"
+    if isinstance(declared, list) and declared:
+        return all(isinstance(t, str) for t in declared) and "null" not in declared
+    return False
+
+
+def _drops_null(value: Any, prop_schema: Any, key: str, required: Any) -> bool:
+    """Is *value* an explicit ``null`` the object holding *key* should drop?"""
+    if value is not None:
+        return False
+    if isinstance(required, list) and key in required:
+        return False
+    return _refuses_null(prop_schema)
 
 
 def _is_union(prop_schema: dict[str, Any]) -> bool:
@@ -6410,17 +6460,20 @@ def _coerce_value(value: Any, prop_schema: Any, depth: int) -> Any:
             return value
         properties = alternative.get("properties")
         if isinstance(properties, dict):
-            new_dict = {
-                key: (
-                    _coerce_value(item, properties[key], depth + 1)
-                    if key in properties
-                    else item
-                )
-                for key, item in value.items()
-            }
-            if all(new_dict[key] is value[key] for key in value):
-                return value
-            return new_dict
+            required = alternative.get("required")
+            new_dict: dict[str, Any] = {}
+            changed = False
+            for key, item in value.items():
+                if key not in properties:
+                    new_dict[key] = item
+                    continue
+                if _drops_null(item, properties[key], key, required):
+                    changed = True
+                    continue
+                new_item = _coerce_value(item, properties[key], depth + 1)
+                changed = changed or new_item is not item
+                new_dict[key] = new_item
+            return new_dict if changed else value
         return value
     return value
 
@@ -6432,6 +6485,9 @@ def coerce_tool_arguments(
     skip_keys: Collection[str] | None = None,
 ) -> dict[str, Any] | None:
     """Return *arguments* with stringified scalars coerced to their declared types.
+
+    An explicit ``None`` on an optional property whose schema refuses ``null``
+    is dropped, as if the model had omitted the key (nested objects too).
 
     Returns the SAME object when nothing changes (so callers can keep identity
     checks) and a shallow copy with the coerced values otherwise. Never
@@ -6447,6 +6503,7 @@ def coerce_tool_arguments(
     properties = schema.get("properties")
     if not isinstance(properties, dict) or not properties:
         return arguments
+    required = schema.get("required")
     budget = _coercion_regex_stopwatch.set(schema_guard.regex_stopwatch())
     try:
         coerced: dict[str, Any] | None = None
@@ -6455,6 +6512,11 @@ def coerce_tool_arguments(
                 continue
             prop_schema = properties.get(key)
             if prop_schema is None:
+                continue
+            if _drops_null(value, prop_schema, key, required):
+                if coerced is None:
+                    coerced = dict(arguments)
+                del coerced[key]
                 continue
             new_value = _coerce_value(value, prop_schema, 0)
             if new_value is value:
