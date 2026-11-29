@@ -1123,6 +1123,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 case = shown[0]
                 state_before = case.state
                 known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
+                from app.services import ctem_ticketing
+
+                # The declared ticketing integration is stored by its id, so the sync adopts the ticket (#3112).
+                integration = await ctem_ticketing.declared_integration_key(db, case, integration)
                 case_loop.record_ticket(
                     db, case, integration=integration, key=key, url=url or None, status=status, actor=agent_id
                 )
@@ -2028,7 +2032,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "integration": {"type": "string", "description": "The ticketing integration, by its provider key."},
+                    "integration": {"type": "string", "description": "Provider key or integration id."},
                     "key": {"type": "string", "description": "The ticket key or number."},
                     "url": {"type": "string"},
                     "status": {"type": "string", "enum": ["open", "in_progress", "done", "cancelled"]},

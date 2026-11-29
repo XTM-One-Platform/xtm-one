@@ -838,11 +838,19 @@ async def merge_cases(
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
     pinned = list(target.pinned_issues or [])
+    tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
     for source_id in wanted:
         source = cases[source_id]
         for key in source.keys or []:
             if key not in keys:
                 keys.append(key)
+        # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
+        held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
+        for ticket in source.tickets or []:
+            if not isinstance(ticket, dict) or not ticket.get("key"):
+                continue
+            if (ticket.get("integration"), ticket.get("key")) not in held_tickets:
+                tickets.append(dict(ticket))
         for member_id in source.pinned_issues or []:
             if member_id not in pinned:
                 pinned.append(member_id)
@@ -891,6 +899,7 @@ async def merge_cases(
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
+    target.tickets = tickets[-20:]
     return target
 
 

@@ -319,6 +319,10 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
         assert len(cases) == 2
         target, merged = sorted(cases.values(), key=lambda c: "Tomcat" not in c.title)
         merged_id, merged_keys = merged.id, list(merged.keys)
+        # #3112: the merged case's managed ticket survives the merge with its sync record.
+        merged.tickets = [
+            {"integration": "i", "key": "ITS-7", "status": "open", "at": NOW.isoformat(), "sync": {"state": "in_sync"}}
+        ]
         await store.update_case(
             session,
             target,
@@ -345,6 +349,7 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
         assert set(target.keys) == {KEY, *merged_keys}
         assert await _members(session, target) == {"opencti:v1": True, "opencti:o1": True}
         assert (await session.get(CtemCase, merged_id)) is None
+        assert [(t["key"], t["sync"]["state"]) for t in target.tickets] == [("ITS-7", "in_sync")]
         kinds = [
             e.kind
             for e in (await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == target.id))).scalars()

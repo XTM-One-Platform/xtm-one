@@ -431,6 +431,98 @@ def managed_ticket(case: CtemCase) -> dict[str, Any] | None:
     return None
 
 
+def of_integration(value: object, integration: str, provider: str) -> bool:
+    """Whether a stored ticket's ``integration`` names the declared one: its id, or its provider key (#3112)."""
+    stored = str(value or "").strip()
+    if not stored:
+        return False
+    return stored == (integration or "").strip() or (bool(provider) and stored.lower() == provider.lower())
+
+
+def recorded_ticket(case: CtemCase, *, integration: str, provider: str, key: str = "") -> dict[str, Any] | None:
+    """The newest ticket written by hand on *case* (``record_ctem_case_ticket``, no sync record) of the declared
+    ticketing integration, the one the sync adopts (#3112); with *key*, that ticket only."""
+    for ticket in reversed(list(case.tickets or [])):
+        if not isinstance(ticket, dict) or ticket.get("sync") or not str(ticket.get("key") or "").strip():
+            continue
+        if key and str(ticket.get("key")) != key:
+            continue
+        if of_integration(ticket.get("integration"), integration, provider):
+            return ticket
+    return None
+
+
+def foreign_tickets(case: CtemCase, *, integration: str, provider: str) -> list[str]:
+    """The recorded tickets of another integration than the declared one (``integration:key``): references only."""
+    return [
+        f"{t.get('integration')}:{t.get('key')}"
+        for t in case.tickets or []
+        if isinstance(t, dict)
+        and not t.get("sync")
+        and str(t.get("key") or "").strip()
+        and not of_integration(t.get("integration"), integration, provider)
+    ]
+
+
+def adopt_recorded_ticket(
+    case: CtemCase, adapter: Any, *, integration: str, now: datetime, key: str = ""
+) -> dict[str, Any] | None:
+    """Link a ticket recorded by hand of the declared integration into the sync (#3112), else ``None``.
+
+    The entry is rewritten in place under the declared integration id with a
+    ``linked`` sync record, so :func:`managed_ticket`, the pull, the push and an
+    inbound status find it; its status is unchanged until the next read, so a
+    ticket that reached done since asks the re-test once. Nothing is created and
+    no ``ticket`` event is raised. The caller commits.
+    """
+    provider = str(getattr(adapter, "provider", "") or "")
+    found = recorded_ticket(case, integration=integration, provider=provider, key=key)
+    if found is None:
+        return None
+    declared = (integration or "").strip() or str(found.get("integration"))
+    adopted = {
+        **found,
+        "integration": declared,
+        "sync": _sync_record("linked", now, adapter, correlation_of(case), adopted=True),
+    }
+    tickets: list[Any] = []
+    for ticket in case.tickets or []:
+        if ticket is found:
+            tickets.append(adopted)
+        elif not (
+            isinstance(ticket, dict) and (ticket.get("integration"), ticket.get("key")) == (declared, found.get("key"))
+        ):
+            tickets.append(dict(ticket) if isinstance(ticket, dict) else ticket)
+    case.tickets = tickets[-20:]
+    _drop_pending_creation(case)
+    return adopted
+
+
+async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str) -> str:
+    """The integration key ``record_ctem_case_ticket`` stores (#3112): the declared ticketing integration's id when
+    *given* names it (its id or its provider key, any case), else *given* unchanged. Never raises."""
+    from app.models.integration import Integration
+    from app.services import organization_context as oc
+
+    value = (given or "").strip()
+    if not value:
+        return value
+    try:
+        row = await oc.current_version(db)
+        if row is None or row.organization_id != case.organization_id:
+            return value
+        declared = (getattr(oc.parse_profile(row.profile).ticketing, "integration", "") or "").strip()
+        if not declared or value == declared:
+            return value
+        found = await db.get(Integration, uuid.UUID(declared))
+    except Exception:
+        logger.debug("CTEM ticket integration kept as given", exc_info=True)
+        return value
+    if found is not None and value.lower() == str(found.provider or "").lower():
+        return declared
+    return value
+
+
 #: The first retry of a failed creation waits this long; each failure doubles it (#2888).
 RETRY_FIRST = timedelta(minutes=5)
 #: The longest wait between two retries of a failed creation (#2888).
@@ -550,7 +642,7 @@ async def ensure_ticket(
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    if managed_ticket(case) is not None:
+    if managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
     draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions)
@@ -1276,7 +1368,8 @@ async def sync_case(
     or the case leaves the open states; ``find(correlation)`` keeps it to one ticket.
     """
     now = now or datetime.now(UTC)
-    ticket = managed_ticket(case)
+    # A ticket recorded by hand of the declared integration joins the sync at its first step (#3112).
+    ticket = managed_ticket(case) or adopt_recorded_ticket(case, adapter, integration=integration, now=now)
     if ticket is None:
         pending = pending_creation(case)
         if pending is not None and case.state not in OPEN_STATES:
@@ -1296,8 +1389,17 @@ async def sync_case(
             return outcome
         if not (create and case.state in OPEN_STATES):
             due = case.state in OPEN_STATES and should_create(case, sync)
-            note = "the settings ask a ticket once the case passes Mobilize" if due else "no ticket asked for this case"
-            return SyncOutcome(notes=[note])
+            notes = [
+                f"the recorded ticket {ref} is not of the declared ticketing integration: kept as a reference, not synced"
+                for ref in foreign_tickets(
+                    case, integration=integration, provider=str(getattr(adapter, "provider", ""))
+                )
+            ]
+            if due:
+                notes.append("the settings ask a ticket once the case passes Mobilize")
+            elif not notes:
+                notes.append("no ticket asked for this case")
+            return SyncOutcome(notes=notes)
         if not by_person:
             refused = creation_refusal(case, sync) or await cap_refusal(
                 db, case, sync, integration=integration, now=now
@@ -1520,13 +1622,27 @@ async def apply_inbound_status(
         .scalars()
         .all()
     )
+    source = cast(TicketingAdapter, _InboundSource(provider))
     for case in cases:
         ticket = managed_ticket(case)
-        if ticket is None or str(ticket.get("key")) != key or str(ticket.get("integration")) != str(integration_id):
+        managed = (
+            ticket is not None
+            and str(ticket.get("key")) == key
+            and str(ticket.get("integration")) == str(integration_id)
+        )
+        # A ticket recorded by hand of the declared integration is adopted on its first event (#3112).
+        if not managed and (
+            ticket is not None
+            or recorded_ticket(case, integration=str(integration_id), provider=provider, key=key) is None
+        ):
             continue
         # The case row locked until the caller's commit (#2373): a concurrent tool or loop write
         # of the same case waits, and the ticket moves the state the case is really in.
         case = await case_loop.locked_case(db, case.id) or case
+        if not managed:
+            ticket = adopt_recorded_ticket(case, source, integration=str(integration_id), now=now, key=key)
+            if ticket is None:
+                continue
         remote = RemoteTicket(
             key=key,
             url=str(ticket.get("url") or ""),
@@ -1539,7 +1655,6 @@ async def apply_inbound_status(
             external_status=status_name,
         )
         # The status is given (``remote``): pull_ticket_status reads only the adapter's provider name.
-        source = cast(TicketingAdapter, _InboundSource(provider))
         outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now)
         if outcome.retest_requested:
             _raise_retest(events, case, now, db=db)
