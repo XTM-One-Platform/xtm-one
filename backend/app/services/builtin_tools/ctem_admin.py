@@ -427,9 +427,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_TOOL,
             description=(
-                "Destructive admin purge of all CTEM signals and cases. "
+                "Destructive: purge all CTEM signals and cases. "
                 "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drops unedited ones."
+                "module_artifacts remove: drops unedited."
             ),
             input_schema={
                 "type": "object",
@@ -465,7 +465,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Admin: rerun the CTEM gate on signal_id, or a page of open signals "
+                "Admin: rerun the CTEM gate on signal_id or a page of open signals "
                 "(state, limit<=200, cursor=next_cursor)."
             ),
             input_schema={
@@ -509,7 +509,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume a cut CTEM purge resync; deletes nothing.",
+            description="Admin: resume a cut purge resync. Deletes none.",
             input_schema={
                 "type": "object",
                 "properties": {"job_id": {"type": "string"}, "confirm": {"type": "string"}},
