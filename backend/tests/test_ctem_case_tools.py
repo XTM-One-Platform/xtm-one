@@ -899,6 +899,6 @@ def test_a_case_names_the_simulations_its_derived_items_are_matched_on() -> None
 
 def test_delete_points_to_merge_for_duplicates(env: SimpleNamespace) -> None:
     described = {d.name: d.description for d in env.defs}
-    assert "reopens at the next reconcile" in described["delete_ctem_cases"]
+    assert "still matching: reopens" in described["delete_ctem_cases"]
     assert "merge duplicates" in described["delete_ctem_cases"]
     assert "never reopens" in described["merge_ctem_cases"]
