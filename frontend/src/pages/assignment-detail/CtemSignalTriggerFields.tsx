@@ -38,7 +38,8 @@ import {
 } from "@/lib/ctem-signal-trigger";
 import { TRIGGER_ICONS } from "@/lib/constants";
 import type { TriggerConfig } from "@/types";
-import { BUILT_IN_SIGNAL_SOURCE_LABEL, signalProviderName } from "@/pages/xtm-one/ctem/loop/SignalLoopTrace";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL } from "@/components/ui/source-badge";
+import { signalProviderName } from "@/pages/xtm-one/ctem/loop/SignalLoopTrace";
 import { SIGNAL_STATE_LABEL } from "@/pages/xtm-one/ctem/loop/DecisionReason";
 
 /** The English label of each choice, an i18n key. @i18n-keys */

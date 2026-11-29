@@ -18,7 +18,7 @@ import { Icon } from "@filigran/design-system";
 import { useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { SourceBadge } from "@/components/ui/source-badge";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
@@ -118,12 +118,6 @@ export function signalRuleFacts(
   if (scores.length > 0) facts.push({ key: "pir", score: Math.max(...scores) });
   return facts;
 }
-
-/**
- * The sources a signal is recorded through without a provider integration, in words (#2972): one
- * table for the Signals page, the trace, the case page and the assignment trigger tile. @i18n-keys
- */
-export const BUILT_IN_SIGNAL_SOURCE_LABEL = { manual: "Manual", api: "API" } as const;
 
 /**
  * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
