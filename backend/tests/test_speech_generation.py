@@ -810,29 +810,21 @@ def test_the_voiceover_cache_keys_on_everything_that_changes_the_sound(monkeypat
     assert len(target.provider.requests) == 2  # its neighbours change how it sounds
 
 
-def test_a_voiceover_naming_a_provider_type_speaks_on_its_first_usable_config(monkeypatch):
+def test_a_voiceover_naming_a_provider_type_speaks_with_the_platforms_model(monkeypatch):
+    # Every video narrates with the platform's speech model (#3006): a legacy provider type is ignored.
     from app.services.video_studio import voice
     from app.services.video_studio.spec import Voiceover
 
-    gemini = _config("gemini")
     seen = {}
-
-    async def _routing(_db, _user_id, configs):
-        return SimpleNamespace(team_first=list(configs))
+    target = SimpleNamespace(model="m", config=_config("openai"), voice=None)
 
     async def _get(_db, **kwargs):
         seen.update(kwargs)
-        return "target"
+        return target
 
-    from app.llm import provider_access
-
-    monkeypatch.setattr(provider_access, "provider_routing", _routing)
     monkeypatch.setattr(router, "get_speech_provider", _get)
-    assert (
-        asyncio.run(voice.resolve(_Db([_config("openai"), gemini]), uuid.uuid4(), Voiceover(provider="gemini")))
-        == "target"
-    )
-    assert seen["provider_id"] == gemini.id
+    assert asyncio.run(voice.resolve(_Db([]), uuid.uuid4(), Voiceover(provider="gemini"))) is target
+    assert "provider_id" not in seen and "model" not in seen
 
     async def _refuse(_db, **_kwargs):
         raise ValueError("No speech model is available to you.")

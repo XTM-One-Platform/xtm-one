@@ -1758,6 +1758,9 @@ async def _gather_media(
     if refs["voice_note"]:
         media.notes.append(refs["voice_note"])
     target = refs["voice_target"]
+    if target is not None:
+        # First, so the 40 notes kept always say it: get_video flags a render narrated on another model (#3006).
+        media.notes.insert(0, voice.narrated_note(target))
     media.voice_digests = reuse_index.voice_digests(target, spec, media.lexicon)
     media.transcriber, media.unchecked_reason = refs["transcriber"], refs["unchecked_reason"]
     if target is not None:

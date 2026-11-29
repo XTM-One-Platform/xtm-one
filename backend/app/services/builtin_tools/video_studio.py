@@ -3360,6 +3360,10 @@ def build_video_studio_tools(
             offer["speech_note"] = str(exc)
         for entry in models:
             entry["default"] = (entry["provider_id"], entry["model"]) == default_key
+            if not entry["default"]:
+                # Every video narrates with the platform's speech model (#3006): the others are listed, not usable.
+                entry["usable"] = False
+                entry["not_usable_reason"] = f"not the platform's speech model ({voice_providers.SPEECH_SETTING})"
         models.sort(key=lambda entry: not entry["default"])
         if provider_id and safe_uuid(str(provider_id)) is None:
             offer["voices_note"] = "speech_provider_id must be an id from speech_models."
@@ -3419,6 +3423,17 @@ def build_video_studio_tools(
                 target = await voice_providers.resolve(session, user.id, wanted)
             except voice_providers.VoiceUnavailableError as exc:
                 return _result(str(exc), error=True)
+            if voice_providers.names_its_own(wanted) and (
+                (model or target.model) != target.model
+                or str(provider_id or target.config.id) != str(target.config.id)
+                or (provider or "auto") != "auto"
+            ):
+                # Every video narrates with the platform's speech model (#3006): a preview on another hears nothing usable.
+                return _result(
+                    f"{model or provider_id or provider} is not the platform's speech model: every video narrates with "
+                    f"{target.model} ({voice_providers.SPEECH_SETTING}). Call again without provider_id and model.",
+                    error=True,
+                )
             # The platform's lexicon under the entries given here, as a video would read them.
             lexicon = await lexicon_store.for_voiceover(session, wanted)
             transcriber, unheard = await _transcriber(session, user.id)
@@ -3457,17 +3472,14 @@ def build_video_studio_tools(
                 )
             )
         label = getattr(target.config, "display_name", None) or target.config.provider
-        # Only what the call named goes into the video: the rest keeps following the platform's choice.
+        # Only the voice goes into the video: the speech model is the platform's, always (#3006).
         fields: dict[str, str] = {"voice": chosen or voice} if voice else {}
-        follows = " provider_id and model stay unset: the video follows the platform's speech model."
-        if voice_providers.names_its_own(wanted):
-            fields = {"provider_id": str(target.config.id), "model": target.model, **fields}
-            follows = ""
+        follows = " Every video narrates with the platform's speech model: no provider_id or model."
         advice = (
             f"To narrate the video with it, set its voiceover {json.dumps(fields)} (with the same style and speed).{follows}"
             if fields
-            else "To narrate the video with it, leave its voiceover provider_id, model and voice unset (the platform's "
-            "speech model and voice), with the same style and speed."
+            else "To narrate the video with it, leave its voiceover voice unset (the platform's speech model and voice), "
+            "with the same style and speed."
         )
         said = ""
         if rendition.terms:
@@ -3842,6 +3854,10 @@ def build_video_studio_tools(
             captions = await _refs([latest["captions_file_id"]], show=False)
             if captions.ids:
                 notes += f"\nCaptions of the latest render: `{captions.ids[0]}` ([[FILE:{captions.ids[0]}]])."
+        # The model and the voice that narrate it now, and a ready render narrated on another model (#3006).
+        voice_text = ""
+        if parts & {"voiceover", "renders"}:
+            voice_text = await _effective_voice_text(project, user, renders)
         whole = parts == set(GET_VIDEO_FIELDS)
         quality_text = (
             format_quality_report(await check_video_quality(project.id, user.id, expected_revision=project.revision))
@@ -3879,9 +3895,31 @@ def build_video_studio_tools(
             + (f"{template_text}{sharing_text}\n" if whole or "spec" in parts else "")
             + spec_text
             + (f"{quality_text}\n" if quality_text else "")
+            + (f"{voice_text}\n" if voice_text else "")
             + (f"Renders ({live_versions_line()}):\n{render_lines}{notes}" if "renders" in parts else "")
             + feedback_text
         )
+
+    async def _effective_voice_text(project, user, renders) -> str:
+        """The ``Voice-over:`` line of the stored spec, and the flag of a current render narrated on another model."""
+        from app.llm.router import get_speech_provider
+        from app.services.video_studio.spec import VideoSpecError, parse_video_spec
+
+        try:
+            spec = parse_video_spec(project.spec or {})
+        except (VideoSpecError, ValueError):
+            return ""
+        async with async_session() as session:
+            line = await voice_providers.describe(session, user.id, spec)
+            if not line:
+                return ""
+            try:
+                target = await get_speech_provider(session, user_id=user.id)
+            except ValueError:
+                target = None
+        current = next((r for r in renders if r.id == project.latest_render_id), None)
+        stale = voice_providers.stale_render_line(current.notes if current is not None else None, target)
+        return line + (f" {stale}" if stale else "")
 
     async def _video_at_revision(session, project, revision: int, scenes: Any) -> ToolResult:
         """``get_video(revision=N)``: the authored spec, or the scenes picked, as stored at revision N."""
@@ -5458,8 +5496,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "|cut|crossfade|fade_black|slide_left|slide_up|zoom|blur|wipe|whip|flash, pace calm|dynamic|classic (for "
         "auto; classic only cuts, crossfades and fades to black - a brand film's grammar), duration?}; the results "
         "list the transition planned into each scene, "
-        "voiceover: {enabled, provider_id? + model? (a speech model from video_studio_capabilities; omitted, the "
-        "platform's), voice? (one of its voices), style? (how the voice speaks, or a preset: energetic|calm), speed "
+        "voiceover: {enabled (always the platform's speech model: no provider_id or model), voice? (one of its "
+        "voices), style? (how the voice speaks, or a preset: energetic|calm), speed "
         "(0.7-1.3), pronunciations? [{text: "
         "'SaaS', say: 'sass', ipa?, match? exact|word|case_insensitive, apply_to? voice|captions|both}] (over the "
         "platform's pronunciation lexicon; the captions keep the written words)}, music?: "
@@ -6807,7 +6845,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
             name="preview_voiceover",
             description=(
                 "Speak a line with a voice and style to choose the video's narrator; returns the audio file. Uses "
-                "the platform's speech model unless you name another from video_studio_capabilities. The platform's "
+                "the platform's speech model, the only one a video narrates with. The platform's "
                 "pronunciation lexicon applies under the pronunciations given; the answer says how each lexicon term "
                 "was sent and how the speech-to-text heard it, and runs render_video's voice check on the line: the "
                 "share of its words heard as written (a narration passes from 90%) and the line word by word with "
@@ -6818,8 +6856,6 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "properties": {
                     "text": {"type": "string"},
                     "voice": {"type": "string", "description": "A voice id or name from video_studio_capabilities."},
-                    "provider_id": {"type": "string", "description": "A provider_id from speech_models."},
-                    "model": {"type": "string", "description": "A speech model from speech_models."},
                     "style": {
                         "type": "string",
                         "description": "How to speak: tone, pace, energy (for the models that take an instruction).",

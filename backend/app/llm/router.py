@@ -4267,6 +4267,9 @@ class SpeechTarget:
     #: The admin's voice when this is the admin's model; ``None`` lets the
     #: caller's voice, else the provider's first voice, speak.
     voice: str | None = None
+    #: ``(a voice of another model, the voice of this one that speaks for it)``: a stored video's foreign voice
+    #: (``video_studio.voice.VOICE_COUNTERPARTS``, #3006).
+    replaces: tuple[str, str] | None = None
 
 
 def _speech_refusal(routing, config: LLMProviderConfig) -> ProviderNotUsableError:
