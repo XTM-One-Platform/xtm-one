@@ -997,6 +997,12 @@ async def save_spec(
     with *via* and the *summary* lines of the edit.
     """
     authored = templates.keep_look(authored_spec(raw), project.spec if project is not None else None)
+    # Every video narrates with the platform's speech model and one of its voices (#3006).
+    from app.services.video_studio import voice as voice_providers
+
+    authored, voice_notes = await voice_providers.check_voiceover(
+        db, user.id, authored, previous=dict(project.spec or {}) if project is not None else None
+    )
     if held is None and project is not None:
         held = dict(project.spec or {})
     # A recording's frame named as a picture is kept as one, before anything reads the pictures.
@@ -1065,6 +1071,7 @@ async def save_spec(
         conversation_id=conversation_id,
         template=template,
     )
+    notes.extend(voice_notes)
     notes.extend(bezels.notes)
     notes.extend(frame_notes)
     notes.extend(fit.words() for fit in recordings_fitted)
