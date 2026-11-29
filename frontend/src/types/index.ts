@@ -16894,6 +16894,8 @@ export interface HealthFinding {
 export interface HealthFindingList {
   items: HealthFinding[];
   total: number;
+  /** The tenant names the list's findings name (#2992): the Tenant filter's options; absent on an older backend. */
+  tenants?: string[];
 }
 
 /** What a Dismiss all or a Restore all changed, and the ids it left as they were. */

@@ -144,6 +144,8 @@ const HEALTH_EVIDENCE_LABELS = {
   score: "Score",
   state: "State",
   status: "Status",
+  // The tenant name of a per-tenant OpenAEV or OpenCRQ finding (#2992); its id is never shown.
+  tenant: "Tenant",
   threshold: "Threshold",
   tokens_last_day: "Tokens in the last day",
   tokens_previous_7_days: "Tokens in the previous week",
@@ -259,6 +261,12 @@ function labelOf(table: Record<string, string>, key: string, t: (key: string) =>
 export const checkTitle = (checkId: string, t: (key: string) => string) => labelOf(HEALTH_CHECK_TITLES, checkId, t);
 /** The translated label of an evidence value. */
 export const evidenceLabel = (key: string, t: (key: string) => string) => labelOf(HEALTH_EVIDENCE_LABELS, key, t);
+/** The tenant name a per-tenant OpenAEV or OpenCRQ finding names (#2992), null for a platform-wide one. */
+export function findingTenant(finding: { evidence?: Record<string, unknown> | null }): string | null {
+  const values = finding.evidence?.values;
+  const name = values && typeof values === "object" ? (values as Record<string, unknown>).tenant : undefined;
+  return typeof name === "string" && name ? name : null;
+}
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>
   Object.prototype.hasOwnProperty.call(HEALTH_PERIOD_LABELS, period) ? t(HEALTH_PERIOD_LABELS[period as keyof typeof HEALTH_PERIOD_LABELS]) : period;
