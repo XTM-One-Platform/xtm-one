@@ -489,9 +489,9 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The tick's pass on the primary organization; ``None`` when off (:func:`resolve_pass`).
 
     A declared integration is read as declared (:func:`reader_for` checks it);
-    with none declared, the connected OpenCRQ integrations decide.
+    with none declared, the connected OpenCRQ integrations decide. The run's start, end,
+    duration, settings and state are kept by ``ctem_pass_runs.track`` (#3059).
     """
-    from app.services import ctem_case_loop
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
@@ -512,6 +512,20 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         profile = profile.model_copy(update={"evidence_health": settings})
     if not await pass_due(settings.cadence_hours):
         return None
+    from app.services import ctem_pass_runs
+
+    # #3059: a start marker, then the end outcome with its timing and these settings.
+    return await ctem_pass_runs.track(
+        "evidence_health",
+        ctem_pass_runs.evidence_health_settings(settings),
+        _run_due_pass(db, primary.id, profile, settings),
+    )
+
+
+async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any, settings: Any) -> dict[str, Any]:
+    """The pass once its slot is taken: read, record, commit, keep the outcome (:func:`scheduled_pass`)."""
+    from app.services import ctem_case_loop
+
     completed = False
     try:
         reader = await reader_for(db, profile)
@@ -528,7 +542,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         try:
             result = await run_pass(
                 db,
-                organization_id=primary.id,
+                organization_id=organization_id,
                 reader=reader,
                 max_age_days=settings.max_age_days,
                 checkpoint=_checkpoint,
