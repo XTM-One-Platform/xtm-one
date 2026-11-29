@@ -31,10 +31,9 @@ import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-me
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { ProviderLogo } from "@/components/ui/provider-logo";
 import { BackButton } from "@/components/ui/back-button";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { SourceBadge } from "@/components/ui/source-badge";
+import { SourceBadge, SourceMark } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar } from "@/hooks/useCompactToolbar";
@@ -319,9 +318,9 @@ function SignalsTab() {
       width: COLUMN_WIDTH.source,
       cell: (s) => (
         // The shared source badge (#1357): the official emblem when one exists, then the name.
-        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider, t_i18n)} className="max-w-full" testId="ctem-signal-source-cell" />
+        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider)} className="max-w-full" testId="ctem-signal-source-cell" markUnknown />
       ),
-      sortValue: (s) => signalProviderName(s.source.provider, t_i18n),
+      sortValue: (s) => signalProviderName(s.source.provider),
       csv: (s) => s.source.provider,
     },
     {
@@ -402,7 +401,7 @@ function SignalsTab() {
         defaultSort={{ key: "first_seen", direction: "desc" }}
         defaultPageSize={25}
         rowLines={2}
-        searchFields={(s) => [s.subject.label, s.subject.ref, s.trigger_path_label, signalProviderName(s.source.provider, t_i18n)]}
+        searchFields={(s) => [s.subject.label, s.subject.ref, s.trigger_path_label, signalProviderName(s.source.provider)]}
         searchPlaceholder={t_i18n("Search signal, type or source")}
         filtersInPill
         // Each option with its icon (the Sources view's) and how many signals it keeps under the
@@ -425,8 +424,8 @@ function SignalsTab() {
             values: (s) => [s.source.provider],
             options: sources.map((p) => ({
               value: p,
-              label: signalProviderName(p, t_i18n),
-              icon: <ProviderLogo provider={p} className="size-4" decorative />,
+              label: signalProviderName(p),
+              icon: <SourceMark source={p} />,
             })),
           },
         ]}
