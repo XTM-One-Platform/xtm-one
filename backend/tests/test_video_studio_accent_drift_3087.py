@@ -129,6 +129,31 @@ def test_narration_heard_in_another_language_is_a_drift() -> None:
     assert "heard in fr" in found[0][1]
 
 
+def test_heard_language_names_are_compared_as_iso_codes() -> None:
+    # The speech-to-text writes ``english``, the voice-over ``en``: an English video raises nothing (review on #3089).
+    spec = _spec(ENGLISH)
+    scenes, planned_at = _scenes(spec)
+    heard = {sid: (None, "english") for sid in ENGLISH}
+    assert quality._accent_drifts(spec, _facts(heard), scenes, planned_at) == []
+    spec.voiceover.language = "en"
+    assert quality._accent_drifts(spec, _facts(heard), scenes, planned_at) == []
+    heard["barn-mission"] = (None, "french")
+    found = quality._accent_drifts(spec, _facts(heard), scenes, planned_at)
+    assert [sid for sid, _ in found] == ["barn-mission"]
+    assert "heard in french" in found[0][1]
+    # A name no code is known for is never compared.
+    heard["barn-mission"] = (None, "klingon")
+    assert quality._accent_drifts(spec, _facts(heard), scenes, planned_at) == []
+
+
+@pytest.mark.parametrize(
+    ("language", "code"),
+    [("english", "en"), ("French", "fr"), ("en", "en"), ("FR", "fr"), ("klingon", None), (None, None), ("", None)],
+)
+def test_language_code(language: str | None, code: str | None) -> None:
+    assert voice.language_code(language) == code
+
+
 def test_clean_video_raises_nothing() -> None:
     spec = _spec(ENGLISH)
     heard = {sid: (list(perceptual.voiceprint(_voice(f0=140 + i), RATE)), "en") for i, sid in enumerate(ENGLISH)}

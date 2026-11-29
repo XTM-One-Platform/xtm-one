@@ -514,6 +514,29 @@ _ENGLISH_SHARE = 0.12
 _LANGUAGE_MIN_WORDS = 12
 
 
+#: The ISO 639-1 code of each language the speech-to-text names a transcript's language with (``english``): what
+#: :func:`language_code` compares a heard language with ``voiceover.language`` by.
+_LANGUAGE_CODES = {
+    "afrikaans": "af", "arabic": "ar", "bengali": "bn", "bulgarian": "bg", "catalan": "ca", "chinese": "zh",
+    "croatian": "hr", "czech": "cs", "danish": "da", "dutch": "nl", "english": "en", "estonian": "et",
+    "finnish": "fi", "french": "fr", "german": "de", "greek": "el", "hebrew": "he", "hindi": "hi",
+    "hungarian": "hu", "indonesian": "id", "italian": "it", "japanese": "ja", "korean": "ko", "latvian": "lv",
+    "lithuanian": "lt", "malay": "ms", "norwegian": "no", "persian": "fa", "polish": "pl", "portuguese": "pt",
+    "romanian": "ro", "russian": "ru", "serbian": "sr", "slovak": "sk", "slovenian": "sl", "spanish": "es",
+    "swedish": "sv", "tagalog": "tl", "tamil": "ta", "thai": "th", "turkish": "tr", "ukrainian": "uk",
+    "urdu": "ur", "vietnamese": "vi", "welsh": "cy",
+}  # fmt: skip
+
+
+def language_code(language: str | None) -> str | None:
+    """*language* as an ISO 639-1 code: a two-letter code as it is, a name the speech-to-text writes (``english``)
+    mapped by :data:`_LANGUAGE_CODES`; ``None`` for a name it does not list, never compared."""
+    named = (language or "").strip().casefold()
+    if len(named) == 2 and named.isalpha():
+        return named
+    return _LANGUAGE_CODES.get(named)
+
+
 def narration_language(spec: Any) -> str | None:
     """The language *spec*'s narration is spoken in (ISO 639-1): ``voiceover.language``, else ``en`` when its
     narrations are English (:data:`_ENGLISH_WORDS`), else ``None`` - the speech model then guesses, as before."""

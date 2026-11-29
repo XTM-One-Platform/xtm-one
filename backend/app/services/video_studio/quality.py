@@ -2359,8 +2359,11 @@ def _accent_drifts(spec: Any, facts: Any, scenes: Any, planned_at: dict) -> list
     if not kept:
         return []
     drifted = perceptual.accent_drift({sid: value[0] for sid, value in kept.items()})
-    heard = Counter(value[1].casefold() for value in kept.values() if value[1])
-    expected = voice.narration_language(spec) or (heard.most_common(1)[0][0] if heard else None)
+    # The speech-to-text names the language (``english``), the voice-over writes its ISO 639-1 code (``en``): both
+    # are compared as codes, and a name no code is known for is never compared.
+    codes = {sid: voice.language_code(value[1]) for sid, value in kept.items()}
+    heard = Counter(code for code in codes.values() if code)
+    expected = voice.language_code(voice.narration_language(spec)) or (heard.most_common(1)[0][0] if heard else None)
     fix = (
         "say it again with voiceover.language set"
         + ("" if spec.voiceover.language else f' ("{expected}")' if expected else "")
@@ -2371,7 +2374,7 @@ def _accent_drifts(spec: Any, facts: Any, scenes: Any, planned_at: dict) -> list
         planned = scenes.planned[planned_at[sid]] if sid in planned_at else {}
         at = clock(float(planned.get("start") or 0.0))
         language = kept[sid][1]
-        if language and expected and language.casefold() != expected:
+        if language and codes[sid] and expected and codes[sid] != expected:
             out.append((sid, f"its narration at {at} is heard in {language}, the voice-over in {expected}: {fix}"))
         elif sid in drifted:
             out.append(
