@@ -22435,5 +22435,7 @@
   "Ticketing project not usable": "チケット管理プロジェクトを使用できません",
   "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "設定 > 組織でチケット管理プロジェクトを修正するか、連携のアカウントにそのプロジェクトで課題を作成する権限を付与してください。",
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "連携のアカウントは {project} に課題を作成できません。Jira でその権限を付与するか、別のプロジェクトを選択してください。",
-  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。"
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。",
+  "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
 }
