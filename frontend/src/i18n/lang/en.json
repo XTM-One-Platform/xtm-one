@@ -20481,6 +20481,7 @@
   "Attached on {date}": "Attached on {date}",
   "Attached the treatment plan": "Attached the treatment plan",
   "A plan exists in OpenCRQ: restricted to OpenCRQ readers": "A plan exists in OpenCRQ: restricted to OpenCRQ readers",
+  "Expected loss": "Expected loss",
   "Payout created or updated": "Payout created or updated",
   "Payout newly owed": "Payout newly owed",
   "Payout resolved": "Payout resolved",
@@ -22498,5 +22499,18 @@
   "A group created in OpenAEV since the last sync appears here after a refresh.": "A group created in OpenAEV since the last sync appears here after a refresh.",
   "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}": "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}",
   "OpenAEV asset groups were not refreshed": "OpenAEV asset groups were not refreshed",
-  "Scope not recorded (groups: {groups})": "Scope not recorded (groups: {groups})"
+  "Scope not recorded (groups: {groups})": "Scope not recorded (groups: {groups})",
+  "The expected loss risk quantification prices for the case before the fix, after its treatment plan and once the re-test passed.": "The expected loss risk quantification prices for the case before the fix, after its treatment plan and once the re-test passed.",
+  "Expected loss figures exist in OpenCRQ: restricted to OpenCRQ readers": "Expected loss figures exist in OpenCRQ: restricted to OpenCRQ readers",
+  "Before the fix": "Before the fix",
+  "Not priced yet": "Not priced yet",
+  "After the re-test": "After the re-test",
+  "After the plan (simulated)": "After the plan (simulated)",
+  "Re-priced on {date}": "Re-priced on {date}",
+  "Known once a treatment plan is simulated": "Known once a treatment plan is simulated",
+  "Loss avoided": "Loss avoided",
+  "Known once the re-test passes and the scenarios are re-priced": "Known once the re-test passes and the scenarios are re-priced",
+  "In {currency}, as OpenCRQ priced them": "In {currency}, as OpenCRQ priced them",
+  "Open the scenario in OpenCRQ": "Open the scenario in OpenCRQ",
+  "Recorded the expected loss": "Recorded the expected loss"
 }

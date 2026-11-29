@@ -369,6 +369,26 @@ export interface CtemCaseTreatmentPlan {
 }
 
 /**
+ * The case's expected loss as risk quantification priced it (#3068): before
+ * the fix, the treatment plan's simulated after, the re-priced after once the
+ * re-test passed and the loss avoided, all in `currency` (OpenCRQ's, never
+ * relabelled). `restricted` true for a viewer who does not read OpenCRQ: then
+ * no figure is served.
+ */
+export interface CtemCaseRisk {
+  restricted: boolean;
+  currency?: string;
+  scenario_id?: string | null;
+  scenario_url?: string | null;
+  plan_id?: string | null;
+  expected_loss_before?: number | null;
+  expected_loss_planned?: number | null;
+  expected_loss_after?: number | null;
+  loss_avoided?: number | null;
+  repriced_at?: string | null;
+}
+
+/**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
  * the OpenCTI Grouping and the security coverage requested on it. `restricted`
  * true for a viewer who does not read OpenCTI: then only the status fields
@@ -497,6 +517,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   attack_path?: CtemCaseAttackPath | null;
   /** Null when no plan is attached; absent on an API older than #1068. */
   treatment_plan?: CtemCaseTreatmentPlan | null;
+  /** Null while nothing is priced; absent on an API older than #3068. */
+  risk?: CtemCaseRisk | null;
   /** Null when no package is attached; absent on an API older than #1115. */
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
