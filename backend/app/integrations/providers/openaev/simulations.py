@@ -124,6 +124,39 @@ def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[
     return change
 
 
+def _contract_ref(raw: Any) -> str:
+    """The injector contract id of an inject's ``inject_injector_contract``."""
+    if isinstance(raw, dict):
+        raw = raw.get("injector_contract_id")
+    return str(raw or "")
+
+
+def _inject_signature(row: dict[str, Any]) -> tuple[str, str, str]:
+    """What a scenario copy keeps of an inject: title, contract and delay.
+
+    OpenAEV mints new inject ids on a scenario copy, so the copy's injects are
+    matched to the original ones by this signature, in order.
+    """
+    return (
+        str(row.get("inject_title") or ""),
+        _contract_ref(row.get("inject_injector_contract")),
+        str(row.get("inject_depends_duration") or 0),
+    )
+
+
+def platform_mismatches(contract_platforms: list[str], asset_platforms: dict[str, str]) -> list[str]:
+    """The sampled assets an inject of *contract_platforms* cannot run on.
+
+    A contract that names no platform runs anywhere. An asset whose platform
+    could not be read never matches a contract that names one, so an inject is
+    never retargeted onto a host whose platform is unknown.
+    """
+    if not contract_platforms:
+        return []
+    allowed = {p.lower() for p in contract_platforms}
+    return [a for a, p in asset_platforms.items() if p.lower() not in allowed]
+
+
 def register(
     base_url: str,
     headers: dict[str, str],
@@ -157,14 +190,118 @@ def register(
             body["exercise_tags"] = tags
         return body
 
-    async def _retargeted_copy(scenario_id: str, asset_ids: list[str]) -> tuple[str, str]:
-        """A copy of the scenario whose every inject targets exactly *asset_ids*.
+    async def _asset_platforms(asset_ids: list[str]) -> dict[str, str]:
+        """The platform of each sampled asset, empty when it cannot be read."""
+        out: dict[str, str] = {}
+        for asset_id in asset_ids:
+            platform = ""
+            for path in (f"/api/endpoints/{asset_id}", f"/api/assets/{asset_id}"):
+                resp, err = await _api(base_url, headers, "get", path, "read sample asset")
+                data = resp.json() if not err and resp is not None else None
+                if isinstance(data, dict):
+                    platform = str(data.get("endpoint_platform") or data.get("asset_platform") or "")
+                    break
+            out[asset_id] = platform
+        return out
 
-        Returns ``(copy_id, note)``; an empty copy_id means nothing was
-        launched and *note* says why. The original scenario and its group
-        targeting are never written. A copy that cannot be fully retargeted
-        is deleted, so no asset outside the sample can be reached through it.
+    async def _contract_platforms(row: dict[str, Any], cache: dict[str, list[str] | None]) -> list[str] | None:
+        """The platforms of an inject's injector contract, ``None`` when unreadable."""
+        raw = row.get("inject_injector_contract")
+        if isinstance(raw, dict) and isinstance(raw.get("injector_contract_platforms"), list):
+            return [str(p) for p in raw["injector_contract_platforms"] if p]
+        contract_id = _contract_ref(raw)
+        if not contract_id:
+            return None
+        if contract_id not in cache:
+            resp, err = await _api(
+                base_url, headers, "get", f"/api/injector_contracts/{contract_id}", "read injector contract"
+            )
+            data = resp.json() if not err and resp is not None else None
+            platforms = data.get("injector_contract_platforms") if isinstance(data, dict) else None
+            if isinstance(data, dict) and platforms is None:
+                platforms = []
+            cache[contract_id] = [str(p) for p in platforms if p] if isinstance(platforms, list) else None
+        return cache[contract_id]
+
+    async def _sample_plan(
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str]:
+        """Which injects of the scenario a sample copy runs, read before any write.
+
+        Returns ``(rows, kept, excluded, refusal)``: every inject of the
+        original, the ones the copy runs (each with its contract platforms),
+        the lines of the enabled injects left out for their platform, and a
+        refusal that stops the launch before anything is created. Named
+        injects are never left out: one that is unknown, disabled or does not
+        run on every sampled asset's platform refuses the launch.
         """
+        resp, err = await _api(
+            base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "list scenario injects"
+        )
+        if err:
+            return [], [], [], f"the scenario's injects could not be read ({err})."
+        rows = _scenario_inject_rows(resp.json() if resp is not None else None)
+        by_id = {str(r["inject_id"]): r for r in rows}
+        if inject_ids:
+            unknown = [i for i in inject_ids if i not in by_id]
+            if unknown:
+                return rows, [], [], f"inject(s) {', '.join(unknown)} are not injects of scenario {scenario_id}."
+            disabled = [i for i in inject_ids if by_id[i].get("inject_enabled") is False]
+            if disabled:
+                return rows, [], [], f"inject(s) {', '.join(disabled)} are disabled and stay disabled."
+            candidates = [by_id[i] for i in inject_ids]
+        else:
+            candidates = [r for r in rows if r.get("inject_enabled") is not False]
+        if not candidates:
+            return rows, [], [], "the scenario holds no enabled inject."
+        platforms = await _asset_platforms(asset_ids) if asset_ids else {}
+        cache: dict[str, list[str] | None] = {}
+        kept: list[dict[str, Any]] = []
+        excluded: list[str] = []
+        for row in candidates:
+            contract_platforms = await _contract_platforms(row, cache)
+            reason = ""
+            if contract_platforms is None and asset_ids:
+                reason = "its injector contract could not be read, so its platforms are unknown"
+            elif asset_ids:
+                off = platform_mismatches(contract_platforms or [], platforms)
+                if off:
+                    hosts = ", ".join(f"{a} ({platforms[a] or 'platform not read'})" for a in off)
+                    reason = f"its contract runs on {', '.join(contract_platforms or [])}, not on {hosts}"
+            if not reason:
+                kept.append({"row": row, "platforms": contract_platforms or []})
+                continue
+            line = f"{row['inject_id']} ({row.get('inject_title') or 'untitled'}): {reason}"
+            if inject_ids:
+                return rows, [], [], f"inject {line}. An inject is never retargeted across platforms."
+            excluded.append(line)
+        if not kept:
+            return (
+                rows,
+                [],
+                [],
+                (
+                    "no enabled inject of the scenario runs on the sampled assets' platforms: "
+                    + "; ".join(excluded)
+                    + "."
+                ),
+            )
+        return rows, kept, excluded, ""
+
+    async def _sample_copy(scenario_id: str, asset_ids: list[str], inject_ids: list[str]) -> tuple[str, str]:
+        """A copy of the scenario holding only the injects the sample runs.
+
+        With *asset_ids* every kept inject targets exactly those assets (no
+        group) and an inject whose contract platforms do not match them is
+        never retargeted; with *inject_ids* the copy keeps only those injects.
+        Returns ``(copy_id, note)``; an empty copy_id means nothing was
+        launched and *note* says why. The original scenario is never written.
+        A copy that cannot be fully narrowed is deleted, so nothing outside
+        the sample can be reached through it.
+        """
+        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
+        if refusal:
+            return "", f"Sample launch refused: {refusal} Nothing was launched."
         resp, err = await _api(base_url, headers, "post", f"/api/scenarios/{scenario_id}", "duplicate scenario")
         if err:
             return "", f"Sample launch refused: the scenario could not be copied. {err} Nothing was launched."
@@ -181,10 +318,33 @@ def register(
         resp, err = await _api(base_url, headers, "get", f"/api/scenarios/{copy_id}/injects", "list copy injects")
         if err:
             return await _drop(f"the copy's injects could not be read ({err}).")
-        rows = _scenario_inject_rows(resp.json() if resp is not None else None)
-        if not rows:
-            return await _drop("the copy holds no inject to retarget.")
+        copy_rows = _scenario_inject_rows(resp.json() if resp is not None else None)
+        pending: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for row in copy_rows:
+            pending.setdefault(_inject_signature(row), []).append(row)
+        copy_of: dict[str, dict[str, Any]] = {}
         for row in rows:
+            same = pending.get(_inject_signature(row))
+            if not same:
+                return await _drop("the copy's injects do not match the scenario's one for one.")
+            copy_of[str(row["inject_id"])] = same.pop(0)
+        if len(copy_rows) != len(rows):
+            return await _drop("the copy's injects do not match the scenario's one for one.")
+        kept_ids = {str(k["row"]["inject_id"]) for k in kept}
+        for original_id, row in copy_of.items():
+            if original_id in kept_ids:
+                continue
+            _, err = await _api(
+                base_url,
+                headers,
+                "delete",
+                f"/api/scenarios/{copy_id}/injects/{row['inject_id']}",
+                "remove inject from sample copy",
+            )
+            if err:
+                return await _drop(f"inject {row.get('inject_id')} could not be removed from the copy ({err}).")
+        runs = [(k, copy_of[str(k["row"]["inject_id"])]) for k in kept]
+        for _, row in runs if asset_ids else []:
             # The full inject, as the inject update reads it: a list row may
             # leave relations out, and the PUT would store them empty.
             one, err = await _api(
@@ -211,11 +371,26 @@ def register(
             )
             if err:
                 return await _drop(f"inject {row.get('inject_id')} could not be retargeted ({err}).")
-        return copy_id, (
-            f"Sample scope: scenario {scenario_id} left unchanged; its copy {copy_id} targets "
-            f"exactly {len(asset_ids)} asset(s) [{', '.join(asset_ids)}] on {len(rows)} inject(s), "
-            "no asset group. The result measures only these assets."
-        )
+        if asset_ids:
+            scope = (
+                f"its copy {copy_id} targets exactly {len(asset_ids)} asset(s) [{', '.join(asset_ids)}] "
+                f"on {len(runs)} inject(s), no asset group. The result measures only these assets."
+            )
+        else:
+            scope = f"its copy {copy_id} runs {len(runs)} inject(s) on the scenario's own targets."
+        lines = [
+            f"Sample scope: scenario {scenario_id} left unchanged; {scope}",
+            f"Injects the copy runs ({len(runs)}):",
+        ]
+        lines += [
+            f"- {row.get('inject_id')} (copy of {k['row']['inject_id']}) "
+            f"{k['row'].get('inject_title') or 'untitled'}, platforms: {', '.join(k['platforms']) or 'any'}"
+            for k, row in runs
+        ]
+        if excluded:
+            lines.append("Left out of the copy, never retargeted across platforms:")
+            lines += [f"- {line}" for line in excluded]
+        return copy_id, "\n".join(lines)
 
     async def manage_openaev_simulation(
         action: str = "",
@@ -419,6 +594,7 @@ def register(
         team_ids: list[str] | None = None,
         player_ids: list[str] | None = None,
         asset_ids: list[str] | None = None,
+        inject_ids: list[str] | None = None,
     ) -> str:
         action = (action or "").strip().lower()
         if not scenario_id:
@@ -431,9 +607,17 @@ def register(
                     "asset_ids is empty: pass the assets of the sample, or leave asset_ids out "
                     "to launch the scenario on its own targets (the default scope). Nothing was launched."
                 )
+            chosen = [i.strip() for i in inject_ids or [] if isinstance(i, str) and i.strip()]
+            if inject_ids is not None and not chosen:
+                return (
+                    "inject_ids is empty: pass the injects the approval covers, or leave inject_ids out. "
+                    "Nothing was launched."
+                )
             prefix = ""
-            if sample:
-                copy_id, sample_note = await _retargeted_copy(scenario_id, list(dict.fromkeys(sample)))
+            if sample or chosen:
+                copy_id, sample_note = await _sample_copy(
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
+                )
                 if not copy_id:
                     return sample_note
                 prefix = sample_note + "\n"
@@ -769,8 +953,8 @@ def register(
                 "delete_openaev_scenario tools). Actions (all require scenario_id): "
                 "'launch' (creates and starts a running simulation from the scenario - "
                 "executes against live assets; without asset_ids the scenario's own targets, "
-                "the default scope; with asset_ids a sample: a copy of the scenario whose "
-                "injects target exactly those assets is launched, the original left "
+                "the default scope; with asset_ids or inject_ids a sample: a copy of only those "
+                "injects on exactly those assets, never across platforms, the original "
                 "unchanged), 'schedule_recurrence' (recurrence_cron "
                 "+ optional recurrence_start/recurrence_end), 'duplicate', "
                 "'healthcheck' (pre-flight checks), 'add_teams'/'remove_teams' "
@@ -798,6 +982,11 @@ def register(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "launch: sample scope, the assets a copy of the scenario targets.",
+                    },
+                    "inject_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "launch: the only injects the copy runs.",
                     },
                 },
                 "required": ["action", "scenario_id"],
