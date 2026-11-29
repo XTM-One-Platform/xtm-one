@@ -318,3 +318,23 @@ async def test_the_threat_signal_run_takes_the_intake_switch_on_upgrade(monkeypa
         assert seeded.run_as_user_id == sibling.run_as_user_id
     else:
         assert seeded.paused_reason == "created_disabled"
+
+
+# ── #3007: a reminder that defers a loop step carries it out, it is never dropped ──
+
+
+def test_the_loop_reminder_carries_out_the_step_its_payload_names() -> None:
+    reminder = _f1_assignments()["Loop reminder due"]
+    prompt = reminder["prompt"]
+    # The gate reminder is unchanged: one note on the gate item, re-armed under the SLA.
+    assert "When a gate still waits on a person, remind that person once" in prompt
+    # No gate waiting: the payload's action is carried out, never a 'do nothing' end.
+    assert "the reminder is a deferred step" in prompt and "payload's action" in prompt
+    assert "record_ctem_case_validation" in prompt and "update_ctem_case" in prompt
+    assert "`ctem:f1:case:`" in prompt
+    assert "nothing waits any more" not in prompt
+    # Re-armed only while the step remains and the SLA has not passed; ends on a live next step.
+    assert "only if the case's SLA has not passed" in prompt
+    assert "End on exactly one of" in prompt
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "carries that step as `action` in the timer payload" in persona
