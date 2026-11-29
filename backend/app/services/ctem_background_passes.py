@@ -33,6 +33,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.core.utils import format_exception_message
+from app.services import ctem_pass_runs
 
 logger = logging.getLogger(__name__)
 
@@ -80,10 +81,15 @@ async def _new_signal_recheck(deadline: float) -> None:
 
     if not await ctem_scope_gate_store.recheck_new_due():
         return
-    async with async_session() as db:
-        undecided = await ctem_scope_gate_store.drain_new(db, deadline=deadline)
-        if undecided:
-            logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
+
+    async def _work() -> dict[str, int]:
+        async with async_session() as db:
+            return await ctem_scope_gate_store.drain_new(db, deadline=deadline)
+
+    # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
+    undecided = await ctem_pass_runs.track("new_signal_recheck", ctem_pass_runs.new_signal_recheck_settings(), _work())
+    if undecided:
+        logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
 
 
 async def _lookup_retry(deadline: float) -> None:
@@ -97,11 +103,17 @@ async def _lookup_retry(deadline: float) -> None:
 
     if await _paused():
         return
-    async with async_session() as db:
-        retried = await ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline)
-        await db.commit()
-        if retried:
-            logger.info("CTEM signals decided again after a failed software read: %s", retried)
+
+    async def _work() -> dict[str, int]:
+        async with async_session() as db:
+            retried = await ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline)
+            await db.commit()
+            return retried
+
+    # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
+    retried = await ctem_pass_runs.track("lookup_retry", ctem_pass_runs.lookup_retry_settings(), _work())
+    if retried:
+        logger.info("CTEM signals decided again after a failed software read: %s", retried)
 
 
 async def _signal_inbox(deadline: float) -> None:

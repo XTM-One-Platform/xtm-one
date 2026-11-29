@@ -230,16 +230,33 @@ async def last_outcome() -> dict[str, Any] | None:
 
 async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The daily evaluation on the primary organization; ``None`` when not due or no organization."""
-    from app.services import ctem_case_loop
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
     primary = await get_primary(db)
     if primary is None or not await _due():
         return None
+    from app.services import ctem_pass_runs
+
     try:
         _row, profile = await org_context.current_profile(db, primary.id)
-        result = await evaluate(db, organization_id=primary.id, profile=profile)
+    except Exception:
+        await release_pass_slot()
+        raise
+    # #3059: a start marker, then the end outcome with its timing and these settings.
+    return await ctem_pass_runs.track(
+        "inventory_staleness",
+        ctem_pass_runs.inventory_staleness_settings(profile),
+        _run_due_pass(db, primary.id, profile),
+    )
+
+
+async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
+    """The evaluation once its slot is taken: evaluate, commit, publish, keep the outcome."""
+    from app.services import ctem_case_loop
+
+    try:
+        result = await evaluate(db, organization_id=organization_id, profile=profile)
         await db.commit()
     except Exception:
         # The pass did not complete: give the slot back so the next tick evaluates again (as

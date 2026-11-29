@@ -964,6 +964,7 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
     A pass named in *skip* (unticked in the purge dialog, #2745) does not run.
     """
     from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem_pass_runs import triggered_by
 
     out: dict[str, Any] = {}
     for name, module in (
@@ -977,7 +978,10 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
         await module.release_pass_slot()
         async with sessions() as db:
             try:
-                out[name] = pass_outcome(await module.scheduled_pass(db))
+                # #3059: the pass's kept run says it was started by the purge resync.
+                with triggered_by("purge_resync"):
+                    outcome = await module.scheduled_pass(db)
+                out[name] = pass_outcome(outcome)
             except Exception as exc:
                 await db.rollback()
                 logger.warning("CTEM resync: the %s pass failed", name, exc_info=True)

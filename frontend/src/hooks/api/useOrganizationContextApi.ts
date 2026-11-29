@@ -580,6 +580,16 @@ export function useApplyOrganizationImport() {
   });
 }
 
+/** The OpenAEV asset group import, run now (#3051): no filter, nothing removed. Cards that only patch their own fields call this, never the import body. */
+export function useRefreshOpenAevAssetGroups() {
+  const apply = useApplyOrganizationImport();
+  return {
+    isPending: apply.isPending,
+    refresh: (options?: Parameters<typeof apply.mutate>[1]) =>
+      apply.mutate({ section: "asset_groups", source: "openaev", filters: {}, batch_type: "" }, options),
+  };
+}
+
 export type SyncFrequency = "hourly" | "daily" | "weekly";
 
 export type SyncDirection = "inbound" | "outbound";

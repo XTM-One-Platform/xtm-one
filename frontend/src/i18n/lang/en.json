@@ -22493,5 +22493,10 @@
   "Not in the inventory: sync OpenAEV asset groups to see its assets": "Not in the inventory: sync OpenAEV asset groups to see its assets",
   "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.": "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.",
   "None: the agent samples 3 assets": "None: the agent samples 3 assets",
-  "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one.": "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one."
+  "The inventory holds no OpenAEV asset group yet. Refresh from OpenAEV to choose one.": "The inventory holds no OpenAEV asset group yet. Refresh from OpenAEV to choose one.",
+  "Refresh from OpenAEV": "Refresh from OpenAEV",
+  "A group created in OpenAEV since the last sync appears here after a refresh.": "A group created in OpenAEV since the last sync appears here after a refresh.",
+  "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}": "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}",
+  "OpenAEV asset groups were not refreshed": "OpenAEV asset groups were not refreshed",
+  "Scope not recorded (groups: {groups})": "Scope not recorded (groups: {groups})"
 }
