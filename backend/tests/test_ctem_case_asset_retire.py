@@ -162,7 +162,14 @@ async def test_an_archive_chosen_on_an_option_with_preconditions_keeps_the_case_
             session.add(_record(org.id, "FiligranHQ/old-ci", "inactive", "789"))
             case, _ = await _case_on(session, org.id, "FiligranHQ/old-ci")
             options = rd.parse_options(
-                [{"key": "A", "label": "Archive the repository", "preconditions": ["check no secrets are left"]}]
+                [
+                    {
+                        "key": "A",
+                        "label": "Archive the repository",
+                        "irreversible": True,
+                        "preconditions": ["check no secrets are left"],
+                    }
+                ]
             )
             note = rd.outcome_note(rd.Decision(False, "answered by a person", chosen="A"), options)
             session.add(loop._event(case.id, "system", "note", NOW, reason=note))

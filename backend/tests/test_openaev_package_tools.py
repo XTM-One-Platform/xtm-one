@@ -4751,6 +4751,90 @@ async def test_arsenal_create_command_with_findings_allowed_for_autonomous_autho
     assert fake.calls[-1]["method"] == "post"
 
 
+_VULN_CHECK_CREATE = {
+    **_ARSENAL_CREATE_BASE,
+    "name": "Version check CVE-2026-0001",
+    "expectations": ["VULNERABILITY"],
+    "command_content": "echo RESULT=VULNERABLE CVE-2026-0001; exit 1",
+}
+
+
+async def test_arsenal_create_vulnerability_check_without_cve_parser_refused(monkeypatch):
+    # #3027: a command declaring VULNERABILITY with no cve finding parser is
+    # scored 'Not vulnerable' on every host at expiry; refused for every caller.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_VULN_CHECK_CREATE))
+    assert not result.is_error, result.content
+    assert "Refused to create the action" in result.content
+    assert "'cve'" in result.content
+    assert not fake.calls
+
+
+async def test_arsenal_create_vulnerability_check_with_text_finding_refused(monkeypatch):
+    # A finding of another type does not settle the VULNERABILITY expectation.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_threat_arsenal",
+        {**_VULN_CHECK_CREATE, "findings": [{"type": "text", "regex": "RESULT=(\\w+)"}]},
+    )
+    assert "Refused to create the action" in result.content
+    assert not fake.calls
+
+
+async def test_arsenal_create_vulnerability_check_with_cve_parser_allowed(monkeypatch):
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1", "action_name": "Version check"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_threat_arsenal",
+        {
+            **_VULN_CHECK_CREATE,
+            "findings": [{"type": "cve", "regex": "RESULT=VULNERABLE.*?(CVE-\\d{4}-\\d{4,})"}],
+        },
+    )
+    assert not result.is_error, result.content
+    assert fake.calls and fake.calls[-1]["method"] == "post"
+    elements = fake.last_json()["action_output_parsers"][0]["output_parser_contract_output_elements"]
+    assert elements[0]["contract_output_element_type"] == "cve"
+    assert elements[0]["contract_output_element_is_finding"] is True
+
+
+def test_vulnerability_findings_count_reads_only_cve_and_vulnerability_findings():
+    from app.integrations.providers.openaev.threat_arsenal import (
+        _declares_vulnerability,
+        _vulnerability_findings_count,
+    )
+
+    def _action(*elements):
+        return {
+            "action_expectations": ["VULNERABILITY"],
+            "action_output_parsers": [{"output_parser_contract_output_elements": list(elements)}],
+        }
+
+    cve = {"contract_output_element_type": "cve", "contract_output_element_is_finding": True}
+    not_finding = {"contract_output_element_type": "cve", "contract_output_element_is_finding": False}
+    vuln = {"contract_output_element_type": "vulnerability", "contract_output_element_is_finding": True}
+    text = {"contract_output_element_type": "text", "contract_output_element_is_finding": True}
+    assert _vulnerability_findings_count(_action(cve)) == 1
+    assert _vulnerability_findings_count(_action(vuln, text)) == 1
+    assert _vulnerability_findings_count(_action(not_finding, text)) == 0
+    assert _vulnerability_findings_count({"action_output_parsers": None}) == 0
+    assert _declares_vulnerability(_action())
+    assert not _declares_vulnerability({"action_expectations": ["DETECTION"]})
+
+
 async def test_arsenal_create_command_without_findings_allowed_outside_autonomous_ctx(
     monkeypatch,
 ):

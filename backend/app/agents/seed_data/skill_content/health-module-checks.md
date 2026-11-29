@@ -45,10 +45,10 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `expectations_due` | expectations past their due time without a result | over 10% | over 30% |
 | `findings_flowing` | `search_openaev_findings`: created in the last 7 days vs the previous 7 | 0 after a non-zero week | |
 | `data_volume_growth` | simulations, scenarios, assets and findings created in 7 days vs the 4-week weekly mean | under 25% of the mean | |
-| `data_completeness` | scenarios with no inject, simulations with no target, assets in no group (`search_openaev_assets`, `search_openaev_asset_groups`), injects with no expectation | over 10% | over 30% |
-| `data_consistency` | assets duplicated by hostname or IP | any duplicate | |
+| `data_completeness` | `get_openaev_data_health`: scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved), injects with no expectation, each as a share of its total; the worst share is judged | over 10% | over 30% |
+| `data_consistency` | `get_openaev_data_health`: assets duplicated by hostname or by IP (groups and assets involved) | any duplicate | |
 | `platform_errors` | error entries and failed internal jobs of 24 h vs the 7-day mean | over 2 x the mean | over 5 x the mean |
-| `module_link` | the configured link to OpenCTI: configured and its last call result, never the linked module's data | | configured and failing |
+| `module_link` | `get_openaev_data_health`: the OpenCTI link configured and its last call result (none recorded since OpenAEV last started: pass with a note), never the linked module's data | | configured and its last call failed |
 
 ## OpenCRQ
 

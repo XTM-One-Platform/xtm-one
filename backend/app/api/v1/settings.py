@@ -2936,6 +2936,7 @@ async def video_model_status(
 
 @router.get("/available-speech-models", response_model=list[AvailableModelItem])
 async def list_available_speech_models(
+    usable_only: bool = Query(False),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -2944,9 +2945,11 @@ async def list_available_speech_models(
     Each provider answers from its own model list (``list_speech_models``):
     OpenAI and Azure OpenAI, Gemini, ElevenLabs, and whatever speech models an
     OpenAI-compatible gateway (LiteLLM, a custom endpoint, the Filigran
-    gateway) serves behind the OpenAI speech API.
+    gateway) serves behind the OpenAI speech API. With *usable_only*, only the
+    providers the caller may use answer: the models a video may name, as
+    ``voice.check_voiceover`` accepts them (#3014).
     """
-    return await _models_for_capability(db, "speech", user)
+    return await _models_for_capability(db, "speech", user, usable_only=usable_only)
 
 
 @router.get("/media-models-in-use", response_model=MediaModelsInUse)

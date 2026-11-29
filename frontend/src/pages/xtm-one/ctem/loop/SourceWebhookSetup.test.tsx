@@ -20,6 +20,8 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
   useGenerateGitHubWebhookSecret: () => idle,
   useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
   usePingGitHubWebhook: () => idle,
+  useDeleteGitHubWebhook: () => idle,
+  useIntegrationElements: () => ({ data: { elements: [] } }),
 }));
 vi.mock("@/hooks/api/useAuthApi", () => ({ useAuthConfig: () => ({ data: undefined }) }));
 
