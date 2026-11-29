@@ -775,6 +775,10 @@ async def get_ctem_case(
             _settings_of(case),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    from app.services import ctem_validation_scopes
+
+    # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
+    body["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
