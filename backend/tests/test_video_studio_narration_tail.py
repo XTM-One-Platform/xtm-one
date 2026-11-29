@@ -6,7 +6,9 @@
 * the head: a tail of the previous sentence before the first word is dropped;
 * a take with no text is placed as before (whole, edge fades), and the take's file is never changed;
 * the words keep their place and pace is read on the trimmed take;
-* the render's finding: a burst still heard after the last word refuses the render (``voice_segment``, cause tail).
+* the render's finding: a burst still heard after the last word refuses the render (``voice_segment``, cause tail);
+* the last word's own unvoiced release (a final s, t or k) past an early speech-to-text end is kept whole and the
+  fade starts after it; a leaked onset after a gap is still dropped; a first word that starts unvoiced keeps it.
 """
 
 from __future__ import annotations
@@ -92,8 +94,11 @@ def _max_step_db(samples: np.ndarray, at: int, voice: np.ndarray, rate: int = RA
 
 
 def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_path: Path) -> None:
-    # Scene A's take ends with 150 ms of the "S" of scene B's "Seven", cut hard: what the speech model did.
-    take_a, start_a, end_a = _take(_sibilant(0.15, seed=7, level=0.35))
+    # Scene A's take ends, after a pause, with 150 ms of the "S" of scene B's "Seven", cut hard: what the speech model
+    # did (the next sentence's onset comes after the pause between sentences).
+    take_a, start_a, end_a = _take(
+        np.concatenate([np.zeros(round(0.06 * RATE), np.float32), _sibilant(0.15, seed=7, level=0.35)])
+    )
     take_b, start_b, end_b = _take(np.zeros(round(0.05 * RATE), np.float32), seed=2)
     a = _write(tmp_path / "a.wav", take_a)
     b = _write(tmp_path / "b.wav", np.concatenate([_sibilant(0.12, seed=8), take_b]))
@@ -148,6 +153,81 @@ def test_a_hiss_after_the_last_word_is_trimmed_faded_and_the_gate_flags_it_untri
     [burst] = narration_tail.tail_bursts(take, RATE, after=after, until=len(take) / RATE, speech=take)
     assert burst.milliseconds >= 60 and burst.over_db >= narration_tail.BURST_DB
     assert narration_tail.tail_bursts(shaped, RATE, after=after, until=len(take) / RATE, speech=take) == []
+
+
+def _silence(seconds: float) -> np.ndarray:
+    return np.zeros(round(seconds * RATE), np.float32)
+
+
+#: What a speech-to-text end of the last word is early by, in the cases measured on #3088 (27 to 105 ms cut).
+EARLY = 0.10
+
+
+def _release(ending: str) -> np.ndarray:
+    if ending == "s":
+        # "source", "us": a final sibilant at speech level, straight after the voice.
+        return _sibilant(0.16, seed=21, level=0.3)
+    if ending == "t":
+        # "act": a 20 ms closure, then the plosive's burst.
+        return np.concatenate([_silence(0.02), _sibilant(0.05, seed=22, level=0.35)])
+    # "look": a 25 ms closure, then a broader burst.
+    return np.concatenate([_silence(0.025), (0.35 * _band_noise(0.06, 1800, 8000, 23)).astype(np.float32)])
+
+
+@pytest.mark.parametrize("ending", ["s", "t", "k"])
+def test_the_last_word_keeps_its_unvoiced_release_past_an_early_heard_end(ending: str) -> None:
+    tail = _release(ending)
+    take, start, end = _take(np.concatenate([tail, _silence(0.3)]))
+    release_end = end + len(tail) / RATE
+    first, last = narration_tail.kept_span(take, RATE, _words(start, end - EARLY), "Stop here.")
+    # The release is kept whole (to the 10 ms frame) and the fade out starts after it, never inside it.
+    fade_start = last - round(narration_tail.FADE_OUT_SECONDS * RATE)
+    assert fade_start >= round((release_end - narration_tail.FRAME_SECONDS) * RATE)
+    assert last / RATE <= release_end + narration_tail.FADE_OUT_SECONDS + narration_tail.FRAME_SECONDS + 1e-3
+    shaped = narration_tail.shape(take, RATE, (first, last))
+    upto = round((release_end - narration_tail.FRAME_SECONDS) * RATE)
+    assert np.array_equal(shaped[round(end * RATE) : upto], take[round(end * RATE) : upto])
+
+
+@pytest.mark.parametrize("ending", ["s", "t", "k"])
+def test_the_kept_unvoiced_release_never_refuses_the_render(tmp_path: Path, ending: str) -> None:
+    tail = _release(ending)
+    take, start, end = _take(np.concatenate([tail, _silence(0.3)]))
+    path = _write(tmp_path / "a.wav", take)
+    stem = stitch.stitch(
+        [stitch.Segment("a", path, 0.5, "Stop here.", _words(start, end - EARLY))],
+        duration=0.5 + len(take) / RATE + 0.5,
+        out_path=str(tmp_path / "stem.wav"),
+    )
+    # The gate listens past the kept release: the word's own s, t or k is no burst.
+    assert stem.placements[0].tail == ()
+
+
+def test_a_leaked_onset_after_a_gap_is_still_dropped_past_an_early_heard_end() -> None:
+    leaked = _sibilant(0.15, seed=24, level=0.35)
+    take, start, end = _take(np.concatenate([_silence(0.06), leaked, _silence(0.2)]))
+    _first, last = narration_tail.kept_span(take, RATE, _words(start, end - EARLY), "Stop here.")
+    # Kept to the voice and its fade, never into the onset that follows the pause.
+    assert last / RATE <= end + narration_tail.FADE_OUT_SECONDS + narration_tail.FRAME_SECONDS + 1e-3
+
+
+def test_a_quiet_hiss_glued_to_the_last_word_is_not_kept_as_its_release() -> None:
+    take, start, end = _take(_sibilant(0.25, seed=25, level=0.08))
+    _first, last = narration_tail.kept_span(take, RATE, _words(start, end), "Stop here.")
+    assert last / RATE <= end + narration_tail.FADE_OUT_SECONDS + narration_tail.FRAME_SECONDS + 1e-3
+
+
+def test_a_first_word_that_starts_unvoiced_keeps_its_onset() -> None:
+    # "Seven": 120 ms of its S before the voice, the heard start late, at the voice.
+    onset = _sibilant(0.12, seed=26, level=0.3)
+    lead = 0.2
+    take = np.concatenate([_silence(lead), onset, _voiced(1.2, 3), _silence(0.2)])
+    voice = lead + len(onset) / RATE
+    first, _last = narration_tail.kept_span(
+        take, RATE, (("Seven", voice, voice + 0.5), ("sins.", voice + 0.6, voice + 1.2)), "Seven sins."
+    )
+    # The onset is kept and the fade in sits before it, never inside it.
+    assert first + round(narration_tail.FADE_IN_SECONDS * RATE) <= round((lead + narration_tail.FRAME_SECONDS) * RATE)
 
 
 def test_a_take_without_known_words_is_kept_to_its_voiced_frames() -> None:

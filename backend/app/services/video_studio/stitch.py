@@ -212,8 +212,9 @@ def _placed(
         return edge_fades(samples, rate), None, [], None
     kept = narration_tail.kept_span(samples, rate, segment.words, segment.text)
     placed = narration_tail.shape(samples, rate, kept)
+    # The gate listens past the word's kept release (its unvoiced end included), never inside it.
     word_end = narration_tail.last_word_end(samples, rate, segment.words, segment.text)
-    after = word_end + narration_tail.RELEASE_SECONDS
+    after = max(word_end + narration_tail.RELEASE_SECONDS, kept[1] / rate - narration_tail.FADE_OUT_SECONDS)
     until = min(len(placed) / rate, after + narration_tail.LISTEN_SECONDS)
     tail = narration_tail.tail_bursts(placed, rate, after=after, until=until, speech=samples)
     trim = narration_tail.trim_of(
