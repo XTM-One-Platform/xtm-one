@@ -51,6 +51,7 @@ import logging
 import re
 import zipfile
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote as _url_encode
 
@@ -67,6 +68,7 @@ from app.integrations.file_content import (
 )
 from app.integrations.file_delivery import FetchError
 from app.integrations.http import (
+    TRANSIENT_RETRY_STATUSES,
     app_token_cache_key,
     drop_cached_app_token,
     format_entity_list,
@@ -473,6 +475,59 @@ def _outcome_unknown(err: str) -> bool:
     return bool(re.search(r"request timed out|server error \(5\d\d\)|request failed while trying to", err or ""))
 
 
+# list_defender_incidents: Graph serves at most 50 incidents a page; the tool
+# follows @odata.nextLink up to the requested count (an audit window export).
+_INCIDENTS_URL = f"{_GRAPH_BASE}/security/incidents"
+_INCIDENTS_PAGE_SIZE = 50
+_INCIDENTS_MAX_COUNT = 1000
+_INCIDENTS_TIMEOUT = 60
+# A json answer longer than this is kept as a conversation file, not inlined.
+_INCIDENTS_JSON_INLINE_CHARS = 40_000
+
+
+def _odata_datetime(value: str) -> str | None:
+    """An ISO 8601 date or date-time as the OData DateTimeOffset literal Graph filters on (UTC, ``Z``).
+
+    A bare date is its midnight UTC; a naive date-time is read as UTC. None when
+    *value* is not ISO 8601, so the caller refuses it instead of sending a
+    filter Graph would reject (or a value an injection could ride on).
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def _get_incident_page(
+    client: Any, access_token: str, url: str, params: dict[str, Any] | None
+) -> tuple[dict[str, Any], str | None]:
+    """One page of /security/incidents; a read that timed out is tried once more."""
+    err: str | None = None
+    for _attempt in range(2):
+        resp, err = await safe_request(
+            client,
+            "get",
+            url,
+            _PROVIDER,
+            "list incidents",
+            headers=_headers(access_token),
+            retry_statuses=TRANSIENT_RETRY_STATUSES,
+            **({"params": params} if params is not None else {}),
+        )
+        if not err and resp is not None:
+            data = resp.json()
+            return (data if isinstance(data, dict) else {}), None
+        if "request timed out" not in (err or ""):
+            break
+    return {}, err
+
+
 def _odata_quote(value: str) -> str:
     """Escape a string for use inside a single-quoted OData string literal.
 
@@ -589,16 +644,21 @@ def build_tools(
         severity: str = "",
         assigned_to: str = "",
         count: int = 25,
-    ) -> str:
-        """List Defender XDR incidents with optional filters."""
-        access_token = await _graph_token()
-        if not access_token:
-            return _auth_error(_GRAPH_SCOPE)
-
-        params: dict[str, Any] = {
-            "$top": min(count, 50),
-            "$orderby": "createdDateTime desc",
-        }
+        created_after: str = "",
+        created_before: str = "",
+        page_token: str = "",
+        output: str = "text",
+        file_context: FileContext | None = None,
+    ) -> ToolResult | str:
+        """List Defender XDR incidents with optional filters, following Graph's pages up to *count*."""
+        if output not in ("text", "json"):
+            return "Error: output must be 'text' or 'json'."
+        try:
+            count = max(1, min(int(count), _INCIDENTS_MAX_COUNT))
+        except (TypeError, ValueError):
+            return "Error: count must be an integer."
+        if page_token and not page_token.startswith(_INCIDENTS_URL + "?"):
+            return "Error: page_token must be the next_page value a previous list_defender_incidents call returned."
         filters: list[str] = []
         if status:
             filters.append(f"status eq '{_odata_quote(status)}'")
@@ -606,36 +666,98 @@ def build_tools(
             filters.append(f"severity eq '{_odata_quote(severity)}'")
         if assigned_to:
             filters.append(f"assignedTo eq '{_odata_quote(assigned_to)}'")
-        if filters:
-            params["$filter"] = " and ".join(filters)
+        window: dict[str, str] = {}
+        for name, value, op in (("created_after", created_after, "ge"), ("created_before", created_before, "le")):
+            if not value:
+                continue
+            stamp = _odata_datetime(value)
+            if stamp is None:
+                return f"Error: {name} must be an ISO 8601 date or date-time (e.g. 2026-10-30 or 2026-10-30T00:00:00Z)."
+            window[name] = stamp
+            filters.append(f"createdDateTime {op} {stamp}")
+        if len(window) == 2 and window["created_after"] > window["created_before"]:
+            return "Error: created_after is later than created_before."
 
-        async with egress_client(timeout=30) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_GRAPH_BASE}/security/incidents",
-                _PROVIDER,
-                "list incidents",
-                headers=_headers(access_token),
-                params=params,
+        access_token = await _graph_token()
+        if not access_token:
+            return _auth_error(_GRAPH_SCOPE)
+
+        params: dict[str, Any] | None = None
+        url = page_token
+        if not page_token:
+            url = _INCIDENTS_URL
+            params = {"$top": min(count, _INCIDENTS_PAGE_SIZE), "$orderby": "createdDateTime desc"}
+            if filters:
+                params["$filter"] = " and ".join(filters)
+
+        # A plain call (no window, no page token, text, one page of count) is
+        # today's single GET and today's text; anything else is an export.
+        plain = not (created_after or created_before or page_token or output == "json" or count > _INCIDENTS_PAGE_SIZE)
+        incidents: list[dict[str, Any]] = []
+        next_page: str | None = None
+        cut = False
+        async with egress_client(timeout=_INCIDENTS_TIMEOUT) as client:
+            while url:
+                data, err = await _get_incident_page(client, access_token, url, params)
+                if err:
+                    if not incidents:
+                        return err
+                    # Say what was read and where to resume: never a partial list passed off as whole.
+                    return (
+                        f"{err}\n{len(incidents)} incident(s) were read before the failure; "
+                        f"resume with page_token={url}"
+                    )
+                page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
+                link = data.get("@odata.nextLink")
+                room = count - len(incidents)
+                incidents.extend(page[:room])
+                if len(page) > room:
+                    cut = True
+                    break
+                next_page = link if isinstance(link, str) and link else None
+                if plain or len(incidents) >= count or not next_page:
+                    break
+                url, params = next_page, None
+
+        if output == "json":
+            body = json.dumps(
+                {"value": incidents, "count": len(incidents), "next_page": next_page, "more_on_last_page": cut},
+                ensure_ascii=False,
             )
-            if err:
-                return err
-            incidents = resp.json().get("value", [])
+            if len(body) <= _INCIDENTS_JSON_INLINE_CHARS:
+                return body
+            file_ref = await keep_file(
+                persist_file_fn, file_context, "defender-incidents.json", body.encode(), "application/json"
+            )
+            lines = [
+                f"{len(incidents)} incident(s) as returned by Microsoft Graph, {kilobytes(len(body.encode()))}.",
+                kept_file_line(file_ref),
+            ]
+            if next_page:
+                lines.append(f"More incidents remain: page_token={next_page}")
+            lines.append(rest_of_file_hint(file_ref))
+            return ToolResult(tool_call_id="", content="\n".join(lines))
 
-            def _fmt(inc: dict) -> str:
-                sev = inc.get("severity", "?")
-                st = inc.get("status", "?")
-                tags = ", ".join(inc.get("customTags", []) or []) or "—"
-                return (
-                    f"  {_sev(sev)} #{inc.get('id', '?')} [{sev}] {_st(st)} {st} — "
-                    f"{inc.get('displayName', 'Untitled')}\n"
-                    f"    Assigned: {inc.get('assignedTo') or 'Unassigned'} | "
-                    f"Classification: {inc.get('classification') or 'N/A'} | "
-                    f"Tags: {tags} | Created: {_dt(inc.get('createdDateTime'))}"
-                )
+        def _fmt(inc: dict) -> str:
+            sev = inc.get("severity", "?")
+            st = inc.get("status", "?")
+            tags = ", ".join(inc.get("customTags", []) or []) or "—"
+            return (
+                f"  {_sev(sev)} #{inc.get('id', '?')} [{sev}] {_st(st)} {st} — "
+                f"{inc.get('displayName', 'Untitled')}\n"
+                f"    Assigned: {inc.get('assignedTo') or 'Unassigned'} | "
+                f"Classification: {inc.get('classification') or 'N/A'} | "
+                f"Tags: {tags} | Created: {_dt(inc.get('createdDateTime'))}"
+            )
 
-            return format_entity_list(incidents, _fmt, noun="incident")
+        text = format_entity_list(incidents, _fmt, noun="incident")
+        if plain:
+            return text
+        if next_page:
+            text += f"\nMore incidents remain: call again with page_token={next_page}"
+        elif cut:
+            text += f"\nMore incidents remain past count={count}: call again with a larger count."
+        return text
 
     async def get_defender_incident(
         incident_id: str, include_alerts: bool = True
@@ -671,7 +793,8 @@ def build_tools(
                 f"Assigned to: {inc.get('assignedTo') or 'Unassigned'}",
                 f"Custom tags: {', '.join(inc.get('customTags', []) or []) or 'None'}",
                 f"Created: {_dt(inc.get('createdDateTime'))} | "
-                f"Last update: {_dt(inc.get('lastUpdateDateTime'))}",
+                f"Last update: {_dt(inc.get('lastUpdateDateTime'))}"
+                + (f" | Resolved: {_dt(inc.get('resolvedDateTime'))}" if inc.get("resolvedDateTime") else ""),
                 f"Portal URL: {inc.get('incidentWebUrl', 'N/A')}",
             ]
             if inc.get("summary"):
@@ -2840,10 +2963,14 @@ def build_tools(
         ToolDefinition(
             name="list_defender_incidents",
             description=(
-                "List Microsoft Defender XDR incidents. Filter by status "
+                "List Microsoft Defender XDR incidents, newest first. Filter by status "
                 "(active, resolved, redirected), severity (high/medium/low/"
-                "informational), and assignee. Returns incident id, severity, "
-                "status, title, owner, classification, tags."
+                "informational), assignee and creation window (created_after / "
+                "created_before). Follows Graph's pages up to count (max 1000) and "
+                "answers a page_token when more remain. output='json' returns the "
+                "incidents exactly as Graph sent them (an audit export; kept as a "
+                "file when large); the default text shows id, severity, status, "
+                "title, owner, classification, tags."
             ),
             input_schema={
                 "type": "object",
@@ -2857,7 +2984,29 @@ def build_tools(
                         "type": "string",
                         "description": "Filter by owner UPN/email",
                     },
-                    "count": {"type": "integer", "default": 25},
+                    "count": {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Incidents to return, 1 to 1000 (Graph pages are followed)",
+                    },
+                    "created_after": {
+                        "type": "string",
+                        "description": "ISO 8601 date or date-time: createdDateTime ge it (UTC when no offset)",
+                    },
+                    "created_before": {
+                        "type": "string",
+                        "description": "ISO 8601 date or date-time: createdDateTime le it (UTC when no offset)",
+                    },
+                    "page_token": {
+                        "type": "string",
+                        "description": "The page_token a previous call answered, to continue (filters are carried in it)",
+                    },
+                    "output": {
+                        "type": "string",
+                        "enum": ["text", "json"],
+                        "default": "text",
+                        "description": "json: the Graph incident objects unmodified",
+                    },
                 },
                 "required": [],
             },
@@ -2868,8 +3017,8 @@ def build_tools(
             name="get_defender_incident",
             description=(
                 "Get full details of a Defender XDR incident including severity, "
-                "status, classification, determination, owner, summary, comments, "
-                "and (optionally) the correlated alerts."
+                "status, classification, determination, owner, created, updated and "
+                "resolved times, summary, comments, and (optionally) the correlated alerts."
             ),
             input_schema={
                 "type": "object",
