@@ -51,6 +51,9 @@ export const PREREQUISITE_REASONS = {
   automations_off: "Every automation is off",
   platform_health_off: "Platform Health is off in Settings",
   not_filled: "Not filled",
+  ticketing_project_missing: "The ticketing project does not exist or cannot be read: fix it in the settings",
+  ticketing_create_permission: "The integration's account may not create issues in the ticketing project",
+  ticketing_unchecked: "The ticketing project could not be checked",
 } as const;
 
 /**

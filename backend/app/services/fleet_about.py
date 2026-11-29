@@ -26,6 +26,7 @@ as a line to verify by hand.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -33,6 +34,8 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
 
 #: ``profile:<field>`` prerequisite checks of a fleet's documentation, to the profile field they read.
 PROFILE_CHECK_FIELDS: dict[str, str] = {
@@ -206,6 +209,9 @@ _REASON_TEXT = {
     "automations_off": "every automation is off",
     "platform_health_off": "Platform Health is off in Settings",
     "not_filled": "not filled",
+    "ticketing_project_missing": "the ticketing project does not exist or cannot be read: fix it in Settings",
+    "ticketing_create_permission": "the integration's account may not create issues in the ticketing project",
+    "ticketing_unchecked": "the ticketing project could not be checked",
 }
 REASON_CODES = frozenset(_REASON_TEXT)
 #: Integration statuses to their reason code: plain words, never the raw status.
@@ -234,6 +240,9 @@ PROFILE_LABELS = {
     "profile:ai_targets": "AI target assets in the inventory",
     "profile:tracked_organizations": "A tracked organization with monitoring on",
 }
+
+#: The ticketing destination not read yet (read once, on the first connected binding, #2888).
+_UNREAD = object()
 
 #: ``(state, reason_code, reason_params)``: what a check answers.
 Check = tuple[str, str, dict[str, str]]
@@ -355,6 +364,51 @@ def integration_state(integration: Any | None, *, now: datetime) -> Check:
     if expires is not None and expires <= now and not integration.refresh_token_enc:
         return NOT_MET, "token_expired", {"date": expires.date().isoformat()}
     return _OK
+
+
+#: A ticketing target check's fix code (``ctem_ticketing.TARGET_FIX_CODES``) to its reason code (#2888).
+_TICKETING_REASON = {
+    "fix_ticketing_project": "ticketing_project_missing",
+    "grant_jira_create_permission": "ticketing_create_permission",
+}
+
+
+def ticketing_state(checked: Any, project: str) -> Check:
+    """``(state, reason_code, params)`` of the declared ticketing destination (#2888).
+
+    *checked* is a ``ctem_ticketing.TargetCheck``: ``ok`` true is met, false is not
+    met with the project or permission reason, ``None`` (the system unreachable,
+    no credential) is ``unreadable``: never met silently, never a hard fail.
+    """
+    params = {"detail": project} if project else {}
+    if checked.ok is True:
+        return _OK
+    if checked.ok is False:
+        return NOT_MET, _TICKETING_REASON.get(checked.fix_code, "ticketing_project_missing"), params
+    return UNREADABLE, "ticketing_unchecked", params
+
+
+async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
+    """The declared ticketing integration id and its destination state, or ``None`` when none is declared (#2888).
+
+    Reads the project (Jira) or assignment group (ServiceNow) on the system with the
+    integration's credential, through ``ctem_ticketing.check_target`` (#2887).
+    """
+    from app.services import organization_context as oc
+    from app.services.ctem_ticketing import check_target
+
+    try:
+        row = await oc.current_version(db)
+        profile = oc.parse_profile(row.profile) if row is not None else None
+    except Exception:
+        logger.warning("organization profile not read for the ticketing prerequisite", exc_info=True)
+        return None
+    target = getattr(profile, "ticketing", None)
+    integration = (getattr(target, "integration", "") or "").strip()
+    if not integration:
+        return None
+    project = (getattr(target, "project", "") or "").strip()
+    return integration, ticketing_state(await check_target(db, profile), project)
 
 
 def agent_account_state(account: Any) -> Check:
@@ -487,7 +541,9 @@ async def live_prerequisites(
     ``manual:<key>`` (:func:`manual_key`); a person's confirmation stored on the
     fleet (``Fleet.prerequisite_confirmations``, #10469 S2) makes it ``met`` with
     who and when, until :data:`CONFIRMATION_DAYS` pass. *can_confirm* is whether
-    the reader manages the fleet. Rows only: no run, no model.
+    the reader manages the fleet. Rows only: no run, no model; the one network read is
+    the declared ticketing destination (#2888), checked on its system when its
+    integration is a bound, connected one.
     """
     from app.api.v1.helpers import get_user_group_ids
     from app.models.agent import Agent
@@ -527,17 +583,25 @@ async def live_prerequisites(
     by_integration = _members_by(bound)
     ids = {uuid.UUID(k) for k in by_integration}
     rows, visible = await _rows(db, Integration, ids), await _visible_ids(db, Integration, ids, user, group_ids)
+    ticketing: Any = _UNREAD
     for key, who in by_integration.items():
         row, iid = rows.get(uuid.UUID(key)), uuid.UUID(key)
         if row is not None and iid not in visible:
             out.add(f"binding:{key}", "integration", _provider_name(row.provider), unshared, who, "", row.provider)
             continue
         label = f"{_provider_name(row.provider)} ({row.name})" if row is not None else (LABEL_INTEGRATION, {})
+        state = integration_state(row, now=now)
+        if state[0] == MET:
+            if ticketing is _UNREAD:
+                ticketing = await _ticketing_destination(db)
+            if ticketing is not None and ticketing[0] == key:
+                # The ticketing integration is met only when its destination takes tickets (#2888).
+                state = ticketing[1]
         out.add(
             f"binding:{key}",
             "integration",
             label,
-            integration_state(row, now=now),
+            state,
             who,
             f"{_INTEGRATIONS_ROUTE}/{key}",
             row.provider if row is not None else "",

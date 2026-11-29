@@ -22437,5 +22437,12 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "Le compte de l’intégration ne peut pas créer de tickets dans {project}. Accordez-lui cette permission dans Jira, ou choisissez un autre projet.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} n’existe pas ou ne peut pas être lu avec le compte de l’intégration. Choisissez un autre projet.",
   "Named in evidence, not in inventory": "Cités dans les preuves, absents de l'inventaire",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hôtes qu'une source cite dans ses preuves et que l'inventaire des actifs ne contient pas."
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hôtes qu'une source cite dans ses preuves et que l'inventaire des actifs ne contient pas.",
+  "The ticketing project does not exist or cannot be read: fix it in the settings": "Le projet de ticketing n'existe pas ou ne peut pas être lu : corrigez-le dans les paramètres",
+  "The integration's account may not create issues in the ticketing project": "Le compte de l'intégration ne peut pas créer de tickets dans le projet de ticketing",
+  "The ticketing project could not be checked": "Le projet de ticketing n'a pas pu être vérifié",
+  "The ticket could not be created. Next attempt on {date}.": "Le ticket n'a pas pu être créé. Prochaine tentative le {date}.",
+  "The ticket could not be created.": "Le ticket n'a pas pu être créé.",
+  "Ticket not created yet": "Ticket pas encore créé",
+  "{system} ticket not created yet": "Ticket {system} pas encore créé"
 }

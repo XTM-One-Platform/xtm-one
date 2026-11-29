@@ -274,3 +274,80 @@ async def test_a_broken_binding_is_not_met_and_an_unshared_one_is_unreadable_nev
     assert lines[f"binding:{hidden}"].can_fix is False
     # No automation at all: no automations line.
     assert "automations:enabled" not in lines
+
+
+def test_the_ticketing_destination_state_2888():
+    from app.services.ctem_ticketing import TargetCheck
+
+    assert fleet_about.ticketing_state(TargetCheck(ok=True), "ITS") == (MET, "", {})
+    missing = TargetCheck(ok=False, problem="404", fix_code="fix_ticketing_project")
+    assert fleet_about.ticketing_state(missing, "ITS") == (NOT_MET, "ticketing_project_missing", {"detail": "ITS"})
+    denied = TargetCheck(ok=False, problem="403", fix_code="grant_jira_create_permission")
+    assert fleet_about.ticketing_state(denied, "ITS")[1] == "ticketing_create_permission"
+    # Unreachable: never met silently, never a hard fail.
+    assert fleet_about.ticketing_state(TargetCheck(ok=None), "ITS")[:2] == (UNREADABLE, "ticketing_unchecked")
+
+
+async def test_the_ticketing_integration_is_met_only_when_its_destination_takes_tickets_2888(monkeypatch):
+    from app.models.agent import Agent
+    from app.models.integration import Integration
+
+    lead, jira, slack = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    user = SimpleNamespace(id=uuid.uuid4(), is_admin=False)
+    lead_agent = SimpleNamespace(
+        id=lead,
+        name="Lead",
+        enabled=True,
+        integration_bindings={"jira": [str(jira)], "slack": [str(slack)]},
+        integration_template_bindings=[],
+        handover_agent_ids=[],
+        knowledge_base_ids=[],
+        mcp_server_ids=[],
+    )
+    tables = {
+        Agent: {lead: lead_agent},
+        Integration: {
+            jira: _integration(provider="jira", name="Jira"),
+            slack: _integration(provider="slack", name="Slack"),
+        },
+    }
+    reads: list[int] = []
+    destination = {"state": (NOT_MET, "ticketing_project_missing", {"detail": "ITS"})}
+
+    async def rows(_db, model, ids):
+        return {i: tables.get(model, {})[i] for i in ids if i in tables.get(model, {})}
+
+    async def visible(_db, model, ids, _user, _groups):
+        return set(ids)
+
+    async def members(_db, _fleet_id):
+        return []
+
+    async def counts(_db, _fleet):
+        return SimpleNamespace(total=0, enabled=0)
+
+    async def ticketing(_db):
+        reads.append(1)
+        return str(jira), destination["state"]
+
+    monkeypatch.setattr(fleet_about, "_rows", rows)
+    monkeypatch.setattr(fleet_about, "_visible_ids", visible)
+    monkeypatch.setattr(fleet_about, "_ticketing_destination", ticketing)
+    monkeypatch.setattr("app.services.fleets.fleet_members", members)
+    monkeypatch.setattr("app.services.fleet_views.home_member_ids", lambda _rows, _orch: [lead])
+    monkeypatch.setattr("app.services.fleet_views.fleet_automation_counts", counts)
+
+    fleet = SimpleNamespace(id=uuid.uuid4(), orchestrator_agent_id=lead)
+    lines = {line.check: line for line in await live_prerequisites(_Db([]), user, fleet, [], group_ids=[], now=NOW)}
+    line = lines[f"binding:{jira}"]
+    assert (line.state, line.reason_code, line.reason_params) == (
+        NOT_MET,
+        "ticketing_project_missing",
+        {"detail": "ITS"},
+    )
+    assert line.reason.startswith("the ticketing project does not exist")
+    # Another integration is not the ticketing one: its line is unchanged; the destination is read once.
+    assert lines[f"binding:{slack}"].state == MET and len(reads) == 1
+    destination["state"] = (MET, "", {})
+    lines = {line.check: line for line in await live_prerequisites(_Db([]), user, fleet, [], group_ids=[], now=NOW)}
+    assert lines[f"binding:{jira}"].state == MET
