@@ -776,11 +776,12 @@ def build_tools(
                     break
                 if isinstance(link, str) and link:
                     next_page = link
-                elif fresh and not plain and offset is not None and len(incidents) < count:
+                elif fresh and not plain and offset is not None:
                     # Graph may end a page without @odata.nextLink, a short one
                     # included, while older incidents remain (seen in production
                     # on a createdDateTime window): ask past what was read with
-                    # $skip until a page brings nothing new.
+                    # $skip until a page brings nothing new. When the page fills
+                    # count, the $skip token is returned so the caller resumes.
                     next_page = _incidents_page_url(query, offset)
                 else:
                     next_page = None

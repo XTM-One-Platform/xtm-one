@@ -124,7 +124,8 @@ async def test_json_export_follows_next_links_and_returns_graph_objects_unmodifi
     exported = json.loads(kept["data"])
     assert exported["value"] == expected
     assert exported["count"] == 150
-    assert exported["next_page"] is None
+    # count was reached on a page without nextLink: a $skip token lets the caller resume.
+    assert dict(parse_qsl(urlsplit(exported["next_page"]).query))["$skip"] == "150"
 
 
 @pytest.mark.asyncio
@@ -313,6 +314,31 @@ async def test_window_export_reads_past_a_page_graph_ends_without_next_link(monk
         assert query["$top"] == "50"
     assert body["count"] == 75
     assert body["next_page"] is None
+
+
+@pytest.mark.asyncio
+async def test_window_export_returns_a_skip_token_when_count_is_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page without nextLink that fills count still hands back a $skip token,
+    so the caller can tell the window was cut and resume it."""
+    graph = _Graph([{"value": [_incident(n) for n in range(50)]}])
+
+    result = await _run(
+        monkeypatch,
+        graph,
+        "list_defender_incidents",
+        count=50,
+        created_after="2026-10-30T06:42:00Z",
+        created_before="2026-11-29T06:42:00Z",
+        output="json",
+    )
+
+    body = json.loads(result.content)
+    assert len(graph.calls) == 1
+    assert body["count"] == 50
+    query = dict(parse_qsl(urlsplit(body["next_page"]).query))
+    assert body["next_page"].startswith(_URL + "?")
+    assert query["$skip"] == "50"
+    assert query["$filter"] == "createdDateTime ge 2026-10-30T06:42:00Z and createdDateTime le 2026-11-29T06:42:00Z"
 
 
 @pytest.mark.asyncio
