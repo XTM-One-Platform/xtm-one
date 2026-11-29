@@ -1158,7 +1158,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     await db.commit()
                     return _dump({"decided": True, "option": chosen.key, "by": answered_by or "a person"})
-                waits, by, level = await _gate_state(db)
+                waits, by = await _gate_state(db)
                 decision = decision_rules.decide(
                     parsed,
                     recommendation,
@@ -1166,7 +1166,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     gate_by=by,
                     approval_threshold=await _approval_threshold(db, org_id),
                     figures_visible=figures,
-                    level=level,
                 )
                 item_id = ""
                 if decision.waits:
@@ -1258,27 +1257,26 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("Risk figures access check failed", exc_info=True)
             return False
 
-    async def _gate_state(db: AsyncSession) -> tuple[bool, str, str | None]:
-        """Whether ``ctem.remediation.decision`` waits for the agent's home fleet, what decides it, and the level.
+    async def _gate_state(db: AsyncSession) -> tuple[bool, str]:
+        """Whether ``ctem.remediation.decision`` waits for the agent's home fleet, and what decides it.
 
-        No home fleet, or a fleet that does not declare the gate: it waits (fail closed). The level
-        lets only Full autonomous pass an irreversible option or one with preconditions (#2947).
+        No home fleet, or a fleet that does not declare the gate: it waits (fail closed).
         """
         from app.services import ctem_remediation_decision as decision_rules
-        from app.services.fleet_autonomy import effective_level, fleet_autonomy_for_run, gate_waits
+        from app.services.fleet_autonomy import fleet_autonomy_for_run, gate_waits
         from app.services.fleet_runs import home_fleet_defaults_of
 
         homes = await home_fleet_defaults_of(db, [agent_id])
         home = next(iter(homes.values()), None)
         found = await fleet_autonomy_for_run(db, home.fleet_id) if home else None
         if not found:
-            return True, "no fleet catalog read", None
+            return True, "no fleet catalog read"
         level, gates = found
         gate = next((g for g in gates if g.get("key") == decision_rules.GATE_KEY), None)
         if gate is None:
-            return True, "gate not declared by the fleet", None
+            return True, "gate not declared by the fleet"
         pin = gate.get("pin")
-        return gate_waits(level, gate), f"pin {pin}" if pin else f"level {level}", effective_level(level)
+        return gate_waits(level, gate), f"pin {pin}" if pin else f"level {level}"
 
     async def _approval_threshold(db: AsyncSession, org_id: uuid.UUID | None) -> float | None:
         from app.services import organization_context as org_context
@@ -1380,8 +1378,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 pending = case_loop.PendingEvents()
                 # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
                 by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
-                # #2947: the chosen option's preconditions go into the ticket the create opens.
-                preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if create else []
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -1389,7 +1385,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     events=pending,
                     base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=by_person,
-                    preconditions=preconditions,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)
@@ -1954,9 +1949,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="decide_ctem_case_remediation",
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision): options and your "
-                "recommendation. Decided by policy unless the gate, approval threshold, an irreversible "
-                "option or preconditions wait. answered_option: a person's answer"
+                "Remediation decision of a CTEM case (gate ctem.remediation.decision). By policy unless the "
+                "gate, the approval threshold or a tenant_wide option waits. "
+                "answered_option records a person's answer."
             ),
             input_schema={
                 "type": "object",
@@ -1964,7 +1959,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "options": {
                         "type": "array",
-                        "description": "1 to 6; figures in the org currency; oversize text refused.",
+                        "description": "1 to 6 options; figures in the organization's currency. Oversize text is refused.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1977,19 +1972,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": {"type": "string"},
                                 "runbook": {"type": "string"},
                                 "preapproved": {"type": "boolean"},
-                                "irreversible": {"type": "boolean"},
-                                "preconditions": {"type": "array", "items": {"type": "string"}},
+                                "tenant_wide": {"type": "boolean"},
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure name to its scenario, what-if or plan.",
+                                    "description": "Figure name to the scenario, what-if or plan read; else refused.",
                                 },
                                 "version_source": {
                                     "type": "string",
-                                    "description": "Source of a version the case lacks.",
+                                    "description": "Where a version the option names comes from, when the case has none.",
                                 },
                                 "not_priced_reason": {
                                     "type": "string",
-                                    "description": "Why a figure is left out.",
+                                    "description": "Why a figure is left out (card: not priced).",
                                 },
                             },
                             "required": ["key", "label"],

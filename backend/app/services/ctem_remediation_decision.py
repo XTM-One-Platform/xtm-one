@@ -16,10 +16,10 @@ This module holds the rules, no model call:
   approval threshold (``risk_appetite.approval_threshold``) and the case's
   expected loss is above it (or unknown), and the recommended option is not a
   pre-approved runbook. With no threshold set it is decided by policy. An
-  option that is irreversible (archive, decommission, delete: declared, or read
-  from its label) or carries owner ``preconditions`` waits for a person
-  whatever the threshold, a ``run`` pin or a pre-approved runbook; only the Full
-  autonomous level lets it through (#2947).
+  option whose effect reaches past the case (``tenant_wide``: an OpenCRQ
+  control capability rating applies to every scenario linked to the
+  capability) always waits, whatever the pin and the threshold (#2937): the
+  case's expected loss does not measure it.
 - :func:`decision_ask`: the ask of the unified decision system
   (``services/decision_ask.py``: question, options with their effect, the
   recommendation) when it waits. Figures are left out for a user who cannot
@@ -48,18 +48,6 @@ TEXT_LIMITS: dict[str, int] = {
     "runbook": 120,
     "not_priced_reason": 120,
 }
-#: The room of one precondition on the card and the ticket, and how many an option holds (#2947).
-PRECONDITION_LIMIT = 120
-MAX_PRECONDITIONS = 3
-#: The words that make an option irreversible whatever the agent declared (#2947): an archive,
-#: a decommission or a deletion is not undone by reopening the case.
-_IRREVERSIBLE = re.compile(
-    r"\b(archiv(?:e|es|ed|ing)|decommission(?:s|ed|ing)?|delet(?:e|es|ed|ing|ion)|destroy(?:s|ed|ing)?|"
-    r"wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|eras(?:e|es|ed|ing))\b",
-    re.IGNORECASE,
-)
-#: The autonomy level that lets an irreversible option or one with preconditions pass by policy (#2947).
-FULLY_AUTONOMOUS = "autonomous"
 #: What an option without figures reads when the agent gave no reason (#2174).
 NOT_PRICED_DEFAULT = "no risk figures given"
 #: The figures of an option; each one names its source in ``sources`` (#2935).
@@ -86,15 +74,7 @@ class RemediationOption:
     runbook: str = ""
     preapproved: bool = False
     not_priced_reason: str = ""
-    #: Not undone by reopening the case (archive, decommission, delete), declared or read from the label (#2947).
-    irreversible: bool = False
-    #: What the organization requires before the option is applied, in plain words (#2947).
-    preconditions: tuple[str, ...] = ()
-
-    @property
-    def needs_person(self) -> bool:
-        """Whether only a person (or the Full autonomous level) may choose this option (#2947)."""
-        return self.irreversible or bool(self.preconditions)
+    tenant_wide: bool = False
 
     @property
     def priced(self) -> bool:
@@ -186,45 +166,6 @@ def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
         )
 
 
-def is_irreversible_text(text: str) -> bool:
-    """Whether *text* names an archive, a decommission or a deletion (#2947), whatever the agent declared."""
-    return bool(_IRREVERSIBLE.search(text or ""))
-
-
-def _preconditions(item: dict[str, Any], key: str) -> tuple[str, ...]:
-    """The owner preconditions of an option (#2947): plain words, each within its room, readable on the card."""
-    from app.services.decision_ask import unreadable_reasons
-
-    raw = item.get("preconditions")
-    if raw is None or raw == "" or raw == []:
-        return ()
-    if isinstance(raw, str):
-        raw = [raw]
-    if not isinstance(raw, list):
-        raise DecisionInputError(f"option {key or '?'} preconditions must be a list of plain sentences")
-    out: list[str] = []
-    for value in raw:
-        text = " ".join(str(value or "").split())
-        if not text:
-            continue
-        if len(text) > PRECONDITION_LIMIT:
-            raise DecisionInputError(
-                f"option {key or '?'} precondition is {len(text)} characters, the card holds "
-                f"{PRECONDITION_LIMIT}: write it shorter and put the detail in the case notes"
-            )
-        reasons = unreadable_reasons(text)
-        if reasons:
-            raise DecisionInputError(
-                f"option {key or '?'} precondition is read by a person and holds {'; '.join(reasons)}: "
-                "word it in plain words and put the id in the case notes"
-            )
-        if text not in out:
-            out.append(text)
-    if len(out) > MAX_PRECONDITIONS:
-        raise DecisionInputError(f"option {key or '?'} gives {len(out)} preconditions, at most {MAX_PRECONDITIONS}")
-    return tuple(out)
-
-
 def parse_options(raw: Any) -> list[RemediationOption]:
     """The options as given, checked: 1 to 6, unique keys, a label each, figures as sourced numbers."""
     if not isinstance(raw, list) or not raw:
@@ -255,8 +196,7 @@ def parse_options(raw: Any) -> list[RemediationOption]:
                 runbook=_field(item, "runbook", key),
                 preapproved=bool(item.get("preapproved")) and bool(_field(item, "runbook", key)),
                 not_priced_reason=_field(item, "not_priced_reason", key),
-                irreversible=bool(item.get("irreversible")) or is_irreversible_text(label),
-                preconditions=_preconditions(item, key),
+                tenant_wide=bool(item.get("tenant_wide")) or names_capability_write(label),
             )
         )
         _check_sourced(out[-1], _sources(item, key))
@@ -300,7 +240,7 @@ def _check_effect_room(option: RemediationOption) -> None:
         raise DecisionInputError(
             f"option {option.key} effect is {length} characters once its figures, residual risk, time to apply "
             f"and runbook are joined, the card holds {MAX_EFFECT_CHARS}: shorten residual_risk, time_to_apply, "
-            "runbook, not_priced_reason or preconditions and put the detail in the case notes"
+            "runbook or not_priced_reason and put the detail in the case notes"
         )
 
 
@@ -355,6 +295,20 @@ def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
     return out
 
 
+#: An option label that records or rates a control in OpenCRQ (#2937): a control capability rating
+#: applies to every scenario linked to the capability across the tenant, whatever the agent set
+#: ``tenant_wide`` to. A label naming the case's own scope (a scope posture) stays case-bounded.
+_OPENCRQ = re.compile(r"\bopencrq\b", re.IGNORECASE)
+_CONTROL = re.compile(r"\b(?:control|capabilit\w*)\b", re.IGNORECASE)
+_SCOPE = re.compile(r"\bscope\b", re.IGNORECASE)
+
+
+def names_capability_write(label: str) -> bool:
+    """Whether an option's label records or rates a control (capability) in OpenCRQ, not on a scope (#2937)."""
+    text = label or ""
+    return bool(_OPENCRQ.search(text) and _CONTROL.search(text) and not _SCOPE.search(text))
+
+
 def recommended(options: list[RemediationOption], recommendation: str) -> RemediationOption:
     wanted = _text(recommendation, 40).casefold()
     for option in options:
@@ -377,7 +331,6 @@ def decide(
     gate_by: str,
     approval_threshold: float | None,
     figures_visible: bool = True,
-    level: str | None = None,
 ) -> Decision:
     """Whether the remediation decision waits for a person, and why.
 
@@ -386,20 +339,20 @@ def decide(
     wins. Otherwise the threshold rule applies only when *approval_threshold*
     is set: an expected loss above it, or unknown to this user, waits unless
     the recommended option is a pre-approved runbook. No threshold: decided by
-    policy.
-
-    A recommended option that is irreversible or carries preconditions
-    (:attr:`RemediationOption.needs_person`) waits whatever the threshold, a
-    ``run`` pin or a pre-approved runbook, unless the fleet's *level* is Full
-    autonomous (#2947): the expected loss measures the case, never the nature of
-    the action.
+    policy. A recommended option whose effect reaches past the case
+    (``tenant_wide``) always waits, whatever the pin, level and threshold
+    (#2937): the case's expected loss does not measure a tenant-wide write.
     """
     choice = recommended(options, recommendation)
     if gate_waits:
         return Decision(True, f"the gate waits ({gate_by})", figures_shown=figures_visible)
-    if choice.needs_person and level != FULLY_AUTONOMOUS:
-        why = _needs_person_reason(choice)
-        return Decision(True, why, figures_shown=figures_visible, trail_reason=why)
+    if choice.tenant_wide:
+        return Decision(
+            True,
+            "the recommended option changes a rating beyond this case (an OpenCRQ control capability "
+            "applies to every scenario linked to it): a person decides it, whatever the threshold",
+            figures_shown=figures_visible,
+        )
     if approval_threshold is not None:
         loss = case_expected_loss(options) if figures_visible else None
         if choice.preapproved:
@@ -430,15 +383,6 @@ def decide(
             trail_reason=f"decided by policy: expected loss within the approval threshold ({gate_by})",
         )
     return Decision(False, f"decided by policy ({gate_by})", chosen=choice.key, figures_shown=figures_visible)
-
-
-def _needs_person_reason(option: RemediationOption) -> str:
-    """Why an option waits for a person whatever the policy (#2947), in plain words, no figure."""
-    if option.irreversible and option.preconditions:
-        return f"option {option.key} is irreversible and has preconditions the organization requires"
-    if option.irreversible:
-        return f"option {option.key} is irreversible (archive, decommission or delete)"
-    return f"option {option.key} has preconditions the organization requires"
 
 
 def _money(value: float | None, currency: str = "") -> str:
@@ -480,10 +424,8 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
         parts.append(f"time to apply {option.time_to_apply}")
     if option.preapproved:
         parts.append(f"pre-approved runbook {option.runbook}")
-    if option.irreversible:
-        parts.append("irreversible")
-    if option.preconditions:
-        parts.append(f"before applying: {'; '.join(option.preconditions)}")
+    if option.tenant_wide:
+        parts.append("applies beyond this case")
     return "; ".join(parts)
 
 
@@ -545,24 +487,5 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
         if decision.chosen
         else f"Remediation decision waits: {decision.case_reason}"
     )
-    lines = [head]
-    chosen = next((o for o in options if o.key == decision.chosen), None)
-    if chosen is not None and chosen.preconditions:
-        # Written whoever decided (#2947): the ticket and every viewer read what must be done first.
-        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {chosen.key}: {'; '.join(chosen.preconditions)}")
-    lines += [f"{o.key}. {o.label}: {option_effect(o, figures=False)}" for o in options]
+    lines = [head] + [f"{o.key}. {o.label}: {option_effect(o, figures=False)}" for o in options]
     return "\n".join(lines)[:2000]
-
-
-#: The opening words of the outcome note line that names the chosen option's preconditions (#2947);
-#: :func:`preconditions_of_note` reads it back for the mobilize ticket.
-PRECONDITIONS_NOTE_HEAD = "Before applying option"
-
-
-def preconditions_of_note(text: str | None) -> list[str]:
-    """The preconditions an outcome note names for its chosen option (#2947), else empty."""
-    for line in (text or "").splitlines():
-        if line.startswith(PRECONDITIONS_NOTE_HEAD):
-            _, _, rest = line.partition(": ")
-            return [p.strip() for p in rest.split("; ") if p.strip()]
-    return []
