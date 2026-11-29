@@ -254,7 +254,7 @@ function Field({
 }) {
   return (
     <div className={wide ? "flex min-w-0 flex-col gap-1 sm:col-span-2" : "flex min-w-0 flex-col gap-1"} data-testid={testId}>
-      <dt className="flex items-center gap-1.5 content-compact text-default-secondary">
+      <dt className="flex items-center gap-1.5 content-compact text-default-secondary" data-icon={icon}>
         <CaseIcon name={icon} />
         {label}
       </dt>
@@ -331,7 +331,8 @@ export function GateDecisionRecord({
   // Either way it keeps the brand colour once visited.
   const workItemId = record.work_item_id;
   const decisionLink = workItemId ? (
-    <Field label={t_i18n("Decision")} icon={CASE_FACT_ICON.decision} testId={`${testId}-decision`}>
+    // The label icon names the destination (UX round 1 on #3025, B1): a dialog over the case on the case page, a page away elsewhere.
+    <Field label={t_i18n("Decision")} icon={openDecision ? CASE_FACT_ICON.decisionInPlace : CASE_FACT_ICON.decision} testId={`${testId}-decision`}>
       <Link asChild className={IN_APP_LINK_CLASS}>
         {openDecision ? (
           <button type="button" className="cursor-pointer text-left" onClick={() => openDecision(workItemId)}>
