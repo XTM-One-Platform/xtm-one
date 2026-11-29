@@ -22447,7 +22447,7 @@
   "Cannot send: the platform email (SMTP) is not configured.": "Cannot send: the platform email (SMTP) is not configured.",
   "Off: turn it on in Status, at the top.": "Off: turn it on in Status, at the top.",
   "Turn on the analysis": "Turn on the analysis",
-  "Fallback voice": "Fallback voice",
+  "Fallback Voice": "Fallback Voice",
   "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.",
   "Fallback: {model} ({provider})": "Fallback: {model} ({provider})",
   "Fallback: {model}": "Fallback: {model}",

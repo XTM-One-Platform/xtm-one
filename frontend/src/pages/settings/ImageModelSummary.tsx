@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Icon } from "@filigran/design-system";
+import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { useFormatter } from "@/i18n";
@@ -16,12 +17,15 @@ export function ImageModelSummary({
   providerName,
   inUse,
   providers,
+  children,
 }: {
   model: string | null | undefined;
   /** The saved model's provider, or the first image provider. */
   providerName: string | null;
   inUse: AvailableModel | null | undefined;
   providers: LLMProvider[] | undefined;
+  /** Lines under the provider line, inside the tile (the fallback line), as the other Media cards. */
+  children?: ReactNode;
 }) {
   const { t_i18n } = useFormatter();
   const automatic = !model && inUse ? inUse : null;
@@ -43,6 +47,7 @@ export function ImageModelSummary({
               ? t_i18n("Image Provider: {provider}", { provider: shownProvider })
               : t_i18n('Click "Configure" to pick a default image model')}
           </span>
+          {children}
         </div>
       </div>
       {model ? (

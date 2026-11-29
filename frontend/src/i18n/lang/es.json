@@ -22447,7 +22447,7 @@
   "Cannot send: the platform email (SMTP) is not configured.": "No se puede enviar: el correo de la plataforma (SMTP) no está configurado.",
   "Off: turn it on in Status, at the top.": "Desactivado: actívelo en Estado, arriba.",
   "Turn on the analysis": "Activar el análisis",
-  "Fallback voice": "Voz de reserva",
+  "Fallback Voice": "Voz de reserva",
   "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Atiende una generación una vez cuando su modelo falla (error del proveedor, cuota, modelo ya no servido). Ninguna mantiene el error.",
   "Fallback: {model} ({provider})": "Reserva: {model} ({provider})",
   "Fallback: {model}": "Reserva: {model}",

@@ -295,7 +295,7 @@ export function SpeechGenerationSection({
               {fallbackPicked.model && (
                 <SettingsField
                   id={`${fieldId}-speech-fallback-voice`}
-                  label={t_i18n("Fallback voice")}
+                  label={t_i18n("Fallback Voice")}
                   helper={
                     fallbackVoicesQuery.isLoading
                       ? t_i18n("Reading the voices of this model...")
@@ -305,7 +305,7 @@ export function SpeechGenerationSection({
                   {fallbackVoices.length > 0 ? (
                     <SearchableSelect
                       id={`${fieldId}-speech-fallback-voice`}
-                      aria-label={t_i18n("Fallback voice")}
+                      aria-label={t_i18n("Fallback Voice")}
                       aria-describedby={settingsFieldHintId(`${fieldId}-speech-fallback-voice`)}
                       options={sortWithinGroups(fallbackVoices.map(voiceOption), (v) => v.group, (v) => v.label, locale)}
                       sort={false}
@@ -320,7 +320,7 @@ export function SpeechGenerationSection({
                       onValueChange={(v) => setFallbackVoiceDraft(v === DEFAULT_VOICE ? "" : v)}
                     />
                   ) : (
-                    <Input aria-label={t_i18n("Fallback voice")}
+                    <Input aria-label={t_i18n("Fallback Voice")}
                       id={`${fieldId}-speech-fallback-voice`}
                       aria-describedby={settingsFieldHintId(`${fieldId}-speech-fallback-voice`)}
                       value={fallbackVoiceDraft}

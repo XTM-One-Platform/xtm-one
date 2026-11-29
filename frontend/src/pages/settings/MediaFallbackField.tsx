@@ -105,13 +105,13 @@ export function MediaFallbackField({
   return (
     <SettingsField
       id={id}
-      label={t_i18n("Fallback model")}
+      label={t_i18n("Fallback Model")}
       helper={t_i18n("Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.")}
       error={error}
     >
       <ModelSelect
         id={id}
-        aria-label={t_i18n("Fallback model")}
+        aria-label={t_i18n("Fallback Model")}
         aria-describedby={settingsFieldHintId(id)}
         aria-invalid={error ? true : undefined}
         models={options}

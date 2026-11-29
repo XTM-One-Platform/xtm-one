@@ -1779,13 +1779,14 @@ function SettingsPage() {
                     providerName={imageProviderName}
                     inUse={mediaModelsInUse?.image}
                     providers={providers}
-                  />
-                  <MediaFallbackSummary
-                    model={gaConfig?.image_fallback_model}
-                    providerId={gaConfig?.image_fallback_provider_id}
-                    providers={providers}
-                    models={availableImageModels ?? []}
-                  />
+                  >
+                    <MediaFallbackSummary
+                      model={gaConfig?.image_fallback_model}
+                      providerId={gaConfig?.image_fallback_provider_id}
+                      providers={providers}
+                      models={availableImageModels ?? []}
+                    />
+                  </ImageModelSummary>
                   {imageEditing && (
                     <>
                       <ModelListRefreshing active={refreshingImageModels} />
