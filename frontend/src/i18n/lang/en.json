@@ -22460,5 +22460,11 @@
   "Remove the webhook on {target}?": "Remove the webhook on {target}?",
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
   "Remove the webhook": "Remove the webhook",
-  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "The webhook is deleted on GitHub and its events stop reaching {platform}."
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "The webhook is deleted on GitHub and its events stop reaching {platform}.",
+  "Fallback voice": "Fallback voice",
+  "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.",
+  "Fallback: {model} ({provider})": "Fallback: {model} ({provider})",
+  "Fallback: {model}": "Fallback: {model}",
+  "Then, in order (set through the API, kept): {models}": "Then, in order (set through the API, kept): {models}",
+  "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.": "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice."
 }
