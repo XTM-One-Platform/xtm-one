@@ -872,7 +872,9 @@ def register(
             # Only send fields the caller actually provided so an 'update' that
             # changes one field cannot clear the title or flip the enabled /
             # all_teams flags. On 'create' fall back to the API-friendly
-            # defaults (enabled, not all-teams).
+            # defaults (enabled, not all-teams, no delay): OpenAEV's create path
+            # does not default a null dependsDuration while the column is not
+            # null, so leaving it out answers HTTP 500 (#3115).
             body: dict = {}
             if title:
                 body["inject_title"] = title
@@ -888,8 +890,9 @@ def register(
                 body["inject_injector_contract"] = injector_contract_id
             if content:
                 body["inject_content"] = json.loads(content)
-            if depends_duration is not None:
-                body["inject_depends_duration"] = depends_duration
+            _depends_duration = depends_duration if depends_duration is not None else (0 if for_create else None)
+            if _depends_duration is not None:
+                body["inject_depends_duration"] = _depends_duration
             deps = _build_depends_on()
             if deps is not None:
                 body["inject_depends_on"] = deps
