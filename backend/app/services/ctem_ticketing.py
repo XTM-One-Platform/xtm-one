@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
@@ -335,8 +336,19 @@ def map_status(name: str, *, status_map: dict[str, str] | None = None, category:
     return "open"
 
 
-def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "jira") -> TicketDraft:
-    """The ticket of *case*: mapped title, description, priority, due date, labels and the link back."""
+def draft_of(
+    case: CtemCase,
+    sync: Any,
+    *,
+    base_url: str = "",
+    provider: str = "jira",
+    preconditions: Sequence[str] = (),
+) -> TicketDraft:
+    """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
+
+    *preconditions* are the owner checks of the remediation option chosen (#2947), written
+    before the fix line so whoever works the ticket reads them first.
+    """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
     custom = dict(getattr(sync, "priority_map", {}) or {})
@@ -345,8 +357,10 @@ def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "
     due = ""
     if getattr(sync, "due_date_from_sla", True) and case.sla_due_at is not None:
         due = case.sla_due_at.date().isoformat()
-    lines = [
-        f"CTEM case: {case.title}",
+    lines = [f"CTEM case: {case.title}"]
+    if preconditions:
+        lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
+    lines += [
         f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""),
         f"Severity: {severity or 'not set'}",
         f"Trigger: {case.trigger_path}",
@@ -525,6 +539,7 @@ async def ensure_ticket(
     integration: str,
     base_url: str = "",
     now: datetime | None = None,
+    preconditions: Sequence[str] = (),
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -536,7 +551,7 @@ async def ensure_ticket(
     if managed_ticket(case) is not None:
         outcome.notes.append("already linked")
         return outcome
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider)
+    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions)
     try:
         remote = await adapter.find(draft.correlation)
         if remote is None:
@@ -1228,6 +1243,7 @@ async def sync_case(
     now: datetime | None = None,
     create: bool = False,
     by_person: bool = False,
+    preconditions: Sequence[str] = (),
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
@@ -1272,7 +1288,9 @@ async def sync_case(
             )
             if refused:
                 return SyncOutcome(notes=[refused["reason"]], refused=refused)
-        outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+        outcome = await ensure_ticket(
+            db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+        )
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
         return outcome
@@ -1307,6 +1325,7 @@ async def sync_one(
     base_url: str = "",
     now: datetime | None = None,
     by_person: bool = False,
+    preconditions: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -1335,6 +1354,7 @@ async def sync_one(
         now=now,
         create=create,
         by_person=by_person,
+        preconditions=preconditions,
     )
     answer: dict[str, Any] = {
         "connected": True,
@@ -1352,6 +1372,32 @@ async def sync_one(
 
 #: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
 _MOBILIZE_ITEM_PREFIXES = ("ctem:f1:case-mobilize:", "ctem:f2:mobilize:")
+
+
+async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]:
+    """The preconditions of the remediation option last chosen on *case_id* (#2947), read from its outcome note.
+
+    ``decide_ctem_case_remediation`` writes them on the case whoever decided; the
+    ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
+    """
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_remediation_decision as decision_rules
+
+    notes = (
+        await db.execute(
+            select(CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind == "note",
+                CtemCaseEvent.reason.like("Remediation option %"),
+            )
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar()
+    return decision_rules.preconditions_of_note(notes)
 
 
 async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
