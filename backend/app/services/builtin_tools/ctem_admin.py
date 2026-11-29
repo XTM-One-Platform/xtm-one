@@ -285,14 +285,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the resync could not be resumed right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _run_pass(name: str = "", dry_run: bool = False) -> str:
+    async def _run_pass(name: str = "", dry_run: bool = False, offset: int = 0) -> str:
         from app.core.database import async_session
         from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
         if wanted == RERAISE:
-            return await _reraise(bool(dry_run))
+            return await _reraise(bool(dry_run), offset)
         if wanted not in PASSES:
             return f"Refused: name is one of {', '.join((*PASSES, RERAISE, *PASS_ALIASES))}. Nothing ran."
         module = {
@@ -333,7 +333,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
             return "Error: the pass could not run right now. Say so; do not guess its outcome."
 
-    async def _reraise(dry_run: bool) -> str:
+    async def _reraise(dry_run: bool, offset: Any = 0) -> str:
         """``POST /ctem-signals/attack-surface/reraise-baseline`` for an agent (#3079)."""
         from app.core.database import async_session
         from app.services import ctem_attack_surface
@@ -346,7 +346,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact or NOT_ADMIN
-                result = await ctem_attack_surface.reraise_baseline(db, org_id, dry_run=dry_run)
+                try:
+                    start = max(int(offset or 0), 0)
+                except (TypeError, ValueError):
+                    start = 0
+                result = await ctem_attack_surface.reraise_baseline(db, org_id, dry_run=dry_run, offset=start)
                 await db.commit()
         except Exception:
             logger.warning("CTEM attack-surface re-raise failed", exc_info=True)
@@ -553,13 +557,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=RUN_PASS_TOOL,
             description=(
                 "Admin: run a CTEM pass now: settings, counts or skip reason. "
-                "inside_state=inventory_staleness. None in a purge. attack_surface_reraise: baseline re-raise."
+                "inside_state=inventory_staleness. None in a purge. attack_surface_reraise: delta."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "enum": [*PASSES, RERAISE, *PASS_ALIASES]},
                     "dry_run": {"type": "boolean"},
+                    "offset": {"type": "integer"},
                 },
                 "required": ["name"],
             },
@@ -568,7 +573,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Admin: rerun the CTEM gate on signal_id or a page of open signals "
+                "Admin: rerun the CTEM gate on signal_id or a page of signals "
                 "(state, limit<=200, cursor=next_cursor)."
             ),
             input_schema={

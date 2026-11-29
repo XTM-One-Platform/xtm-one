@@ -177,6 +177,19 @@ through `run_ctem_pass` with `name: attack_surface_reraise` (#3079; `dry_run`
 answers the hosts; an administrator only, refused during a purge), which
 commits and publishes as the route does.
 
+Delta scope (#3097): of those candidates, `reraise_baseline` raises only the
+hosts that joined the baseline after the first committed pass (withheld by a
+later pass, reason read from its `new_host_withheld_hosts`, else `absorbed`);
+a host the first pass seeded is `known` (`seeded_by_first_pass`). A host
+matching `attack_surface.excluded_hosts` (shell wildcards on the whole
+lower-case name; default the review-host patterns `DEFAULT_EXCLUDED_HOSTS`,
+hosted tenants added by the administrator) is `excluded` with its pattern.
+The answer carries `totals` (candidates, raise, known, excluded, excluded and
+raise by reason), the latest pass's reads per scope (total, records, stop),
+and every host's decision and reason paged by `offset` (`RERAISE_PAGE`, 200;
+`next_offset` null on the last page). The route takes no offset and answers the
+first page; the agent passes `offset` to `run_ctem_pass`.
+
 What a pass keeps on its record (#3079): besides the counts, `counts` names
 `new_host_withheld_hosts` (host to its reason) and `baseline_unraised` with
 `baseline_unraised_hosts`: the undeclared, in-scope baseline hosts this pass saw

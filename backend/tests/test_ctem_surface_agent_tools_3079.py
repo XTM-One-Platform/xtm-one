@@ -116,7 +116,9 @@ async def test_the_reraise_dry_run_answers_the_hosts_and_publishes_nothing(
     world.db = _Db(admin)
     seen: dict[str, Any] = {}
 
-    async def _reraise(db: Any, organization_id: Any, *, dry_run: bool = True, now: Any = None) -> dict[str, Any]:
+    async def _reraise(
+        db: Any, organization_id: Any, *, dry_run: bool = True, now: Any = None, offset: int = 0
+    ) -> dict[str, Any]:
         seen.update(org=organization_id, dry_run=dry_run)
         return {"dry_run": dry_run, "hosts_found": 2, "hosts": ["a.corp.example", "b.corp.example"]}
 
@@ -134,7 +136,9 @@ async def test_the_reraise_records_commits_and_publishes_as_the_route(
     admin = _admin()
     world.db = _Db(admin)
 
-    async def _reraise(db: Any, organization_id: Any, *, dry_run: bool = True, now: Any = None) -> dict[str, Any]:
+    async def _reraise(
+        db: Any, organization_id: Any, *, dry_run: bool = True, now: Any = None, offset: int = 0
+    ) -> dict[str, Any]:
         return {"dry_run": False, "hosts_found": 1, "hosts": ["a.corp.example"], "recorded": 1, "pending": ["ev"]}
 
     monkeypatch.setattr(ctem_attack_surface, "reraise_baseline", _reraise)

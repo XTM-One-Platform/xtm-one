@@ -179,7 +179,8 @@ async def test_dry_run_answers_the_profile_settings_and_runs_nothing(
 def test_run_ctem_pass_takes_dry_run_and_no_settings_argument() -> None:
     defs, _executor = build_ctem_admin_tools(user_id="")
     (tool,) = [d for d in defs if d.name == RUN_PASS_TOOL]
-    assert set(tool.input_schema["properties"]) == {"name", "dry_run"}
+    # #3097: offset pages the re-raise's decisions; still no settings argument.
+    assert set(tool.input_schema["properties"]) == {"name", "dry_run", "offset"}
 
 
 async def test_the_outcomes_list_the_retry_and_recheck_passes(
