@@ -716,7 +716,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         except Exception as exc:
             return case_read_failed(exc, "CTEM case read failed", CASE_READ_FAILED)
 
-    async def _create(title: str = "", issue_ids: list[str] | None = None, reason: str = "") -> str:
+    async def _create(
+        title: str = "", issue_ids: list[str] | None = None, reason: str = "", inherit: bool = True
+    ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_cases as rules
@@ -736,7 +738,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused is not None:
                     # Checked at call time for the person the turn or run acts for (#1748, #2441).
                     return f"Refused: {refused} Nothing was changed."
+                from app.services.ctem_case_split_inherit import Inheritance
+
                 pending = case_loop.PendingEvents()
+                inherited = Inheritance()
                 case = await store.create_manual_case(
                     db,
                     organization_id=org_id,
@@ -747,11 +752,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     actor=agent_id,
                     reason=(reason or "").strip() or None,
                     events=pending,
+                    inherit=inherit is not False,
+                    report=inherited,
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)
                 shown = await _shown(db, case.id, org_id, vertical)
-                return _dump({"created": shown[2] if shown else {"id": str(case.id), "title": case.title}})
+                created = shown[2] if shown else {"id": str(case.id), "title": case.title}
+                # What the split carried from its source cases, and what they differ on (#3111).
+                return _dump({"created": created, "inheritance": inherited.answer()})
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}."
         except Exception:
@@ -1824,15 +1833,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="create_ctem_case",
             description=(
-                "Split open issues out of their cases into a new manual case. issue_ids are the "
-                "'source:external_id' of issues get_ctem_case lists as open."
+                "Split open issues (get_ctem_case source:external_id) into a manual case; it inherits "
+                "the context its source cases agree on."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "title": {"type": "string"},
                     "issue_ids": {"type": "array", "items": {"type": "string"}},
-                    "reason": {"type": "string", "description": "Why they are handled apart."},
+                    "reason": {"type": "string"},
+                    "inherit": {"type": "boolean"},
                 },
                 "required": ["title", "issue_ids"],
             },
