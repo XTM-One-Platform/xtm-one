@@ -596,9 +596,14 @@ def _is_payload_based_contract(item: dict) -> bool:
     """True when the contract/action is backed by a duplicable payload.
 
     Injector contracts: ``injector_contract_payload`` dict with ``payload_id``,
-    or ``injector_contract_payload_type`` set. Arsenal actions:
-    ``action_payload`` dict with ``payload_id``. Native injectors (NetExec,
-    Nmap, email, ...) have none of these and cannot be duplicated.
+    or ``injector_contract_payload_type`` set. Arsenal search rows:
+    ``action_payload`` dict with ``payload_id``. Arsenal full output (the
+    ``GET /api/threat_arsenals/{id}`` record, which carries no
+    ``action_payload``): the payload-only fields its mapper fills from the
+    payload (``action_source``, ``action_output_parsers``, ``command_*``,
+    ``dns_resolution_hostname``, ``file_drop_file``, ``executable_file``) and
+    leaves null for a native contract. Native injectors (NetExec, Nmap,
+    email, ...) have none of these and cannot be duplicated.
     """
     payload = item.get("injector_contract_payload")
     if not isinstance(payload, dict):
@@ -606,7 +611,22 @@ def _is_payload_based_contract(item: dict) -> bool:
     if isinstance(payload, dict) and payload.get("payload_id"):
         return True
     payload_type = item.get("injector_contract_payload_type")
-    return bool(isinstance(payload_type, str) and payload_type.strip())
+    if isinstance(payload_type, str) and payload_type.strip():
+        return True
+    if item.get("action_output_parsers") is not None:
+        return True
+    return any(item.get(field) for field in _FULL_OUTPUT_PAYLOAD_FIELDS)
+
+
+# Fields of ThreatArsenalActionFullOutput set only for a payload-backed action.
+_FULL_OUTPUT_PAYLOAD_FIELDS = (
+    "action_source",
+    "command_executor",
+    "command_content",
+    "dns_resolution_hostname",
+    "file_drop_file",
+    "executable_file",
+)
 
 
 def _without_providing_filter(filter_group: dict | None) -> dict | None:
