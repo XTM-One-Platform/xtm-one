@@ -598,7 +598,9 @@ async def cue_span(db: AsyncSession, project: VideoProject, user: User, cue: int
 
     cues = [c for c in ((project.spec or {}).get("music") or {}).get("cues") or [] if isinstance(c, dict)]
     if not 1 <= cue <= len(cues):
-        raise VideoSpecError(f"Video `{project.id}` has {len(cues)} music cue(s): cue is 1 to {len(cues)}.")
+        raise VideoSpecError(
+            [SpecProblem("music.cues", f"video `{project.id}` has {len(cues)} music cue(s): cue is 1 to {len(cues)}")]
+        )
     placed = await measured_plan(db, (await effective_spec(db, project, user)).spec, user)
     starts = {
         str(scene.get("id")): float(scene.get("start") or 0.0)

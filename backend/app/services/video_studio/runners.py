@@ -2719,7 +2719,7 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
                 motif_row = await db.get(VideoMusic, uuid.UUID(str(motif_id)))
                 if motif_row is None or not motif_row.file_id:
                     params.setdefault("notes", []).append("The motif's track is not ready: composed as a new piece.")
-                elif not provider.continues_music(model):
+                elif provider is None or not provider.continues_music(model):
                     params.setdefault("notes", []).append(
                         f"{model} does not continue a clip: composed as a new piece, without the motif."
                     )

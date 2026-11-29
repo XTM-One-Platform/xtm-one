@@ -30,7 +30,7 @@ def _raw(cues: list[dict], count: int = 6, **music_fields) -> dict:
     return {"title": "T", "scenes": _scenes(count), "music": {"cues": cues, **music_fields}}
 
 
-def test_the_single_source_form_is_unchanged():
+def test_the_single_source_form_is_unchanged() -> None:
     spec = parse_video_spec(authored_spec({"title": "T", "scenes": _scenes(1), "music": {"music_id": TRACK_A}}))
     assert spec.music.cues == []
     assert spec.music.scored is False
@@ -39,7 +39,7 @@ def test_the_single_source_form_is_unchanged():
     assert music.Bed.of(spec.music, 60.0) is not None
 
 
-def test_a_score_takes_cues_in_scene_order_one_per_scene():
+def test_a_score_takes_cues_in_scene_order_one_per_scene() -> None:
     cues = [
         {"from_scene": "s1", "music_id": TRACK_A},
         {"from_scene": "s3", "prompt": "a darker pulse", "motif_music_id": TRACK_A},
@@ -67,7 +67,7 @@ def test_a_score_takes_cues_in_scene_order_one_per_scene():
         (_raw([{"from_scene": "s1", "music_id": TRACK_A}], music_id=TRACK_B), "either cues or one source"),
     ],
 )
-def test_a_score_that_cannot_play_is_refused(raw, words):
+def test_a_score_that_cannot_play_is_refused(raw, words) -> None:
     with pytest.raises(VideoSpecError, match=words):
         authored_spec(raw)
 
@@ -87,7 +87,7 @@ def _three_cue_music(crossfade: float = 3.0) -> Music:
 STARTS = {"s1": 0.0, "s2": 180.0, "s3": 312.4, "s4": 500.0, "s5": 731.25, "s6": 900.0}
 
 
-def test_each_cue_starts_at_its_scene_and_crossfades_into_the_next():
+def test_each_cue_starts_at_its_scene_and_crossfades_into_the_next() -> None:
     score = music.ScoreBed.of(_three_cue_music(), 1100.0, STARTS)
     assert score is not None and [cue.at for cue in score.cues] == [0.0, 312.4, 731.25]
     assert [cue.until for cue in score.cues] == [312.4, 731.25, 1100.0]
@@ -98,7 +98,7 @@ def test_each_cue_starts_at_its_scene_and_crossfades_into_the_next():
     assert "cue 2 312-731 s" in score.ranges_words()
 
 
-def test_a_cue_not_composed_yet_leaves_the_one_before_playing_on():
+def test_a_cue_not_composed_yet_leaves_the_one_before_playing_on() -> None:
     cues = Music.model_validate(
         {"cues": [{"from_scene": "s1", "music_id": TRACK_A}, {"from_scene": "s3", "prompt": "later"}]}
     )
@@ -106,12 +106,12 @@ def test_a_cue_not_composed_yet_leaves_the_one_before_playing_on():
     assert len(score.cues) == 1 and score.cues[0].until == 600.0
 
 
-def test_a_crossfade_never_outlasts_a_cue_range():
+def test_a_crossfade_never_outlasts_a_cue_range() -> None:
     score = music.ScoreBed.of(_three_cue_music(crossfade=10.0), 740.0, STARTS)
     assert score.cues[1].crossfade_out == pytest.approx(740.0 - 731.25)
 
 
-def test_the_joined_score_places_each_cue_on_its_sample_and_sums_to_level():
+def test_the_joined_score_places_each_cue_on_its_sample_and_sums_to_level() -> None:
     rate = 1000
     score = music.ScoreBed.of(_three_cue_music(crossfade=2.0), 30.0, {"s1": 0.0, "s3": 10.0, "s5": 20.0})
     parts = [
@@ -133,7 +133,7 @@ def test_the_joined_score_places_each_cue_on_its_sample_and_sums_to_level():
     assert np.allclose(tail**2 + head**2, 1.0, atol=1e-6)
 
 
-def test_a_score_digest_changes_with_its_cues_and_never_matches_a_single_bed():
+def test_a_score_digest_changes_with_its_cues_and_never_matches_a_single_bed() -> None:
     score = music.ScoreBed.of(_three_cue_music(), 1100.0, STARTS)
     moved = music.ScoreBed.of(_three_cue_music(), 1100.0, {**STARTS, "s3": 320.0})
     assert score.digest() != moved.digest()
@@ -141,7 +141,7 @@ def test_a_score_digest_changes_with_its_cues_and_never_matches_a_single_bed():
     assert score.digest() != single.digest()
 
 
-def test_each_ai_cue_is_composed_for_its_range_and_the_next_crossfade():
+def test_each_ai_cue_is_composed_for_its_range_and_the_next_crossfade() -> None:
     cues = [{"from_scene": "s1"}, {"from_scene": "s3"}, {"from_scene": "s5"}]
     spans = music.cue_ranges(cues, STARTS, 1100.0)
     assert spans == [(0.0, 312.4), (312.4, 731.25), (731.25, 1100.0)]
@@ -150,7 +150,7 @@ def test_each_ai_cue_is_composed_for_its_range_and_the_next_crossfade():
     assert all(music.cue_seconds(span, 2.0) <= 600 for span in spans)
 
 
-def test_the_render_records_each_cue_it_played():
+def test_the_render_records_each_cue_it_played() -> None:
     score = music.ScoreBed.of(_three_cue_music(), 1100.0, STARTS)
     record = music.score_record(score, ["file-a", "file-b", FILE_ID])
     assert record["kind"] == "score"

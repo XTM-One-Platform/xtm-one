@@ -3152,17 +3152,17 @@ def build_video_studio_tools(
                 if project is None or not await can_manage_project(session, project, user):
                     return _result(f"No video `{video_id}` you can edit.", error=True)
             span: tuple[float, float, float] | None = None
-            if cue_number is not None:
+            cue_entry: dict[str, Any] = {}
+            if cue_number is not None and project is not None:
                 try:
                     span = await cue_span(session, project, user, cue_number)
                 except VideoSpecError as exc:
                     return _result(str(exc), error=True)
+                cue_entry = dict((project.spec or {})["music"]["cues"][cue_number - 1])
             try:
                 if refit:
                     # The video's own AI track (or its cue's), composed again in place at its length now.
-                    playing = dict((project.spec or {}).get("music") or {})
-                    if span is not None:
-                        playing = dict(playing["cues"][cue_number - 1])
+                    playing = cue_entry or dict(((project.spec if project else None) or {}).get("music") or {})
                     mid = safe_uuid(str(playing.get("music_id") or ""))
                     row = await session.get(VideoMusic, mid) if mid else None
                     if row is None or row.user_id != user.id:
@@ -3175,7 +3175,7 @@ def build_video_studio_tools(
                     if span is not None:
                         # A cue's range plays as long as a video would: its start to its end, the crossfade after.
                         planned_now, rendered_now = music_tracks.cue_seconds(span[:2], span[2]), None
-                    else:
+                    elif project is not None:
                         planned_now = await planned_seconds(session, project, user)
                         rendered_now = await rendered_seconds(session, project)
                     take = row.duration_ms / 1000 if row.duration_ms else None
@@ -3262,9 +3262,7 @@ def build_video_studio_tools(
                             if project is not None
                             else 60
                         )
-                    motif = None
-                    if span is not None:
-                        motif = (project.spec or {})["music"]["cues"][cue_number - 1].get("motif_music_id")
+                    motif = cue_entry.get("motif_music_id")
                     row, label = await music_tracks.start_music(
                         session,
                         user,
@@ -3308,7 +3306,7 @@ def build_video_studio_tools(
                     said.append(line)
             elif project is not None:
                 spec = dict(project.spec or {})
-                if span is not None:
+                if span is not None and cue_number is not None:
                     # The cue takes the track; the score's other cues and its levels stay.
                     scored = dict(spec["music"])
                     cues = [dict(c) for c in scored["cues"]]

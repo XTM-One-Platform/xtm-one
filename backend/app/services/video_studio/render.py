@@ -4287,7 +4287,7 @@ async def _run_render(
                 {str(s.get("id")): float(s["start"]) for s in plan.document.get("scenes") or [] if s.get("id")},
             )
             bed = None if score is not None else music_tracks.Bed.of(spec.music, plan.duration, plan.cues())
-            if score is not None:
+            if score is not None and spec.music is not None:
                 await progress(90, "Preparing the score")
                 bed_path = str(workdir / "bed.wav")
                 keys = [f"{cue.kind}:{cue.ref}" for cue in score.cues]

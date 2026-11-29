@@ -890,7 +890,9 @@ async def start_for_spec(
 # ── Beds ──────────────────────────────────────────────────────────────────
 
 
-def cue_ranges(cues: list[dict], scene_starts: dict[str, float], duration: float) -> list[tuple[float, float]]:
+def cue_ranges(
+    cues: list[dict[str, Any]], scene_starts: dict[str, float], duration: float
+) -> list[tuple[float, float]]:
     """``(start, end)`` seconds each of a spec's music *cues* plays (the first from 0, the last to *duration*), as
     the plan places their scenes (*scene_starts*); a cue whose scene is not placed starts where the one before ends."""
     starts: list[float] = []
@@ -909,7 +911,7 @@ def cue_seconds(span: tuple[float, float], crossfade_out: float = 0.0) -> float:
 async def _start_cues(
     db: Any,
     user: Any,
-    authored: dict,
+    authored: dict[str, Any],
     *,
     planned_seconds: float,
     scene_starts: dict[str, float],
@@ -921,7 +923,9 @@ async def _start_cues(
 
     music = authored["music"]
     cues = [cue for cue in music.get("cues") or [] if isinstance(cue, dict)]
-    old_music = (previous or {}).get("music") if isinstance((previous or {}).get("music"), dict) else {}
+    old_music: dict[str, Any] = (
+        dict((previous or {}).get("music") or {}) if isinstance((previous or {}).get("music"), dict) else {}
+    )
     old_cues = {
         (str(c.get("from_scene")), (c.get("prompt") or "").strip()): c.get("music_id")
         for c in old_music.get("cues") or []
@@ -1445,7 +1449,7 @@ class ScoreBed:
             )
         return cls(duration=round(float(duration), 2), cues=tuple(beds))
 
-    def claims(self) -> dict:
+    def claims(self) -> dict[str, Any]:
         return {"kind": self.kind, "duration": self.duration, "cues": [asdict(cue) for cue in self.cues]}
 
     def digest(self) -> str:
@@ -1536,10 +1540,10 @@ async def make_score_bed(score: ScoreBed, out_path: str, *, source_paths: list[s
     return notes
 
 
-def score_record(score: ScoreBed, file_ids: list[object | None]) -> dict:
+def score_record(score: ScoreBed, file_ids: list[object | None]) -> dict[str, Any]:
     """What a render records of the score it played (``VideoRender.music``): each cue's source and, for an AI
     track, the file it played."""
-    cues: list[dict] = []
+    cues: list[dict[str, Any]] = []
     for cue, file_id in zip(score.cues, file_ids, strict=True):
         record: dict[str, Any] = {"kind": cue.kind, "ref": cue.ref, "at": cue.at}
         if cue.kind == "music" and file_id:
