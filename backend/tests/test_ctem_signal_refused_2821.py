@@ -288,7 +288,10 @@ async def test_the_purge_replays_right_after_the_delete_step(
     assert done["state"] == "done", done["error"]
     # Recorded before the resync starts, and the resume step reads done during the resync.
     assert order == ["refused kept=True", "resync recorded_before=1"]
-    assert done["steps"]["resume"] == {"state": "done", "counts": {"replayed": 1, "dropped": 0}}
+    assert done["steps"]["resume"] == {
+        "state": "done",
+        "counts": {"replayed": 1, "dropped": 0, "progress": {"done": 1, "total": 1}},
+    }
     assert await refused.kept_count() == 0
 
 
