@@ -261,7 +261,7 @@ export default function ExposureBriefing() {
                               const agentUrl = ready ? safeExternalUrl(f.source_ref?.url) : null;
                               const det = sourceLink(f.source);
                               const url = agentUrl ?? det?.url ?? null;
-                              const label = f.source_ref?.label || det?.label || briefingSourceLabel(f.source);
+                              const label = f.source_ref?.label || det?.label || t_i18n(briefingSourceLabel(f.source));
                               return url ? (
                                 <Tip content={label}>
                                   <a
