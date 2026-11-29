@@ -158,8 +158,9 @@ export function CaseTicketChip({
   const system = systemName(ticket);
   // A creation that failed after the Mobilize decision has no key yet (#2888): say so, never an empty key.
   const pending = Boolean(ticket.sync?.pending_create);
-  const key = pending ? t_i18n("Ticket not created yet") : ticket.key;
-  const label = system ? `${system} ${key}` : key;
+  // One catalog sentence with the system as a value, never a join of a translated phrase (UX round 1, B1).
+  const pendingLabel = system ? t_i18n("{system} ticket not created yet", { system }) : t_i18n("Ticket not created yet");
+  const label = pending ? pendingLabel : system ? `${system} ${ticket.key}` : ticket.key;
   const sentence = ticketSyncSentence(ticket, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" }));
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 content-caption" data-testid="ctem-case-ticket" data-sync-state={state}>

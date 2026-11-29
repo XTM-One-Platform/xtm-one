@@ -144,7 +144,7 @@ describe("CaseTicketChip", () => {
     expect(ticketSyncSentence(pending, t, date)).toMatch(/^The ticket could not be created\. Next attempt on 2026-11-21\. /);
     renderWithProviders(<CaseTicketChip tickets={[pending]} />);
     expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "error");
-    expect(screen.getByTestId("ctem-case-ticket")).toHaveTextContent("Jira Ticket not created yet");
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveTextContent("Jira ticket not created yet");
     expect(screen.queryByTestId("ctem-case-ticket-link")).toBeNull();
   });
 
