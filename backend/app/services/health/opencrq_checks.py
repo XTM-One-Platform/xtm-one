@@ -27,6 +27,11 @@ The heartbeat reads ``PlatformRegistration.is_healthy``. The job check reads the
 latest fresh snapshot (same rule as the OpenCTI and OpenAEV checks): an OpenCRQ
 release that sends none records nothing beyond the heartbeat.
 
+An OpenCRQ that reports its jobs per tenant (#2992) gets one result per job kind
+and tenant: ``tenant_id`` joins the subject (kept across a rename) and the
+tenant name is the ``tenant`` evidence value, the only one shown. Jobs without
+tenant read as before, same subjects.
+
 Same gate as the XTM One platform checks: XTM One modes only, AI switched off
 included, no model call, never metered, no network.
 """
@@ -43,6 +48,7 @@ from app.core.docs_links import docs_url
 from app.services.health.engine import Check, CheckResult, close_out, register_check
 from app.services.health.opencti_checks import _registrations, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
+from app.services.health.snapshots import tenant_evidence, tenant_subject
 
 MODULE = "opencrq"
 PLATFORM_IDENTIFIER = "opencrq"
@@ -103,8 +109,11 @@ def job_failing(registration: Any, snapshot: dict[str, Any] | None, now: datetim
             "warning",
             "availability",
             job["health"] == "failing",
-            {**_subject(registration), "job": job["kind"]},
-            evidence={"values": {"job": job["kind"], "health": job["health"]}, "source": SOURCE},
+            {**_subject(registration), **tenant_subject(job), "job": job["kind"]},
+            evidence={
+                "values": {**tenant_evidence(job), "job": job["kind"], "health": job["health"]},
+                "source": SOURCE,
+            },
             recommendation=(
                 "Open the job in OpenCRQ, read the error of its last run and retry it once the cause is fixed."
             ),
