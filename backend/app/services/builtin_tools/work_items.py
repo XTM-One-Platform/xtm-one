@@ -2239,10 +2239,17 @@ def build_work_item_tools(
 
     executor.register(_CARD_TOOL, build_send_decision_card(agent_id, acting_user_id, _read_for_card))
 
+    from app.services.notification_feed_tool import DISMISS_TOOL_NAME as _BELL_DISMISS_TOOL
     from app.services.notification_feed_tool import TOOL_NAME as _BELL_TOOL
-    from app.services.notification_feed_tool import build_list_my_notifications, notifications_definition
+    from app.services.notification_feed_tool import (
+        build_dismiss_my_notifications,
+        build_list_my_notifications,
+        dismiss_definition,
+        notifications_definition,
+    )
 
     executor.register(_BELL_TOOL, build_list_my_notifications(acting_user_id))
+    executor.register(_BELL_DISMISS_TOOL, build_dismiss_my_notifications(acting_user_id, agent_id))
 
     definitions = [
         ToolDefinition(
@@ -2511,12 +2518,10 @@ def build_work_item_tools(
         ToolDefinition(
             name="claim_work_item",
             description=(
-                "Atomically CLAIM an open work item before working on it. Only one "
-                "agent can win the claim, so this prevents two agents from "
-                "double-processing the same item. If the claim fails, the item is "
-                "already taken - pick another. On an item already done or cancelled "
-                "it answers when and by whom, with the stored result: report it and "
-                "stop."
+                "Atomically CLAIM an open work item before working on it: one agent "
+                "wins. A failed claim means it is taken - pick another. On an item "
+                "already done or cancelled it answers when and by whom, with the "
+                "stored result: report it and stop."
             ),
             input_schema={
                 "type": "object",
@@ -2530,12 +2535,9 @@ def build_work_item_tools(
         ToolDefinition(
             name="complete_work_item",
             description=(
-                "Complete a work item (terminal). This - or update_work_item's "
-                "status field - is the ONLY correct way to mark a work item "
-                "finished; never rename the title to 'COMPLETED'/'DONE'. Record "
-                "what was done in the result so the trail is auditable. Use "
-                "status='cancelled' instead of 'done' when the item is no longer "
-                "needed."
+                "Complete a work item (terminal): this or update_work_item's status "
+                "is the ONLY way to finish one, never a title rename. Record what "
+                "was done in the result. status='cancelled' when no longer needed."
             ),
             input_schema={
                 "type": "object",
@@ -2621,6 +2623,7 @@ def build_work_item_tools(
         ),
         decision_card_definition(),
         notifications_definition(),
+        dismiss_definition(),
     ]
 
     return definitions, executor
