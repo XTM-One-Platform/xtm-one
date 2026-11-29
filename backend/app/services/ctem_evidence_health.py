@@ -232,6 +232,9 @@ async def run_pass(
     excluded = await excluded_sources(db, organization_id)
     pending = ctem_case_loop.PendingEvents()
     counts: dict[str, int] = {"scenarios": len(scenarios), "recorded": 0, "new": 0}
+    # The gaps by OpenCRQ state (never_measured, attested_only, expired, ...), new or already
+    # recorded: what a read of the last outcome counts per bucket (#3042).
+    by_state: dict[str, int] = {}
     batch = 0
     for gap in gaps.values():
         if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
@@ -262,6 +265,7 @@ async def run_pass(
             now=at,
         )
         counts["recorded"] += 1
+        by_state[gap.state] = by_state.get(gap.state, 0) + 1
         if not created:
             continue
         counts["new"] += 1
@@ -277,7 +281,7 @@ async def run_pass(
         if checkpoint is not None and batch >= COMMIT_BATCH:
             await checkpoint(pending)
             pending, batch = ctem_case_loop.PendingEvents(), 0
-    return {"counts": counts, "pending": pending}
+    return {"counts": counts, "by_state": by_state, "pending": pending}
 
 
 # ── the OpenCRQ reader ──────────────────────────────────────────────────
@@ -428,6 +432,35 @@ async def connected_integration_ids(db: AsyncSession) -> list[str]:
 
 
 _CADENCE_SLOT_KEY = "ctem:evidence-health:pass"
+#: The last pass's outcome, kept for the reads (``last_outcome``), as the inventory evaluation keeps its own.
+_LAST_KEY = "ctem:evidence-health:last"
+_LAST_SECONDS = 30 * 24 * 3600
+
+
+async def _keep(outcome: dict[str, Any]) -> None:
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(_LAST_KEY, json.dumps(outcome, default=str), ex=_LAST_SECONDS)
+    except Exception:  # no Redis: the read says the pass has no kept outcome
+        logger.debug("CTEM evidence health outcome not kept: Redis unavailable")
+
+
+async def last_outcome() -> dict[str, Any] | None:
+    """The last pass's outcome (``at``, ``recorded``, ``new``, ``by_state``, or ``skipped``), or ``None``."""
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        raw = await (await redis_client()).get(_LAST_KEY)
+        value = json.loads(raw) if raw else None
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 async def pass_due(cadence_hours: int) -> bool:
@@ -484,6 +517,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         reader = await reader_for(db, profile)
         if isinstance(reader, str):
             logger.info("CTEM evidence health pass skipped: %s", reader)
+            await _keep({"at": datetime.now(UTC).isoformat(), "recorded": 0, "skipped": reader})
             return {"skipped": reader}
 
         async def _checkpoint(pending: Any) -> None:
@@ -502,6 +536,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         except EvidenceReadError as exc:
             await db.rollback()
             logger.warning("CTEM evidence health pass: OpenCRQ read failed: %s", exc)
+            await _keep({"at": datetime.now(UTC).isoformat(), "recorded": 0, "skipped": str(exc)})
             return {"skipped": str(exc)}
         await db.commit()
         completed = True
@@ -512,4 +547,5 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
             await release_pass_slot()
     await ctem_case_loop.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
+    await _keep({"at": datetime.now(UTC).isoformat(), **counts, "by_state": result.get("by_state") or {}})
     return counts

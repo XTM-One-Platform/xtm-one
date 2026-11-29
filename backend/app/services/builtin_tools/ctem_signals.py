@@ -151,33 +151,58 @@ def source_state(source: dict[str, Any]) -> str:
     return "not_connected"
 
 
-def signal_sources_report(bound: Any, trigger_path: str = "") -> dict[str, Any]:
+def signal_sources_report(
+    bound: Any,
+    trigger_path: str = "",
+    *,
+    activity: dict[str, dict[str, Any]] | None = None,
+    by_source: dict[str, dict[str, dict[str, Any]]] | None = None,
+    quiet: dict[str, dict[str, Any]] | None = None,
+    evaluations: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
     """Every trigger path with its status and its sources' state, each error with its reason, last
-    attempt and fix (#2637): the same status and text the Signal sources page reads. Pure."""
+    attempt and fix (#2637): the same status and text the Signal sources page reads. Pure.
+
+    With *activity* (``ctem_signals.activity_by_path``), each path also carries ``count_30d``,
+    ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
+    and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
+    """
     from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
+    from app.services.ctem_signals import silent_reason, source_activity
 
     paths: list[dict[str, Any]] = []
     for path in PATH_SOURCES:
         if trigger_path and path != trigger_path:
             continue
         sources = path_sources(path, bound)
-        paths.append(
-            {
-                "path": path,
-                "status": path_status(sources),
-                "sources_in_error": sum(int(s.get("error_count") or 0) for s in sources),
-                "sources": [
-                    {
-                        "key": s["key"],
-                        "provider": s["provider"],
-                        "kind": s["kind"],
-                        "state": source_state(s),
-                        **({"errors": s["errors"]} if s.get("errors") else {}),
-                    }
-                    for s in sources
-                ],
-            }
-        )
+        seen = [source_activity(path, s, by_source) if by_source is not None else {} for s in sources]
+        row: dict[str, Any] = {
+            "path": path,
+            "status": path_status(sources),
+            "sources_in_error": sum(int(s.get("error_count") or 0) for s in sources),
+            "sources": [
+                {
+                    "key": s["key"],
+                    "provider": s["provider"],
+                    "kind": s["kind"],
+                    "state": source_state(s),
+                    **({"errors": s["errors"]} if s.get("errors") else {}),
+                    **act,
+                }
+                for s, act in zip(sources, seen, strict=True)
+            ],
+        }
+        if activity is not None:
+            here = activity.get(path) or {}
+            row["count_30d"] = int(here.get("count_30d") or 0)
+            row["last_signal_at"] = here.get("last_signal_at")
+            if not row["count_30d"] and (quiet or {}).get(path):
+                row["quiet_reason"] = (quiet or {})[path]
+            judged = {"id": path, "status": row["status"], "count_30d": row["count_30d"]}
+            judged["last_signal_at"] = row["last_signal_at"]
+            judged["sources"] = [{**s, **act} for s, act in zip(sources, seen, strict=True)]
+            row["silent_reason"] = silent_reason(judged, (evaluations or {}).get(path))
+        paths.append(row)
     return {"paths": paths}
 
 
@@ -576,6 +601,33 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal list failed", exc_info=True)
             return "Error: the signals could not be read right now. Say so; do not guess them."
 
+    async def _source_activity(db: Any) -> dict[str, Any]:
+        """The page's activity reads under the reader's scope (#3042), ``{}`` with no organization."""
+        from datetime import timedelta
+
+        from app.services import ctem_signal_purge
+        from app.services import ctem_signals as signals
+        from app.services.ctem_attack_surface import quiet_reasons
+        from app.services.ctem_inventory_staleness import last_outcome
+        from app.services.organizations import get_primary
+
+        primary = await get_primary(db)
+        if primary is None or scope is None:
+            return {}
+        whole, _block = await reader_scope(db, scope)
+        reader = None if whole else str(scope)
+        since = datetime.now(UTC) - timedelta(days=30)
+        job = await ctem_signal_purge.read_status() or {}
+        replaying = job.get("state") == "running" and bool(job.get("resync"))
+        return {
+            "activity": await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since),
+            "by_source": await signals.activity_by_source(
+                db, organization_id=primary.id, recorded_by=reader, since=since
+            ),
+            "quiet": await quiet_reasons(db, primary.id, resync_running=replaying),
+            "evaluations": {"stale_asset": await last_outcome()},
+        }
+
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
         from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources
@@ -587,7 +639,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         try:
             async with async_session() as db:
                 bound = await bound_sources(db, scope)
-            return _dump(signal_sources_report(bound, trigger_path))
+                seen = await _source_activity(db)
+            return _dump(signal_sources_report(bound, trigger_path, **seen))
         except Exception:
             logger.warning("CTEM signal sources list failed", exc_info=True)
             return "Error: the signal sources could not be read right now. Say so; do not guess their state."
@@ -665,8 +718,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name="list_ctem_signal_sources",
             description=(
-                "The trigger paths with their status and each source's state; a source in error carries "
-                "its reason, last attempt and fix, as the Signal sources page shows them."
+                "Trigger paths: status, 30-day activity, silent_reason; sources: state, errors (Signal sources page)."
             ),
             input_schema={
                 "type": "object",

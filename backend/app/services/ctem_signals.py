@@ -549,12 +549,24 @@ async def list_signals(
 
 
 #: The dimensions ``count_signals`` groups by (#2830).
-COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source")
+COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour")
 
 
 def _reason_code_column() -> Any:
     """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided)."""
     return CtemSignal.decision["reason_code"].as_string()
+
+
+def _decided_at_column() -> Any:
+    """When the gate wrote the signal's latest decision (``decision.decided_at``, ISO 8601), ``NULL`` before one."""
+    from sqlalchemy import DateTime
+
+    return cast(CtemSignal.decision["decided_at"].as_string(), DateTime(timezone=True))
+
+
+def _decided_hour_column() -> Any:
+    """The UTC hour of the latest gate decision (#3042): decisions per hour, by state and reason code."""
+    return func.date_trunc("hour", func.timezone("UTC", _decided_at_column()))
 
 
 async def count_signals(
@@ -569,11 +581,14 @@ async def count_signals(
     reason_code: str | None = None,
     since: datetime | None = None,
     cve: str | None = None,
+    decided_since: datetime | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
 
     Same visibility and filters as :func:`list_signals`; rows sorted by count, the largest first.
-    A signal the gate has not decided yet counts under ``reason_code`` ``None``.
+    A signal the gate has not decided yet counts under ``reason_code`` ``None``. ``decided_hour``
+    and *decided_since* read the latest decision only (#3042): a signal decided twice counts once,
+    at its last decision; there is no transition history.
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
@@ -587,6 +602,7 @@ async def count_signals(
         "state": CtemSignal.state,
         "reason_code": _reason_code_column(),
         "source": CtemSignal.source_provider,
+        "decided_hour": _decided_hour_column(),
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
@@ -602,10 +618,15 @@ async def count_signals(
         statement = statement.where(CtemSignal.last_seen_at >= since)
     if cve and cve.strip():
         statement = statement.where(cve_condition(cve))
+    if decided_since is not None:
+        statement = statement.where(_decided_at_column() >= decided_since)
     rows: list[dict[str, Any]] = []
     for record in (await db.execute(statement.group_by(*chosen))).all():
         *values, number = record
-        rows.append({**dict(zip(dimensions, values, strict=True)), "count": int(number)})
+        named = dict(zip(dimensions, values, strict=True))
+        if isinstance(named.get("decided_hour"), datetime):
+            named["decided_hour"] = named["decided_hour"].replace(tzinfo=UTC).isoformat()
+        rows.append({**named, "count": int(number)})
     rows.sort(key=lambda r: (-r["count"], [str(r[d]) for d in dimensions]))
     return sum(r["count"] for r in rows), rows
 
