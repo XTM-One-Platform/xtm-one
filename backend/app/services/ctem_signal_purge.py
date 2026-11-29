@@ -80,8 +80,10 @@ PAUSE_KEY = "ctem:signals:intake-paused"
 #: both every third of it (:func:`_heartbeat`), so a resync longer than this keeps them; a job whose
 #: process died stops refreshing, and both end within one TTL (the status then reads interrupted).
 PAUSE_TTL_SECONDS = 2 * 3600
-#: How often the resync progress is written to the status while entities are read, at most.
+#: How often the resync progress (and the refused replay's, #2959) is written to the status, at most.
 PROGRESS_WRITE_SECONDS = 5.0
+#: How long the job replays the refused signals before it leaves the rest to the background pass (#2959).
+REFUSED_REPLAY_BUDGET_SECONDS = 300.0
 #: The Redis key that keeps a second job out, and the one that holds the job status.
 JOB_LOCK_KEY = "ctem:signals:purge-job"
 STATUS_KEY = "ctem:signals:purge-status"
@@ -189,13 +191,16 @@ async def resume_intake() -> None:
         logger.warning("CTEM signal purge: intake pause not lifted in Redis (its TTL ends it)", exc_info=True)
 
 
-async def _replay_refused(sessions: Any) -> dict[str, int]:
+async def _replay_refused(
+    sessions: Any, *, progress: Callable[[int, int], Awaitable[None]] | None = None
+) -> dict[str, int]:
     """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``, ``left`` when any
-    stays kept for the next replay, #2849). Never raises."""
+    stays kept for the next replay, #2849). Never raises, never blocks the job (#2959): bounded by
+    :data:`REFUSED_REPLAY_BUDGET_SECONDS` and a deadline per entry, the rest left to the background pass."""
     from app.services import ctem_signal_refused
 
     try:
-        done = await ctem_signal_refused.replay(sessions)
+        done = await ctem_signal_refused.replay(sessions, progress=progress, budget=REFUSED_REPLAY_BUDGET_SECONDS)
     except Exception:
         logger.warning("CTEM signal purge: the refused signals were not replayed (the passes retry)", exc_info=True)
         return {}
@@ -725,14 +730,23 @@ async def run_job(
         # live delivery and the resync's replay of the same object meet on the same recorder and dedupe key.
         # The job lock still holds the scheduled passes and a second purge out until the job ends.
         await resume_intake()
-        # #2821: what the delete step refused is recorded now, before the resync.
-        status["steps"]["resume"]["state"] = "done"
-        status["steps"]["resume"]["counts"].update(await _replay_refused(sessions))
-        await _write_status(status)
+        # #2959: the status says so the moment intake runs again, never step purge with resume pending.
+        await mark("resume", "running")
+        # #2880 before #2821 (#2959): the handful of manual signals first, so a long refused replay never holds them.
         replayed: dict[str, int] = await _replay_manual(sessions) if keeping else {}
-        if not status["resync"]:
-            status["steps"]["resume"]["counts"].update(replayed)
-            await _write_status(status)
+        if replayed and (not status["resync"] or any(replayed.values())):
+            # On resume at once (with a resync, its step repeats them at its end, as before).
+            await mark("resume", "running", **replayed)
+        # #2821: what the delete step refused is recorded now, before the resync, its progress written as it goes.
+        written = {"at": 0.0}
+
+        async def refused_done(done_: int, total: int) -> None:
+            status["steps"]["resume"]["counts"]["progress"] = {"done": done_, "total": total}
+            if done_ >= total or time.monotonic() - written["at"] >= PROGRESS_WRITE_SECONDS:
+                written["at"] = time.monotonic()
+                await _write_status(status)
+
+        await mark("resume", "done", **await _replay_refused(sessions, progress=refused_done))
 
         if status["resync"]:
             await mark("resync", "running")
@@ -789,10 +803,17 @@ async def run_job(
         if not status["resync"] and not status["error"]:
             await _hold_recompute(sessions)
         await resume_intake()
-        if status["steps"]["resume"]["state"] != "done":
+        if status["steps"]["resume"]["state"] == "pending":
             # The job failed before step 2 lifted the pause: the refused signals are replayed now (#2821).
             status["steps"]["resume"]["counts"].update(await _replay_refused(sessions))
-        status["steps"]["resume"]["state"] = "done"
+        # A resume cut while it replayed (#2959) closes too: intake runs again, what it did not reach the
+        # background pass replays. A resume that failed on its own says so.
+        if status["steps"]["resume"]["state"] != "failed":
+            status["steps"]["resume"]["state"] = "done"
+        # #2959: no step stays pending in an ended job: one the job never reached is skipped.
+        for name in STEPS:
+            if status["steps"][name]["state"] == "pending":
+                status["steps"][name]["state"] = "skipped"
         status["step"] = "resume"
         status["state"] = "failed" if status["error"] else "done"
         status["finished_at"] = _now()

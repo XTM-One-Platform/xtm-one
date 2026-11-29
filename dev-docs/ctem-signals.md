@@ -676,6 +676,12 @@ order:
    entry); any other failure (database, lock timeout, scope gate, publish) keeps it,
    counted `left`, for the next replay within the 7 days (#2849). A store that is full
    or unreachable falls back to the retryable refusal. No agent files a retry work item: none has a consumer.
+   The replay never blocks the job (#2959): the status reads `step` `resume`, `resume` `running`
+   the moment intake reopens; the manual snapshot (#2880) is replayed first; the refused replay
+   writes `resume.counts.progress` (`{done, total}`, at most every 5 s), cuts a recording past
+   30 s (`ENTRY_TIMEOUT_SECONDS`, counted `left`) and stops after 300 s
+   (`REFUSED_REPLAY_BUDGET_SECONDS`), the rest kept for the background pass. An ended job
+   holds no `pending` or `running` step: one it never reached reads `skipped`.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
    the whole job (`ctem_signal_purge.job_running`: a job of this process, the
@@ -782,8 +788,9 @@ the job before any delete. Once intake reopens the job records them again
 through `record_signal`, as the recorder did, so the scope gate opens or joins
 their case as for a live record; the replayed signal names nothing of the
 purge. `purge.counts.manual_kept`, then `manual_replayed`,
-`manual_not_replayed` and `manual_left` on the resync step (or on resume
-without a resync); what is left the background pass replays. With
+`manual_not_replayed` and `manual_left` on the resume step as soon as they are
+replayed, before the refused signals (#2959), and again on the resync step when
+the job resyncs; what is left the background pass replays. With
 `keep_manual` false they are dropped and `purge.counts.manual_dropped` says
 how many. `purge.removed_case_ids` lists the deleted case ids by trigger path
 (at most 500 per path; `counts.cases` is the total). Every deleted case keeps
