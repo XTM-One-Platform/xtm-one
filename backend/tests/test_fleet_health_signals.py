@@ -232,7 +232,7 @@ def test_a_report_with_no_finding_is_healthy():
 
 def test_every_kind_has_a_fix_and_advice():
     assert set(signals.FINDING_FIX) == set(signals.FINDING_ADVICE)
-    assert set(signals.FINDING_FIX.values()) <= {signals.FIX_AUTO, signals.FIX_OWNER}
+    assert set(signals.FINDING_FIX.values()) <= {signals.FIX_AUTO, signals.FIX_OWNER, signals.FIX_REMIND}
     # The only safe fix the orchestrator applies by itself.
     assert [k for k, v in signals.FINDING_FIX.items() if v == signals.FIX_AUTO] == ["orphaned_claim"]
 

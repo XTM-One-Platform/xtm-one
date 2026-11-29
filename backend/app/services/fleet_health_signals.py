@@ -31,6 +31,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   The one SAFE fix: :func:`apply_safe_fixes` releases it with the platform's own
   sweep (``work_item.release_ended_run_claims``), scoped to those runs.
 * ``past_due``, ``blocked_without_blocker``: open items nothing will move.
+* ``decision_past_due``: an open decision (``needs_human``) past its due date. Its
+  card is the decision: the platform reminds its recipient once per due date
+  (:mod:`app.services.work_item_past_due`), so the fix is ``remind``, never a
+  second decision card about the first one.
 * ``not_picked_up``: an open, due item no inbox will take: no owner, an owner
   with no work-item inbox, or an owner whose inboxes all filter it out (its
   correlation prefix or priority), read with the dispatch's own rule
@@ -105,9 +109,12 @@ SPIKE_MIN_TOKENS = 200_000
 MAX_EVIDENCE = 20
 
 #: How each kind is fixed: ``auto`` (the orchestrator applies it, safe and
-#: reversible), ``owner`` (the fleet's owner decides).
+#: reversible), ``owner`` (the fleet's owner decides), ``remind`` (the evidence
+#: is a person's open decision: its own card is the only decision and the
+#: platform reminds its recipient; never a new decision card about it).
 FIX_AUTO = "auto"
 FIX_OWNER = "owner"
+FIX_REMIND = "remind"
 FINDING_FIX: dict[str, str] = {
     "member_failing": FIX_OWNER,
     "member_disabled": FIX_OWNER,
@@ -115,11 +122,12 @@ FINDING_FIX: dict[str, str] = {
     "assignment_silent": FIX_OWNER,
     "orphaned_claim": FIX_AUTO,
     "past_due": FIX_OWNER,
+    "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
-    "decision_unseen": FIX_OWNER,
-    "decision_recipient_inactive": FIX_OWNER,
+    "decision_unseen": FIX_REMIND,
+    "decision_recipient_inactive": FIX_REMIND,
     "wait_cycle": FIX_OWNER,
     "blocked_chain_stalled": FIX_OWNER,
     "disabled_owner": FIX_OWNER,
@@ -137,6 +145,10 @@ FINDING_ADVICE: dict[str, str] = {
     "assignment_silent": "A due slot did not fire: check the scheduler and the activation gate.",
     "orphaned_claim": "Released by the platform's claim sweep: the item goes back to its owner's inbox.",
     "past_due": "Move the due date or hand the item to someone who can finish it.",
+    "decision_past_due": (
+        "The decision's own card is the decision and its recipient was reminded: file no decision item about it; "
+        "mention it in the advisory with a link to the card."
+    ),
     "not_picked_up": (
         "Give it an owner whose work-item inbox takes its correlation key and priority, or widen that "
         "inbox; cancel it when nobody needs it."
@@ -549,13 +561,24 @@ async def _work_item_findings(
     )
     if orphaned:
         out.append(_finding("orphaned_claim", f"{len(orphaned)} item(s) held by a run that ended", orphaned))
-    past_due = (
-        (await db.execute(select(WorkItem.id).where(scope, WorkItem.due_at.isnot(None), WorkItem.due_at < now)))
-        .scalars()
-        .all()
-    )
+    overdue = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.needs_human).where(scope, WorkItem.due_at.isnot(None), WorkItem.due_at < now)
+        )
+    ).all()
+    past_due = [wid for wid, human in overdue if not human]
     if past_due:
         out.append(_finding("past_due", f"{len(past_due)} open item(s) past their due date", past_due))
+    # A person's open decision past its due date: its card is the decision (remind, never a new card).
+    decisions_due = [wid for wid, human in overdue if human]
+    if decisions_due:
+        out.append(
+            _finding(
+                "decision_past_due",
+                f"{len(decisions_due)} open decision(s) past their due date, their recipients reminded",
+                decisions_due,
+            )
+        )
     stranded = await _not_picked_up(db, scope, now)
     if stranded:
         out.append(

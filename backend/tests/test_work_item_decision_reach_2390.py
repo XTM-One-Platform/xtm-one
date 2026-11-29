@@ -557,9 +557,10 @@ async def test_opening_a_gate_stamps_it_once(monkeypatch):
 # -- Fleet health ----------------------------------------------------------------------
 
 
-def test_the_two_findings_are_owner_fixes_with_advice():
+def test_the_two_findings_are_reminders_with_advice():
+    # #3085: the evidence is an open decision, so the fix is a reminder, never a second card.
     for kind in ("decision_unseen", "decision_recipient_inactive"):
-        assert signals.FINDING_FIX[kind] == signals.FIX_OWNER
+        assert signals.FINDING_FIX[kind] == signals.FIX_REMIND
         assert "recipient" in signals.FINDING_ADVICE[kind]
 
 
