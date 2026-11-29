@@ -311,5 +311,7 @@ async def test_a_step_cut_under_the_job_closes_with_it(job: dict[str, Any], monk
     with pytest.raises(asyncio.CancelledError):
         await purge.run_job(status, ADMIN, sessions=_sessions, resync=_cut)
     assert status["steps"]["resync"]["state"] == "failed"
-    assert status["state"] == "failed" and status["error"] == "resync: stopped before its end"
+    # #2996: a cancellation is named as the platform restart it is, with the routes it did not reach.
+    assert status["state"] == "failed"
+    assert status["error"].startswith("resync: stopped by a platform restart before its end; routes not reached: ")
     assert all(step["state"] != "running" for step in status["steps"].values())

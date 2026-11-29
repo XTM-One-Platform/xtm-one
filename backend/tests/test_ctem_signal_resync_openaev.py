@@ -174,7 +174,7 @@ async def test_a_failed_findings_route_leaves_the_other_routes_going(monkeypatch
     async def _ok(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
         return {"read": 0, "recorded": 0, "errors": []}
 
-    async def _world(sessions: Any, *, windows: Any) -> dict[str, Any]:
+    async def _world(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         return {}
 
     async def _boom(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
