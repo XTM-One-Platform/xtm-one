@@ -36,7 +36,7 @@ export function ValidationSampleCard() {
   const groups = openaevGroups(groupsQuery.data?.items);
   const saved = context?.profile.validation_sample_groups ?? [];
   const savedByPlatform = Object.fromEntries(saved.map((g) => [g.platform, g.asset_group_id])) as Partial<Record<Platform, string>>;
-  const next = draft ? samplesOf(draft, groups) : null;
+  const next = draft ? samplesOf(draft, groups, saved) : null;
   const dirty = next !== null && JSON.stringify(next.map((g) => [g.platform, g.asset_group_id])) !== JSON.stringify(saved.map((g) => [g.platform, g.asset_group_id]));
 
   const onSave = () => {

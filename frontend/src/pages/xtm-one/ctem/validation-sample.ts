@@ -21,12 +21,21 @@ export function openaevGroups(groups: readonly AssetGroupRecord[] | undefined): 
   return out;
 }
 
-/** The saved list from a per-platform draft: one entry per platform set, its name kept. */
-export function samplesOf(draft: Partial<Record<SamplePlatform, string>>, groups: Map<string, AssetGroupRecord>): ValidationSampleGroup[] {
+/**
+ * The saved list from a per-platform draft: one entry per platform set, its name kept. The name is the inventory's,
+ * else the one already saved for that group (#3037: a group not synced yet, or gone from OpenAEV, keeps its name),
+ * else empty.
+ */
+export function samplesOf(
+  draft: Partial<Record<SamplePlatform, string>>,
+  groups: Map<string, AssetGroupRecord>,
+  saved: readonly ValidationSampleGroup[],
+): ValidationSampleGroup[] {
+  const savedNames = new Map(saved.filter((g) => g.name).map((g) => [g.asset_group_id, g.name]));
   return VALIDATION_SAMPLE_PLATFORMS.flatMap((platform) => {
     const id = draft[platform];
     if (!id || id === NO_SAMPLE_GROUP) return [];
-    return [{ platform, asset_group_id: id, name: groups.get(id)?.name ?? "" }];
+    return [{ platform, asset_group_id: id, name: groups.get(id)?.name || savedNames.get(id) || "" }];
   });
 }
 
