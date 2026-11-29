@@ -37,7 +37,7 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _existing(conn) -> set[str]:
+def _existing(conn: sa.engine.Connection) -> set[str]:
     inspector = sa.inspect(conn)
     if not inspector.has_table(_TABLE):
         return set()

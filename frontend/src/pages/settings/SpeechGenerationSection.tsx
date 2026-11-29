@@ -36,6 +36,8 @@ import { sortWithinGroups } from "@/lib/select-options";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider, SpeechVoice } from "@/types";
 
+import { fallbackChoice, keptFallback, MediaFallbackField, MediaFallbackSummary, savedFallback } from "./MediaFallbackField";
+
 const DEFAULT_VOICE = "__default__";
 
 function voiceOption(voice: SpeechVoice): SelectOption {
@@ -70,6 +72,8 @@ export function SpeechGenerationSection({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [voiceDraft, setVoiceDraft] = useState("");
+  const [fallbackDraft, setFallbackDraft] = useState("");
+  const [fallbackVoiceDraft, setFallbackVoiceDraft] = useState("");
   // The lock arrives with the config, after a Configure click may have opened the form.
   useEffect(() => {
     if (envLocked) setEditing(false);
@@ -90,6 +94,14 @@ export function SpeechGenerationSection({
     editing,
   );
   const voices = voicesQuery.data?.voices ?? [];
+  const fallbackPicked = fallbackChoice(options, fallbackDraft);
+  const fallbackVoicesQuery = useSpeechVoices(
+    fallbackPicked.model ? fallbackPicked.providerId : null,
+    fallbackPicked.model || null,
+    editing && !!fallbackPicked.model,
+  );
+  const fallbackVoices = fallbackVoicesQuery.data?.voices ?? [];
+  const savedFallbackChoice = savedFallback(gaConfig?.speech_fallback_model, gaConfig?.speech_fallback_provider_id);
   const configuredProvider = providerDisplayName(
     gaConfig?.speech_provider ?? options.find((m) => m.model === current)?.provider ?? "",
     gaConfig?.speech_provider_id ?? null,
@@ -99,6 +111,8 @@ export function SpeechGenerationSection({
   const startEditing = () => {
     setDraft(modelChoiceValue(gaConfig?.speech_model, gaConfig?.speech_provider_id));
     setVoiceDraft(gaConfig?.speech_voice ?? "");
+    setFallbackDraft(savedFallbackChoice);
+    setFallbackVoiceDraft(gaConfig?.speech_fallback_voice ?? "");
     setEditing(true);
     void refreshModels();
     void queryClient.invalidateQueries({ queryKey: ["speech-voices"] });
@@ -113,6 +127,9 @@ export function SpeechGenerationSection({
         speech_provider_id: model ? providerId ?? draftMatch?.provider_id ?? null : null,
         speech_model: model || "",
         speech_voice: model ? voiceDraft.trim() : "",
+        speech_fallback_model: fallbackPicked.model,
+        speech_fallback_provider_id: fallbackPicked.providerId,
+        speech_fallback_voice: fallbackPicked.model ? fallbackVoiceDraft.trim() : "",
       },
       { onSuccess: () => setEditing(false) },
     );
@@ -165,6 +182,12 @@ export function SpeechGenerationSection({
                         })
                       : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
+                <MediaFallbackSummary
+                  model={gaConfig?.speech_fallback_model}
+                  providerId={gaConfig?.speech_fallback_provider_id}
+                  providers={providers}
+                  models={options}
+                />
               </div>
             </div>
             {current ? (
@@ -197,8 +220,15 @@ export function SpeechGenerationSection({
                   pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
                   value={draft || "__none__"}
                   onValueChange={(v) => {
-                    setDraft(v === "__none__" ? "" : v);
+                    const next = v === "__none__" ? "" : v;
+                    setDraft(next);
                     setVoiceDraft("");
+                    // The default is never its own fallback: a fallback the new default takes is cleared.
+                    const kept = keptFallback(next, fallbackDraft);
+                    if (kept !== fallbackDraft) {
+                      setFallbackDraft(kept);
+                      setFallbackVoiceDraft("");
+                    }
                   }}
                 />
               </div>
@@ -241,10 +271,62 @@ export function SpeechGenerationSection({
                   )}
                 </div>
               )}
+              <MediaFallbackField
+                id={`${fieldId}-speech-fallback`}
+                models={options}
+                providers={providers}
+                defaultChoice={draft}
+                value={fallbackDraft}
+                onValueChange={(v) => {
+                  setFallbackDraft(v);
+                  setFallbackVoiceDraft("");
+                }}
+              />
+              {fallbackPicked.model && (
+                <div className="space-y-2">
+                  <label htmlFor={`${fieldId}-speech-fallback-voice`} className="content-base font-medium text-default-primary">
+                    {t_i18n("Fallback voice")}
+                  </label>
+                  <p id={`${fieldId}-speech-fallback-voice-hint`} className="content-compact text-default-secondary">
+                    {fallbackVoicesQuery.isLoading
+                      ? t_i18n("Reading the voices of this model...")
+                      : t_i18n("The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.")}
+                  </p>
+                  {fallbackVoices.length > 0 ? (
+                    <SearchableSelect
+                      id={`${fieldId}-speech-fallback-voice`}
+                      aria-label={t_i18n("Fallback voice")}
+                      aria-describedby={`${fieldId}-speech-fallback-voice-hint`}
+                      options={sortWithinGroups(fallbackVoices.map(voiceOption), (v) => v.group, (v) => v.label, locale)}
+                      sort={false}
+                      pinned={[
+                        { value: DEFAULT_VOICE, label: t_i18n("Default") },
+                        ...(fallbackVoiceDraft && !fallbackVoices.some((v) => v.id === fallbackVoiceDraft)
+                          ? [{ value: fallbackVoiceDraft, label: fallbackVoiceDraft }]
+                          : []),
+                      ]}
+                      pinnedGroup={t_i18n("Defaults")}
+                      value={fallbackVoiceDraft || DEFAULT_VOICE}
+                      onValueChange={(v) => setFallbackVoiceDraft(v === DEFAULT_VOICE ? "" : v)}
+                    />
+                  ) : (
+                    <Input aria-label={t_i18n("Fallback voice")}
+                      id={`${fieldId}-speech-fallback-voice`}
+                      aria-describedby={`${fieldId}-speech-fallback-voice-hint`}
+                      value={fallbackVoiceDraft}
+                      maxLength={200}
+                      disabled={fallbackVoicesQuery.isLoading}
+                      onChange={(e) => setFallbackVoiceDraft(e.target.value)}
+                    />
+                  )}
+                </div>
+              )}
               <SettingsSaveBar
                 dirty={
                   draft !== modelChoiceValue(gaConfig?.speech_model, gaConfig?.speech_provider_id)
                   || voiceDraft !== (gaConfig?.speech_voice ?? "")
+                  || fallbackDraft !== savedFallbackChoice
+                  || fallbackVoiceDraft !== (gaConfig?.speech_fallback_voice ?? "")
                 }
                 saving={updateGAConfig.isPending}
                 onSave={save}

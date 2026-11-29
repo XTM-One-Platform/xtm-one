@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from typing import Any, TypedDict
 
 from fastapi import HTTPException
 
@@ -29,15 +29,34 @@ _LISTING = {
 _LABEL = {IMAGE: "image", SPEECH: "speech", MUSIC: "music"}
 
 
-def media_fallback_fields(ps: Any) -> dict[str, str | None]:
+class MediaFallbackFields(TypedDict):
+    """The fallback fields of the config response, typed so a ``**`` spread type-checks."""
+
+    image_fallback_provider_id: str | None
+    image_fallback_model: str | None
+    speech_fallback_provider_id: str | None
+    speech_fallback_model: str | None
+    speech_fallback_voice: str | None
+    music_fallback_provider_id: str | None
+    music_fallback_model: str | None
+
+
+def _text(ps: Any, field: str) -> str | None:
+    value = getattr(ps, field, None) if ps else None
+    return str(value) if value else None
+
+
+def media_fallback_fields(ps: Any) -> MediaFallbackFields:
     """The fallback fields of the config response, ``None`` when unset (or with no settings row)."""
-    fields: dict[str, str | None] = {}
-    for kind in KINDS:
-        provider_id = getattr(ps, f"{kind}_fallback_provider_id", None) if ps else None
-        fields[f"{kind}_fallback_provider_id"] = str(provider_id) if provider_id else None
-        fields[f"{kind}_fallback_model"] = (getattr(ps, f"{kind}_fallback_model", None) if ps else None) or None
-    fields["speech_fallback_voice"] = (getattr(ps, "speech_fallback_voice", None) if ps else None) or None
-    return fields
+    return MediaFallbackFields(
+        image_fallback_provider_id=_text(ps, "image_fallback_provider_id"),
+        image_fallback_model=_text(ps, "image_fallback_model"),
+        speech_fallback_provider_id=_text(ps, "speech_fallback_provider_id"),
+        speech_fallback_model=_text(ps, "speech_fallback_model"),
+        speech_fallback_voice=_text(ps, "speech_fallback_voice"),
+        music_fallback_provider_id=_text(ps, "music_fallback_provider_id"),
+        music_fallback_model=_text(ps, "music_fallback_model"),
+    )
 
 
 def _parsed_id(raw: str | None, kind: str) -> uuid.UUID | None:

@@ -3495,7 +3495,7 @@ def build_video_studio_tools(
 
     async def _preview_on_fallback(
         failure: BaseException, failed: Any, uid: Any, text: str, style: Any, speed: Any, path: str, lexicon: Any
-    ) -> tuple[Any, Any, list, Any] | None:
+    ) -> tuple[Any, Any, list[Any], Any] | None:
         """The preview spoken on the platform's speech fallback after *failure*: ``(target, voice, notes, probe)``."""
         from app.llm.media_fallback import SPEECH, is_fallback_failure, resolve_fallback
         from app.services.video_studio import encoder

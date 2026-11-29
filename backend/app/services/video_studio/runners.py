@@ -2730,6 +2730,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             negative_prompt=params.get("negative_prompt"),
         )
     workdir = tempfile.mkdtemp(prefix="xtm-music-")
+    # A (path, take) pair on an extension or a pad, a take alone on a composition.
+    made_by: Any
     if padding:
         made_by = _padded(extending, target, Path(workdir))
     elif extending is not None:

@@ -1235,7 +1235,7 @@ async def build_image_generation_tool(
             )
 
     async def _image_on_fallback(
-        failure: BaseException, prompt: str, size: str, pictures: list, mask: object
+        failure: BaseException, prompt: str, size: str, pictures: list[Any], mask: object
     ) -> tuple[bytes, str] | None:
         """The image drawn on the platform's image fallback after *failure* (#3020): ``(bytes, model)``, else ``None``.
 
@@ -1254,9 +1254,12 @@ async def build_image_generation_tool(
         _choice, (fb_provider, fb_model) = found
 
         async def draw_fallback() -> bytes:
+            drawn: bytes
             if pictures:
-                return await fb_provider.edit_image(prompt, pictures, mask=mask, model=fb_model, size=size)
-            return await fb_provider.generate_image(prompt, model=fb_model, size=size)
+                drawn = await fb_provider.edit_image(prompt, pictures, mask=mask, model=fb_model, size=size)
+            else:
+                drawn = await fb_provider.generate_image(prompt, model=fb_model, size=size)
+            return drawn
 
         try:
             return await draw_retrying(draw_fallback, deadline=current_tool_deadline()), fb_model

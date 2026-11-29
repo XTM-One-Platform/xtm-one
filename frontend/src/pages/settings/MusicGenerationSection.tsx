@@ -35,6 +35,8 @@ import { useFormatter } from "@/i18n";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider } from "@/types";
 
+import { fallbackChoice, keptFallback, MediaFallbackField, MediaFallbackSummary, savedFallback } from "./MediaFallbackField";
+
 export function MusicGenerationSection({
   gaConfig,
   providers,
@@ -55,6 +57,7 @@ export function MusicGenerationSection({
   const updateGAConfig = useUpdateGeneralAssistantConfig();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [fallbackDraft, setFallbackDraft] = useState("");
   // The lock arrives with the config, after a Configure click may have opened the form.
   useEffect(() => {
     if (envLocked) setEditing(false);
@@ -68,8 +71,11 @@ export function MusicGenerationSection({
   );
   const fallbackProvider = !current && options[0] ? providerDisplayName(options[0].provider, options[0].provider_id ?? null, providers) : null;
 
+  const savedFallbackChoice = savedFallback(gaConfig?.music_fallback_model, gaConfig?.music_fallback_provider_id);
+
   const save = () => {
     const { model, providerId } = parseModelChoice(draft || "");
+    const fallback = fallbackChoice(options, fallbackDraft);
     const matched = model
       ? options.find((m) => m.model === model && (m.provider_id ?? null) === providerId) ?? options.find((m) => m.model === model)
       : undefined;
@@ -79,6 +85,8 @@ export function MusicGenerationSection({
         music_provider: model ? matched?.provider ?? "" : "",
         music_provider_id: model ? providerId ?? matched?.provider_id ?? null : null,
         music_model: model || "",
+        music_fallback_model: fallback.model,
+        music_fallback_provider_id: fallback.providerId,
       },
       { onSuccess: () => setEditing(false) },
     );
@@ -106,6 +114,7 @@ export function MusicGenerationSection({
                 className="gap-1.5"
                 onClick={() => {
                   setDraft(modelChoiceValue(gaConfig?.music_model, gaConfig?.music_provider_id));
+                  setFallbackDraft(savedFallbackChoice);
                   setEditing(true);
                   void refreshModels();
                 }}
@@ -134,6 +143,12 @@ export function MusicGenerationSection({
                         })
                       : t_i18n('Click "Configure" to pick a default music model')}
                 </span>
+                <MediaFallbackSummary
+                  model={gaConfig?.music_fallback_model}
+                  providerId={gaConfig?.music_fallback_provider_id}
+                  providers={providers}
+                  models={options}
+                />
               </div>
             </div>
             {current && (
@@ -160,10 +175,26 @@ export function MusicGenerationSection({
                 providers={providers}
                 pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
                 value={draft || "__none__"}
-                onValueChange={(v) => setDraft(v === "__none__" ? "" : v)}
+                onValueChange={(v) => {
+                  const next = v === "__none__" ? "" : v;
+                  setDraft(next);
+                  // The default is never its own fallback: a fallback the new default takes is cleared.
+                  setFallbackDraft(keptFallback(next, fallbackDraft));
+                }}
+              />
+              <MediaFallbackField
+                id={`${fieldId}-music-fallback`}
+                models={options}
+                providers={providers}
+                defaultChoice={draft}
+                value={fallbackDraft}
+                onValueChange={setFallbackDraft}
               />
               <SettingsSaveBar
-                dirty={draft !== modelChoiceValue(gaConfig?.music_model, gaConfig?.music_provider_id)}
+                dirty={
+                  draft !== modelChoiceValue(gaConfig?.music_model, gaConfig?.music_provider_id)
+                  || fallbackDraft !== savedFallbackChoice
+                }
                 saving={updateGAConfig.isPending}
                 onSave={save}
                 onCancel={() => setEditing(false)}
