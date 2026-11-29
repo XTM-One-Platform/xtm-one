@@ -100,10 +100,15 @@ class _Resp:
 
 
 class _Api:
-    """GET answers the stored payload, PUT records the body it receives."""
+    """GET answers the stored payload, PUT records the body and answers it saved.
 
-    def __init__(self, stored: Any) -> None:
+    ``put_answer`` replaces the PUT answer: the old payload (a 200 that applied
+    nothing), a new version under another id, or ``{}`` (no payload in the answer).
+    """
+
+    def __init__(self, stored: Any, put_answer: Any = None) -> None:
         self.stored = stored
+        self.put_answer = put_answer
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(
@@ -112,7 +117,9 @@ class _Api:
         self.calls.append({"method": method, "path": path, "json": kw.get("json"), "kw": kw})
         if method == "get":
             return _Resp(self.stored), None
-        return _Resp({}), None
+        if self.put_answer is not None:
+            return _Resp(self.put_answer), None
+        return _Resp({**(kw.get("json") or {}), "payload_id": "p1"}), None
 
 
 async def _call(monkeypatch: pytest.MonkeyPatch, api: Any, **arguments: Any) -> Any:
@@ -212,6 +219,53 @@ async def test_a_blank_platform_list_keeps_the_stored_platforms(monkeypatch):
     result = await _call(monkeypatch, api, config='{"payload_platforms": []}')
     assert not result.is_error, result.content
     assert _put(api)["payload_platforms"] == ["Windows"]
+
+
+async def test_a_200_with_the_old_payload_is_reported_as_not_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _Api(STORED, put_answer=STORED)
+    result = await _call(monkeypatch, api, description="New text")
+    assert result.is_error, result.content
+    assert "without applying it" in result.content
+    assert "'New text'" in result.content
+    assert "'Old text'" in result.content
+    assert "Updated payload" not in result.content
+
+
+async def test_an_answer_without_a_payload_is_checked_by_a_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _Api(STORED, put_answer={})
+    result = await _call(monkeypatch, api, description="New text")
+    assert result.is_error, result.content
+    assert [c["method"] for c in api.calls] == ["get", "put", "get"]
+    assert "'Old text'" in result.content
+
+
+async def test_a_new_version_names_the_new_payload_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    version = {**STORED, "payload_id": "p2", "payload_description": "New text", "payload_version": "1.1.0"}
+    api = _Api(STORED, put_answer=version)
+    result = await _call(monkeypatch, api, description="New text")
+    assert not result.is_error, result.content
+    assert "Saved as a new version: payload p2 (version 1.1.0)" in result.content
+    assert "payload p1 is kept unchanged" in result.content
+    assert "Updated payload p1" not in result.content
+
+
+async def test_an_applied_update_in_place_reports_the_same_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _Api(STORED)
+    result = await _call(monkeypatch, api, description="New text")
+    assert not result.is_error, result.content
+    assert result.content == "Updated payload p1."
+
+
+def test_a_threat_arsenal_update_names_the_new_payload_version() -> None:
+    from app.integrations.providers.openaev.threat_arsenal import _new_payload_version_line
+
+    before = {"action_payload": {"payload_id": "p1"}}
+    after = {"action_payload": {"payload_id": "p2"}}
+    line = _new_payload_version_line(before, after)
+    assert "now runs payload p2" in line
+    assert "payload p1 is kept unchanged" in line
+    assert _new_payload_version_line(before, before) == ""
+    assert _new_payload_version_line({}, after) == ""
 
 
 def test_a_stored_null_expectation_list_is_sent_empty():

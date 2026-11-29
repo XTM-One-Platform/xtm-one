@@ -297,6 +297,49 @@ def payload_update_body(stored: Any, changes: dict[str, Any]) -> tuple[dict[str,
     return body, ""
 
 
+def _json_object(resp: Any) -> dict[str, Any]:
+    """The JSON object an OpenAEV answer carries; an empty dict when it carries none."""
+    try:
+        data = resp.json()
+    except (ValueError, AttributeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def payload_update_outcome(payload_id: str, requested: dict[str, Any], answered: dict[str, Any]) -> str:
+    """What a payload PUT did, read from the payload OpenAEV answered (xtm-one #3092).
+
+    With its catalogue preview on, OpenAEV saves a content change of a local
+    payload as a NEW version (a new payload id, the injector contract moved to
+    it) and leaves the requested payload untouched, still answering 200. The
+    answered id is therefore the payload to use from now on. A field the caller
+    sent that the answered payload does not hold means nothing was applied: the
+    answer is an error quoting both values, never a success.
+    """
+    saved_id = str(answered.get("payload_id") or "")
+    unchanged = [
+        f"{key}: sent {value!r}, OpenAEV holds {answered.get(key)!r}"
+        for key, value in requested.items()
+        if isinstance(value, (str, int, float, bool)) and key in answered and answered.get(key) != value
+    ]
+    if unchanged:
+        target = saved_id or payload_id
+        return (
+            f"Error: OpenAEV answered the update of payload {payload_id} without "
+            f"applying it (payload {target} read after the call): " + "; ".join(unchanged)
+        )
+    if saved_id and saved_id != payload_id:
+        version = answered.get("payload_version")
+        label = f" (version {version})" if version else ""
+        return (
+            f"Saved as a new version: payload {saved_id}{label}. OpenAEV versions a "
+            f"local payload on a content change: payload {payload_id} is kept "
+            f"unchanged and its injector contract now runs {saved_id}. Use "
+            f"{saved_id} from now on; another update of {payload_id} adds one more version."
+        )
+    return f"Updated payload {payload_id}."
+
+
 def readiness_line(answer: Any) -> str:
     """Why OpenAEV holds an atomic test back from launch, from its read or write answer.
 
@@ -746,6 +789,7 @@ def register(
             )
             if cur_err or current is None:
                 return cur_err or "Could not read the payload before the update."
+            requested = dict(body)
             body, refusal = payload_update_body(current.json(), body)
             if refusal:
                 return refusal
@@ -755,7 +799,23 @@ def register(
             )
             if err:
                 return err
-            return f"Updated payload {payload_id}."
+            answered = _json_object(resp)
+            if not answered.get("payload_id"):
+                reread, reread_err = await _api(
+                    base_url,
+                    headers,
+                    "get",
+                    f"/api/payloads/{payload_id}",
+                    "get payload",
+                )
+                if reread_err or reread is None:
+                    return (
+                        f"OpenAEV accepted the update of payload {payload_id} but "
+                        "the payload could not be read back, so the change is not "
+                        f"confirmed: {reread_err or 'no answer'}"
+                    )
+                answered = _json_object(reread)
+            return payload_update_outcome(payload_id, requested, answered)
 
         if action == "delete":
             if not payload_id:
