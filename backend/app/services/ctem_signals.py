@@ -323,8 +323,13 @@ async def record_signal(
     recorded_via: str,
     recorded_by: str,
     now: datetime | None = None,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
 ) -> tuple[CtemSignal, bool]:
     """Record *signal* once per recorder and dedupe key; ``(row, created)``. The caller commits.
+
+    *recorded_by_agent_id* and *recorded_by_run_id* name the agent and the run that recorded it
+    through a tool (#2971): stored on the first sighting, never moved by a later one.
 
     The conflict scope holds the recorder: a caller never reaches, reads or
     overwrites a row another user or a listener recorded under the same key.
@@ -347,7 +352,12 @@ async def record_signal(
         from app.services import ctem_signal_refused
 
         kept = await ctem_signal_refused.keep(
-            organization_id, clean, recorded_via=recorded_via, recorded_by=_clean(recorded_by, 64) or SYSTEM_ACTOR
+            organization_id,
+            clean,
+            recorded_via=recorded_via,
+            recorded_by=_clean(recorded_by, 64) or SYSTEM_ACTOR,
+            recorded_by_agent_id=recorded_by_agent_id,
+            recorded_by_run_id=recorded_by_run_id,
         )
         raise SignalIntakePausedError(kept=kept)
     at = now or datetime.now(UTC)
@@ -371,6 +381,8 @@ async def record_signal(
         "state": "new",
         "recorded_via": recorded_via,
         "recorded_by": _clean(recorded_by, 64) or SYSTEM_ACTOR,
+        "recorded_by_agent_id": _clean(recorded_by_agent_id, 64) or None,
+        "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
         "updated_at": at,
     }
@@ -865,6 +877,13 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
         "decision": signal.decision,
         "case_id": str(signal.case_id) if signal.case_id else None,
         "recorded_via": signal.recorded_via,
+        # #2971: who recorded it (the user it was recorded for, the agent and the run of a tool call) and when.
+        "recorded_by": {
+            "user_id": signal.recorded_by,
+            "agent_id": signal.recorded_by_agent_id,
+            "run_id": signal.recorded_by_run_id,
+        },
+        "created_at": _iso(signal.created_at),
     }
 
 
