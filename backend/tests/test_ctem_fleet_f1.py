@@ -123,12 +123,21 @@ def test_the_spec_assignments_live_on_the_orchestrator() -> None:
         "Gate answered",
         "Loop reminder due",
         "Fleet run failed or orphaned",
+        "Fleet run left frictions undisposed",
     }
     # #1837: the loop orchestrator listens to its members' failed and orphaned runs, in batches.
     health = assignments["Fleet run failed or orphaned"]["trigger_config"]
     assert health["event"] == ["run.failed", "run.orphaned"]
     assert health["scope"] == "fleet"
     assert health["batch_window_seconds"] == 60
+    # #3093: the loop orchestrator routes its members' harness frictions to the gaps register.
+    frictions = assignments["Fleet run left frictions undisposed"]
+    assert frictions["trigger_type"] == "platform_event"
+    assert frictions["trigger_config"]["event"] == ["run.completed_with_undisposed_frictions"]
+    assert frictions["trigger_config"]["scope"] == "fleet"
+    assert frictions["trigger_config"]["batch_window_seconds"] > 0
+    assert "ctem:loop:harness-gaps" in frictions["prompt"]
+    assert "Never dispose a harness friction to a work item" in frictions["prompt"]
     # Staggered off the Monday 07:00 of the desks (#1832).
     assert assignments["Weekly threat sweep"]["trigger_config"] == {"cron": "30 6 * * 1"}
     assert assignments["Re-test due"]["trigger_type"] == "work_item"
@@ -338,3 +347,10 @@ def test_the_loop_reminder_carries_out_the_step_its_payload_names() -> None:
     assert "End on exactly one of" in prompt
     persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
     assert "carries that step as `action` in the timer payload" in persona
+
+
+def test_the_orchestrator_never_disposes_a_harness_friction_to_its_own_item() -> None:
+    """#3093: no inbox drains the Loop Orchestrator's queue; harness frictions go to the gaps register."""
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "Harness frictions (a tool missing, refused or wrong) are never disposed to a work item you own" in persona
+    assert "`ctem:loop:harness-gaps`" in persona

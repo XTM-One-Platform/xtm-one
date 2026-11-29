@@ -223,7 +223,10 @@ def build_friction_tools(
         except Exception as exc:
             logger.error("dispose_friction failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the friction was not disposed of. Please try again."
-        return f"Disposed of friction `{friction['id']}`:\n{_line(friction)}"
+        answer = f"Disposed of friction `{friction['id']}`:\n{_line(friction)}"
+        if friction.get("warning"):
+            answer += f"\nWarning: {friction['warning']}."
+        return answer
 
     async def _hidden_run(target_run: str) -> bool:
         from app.services.frictions import count_run_frictions

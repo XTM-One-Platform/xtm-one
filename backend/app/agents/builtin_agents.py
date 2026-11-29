@@ -3806,6 +3806,52 @@ CTEM_F1_ASSIGNMENTS.append(
     }
 )
 
+#: The loop orchestrator routes its fleet's harness frictions (#3093, fleet-design-practices step 3):
+#: a member run that ends with frictions undisposed wakes it once per burst, and each harness
+#: friction goes to the fleet's gaps register, never to a work item no inbox drains.
+CTEM_LOOP_FRICTIONS = "Fleet run left frictions undisposed"
+CTEM_LOOP_FRICTIONS_WINDOW_SECONDS = 120
+#: The CTEM loop's gaps register: one shared state entry, list ``gaps``, one item per harness gap.
+CTEM_LOOP_GAPS_KEY = "ctem:loop:harness-gaps"
+CTEM_F1_ASSIGNMENTS.append(
+    {
+        **_F1_RUN,
+        "name": CTEM_LOOP_FRICTIONS,
+        "description": (
+            "A run of a CTEM loop member ended with frictions undisposed: each one is classified, "
+            "and each harness friction is written to the fleet's gaps register."
+        ),
+        "trigger_type": "platform_event",
+        "trigger_config": {
+            "event": ["run.completed_with_undisposed_frictions"],
+            # Assignment runs only: a delegated child run's frictions are its parent's to dispose.
+            "filter": {"assignment_id": {"exists": True}},
+            "scope": "fleet",
+            "batch_window_seconds": CTEM_LOOP_FRICTIONS_WINDOW_SECONDS,
+        },
+        INHERIT_SWITCH_FROM_KEY: CTEM_F1_CASE_ASSIGNMENT["name"],
+        "max_iterations": 40,
+        "timeout_seconds": 600,
+        "prompt": (
+            "Runs of your fleet ended with frictions undisposed: the trigger below lists them "
+            "(run_id, agent_id, count, friction_ids). For each run, read its frictions with "
+            "list_frictions (run_id, undisposed true). Classify each one: harness (a tool missing, "
+            "refused or wrong, a sandbox or integration failure; unclear is harness), procedure, "
+            "knowledge, persona_prompt_trigger, or platform_acceptable. A harness friction goes to "
+            f"the fleet's gaps register, shared state `{CTEM_LOOP_GAPS_KEY}`: read it first with "
+            "get_shared_state (path `gaps`, where_json on the tool); a gap already listed for the "
+            "same tool gets update_json (count +1, last_seen, the run id), a new one append_json on "
+            "`gaps` with unique_by_json on `id` (id, tool, what in one line, evidence in one line, "
+            "first_seen, count 1). Then dispose_friction with friction_class harness, disposition "
+            f"shared_state, ref `{CTEM_LOOP_GAPS_KEY}`. Never dispose a harness friction to a work "
+            "item you or a member own: no inbox drains it and the gap would be lost. A "
+            "platform_acceptable friction (a rollout resume, a call's own wrong argument) is "
+            "disposed accepted. A friction the tool refuses to dispose stays as it is and is named "
+            "in your answer. End with one line per run: the run, its frictions and where each went."
+        ),
+    }
+)
+
 BUILTIN_ASSIGNMENTS.extend(CTEM_F1_ASSIGNMENTS)
 
 # Seeded switched off and left to an administrator: the seed never

@@ -2667,6 +2667,17 @@ assignment runs only, batched over 60 seconds, seeded off and switched with
 "Case opened or reopened". It reads the cause of a member's failed run and
 moves the case on or names what releases it; its own runs never wake it.
 
+It also carries "Fleet run left frictions undisposed" (#3093): a
+`platform_event` listener on `run.completed_with_undisposed_frictions`, scope
+`fleet`, assignment runs only, batched over 120 seconds, seeded off and switched with "Case opened
+or reopened". It classifies each friction of the member runs; a harness
+friction is written to the fleet's gaps register, shared state
+`ctem:loop:harness-gaps` (list `gaps`, one item per tool, count bumped on a
+repeat) and disposed `shared_state` with that key. No inbox drains the loop
+orchestrator's queue, so its persona never disposes a harness friction to a
+work item it owns (`dispose_friction` refuses it, see
+`dev-docs/reference/frictions.md`).
+
 The Threat Hunt Creator has two paths (#1837): with a person (chat or a
 transfer) it asks for the platform and has its hunt plan approved; consulted
 or delegated by an agent (the relevance analyst, the PIR desk orchestrator),

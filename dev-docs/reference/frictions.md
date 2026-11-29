@@ -231,7 +231,7 @@ id `shared_state`). No approval of any kind.
 |---|---|
 | `record_friction(what, where?, evidence?)` | Records a `manual` friction under the run's scope; the same friction twice in a run is counted |
 | `list_frictions(run_id?, agent_id?, undisposed?, since_hours?, limit?, offset?)` | The frictions, newest first; default: this run's, else this agent's. `run_id` and `agent_id` take a full id or an 8+ hexadecimal prefix resolved among the caller's frictions; a prefix starting several is refused naming the candidates, one starting none (or a value that is no id) is refused, never dropped: a dropped filter widened the listing to every friction of the person (#11553) |
-| `dispose_friction(id, friction_class, disposition, ref?)` | `id` is the full id or an 8+ hexadecimal prefix of one friction of the calling agent or its person (ambiguous: refused with the candidates; none: not found). Classifies a friction and names what carries its fix; a `work_item` ref must be an item the caller can read, by its full id or an 8+ hexadecimal prefix resolved like the work item tools (`builtin_tools/id_prefix.py`; an ambiguous prefix is refused naming the candidates), and its full id is stored; only `accepted` needs no ref; only the agent's own frictions, or its person's, can be disposed of |
+| `dispose_friction(id, friction_class, disposition, ref?)` | `id` is the full id or an 8+ hexadecimal prefix of one friction of the calling agent or its person (ambiguous: refused with the candidates; none: not found). Classifies a friction and names what carries its fix; a `work_item` ref must be an item the caller can read, by its full id or an 8+ hexadecimal prefix resolved like the work item tools (`builtin_tools/id_prefix.py`; an ambiguous prefix is refused naming the candidates), and its full id is stored; an open item no inbox takes (pickup state `manual` or `filtered_out`, not `needs_human`) refuses a `harness` friction (it stays undisposed: dispose it to an item whose owner has a work-item inbox, or `shared_state` with the gaps register key) and accepts another class with a `Warning:` line in the answer, a finished item is accepted as before (#3093); only `accepted` needs no ref; only the agent's own frictions, or its person's, can be disposed of |
 
 `list_frictions` is in the default read-only approval whitelist.
 
@@ -250,6 +250,11 @@ from `expect_error`, the argument stripped before the tool runs and kept by a
 tool that declares it, the routing by outcome, the expected error written
 disposed with no event, a run of probes only raising nothing, a probe that
 succeeds recorded undisposed).
+`backend/tests/test_frictions_undrained_item_3093.py`: a harness friction
+disposed to an open item no inbox takes (`manual`, `filtered_out`) refused and
+left undisposed, accepted when an inbox takes it, another class accepted with
+the warning, a finished or `needs_human` item accepted with no pickup read, an
+unreadable state leaving the disposition as written.
 `backend/tests/test_frictions_nag.py`: one disposal round when the run ends
 with undisposed frictions, at most once, none without `dispose_friction`
 offered or with nothing undisposed, and the line itself (names, bound, None
