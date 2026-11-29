@@ -48,6 +48,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
+from app.core.module_versions import supported_range_line
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _api, _search_body
@@ -249,6 +250,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             settings = resp.json() if resp is not None else {}
             settings = settings if isinstance(settings, dict) else {}
             lines.append(f"Version: {settings.get('platform_version') or 'unknown'}")
+            lines.append(supported_range_line("OpenAEV", settings.get("platform_version")))
             lines.append(_licence_line(settings.get("platform_license")))
             lines.extend(f"{label}: {_flag(settings.get(key))}" for key, label in _SERVICE_FIELDS)
         resp, err = await _api(base_url, headers, "get", "/api/tenant-settings", "read tenant settings")

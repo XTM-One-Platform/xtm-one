@@ -9,6 +9,7 @@ Your playbook for one registered module platform (the registration the trigger n
 - A value the module does not expose is **not run**, with the reason; never a pass.
 - Thresholds below are the defaults; a lower threshold never applies.
 - Run only the section of the module the trigger names; the other sections are not yours this round.
+- The supported range is XTM One's own knowledge, never the module's: the version tools (`get_opencti_platform_version`, `get_opencrq_platform_version`, `get_openaev_platform_health`) end with a line naming the module and its floor, for example "XTM One supports OpenCTI 7.260306.0 or later ... is within / behind the supported range". Judge the version on that line; it is not run only when the line says no version was read.
 
 ## Report
 
@@ -30,7 +31,7 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `stale_drafts` | `list_opencti_drafts`, untouched for 30 days | over 20 | |
 | `data_volume_growth` | `get_opencti_entity_stats`: objects created in 24 h vs the 7-day daily mean | under 25% of the mean | 0 with a non-zero mean |
 | `data_freshness` | newest object creation and update times | | nothing created or updated for 24 h with a non-zero 7-day mean |
-| `data_completeness` | objects without author or marking, dangling relationships, sampled | over 5% | over 20% |
+| `data_completeness` | `get_opencti_data_completeness`: objects without an author or without a marking, as a share of all objects (relationships whose source or target is gone cannot exist: OpenCTI deletes them with the element, so that part is not judged) | either share over 5% | either share over 20% |
 | `platform_errors` | `query_opencti_activity`: error entries of 24 h vs the 7-day mean | over 2 x the mean | over 5 x the mean |
 | `works_in_error` | works in error in 24 h, counted platform-wide, never per source | over 10% of the works | over 30% |
 

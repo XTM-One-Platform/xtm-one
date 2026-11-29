@@ -22,6 +22,7 @@ HEALTH_NAMES = (
     "list_opencti_stream_consumers",
     "get_opencti_licence",
     "get_opencti_data_health",
+    "get_opencti_data_completeness",
     "get_opencti_error_rate",
 )
 
@@ -89,6 +90,7 @@ def test_no_query_of_the_reads_is_a_mutation():
         health_reads._DATA_TOTALS_QUERY,
         health_reads._WORKS_QUERY,
         health_reads._ERROR_RATE_QUERY,
+        health_reads._COUNT_QUERY,
         *(health_reads._feed_query(root) for root in health_reads._FEED_ROOTS.values()),
     ]
     assert all(q.startswith("query ") and "mutation" not in q for q in queries)
@@ -402,3 +404,33 @@ async def test_error_rate_reads_activity_errors_per_day(monkeypatch: pytest.Monk
 
     refused = _FakeGraphQL({"HealthErrorRate": ({}, "Forbidden access")})
     assert await _call(monkeypatch, refused, "get_opencti_error_rate") == "Error rate: Forbidden access"
+
+
+async def test_data_completeness_counts_objects_without_author_or_marking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2997: the counts the data_completeness check judges, platform-wide, with the
+    dangling relationship part held by design (OpenCTI deletes them with the element)."""
+    seen: list[dict[str, Any] | None] = []
+    totals = {None: 2000, "createdBy": 150, "objectMarking": 20}
+
+    async def fake(
+        client: Any, base_url: str, headers: Any, query: str, variables: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], str | None]:
+        seen.append(variables)
+        group = (variables or {}).get("filters")
+        key = group["filters"][0]["key"][0] if group else None
+        return {"stixCoreObjectsNumber": {"total": totals[key], "count": totals[key]}}, None
+
+    out = await _call(monkeypatch, fake, "get_opencti_data_completeness")
+    assert "Knowledge objects in total: 2000" in out
+    assert "Objects without an author: 150 (7.5% of the total)" in out
+    assert "Objects without a marking: 20 (1.0% of the total)" in out
+    assert "none by design" in out
+    filters = [v["filters"] for v in seen if v and v.get("filters")]
+    assert [f["filters"][0]["operator"] for f in filters] == ["nil", "nil"]
+    assert [f["filters"][0]["key"] for f in filters] == [["createdBy"], ["objectMarking"]]
+
+
+async def test_data_completeness_reports_a_refused_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    refused = _FakeGraphQL({"HealthCompleteness": ({}, "Forbidden access")})
+    out = await _call(monkeypatch, refused, "get_opencti_data_completeness")
+    assert out == "Data completeness: Forbidden access"
