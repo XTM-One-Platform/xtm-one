@@ -2115,6 +2115,7 @@
   "Copy {field}": "Copier {field}",
   "Corrections you can apply before importing:": "Corrections applicables avant l'import :",
   "Correlated": "Corrélé",
+  "CTEM case": "Cas CTEM",
   "Correlation key prefix": "Préfixe de clé de corrélation",
   "Corroborated": "Corroboré",
   "Cost": "Coût",
@@ -22447,12 +22448,6 @@
   "Cannot send: the platform email (SMTP) is not configured.": "Envoi impossible : l’e-mail de la plateforme (SMTP) n’est pas configuré.",
   "Off: turn it on in Status, at the top.": "Désactivé : activez-le dans Statut, en haut.",
   "Turn on the analysis": "Activer l’analyse",
-  "Fallback Voice": "Voix de repli",
-  "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Assure une génération, une fois, quand son modèle échoue (erreur du fournisseur, quota, modèle plus servi). Aucune : l'erreur est conservée.",
-  "Fallback: {model} ({provider})": "Repli : {model} ({provider})",
-  "Fallback: {model}": "Repli : {model}",
-  "Then, in order (set through the API, kept): {models}": "Puis, dans l'ordre (définis par l'API, conservés) : {models}",
-  "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.": "La voix vers laquelle bascule toute la narration quand le modèle vocal échoue. Par défaut : l'équivalent de la voix de la vidéo, sinon la première voix.",
   "Webhook created on {target}. Waiting for its first delivery.": "Webhook créé sur {target}. En attente de sa première livraison.",
   "Send a test delivery from one of its webhooks below, then check again.": "Envoyez une réception de test depuis l'un de ses webhooks ci-dessous, puis vérifiez à nouveau.",
   "Not found on GitHub": "Introuvable sur GitHub",
@@ -22467,8 +22462,6 @@
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Le webhook est supprimé sur GitHub et ses alertes n'atteignent plus XTM One. Les autres organisations et dépôts de {name} continuent de livrer.",
   "Remove the webhook": "Supprimer le webhook",
   "The webhook is deleted on GitHub and its events stop reaching {platform}.": "Le webhook est supprimé sur GitHub et ses événements n'arrivent plus dans {platform}.",
-  "{model} is already the default model: pick another fallback, or None.": "{model} est déjà le modèle par défaut : choisissez un autre modèle de secours, ou Aucun.",
-  "{model} is no longer offered by its provider: pick one the list offers.": "{model} n'est plus proposé par son fournisseur : choisissez un modèle de la liste.",
-  "The models of {provider} could not be read to check this fallback: try again, or pick another.": "Les modèles de {provider} n'ont pas pu être lus pour vérifier ce modèle de secours : réessayez, ou choisissez-en un autre.",
-  "The provider of this fallback is no longer configured: pick another fallback model.": "Le fournisseur de ce modèle de secours n'est plus configuré : choisissez un autre modèle de secours."
+  "Add an integration": "Ajouter une intégration",
+  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "Une autre intégration de cette source reçoit aussi {targets} : chaque alerte est enregistrée une seule fois, mais l'un des deux webhooks peut être supprimé."
 }
