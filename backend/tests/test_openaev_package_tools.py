@@ -5097,7 +5097,8 @@ async def test_arsenal_create_command_with_findings_allowed_for_autonomous_autho
         reset_arsenal_findings_required(token)
     assert not result.is_error, result.content
     assert fake.calls  # the create reached the API
-    assert fake.calls[-1]["method"] == "post"
+    # The create POST, then its read-back GET (xtm-one #3116).
+    assert [c["method"] for c in fake.calls if c["path"] == "/api/threat_arsenals"] == ["post"]
 
 
 _VULN_CHECK_CREATE = {
@@ -5160,7 +5161,7 @@ async def test_arsenal_create_vulnerability_check_with_cve_parser_allowed(monkey
         },
     )
     assert not result.is_error, result.content
-    assert fake.calls and fake.calls[-1]["method"] == "post"
+    assert any(c["method"] == "post" and c["path"] == "/api/threat_arsenals" for c in fake.calls)
     elements = fake.last_json()["action_output_parsers"][0]["output_parser_contract_output_elements"]
     assert elements[0]["contract_output_element_type"] == "cve"
     assert elements[0]["contract_output_element_is_finding"] is True
@@ -5205,7 +5206,7 @@ async def test_arsenal_create_command_without_findings_allowed_outside_autonomou
         executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
     )
     assert not result.is_error, result.content
-    assert fake.calls and fake.calls[-1]["method"] == "post"
+    assert any(c["method"] == "post" and c["path"] == "/api/threat_arsenals" for c in fake.calls)
 
 
 # ── WS4-B: arsenal search error absorption (base_id / transient full-text) ───
