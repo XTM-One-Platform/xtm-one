@@ -22179,6 +22179,7 @@
   "GitLab dependency findings": "Détections de dépendances GitLab",
   "OpenAEV simulation results": "Résultats de simulation OpenAEV",
   "Attack surface pass": "Passe de surface d'attaque",
+  "Inventory staleness pass": "Passe d'obsolescence de l'inventaire",
   "Recorded by the GitLab asset sync": "Enregistré par la synchronisation des actifs GitLab",
   "Delivered by event only": "Transmis par événement uniquement",
   "Notifier": "Notificateur",

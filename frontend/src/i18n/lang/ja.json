@@ -22179,6 +22179,7 @@
   "GitLab dependency findings": "GitLab の依存関係の検出結果",
   "OpenAEV simulation results": "OpenAEV のシミュレーション結果",
   "Attack surface pass": "アタックサーフェスのパス",
+  "Inventory staleness pass": "インベントリの陳腐化パス",
   "Recorded by the GitLab asset sync": "GitLab アセット同期で記録",
   "Delivered by event only": "イベントでのみ配信",
   "Notifier": "通知先",
