@@ -1839,8 +1839,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             description=(
                 "Change a CTEM case: owner, due, note, state+reason, exploitation, attack path, gate, "
                 "treatment plan, threat package, scenario, integration change (gate ctem.production_change). "
-                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. note "
-                "unbounded; reason and evidence 2000 chars. Busy: nothing changed, retry."
+                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. "
+                "reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
                 "type": "object",
@@ -2152,10 +2152,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="delete_ctem_cases",
             description=(
-                "Administrator only: delete CTEM cases by id or filter (states, opened_by legacy). Cancels "
-                "their work items and timers, sends their signals back to the gate, frees the fix key: a "
-                "case whose signals still match reopens at the next reconcile, so merge duplicates instead. "
-                "dry_run (default true) lists what would go."
+                "Admin: delete CTEM cases by id or filter; cancels their items and timers, signals go back "
+                "to the gate (still matching: reopens, so merge duplicates). dry_run (default true) lists."
             ),
             input_schema={
                 "type": "object",

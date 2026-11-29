@@ -653,6 +653,7 @@ async def get_ctem_signal_purge(
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signal_resync as resync
 
+    job = await purge.read_status()
     return {
         "counts": await purge.counts(db),
         "artifact_counts": await purge.read_artifact_counts(db),
@@ -660,7 +661,9 @@ async def get_ctem_signal_purge(
         "resync_routes": resync.describe_windows(),
         "resync_max_days": resync.MAX_WINDOW_DAYS,
         "resync_units": list(resync.UNITS),
-        "job": await purge.read_status(),
+        "job": job,
+        # #3058: whether the last job's cut resync can be resumed, and on which routes.
+        "resume": purge.resume_view(job),
     }
 
 
@@ -704,6 +707,36 @@ async def purge_ctem_signals(
             keep_manual=body.keep_manual,
         )
     except purge.PurgeBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"job": job}
+
+
+class SignalResyncResume(BaseModel):
+    """Resume the cut resync of the last purge job (#3058): its id and the typed confirmation word."""
+
+    job_id: str = Field(max_length=64)
+    confirm: str = Field(max_length=40)
+
+
+@router.post("/purge/resume-resync", status_code=202)
+async def resume_ctem_signal_resync(
+    body: SignalResyncResume,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Run again only the resync step of the last failed purge job, on the routes it did not finish (#3058).
+
+    Administrators only. Deletes nothing: the routes already in ``counts.paths`` are skipped.
+    422 without the confirmation word, 409 when the job cannot be resumed (a job runs, the last
+    job is done or had no resync, another job id). Answers the job's status; ``GET /purge`` follows it.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+
+    if body.confirm.strip() != purge.RESUME_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.RESUME_CONFIRM_WORD} to confirm the resume")
+    try:
+        job = await purge.resume_resync(admin, body.job_id)
+    except purge.ResumeRefusedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return {"job": job}
 
