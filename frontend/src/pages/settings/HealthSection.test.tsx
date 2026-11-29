@@ -157,6 +157,13 @@ describe("HealthSection read view", () => {
       ["Companion pets", "#health-settings-pets"],
     ]);
     expect(within(screen.getByTestId("settings.health.group.spend")).getByTestId("health.analysis")).toBeInTheDocument();
+    // "Run agentic checks as" is a primary setting (#2961): in Status and scope, after Enable and Name, before the scope.
+    const status = screen.getByTestId("settings.health.group.status");
+    const runAs = within(status).getByTestId("health.run-as");
+    expect(runAs.id).toBe("health-settings-run-as");
+    expect(within(status).getByTestId("health.read.enable").compareDocumentPosition(runAs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runAs.compareDocumentPosition(within(status).getByTestId("health.read.scope-mode")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(screen.getByTestId("settings.health.group.checks")).queryByTestId("health.run-as")).toBeNull();
     expect(within(screen.getByTestId("settings.health.group.checks")).getByTestId("settings.health.schedule")).toBeInTheDocument();
     expect(within(screen.getByTestId("settings.health.group.alerts")).getByTestId("settings.health.alert-emails")).toBeInTheDocument();
     // The section title is the tab's; the first block no longer repeats it as a header.
@@ -257,7 +264,7 @@ describe("HealthSection read view", () => {
     });
     const block = screen.getByTestId("health.run-as");
     expect(await within(block).findByText(/This user has no access to OpenCRQ/)).toBeInTheDocument();
-    expect(within(block).getByRole("combobox", { name: "Run checks as" }).getAttribute("aria-invalid")).toBe("true");
+    expect(within(block).getByRole("combobox", { name: "Run agentic checks as" }).getAttribute("aria-invalid")).toBe("true");
     expect(screen.queryByText("Platform Health settings were not saved")).toBeNull();
     expect(screen.queryByText("server English line")).toBeNull();
   });

@@ -491,12 +491,12 @@ type GroupKey = Exclude<keyof typeof GROUP_TITLES, "pets">;
  * each group; a block names itself, the group adds no second header.
  */
 const GROUPS: readonly { key: GroupKey; blocks: readonly Block[] }[] = [
-  { key: "status", blocks: [EnableBlock, ScopeBlock] },
+  // "Run agentic checks as" (dev-docs 12.3) right under Status: a primary setting, no agentic module check runs without it.
+  { key: "status", blocks: [EnableBlock, HealthRunAsBlock, ScopeBlock] },
   // #101 S14d-2: the Module Analyst row, its own ceilings next to the analysis (XTM One modes only).
   { key: "spend", blocks: [BudgetBlock, AnalysisBlock, ModuleAnalystBlock] },
   // Level 8 (#8261) schedule, signals, durations and dry-run; #101 S10c module thresholds.
-  // "Run checks as" (dev-docs 12.3) first: no module check runs without it.
-  { key: "checks", blocks: [HealthRunAsBlock, ScheduleBlock, SignalsBlock, ModuleThresholdsBlock, DurationsBlock, DryRunBlock] },
+  { key: "checks", blocks: [ScheduleBlock, SignalsBlock, ModuleThresholdsBlock, DurationsBlock, DryRunBlock] },
   // #101 S12b: the alert emails, off by default.
   { key: "alerts", blocks: [AlertEmailsBlock] },
 ];
@@ -511,7 +511,7 @@ export function HealthSection() {
   const healthName = useHealthName();
   const save = useSaveHealthSettings();
   const [draft, setDraftState] = useState<Draft | null>(null);
-  // A refused "Run checks as" user, shown under its field (UX r1 B1); any edit of the draft clears it.
+  // A refused "Run agentic checks as" user, shown under its field (UX r1 B1); any edit of the draft clears it.
   const [runAsError, setRunAsError] = useState<string | null>(null);
   const setDraft = (next: Draft | null) => {
     setDraftState(next);

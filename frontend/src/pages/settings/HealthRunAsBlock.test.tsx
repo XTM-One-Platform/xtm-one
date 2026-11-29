@@ -34,7 +34,7 @@ afterEach(() => {
 describe("HealthRunAsBlock", () => {
   it("reads Not set at rest when no user is configured", () => {
     renderWithProviders(<HealthRunAsBlock draft={draft(null)} editing={false} onChange={() => {}} />);
-    expect(screen.getByTestId("health.run-as")).toHaveTextContent("Run checks as");
+    expect(screen.getByTestId("health.run-as")).toHaveTextContent("Run agentic checks as");
     expect(screen.getByTestId("health.run-as")).toHaveTextContent("Not set");
   });
 
@@ -46,7 +46,7 @@ describe("HealthRunAsBlock", () => {
   it("writes the picked user into the draft", async () => {
     const onChange = vi.fn();
     renderWithProviders(<HealthRunAsBlock draft={draft(null)} editing onChange={onChange} />);
-    await userEvent.click(await screen.findByRole("combobox", { name: "Run checks as" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Run agentic checks as" }));
     await userEvent.click(await screen.findByRole("option", { name: /Ana Analyst/ }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ module_run_as_user_id: "u-1" }));
   });

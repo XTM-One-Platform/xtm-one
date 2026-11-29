@@ -14,8 +14,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /**
- * Settings > Platform Health > Checks, "Run checks as" (dev-docs/platform-health.md 12.3): whom the
- * module checks read OpenCTI, OpenAEV and OpenCRQ as. The XTM One administrator generally has no
+ * Settings > Platform Health > Status and scope, "Run agentic checks as" (dev-docs/platform-health.md 12.3):
+ * whom the agentic module checks read OpenCTI, OpenAEV and OpenCRQ as. The programmatic checks come from
+ * the modules' own registration push and need no user. The XTM One administrator generally has no
  * access to the modules, so an administrator picks a user who has; there is no other fallback. The
  * save refuses a user without access to a registered module and names the modules. XTM One modes only.
  */
@@ -82,7 +83,7 @@ export function HealthRunAsPicker({
   return (
     <SearchableSelect
       id={id}
-      aria-label={t_i18n("Run checks as")}
+      aria-label={t_i18n("Run agentic checks as")}
       aria-invalid={invalid || undefined}
       aria-describedby={describedBy}
       options={(users ?? []).filter((u) => u.is_active).map((u) => userSelectOption(u))}
@@ -111,13 +112,13 @@ export function HealthRunAsBlock({ draft, editing, onChange, runAsError }: Block
   const label = useRunAsLabel(draft.module_run_as_user_id);
   if (!isXtmOne) return null;
   const info = t_i18n(
-    "The module checks read OpenCTI, OpenAEV and OpenCRQ as this user. Pick a user with access to every registered module: the save is refused otherwise. Not set: no module check runs.",
+    "The agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module as this user: pick a user with access to every registered module, the save is refused otherwise. Programmatic checks come from the modules' own push and run without it. Not set: no agentic check runs.",
   );
   return (
     <div id={HEALTH_RUN_AS_ANCHOR} className={SECTION_BAR_ANCHOR_CLASS} data-testid="health.run-as">
       <BlockTitle
         icon={RunAsGlyph}
-        title={t_i18n("Run checks as")}
+        title={t_i18n("Run agentic checks as")}
         hint={t_i18n("The XTM One administrator often has no access to the modules: choose a user who has.")}
       />
       <div className="rounded-sm bg-elevation-default p-3.5">

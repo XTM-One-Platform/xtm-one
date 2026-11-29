@@ -29,13 +29,14 @@ The settings are one section. A bar at its top (**On this page**) jumps to its f
 
 | Group | Blocks |
 |---|---|
-| Status and scope | Status (enable, name), scope |
+| Status and scope | Status (enable, name), run-as user (XTM One modes), scope |
 | Spend limits | Budget, analysis, Module Analyst (XTM One modes) |
 | Health checks | Schedule, signals, module thresholds, durations, dry-run |
 | Alerts | Alert emails |
 
 | Block | What it sets |
 |---|---|
+| Run agentic checks as | The user the agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module as (XTM One modes, see [Run agentic checks as](#run-agentic-checks-as)). |
 | Enable, name, scope, budget | Whether Platform Health works, the name the entry points and refusals use, which agents and flows it supervises among those their managers enrolled (all of them, or a list), and its budget per cycle and per month, in tokens and in dollars. |
 | Analysis | Whether the routing model explains the findings, and its hard ceilings per day and per month, in tokens and in dollars (see [Analysis](#analysis)). |
 | Schedule | When each fleet-wide cycle starts, as a cron expression in the time zone chosen: memory consolidation (default every night at 02:00), quality review (Mondays 03:00), flow review (Mondays 04:00) and the weekly digest (Mondays 07:00). Each can be switched off. A schedule never fires at start-up: it first fires at its next occurrence. |
@@ -107,9 +108,9 @@ In XTM One mode, AI switched off included, the health pass also checks the XTM O
 
 A finding resolves by itself after two passes in a row without its cause; fixing or deleting the integration, server or knowledge base it names resolves it too.
 
-## Run checks as
+## Run agentic checks as
 
-The agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module through its integration, as one user: the **Run checks as** user. The XTM One administrator often has no access to the modules, so an administrator picks a user who has, in **Settings > Agents and automations > Platform Health > Health checks > Run checks as**, or on the **Modules** step of the guided **Set up the CTEM loop** setup. The user must reach every registered module's integration (granted to them and connected for them): otherwise the save is refused and the message names the modules the user cannot read.
+The agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module through its integration, as one user: the **Run agentic checks as** user. The programmatic checks below come from the health snapshot each module sends with its registration and run without it. The XTM One administrator often has no access to the modules, so an administrator picks a user who has, in **Settings > Agents and automations > Platform Health > Status and scope > Run agentic checks as** (right under Status, link `#health-settings-run-as`), or on the **Modules** step of the guided **Set up the CTEM loop** setup. The user must reach every registered module's integration (granted to them and connected for them): otherwise the save is refused and the message names the modules the user cannot read.
 
 There is no other identity: while no user is set, or when the user loses access to a module, no agentic check of that module runs and its card on the Platform Health page reads **Checks need a run-as user with <Module> access**, with a link to the setting. Set the user, then **Run checks now**: the card shows the checks passed, warned and failed.
 

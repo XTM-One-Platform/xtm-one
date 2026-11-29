@@ -944,7 +944,7 @@ decision written here).
   never from the payload; its integration is built with the read-only binding rule, then
   every tool outside `MODULE_CHECKER_TOOLS` is withheld and refused by name. Any other
   run, Copilot mode or an inactive registration gets no module tool. The reads act as the
-  **"Run checks as" user** alone (`HealthSettings.module_run_as_user_id`,
+  **"Run agentic checks as" user** alone (`HealthSettings.module_run_as_user_id`,
   `app/services/health/run_as.py`, #1351): a cycle run has no triggering user, a
   platform-managed module integration needs one to sign its JWT, and the XTM One
   administrator generally has no access to OpenCTI or OpenAEV. There is no other
@@ -959,7 +959,9 @@ decision written here).
   nothing written: `detail` is `{code: run_as_missing_module_access, modules, message}`
   (or `{code: run_as_inactive, message}`), worded by the client from its catalogs and
   shown under the picker, never in a toast. The cards' "Set the run-as user" link lands
-  on the block's own anchor `#health-settings-run-as`. A wiring that yields no tool for a usable user is logged as an error
+  on the block's own anchor `#health-settings-run-as`, in the Status and scope group of the
+  settings right under Status (#2961: a primary setting; the programmatic module checks come
+  from the registration push and never use it). A wiring that yields no tool for a usable user is logged as an error
   and named on the run ("Module tools not wired", a platform-side defect), never blamed
   on the allow-list.
 - The orchestrator does not delegate to the analyst; it starts only from its own

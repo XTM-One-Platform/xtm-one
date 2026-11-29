@@ -21,7 +21,7 @@ function answer(settings: Record<string, unknown>) {
 }
 
 async function pick(name: string) {
-  await userEvent.click(await screen.findByRole("combobox", { name: "Run checks as" }));
+  await userEvent.click(await screen.findByRole("combobox", { name: "Run agentic checks as" }));
   await userEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
 }
 
@@ -32,7 +32,7 @@ describe("CtemSetupRunAs", () => {
     answer({ module_run_as_user_id: null });
     api.put.mockResolvedValue({ module_run_as_user_id: "u-1" });
     renderWithProviders(<CtemSetupRunAs />);
-    await userEvent.click(await screen.findByRole("combobox", { name: "Run checks as" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Run agentic checks as" }));
     expect(screen.queryByRole("option", { name: /Old Account/ })).toBeNull();
     await userEvent.click(await screen.findByRole("option", { name: /Ana Analyst/ }));
     await userEvent.click(screen.getByTestId("ctem-loop-setup-run-as-save"));
@@ -53,7 +53,7 @@ describe("CtemSetupRunAs", () => {
     await userEvent.click(screen.getByTestId("ctem-loop-setup-run-as-save"));
     expect(await screen.findByTestId("ctem-loop-setup-run-as-error")).toHaveTextContent("This user has no access to OpenCTI");
     expect(screen.getByTestId("ctem-loop-setup-run-as-error")).not.toHaveTextContent("server English line");
-    expect(screen.getByRole("combobox", { name: "Run checks as" }).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Run agentic checks as" }).getAttribute("aria-invalid")).toBe("true");
   });
 
   it("keeps Save off until a new user is picked", async () => {
