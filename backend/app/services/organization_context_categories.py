@@ -280,8 +280,9 @@ def matches(row: Any, query: str) -> bool:
 
 
 #: Categories the index names only once filled (#1432): most organizations ship nothing, and the
-#: basic block keeps its size for every profile that does not fill them.
-OPTIONAL_CATEGORIES: frozenset[str] = frozenset({"shipped_products", "attack_surface"})
+#: basic block keeps its size for every profile that does not fill them. ``validation_sample_groups``
+#: (#3023) is a CTEM setting most organizations leave empty.
+OPTIONAL_CATEGORIES: frozenset[str] = frozenset({"shipped_products", "attack_surface", "validation_sample_groups"})
 
 
 def indexed(category: Category, count: int) -> bool:
@@ -289,11 +290,15 @@ def indexed(category: Category, count: int) -> bool:
     return bool(count) or category.name not in OPTIONAL_CATEGORIES
 
 
-def index_line(category: Category, count: int) -> str:
-    """One line of the category index the basic block carries."""
+def index_line(category: Category, count: int, *, with_call: bool = True) -> str:
+    """One line of the category index the basic block carries.
+
+    *with_call* false leaves the call out: the compact index the bounded block falls back to (#3023),
+    whose head already names the call.
+    """
     state = f"{count} row{'s' if count != 1 else ''}" if count else "not filled"
     call = f'get_organization_context(category="{category.name}")'
-    return f"- {category.name} ({category.label}): {state}" + (f"; {call}" if count else "")
+    return f"- {category.name} ({category.label}): {state}" + (f"; {call}" if count and with_call else "")
 
 
 def render_page(

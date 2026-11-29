@@ -281,6 +281,13 @@ def render_summary(
         tail += " " + notice
     body = wrap_untrusted(json.dumps(facts, ensure_ascii=False), "organization profile", stable=True)
     block = "\n".join([head, body, index, tail])
+    if len(block) > SUMMARY_MAX_CHARS:
+        # #3023: a profile filling every category outgrows the bound; the compact index drops the
+        # per-line call (the head names it) so the "Not filled" tail is never cut.
+        index = "Categories:\n" + "\n".join(
+            cats.index_line(category, count, with_call=False) for category, count in status
+        )
+        block = "\n".join([head, body, index, tail])
     # #1773: a currency without a reference rate into it is named, never left to a guessed rate
     # (when the bounded block has room; get_organization_context always names it).
     rates = rate_notice(profile)

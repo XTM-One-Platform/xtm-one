@@ -65,6 +65,38 @@ def test_the_setting_is_never_in_the_always_on_block() -> None:
     assert "validation_sample_groups" not in oc.legacy_dump(profile)
 
 
+def test_the_index_names_the_sample_groups_only_once_set() -> None:
+    from app.services import organization_context_categories as cats
+
+    category = cats.get("validation_sample_groups")
+    assert category is not None
+    assert not cats.indexed(category, 0), "an organization without a sample group keeps its block size"
+    assert cats.indexed(category, 1)
+
+
+def test_a_profile_filling_every_category_keeps_its_not_filled_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    from app.core.config import settings
+    from app.services import organization_context_categories as cats
+    from app.services import organization_context_injection as inj
+
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    monkeypatch.setattr(inj, "category_counts", lambda *_a, **_k: dict.fromkeys(cats.CATEGORY_NAMES, 1))
+    row = SimpleNamespace(
+        organization_id=None,
+        version=1,
+        created_at=datetime(2026, 11, 29, tzinfo=UTC),
+        source="form",
+        profile={"name": "Acme"},
+    )
+    text = inj.render_summary(row)
+    assert len(text) <= inj.SUMMARY_MAX_CHARS and not text.endswith("...")
+    assert "- validation_sample_groups (validation sample groups): 1 row" in text
+    assert "- tracked_organizations (tracked organizations): 1 row" in text
+    assert "Not filled: " in text and "Never guess a missing field." in text
+
+
 class _Db:
     def __init__(self) -> None:
         self.added: list[Any] = []
