@@ -7,7 +7,12 @@ import type { AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
 import { ValidationSampleCard } from "./ValidationSampleCard";
 import { openaevGroups, samplesOf, validationScopeLine } from "./validation-sample";
 
-const state = vi.hoisted(() => ({ samples: [] as unknown[], imported: [] as unknown[], refetch: vi.fn() }));
+const state = vi.hoisted(() => ({ samples: [] as unknown[], imported: [] as unknown[], refetch: vi.fn(), importResult: { plan: { counts: { new: 1 }, error: null as string | null, error_reason: null as string | null }, applied: true } }));
+const toasts = vi.hoisted(() => ({ calls: [] as { title: string; description?: string; variant?: string }[] }));
+vi.mock("@/components/ui/toast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/ui/toast")>()),
+  useToast: () => ({ toast: (t: { title: string; description?: string; variant?: string }) => toasts.calls.push(t) }),
+}));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/hooks/useModuleBaseUrls", () => ({ useModuleBaseUrls: () => ({ openaev: "https://aev.example" }) }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
@@ -18,7 +23,7 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
     isPending: false,
     mutate: (body: unknown, options: { onSuccess?: (result: unknown) => unknown }) => {
       state.imported.push(body);
-      void options.onSuccess?.({ plan: { counts: { new: 1 } }, applied: true });
+      void options.onSuccess?.(state.importResult);
     },
   }),
 }));
@@ -83,6 +88,20 @@ describe("validation sample groups (#3023)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
     expect(state.imported).toEqual([{ section: "asset_groups", source: "openaev", filters: {}, batch_type: "" }]);
     await waitFor(() => expect(state.refetch).toHaveBeenCalled());
+    await waitFor(() => expect(toasts.calls[toasts.calls.length - 1]?.variant).toBe("success"));
+  });
+
+  it("reports a refresh OpenAEV could not read as an error, the groups not read again (#3051)", async () => {
+    state.samples = [];
+    state.refetch.mockClear();
+    toasts.calls = [];
+    state.importResult = { plan: { counts: { new: 0 }, error: "forbidden", error_reason: "Grant the asset group read permission" }, applied: false };
+    renderWithProviders(<ValidationSampleCard />);
+    fireEvent.click(screen.getByTestId("ctem-inventory.validation-sample.edit"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
+    await waitFor(() => expect(toasts.calls).toEqual([{ title: "OpenAEV asset groups were not refreshed", description: "Grant the asset group read permission", variant: "error" }]));
+    expect(state.refetch).not.toHaveBeenCalled();
+    state.importResult = { plan: { counts: { new: 1 }, error: null, error_reason: null }, applied: true };
   });
 
   it("reads where a validation ran, with its count", () => {

@@ -56,11 +56,16 @@ export function ValidationSampleCard() {
   };
 
   // The asset group import of OpenAEV, run now (#3051): no filter, nothing removed, then the groups read again.
+  // OpenAEV unreadable (unreachable, a permission missing) answers a plan carrying `error` and nothing saved: an error.
   const onRefresh = () => {
     importGroups.mutate(
       { section: "asset_groups", source: "openaev", filters: {}, batch_type: "" },
       {
         onSuccess: async (result) => {
+          if (result.plan.error) {
+            toast({ title: t_i18n("OpenAEV asset groups were not refreshed"), description: result.plan.error_reason || result.plan.error, variant: "error" });
+            return;
+          }
           await groupsQuery.refetch();
           toast({
             title: t_i18n("{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}", {
