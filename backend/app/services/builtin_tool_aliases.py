@@ -86,8 +86,9 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_program_status",
             # An agent DMs a waiting item's decision card (#1156).
             "send_decision_card",
-            # The person's notification bell, read (#2198).
+            # The person's notification bell, read (#2198) and marked read (#2994).
             "list_my_notifications",
+            "dismiss_my_notifications",
         ),
     ),
     "shared_state": (
