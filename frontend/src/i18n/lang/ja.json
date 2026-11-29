@@ -20481,6 +20481,7 @@
   "Attached on {date}": "{date} に紐付け",
   "Attached the treatment plan": "対応計画を紐付けました",
   "A plan exists in OpenCRQ: restricted to OpenCRQ readers": "OpenCRQ に計画があります。OpenCRQ の閲覧者のみ表示できます",
+  "Expected loss": "予想損失",
   "Payout created or updated": "支払いの作成または更新",
   "Payout newly owed": "新たに未払いとなった支払い",
   "Payout resolved": "支払いの確定",
@@ -22498,5 +22499,18 @@
   "A group created in OpenAEV since the last sync appears here after a refresh.": "前回の同期以降に OpenAEV で作成されたグループは、更新後にここに表示されます。",
   "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}": "{count, plural, other {OpenAEV の資産グループを更新しました: 新しいグループ # 件}}",
   "OpenAEV asset groups were not refreshed": "OpenAEV の資産グループは更新されませんでした",
-  "Scope not recorded (groups: {groups})": "範囲は記録されていません (グループ: {groups})"
+  "Scope not recorded (groups: {groups})": "範囲は記録されていません (グループ: {groups})",
+  "The expected loss risk quantification prices for the case before the fix, after its treatment plan and once the re-test passed.": "リスク定量化がこのケースについて算出する予想損失 (修正前、対応計画後、再テスト合格後)。",
+  "Expected loss figures exist in OpenCRQ: restricted to OpenCRQ readers": "OpenCRQ に予想損失の数値があります。OpenCRQ の閲覧者のみ表示できます",
+  "Before the fix": "修正前",
+  "Not priced yet": "未算出",
+  "After the re-test": "再テスト後",
+  "After the plan (simulated)": "計画後 (シミュレーション)",
+  "Re-priced on {date}": "{date} に再算出",
+  "Known once a treatment plan is simulated": "対応計画のシミュレーション後に判明します",
+  "Loss avoided": "回避した損失",
+  "Known once the re-test passes and the scenarios are re-priced": "再テスト合格とシナリオの再算出後に判明します",
+  "In {currency}, as OpenCRQ priced them": "{currency} (OpenCRQ の算出どおり)",
+  "Open the scenario in OpenCRQ": "OpenCRQ でシナリオを開く",
+  "Recorded the expected loss": "予想損失を記録しました"
 }
