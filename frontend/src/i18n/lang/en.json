@@ -22429,5 +22429,7 @@
   "Without an agent": "Without an agent",
   "e.g. ChatGPT app": "e.g. ChatGPT app",
   "e.g. ChatGPT app, GPT-5": "e.g. ChatGPT app, GPT-5",
-  "{count} of {total} entries answered": "{count} of {total} entries answered"
+  "{count} of {total} entries answered": "{count} of {total} entries answered",
+  "Named in evidence, not in inventory": "Named in evidence, not in inventory",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold."
 }
