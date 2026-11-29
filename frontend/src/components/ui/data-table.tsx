@@ -935,7 +935,16 @@ function DataTableView<T>({
   const visibleWidth =
     scrollClientWidth !== null ? scrollClientWidth : boxWidth === null ? undefined : Math.max(0, boxWidth - (framed ? 2 : 0));
   const fullWidth = (content: ReactNode, className: string, testId?: string) => (
-    <div data-testid={testId} className={cn("sticky left-0", className)} style={visibleWidth === undefined ? undefined : { width: visibleWidth }}>
+    // max-w-full clamps it to its cell (#2985): the measured width is a rounded integer read
+    // after layout, so it can lag a resize (a row opened, the vertical scrollbar showing) or
+    // round up a fractional box (a drawer at 80vw, a zoomed page) by a pixel, and that pixel
+    // drew a horizontal scrollbar under the opened rows of the CTEM path drawer. The cell is
+    // as wide as the table, so the row never makes the table scroll on its own.
+    <div
+      data-testid={testId}
+      className={cn("sticky left-0 max-w-full", className)}
+      style={visibleWidth === undefined ? undefined : { width: visibleWidth }}
+    >
       {content}
     </div>
   );
