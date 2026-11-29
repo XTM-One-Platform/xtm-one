@@ -106,6 +106,9 @@ class Placement:
     kept: tuple[int, int] | None = None
     #: High-band bursts still heard after its last word (``narration_tail.Burst``, seconds of the stem).
     tail: tuple[narration_tail.Burst, ...] = ()
+    #: What was kept of the take and what the gate heard after its last word (``narration_tail.Trim``, seconds of the
+    #: take at the stem's rate, #3106); ``None``: placed whole, its text unknown.
+    trim: narration_tail.Trim | None = None
 
     def seconds(self, rate: int = MIX_RATE) -> tuple[float, float]:
         return self.first / rate, self.end / rate
@@ -201,17 +204,30 @@ class _FloatWav:
 
 def _placed(
     segment: Segment, samples: np.ndarray, rate: int
-) -> tuple[np.ndarray, tuple[int, int] | None, list[narration_tail.Burst]]:
+) -> tuple[np.ndarray, tuple[int, int] | None, list[narration_tail.Burst], narration_tail.Trim | None]:
     """*segment*'s *samples* (at *rate*) as placed: kept to its own words and faded when its text is known, with the
-    high-band bursts still heard past its last word (seconds of the segment); else faded whole."""
+    high-band bursts still heard past its last word (seconds of the segment) and what the trim kept and the gate
+    heard (:class:`narration_tail.Trim`); else faded whole."""
     if not segment.text:
-        return edge_fades(samples, rate), None, []
+        return edge_fades(samples, rate), None, [], None
     kept = narration_tail.kept_span(samples, rate, segment.words, segment.text)
     placed = narration_tail.shape(samples, rate, kept)
-    after = narration_tail.last_word_end(samples, rate, segment.words, segment.text) + narration_tail.RELEASE_SECONDS
+    word_end = narration_tail.last_word_end(samples, rate, segment.words, segment.text)
+    after = word_end + narration_tail.RELEASE_SECONDS
     until = min(len(placed) / rate, after + narration_tail.LISTEN_SECONDS)
     tail = narration_tail.tail_bursts(placed, rate, after=after, until=until, speech=samples)
-    return placed, (kept if kept != (0, len(samples)) else None), tail
+    trim = narration_tail.trim_of(
+        samples,
+        rate,
+        kept,
+        words=segment.words,
+        word_end=word_end,
+        after=after,
+        until=until,
+        bursts=tail,
+        placed=placed,
+    )
+    return placed, (kept if kept != (0, len(samples)) else None), tail, trim
 
 
 def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate: int = MIX_RATE) -> Stem:
@@ -230,7 +246,7 @@ def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate:
         for segment in ordered:
             samples, source_rate = read_segment(segment.path)
             resampled = source_rate != rate
-            placed, kept, tail = _placed(segment, resample(samples, source_rate, rate), rate)
+            placed, kept, tail, trim = _placed(segment, resample(samples, source_rate, rate), rate)
             first = max(0, round(segment.start * rate))
             if first < cursor:
                 overlap = (cursor - first) / rate
@@ -251,6 +267,7 @@ def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate:
                     resampled,
                     kept,
                     tuple(replace(b, start=b.start + first / rate, end=b.end + first / rate) for b in tail),
+                    trim,
                 )
             )
             previous = segment.scene_id
