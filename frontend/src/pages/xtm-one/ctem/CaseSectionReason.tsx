@@ -4,7 +4,7 @@
  * The not-started state of a case page section (#1266): what the section will
  * hold, the product it is written from with that product's logo and connection
  * state, and "Connect" where the product is missing. Who works the case is
- * said once, at the top of the page (`CaseWorkCard`), never repeated here. The
+ * said once, under "Opened by" (`CaseWorkCard`), never repeated here. The
  * page provides the connection states once (`CaseLoopProvider`); a section
  * rendered without it shows its sentence alone.
  *

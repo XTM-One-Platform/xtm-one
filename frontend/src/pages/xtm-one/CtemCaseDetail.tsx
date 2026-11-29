@@ -930,17 +930,18 @@ export default function CtemCaseDetail() {
         </p>
       )}
 
-      {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
-        <CaseWorkCard
-          work={work}
-          wait={loopWait}
-          loopFleetId={loopFleet?.id ?? null}
-          onStart={primaryKind === "start" ? () => open("start") : undefined}
-        />
-      )}
-
       <CaseLoopProvider value={loopState}>
+        {/* Origin of the case first, then who works it now (#2956). */}
         <CaseOpenedBy caseId={kase.id} history={kase.history} />
+
+        {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
+          <CaseWorkCard
+            work={work}
+            wait={loopWait}
+            loopFleetId={loopFleet?.id ?? null}
+            onStart={primaryKind === "start" ? () => open("start") : undefined}
+          />
+        )}
 
         {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
         <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
