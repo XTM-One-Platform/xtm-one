@@ -243,6 +243,12 @@ def build_scheduling_tools(
                     action, refusal = await check_exact_action(db, agent, user_id, action)
                 if refusal:
                     return f"Error: {refusal}"
+            from app.services.sandbox_workspace.store import inherited_conversation_id
+
+            # The run of a one-off scheduled from a chat works in that chat's
+            # workspace: a copy it schedules keeps the same source (#3126).
+            inherited = inherited_conversation_id()
+            source = conversation_id or (str(inherited) if inherited else None)
             item = await swi.create_scheduled_work_item(
                 user_id=user_id,
                 agent_id=agent_id,
@@ -251,7 +257,7 @@ def build_scheduling_tools(
                 due=due,
                 action=action,
                 description=description or None,
-                conversation_id=conversation_id,
+                conversation_id=source,
             )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
@@ -269,6 +275,9 @@ def build_scheduling_tools(
         note = swi.offset_note(due.given, tz_name)
         if note:
             lines.append(note)
+        warning = swi.unreachable_workspace_warning(action, conversation_id=source)
+        if warning:
+            lines.append(warning)
         return "\n".join(lines)
 
     async def _list(state: str = "upcoming") -> str:
@@ -371,12 +380,11 @@ def build_scheduling_tools(
                 "assignment). mode 'exact' runs one of this agent's tools exactly as "
                 "given, with no model: the arguments are sent byte for byte, so put "
                 "the final content in them. mode 'instruction' runs a prompt at that "
-                "time. The outcome is posted back to this conversation. notify: "
-                "whether the outcome also reaches the person's notification bell; "
-                "default true when a person asked in chat, false in an agent run "
-                "(assignment run, background task); in the run of a scheduled "
-                "one-off, that one-off's own notify. escalate_to_user: true notifies "
-                "the person whatever notify says, for an outcome that needs them."
+                "time; scheduled from a chat, it works in that chat's sandbox workspace "
+                "(read, write), as its copies do. The outcome is posted back to this "
+                "conversation. notify: outcome to the person's bell too; default true "
+                "when a person asked in chat, false in an agent run; in a one-off's "
+                "run, its own notify. escalate_to_user: notify whatever notify says."
             ),
             input_schema={
                 "type": "object",
