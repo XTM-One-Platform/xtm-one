@@ -22460,5 +22460,7 @@
   "Remove the webhook on {target}?": "Supprimer le webhook sur {target} ?",
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Le webhook est supprimé sur GitHub et ses alertes n'atteignent plus XTM One. Les autres organisations et dépôts de {name} continuent de livrer.",
   "Remove the webhook": "Supprimer le webhook",
-  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "Le webhook est supprimé sur GitHub et ses événements n'arrivent plus dans {platform}."
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "Le webhook est supprimé sur GitHub et ses événements n'arrivent plus dans {platform}.",
+  "Add an integration": "Ajouter une intégration",
+  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "Une autre intégration de cette source reçoit aussi {targets} : chaque alerte est enregistrée une seule fois, mais l'un des deux webhooks peut être supprimé."
 }
