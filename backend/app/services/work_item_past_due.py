@@ -30,6 +30,12 @@ Rules:
 * **No model call:** the event wakes whatever ``platform_event`` assignment
   subscribes to it (the fleet orchestrator's "Overdue work items" listener,
   ``services/fleets.py``).
+* **A decision is reminded, never re-asked.** An open decision (``needs_human``)
+  past its due date gets one plain bell entry per recipient linking its own
+  card, in the mark's transaction
+  (:func:`app.services.work_item_decision_reach.remind_decision_past_due`), and
+  the payload carries ``needs_human`` so the fleet listener leaves it out: a
+  second decision card about the first one would carry nothing to decide.
 """
 
 from __future__ import annotations
@@ -73,6 +79,7 @@ def past_due_data(item: Any, *, now: datetime) -> dict[str, Any]:
     due = item.due_at if item.due_at.tzinfo else item.due_at.replace(tzinfo=UTC)
     data["due_at"] = due.isoformat()
     data["overdue_seconds"] = max(int((now - due).total_seconds()), 0)
+    data["needs_human"] = bool(getattr(item, "needs_human", False))
     return data
 
 
@@ -136,6 +143,11 @@ async def raise_past_due_items(*, now: datetime | None = None, limit: int = PAST
                 item.payload = payload
                 data = past_due_data(item, now=now)
                 event_id = past_due_event_id(item)
+                if data["needs_human"]:
+                    # Its card is the decision: one reminder linking it, committed with the mark.
+                    from app.services.work_item_decision_reach import remind_decision_past_due
+
+                    data["reminded_user_ids"] = await remind_decision_past_due(db, item)
                 await db.commit()
             except Exception as exc:
                 logger.warning("Work item %s past due not raised: %s", item_id, format_exception_message(exc))

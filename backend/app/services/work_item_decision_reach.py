@@ -279,6 +279,8 @@ def unseen_event_id(item: Any) -> str:
     return f"{item.id}:needs_human_unseen:{since.isoformat() if since else ''}"
 
 
+#: The bell source of the reminder of a decision past its due date.
+PAST_DUE_NOTIFICATION_SOURCE = "work_item_decision_past_due"
 #: Decisions named one by one in the administrators' summary; the rest are counted.
 SUMMARY_LISTED = 10
 #: Why the administrators are told about a gate addressed to nobody but them.
@@ -370,6 +372,39 @@ async def _remind(db: Any, user_ids: Sequence[str], item: Any, *, hours: int) ->
                 "work_item_id": str(item.id),
             },
         )
+
+
+async def remind_decision_past_due(db: Any, item: Any) -> list[str]:
+    """Remind the recipients of the open decision *item* that crossed its due date; who was reminded.
+
+    One plain bell entry per recipient linking the decision's own card, never
+    a second decision: the caller (the past-due tick) runs it once per due date.
+    The person it waits for (else the item's user), or the active members of
+    its recipient groups; nobody when neither is set.
+    """
+    from app.services.decision_links import work_item_link
+    from app.services.notify import notify_web_user
+
+    groups = list(getattr(item, "waits_for_group_ids", None) or [])
+    if groups:
+        user_ids = await _group_member_ids(db, groups)
+    else:
+        person = getattr(item, "waits_for_user_id", None) or getattr(item, "user_id", None)
+        user_ids = [str(person)] if person else []
+    for user_id in user_ids:
+        await notify_web_user(
+            db,
+            user_id,
+            title=f"A decision is past its due date: {str(item.title)[:300]}",
+            summary="Open it and answer it from its card.",
+            source_label="Work items",
+            extra_data={
+                "notification_source": PAST_DUE_NOTIFICATION_SOURCE,
+                "path": work_item_link(item.id),
+                "work_item_id": str(item.id),
+            },
+        )
+    return user_ids
 
 
 async def _notify_admins(db: Any, entries: Sequence[tuple[Any, str]], *, hours: int) -> list[str]:
@@ -526,6 +561,7 @@ __all__ = [
     "ADDRESSED_TO_ADMINS",
     "DECISION_MARK_KEYS",
     "OPENED_MARK_KEY",
+    "PAST_DUE_NOTIFICATION_SOURCE",
     "SUMMARY_LISTED",
     "UNSEEN_EVENT",
     "UNSEEN_MARK_KEY",
@@ -539,6 +575,7 @@ __all__ = [
     "mark_opened",
     "person_inactive_reason",
     "raise_unseen_decisions",
+    "remind_decision_past_due",
     "reminder_targets",
     "signed_in_recently",
     "warning_line",

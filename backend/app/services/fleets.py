@@ -993,8 +993,12 @@ def is_fleet_health_answered(assignment: object) -> bool:
 
 
 def fleet_past_due_trigger() -> dict[str, object]:
-    """The work items of the fleet's members that crossed their due date (#1662)."""
-    return {"event": "work_item.past_due", "scope": "fleet"}
+    """The work items of the fleet's members that crossed their due date (#1662).
+
+    An open decision is left out (#3085): the platform reminded its recipient
+    and its own card is the decision, so the listener has nothing to ask.
+    """
+    return {"event": "work_item.past_due", "scope": "fleet", "filter": {"needs_human": False}}
 
 
 def fleet_past_due_prompt(fleet: Fleet) -> str:
@@ -1005,8 +1009,9 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
         "move once: a member owns it and it waits for nothing, add a note naming the overdue date and the "
         "next step so its owner's inbox takes it; it waits on a blocker, a person or no owner, follow the "
         "skill 'Fleet health advisory' for a past_due finding (the owner decides: a new due date, a new "
-        "owner or a cancellation, with one deduplicated advisory). Never set a due date of your own. "
-        "Nothing else."
+        "owner or a cancellation, with one deduplicated advisory). When it waits for a person's decision "
+        "(needs_human), stop there: its card is the decision and the platform reminded its recipient, so "
+        "never file a decision item about it. Never set a due date of your own. Nothing else."
     )
 
 
@@ -1047,6 +1052,8 @@ async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: 
     found = next((row for row in existing if is_fleet_past_due_listener(row)), None)
     if found is not None:
         found.prompt = fleet_past_due_prompt(fleet)
+        # An upgrade takes the decision filter (#3085).
+        found.trigger_config = fleet_past_due_trigger()
         found.ai_label = False
         return False
     if check is None:
