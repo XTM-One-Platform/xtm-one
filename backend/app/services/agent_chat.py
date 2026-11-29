@@ -3989,6 +3989,46 @@ async def run_agent_chat(
         # to shave 100-200 ms off the setup phase.
         from app.models.integration import Integration
 
+        # Who may use which bound credential is decided once, for every run
+        # that builds an agent's integration tools for a person; resolved
+        # here so the "Connected integrations" block lists the template
+        # bindings resolved for this person too (#2939), and reused for the
+        # integration tools below.
+        from app.services.integration_tools import (
+            DIRECT_BINDING_ORIGIN,
+            resolve_agent_integration_bindings,
+        )
+
+        _resolved_bindings = await resolve_agent_integration_bindings(
+            db,
+            agent,
+            None if is_anonymous_user else user_id,
+            company_automation=company_automation,
+            scope_headers=scope_headers,
+            inherited_template_picks=inherited_template_picks,
+        )
+        # Template bindings resolved to this person's own integration, listed
+        # beside the direct ones. Not when the session selection replaces the
+        # bindings or the turn is narrowed to other providers: those tools are
+        # not built. An unresolved template keeps its missing-integration
+        # warning below.
+        _template_providers = set(agent.integration_template_bindings or [])
+        _template_resolved: dict[str, str] = (
+            {
+                _slot: _iid
+                for _slot, _iid in _resolved_bindings.bindings.items()
+                if _slot.split("#", 1)[0] in _template_providers
+                and _resolved_bindings.origins.get(_slot) != DIRECT_BINDING_ORIGIN
+                and (
+                    allowed_integration_providers is None
+                    or _slot.split("#", 1)[0] in allowed_integration_providers
+                )
+                and is_valid_uuid(_iid)
+            }
+            if session_integration_ids is None
+            else {}
+        )
+
         # Prepare UUID lists upfront
         integ_uuids = (
             [
@@ -4000,6 +4040,7 @@ async def run_agent_chat(
             if agent.integration_bindings
             else []
         )
+        integ_uuids.extend(uuid.UUID(_iid) for _iid in _template_resolved.values())
         kb_ids = all_kb_ids
         kb_uuids = [uuid.UUID(k) for k in kb_ids] if kb_ids else []
         h_ids: list[uuid.UUID] = []
@@ -4131,7 +4172,18 @@ async def run_agent_chat(
         from app.services.integration_tools import get_integration_public_url
 
         integration_names = []
-        if agent.integration_bindings:
+        # Direct bindings first, then the template bindings resolved above,
+        # each as (provider, integration id).
+        _listed_bindings: list[tuple[str, str]] = [
+            (provider, iid)
+            for provider, integ_ids in (agent.integration_bindings or {}).items()
+            if integ_ids
+            for iid in (integ_ids if isinstance(integ_ids, list) else [integ_ids])
+        ]
+        _listed_bindings.extend(
+            (_slot.split("#", 1)[0], _iid) for _slot, _iid in _template_resolved.items()
+        )
+        if _listed_bindings:
             # The agent builds its links from the URL listed here: a platform
             # reached on an internal URL is listed on its registered one.
             _internally_reached = await platforms_reached_internally(
@@ -4142,33 +4194,31 @@ async def run_agent_chat(
                     if integ.auth_type == "platform_managed"
                 ],
             )
-            for provider, integ_ids in agent.integration_bindings.items():
-                if not integ_ids:
-                    continue
-                ids = integ_ids if isinstance(integ_ids, list) else [integ_ids]
-                for iid in ids:
-                    integ = integ_map.get(iid)
-                    if integ:
-                        desc_part = f": {integ.description}" if integ.description else ""
-                        public_url = get_integration_public_url(
-                            integ, _internally_reached.get(str(integ.id))
-                        )
-                        # Wrap the URL in angle brackets so:
-                        #   1. Markdown renders it as an autolink (clickable).
-                        #   2. Any URL content that *did* slip past the validator
-                        #      in ``get_integration_public_url`` (newlines,
-                        #      brackets, control chars) cannot break out of the
-                        #      surrounding prompt-block syntax.
-                        # ``get_integration_public_url`` already rejects URLs
-                        # containing characters that would themselves break out
-                        # of ``<>``; the wrap is belt-and-braces.
-                        url_part = f" [URL: <{public_url}>]" if public_url else ""
-                        route = PROVIDER_CATALOG.get(provider, {}).get("entity_link_route")
-                        if public_url and route:
-                            url_part += f" [entity link: <{public_url}{route}>]"
-                        integration_names.append(
-                            f"- {integ.name} ({provider}){url_part}{desc_part}"
-                        )
+            _seen_integrations: set[str] = set()
+            for provider, iid in _listed_bindings:
+                integ = integ_map.get(iid)
+                if integ and iid not in _seen_integrations:
+                    _seen_integrations.add(iid)
+                    desc_part = f": {integ.description}" if integ.description else ""
+                    public_url = get_integration_public_url(
+                        integ, _internally_reached.get(str(integ.id))
+                    )
+                    # Wrap the URL in angle brackets so:
+                    #   1. Markdown renders it as an autolink (clickable).
+                    #   2. Any URL content that *did* slip past the validator
+                    #      in ``get_integration_public_url`` (newlines,
+                    #      brackets, control chars) cannot break out of the
+                    #      surrounding prompt-block syntax.
+                    # ``get_integration_public_url`` already rejects URLs
+                    # containing characters that would themselves break out
+                    # of ``<>``; the wrap is belt-and-braces.
+                    url_part = f" [URL: <{public_url}>]" if public_url else ""
+                    route = PROVIDER_CATALOG.get(provider, {}).get("entity_link_route")
+                    if public_url and route:
+                        url_part += f" [entity link: <{public_url}{route}>]"
+                    integration_names.append(
+                        f"- {integ.name} ({provider}){url_part}{desc_part}"
+                    )
             if integration_names:
                 system_parts.append(
                     "\nConnected integrations:\n" + "\n".join(integration_names)
@@ -4192,6 +4242,12 @@ async def run_agent_chat(
                     "use it with {id} replaced by the entity ID. In every other "
                     "case where no verified link is available, reference the "
                     "resource by name without a hyperlink."
+                )
+                # An integration whose tools are offered through load_tools is
+                # connected even before its group is loaded (#2939).
+                system_parts.append(
+                    "An integration group offered through load_tools is connected: "
+                    "load it before concluding that integration is unavailable."
                 )
 
         # When several messaging platforms are bound, add an explicit
@@ -5447,18 +5503,8 @@ async def run_agent_chat(
             composite.add_tools(ch_defs, ch_exec)
 
         # --- Integration tools (built-in tools powered by bound integrations) ---
-        # Who may use which bound credential is decided once, for every run
-        # that builds an agent's integration tools for a person.
-        from app.services.integration_tools import resolve_agent_integration_bindings
-
-        _resolved_bindings = await resolve_agent_integration_bindings(
-            db,
-            agent,
-            None if is_anonymous_user else user_id,
-            company_automation=company_automation,
-            scope_headers=scope_headers,
-            inherited_template_picks=inherited_template_picks,
-        )
+        # ``_resolved_bindings``: resolved once above, before the prompt's
+        # "Connected integrations" block (#2939).
         effective_bindings: dict[str, str] = _resolved_bindings.bindings
         binding_origin_map: dict[str, str] = _resolved_bindings.origins
 
