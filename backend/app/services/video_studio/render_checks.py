@@ -312,6 +312,11 @@ class Checks:
     pronunciation: dict = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: What placing each narration kept of its take and what the tail gate heard after its last word (#3106):
+    #: ``[{scene_id, at, kept, take_seconds, dropped_ms, last_word_end, last_heard_word_end, gate, cut_into_word_ms}]``
+    #: (``narration_tail.Trim.as_dict``, times in seconds of the take, *at* where it starts in the MP4); empty when
+    #: no narration was placed with its text.
+    narrations: list[dict] = field(default_factory=list)
     #: What each screen insert's compositing measured (``insert_checks.reports``): its refined quad, seed
     #: error, residual key, flicker, sharpness, halo, its colours at its light, the resolution its numbers
     #: and its crops come from, and the 100 % crops of its region (``crops: [{frame, at, word, box, file_id}]``),
@@ -374,6 +379,7 @@ class Checks:
             pronunciation=dict(payload.get("pronunciation") or {}),
             findings=[read(item) for item in findings_of(payload)],
             notes=list(payload.get("notes") or []),
+            narrations=[item for item in payload.get("narrations") or [] if isinstance(item, dict)],
             inserts=list(payload.get("inserts") or []),
             harness=[read(item) for item in harness_of(payload)],
             infra=[str(line) for line in payload.get("infra") or []],
@@ -408,6 +414,8 @@ class Checks:
             "findings": [f.as_dict() for f in sorted(self.findings, key=lambda f: (f.at, f.kind))],
             "notes": self.notes[:20],
         }
+        if self.narrations:
+            out["narrations"] = self.narrations
         if self.inserts:
             out["inserts"] = self.inserts
         if self.harness:
@@ -888,6 +896,37 @@ def check_lines(checks: dict | None) -> list[str]:
         if unchecked:
             text += f", {len(unchecked)} not checked"
         lines.append(text + ".")
+    lines.extend(narration_trim_lines(checks.get("narrations") or []))
+    return lines
+
+
+def narration_trim_lines(narrations: list) -> list[str]:
+    """One line per narration placed with its text (#3106): the span of its take kept, the ms dropped at each end,
+    the tail gate's result and its level over the bed, and a warning when the kept span stops inside the last heard
+    word."""
+    lines: list[str] = []
+    for item in narrations:
+        if not isinstance(item, dict) or not isinstance(item.get("kept"), dict):
+            continue
+        kept, dropped, gate = item["kept"], item.get("dropped_ms") or {}, item.get("gate") or {}
+        over = gate.get("over_db")
+        level = f" {over:.0f} dB over the bed" if isinstance(over, int | float) else ""
+        if gate.get("burst"):
+            heard = f"burst found ({gate.get('burst_ms')} ms,{level})"
+        else:
+            heard = f"no burst (loudest{level})" if level else "no burst"
+        line = (
+            f"Narration `{item.get('scene_id')}`: kept {float(kept.get('from') or 0.0):.3f} to "
+            f"{float(kept.get('to') or 0.0):.3f} s of its {float(item.get('take_seconds') or 0.0):.3f} s take, "
+            f"{int(dropped.get('head') or 0)} ms dropped at the head and {int(dropped.get('tail') or 0)} ms at the tail; "
+            f"tail gate: {heard}"
+        )
+        if (cut := int(item.get("cut_into_word_ms") or 0)) > 0:
+            line += (
+                f". Warning: the trim cuts {cut} ms inside the last heard word (it ends at "
+                f"{float(item.get('last_heard_word_end') or 0.0):.3f} s)"
+            )
+        lines.append(line + ".")
     return lines
 
 

@@ -528,7 +528,13 @@ class Shown:
         cls, document: dict, fps: float, rate: float, *, offset: float = 0.0, owners: FrameOwners | None = None
     ) -> Shown:
         """For a video of *fps* read at *rate*, starting *offset* seconds into *document*."""
-        owners = owners if owners is not None else FrameOwners.of({**document, "fps": fps})
+        if owners is None:
+            timed = {**document, "fps": fps}
+            if float(document.get("fps") or 0.0) != float(fps):
+                # The document's frame count is at its own rate: at *fps* it is counted again from its length, else
+                # every frame past it would read as the scene at its count's time (issue #3108).
+                timed.pop("frames", None)
+            owners = FrameOwners.of(timed)
         scenes = tuple(scene for scene in document.get("scenes") or [] if isinstance(scene, dict))
         return cls(owners, scenes, round(offset * owners.fps), max(1, round(owners.fps / rate)))
 
