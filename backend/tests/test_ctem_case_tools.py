@@ -433,9 +433,14 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     seen: dict = {}
 
-    async def _sync_one(db, case, *, create=False, events=None, base_url="", now=None, by_person=False):
-        seen.update(case=case.id, create=create, by_person=by_person)
+    async def _sync_one(
+        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=()
+    ):
+        seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
         return {"connected": False, "reason": ctem_ticketing.NOT_CONNECTED, "settings": ctem_ticketing.SETTINGS_PATH}
+
+    async def _preconditions(_db, _case_id) -> list[str]:
+        return ["check the repository holds no secrets"]
 
     async def _publish(_pending) -> None:
         return None
@@ -447,10 +452,17 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
+    monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is False and body["reason"] == ctem_ticketing.NOT_CONNECTED
-    assert seen == {"case": env.case.id, "create": True, "by_person": False}
+    # #2947: the chosen option's preconditions travel to the ticket the create opens.
+    assert seen == {
+        "case": env.case.id,
+        "create": True,
+        "by_person": False,
+        "preconditions": ["check the repository holds no secrets"],
+    }
     # #2901: a person answered the case's Mobilize decision, so the create is theirs.
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
