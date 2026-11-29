@@ -168,11 +168,14 @@ export function SignalPathSourcesSheet({
   connected,
   onClose,
   onOpenPath,
+  initialSource,
 }: {
   path: CtemSignalPath | null;
   paths: readonly CtemSignalPath[];
   connected: ReadonlySet<string>;
   onClose: () => void;
+  /** The key of the source whose row opens with the panel (UX round 1 on #3041, B1): read from the page's URL. */
+  initialSource?: string | null;
   /** Shows another path in this panel: a path chip of an opened source (#2784). */
   onOpenPath?: (pathId: string) => void;
 }) {
@@ -193,7 +196,7 @@ export function SignalPathSourcesSheet({
   const webhookById = new Map((hooks?.sources ?? []).map((w) => [w.id, w]));
   const updateHook = useUpdateCtemWebhookSource();
   const [hookDialog, setHookDialog] = useState<{ source: CtemWebhookSource | null } | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(initialSource ? [initialSource] : []));
   const { count: formatCount } = useNumberFormat();
   const { intl } = useFormatter();
   // The integrations a listener XTM One does not provision runs on (GitHub, Aikido), named on its row (#2736).
@@ -239,7 +242,13 @@ export function SignalPathSourcesSheet({
   }));
   // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
   const waitingCount = rows.filter((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source))).length;
-  const notConnectedCount = rows.filter((r) => r.state === "not_connected").length;
+  // #3040: counted per integration: a source with no integration counts one, and every integration of a source that is
+  // not connected counts one more (a source fed by four integrations, one of them disconnected, reads "1 not connected").
+  const notConnectedCount =
+    rows.filter((r) => r.state === "not_connected").length +
+    new Set(
+      rows.flatMap((r) => (r.state === "not_connected" ? [] : (r.source.integrations ?? []).filter((i) => i.status !== "connected").map((i) => i.id))),
+    ).size;
   const missing = [
     ...(waitingCount
       ? [t_i18n("{count, plural, one {# source waiting for its webhook} other {# sources waiting for their webhook}}", { count: waitingCount })]

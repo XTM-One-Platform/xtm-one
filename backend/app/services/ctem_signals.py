@@ -249,6 +249,10 @@ def normalize(inp: SignalInput) -> SignalInput:
 PIR_EVIDENCE = "pir"
 PIR_FLOOR_EVIDENCE = "pir_floor_met"
 SOURCES_EVIDENCE = "xtm_sources"
+#: The integration a listener delivery came on (#3040), stamped by the recording point; every integration that saw
+#: the signal is kept in ``xtm_integrations``, so two integrations covering one organization stay one signal.
+INTEGRATION_EVIDENCE = "xtm_integration_id"
+INTEGRATIONS_EVIDENCE = "xtm_integrations"
 
 
 def _pir_score(entry: Any) -> float:
@@ -272,13 +276,23 @@ def _merge_pirs(stored: Any, incoming: Any) -> list[Any]:
     return [*merged.values(), *loose]
 
 
+def _seen_values(before: dict[str, Any], incoming: dict[str, Any], many: str, one: str) -> list[str]:
+    """Every distinct value of *many* (a list) and *one* (a scalar) in the stored then the incoming evidence. Pure."""
+    out: list[str] = []
+    for value in (*(before.get(many) or []), before.get(one), *(incoming.get(many) or []), incoming.get(one)):
+        if isinstance(value, str) and value and value not in out:
+            out.append(value)
+    return out
+
+
 def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
 
     The latest sighting's facts win, except what a sighting without PIR data must
     not erase: the PIR matches are merged by PIR id (highest score kept), the
-    relevance floor is never downgraded (stored or incoming), and every source key
-    that saw the signal is kept in ``xtm_sources``. Trimmed to :data:`MAX_EVIDENCE_CHARS`
+    relevance floor is never downgraded (stored or incoming), every source key
+    that saw the signal is kept in ``xtm_sources`` and every integration in
+    ``xtm_integrations`` (#3040). Trimmed to :data:`MAX_EVIDENCE_CHARS`
     (the lowest PIR scores first, then the incoming evidence alone with the floor).
     """
     before = dict(stored or {})
@@ -302,6 +316,11 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[SOURCES_EVIDENCE] = sources
     else:
         merged.pop(SOURCES_EVIDENCE, None)
+    integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
+    if len(integrations) > 1:
+        merged[INTEGRATIONS_EVIDENCE] = integrations
+    else:
+        merged.pop(INTEGRATIONS_EVIDENCE, None)
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
@@ -530,12 +549,24 @@ async def list_signals(
 
 
 #: The dimensions ``count_signals`` groups by (#2830).
-COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source")
+COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour")
 
 
 def _reason_code_column() -> Any:
     """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided)."""
     return CtemSignal.decision["reason_code"].as_string()
+
+
+def _decided_at_column() -> Any:
+    """When the gate wrote the signal's latest decision (``decision.decided_at``, ISO 8601), ``NULL`` before one."""
+    from sqlalchemy import DateTime
+
+    return cast(CtemSignal.decision["decided_at"].as_string(), DateTime(timezone=True))
+
+
+def _decided_hour_column() -> Any:
+    """The UTC hour of the latest gate decision (#3042): decisions per hour, by state and reason code."""
+    return func.date_trunc("hour", func.timezone("UTC", _decided_at_column()))
 
 
 async def count_signals(
@@ -550,11 +581,14 @@ async def count_signals(
     reason_code: str | None = None,
     since: datetime | None = None,
     cve: str | None = None,
+    decided_since: datetime | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
 
     Same visibility and filters as :func:`list_signals`; rows sorted by count, the largest first.
-    A signal the gate has not decided yet counts under ``reason_code`` ``None``.
+    A signal the gate has not decided yet counts under ``reason_code`` ``None``. ``decided_hour``
+    and *decided_since* read the latest decision only (#3042): a signal decided twice counts once,
+    at its last decision; there is no transition history.
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
@@ -568,6 +602,7 @@ async def count_signals(
         "state": CtemSignal.state,
         "reason_code": _reason_code_column(),
         "source": CtemSignal.source_provider,
+        "decided_hour": _decided_hour_column(),
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
@@ -583,10 +618,15 @@ async def count_signals(
         statement = statement.where(CtemSignal.last_seen_at >= since)
     if cve and cve.strip():
         statement = statement.where(cve_condition(cve))
+    if decided_since is not None:
+        statement = statement.where(_decided_at_column() >= decided_since)
     rows: list[dict[str, Any]] = []
     for record in (await db.execute(statement.group_by(*chosen))).all():
         *values, number = record
-        rows.append({**dict(zip(dimensions, values, strict=True)), "count": int(number)})
+        named = dict(zip(dimensions, values, strict=True))
+        if isinstance(named.get("decided_hour"), datetime):
+            named["decided_hour"] = named["decided_hour"].replace(tzinfo=UTC).isoformat()
+        rows.append({**named, "count": int(number)})
     rows.sort(key=lambda r: (-r["count"], [str(r[d]) for d in dimensions]))
     return sum(r["count"] for r in rows), rows
 

@@ -91,6 +91,10 @@ LOOKUP_NOT_APPLICABLE = "not applicable"
 LOOKUP_NOT_READ = "not read"
 #: The lookups that settle a decision; any other one leaves it incomplete (#2542).
 LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE})
+#: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
+#: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
+#: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
+VERSION_RULE = 3044
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
@@ -1180,6 +1184,9 @@ def decide(
         frontend translates (dev-docs/ctem-loop-visibility.md section 3)."""
         record["outcome"], record["state"], record["reason"] = outcome, OUTCOME_STATE[outcome], reason
         record["reason_code"], record["reason_params"] = code, dict(params or {})
+        if code == "version_not_verified":
+            # #3044: the version rule this decision was taken under; the store decides an older one again.
+            record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
 
     if contradicted:

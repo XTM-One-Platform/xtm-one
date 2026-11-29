@@ -156,7 +156,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision `incomplete` and `recheck_lookup_failed` retries it, and a
    `version_not_verified` decision with no `fixed_version_source` (taken by a
    build before #2829) is decided once more by that pass, so held signals need
-   no purge.
+   no purge. A reference naming exact versions only (an old affected-version
+   CPE such as `google chrome 6.0.425.0`) that no installed version matches
+   also falls back to the fix (#3044): below it the hop is verified, at or
+   above it not; a range reference never does. Every `version_not_verified`
+   decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
+   pass decides once more any one recorded under an older rule, so a change to
+   the version check reaches the held backlog, 500 per pass, oldest first.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
    `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
@@ -167,8 +173,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    not decide the other signals of the same threat or CVE list for good. Within
    one bulk prefetch (`prepare_cve_reads`) a failure is met once per key: the
    rows sharing that threat id or CVE list reuse it instead of paying one
-   OpenCTI timeout each, and the next prefetch reads the key again. Every 90 s,
-   after `drain_new`, `recheck_lookup_failed` decides again, 500 per call, the
+   OpenCTI timeout each, and the next prefetch reads the key again. The
+   prefetch of `_decide_again` stops 5 s before the pass deadline
+   (`DECIDE_RESERVE_SECONDS`, always reading the first row) and only the rows it
+   read are decided, the rest counted `deferred`, so a slow OpenCTI never leaves
+   a pass that decided nothing (#3044). On its own background pass (`lookup
+   retry`, after `new-signal recheck`, its own budget, #3044),
+   `recheck_lookup_failed` decides again, 500 per call, the
    `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
    a build before #2542, carrying a failed lookup, such as the #2523 window),
    once their backoff ran out (5 min after the first decision, doubling to 80

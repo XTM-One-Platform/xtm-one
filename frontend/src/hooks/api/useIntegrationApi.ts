@@ -3,7 +3,7 @@
 /** Integration API hooks. */
 
 import { useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { api, unavailableIsOrdinary } from "@/lib/api";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
@@ -364,6 +364,20 @@ export function useGitHubWebhooks(integrationId: string, enabled = true, withSta
     queryFn: () => api.get(`/integrations/${integrationId}/github-webhooks${withStatus ? "?with_status=true" : ""}`),
     enabled: !!integrationId && enabled,
   });
+}
+
+/**
+ * The managed webhooks, with their status, of several integrations at once (#3040): the CTEM source compares the
+ * organizations its GitHub integrations cover. Same query keys as {@link useGitHubWebhooks}, so the cache is shared.
+ */
+export function useGitHubWebhooksOf(integrationIds: readonly string[]): Record<string, ManagedWebhook[] | undefined> {
+  const results = useQueries({
+    queries: integrationIds.map((id) => ({
+      queryKey: ["github-webhooks", id, "status"],
+      queryFn: (): Promise<{ webhooks: ManagedWebhook[] }> => api.get(`/integrations/${id}/github-webhooks?with_status=true`),
+    })),
+  });
+  return Object.fromEntries(integrationIds.map((id, i) => [id, results[i]?.data?.webhooks]));
 }
 
 export function useCreateGitHubWebhook() {

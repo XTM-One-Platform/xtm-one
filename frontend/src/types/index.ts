@@ -6034,7 +6034,7 @@ interface CtemBriefingFinding {
   detail?: string;
   recommendation?: string;
   severity: "critical" | "high" | "medium" | "low" | "info";
-  source: "opencti" | "openaev" | "both";
+  source: "opencti" | "openaev" | "both" | "ctem_case";
   /** Optional concrete source the agent cited: the specific OpenCTI/OpenAEV
    *  entity, with a deep link. May be absent (no single linkable source). */
   source_ref?: { label?: string; url?: string };
