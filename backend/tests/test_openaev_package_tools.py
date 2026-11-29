@@ -3436,6 +3436,55 @@ def test_is_payload_based_contract_detects_payload_shapes():
     assert not _is_payload_based_contract({"action_id": "nxc", "action_payload": {}})
 
 
+def test_fmt_arsenal_action_full_output_classifies_payload_backed_action() -> None:
+    # GET /api/threat_arsenals/{id} returns ThreatArsenalActionFullOutput: no
+    # action_payload, but payload-only fields set for a payload-backed action.
+    from app.integrations.providers.openaev._common import (
+        _fmt_arsenal_action,
+        _is_payload_based_contract,
+    )
+
+    full_payload = {
+        "action_id": "cmd-1",
+        "action_name": "Wi-Fi netsh harvest",
+        "action_source": "MANUAL",
+        "command_executor": "psh",
+        "command_content": "netsh wlan show profiles",
+        "action_output_parsers": [],
+        "action_providing": [],
+    }
+    assert _is_payload_based_contract(full_payload)
+    out = _fmt_arsenal_action(full_payload, detailed=True)
+    assert "payload-based (duplicable)" in out
+    assert "FORK CANDIDATE" in out
+    assert "native injector" not in out
+
+    for field, value in (
+        ("dns_resolution_hostname", "example.org"),
+        ("file_drop_file", "f-1"),
+        ("executable_file", "f-2"),
+        ("action_output_parsers", []),
+    ):
+        assert _is_payload_based_contract({"action_id": "x", field: value}), field
+
+    full_native: dict[str, object] = {
+        "action_id": "nxc",
+        "action_name": "NetExec SMB",
+        "action_source": None,
+        "command_executor": None,
+        "command_content": None,
+        "dns_resolution_hostname": None,
+        "file_drop_file": None,
+        "executable_file": None,
+        "action_output_parsers": None,
+        "action_providing": [],
+    }
+    assert not _is_payload_based_contract(full_native)
+    native = _fmt_arsenal_action(full_native, detailed=True)
+    assert "native injector" in native
+    assert "FORK CANDIDATE" not in native
+
+
 def test_without_providing_filter_drops_producing_clause():
     from app.integrations.providers.openaev._common import (
         PROVIDING_FILTER_KEY,
