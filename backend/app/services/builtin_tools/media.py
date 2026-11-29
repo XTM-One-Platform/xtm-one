@@ -1132,12 +1132,21 @@ async def build_image_generation_tool(
                 return await img_provider.edit_image(prompt, pictures, mask=mask, model=img_model, size=size)
             return await img_provider.generate_image(prompt, model=img_model, size=size)
 
+        served_model, served_note = img_model, ""
         try:
             image_bytes = await draw_retrying(draw, deadline=current_tool_deadline())
         except Exception as e:
             logger.warning("Image generation failed: %s", format_exception_message(e))
-            # The provider's answer to a right call: counted per call by the failure brake, never per tool.
-            return ToolResult(tool_call_id="", content=failure_message(e, img_model), is_error=True, outcome_failure=True)
+            fallen = await _image_on_fallback(e, prompt, size, pictures, mask)
+            if fallen is None:
+                # The provider's answer to a right call: counted per call by the failure brake, never per tool.
+                return ToolResult(
+                    tool_call_id="", content=failure_message(e, img_model), is_error=True, outcome_failure=True
+                )
+            image_bytes, served_model = fallen
+            from app.llm.media_fallback import served_note as fallback_note
+
+            served_note = f" It was {fallback_note(served_model, img_model)}."
         try:
             try:
                 parsed_uid = uuid.UUID(user_id)
@@ -1189,7 +1198,7 @@ async def build_image_generation_tool(
                 user_id=parsed_uid,
                 conversation_id=uuid.UUID(conversation_id) if conversation_id else None,
                 prompt=prompt,
-                model=img_model,
+                model=served_model,
                 image_data=image_bytes,
                 content_type=content_type,
             )
@@ -1208,7 +1217,7 @@ async def build_image_generation_tool(
             img_url = file_url or f"/api/v1/chat/images/{chat_img.id}"
             named = f" (file_id {file_att.id})" if file_att is not None else ""
             content = (
-                f"Image generated successfully{named}. Include this EXACT markdown in "
+                f"Image generated successfully{named}.{served_note} Include this EXACT markdown in "
                 f"your response (use the relative path verbatim, do NOT prepend "
                 f"any domain or hostname): ![{prompt}]({img_url})"
             )
@@ -1224,6 +1233,39 @@ async def build_image_generation_tool(
                 content=f"The image was drawn but could not be stored: {format_exception_message(e)}",
                 is_error=True,
             )
+
+    async def _image_on_fallback(
+        failure: BaseException, prompt: str, size: str, pictures: list[Any], mask: object
+    ) -> tuple[bytes, str] | None:
+        """The image drawn on the platform's image fallback after *failure* (#3020): ``(bytes, model)``, else ``None``.
+
+        Only for a failure another model may not share (``media_fallback.is_fallback_failure``), once.
+        """
+        from app.llm.images import draw_retrying
+        from app.llm.media_fallback import IMAGE, is_fallback_failure, resolve_fallback
+        from app.tools.tool_events import current_tool_deadline
+
+        if not is_fallback_failure(failure):
+            return None
+        async with _own_session() as fb_db:
+            found = await resolve_fallback(fb_db, IMAGE, user_id=user_id, failed_model=img_model)
+        if found is None:
+            return None
+        _choice, (fb_provider, fb_model) = found
+
+        async def draw_fallback() -> bytes:
+            drawn: bytes
+            if pictures:
+                drawn = await fb_provider.edit_image(prompt, pictures, mask=mask, model=fb_model, size=size)
+            else:
+                drawn = await fb_provider.generate_image(prompt, model=fb_model, size=size)
+            return drawn
+
+        try:
+            return await draw_retrying(draw_fallback, deadline=current_tool_deadline()), fb_model
+        except Exception as exc:
+            logger.warning("Image fallback %s failed too: %s", fb_model, format_exception_message(exc))
+            return None
 
     executor = CallableToolExecutor()
     executor.register("generate_image", _generate_image)

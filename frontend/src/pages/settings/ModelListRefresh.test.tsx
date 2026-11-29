@@ -28,7 +28,7 @@ vi.mock("@/hooks/api/useSettingsApi", () => ({
   }),
   useMediaModelsInUse: () => ({ data: undefined }),
   useSpeechVoices: () => ({ data: { voices: [] }, isLoading: false }),
-  useUpdateGeneralAssistantConfig: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateGeneralAssistantConfig: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null }),
 }));
 
 const CONFIG = {} as GeneralAssistantConfig;

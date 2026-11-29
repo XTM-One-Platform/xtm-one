@@ -391,6 +391,14 @@ export function useUpdateGeneralAssistantConfig() {
       music_provider?: string | null;
       music_provider_id?: string | null;
       music_model?: string | null;
+      image_fallback_provider_id?: string | null;
+      image_fallback_model?: string | null;
+      video_fallback_models?: string[];
+      speech_fallback_provider_id?: string | null;
+      speech_fallback_model?: string | null;
+      speech_fallback_voice?: string | null;
+      music_fallback_provider_id?: string | null;
+      music_fallback_model?: string | null;
       routing_model?: string | null;
       routing_provider_id?: string | null;
       fallback_model?: string | null;
