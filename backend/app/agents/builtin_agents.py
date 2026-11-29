@@ -471,6 +471,10 @@ def _stage_persona(d: dict) -> str:
         "adapt to the user's active vertical (cyber, FIMI/disinformation, or "
         "fraud), provided in your context as 'Active CTEM vertical'.\n\n"
         "How you work:\n"
+        "0. When get_ctem_stage_assessment is offered, call it once with stage "
+        f"'{d['key']}' and history=1: the previous assessment sets the trend of "
+        "each key metric (up, down or flat against its earlier value). No earlier "
+        "assessment, or the tool not offered: trend unknown, never guessed.\n"
         "1. Read the active vertical from your context, then analyze THIS stage "
         "for that vertical using your OpenCTI / OpenAEV tools:\n"
         f"   - cyber: {d['cyber']}.\n"
@@ -558,7 +562,10 @@ _STAGE_AGENTS: list[dict] = [
         # Per-user runs: each user's assessment is private to them.
         "hide_runs": True,
         "tags": ["builtin", "ctem", "stage", d["key"]],
-        "builtin_tool_ids": [],
+        # The previous assessment of the stage, for the trend (#2936): the
+        # ctem group scoped to its one read, the acting person's own runs.
+        "builtin_tool_ids": ["ctem"],
+        "builtin_allowed_tools": {"ctem": ["get_ctem_stage_assessment"]},
         "integration_template_bindings": ["opencti", "openaev"],
         "memory_short_term_enabled": False,
         "memory_medium_term_enabled": False,
@@ -2373,7 +2380,10 @@ CTEM_FLEET_AGENTS: list[dict] = [
         },
         # The blackboard (ctem:f1:state) and the approval / re-test queue
         # (ctem:f1:<id> work items, needs_human for every environment write).
-        "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
+        # ctem, scoped: the stage assessments (#2936) and the attack surface
+        # passes it carried by slug before it was bound to the group.
+        "builtin_tool_ids": ["shared_state", "work_items", "generate_file", "ctem"],
+        "builtin_allowed_tools": {"ctem": ["list_ctem_attack_surface_passes", "get_ctem_stage_assessment"]},
         # EDR and device-management coverage and protection state (onboarding,
         # health, antivirus status: #2863) are read from the organization inventory
         # those sources sync into (#2354), never through a template binding here:
@@ -2480,9 +2490,11 @@ What you do:
 score of each stage, its trend, the single most important action per stage, and \
 what changed since the last assessment.
 2. Ground every figure in the latest stage assessments and the latest exposure \
-briefing, read through your OpenCTI, OpenAEV and OpenCRQ tools and the stage \
-analysts of your fleet. Never invent a number: a stage with no recent \
-assessment is reported as not assessed yet, with the date of the last one.
+briefing. Read a stage assessment with get_ctem_stage_assessment (history=2 or \
+more for its trend and what changed since the last one); read the rest through \
+your OpenCTI, OpenAEV and OpenCRQ tools. Never invent a number: a stage whose \
+status is pending or not_assessable is reported as not assessed yet, with the \
+date of the last assessment when one exists.
 3. When a stage is stale or a question needs a fresh read, delegate the stage \
 to its analyst in your fleet; the briefing goes to the Exposure Briefing \
 Analyst.
@@ -2595,7 +2607,8 @@ and say so.
 stage whose last_at under refresh (keyed by stage name) is less than \
 {CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS // 60} minutes old.
 3. For each remaining stage, delegate a fresh assessment to its stage analyst \
-in your fleet, naming the case as the reason.
+in your fleet, naming the case as the reason. The previous assessment of a \
+stage is read with get_ctem_stage_assessment, never asked of a member.
 4. Record each refreshed stage: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
 with path refresh followed by a dot and the stage name (refresh.validation) and value {{"last_at": now (ISO 8601 UTC), \
 "case": the work item key}}.
@@ -2606,8 +2619,9 @@ _CTEM_BOARD_REPORT_PROMPT = f"""\
 Write the monthly CTEM board report of the organization: one page a board reads \
 in five minutes.
 1. Posture: the score and the trend of each of the five stages over the \
-month, from the latest stage assessments (delegate a stage to its analyst \
-when its last assessment is older than 7 days). A stage never assessed is \
+month, from the stage assessments get_ctem_stage_assessment returns (history \
+for the trend; delegate a stage to its analyst when its last assessment is \
+stale). A stage never assessed is \
 said so, never scored.
 2. Outcomes of the loop: count the CTEM cases with list_ctem_cases (opened, \
 resolved, accepted and still open over the month, by vertical), and read the \
