@@ -50,6 +50,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, update
@@ -2524,14 +2525,11 @@ async def create_work_item(
         reference_states = item.status == "blocked" and names_reference_state(refs)
         a2a_tasks = item.status == "blocked" and names_a2a_task(refs)
         tags = item.status == "blocked" and names_tag(refs)
-        from types import SimpleNamespace
-
-        events = created_events(item, writer=SimpleNamespace(agent_id=creator_uuid, run_id=None))
+        # The events name the run the item is created in, as its row does (#2942).
+        creation_writer = creating_writer(creator_uuid, item)
+        events = created_events(item, writer=creation_writer)
         if grouped is not None and grouped[1]:
-            events = [
-                *created_events(grouped[0], writer=SimpleNamespace(agent_id=creator_uuid, run_id=None)),
-                *events,
-            ]
+            events = [*created_events(grouped[0], writer=creation_writer), *events]
 
     await _publish(events)
     if blockers:
@@ -3660,6 +3658,16 @@ def _needs_human_event(item: Any, *, previous_status: str | None, writer: Any = 
     return ("work_item.needs_human", data)
 
 
+def creating_writer(agent_id: uuid.UUID | None, item: Any) -> SimpleNamespace:
+    """The writer the creation events of *item* name: its creator agent and creating run.
+
+    The run is the one the row stores (``origin_run_id``); an item created
+    outside a run (a person, the platform) names none, or the background task
+    that holds the write (:func:`current_claim_holder`).
+    """
+    return SimpleNamespace(agent_id=agent_id, run_id=getattr(item, "origin_run_id", None))
+
+
 def created_events(item: Any, *, writer: Any = None) -> list[tuple[str, dict]]:
     """The platform events the creation of *item* raises; never raises."""
     try:
@@ -3747,8 +3755,6 @@ async def publish_transition(
     key the decision item was filed under, and not any other release of a
     blocked item. Never raises.
     """
-    from types import SimpleNamespace
-
     from app.core.database import async_session
 
     wid = safe_uuid(str(work_item_id)) if work_item_id else None
