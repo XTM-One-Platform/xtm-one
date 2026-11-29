@@ -22448,6 +22448,12 @@
   "Cannot send: the platform email (SMTP) is not configured.": "No se puede enviar: el correo de la plataforma (SMTP) no está configurado.",
   "Off: turn it on in Status, at the top.": "Desactivado: actívelo en Estado, arriba.",
   "Turn on the analysis": "Activar el análisis",
+  "Fallback Voice": "Voz de reserva",
+  "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Atiende una generación una vez cuando su modelo falla (error del proveedor, cuota, modelo ya no servido). Ninguna mantiene el error.",
+  "Fallback: {model} ({provider})": "Reserva: {model} ({provider})",
+  "Fallback: {model}": "Reserva: {model}",
+  "Then, in order (set through the API, kept): {models}": "Después, en orden (definidos por la API, conservados): {models}",
+  "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.": "La voz a la que pasa toda la narración cuando falla el modelo de voz. Predeterminada: la equivalente de la voz del vídeo, si no la primera voz.",
   "Webhook created on {target}. Waiting for its first delivery.": "Webhook creado en {target}. A la espera de su primera entrega.",
   "Send a test delivery from one of its webhooks below, then check again.": "Envíe una recepción de prueba desde uno de sus webhooks de abajo y vuelva a comprobar.",
   "Not found on GitHub": "No encontrado en GitHub",
@@ -22463,5 +22469,9 @@
   "Remove the webhook": "Eliminar el webhook",
   "The webhook is deleted on GitHub and its events stop reaching {platform}.": "El webhook se elimina en GitHub y sus eventos dejan de llegar a {platform}.",
   "Add an integration": "Añadir una integración",
-  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "Otra integración de esta fuente también recibe {targets}: cada alerta se registra una sola vez, pero uno de los dos webhooks puede eliminarse."
+  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "Otra integración de esta fuente también recibe {targets}: cada alerta se registra una sola vez, pero uno de los dos webhooks puede eliminarse.",
+  "{model} is already the default model: pick another fallback, or None.": "{model} ya es el modelo predeterminado: elija otro modelo de respaldo, o Ninguno.",
+  "{model} is no longer offered by its provider: pick one the list offers.": "{model} ya no lo ofrece su proveedor: elija uno de la lista.",
+  "The models of {provider} could not be read to check this fallback: try again, or pick another.": "No se pudieron leer los modelos de {provider} para comprobar este modelo de respaldo: inténtelo de nuevo o elija otro.",
+  "The provider of this fallback is no longer configured: pick another fallback model.": "El proveedor de este modelo de respaldo ya no está configurado: elija otro modelo de respaldo."
 }
