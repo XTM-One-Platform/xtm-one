@@ -22090,6 +22090,7 @@
   "Last delivery recorded nothing: {reason}": "La última entrega no registró nada: {reason}",
   "Create, off": "Crear, desactivada",
   "Answer recorded": "Respuesta registrada",
+  "Answer recorded, not applied yet": "Respuesta registrada, aún no aplicada",
   "Answered: {option} by {person}, {date}.": "Respuesta: {option} de {person}, {date}.",
   "Answered: {option}, {date}.": "Respuesta: {option}, {date}.",
   "Change the answer": "Cambiar la respuesta",
@@ -22515,5 +22516,6 @@
   "Known once the re-test passes and the scenarios are re-priced": "Se conoce una vez superada la nueva prueba y recalculados los escenarios",
   "In {currency}, as OpenCRQ priced them": "En {currency}, como los cuantificó OpenCRQ",
   "Open the scenario in OpenCRQ": "Abrir el escenario en OpenCRQ",
-  "Recorded the expected loss": "Registró la pérdida esperada"
+  "Recorded the expected loss": "Registró la pérdida esperada",
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "Las automatizaciones del agente de este elemento de trabajo están desactivadas. Tu respuesta se aplicará en cuanto se active su flota."
 }

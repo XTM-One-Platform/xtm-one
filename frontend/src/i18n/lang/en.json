@@ -22090,6 +22090,7 @@
   "Last delivery recorded nothing: {reason}": "Last delivery recorded nothing: {reason}",
   "Create, off": "Create, off",
   "Answer recorded": "Answer recorded",
+  "Answer recorded, not applied yet": "Answer recorded, not applied yet",
   "Answered: {option} by {person}, {date}.": "Answered: {option} by {person}, {date}.",
   "Answered: {option}, {date}.": "Answered: {option}, {date}.",
   "Change the answer": "Change the answer",
@@ -22515,5 +22516,6 @@
   "Known once the re-test passes and the scenarios are re-priced": "Known once the re-test passes and the scenarios are re-priced",
   "In {currency}, as OpenCRQ priced them": "In {currency}, as OpenCRQ priced them",
   "Open the scenario in OpenCRQ": "Open the scenario in OpenCRQ",
-  "Recorded the expected loss": "Recorded the expected loss"
+  "Recorded the expected loss": "Recorded the expected loss",
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled."
 }
