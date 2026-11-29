@@ -38,8 +38,21 @@ describe("validation sample groups (#3023)", () => {
 
   it("saves one entry per platform set, with the group's name, and none for the 3-asset default", () => {
     const groups = openaevGroups([group({})]);
-    expect(samplesOf({ Windows: "g-1", Linux: "none" }, groups)).toEqual([{ platform: "Windows", asset_group_id: "g-1", name: "Windows sample" }]);
-    expect(samplesOf({}, groups)).toEqual([]);
+    expect(samplesOf({ Windows: "g-1", Linux: "none" }, groups, [])).toEqual([{ platform: "Windows", asset_group_id: "g-1", name: "Windows sample" }]);
+    expect(samplesOf({}, groups, [])).toEqual([]);
+  });
+
+  it("keeps the saved name of a group absent from the inventory, the inventory name first (#3037)", () => {
+    const groups = openaevGroups([group({})]);
+    const saved = [
+      { platform: "Windows" as const, asset_group_id: "g-1", name: "Old Windows name" },
+      { platform: "Linux" as const, asset_group_id: "g-2", name: "Linux sample" },
+    ];
+    expect(samplesOf({ Windows: "g-1", Linux: "g-2", MacOS: "g-3" }, groups, saved)).toEqual([
+      { platform: "Windows", asset_group_id: "g-1", name: "Windows sample" },
+      { platform: "Linux", asset_group_id: "g-2", name: "Linux sample" },
+      { platform: "MacOS", asset_group_id: "g-3", name: "" },
+    ]);
   });
 
   it("shows the group with its member count and a link to OpenAEV, the 3-asset default elsewhere", () => {
