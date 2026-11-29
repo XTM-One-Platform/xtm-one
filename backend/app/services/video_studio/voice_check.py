@@ -1378,18 +1378,23 @@ def _voiceprint_of(path: str | None) -> tuple[float, ...] | None:
         return None
 
 
-async def narration_voices(target: Any, spec: Any, lexicon: Any = None) -> dict[str, tuple[list | None, str | None]]:
-    """``scene id -> (voiceprint or None, language heard or None)`` of each narration of *spec* whose last check
-    passed: what the quality check's ``accent_drift`` reads."""
-    found: dict[str, tuple[list | None, str | None]] = {}
+async def narration_voices(
+    target: Any, spec: Any, lexicon: Any = None
+) -> dict[str, tuple[list | None, str | None, float | None]]:
+    """``scene id -> (voiceprint or None, language heard or None, seconds spoken or None)`` of each narration of
+    *spec* whose last check passed: what the quality check's ``accent_drift`` reads (a short take is judged by the
+    absolute ceiling alone, ``perceptual.MIN_SPREAD_SECONDS``)."""
+    found: dict[str, tuple[list | None, str | None, float | None]] = {}
     for sid, record in await _narration_records(target, spec, lexicon):
         if record.get("status") != PASSED:
             continue
         printed = record.get("voiceprint")
         language = record.get("language")
+        seconds = record.get("duration")
         found[sid] = (
             printed if isinstance(printed, list) else None,
             str(language) if isinstance(language, str) and language else None,
+            float(seconds) if isinstance(seconds, int | float) and seconds > 0 else None,
         )
     return found
 

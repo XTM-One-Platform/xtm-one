@@ -3533,7 +3533,15 @@ def build_video_studio_tools(
         audio = f"[[FILE:{row.id}]]" if row is not None else "the audio not attached (transcript_only)"
         return _result(
             f"Voice-over preview ({label}, {target.model}, voice {chosen or 'default'}, {info.duration:.1f} s): "
-            f"{audio}. " + "".join(f"{note} " for note in notes) + advice + said + f"\n{checked}",
+            f"{audio}. "
+            + "".join(f"{note} " for note in notes)
+            + advice
+            + said
+            + f"\n{checked}"
+            # The accent facts a render states (issue #3087): a preview line is spoken with no language pinned and
+            # is one narration, so no accent comparison runs on it.
+            + "\nNarration language pinned: none (a preview line is spoken without one; a render pins the video's). "
+            "Accent: not compared (one line; a render compares every narration).",
             files=[FileRef.from_attachment(row)] if row is not None else None,
         )
 
