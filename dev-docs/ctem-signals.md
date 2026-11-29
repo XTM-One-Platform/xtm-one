@@ -344,6 +344,25 @@ confirmation (`DELETE /github-webhooks/{hook_id}`, the others untouched) and add
 organization or repository at any time, the organizations the integration reaches
 suggested. A second webhook on the same organization or repository is refused 409.
 
+Several integrations of one provider feed one source (#3040), each its own row with its own
+state, last delivery and "Use on this source" switch (an integration taken off the source
+alone stops recording, `signal_sources.excluded_integrations`). The typical setup is one
+integration per organization or token: an Aikido token covers one Aikido organization, so
+four organizations are four Aikido integrations feeding the same source. "Add an
+integration" (administrators) opens the new-integration page on the provider and comes back
+to the source once it is created (`?return=`, a same-origin path only): the signal sources
+page keeps the open path and source in its URL (`?path=<path id>&source=<source key>`), so
+the return reopens the panel on that source's row. Each integration is its own block
+(separated by a border), its overlap note directly under its own row. Every verified
+delivery is attributed to the integration it came on: the recording point stamps
+`xtm_integration_id` in the evidence and `merge_evidence` keeps every integration that saw
+the signal in `xtm_integrations`; the catch-up resync of a purge (Aikido, Dependabot) does
+the same per integration. The dedupe key stays per provider and alert, so two integrations
+with a webhook on the same organization record one signal, seen twice; the source shows a
+note under both rows naming the organization so one webhook can be removed. The drawer
+header counts the integrations not connected one by one. No schema change: existing
+bindings and exclusions are read as they are.
+
 ## 3. Model (`ctem_signals`, migration `c826ctemsignals1`)
 
 One row per `(organization_id, recorded_by, dedupe_key)`.

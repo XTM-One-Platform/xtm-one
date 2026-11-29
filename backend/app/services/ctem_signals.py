@@ -249,6 +249,10 @@ def normalize(inp: SignalInput) -> SignalInput:
 PIR_EVIDENCE = "pir"
 PIR_FLOOR_EVIDENCE = "pir_floor_met"
 SOURCES_EVIDENCE = "xtm_sources"
+#: The integration a listener delivery came on (#3040), stamped by the recording point; every integration that saw
+#: the signal is kept in ``xtm_integrations``, so two integrations covering one organization stay one signal.
+INTEGRATION_EVIDENCE = "xtm_integration_id"
+INTEGRATIONS_EVIDENCE = "xtm_integrations"
 
 
 def _pir_score(entry: Any) -> float:
@@ -272,13 +276,23 @@ def _merge_pirs(stored: Any, incoming: Any) -> list[Any]:
     return [*merged.values(), *loose]
 
 
+def _seen_values(before: dict[str, Any], incoming: dict[str, Any], many: str, one: str) -> list[str]:
+    """Every distinct value of *many* (a list) and *one* (a scalar) in the stored then the incoming evidence. Pure."""
+    out: list[str] = []
+    for value in (*(before.get(many) or []), before.get(one), *(incoming.get(many) or []), incoming.get(one)):
+        if isinstance(value, str) and value and value not in out:
+            out.append(value)
+    return out
+
+
 def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
 
     The latest sighting's facts win, except what a sighting without PIR data must
     not erase: the PIR matches are merged by PIR id (highest score kept), the
-    relevance floor is never downgraded (stored or incoming), and every source key
-    that saw the signal is kept in ``xtm_sources``. Trimmed to :data:`MAX_EVIDENCE_CHARS`
+    relevance floor is never downgraded (stored or incoming), every source key
+    that saw the signal is kept in ``xtm_sources`` and every integration in
+    ``xtm_integrations`` (#3040). Trimmed to :data:`MAX_EVIDENCE_CHARS`
     (the lowest PIR scores first, then the incoming evidence alone with the floor).
     """
     before = dict(stored or {})
@@ -302,6 +316,11 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[SOURCES_EVIDENCE] = sources
     else:
         merged.pop(SOURCES_EVIDENCE, None)
+    integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
+    if len(integrations) > 1:
+        merged[INTEGRATIONS_EVIDENCE] = integrations
+    else:
+        merged.pop(INTEGRATIONS_EVIDENCE, None)
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]

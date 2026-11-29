@@ -11,11 +11,11 @@
  * - Paths: the paths it feeds as chips (this one marked) and "Use on this path" as a labelled switch.
  */
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Chip, Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import type { CtemPlatformSource, CtemSignalPath, CtemSignalPathSource, CtemSourceIntegration } from "@/hooks/api/useCtemSignalsApi";
-import { useIntegrations } from "@/hooks/api/useIntegrationApi";
+import { useGitHubWebhooksOf, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import type { OrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
@@ -37,6 +37,7 @@ import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
 import { PLATFORM_NAME, isProvisioned, platformSourceFixRoute, sourceReasonLine } from "./platform-sources";
 import { PirSelection } from "./PirSelection";
+import { overlappingTargets } from "./source-integration-overlap";
 import {
   canExclude,
   connectHref,
@@ -45,6 +46,7 @@ import {
   noDeliveryYet,
   profilePassField,
   sourceKey,
+  sourceReturnPath,
   sourceState,
   withExclusion,
   withIntegrationUse,
@@ -68,31 +70,47 @@ function integrationState(i: CtemSourceIntegration): keyof typeof INTEGRATION_ST
  * `signal_sources.excluded_integrations`). The provider's OAuth default app reads under its own name.
  */
 function SourceIntegrationRows({
+  pathId,
   source,
   isAdmin,
   saving,
   onToggle,
 }: {
+  pathId: string;
   source: CtemSignalPathSource;
   isAdmin: boolean;
   saving: boolean;
   onToggle: (integration: CtemSourceIntegration, use: boolean) => void;
 }) {
   const { t_i18n, intl } = useFormatter();
+  const location = useLocation();
   const rows = source.integrations ?? [];
+  // #3040: the organizations or repositories two GitHub integrations of this source both deliver from.
+  const githubIds = source.provider === "github" ? rows.filter((i) => i.id !== "oauth_default" && i.status === "connected").map((i) => i.id) : [];
+  const overlaps = overlappingTargets(useGitHubWebhooksOf(isAdmin && githubIds.length > 1 ? githubIds : []));
+  // Back to this source once the integration is created (UX round 1 on #3041, B1): the panel and this row open again.
+  const addHref = `${connectHref(source)}&return=${encodeURIComponent(sourceReturnPath(location.pathname, location.search, pathId, sourceKey(source)))}`;
+  // One grid for the whole list (UX round 1 on #2796, B2): every row shares the columns, a row without a switch included;
+  // the delivery column holds its dated line on one line (B3). The name keeps an 8rem floor and the other columns size to
+  // their content, so the name stays readable at 1080 in every locale (UX round 2 on #2796, B1).
   return (
-    // One grid for the whole list (UX round 1 on #2796, B2): every row shares the columns, a row without a switch included;
-    // the delivery column holds its dated line on one line (B3). The name keeps an 8rem floor and the other columns size to
-    // their content, so the name stays readable at 1080 in every locale (UX round 2 on #2796, B1).
+    <div className="flex min-w-0 flex-col gap-1.5">
     <ul
-      className="grid min-w-0 grid-cols-[minmax(8rem,1fr)_auto_auto_auto] gap-x-3 gap-y-1"
+      // Each integration is its own block (UX round 1 on #3041, B2): a top border between blocks and more space around it
+      // than inside it, so a block's notes and targets read as its own and never as the next one's.
+      className="grid min-w-0 grid-cols-[minmax(8rem,1fr)_auto_auto_auto] gap-x-3"
       data-testid="ctem-path-source-integration-rows"
     >
       {rows.map((i) => {
         const state = integrationState(i);
         const name = i.id === "oauth_default" ? t_i18n("OAuth default app") : i.name;
         return (
-          <li key={i.id} className="col-span-4 grid grid-cols-subgrid gap-y-1.5">
+          <li
+            key={i.id}
+            className="col-span-4 grid grid-cols-subgrid gap-y-1.5 border-t border-elevation-subtle-soft py-2 first:border-t-0 first:pt-0 last:pb-0"
+            data-testid="ctem-path-source-integration-block"
+            data-integration={i.id}
+          >
           <div
             // One centre line for every cell of the row, the name included (#2822): each cell is a flex box of one height.
             className="col-span-4 grid min-h-8 grid-cols-subgrid items-center [&>*]:flex [&>*]:min-h-8 [&>*]:items-center"
@@ -124,6 +142,17 @@ function SourceIntegrationRows({
               />
             )}
           </div>
+          {/* An overlap is about this integration: its note sits right under its own header row (UX round 1 on #3041, B2). */}
+          {(overlaps[i.id] ?? []).length > 0 && (
+            <span className="col-span-4 flex min-w-0 items-start gap-1.5 text-default-secondary" role="note" data-testid="ctem-path-source-integration-overlap">
+              <Icon name="info" size={16} aria-hidden className="mt-0.5 shrink-0" />
+              <span className="min-w-0">
+                {t_i18n("Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.", {
+                  targets: (overlaps[i.id] ?? []).join(", "),
+                })}
+              </span>
+            </span>
+          )}
           {/* Its one next step, on its own row, full width (#2822): never a status alone. */}
           {needsWebhookSetup(i) && (
             <div className="col-span-4">
@@ -141,6 +170,18 @@ function SourceIntegrationRows({
         );
       })}
     </ul>
+    {/* #3040: a source takes several integrations of its provider, one per organization or token; each feeds it on its own. */}
+    {isAdmin && (
+      <span>
+        <Button asChild variant="secondary" size="sm">
+          <Link to={addHref} data-testid="ctem-path-source-integration-add">
+            <Icon name="plus" size={16} aria-hidden />
+            {t_i18n("Add an integration")}
+          </Link>
+        </Button>
+      </span>
+    )}
+    </div>
   );
 }
 
@@ -384,7 +425,7 @@ export function SourceConfig({
       <ConfigSection title={t_i18n("Integrations")} testId="ctem-path-source-integrations">
         {provisioned && state === "error" && <SourceFixLinks source={source} platformSources={platformSources} />}
         {webhookListener && state !== "not_connected" && (
-          <SourceIntegrationRows source={source} isAdmin={isAdmin} saving={saving} onToggle={toggleIntegration} />
+          <SourceIntegrationRows pathId={path.id} source={source} isAdmin={isAdmin} saving={saving} onToggle={toggleIntegration} />
         )}
         {provisioned && state !== "not_connected" && (
           <PlatformSourceControls source={source} platformSources={platformSources} isAdmin={isAdmin} onEnable={onEnable} />

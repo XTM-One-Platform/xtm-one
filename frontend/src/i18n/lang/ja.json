@@ -22461,5 +22461,7 @@
   "Remove the webhook on {target}?": "{target} の Webhook を削除しますか?",
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Webhook は GitHub で削除され、そのアラートは XTM One に届かなくなります。{name} の他の組織とリポジトリは引き続き配信します。",
   "Remove the webhook": "Webhook を削除",
-  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "GitHub 上の Webhook が削除され、そのイベントは {platform} に届かなくなります。"
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "GitHub 上の Webhook が削除され、そのイベントは {platform} に届かなくなります。",
+  "Add an integration": "連携を追加",
+  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "このソースの別の連携も {targets} を受信しています。各アラートは一度だけ記録されますが、2 つの Webhook のうち 1 つを削除できます。"
 }
