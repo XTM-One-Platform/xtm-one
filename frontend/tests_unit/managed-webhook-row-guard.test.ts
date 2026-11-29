@@ -26,4 +26,9 @@ describe("managed GitHub webhook rows", () => {
     expect(source).toContain('t_i18n("Remove {name}", { name: hook.repo })');
     expect(source).not.toContain("group-hover:opacity-100");
   });
+
+  it("the row carries its own text size, so every list renders it at one size (UX round 2 B5)", async () => {
+    const source = await readFile(path.join(SRC, "components/integrations/ManagedWebhookRow.tsx"), "utf8");
+    expect(source).toMatch(/<li className="[^"]*\bcontent-compact\b[^"]*"/);
+  });
 });

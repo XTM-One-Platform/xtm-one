@@ -53,7 +53,7 @@ export function ManagedWebhookRow({
   const openLabel = t_i18n("Open on GitHub");
   const removeLabel = t_i18n("Remove {name}", { name: hook.repo });
   return (
-    <li className="flex h-9 items-center gap-3" data-testid="managed-webhook-row" data-hook={hook.hook_id}>
+    <li className="flex h-9 items-center gap-3 content-compact" data-testid="managed-webhook-row" data-hook={hook.hook_id}>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <Icon name={hook.org ? "building-2" : "folder"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
         <Tip content={hook.repo}>
