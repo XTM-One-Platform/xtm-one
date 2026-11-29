@@ -62,9 +62,17 @@ afterEach(() => get.mockReset());
 
 describe("aikido signal facts", () => {
   it("names the source by its integration name when it is not a CTEM product", () => {
-    expect(signalProviderName("aikido")).toBe("Aikido Security");
-    expect(signalProviderName("opencti")).toBe("OpenCTI");
-    expect(signalProviderName("unknown-source")).toBe("unknown-source");
+    const t = (s: string) => s;
+    expect(signalProviderName("aikido", t)).toBe("Aikido Security");
+    expect(signalProviderName("opencti", t)).toBe("OpenCTI");
+    expect(signalProviderName("unknown-source", t)).toBe("unknown-source");
+  });
+
+  it("names a built-in source in words, translated, and keeps a free-text source as recorded (#2972)", () => {
+    const t = (s: string) => `fr:${s}`;
+    expect(signalProviderName("manual", t)).toBe("fr:Manual");
+    expect(signalProviderName("api", t)).toBe("fr:API");
+    expect(signalProviderName("red team notes", t)).toBe("red team notes");
   });
 
   it("reads the finding facts of an Aikido signal only", () => {

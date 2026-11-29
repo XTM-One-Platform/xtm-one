@@ -597,7 +597,7 @@ export default function CtemCaseDetail() {
               {r.issue.lens && <ToneBadge tone="neutral" className="shrink-0">{t_i18n(signalLensLabel(r.issue.lens))}</ToneBadge>}
               {r.issue.source_provider && (
                 <ToneBadge tone="neutral" className="shrink-0" data-testid="ctem-case-issue-signal-source">
-                  {t_i18n("From {source}", { source: signalProviderName(r.issue.source_provider) })}
+                  {t_i18n("From {source}", { source: signalProviderName(r.issue.source_provider, t_i18n) })}
                 </ToneBadge>
               )}
               {/* A signal from OpenCTI, OpenAEV or OpenCRQ opens its object in the module (#1357),

@@ -117,7 +117,7 @@ function PathChips({ signal }: { signal: CtemSignal }) {
       <ToneBadge tone="neutral">{t_i18n(LENS_LABEL[signal.lens] ?? signal.lens)}</ToneBadge>
       {/* Where the signal came from (CTEM-29-UI): the leak source, OpenCTI for a supplier report. */}
       <ToneBadge tone="neutral" data-testid="ctem-case-opened-by-source">
-        {t_i18n("From {source}", { source: signalProviderName(signal.source.provider) })}
+        {t_i18n("From {source}", { source: signalProviderName(signal.source.provider, t_i18n) })}
       </ToneBadge>
     </>
   );

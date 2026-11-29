@@ -119,8 +119,19 @@ export function signalRuleFacts(
   return facts;
 }
 
-/** The name of a signal's source: a CTEM product, else the integration's own name (Aikido Security), else its key. */
-export function signalProviderName(provider: string): string {
+/**
+ * The sources a signal is recorded through without a provider integration, in words (#2972): one
+ * table for the Signals page, the trace, the case page and the assignment trigger tile. @i18n-keys
+ */
+export const BUILT_IN_SIGNAL_SOURCE_LABEL = { manual: "Manual", api: "API" } as const;
+
+/**
+ * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
+ * integration's own name (Aikido Security), else the free text the source was recorded with.
+ */
+export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
+  const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
+  if (builtIn) return t_i18n(builtIn);
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
 }
 
@@ -324,11 +335,11 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
       label: t_i18n("Connector sync"),
       value: fact.sync.latest !== null && fact.sync.previous !== null
         ? t_i18n("{kind}: {latest, plural, one {# row} other {# rows}} after {previous}; its findings stay open", {
-          kind: signalProviderName(fact.sync.kind),
+          kind: signalProviderName(fact.sync.kind, t_i18n),
           latest: fact.sync.latest,
           previous: fact.sync.previous,
         })
-        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind) }),
+        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind, t_i18n) }),
     });
     if (fact.lastEvidence) rows.push({ label: t_i18n("Last sync"), value: day(fact.lastEvidence) });
     return rows;
@@ -342,7 +353,7 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
     value: fact.sources.length > 0
       ? fact.sources
         .map((s) => {
-          const origin = signalProviderName(s.origin);
+          const origin = signalProviderName(s.origin, t_i18n);
           return s.lastSeen ? t_i18n("{origin}, last reported {date}", { origin, date: day(s.lastSeen) }) : origin;
         })
         .join("; ")
@@ -561,7 +572,7 @@ function FactBlock({ title, rows, testId }: { title: string; rows: FactRow[]; te
 function useSignalFacts(signal: CtemSignal) {
   const { t_i18n, intl } = useFormatter();
   const link = safeExternalUrl(signalSourceLink(signal.evidence));
-  const provider = signalProviderName(signal.source.provider);
+  const provider = signalProviderName(signal.source.provider, t_i18n);
   const moduleUrls = useModuleBaseUrls();
   // No link in the evidence: the OpenCTI entity the signal names, by its id (#1357); an OpenAEV
   // delivery carries its own platform_url, any other source has no module page.
