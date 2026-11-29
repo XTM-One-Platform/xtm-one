@@ -1302,7 +1302,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     # A threat package's Grouping and coverage go to a viewer who reads OpenCTI only (#1115).
     # A validation scenario's name and OpenAEV link go to a viewer who reads OpenAEV only (#2468).
     hidden = (
-        (row.kind == "treatment_plan" and not view.opencrq)
+        (row.kind in ("treatment_plan", "risk") and not view.opencrq)
         or (row.kind == "threat_package" and not view.opencti)
         or (row.kind == "scenario" and not view.openaev)
     )
@@ -1414,6 +1414,65 @@ def treatment_plan_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[st
     if not view.opencrq:
         return {"restricted": True, "at": plan["at"]}
     return {**plan, "restricted": False}
+
+
+def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """The case's expected loss as risk quantification read it (#3068), from its ``risk`` events.
+
+    ``before`` is the first figure recorded before any treatment (the oldest ``priced`` or ``planned``
+    record), ``planned`` the newest plan's simulated after, ``after`` the newest re-priced figure once
+    the re-test passed; ``avoided`` is ``before - after`` when both are known in one currency. A
+    record in another currency than the first is left out, never added across currencies.
+    """
+    rows = sorted(
+        (e for e in events if e.kind == "risk" and e.at is not None and e.evidence),
+        key=lambda e: e.at,
+    )
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            record = json.loads(row.evidence or "{}")
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append({**record, "at": row.at.isoformat()})
+    if not records:
+        return None
+    currency = records[0].get("currency")
+    same = [r for r in records if r.get("currency") == currency]
+    before = next((r["expected_loss_before"] for r in same if r.get("expected_loss_before") is not None), None)
+    planned = next(
+        (r for r in reversed(same) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    repriced = next(
+        (r for r in reversed(same) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    after = repriced["expected_loss_after"] if repriced else None
+    newest = same[-1]
+    return {
+        "currency": currency,
+        "scenario_id": newest.get("scenario_id"),
+        "scenario_url": next((r["scenario_url"] for r in reversed(same) if r.get("scenario_url")), None),
+        "plan_id": next((r["plan_id"] for r in reversed(same) if r.get("plan_id")), None),
+        "expected_loss_before": before,
+        "expected_loss_planned": planned["expected_loss_after"] if planned else None,
+        "expected_loss_after": after,
+        "loss_avoided": before - after if before is not None and after is not None else None,
+        "repriced_at": repriced["at"] if repriced else None,
+        "history": same,
+    }
+
+
+def risk_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[str, Any] | None:
+    """The case's risk figures as this viewer may read them (#3068): to a viewer who reads OpenCRQ only."""
+    risk = risk_of(events)
+    if risk is None:
+        return None
+    if not view.opencrq:
+        return {"restricted": True}
+    return {**risk, "restricted": False}
 
 
 def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
@@ -1636,6 +1695,8 @@ def hydrate(
         "exploitation": exploitation_for(case, view),
         "attack_path": attack_path_for(case, view),
         "treatment_plan": treatment_plan_for(events, view),
+        # Expected loss before, planned, after and avoided, in the currency read (#3068).
+        "risk": risk_for(events, view),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         "scenario": case_scenario.scenario_for(events, view),
     }

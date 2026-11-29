@@ -90,6 +90,8 @@ KIND_PHASE: dict[str, str] = {
     "retest_requested": STAGE_VALIDATION,
     "issue_closed": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,
+    # The expected loss risk quantification read, before, planned and after the fix (#3068).
+    "risk": STAGE_REMEDIATION,
     "ticket": STAGE_REMEDIATION,
     "applied_change": STAGE_REMEDIATION,
     # A detection gap the detection desk proposed on the case, or its answer (#2393).
