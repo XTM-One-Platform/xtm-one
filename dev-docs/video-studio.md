@@ -6390,6 +6390,18 @@ content findings of `quality.py` (`QUALITY_REPORT_VERSION` 53):
   English narration written with letters English does not use (Hélène, Dupré)
   that no `pronunciations` entry says. Records kept before the release carry no
   voiceprint and say nothing until the narration is checked again.
+  Since report v62 (#3087 reopened): a narration under
+  `perceptual.MIN_SPREAD_SECONDS` (4 s, its check's `duration`) is judged by
+  the 0.12 ceiling alone, never by the spread rule (a voiceprint of a
+  1.7 s "Meet Marguerite." moves 0.07 from the median without any accent
+  switch). The fix the finding advises (`quality.drift_fix`) changes the take:
+  when the narration language is already pinned (named or read as English) it
+  advises a new take, a `pronunciations` `say` reading or a rewording, never
+  `voiceover.language` again (the same pin replays the same cached take). Every
+  content report, render and scene preview carries one fact line
+  (`quality.accent_fact` / `quality.accent_line`): `Narration language pinned:
+  <code or none>. Accent: passed, N narrations compared.` (or the finding
+  count); `preview_voiceover` says it pins no language and compares nothing.
 - **Language pinning** (issue #3087): `voice.narration_language` is
   `voiceover.language` (ISO 639-1), else `en` when the narrations are English
   (common English words over 12 % of 12 words or more), else unset. Each

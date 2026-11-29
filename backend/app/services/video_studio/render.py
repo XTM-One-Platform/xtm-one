@@ -1837,6 +1837,13 @@ async def _gather_media(
             _place_narration(media, spoken, forced=forced)
             index += 1
             await progress(6 + int(6 * index / len(lines)), "Voice-over (spoken and heard back)")
+        # Every render and scene preview says the narration language pinned and what the accent check compared
+        # (issue #3087): read off the checks just recorded, under the speaker that actually spoke them.
+        from app.services.video_studio import quality
+
+        accent = await quality.accent_line(speaker.target, spec, media.lexicon)
+        if accent and accent not in media.notes:
+            media.notes.append(accent)
     return media
 
 

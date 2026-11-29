@@ -141,6 +141,9 @@ MIN_PRINT_DISTANCE = 0.04
 PRINT_SPREAD = 4.0
 #: A video needs this many narrations with a voiceprint to have a median to drift from.
 MIN_PRINTED = 3
+#: Under this many seconds of speech a voiceprint is read on too few frames for the spread rule: a short narration
+#: ("Meet Marguerite.") is judged by :data:`MAX_PRINT_DISTANCE` alone (issue #3087, reopened).
+MIN_SPREAD_SECONDS = 4.0
 
 
 def voiceprint(samples: Any, rate: int) -> tuple[float, ...] | None:
@@ -177,10 +180,11 @@ def _distance(a: Any, b: Any) -> float:
     return 1.0 - float(x @ y) / norm if norm > 0 else 0.0
 
 
-def accent_drift(prints: dict[str, Any]) -> dict[str, float]:
+def accent_drift(prints: dict[str, Any], durations: dict[str, float] | None = None) -> dict[str, float]:
     """``scene id -> distance`` of each narration whose voiceprint drifts from the video's median voiceprint: past
     :data:`MAX_PRINT_DISTANCE`, or past :data:`MIN_PRINT_DISTANCE` and :data:`PRINT_SPREAD` median absolute deviations
-    over the median distance. Empty under :data:`MIN_PRINTED` voiceprints of one length."""
+    over the median distance. Empty under :data:`MIN_PRINTED` voiceprints of one length. *durations* (seconds by scene
+    id): a narration shorter than :data:`MIN_SPREAD_SECONDS` is judged by the absolute ceiling alone."""
     import numpy as np
 
     kept = {sid: p for sid, p in prints.items() if p and len(p) == _PRINT_BANDS}
@@ -191,10 +195,17 @@ def accent_drift(prints: dict[str, Any]) -> dict[str, float]:
     values = np.asarray(list(distances.values()))
     centre = float(np.median(values))
     spread = float(np.median(np.abs(values - centre)))
+    lengths = durations or {}
+
+    def spread_judged(sid: str) -> bool:
+        seconds = lengths.get(sid)
+        return seconds is None or seconds >= MIN_SPREAD_SECONDS
+
     return {
         sid: round(d, 4)
         for sid, d in distances.items()
-        if d > MAX_PRINT_DISTANCE or (d > MIN_PRINT_DISTANCE and d > centre + PRINT_SPREAD * max(spread, 0.005))
+        if d > MAX_PRINT_DISTANCE
+        or (spread_judged(sid) and d > MIN_PRINT_DISTANCE and d > centre + PRINT_SPREAD * max(spread, 0.005))
     }
 
 
