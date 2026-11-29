@@ -308,6 +308,62 @@ async def test_a_cancelled_item_creates_no_run_and_leaves_the_upcoming_view(allo
 
 
 @pytest.mark.asyncio
+async def test_notify_changes_in_place_on_a_waiting_one_off(allowed: object) -> None:
+    """#3003: notify and escalate_to_user change without cancel and recreate:
+    same id, same due time, same prompt, read back by the list."""
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, agent, _conversation = await _seed(scratch.sessions)  # type: ignore[no-untyped-call]
+        due = swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat())
+        created = await swi.create_scheduled_work_item(
+            user_id=str(user.id),
+            agent_id=str(agent.id),
+            agent_name=agent.name,
+            title="Silent check",
+            due=due,
+            action=swi.build_action("instruction", prompt="Check the scan", notify=False),
+        )
+        assert created is not None
+        item = created
+        assert item["scheduled"]["notify"] is False
+        changed = await swi.reschedule_scheduled_work_item(
+            item["id"], None, user_id=str(user.id), agent_id=str(agent.id), notify=True
+        )
+        assert changed is not None
+        assert changed["id"] == item["id"]
+        assert changed["due_at"] == item["due_at"]
+        assert changed["status"] == "open"
+        listed = await swi.list_scheduled_work_items(user_id=str(user.id))
+        assert [(i["id"], i["scheduled"]["notify"]) for i in listed] == [(item["id"], True)]
+        stored = await _item(scratch.sessions, item["id"])
+        assert (stored.payload or {})["action"] == {"mode": "instruction", "prompt": "Check the scan", "notify": True}
+
+        await swi.reschedule_scheduled_work_item(
+            item["id"], None, user_id=str(user.id), agent_id=str(agent.id), notify=False, escalate_to_user=True
+        )
+        stored = await _item(scratch.sessions, item["id"])
+        assert (stored.payload or {})["action"][swi.ESCALATE_KEY] is True
+        assert swi.notifies_person(stored) is True
+        await swi.reschedule_scheduled_work_item(
+            item["id"], None, user_id=str(user.id), agent_id=str(agent.id), escalate_to_user=False
+        )
+        stored = await _item(scratch.sessions, item["id"])
+        assert swi.ESCALATE_KEY not in (stored.payload or {})["action"]
+        assert swi.notifies_person(stored) is False
+        async with scratch.sessions() as db:
+            audited = (
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.entity_id == uuid.UUID(item["id"]), AuditLog.action == "update")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(audited) == 3
+            assert {"flags_before", "flags_after"} <= set(audited[0].details)
+
+
+@pytest.mark.asyncio
 async def test_the_cancel_tool_takes_an_id_prefix_of_the_persons_scheduled_item(allowed: object) -> None:
     from app.services.builtin_tools import build_scheduling_tools
     from app.tools.base import ToolCall
