@@ -21,7 +21,7 @@ import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { useFormatter } from "@/i18n";
 import { modulePivotUrl } from "@/lib/module-pivot";
 import { VALIDATION_SAMPLE_PLATFORMS } from "@/lib/organization-profile";
-import { NO_SAMPLE_GROUP as NONE, type SamplePlatform as Platform, openaevGroups, samplesOf } from "./validation-sample";
+import { NO_SAMPLE_GROUP as NONE, type SamplePlatform as Platform, openaevGroups, platformLabel, samplesOf } from "./validation-sample";
 
 export function ValidationSampleCard() {
   const { t_i18n } = useFormatter();
@@ -68,7 +68,7 @@ export function ValidationSampleCard() {
           <span className="text-default-secondary">{t_i18n("Not in the inventory: sync OpenAEV asset groups to see its assets")}</span>
         )}
         {href && (
-          <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+          <a href={href} target="_blank" rel="noopener noreferrer" aria-label={t_i18n("Open {name} in OpenAEV", { name })} className="inline-flex items-center gap-1 text-accent hover:underline">
             {t_i18n("Open in OpenAEV")}
             <Icon name="external-link" size={16} aria-hidden />
           </a>
@@ -108,7 +108,7 @@ export function ValidationSampleCard() {
               return (
                 <div key={platform} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[12rem_1fr]">
                   <dt id={labelId} className="font-medium">
-                    {platform}
+                    {platformLabel(platform, t_i18n)}
                   </dt>
                   <dd className="min-w-0">
                     {draft ? (

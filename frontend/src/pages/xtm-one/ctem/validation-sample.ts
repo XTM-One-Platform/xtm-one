@@ -30,12 +30,32 @@ export function samplesOf(draft: Partial<Record<SamplePlatform, string>>, groups
   });
 }
 
+/** The display name of a platform, translated where drawn; the stored value is unchanged. @i18n-keys */
+const PLATFORM_LABEL = {
+  Windows: "Windows",
+  Linux: "Linux",
+  MacOS: "macOS",
+  Generic: "Generic",
+} as const satisfies Record<SamplePlatform, string>;
+
+/** The row label of a platform, through the catalog. */
+export function platformLabel(platform: SamplePlatform, t_i18n: (key: string) => string): string {
+  return t_i18n(PLATFORM_LABEL[platform]);
+}
+
 /** The scope word of a validation, translated where drawn. @i18n-keys */
 const SCOPE_LABEL = {
   case_assets: "case assets",
   default: "whole group",
   sample: "sample",
   custom: "assets named",
+} as const;
+
+/** The scope with its label, one catalog phrase each (no string join); the whole group reads its label alone. @i18n-keys */
+const SCOPE_WITH_LABEL = {
+  case_assets: "case assets: {label}",
+  sample: "sample: {label}",
+  custom: "assets named: {label}",
 } as const;
 
 /**
@@ -47,8 +67,13 @@ export function validationScopeLine(
   t_i18n: (key: string, values?: Record<string, string | number>) => string,
 ): string | null {
   if (typeof v.asset_count !== "number") return null;
-  const scope = v.scope && v.scope in SCOPE_LABEL ? t_i18n(SCOPE_LABEL[v.scope as keyof typeof SCOPE_LABEL]) : "";
-  const where = v.scope_label ? (scope && v.scope !== "default" ? `${scope}: ${v.scope_label}` : v.scope_label) : scope;
+  const known = v.scope && v.scope in SCOPE_LABEL ? (v.scope as keyof typeof SCOPE_LABEL) : null;
+  let where = "";
+  if (v.scope_label) {
+    where = known && known !== "default" ? t_i18n(SCOPE_WITH_LABEL[known], { label: v.scope_label }) : v.scope_label;
+  } else if (known) {
+    where = t_i18n(SCOPE_LABEL[known]);
+  }
   return where
     ? t_i18n("{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}", { count: v.asset_count, where })
     : t_i18n("{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}", { count: v.asset_count });
