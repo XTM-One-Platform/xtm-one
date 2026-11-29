@@ -313,11 +313,11 @@ export function useMediaModelsInUse(enabled: boolean) {
   });
 }
 
-/** The speech models of the configured providers. */
-export function useAvailableSpeechModels() {
+/** The speech models of the configured providers; with `usableOnly`, only those the caller may use (the ones a video may name). */
+export function useAvailableSpeechModels(usableOnly = false) {
   return useQuery<AvailableModel[]>({
-    queryKey: ["available-speech-models"],
-    queryFn: () => api.get("/settings/available-speech-models"),
+    queryKey: usableOnly ? ["available-speech-models", "usable"] : ["available-speech-models"],
+    queryFn: () => api.get(`/settings/available-speech-models${usableOnly ? "?usable_only=true" : ""}`),
   });
 }
 
@@ -391,14 +391,6 @@ export function useUpdateGeneralAssistantConfig() {
       music_provider?: string | null;
       music_provider_id?: string | null;
       music_model?: string | null;
-      image_fallback_provider_id?: string | null;
-      image_fallback_model?: string | null;
-      video_fallback_models?: string[];
-      speech_fallback_provider_id?: string | null;
-      speech_fallback_model?: string | null;
-      speech_fallback_voice?: string | null;
-      music_fallback_provider_id?: string | null;
-      music_fallback_model?: string | null;
       routing_model?: string | null;
       routing_provider_id?: string | null;
       fallback_model?: string | null;

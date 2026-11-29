@@ -3093,6 +3093,7 @@ def build_video_studio_tools(
         margin_seconds: Any = None,
         extend: bool | None = None,
         pad: bool | None = None,
+        cue: Any = None,
         **_ignored: Any,
     ) -> ToolResult:
         from app.models.video_studio import VideoMusic
@@ -3101,6 +3102,7 @@ def build_video_studio_tools(
         from app.services.video_studio import music as music_tracks
         from app.services.video_studio.projects import (
             can_manage_project,
+            cue_span,
             load_visible_project,
             planned_seconds,
             render_music_line,
@@ -3123,6 +3125,14 @@ def build_video_studio_tools(
                 "with refit: true and video_id, without extend.",
                 error=True,
             )
+        cue_number: int | None = None
+        if cue is not None:
+            try:
+                cue_number = int(cue)
+            except (TypeError, ValueError):
+                return _result("cue is the 1-based number of a music cue of the video (music.cues).", error=True)
+            if not video_id:
+                return _result("cue composes one music cue of a video: give video_id.", error=True)
         if not refit and not music_id and not (prompt or "").strip():
             return _result(
                 "A track needs a prompt describing it: genre, mood, instruments, tempo, how it evolves.", error=True
@@ -3141,20 +3151,33 @@ def build_video_studio_tools(
                 project = await load_visible_project(session, video_id, user)
                 if project is None or not await can_manage_project(session, project, user):
                     return _result(f"No video `{video_id}` you can edit.", error=True)
+            span: tuple[float, float, float] | None = None
+            cue_entry: dict[str, Any] = {}
+            if cue_number is not None and project is not None:
+                try:
+                    span = await cue_span(session, project, user, cue_number)
+                except VideoSpecError as exc:
+                    return _result(str(exc), error=True)
+                cue_entry = dict((project.spec or {})["music"]["cues"][cue_number - 1])
             try:
                 if refit:
-                    # The video's own AI track, composed again in place at its length now.
-                    playing = dict((project.spec or {}).get("music") or {})
+                    # The video's own AI track (or its cue's), composed again in place at its length now.
+                    playing = cue_entry or dict(((project.spec if project else None) or {}).get("music") or {})
                     mid = safe_uuid(str(playing.get("music_id") or ""))
                     row = await session.get(VideoMusic, mid) if mid else None
                     if row is None or row.user_id != user.id:
+                        which = f"music cue {cue_number}" if span is not None else "the video"
                         return _result(
-                            f"Video `{video_id}` plays no AI track of yours: refit composes the video's AI track "
-                            "again at its length (generate_music with video_id and a prompt composes one).",
+                            f"Video `{video_id}`: {which} plays no AI track of yours: refit composes it again at its "
+                            "length (generate_music with video_id and a prompt composes one).",
                             error=True,
                         )
-                    planned_now = await planned_seconds(session, project, user)
-                    rendered_now = await rendered_seconds(session, project)
+                    if span is not None:
+                        # A cue's range plays as long as a video would: its start to its end, the crossfade after.
+                        planned_now, rendered_now = music_tracks.cue_seconds(span[:2], span[2]), None
+                    elif project is not None:
+                        planned_now = await planned_seconds(session, project, user)
+                        rendered_now = await rendered_seconds(session, project)
                     take = row.duration_ms / 1000 if row.duration_ms else None
                     own = (row.model, row.provider)
                     if pad:
@@ -3223,16 +3246,23 @@ def build_video_studio_tools(
                         negative_prompt=negative_prompt,
                     )
                 else:
-                    seconds = duration_seconds or (
-                        music_tracks.fitted_seconds(
-                            music_tracks.video_seconds(
-                                await planned_seconds(session, project, user), await rendered_seconds(session, project)
-                            ),
-                            margin,
+                    if span is not None:
+                        seconds = duration_seconds or music_tracks.fitted_seconds(
+                            music_tracks.cue_seconds(span[:2], span[2]), margin
                         )
-                        if project is not None
-                        else 60
-                    )
+                    else:
+                        seconds = duration_seconds or (
+                            music_tracks.fitted_seconds(
+                                music_tracks.video_seconds(
+                                    await planned_seconds(session, project, user),
+                                    await rendered_seconds(session, project),
+                                ),
+                                margin,
+                            )
+                            if project is not None
+                            else 60
+                        )
+                    motif = cue_entry.get("motif_music_id")
                     row, label = await music_tracks.start_music(
                         session,
                         user,
@@ -3244,7 +3274,13 @@ def build_video_studio_tools(
                         negative_prompt=negative_prompt,
                         conversation_id=conversation_uuid,
                         name=name,
+                        motif_music_id=motif,
                     )
+                    if span is not None:
+                        said.append(
+                            f"Music cue {cue_number} plays {span[0]:.0f}-{span[1]:.0f} s: composed at {seconds} s "
+                            "(its range, the next cue's crossfade and the margin)."
+                        )
             except music_tracks.MusicError as exc:
                 return _result(f"{exc} (video_studio_capabilities lists the music models you can use).", error=True)
             if project is not None and refit:
@@ -3270,12 +3306,20 @@ def build_video_studio_tools(
                     said.append(line)
             elif project is not None:
                 spec = dict(project.spec or {})
-                levels = {
-                    k: v
-                    for k, v in dict(spec.get("music") or {}).items()
-                    if k in ("volume", "ducking", "duck_db", "start", "loop", "ending", "fade_in", "fade_out")
-                }
-                spec["music"] = {**levels, "music_id": str(row.id)}
+                if span is not None and cue_number is not None:
+                    # The cue takes the track; the score's other cues and its levels stay.
+                    scored = dict(spec["music"])
+                    cues = [dict(c) for c in scored["cues"]]
+                    kept = {k: v for k, v in cues[cue_number - 1].items() if k not in ("track", "file_id", "prompt")}
+                    cues[cue_number - 1] = {**kept, "music_id": str(row.id)}
+                    spec["music"] = {**scored, "cues": cues}
+                else:
+                    levels = {
+                        k: v
+                        for k, v in dict(spec.get("music") or {}).items()
+                        if k in ("volume", "ducking", "duck_db", "start", "loop", "ending", "fade_in", "fade_out")
+                    }
+                    spec["music"] = {**levels, "music_id": str(row.id)}
                 try:
                     await save_spec(
                         session, user=user, raw=spec, project=project, conversation_id=conversation_uuid, via="agent"
@@ -3442,16 +3486,7 @@ def build_video_studio_tools(
 
                 info = await encoder.probe(path)
             except Exception as exc:
-                # The platform's speech fallback speaks a preview its model could not (#3020).
-                fallen = await _preview_on_fallback(exc, target, user.id, spoken_text, style, speed, path, lexicon)
-                if fallen is None:
-                    return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
-                failed_model = target.model
-                target, chosen, notes, info = fallen
-                voice = None
-                from app.llm.media_fallback import served_note
-
-                notes = [*notes, f"The preview was {served_note(target.model, failed_model)}."]
+                return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
             readings, checked = await _heard_back(spoken_text, path, lexicon, transcriber, unheard)
             row = (
                 None
@@ -3492,37 +3527,6 @@ def build_video_studio_tools(
             f"{audio}. " + "".join(f"{note} " for note in notes) + advice + said + f"\n{checked}",
             files=[FileRef.from_attachment(row)] if row is not None else None,
         )
-
-    async def _preview_on_fallback(
-        failure: BaseException, failed: Any, uid: Any, text: str, style: Any, speed: Any, path: str, lexicon: Any
-    ) -> tuple[Any, Any, list[Any], Any] | None:
-        """The preview spoken on the platform's speech fallback after *failure*: ``(target, voice, notes, probe)``."""
-        from app.llm.media_fallback import SPEECH, is_fallback_failure, resolve_fallback
-        from app.services.video_studio import encoder
-
-        if not is_fallback_failure(failure):
-            return None
-        async with async_session() as session:
-            found = await resolve_fallback(
-                session, SPEECH, user_id=uid, failed_model=failed.model, failed_provider_id=failed.config.id
-            )
-        if found is None:
-            return None
-        fallback = voice_providers.detached(found[1])
-        try:
-            chosen, notes = await voice_providers.synthesize(
-                fallback,
-                text=text,
-                voice=fallback.voice,
-                style=style,
-                speed=float(speed or 1.0),
-                out_path=path,
-                lexicon=lexicon,
-            )
-            return fallback, chosen, list(notes), await encoder.probe(path)
-        except Exception as exc:
-            logger.warning("Speech fallback %s failed too: %s", fallback.model, format_exception_message(exc))
-            return None
 
     async def _transcriber(session: Any, uid: Any) -> tuple[Any, str | None]:
         """What hears a preview back, or why nothing does."""
@@ -6776,14 +6780,12 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "at that video's length and becomes its music (the levels kept); without, use it as music: "
                 "{music_id}. Compose it LAST, once every shot is made: shots come out longer than asked and "
                 "narrations lengthen scenes. With video_id and refit: true, the video's AI track is composed again "
-                "in place at the video's length now (the video keeps it; the save and get_video say when the "
-                "music ends or loops before the video); add extend: true to keep the take the author approved and "
-                "compose only its ending again, as its continuation, or pad: true to hold its last chord to the "
-                "video's length with no model call (a take up to 8 s short). Never name an artist or a song: the "
-                "providers refuse it. "
-                "Uses the platform's music model unless you name another from video_studio_capabilities. Runs for "
-                "up to a few minutes in the background. With music_id, a failed track is generated again in place. "
-                "A built-in track (music_library) needs no model at all."
+                "in place at the video's length now; add extend: true to keep the approved take and compose only "
+                "its ending again, or pad: true to hold its last chord (a take up to 8 s short, no model call). A "
+                "long video can play a score (music.cues): cue composes one cue at its scene range. Never name an "
+                "artist or a song. Uses the platform's music model unless you name another from "
+                "video_studio_capabilities; runs a few minutes in the background. With music_id, a failed track "
+                "is generated again in place. A built-in track (music_library) needs no model."
             ),
             input_schema={
                 "type": "object",
@@ -6838,6 +6840,10 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                             "length, then fade it out - no model call, no credits - for a take at most 8 s short "
                             "(margin_seconds adds to the length, none by default). A failed pad leaves the take playing."
                         ),
+                    },
+                    "cue": {
+                        "type": "integer",
+                        "description": "With video_id: the 1-based music.cues entry composed (or refit) at its range.",
                     },
                 },
             },
