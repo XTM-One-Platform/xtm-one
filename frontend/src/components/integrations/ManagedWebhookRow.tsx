@@ -57,7 +57,8 @@ export function ManagedWebhookRow({
   const removeLabel = t_i18n("Remove {name}", { name: hook.repo });
   return (
     <li className="@container flex h-9 items-center gap-3 content-compact" data-testid="managed-webhook-row" data-hook={hook.hook_id}>
-      <span className="flex min-w-[30%] flex-1 items-center gap-1.5 overflow-hidden" data-testid="managed-webhook-name-group">
+      {/* The group clips (the name keeps its floor, UX round 3 B6); its 4 px padding, cancelled by -m-1, leaves room for the name's focus ring (ring-2 + offset-2, UX round 4 B7). */}
+      <span className="-m-1 flex min-w-[30%] flex-1 items-center gap-1.5 overflow-hidden p-1" data-testid="managed-webhook-name-group">
         <Icon name={hook.org ? "building-2" : "folder"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
         <Tip content={hook.repo}>
           <span tabIndex={0} className={cn("min-w-0 truncate font-medium", TIP_WRAP_FOCUS_RING)} data-testid="managed-webhook-name">

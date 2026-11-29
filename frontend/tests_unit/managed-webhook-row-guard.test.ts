@@ -38,4 +38,13 @@ describe("managed GitHub webhook rows", () => {
     expect(source).toMatch(/<Tip content=\{meta\}>/);
     expect(source).toMatch(/className="[^"]*\bmin-w-\[30%\][^"]*\boverflow-hidden\b[^"]*" data-testid="managed-webhook-name-group"/);
   });
+
+  it("the clipping name group leaves room for the name's focus ring (UX round 4 B7)", async () => {
+    const source = await readFile(path.join(SRC, "components/integrations/ManagedWebhookRow.tsx"), "utf8");
+    const group = source.match(/className="([^"]*)" data-testid="managed-webhook-name-group"/)?.[1].split(" ") ?? [];
+    // ring-2 + ring-offset-2 = 4 px outside the name: the group pads 4 px (p-1) and cancels it in the layout (-m-1).
+    expect(group).toContain("p-1");
+    expect(group).toContain("-m-1");
+    expect(source).toMatch(/data-testid="managed-webhook-name-group"[\s\S]*TIP_WRAP_FOCUS_RING[\s\S]*data-testid="managed-webhook-name"/);
+  });
 });
