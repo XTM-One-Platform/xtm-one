@@ -851,10 +851,15 @@ def test_a_style_the_platforms_model_ignores_is_said_and_the_model_kept(monkeypa
     assert "Its style is NOT applied: tts-1-hd takes no delivery instruction." in line
 
 
-def test_a_videos_own_model_is_ignored_with_its_style(monkeypatch):
+def test_a_style_the_videos_own_model_ignores_is_said_at_save(monkeypatch):
+    # A video naming its own model keeps it, style or not (#3006).
     _speech_platform(monkeypatch, "gpt-4o-mini-tts")
     spec = _narrated({"model": "tts-1-hd", "style": "Warm and assured."})
-    assert asyncio.run(voice.resolve(None, USER_ID, spec.voiceover)).model == "gpt-4o-mini-tts"
+    target = asyncio.run(voice.resolve(None, USER_ID, spec.voiceover))
+    assert target.model == "tts-1-hd"
+    line = asyncio.run(voice.describe(None, USER_ID, spec))
+    assert "(named by the video)" in line
+    assert "Its style is NOT applied: tts-1-hd takes no delivery instruction" in line
 
 
 # ── 14: a skipped optional step ───────────────────────────────────────────

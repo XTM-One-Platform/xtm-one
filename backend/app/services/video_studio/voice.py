@@ -14,13 +14,16 @@
 """Voice-over: a scene's narration as speech.
 
 The speech model is the platform's (Settings > AI and models > Media > Speech
-generation, ``router.get_speech_provider``), always (#3006): a video never names
-a model of its own - a ``provider_id`` / ``model`` / ``provider`` in a stored
-spec is ignored, and a save refuses one other than the default
-(:func:`check_voiceover`). A voice the default model does not list is
-refused at save; one of another model kept in a stored spec is spoken by its
-documented counterpart (:data:`VOICE_COUNTERPARTS`). Only a provider the
-person may use speaks for them. Any speech provider does: OpenAI, Azure
+generation, ``router.get_speech_provider``) unless the video names a speech
+model of its own, as an agent follows the platform's chat model unless it
+names one (#3006): a named model must be one the person may use, else the save
+refuses it naming those they may (:func:`check_voiceover`). A change of the
+platform's model never asks a video to render again: the next render speaks
+with it, a render made stays as it is. A voice the model that speaks does not
+list is refused at save; one of another model kept in a stored spec is spoken
+by its documented counterpart (:data:`VOICE_COUNTERPARTS`). A style never
+moves a video to another model. Only a provider the person may use speaks for
+them. Any speech provider does: OpenAI, Azure
 OpenAI, Gemini, ElevenLabs (the account's cloned voices included) and the
 speech models an OpenAI-compatible gateway serves (``app.llm.speech``).
 
@@ -126,18 +129,22 @@ _VOICES_NAMED = 24
 
 
 async def resolve(db, user_id: object, voiceover: Any):
-    """The ``router.SpeechTarget`` *voiceover* is spoken with, for *user_id*: the platform's speech model, always.
+    """The ``router.SpeechTarget`` *voiceover* is spoken with, for *user_id*.
 
-    A ``provider_id``, ``model`` or legacy ``provider`` the voice-over still
-    carries is ignored (#3006). Its ``voice`` speaks when the model lists it;
-    one of another model speaks as its counterpart (:data:`VOICE_COUNTERPARTS`)
-    when the model lists that one; else the model's own choice decides
-    (``speech.pick_voice``, which says it).
+    The model it names (``provider_id`` / ``model``, or a legacy ``provider``
+    type: its first config the person may use), else the platform's (#3006).
+    Its ``voice`` speaks when the model lists it; one of another model speaks
+    as its counterpart (:data:`VOICE_COUNTERPARTS`) when the model lists that
+    one; else the model's own choice decides (``speech.pick_voice``, which
+    says it). A style never changes the model.
     """
     from app.llm.router import get_speech_provider
 
     try:
-        target = await get_speech_provider(db, user_id=user_id)
+        provider_id = await _named_provider_id(db, user_id, voiceover)
+        target = await get_speech_provider(
+            db, user_id=user_id, provider_id=provider_id, model=_field(voiceover, "model") or None
+        )
     except ValueError as exc:
         raise VoiceUnavailableError(f"{exc} The narration is shown as captions.") from None
     own = (getattr(voiceover, "voice", None) or "").strip()
@@ -157,6 +164,28 @@ async def _voices(target: Any) -> list[Any] | None:
     except Exception as exc:
         logger.debug("Voices of %s not listed: %s", target.model, format_exception_message(exc))
         return None
+
+
+def _field(voiceover: Any, key: str) -> Any:
+    return voiceover.get(key) if isinstance(voiceover, dict) else getattr(voiceover, key, None)
+
+
+async def _named_provider_id(db: Any, user_id: object, voiceover: Any) -> object:
+    """The provider config *voiceover* names: its ``provider_id``, else its legacy ``provider`` type's first config
+    the person may use, else ``None`` (the platform's)."""
+    provider_id = _field(voiceover, "provider_id")
+    legacy = (_field(voiceover, "provider") or "auto").strip()
+    if provider_id or legacy == "auto":
+        return provider_id or None
+    from app.llm.provider_access import provider_routing
+    from app.llm.router import select_provider_configs
+
+    configs = (await db.execute(select_provider_configs())).scalars().all()
+    routing = await provider_routing(db, user_id, configs)
+    found = next((c.id for c in routing.team_first if c.provider == legacy), None)
+    if found is None:
+        raise ValueError(f"No speech provider of type {legacy} is available to you.")
+    return found
 
 
 def _listed(voices: Sequence[Any], wanted: str) -> str | None:
@@ -186,30 +215,50 @@ def detached(target: Any) -> Any:
     return replace(target, config=config)
 
 
-#: The fields a voice-over named a speech model with: no longer honoured (#3006).
+#: The fields a voice-over names a speech model with.
 MODEL_FIELDS = ("provider_id", "model", "provider")
 
 
 def names_its_own(voiceover: Any) -> bool:
-    """Whether *voiceover* (a model or a dict) names a speech model: ignored at render, refused at save unless the default."""
-    fields = voiceover if isinstance(voiceover, dict) else {key: getattr(voiceover, key, None) for key in MODEL_FIELDS}
-    legacy = (fields.get("provider") or "auto").strip()
-    return bool(fields.get("provider_id") or fields.get("model") or legacy != "auto")
+    """Whether *voiceover* (a model or a dict) names a speech model of its own instead of following the platform's."""
+    legacy = (_field(voiceover, "provider") or "auto").strip()
+    return bool(_field(voiceover, "provider_id") or _field(voiceover, "model") or legacy != "auto")
+
+
+async def _allowed_models(db: Any, user_id: object) -> list[dict[str, str]]:
+    """The speech models the person may use (``router.list_speech_models_for``), or ``[]`` when none can be listed."""
+    from app.llm.router import list_speech_models_for
+
+    try:
+        return list(await list_speech_models_for(db, user_id=user_id))
+    except Exception as exc:  # a listing that fails never refuses a save
+        logger.debug("Speech models not listed: %s", format_exception_message(exc))
+        return []
+
+
+def _allowed_line(models: Sequence[dict[str, str]]) -> str:
+    names = [f"{m['model']} on {m.get('label') or m.get('provider')} (provider_id {m['provider_id']})" for m in models]
+    shown = names[:_VOICES_NAMED]
+    more = f" (the first {_VOICES_NAMED} of {len(names)})" if len(names) > _VOICES_NAMED else ""
+    return (
+        f"The speech models you may use{more}: {', '.join(shown)}." if shown else "No speech model is available to you."
+    )
 
 
 async def check_voiceover(
     db: Any, user_id: object, authored: dict[str, Any], previous: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
-    """*authored* with its voice-over held to the platform's speech model, and the notes the save says, or
-    :class:`~app.services.video_studio.spec.VideoSpecError` (#3006).
+    """*authored* with its voice-over checked against the speech model that will speak it, and the notes the save
+    says, or :class:`~app.services.video_studio.spec.VideoSpecError` (#3006).
 
-    A ``provider_id`` / ``model`` naming the default is dropped (the video follows the setting); one naming any
-    other model is refused, naming the default and the setting. A voice the default lists is kept; one of another
-    model is replaced by its counterpart (:data:`VOICE_COUNTERPARTS`) when the default lists it, else refused with
-    the voices it does list. Nothing is checked when nothing can speak (the render says so) or the voices cannot be
-    listed. A model or a voice the stored spec (*previous*) already carried is dropped or mapped, never refused: an
-    edit of a video saved before #3006 goes through.
+    A named model (``provider_id`` / ``model`` / legacy ``provider``) is kept when the person may use it; one they
+    may not, or one no provider of theirs serves, is refused naming the models they may use. No model named: the
+    platform's speaks, resolved at each render. A voice the model that speaks lists is kept; one of another model is
+    replaced by its counterpart (:data:`VOICE_COUNTERPARTS`) when that model lists it, else refused with the voices
+    it does list. Nothing is checked when the models or voices cannot be listed. A model or a voice the stored spec
+    (*previous*) already carried is never refused: an edit of a video saved before #3006 goes through.
     """
+    from app.llm.provider_access import ProviderNotUsableError
     from app.llm.router import get_speech_provider
     from app.services.video_studio.spec import SpecProblem, VideoSpecError
 
@@ -217,41 +266,41 @@ async def check_voiceover(
     if not isinstance(raw, dict) or not (names_its_own(raw) or (raw.get("voice") or "").strip()):
         # Nothing named: the platform's model and voice speak, nothing to check.
         return authored, []
-    try:
-        target = await get_speech_provider(db, user_id=user_id)
-    except ValueError:
-        target = None
     voiceover, notes, problems = dict(raw), [], []
     stored = (previous or {}).get("voiceover")
     held: dict[str, Any] = stored if isinstance(stored, dict) else {}
-    carried = all(voiceover.get(key) == held.get(key) for key in MODEL_FIELDS)
+    carried = all(str(voiceover.get(key) or "") == str(held.get(key) or "") for key in MODEL_FIELDS)
+    target = None
     if names_its_own(voiceover):
         named = (str(voiceover.get("provider_id") or ""), str(voiceover.get("model") or ""))
-        default = (str(target.config.id), target.model) if target is not None else None
-        legacy = (voiceover.get("provider") or "auto").strip()
-        same = default is not None and named[1] == default[1] and named[0] in ("", default[0]) and legacy == "auto"
-        if same or carried or (not any(named) and legacy == "auto"):
-            for key in MODEL_FIELDS:
-                voiceover.pop(key, None)
-            spoken = f"{_spoken_by(target)}, " if target is not None else ""
-            notes.append(
-                f"voiceover.provider_id and model removed: every video narrates with the platform's speech model "
-                f"({spoken}{SPEECH_SETTING})."
-            )
-        else:
-            asked = named[1] or legacy
-            fixed = (
-                f"the platform's speech model, {_spoken_by(target)}"
-                if target is not None
-                else "the platform's speech model"
-            )
+        allowed = await _allowed_models(db, user_id)
+        refusal = ""
+        try:
+            provider_id = await _named_provider_id(db, user_id, voiceover)
+            target = await get_speech_provider(db, user_id=user_id, provider_id=provider_id, model=named[1] or None)
+        except (ProviderNotUsableError, ValueError) as exc:
+            refusal = str(exc)
+        if not refusal and named[1] and target is not None:
+            # Only a provider whose models were listed can say one is not served.
+            served = {m["model"] for m in allowed if m["provider_id"] == str(target.config.id)}
+            if served and target.model not in served:
+                refusal = f"{named[1]} is not a speech model of {_spoken_by(target).split(' on ', 1)[1]}."
+        if refusal and not carried:
             problems.append(
                 SpecProblem(
                     "voiceover.model",
-                    f"{asked or 'a speech model of its own'} is not the platform's speech model: every video narrates "
-                    f"with {fixed} ({SPEECH_SETTING}). Remove voiceover provider_id, model and provider.",
+                    f"{named[1] or voiceover.get('provider') or named[0]} cannot speak this video: {refusal} "
+                    f"{_allowed_line(allowed)} Leave provider_id and model unset to use the platform's "
+                    f"({SPEECH_SETTING}).",
                 )
             )
+        elif refusal:
+            target = None  # kept as stored; the render says why it cannot speak
+    else:
+        try:
+            target = await get_speech_provider(db, user_id=user_id)
+        except ValueError:
+            target = None
     own = (voiceover.get("voice") or "").strip()
     if own and target is not None and not problems:
         listed = await _voices(target)
@@ -263,44 +312,19 @@ async def check_voiceover(
                     f"voiceover.voice {own} is not a voice of {target.model}: replaced by {counterpart}, its counterpart "
                     "(same gender and register)."
                 )
-            elif own.casefold() != (held.get("voice") or "").strip().casefold():
+            elif not (carried and own.casefold() == (held.get("voice") or "").strip().casefold()):
                 names = ", ".join(str(v.name) for v in listed[:_VOICES_NAMED])
                 more = f" (the first {_VOICES_NAMED} of {len(listed)})" if len(listed) > _VOICES_NAMED else ""
                 problems.append(
                     SpecProblem(
                         "voiceover.voice",
-                        f"{own} is not a voice of {target.model}, the platform's speech model. Its voices{more}: {names}.",
+                        f"{own} is not a voice of {target.model}, the speech model that speaks this video. "
+                        f"Its voices{more}: {names}.",
                     )
                 )
     if problems:
         raise VideoSpecError(problems)
     return {**authored, "voiceover": voiceover}, notes
-
-
-#: How a render records the speech model that narrated it, in its notes: read back by :func:`narrated_model`.
-NARRATED_PREFIX = "Narrated on "
-
-
-def narrated_note(target: Any) -> str:
-    return (
-        f"{NARRATED_PREFIX}{target.model} ({getattr(target.config, 'display_name', None) or target.config.provider})."
-    )
-
-
-def narrated_model(notes: Sequence[Any] | None) -> str | None:
-    """The speech model a render's notes say narrated it; ``None`` for a render made before it was recorded."""
-    for note in notes or ():
-        if isinstance(note, str) and note.startswith(NARRATED_PREFIX):
-            return note[len(NARRATED_PREFIX) :].split(" (", 1)[0].rstrip(".")
-    return None
-
-
-def stale_render_line(render_notes: Sequence[Any] | None, target: Any) -> str:
-    """The warning a ready render narrated on another model than today's default gets, or ``""``."""
-    narrated = narrated_model(render_notes)
-    if narrated is None or target is None or narrated == target.model:
-        return ""
-    return f"The current render is narrated on {narrated}, platform default is {target.model}: render again."
 
 
 def _spoken_by(target) -> str:
@@ -311,9 +335,8 @@ async def describe(db, user_id: object, spec: Any) -> str:
     """The ``Voice-over:`` line of a tool result: the speech model and the voice that will speak *spec*'s narration,
     or why nothing will.
 
-    Resolved as the render resolves it: always the platform's speech model (#3006). It says a model the stored spec
-    still names (ignored), a voice spoken by its counterpart, and a style the model does not apply. Empty when
-    nothing is narrated.
+    Resolved as the render resolves it: the model the video names, else the platform's (#3006). It says a voice
+    spoken by its counterpart and a style the model does not apply. Empty when nothing is narrated.
     """
     voiceover = spec.voiceover
     if not voiceover.enabled or not any(scene.narration for scene in spec.scenes):
@@ -324,21 +347,17 @@ async def describe(db, user_id: object, spec: Any) -> str:
         return f"Voice-over: {exc}"
     except Exception as exc:  # advisory: a provider that cannot be read never fails a save
         return f"Voice-over: not checked ({format_exception_message(exc)[:200]})."
+    whose = "named by the video" if names_its_own(voiceover) else f"the platform's speech model, {SPEECH_SETTING}"
     extra = ""
-    if names_its_own(voiceover):
-        extra += (
-            f" The video still names a speech model of its own ({voiceover.model or voiceover.provider_id or voiceover.provider}): "
-            "ignored, every video narrates with the platform's."
-        )
     if (replaces := getattr(target, "replaces", None)) is not None:
         extra += f" Its voice {replaces[0]} is not one of {target.model}: {replaces[1]}, its counterpart, speaks."
     if (voiceover.style or "").strip() and target.provider.speech_takes_style(target.model) is False:
-        extra += f" Its style is NOT applied: {target.model} takes no delivery instruction."
+        extra += (
+            f" Its style is NOT applied: {target.model} takes no delivery instruction. Name a speech model that does "
+            "(video_studio_capabilities lists them; preview_voiceover tries one), or drop the style."
+        )
     chosen = spoken_voice(target, voiceover.voice)
-    return (
-        f"Voice-over: {_spoken_by(target)} (the platform's speech model, {SPEECH_SETTING}), "
-        f"{f'voice {chosen}' if chosen else 'its default voice'}.{extra}"
-    )
+    return f"Voice-over: {_spoken_by(target)} ({whose}), {f'voice {chosen}' if chosen else 'its default voice'}.{extra}"
 
 
 def cache_digest(*parts: object) -> str:
