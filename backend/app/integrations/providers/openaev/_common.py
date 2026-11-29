@@ -1938,7 +1938,14 @@ async def _api(
             # An empty set opts in to the failed response, so a 5xx can be quoted.
             expected_statuses=set() if quote_server_error else None,
         )
-    if err and resp is not None and resp.status_code >= 500:
+    if (
+        err
+        and resp is not None
+        and resp.status_code >= 500
+        # A gateway or proxy outage (502/503/504) keeps the generic outage line:
+        # only OpenAEV's own refusal of the body is quoted.
+        and resp.status_code not in TRANSIENT_RETRY_STATUSES
+    ):
         err = _server_refusal(resp, action) or err
     if err:
         err = _annotate_cross_tenant_404(_annotate_not_found(err), path)

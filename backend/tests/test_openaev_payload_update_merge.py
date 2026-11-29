@@ -244,3 +244,21 @@ async def test_a_server_error_quotes_the_openaev_answer(monkeypatch):
     await client.aclose()
     assert "Command executor cannot be null for a Command payload" in result.content
     assert "temporarily unavailable" not in result.content
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_a_gateway_error_keeps_the_generic_outage_line(monkeypatch, status):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=STORED)
+        return httpx.Response(status, json={"message": "upstream connect error"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def api(base_url, headers, method, path, action, **kw):
+        return await _common._api(base_url, {}, method, path, action, client=client, **kw)
+
+    result = await _call(monkeypatch, api, description="New text")
+    await client.aclose()
+    assert "upstream connect error" not in result.content
+    assert "change what is sent" not in result.content
