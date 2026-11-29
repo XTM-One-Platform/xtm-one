@@ -571,8 +571,10 @@ async def generate_with_fallback(
     except MusicProviderBusyError:
         raise
     except MusicError as exc:
-        cause = exc.__cause__ or exc
-        if not is_fallback_failure(cause):
+        # Only a provider failure carried as the cause: a refusal the provider worded (MusicGenerationError) or a
+        # model that composes no music is the request's, said as before.
+        cause = exc.__cause__
+        if cause is None or not is_fallback_failure(cause):
             raise
         async with async_session() as db:
             found = await resolve_fallback(

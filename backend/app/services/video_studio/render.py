@@ -1806,7 +1806,9 @@ async def _gather_media(
                     media.plan.voices.clear()
                     media.voice_paths.clear()
                     media.served_voice = (fallen_to.model, target.model)
-                    media.notes.append(f"The narration was {media_fallback.served_note(fallen_to.model, target.model)}.")
+                    media.notes.append(
+                        f"The narration was {media_fallback.served_note(fallen_to.model, target.model)}."
+                    )
                     index = 0
                     continue
             _place_narration(media, spoken, forced=forced)

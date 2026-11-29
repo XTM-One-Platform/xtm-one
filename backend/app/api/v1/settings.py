@@ -49,6 +49,7 @@ from app.api.v1.helpers import (
     parse_uuid,
     user_visible_filter,
 )
+from app.api.v1.media_fallback_settings import apply_media_fallbacks, media_fallback_fields
 from app.api.v1.schemas.settings import (
     AvailableDecisionModelsResponse,
     AvailableModelItem,
@@ -133,7 +134,6 @@ from app.llm.router import (
     provider_for_config,
     provider_instance,
 )
-from app.api.v1.media_fallback_settings import apply_media_fallbacks, media_fallback_fields
 from app.llm.router import PROVIDER_MAP as ROUTER_PROVIDER_MAP
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry

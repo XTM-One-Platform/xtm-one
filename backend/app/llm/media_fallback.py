@@ -101,9 +101,9 @@ def _same(choice: FallbackChoice, model: str | None, provider_id: object) -> boo
 
 async def choice_for(db: Any, kind: str) -> FallbackChoice | None:
     """The fallback configured for *kind* on this platform, else ``None``."""
-    from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.llm import router
 
-    return configured(await get_platform_settings(db), kind)
+    return configured(await router._get_platform_settings(db), kind)
 
 
 async def resolve_fallback(
@@ -141,7 +141,11 @@ async def resolve_fallback(
             )
     except Exception as exc:
         logger.warning(
-            "%s fallback %s skipped: %s (%s)", kind.capitalize(), choice.model, format_exception_message(exc), SETTING[kind]
+            "%s fallback %s skipped: %s (%s)",
+            kind.capitalize(),
+            choice.model,
+            format_exception_message(exc),
+            SETTING[kind],
         )
         return None
     return choice, target
@@ -162,7 +166,11 @@ async def speak_with_fallback(db: Any, target: Any, request: Any, *, user_id: ob
         if not is_fallback_failure(exc):
             raise
         found = await resolve_fallback(
-            db, SPEECH, user_id=user_id, failed_model=target.model, failed_provider_id=getattr(target.config, "id", None)
+            db,
+            SPEECH,
+            user_id=user_id,
+            failed_model=target.model,
+            failed_provider_id=getattr(target.config, "id", None),
         )
         if found is None:
             raise

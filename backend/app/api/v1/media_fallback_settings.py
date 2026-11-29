@@ -76,8 +76,10 @@ async def apply_media_fallbacks(db: Any, ps: Any, body: Any, *, user_id: object)
         if model_key not in sent and provider_key not in sent:
             continue
         model = (getattr(body, model_key, None) or "").strip() if model_key in sent else (getattr(ps, model_key) or "")
-        raw_id = getattr(body, provider_key, None) if provider_key in sent else (
-            str(getattr(ps, provider_key)) if getattr(ps, provider_key, None) else None
+        raw_id = (
+            getattr(body, provider_key, None)
+            if provider_key in sent
+            else (str(getattr(ps, provider_key)) if getattr(ps, provider_key, None) else None)
         )
         if not model:
             setattr(ps, model_key, None)
