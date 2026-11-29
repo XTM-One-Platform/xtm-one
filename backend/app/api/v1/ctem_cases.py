@@ -48,6 +48,7 @@ from app.services import ctem_cases_view as view_of
 from app.services import ctem_loop_measures as measures
 from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
+from app.services import ctem_version_match as version_match
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
 
@@ -829,7 +830,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         return {
             "assets": assets,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
-            "running_versions": _with_history(running, events),
+            # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
+            "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
             "affected_assets": affected,
         }
 

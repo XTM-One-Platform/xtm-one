@@ -930,6 +930,33 @@ def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any])
     return [*rest, entry], repeat
 
 
+#: The most running versions one validation keeps (#2980), the cap of a signal's fix facts.
+MAX_VALIDATION_RUNNING_VERSIONS = MAX_FIX_RUNNING_VERSIONS
+
+
+def running_version_rows(raw: Any) -> list[dict[str, str]]:
+    """The ``{asset, product, version}`` rows a validation read (#2980): cleaned, deduplicated, capped (pure).
+
+    A row without a version is left out; asset and product may be empty strings.
+    """
+    rows: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for item in raw or ():
+        if not isinstance(item, dict):
+            continue
+        version = " ".join(str(item.get("version") or "").split())[:80]
+        if not version:
+            continue
+        asset = " ".join(str(item.get("asset") or "").split())[:120]
+        product = " ".join(str(item.get("product") or "").split())[:120]
+        key = (asset.casefold(), product.casefold(), version.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"asset": asset, "product": product, "version": version})
+    return rows[:MAX_VALIDATION_RUNNING_VERSIONS]
+
+
 async def record_validation(
     db: AsyncSession,
     case: CtemCase,
@@ -943,11 +970,17 @@ async def record_validation(
     run_order: list[str] | None = None,
     conclusive: bool | None = None,
     evidence_type: str | None = None,
+    running_versions: list[Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``running_versions`` (#2980): the ``{asset, product, version}`` the check read on the
+    hosts, kept on the entry (:func:`running_version_rows`); a conclusive exposure or
+    remediation entry that carries them verifies the case's running version
+    (``ctem_version_match.validated_versions``) and its history event names them.
 
     ``result``: ``passed`` (the exposure is gone), ``not_exposed`` (it never
     was), ``failed`` (still exposed) or ``pending``. ``mitigation_only``: the
@@ -988,6 +1021,9 @@ async def record_validation(
         "mitigation_only": bool(mitigation_only),
         "note": (note or "").strip()[:500] or None,
     }
+    versions = running_version_rows(running_versions)
+    if versions:
+        entry["running_versions"] = versions
     if evidence_type is not None and evidence_type not in EVIDENCE_TYPES:
         raise rules.CaseRuleError(f"unknown evidence type {evidence_type!r}")
     if evidence_type == EXPOSURE_EVIDENCE and result in rules.PASSING_RESULTS:
@@ -1026,7 +1062,19 @@ async def record_validation(
     if repeat:
         # The same outcome on the same reference again: the entry is refreshed, nothing moves (#1692).
         return case
-    db.add(_event(case.id, actor, "validation", now, to_value=stored, evidence=f"{entry['provider']}:{entry['ref']}"))
+    read = "; ".join(" ".join(p for p in (v["asset"], v["product"], v["version"]) if p) for v in versions)
+    db.add(
+        _event(
+            case.id,
+            actor,
+            "validation",
+            now,
+            to_value=stored,
+            evidence=f"{entry['provider']}:{entry['ref']}",
+            # The running versions the check read, named in the history with their validation (#2980).
+            reason=f"running versions read: {read}"[:500] if read else None,
+        )
+    )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
     if result in rules.PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
