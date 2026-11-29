@@ -4728,6 +4728,7 @@ async def test_payload_update_keeps_the_fork_marker_tag(monkeypatch):
         json=None,
         params=None,
         tenant_id="",
+        **kw,
     ):
         calls.append({"method": method, "path": path, "json": json})
         if method == "get":
