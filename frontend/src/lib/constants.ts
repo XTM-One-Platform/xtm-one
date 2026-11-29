@@ -799,6 +799,8 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   openaev: "/logos/openaev.svg",
   opencti: "/logos/opencti.svg",
   opencrq: "/logos/opencrq.svg",
+  // A CTEM signal source of the code flaw and credential leak paths (#2987).
+  aikido: "/logos/aikido.svg",
   // The pinned emblem (#964 palette); the light theme reads PROVIDER_LOGOS_LIGHT (UX r1 B1 on #980).
   xtm_one: "/xtm-one-emblem.svg",
   xtm_hub: "/logos/xtm_hub.svg",
@@ -902,6 +904,19 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   telegram_bot: "/logos/telegram.svg",
   discord_bot: "/logos/discord.svg",
   googlechat_bot: "/logos/google_chat.svg",
+  // Named in INTEGRATION_PROVIDER_NAMES with a file in public/logos, missing here until #2987.
+  lmstudio: "/logos/lmstudio.svg",
+  kubernetes: "/logos/kubernetes.svg",
+  airwallex: "/logos/airwallex.svg",
+  rydoo: "/logos/rydoo.svg",
+  spendesk: "/logos/spendesk.svg",
+  wordsmith: "/logos/wordsmith.svg",
+  openrouter: "/logos/openrouter.svg",
+  ovhcloud: "/logos/ovhcloud.svg",
+  docusign: "/logos/docusign.svg",
+  nova: "/logos/nova.svg",
+  netsuite: "/logos/netsuite.svg",
+  pennylane: "/logos/pennylane.svg",
 });
 
 /** The marks drawn twice, one per theme: the light theme's file (UX r1 B1 on #980, the #964 palette). */

@@ -7585,15 +7585,19 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
     """
     if not ask:
         return ask
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
+    from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
     from app.services.ctem_version_match import complete_gate_ask
 
+    if not ctem_gate_options.is_gate_key(correlation_key):
+        return ask
     # The assets line goes first, then the version match above it: the version match leads the card.
     ask = await ctem_case_assets.complete_gate_ask(db, correlation_key, ask)
     ask = await complete_gate_ask(db, correlation_key, ask)
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
-    return await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask)
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask)
+    # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
+    return ctem_gate_options.confirm_cleanups(ask)
 
 
 def _ux_review_of(correlation_key: object, title: object) -> dict[str, Any] | None:

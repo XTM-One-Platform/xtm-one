@@ -176,7 +176,18 @@ With it:
   next read once OpenCTI places every running version. Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
   then upgrade") and the existing validation record; nothing is discarded or
-  derived from versions;
+  derived from versions. A conclusive validation (`evidence_type` exposure or
+  remediation, `conclusive` true) that passes `running_versions`
+  (`[{asset, product, version}]`, at most 20, kept on the entry and named in
+  its history event) clears "no running version reported" (#2980,
+  `ctem_version_match.validated_versions`); the case read serves those rows
+  under `running_versions.validated`, and as `running_versions.versions`
+  (`source` validation) when the inventory knows no version, so the upgrade
+  `version_match` is no longer blind on the running side. A version OpenCTI
+  cannot place stays to validate (OpenCTI's live outcome is the newer fact),
+  and the `note` is never parsed: a version-looking note with no
+  `running_versions` gets `note_not_parsed` in the answer, which names
+  `running_versions_recorded` otherwise;
 - platform applicability (#2152): a vulnerability whose every vulnerable
   Software (its `has` holders) is built for one operating system
   (`ctem_fixed_version.platform_of_software`: CPE `target_sw` / `target_hw`,
@@ -1220,7 +1231,7 @@ Sourced figures only (#2935): each `cost`, `expected_loss_before` and `expected_
 
 The version guard (`unverified_versions`): on an `upgrade` or `patch` case (`VERSIONED_KINDS`) an option whose label, residual risk or runbook cites a dotted version the case's fixed versions do not carry, without a `version_source`, is refused. Any other remediation kind (`restore_control`, `config`, ...) has no fixed version to compare with and skips the guard, and an IPv4 address, a CIDR, a host:port or a dd.mm.yyyy date is never read as a version (#2898). Tests: `tests/test_ctem_remediation_option_versions.py`.
 
-Irreversible options and owner preconditions (#2947): an option is `irreversible` when the agent says so or its label names an archive, a decommission or a deletion (`is_irreversible_text`, deterministic, so the model is never the only check); `preconditions` (at most 3, 120 characters each, plain words) name what the organization requires before it is applied. A recommended option that is either waits for a person whatever the approval threshold, a `run` pin or a pre-approved runbook (`RemediationOption.needs_person`); only the Full autonomous level decides it by policy, and an unknown level fails closed. The card's option effect ends with `irreversible` and `before applying: ...`; the outcome note writes `Before applying option <key>: ...` whoever decided, `ctem_ticketing.remediation_preconditions` reads it back so the ticket the Mobilize step opens starts with the preconditions, and the archived-asset sweep (`ctem_case_asset_retire`) never resolves a case whose chosen option names preconditions: the archive is the fix being applied, a person closes the case.
+Irreversible options and owner preconditions (#2947): an option is `irreversible` when the agent declares it (its persona says an option that archives, decommissions or deletes is irreversible; the platform never reads the label); `preconditions` (at most 3, 120 characters each, plain words) name what the organization requires before it is applied. A recommended option that is either waits for a person whatever the approval threshold, a `run` pin or a pre-approved runbook (`RemediationOption.needs_person`); only the Full autonomous level decides it by policy, and an unknown level fails closed. The card's option effect ends with `irreversible` and `before applying: ...`; the outcome note writes `Before applying option <key>: ...` whoever decided, `ctem_ticketing.remediation_preconditions` reads it back so the ticket the Mobilize step opens starts with the preconditions, and the archived-asset sweep (`ctem_case_asset_retire`) never resolves a case whose chosen option names preconditions: the archive is the fix being applied, a person closes the case.
 
 A decision that fails after its case is read (#2930): the transaction is rolled back, so no gate event and no decision item are written. Unless the failure is a lock wait or a pool timeout (busy, retryable), `decide_ctem_case_remediation` then writes one `note` event on the case in its own session, naming the gate and the reason (the readable refusal text of a `ValueError`, else the class of failure, never an internal message), so the case history says the decision is still owed; the answer says the note was written and that a decision filed by hand instead must be keyed `ctem:remediation:<case id>`, the key the case page reads for this gate (`ctem_case_gate_records.GATE_ITEM_PREFIXES`). A note that cannot be written leaves the answer at "nothing was changed".
 

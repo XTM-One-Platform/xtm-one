@@ -74,7 +74,7 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "- **Gate answered**: a person answers a gate a case waits on; the loop goes on from that step, "
         "or stops on a rejection.\n"
         "- **Loop reminder due**: a reminder the loop set on a case is due; the person a gate still waits "
-        "on is reminded once.\n"
+        "on is reminded once, else the step the reminder carries is carried out and the loop goes on.\n"
         "- **Fleet run failed or orphaned**: a member's run failed or ended without finishing; the "
         "orchestrator reads the cause and moves the case on or names what releases it.\n"
         "- **New relevant threat** and **Threat activity flagged in a PIR**: the OpenCTI intake; each "
@@ -139,7 +139,7 @@ CTEM_THREAT_RESPONSE_DOC: dict[str, str] = {
         "- **Gate answered**: a person answers a gate the case waits on; the decision is written on the "
         "case and the loop goes on, or stops on a rejection.\n"
         "- **Loop reminder due**: a reminder set on a case is due; the person a gate still waits on is "
-        "reminded once."
+        "reminded once, else the step the reminder carries is carried out and the loop goes on."
     ),
     "flow": (
         "1. Relevance: below the threshold the case closes as not relevant, with the reason.\n"
@@ -629,7 +629,7 @@ CTEM_THREAT_RESPONSE_STRUCTURED: dict[str, Any] = {
             "module": "platform",
             "name": "Loop reminder due",
             "filter": "A reminder the loop set on a case is due",
-            "detail": "The person a gate still waits on is reminded once",
+            "detail": "The person a gate still waits on is reminded once, else the deferred step is carried out",
         },
     ],
     "steps": [

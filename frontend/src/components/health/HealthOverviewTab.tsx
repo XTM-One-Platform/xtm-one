@@ -56,6 +56,7 @@ import {
   checkTitle,
   evidenceLabel,
   evidenceTime,
+  findingTenant,
   moduleCardSubtitle,
   periodLabel,
 } from "@/lib/health-modules";
@@ -433,6 +434,15 @@ export function HealthOverviewTab() {
     resolved: resolvedFindings.data?.total ?? 0,
   };
   const rows = useMemo(() => findings.data?.items ?? [], [findings.data]);
+  // The tenant names of this view (#2992): the server's list, or the rows' own on an older backend; names only, never an id.
+  const tenants = useMemo(() => {
+    const names = new Set(findings.data?.tenants ?? []);
+    for (const finding of rows) {
+      const name = findingTenant(finding);
+      if (name) names.add(name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [findings.data, rows]);
   const hidden = Math.max(0, (findings.data?.total ?? 0) - rows.length);
   const listsLoading = openFindings.isLoading || dismissedFindings.isLoading || resolvedFindings.isLoading;
   const nothingFound =
@@ -554,8 +564,22 @@ export function HealthOverviewTab() {
             },
           ]
         : []),
+      // Tenant (#2992): offered once the view holds a per-tenant OpenAEV or OpenCRQ finding.
+      ...(tenants.length
+        ? [
+            {
+              key: "tenant",
+              label: "Tenant",
+              values: (finding: HealthFinding) => {
+                const name = findingTenant(finding);
+                return name ? [name] : [];
+              },
+              options: tenants.map((name) => ({ value: name, label: name })),
+            },
+          ]
+        : []),
     ],
-    [t_i18n, modules, rows],
+    [t_i18n, modules, rows, tenants],
   );
 
   const toggle = (finding: HealthFinding) =>

@@ -77,17 +77,22 @@ def test_patch_case_keeps_the_agent_recommendation_among_closing_options() -> No
     assert outcomes == ["not_closing", "closes", "closes"]
 
 
-def test_patch_case_without_a_closing_option_recommends_completing_the_scenario() -> None:
+def test_patch_case_without_a_closing_option_recommends_the_read_only_version_check() -> None:
+    # #2970: the version read-back is offered and recommended, never the payload build of the stock completion.
     ask = {**_PATCH_ASK, "options": [{"key": "A", "label": "Launch", "effect": "runs it"}]}
     out = _complete(ask, patch_case=True)
-    assert [o["label"] for o in out["options"]] == [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
+    assert [o["label"] for o in out["options"]] == [scenario_mod.VERSION_CHECK_OPTION["label"]] + [
+        o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS
+    ]
     assert out["recommendation"] == "A"
+    assert measurement.option_outcome(out["options"][0]) == "closes"
 
 
-def test_threat_case_is_unchanged() -> None:
+def test_threat_case_keeps_the_agent_options_and_drops_the_launch() -> None:
+    # #2970: a case that is no patch case keeps its agent options; the stock set no longer overwrites them.
     out = _complete(_PATCH_ASK, patch_case=False)
-    assert [o["label"] for o in out["options"]] == [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
-    assert [o["effect"] for o in out["options"]] == [o["effect"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
+    labels = [o["label"] for o in out["options"]]
+    assert labels == ["Validate by installed version"] + [o["label"] for o in scenario_mod.NOT_PLAYABLE_OPTIONS]
     assert out["recommendation"] == "A"
 
 

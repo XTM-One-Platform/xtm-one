@@ -150,7 +150,64 @@ UNVERIFIED_NOT_KNOWN = "running version not verified: OpenCTI does not know"
 UNVERIFIED_NOT_REPORTED = "running version not verified: no running version reported"
 
 
-def unverified_reason(issues: Any) -> str | None:
+#: The evidence types whose conclusive entry verifies a running version it read (#2980).
+VERIFYING_EVIDENCE: tuple[str, ...] = ("exposure", "remediation")
+
+
+def validated_versions(validations: Any) -> list[dict[str, str]]:
+    """The running versions conclusive validations read on the hosts, newest entry first (pure, #2980).
+
+    Only an entry with ``conclusive`` true and ``evidence_type`` exposure or remediation
+    counts: a detection test or an inconclusive pass never verifies a version. Each row is
+    ``{asset, product, version, provider, ref, at}``.
+    """
+    rows: list[dict[str, str]] = []
+    entries = [v for v in validations or () if isinstance(v, Mapping)]
+    for entry in sorted(entries, key=lambda v: str(v.get("at") or ""), reverse=True):
+        if entry.get("conclusive") is not True or entry.get("evidence_type") not in VERIFYING_EVIDENCE:
+            continue
+        for row in entry.get("running_versions") or ():
+            if not isinstance(row, Mapping) or not _clean(row.get("version")):
+                continue
+            rows.append(
+                {
+                    "asset": _clean(row.get("asset")),
+                    "product": _clean(row.get("product")),
+                    "version": _clean(row.get("version")),
+                    "provider": _clean(entry.get("provider")),
+                    "ref": _clean(entry.get("ref")),
+                    "at": _clean(entry.get("at")),
+                }
+            )
+    return rows
+
+
+def with_validated_versions(running: Mapping[str, Any] | None, validations: Any) -> dict[str, Any] | None:
+    """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
+
+    The inventory's answer is kept as is; the validated rows are served under ``validated``
+    and, when the inventory knows no version, become ``versions`` (one per version, its asset
+    count, ``source`` ``validation``), so :func:`version_match` is no longer blind on the
+    running side. ``None`` stays ``None`` when no validation read a version.
+    """
+    read = validated_versions(validations)
+    if not read:
+        return dict(running) if running is not None else None
+    out: dict[str, Any] = dict(running or {})
+    out["validated"] = read
+    _, known = _running_text(running, None)
+    if not known:
+        assets: dict[str, set[str]] = {}
+        for row in read:
+            assets.setdefault(row["version"], set()).add(row["asset"] or f"{row['provider']}:{row['ref']}")
+        out["versions"] = [
+            {"version": version, "asset_count": len(names), "source": "validation"} for version, names in assets.items()
+        ]
+        out["asset_count"] = len({name for names in assets.values() for name in names})
+    return out
+
+
+def unverified_reason(issues: Any, validations: Any = None) -> str | None:
     """Why a case's running version is not verified, else ``None`` (pure, #2004).
 
     *issues* are the case's open OpenCTI issues with their details
@@ -165,6 +222,11 @@ def unverified_reason(issues: Any) -> str | None:
     *issues* (that issue's outcomes judge it) or the signal reports the running
     version itself (``installed_version``, read from its evidence, #2755).
     Missing data is unverified.
+
+    *validations* (the case's validation entries, #2980): a conclusive exposure or
+    remediation validation that recorded a running version (:func:`validated_versions`)
+    clears "no running version reported". A version OpenCTI cannot place stays to
+    validate: OpenCTI's outcome is read live on every view, so it is always the newer fact.
     """
     not_known: set[str] = set()
     not_reported = False
@@ -187,6 +249,8 @@ def unverified_reason(issues: Any) -> str | None:
         not_known.update(_clean(f.version) for f in outcomes if _clean(f.outcome) == UNKNOWN and _clean(f.version))
     if not_known:
         return f"{UNVERIFIED_NOT_KNOWN} {', '.join(sorted(not_known))}"
+    if not_reported and validated_versions(validations):
+        return None
     return UNVERIFIED_NOT_REPORTED if not_reported else None
 
 

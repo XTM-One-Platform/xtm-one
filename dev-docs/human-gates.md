@@ -814,7 +814,11 @@ the same target answers the message already there. To check that a decision
 reached the person's bell, the coordination tool `list_my_notifications(limit)`
 (`services/notification_feed_tool.py`, #2198) answers `notification_feed.build_feed`
 for the person the run acts for: the bell's entries, order and read state, nothing
-marked read, never another person's. A test item reaches only
+marked read, never another person's. `dismiss_my_notifications(ids)` (#2994, same
+module) marks entries of that bell read through `notification_feed.save_read_state`,
+the write of the bell's own dismiss route: only ids on the current bell, never a
+decision (a decision kind, a `work_item:` id or an entry awaiting its answer), each
+write audit-logged (`entity_type` notification, the agent and the ids). A test item reaches only
 `WORK_ITEM_NOTIFY_TEST_RECIPIENTS` or `48:notes`. An item that waits for a
 person (not done or cancelled, `needs_human`, an ask with a question and two
 options) but has no open `decisions` row (parked by a bulk write, or its row

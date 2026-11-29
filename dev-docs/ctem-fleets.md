@@ -709,7 +709,14 @@ threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
 `identity_criticality`; #2129); the exclusions and accepted risks stay with
-Settings > Organization. `enterprise_knowledge`
+Settings > Organization. Every option an agent writes on a CTEM gate card
+(an ask keyed `ctem:...`, `work_item._complete_case_ask`) is its own call,
+guided by its persona: reject and clean up, skip the validation, a ticket
+instead and do not run are never refused or dropped by the platform; every
+cleanup option carries `confirm: true` (`ctem_gate_options.confirm_cleanups`).
+The `prioritization_policy.forbidden_gate_options` setting of #2976 was
+withdrawn (29 Nov 2026): a stored value is read and ignored
+(`PrioritizationPolicy._drop_withdrawn_keys`). `enterprise_knowledge`
 is never paged as rows: without `query` the tool names each linked knowledge
 base and whether the caller can search it; with `query` it answers passages
 from the linked knowledge bases the person the turn acts for can read
@@ -2723,10 +2730,12 @@ unaffected. The posture lead keeps answering people in chat
 
 ### 14.4 First-connection setup of the loop (CTEM-33, #1087)
 
-The first-connection proposal of #9173 is versioned
-(`organization_setup_prompt.SETUP_VERSION`, `ctem-loop-1`): shown to an
-administrator of an XTM One platform at install and once after an upgrade that
-carries a new version, never in Copilot mode. Its six steps (organization,
+The guided setup of #9173 is versioned
+(`organization_setup_prompt.SETUP_VERSION`, `ctem-loop-1`), for an
+administrator of an XTM One platform, never in Copilot mode. Nothing opens it
+at sign-in since #2977 (the API still answers `propose`; no screen reads it):
+an administrator opens it from the command center or the CTEM loop fleet page.
+Its six steps (organization,
 modules, ecosystem, gates, preview, enable) each save on their own through
 `PUT /api/v1/organization-context/setup-prompt/steps`.
 
@@ -2739,8 +2748,8 @@ loop fleet seeded, for gates and preview; every automation on, for enable),
 else `todo`. The Modules step names what the loop loses without each module.
 Nothing is enabled before the enable step, which calls `POST /fleets/{id}/enable`.
 
-Frontend: "Set up now" of `OrganizationSetupPrompt` opens
-`components/fleets/CtemLoopSetupDialog.tsx` in place (no navigation). It opens on
+Frontend: `components/fleets/CtemLoopSetupDialog.tsx` opens in place (no
+navigation) from the entries below. It opens on
 `resume_on`, records each step with Continue (`done`) or Skip (`skipped`), and
 reuses the existing pieces rather than new forms: the Organization step links to
 Settings > Organization in setup mode, Ecosystem embeds

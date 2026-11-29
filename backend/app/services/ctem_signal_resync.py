@@ -457,12 +457,14 @@ async def resync_world(
     windows: dict[str, int | None] | None = None,
     now: datetime | None = None,
     note: Callable[..., Awaitable[bool]] | None = None,
+    on_route: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Each OpenCTI entity type with its own window and cap, from every enabled OpenCTI source.
 
     A route whose trigger path has the OpenCTI listener source switched off is skipped
     with that reason. A connection whose token OpenCTI refuses is not asked again on the
-    later routes: each says :data:`AUTH_REFUSED` once.
+    later routes: each says :data:`AUTH_REFUSED` once. *on_route* is awaited with each
+    route's key and counts the moment that route ends, skipped ones included (#2996).
     """
     from app.services.ctem_signal_listeners import note_event
 
@@ -480,28 +482,30 @@ async def resync_world(
         if window.key not in windows:
             # Unticked in the purge dialog (#2745): not queried at all.
             out["skipped"] = NOT_SELECTED
-            continue
-        if listener_path(window.entity_type) in off_paths:
+        elif listener_path(window.entity_type) in off_paths:
             out["skipped"] = LISTENER_OFF
-            continue
-        out["errors"] += errors
-        variables = {"types": [window.entity_type], "filters": _filters(_since(at, windows.get(window.key)))}
-        for index, gql in enumerate(connections):
-            if index in refused:
-                if AUTH_REFUSED not in out["errors"]:
-                    out["errors"].append(AUTH_REFUSED)
-                continue
-            seen = len(out["errors"])
-            async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
-                payload = delivery(node)
-                if payload is None:
+        else:
+            out["errors"] += errors
+            variables = {"types": [window.entity_type], "filters": _filters(_since(at, windows.get(window.key)))}
+            for index, gql in enumerate(connections):
+                if index in refused:
+                    if AUTH_REFUSED not in out["errors"]:
+                        out["errors"].append(AUTH_REFUSED)
                     continue
-                out["read"] += 1
-                await _tick()
-                if await notify("opencti", "update", payload, verified=True):
-                    out["recorded"] += 1
-            if AUTH_REFUSED in out["errors"][seen:]:
-                refused.add(index)
+                seen = len(out["errors"])
+                async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
+                    payload = delivery(node)
+                    if payload is None:
+                        continue
+                    out["read"] += 1
+                    await _tick()
+                    if await notify("opencti", "update", payload, verified=True):
+                        out["recorded"] += 1
+                if AUTH_REFUSED in out["errors"][seen:]:
+                    refused.add(index)
+        if on_route is not None:
+            # #2996: each route reports as it ends, never all eight after the last one.
+            await on_route(window.key, out)
     return routes
 
 
@@ -1021,10 +1025,13 @@ async def resync(
     on_read: Callable[[], Awaitable[None]] | None = None,
     spans: dict[str, int | None] | None = None,
     skip: Collection[str] | None = None,
+    on_counts: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Step 3: every route with its window, then the passes; counts per route and per trigger path.
 
     *on_read* is awaited for each entity a route reads (the job's live progress, #2652).
+    *on_counts* is awaited with a route's key and counts as that route ends, just before
+    *progress* (#2996): the job keeps them, so a cut job still says what each route did.
     *spans* and *skip* are the job's :func:`plan` (#2745): a route or pass in *skip* is not
     read; without them, the days-only *windows* apply to every route, as before.
     """
@@ -1035,14 +1042,31 @@ async def resync(
     token = _ON_READ.set(on_read)
     try:
         return await _resync(
-            sessions=sessions, actor_id=actor_id, progress=progress, windows=windows, spans=spans, skip=skipped
+            sessions=sessions,
+            actor_id=actor_id,
+            progress=progress,
+            windows=windows,
+            spans=spans,
+            skip=skipped,
+            on_counts=on_counts,
         )
     finally:
         _ON_READ.reset(token)
 
 
-#: The progress reports one resync makes: each world route, the other listed routes, the passes.
-ROUTE_COUNT = sum(1 for w in WINDOWS if w.entity_type) + 5 + 3
+#: The progress reports one resync makes, in order: each world route, the other listed routes, the passes.
+ROUTE_KEYS: tuple[str, ...] = (
+    *(w.key for w in WINDOWS if w.entity_type),
+    "pir",
+    "third_party",
+    "aikido",
+    "github",
+    "openaev_findings",
+    "attack_surface",
+    "evidence_health",
+    "inventory_staleness",
+)
+ROUTE_COUNT = len(ROUTE_KEYS)
 
 
 async def _resync(
@@ -1053,8 +1077,19 @@ async def _resync(
     windows: dict[str, int | None],
     spans: dict[str, int | None],
     skip: set[str],
+    on_counts: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     routes: dict[str, Any] = {}
+    reported: set[str] = set()
+
+    async def report(key: str, counts: dict[str, Any]) -> None:
+        # #2996: one report per route, the moment it ends; its counts first, so a cut job keeps them.
+        routes[key] = counts
+        reported.add(key)
+        if on_counts is not None:
+            await on_counts(key, counts)
+        await progress(key, int(counts.get("recorded") or 0))
+
     steps: tuple[tuple[str, Callable[..., Awaitable[Any]]], ...] = (
         ("world", resync_world),
         ("pir", resync_pir),
@@ -1074,21 +1109,25 @@ async def _resync(
             found = {key: {**_route(key, spans), "skipped": NOT_SELECTED} for key in keys}
         else:
             try:
-                extra = {"actor_id": actor_id} if name in as_actor else {}
+                extra: dict[str, Any] = {"actor_id": actor_id} if name in as_actor else {}
+                if name == "world":
+                    extra["on_route"] = report
                 answer = await step(sessions, windows=spans, **extra)
                 found = answer if name == "world" else {name: answer}
             except Exception as exc:
                 logger.warning("CTEM resync: the %s route failed", name, exc_info=True)
                 found = {name: {**_route(name, spans), "errors": [f"{type(exc).__name__}: {exc}"[:300]]}}
         for key, counts in found.items():
-            routes[key] = counts
-            await progress(key, int(counts.get("recorded") or 0))
+            if key in reported:
+                # Already reported as it ended (#2996); the step's answer only confirms it.
+                routes[key] = counts
+                continue
+            await report(key, counts)
     for key, reason in UNLISTED.items():
         routes[key] = {**_route(key, spans), "skipped": reason}
     passes = await resync_passes(sessions, skip=skip)
     for name, counts in passes.items():
-        routes[name] = {"window_days": None, **counts}
-        await progress(name, int(counts.get("recorded") or 0))
+        await report(name, {"window_days": None, **counts})
     return {
         "windows": windows,
         "spans": spans,

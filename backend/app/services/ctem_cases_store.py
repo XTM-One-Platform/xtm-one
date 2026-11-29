@@ -601,15 +601,10 @@ async def update_case(
         answered = False
         if resolution_kind == rules.DISMISSED and actor_kind != "user":
             dismissal = await dismissal_answer(db, case.id)
-        trigger_path = getattr(case, "trigger_path", None)
         if (
             state in ("resolved", "mitigated_watching")
             and actor_kind != "user"
-            and (
-                state == "mitigated_watching"
-                or getattr(case, "validation_plan", False)
-                or trigger_path == rules.CONTROL_DECAY_PATH
-            )
+            and (state == "mitigated_watching" or getattr(case, "validation_plan", False))
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = await close_without_retest_answered(db, case.id)
@@ -627,7 +622,6 @@ async def update_case(
             close_without_retest_answered=answered,
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
-            trigger_path=trigger_path,
         )
     if new_owner != case.owner_user_id:
         db.add(

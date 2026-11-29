@@ -221,7 +221,7 @@ Then, in order, each check stops at the first that fails, with its reason:
 | Check | Outcome when it fails |
 |---|---|
 | An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
-| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min` (an unscored value passes, noted) | watchlist, the score and minimum named |
+| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |
 | `min_primary_asset_criticality` | watchlist |
 | `require_risk_scenario`: a risk scenario holds the subject | watchlist, or "OpenCRQ not read" with why |

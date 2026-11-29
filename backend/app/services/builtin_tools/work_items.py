@@ -56,6 +56,7 @@ from app.services.company_managed_writes import (
     agent_writer,
 )
 from app.services.coordination_scope import SCOPE_SCHEMA
+from app.services.decision_ask import MAX_CONTEXT_CHARS, MAX_EFFECT_CHARS, MAX_LABEL_CHARS, MAX_QUESTION_CHARS
 from app.services.work_item_fleet_impact import FLEET_IMPACT_KINDS
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, WriteReadBack
 
@@ -633,10 +634,11 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
         "type": "object",
         "description": (
             "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?}], recommendation: option key, deadline, "
-            "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. Plain words; "
-            "no timestamp, id, key or 'card sent' (use blocked_reason). "
-            "Good: 'Post Legal's comment asking for the 4 missing documents?'. "
-            "Bad: 'CARD SENT 2026-11-20T11:43Z: waiting for GO'"
+            "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
+            f"Max chars, cut past: question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
+            f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "
+            "Plain words, no timestamp, id, key or 'card sent'. "
+            "Good: 'Post Legal's comment?'. Bad: 'CARD SENT 11:43Z'"
         ),
     },
 }
@@ -2239,10 +2241,17 @@ def build_work_item_tools(
 
     executor.register(_CARD_TOOL, build_send_decision_card(agent_id, acting_user_id, _read_for_card))
 
+    from app.services.notification_feed_tool import DISMISS_TOOL_NAME as _BELL_DISMISS_TOOL
     from app.services.notification_feed_tool import TOOL_NAME as _BELL_TOOL
-    from app.services.notification_feed_tool import build_list_my_notifications, notifications_definition
+    from app.services.notification_feed_tool import (
+        build_dismiss_my_notifications,
+        build_list_my_notifications,
+        dismiss_definition,
+        notifications_definition,
+    )
 
     executor.register(_BELL_TOOL, build_list_my_notifications(acting_user_id))
+    executor.register(_BELL_DISMISS_TOOL, build_dismiss_my_notifications(acting_user_id, agent_id))
 
     definitions = [
         ToolDefinition(
@@ -2511,12 +2520,10 @@ def build_work_item_tools(
         ToolDefinition(
             name="claim_work_item",
             description=(
-                "Atomically CLAIM an open work item before working on it. Only one "
-                "agent can win the claim, so this prevents two agents from "
-                "double-processing the same item. If the claim fails, the item is "
-                "already taken - pick another. On an item already done or cancelled "
-                "it answers when and by whom, with the stored result: report it and "
-                "stop."
+                "Atomically CLAIM an open work item before working on it: one agent "
+                "wins. A failed claim means it is taken - pick another. On an item "
+                "already done or cancelled it answers when and by whom, with the "
+                "stored result: report it and stop."
             ),
             input_schema={
                 "type": "object",
@@ -2530,12 +2537,9 @@ def build_work_item_tools(
         ToolDefinition(
             name="complete_work_item",
             description=(
-                "Complete a work item (terminal). This - or update_work_item's "
-                "status field - is the ONLY correct way to mark a work item "
-                "finished; never rename the title to 'COMPLETED'/'DONE'. Record "
-                "what was done in the result so the trail is auditable. Use "
-                "status='cancelled' instead of 'done' when the item is no longer "
-                "needed."
+                "Complete a work item (terminal): this or update_work_item's status "
+                "is the ONLY way to finish one, never a title rename. Record what "
+                "was done in the result. status='cancelled' when no longer needed."
             ),
             input_schema={
                 "type": "object",
@@ -2621,6 +2625,7 @@ def build_work_item_tools(
         ),
         decision_card_definition(),
         notifications_definition(),
+        dismiss_definition(),
     ]
 
     return definitions, executor

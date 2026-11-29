@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { HealthAnalysisOverview, HealthModuleAnalysis } from "@/types";
@@ -51,7 +52,14 @@ function overview(row: Partial<HealthModuleAnalysis> = {}, rest: Partial<HealthA
 }
 
 const render = (data: HealthAnalysisOverview | undefined, hasOpenFindings = true) =>
-  renderWithProviders(<ModuleAnalysisSummary module="xtm_one" hasOpenFindings={hasOpenFindings} overview={data} />);
+  renderWithProviders(
+    <MemoryRouter initialEntries={["/health"]}>
+      <Routes>
+        <Route path="/health" element={<ModuleAnalysisSummary module="xtm_one" hasOpenFindings={hasOpenFindings} overview={data} />} />
+        <Route path="/settings/automations/health" element={<p data-testid="health-settings-page" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
 
 describe("ModuleAnalysisSummary", () => {
   beforeEach(() => {
@@ -143,5 +151,26 @@ describe("ModuleAnalysisSummary", () => {
     const item = await screen.findByRole("menuitem", { name: /Analyse now/ });
     expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
     expect(screen.getByText("AI is off on this platform.")).toBeTruthy();
+  });
+
+  it("opens the analysis switch in Settings while the analysis is off (#2961)", async () => {
+    const { AiBlockHeader, useAnalyseNowItem } = await import("./ModuleAnalysisSummary");
+    function Card() {
+      const { item } = useAnalyseNowItem("xtm_one", overview({}, { enabled: false }));
+      return <AiBlockHeader module="xtm_one" caption="AI" items={[item]} busy={false} />;
+    }
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/health"]}>
+        <Routes>
+          <Route path="/health" element={<Card />} />
+          <Route path="/settings/automations/health" element={<p data-testid="health-settings-page" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "XTM One actions" }));
+    const item = await screen.findByRole("menuitem", { name: /Turn on the analysis/ });
+    expect(item.getAttribute("aria-disabled")).not.toBe("true");
+    await userEvent.setup().click(item);
+    expect(await screen.findByTestId("health-settings-page")).toBeTruthy();
   });
 });

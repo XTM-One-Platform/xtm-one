@@ -1210,7 +1210,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
-    unverified = version_match.unverified_reason(details)
+    # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
+    unverified = version_match.unverified_reason(details, case.validations)
     return {
         "id": str(case.id),
         "title": case.title,

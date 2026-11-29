@@ -15,17 +15,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 /**
  * Settings > Agents and automations > Platform Health > Spend limits, the "Module Analyst" row
- * (#101 S14d-2, dev-docs/platform-health.md 12.5 and 12.7): its switch, its own ceilings outside
+ * (#101 S14d-2, dev-docs/platform-health.md 12.5 and 12.7): its own ceilings outside
  * the agentic quota (tokens per cycle, tokens and dollars per UTC day and per month) and today's
- * and this month's spend on its own ledger, next to the analysis row. XTM One modes only: Copilot
- * mode has no module. Same draft, same Edit / Save as the section's other blocks.
+ * and this month's spend on its own ledger, next to the analysis row; its switch is "Platform Health for
+ * the modules" in the Status group (#2961). XTM One modes only: Copilot mode has no module.
  */
 import { useId } from "react";
 import { Icon } from "@filigran/design-system";
 
 import { Input } from "@/components/ui/input";
-import { SettingsField, SettingsFieldGrid, SettingsSwitchField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
-import { SettingsReadField } from "@/components/ui/settings-read-view";
+import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useHealthAnalysis } from "@/hooks/api/useHealthApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useIsXtmOne } from "@/hooks/usePlatformConfig";
@@ -87,7 +86,7 @@ export function ModuleAnalystBlock({ draft, editing, onChange }: BlockProps) {
     const value = raw.trim() === "" ? null : TOKEN_KEYS.has(key) ? Number(raw) : raw.trim();
     setAnalyst({ [key]: value });
   };
-  const info = t_i18n("On: the Module Analyst investigates each registered module read-only when its findings change and once a day, within the ceilings below. Off: no module is investigated.");
+  // Its switch is "Platform Health for the modules" in the Status group (#2961).
   return (
     <div data-testid="health.module-analyst">
       <BlockTitle
@@ -96,18 +95,6 @@ export function ModuleAnalystBlock({ draft, editing, onChange }: BlockProps) {
         hint={t_i18n("Its own ceilings, outside the agentic quota. Its spend is traced as Platform Health and never counted in agentic quotas.")}
       />
       <div className="space-y-4 rounded-sm bg-elevation-default p-3.5">
-        {editing ? (
-          <SettingsSwitchField
-            id={`${fieldId}-enabled`}
-            label={t_i18n("Investigate the modules")}
-            helper={t_i18n("Reads each module through its integration, never writes to it.")}
-            info={info}
-            checked={analyst.enabled}
-            onCheckedChange={(enabled) => setAnalyst({ enabled })}
-          />
-        ) : (
-          <SettingsReadField label={t_i18n("Investigate the modules")} info={info} value={analyst.enabled ? t_i18n("On") : t_i18n("Off")} />
-        )}
         {locked && <SpendLockNotice envVar={envVar} testId="health.module-analyst-locked" />}
         {/* One period per row, as the analysis grid above and the Today / This month spend below:
             tokens per cycle alone (an empty cell beside it), then the day pair, then the month pair. */}

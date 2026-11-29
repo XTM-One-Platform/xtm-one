@@ -57,7 +57,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -380,12 +380,23 @@ async def purge_cases(
 
 #: How a signal came in when a person or an agent recorded it (#2880): no resync route reads it again.
 MANUAL_INTAKES: tuple[str, ...] = ("api", "tool")
+#: The provider a manual signal is recorded under (#2971): ``keep_manual`` keeps only these.
+MANUAL_PROVIDER = "manual"
+
+
+def _manual() -> Any:
+    """The signals a purge keeps (#2880, #2971): recorded through the API or a tool under ``manual``.
+
+    A signal an agent recorded under another provider (an integration it read, ``defender``...)
+    names a source the resync owns or one no path declares: it is not manual and goes with the purge.
+    """
+    return and_(CtemSignal.recorded_via.in_(MANUAL_INTAKES), CtemSignal.source_provider == MANUAL_PROVIDER)
 
 
 async def snapshot_manual(sessions: Any) -> dict[str, int]:
-    """Keep every manual or agent-recorded signal for its replay after the delete (#2880); the counts.
+    """Keep every manual signal for its replay after the delete (#2880); the counts.
 
-    A signal recorded through the API or a tool (``recorded_via`` api or tool, any provider) has no
+    A signal recorded through the API or a tool under ``manual`` (:func:`_manual`, #2971) has no
     source a resync reads again: without this a purge loses it, and its case, for good. Each is kept
     as it was recorded (same recorder, provider, subject, evidence and dedupe key) in
     ``ctem_signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
@@ -397,13 +408,7 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
     counts = {"kept": 0, "not_kept": 0}
     try:
         async with sessions() as db:
-            rows = list(
-                (
-                    await db.execute(
-                        select(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES)).order_by(CtemSignal.id)
-                    )
-                ).scalars()
-            )
+            rows = list((await db.execute(select(CtemSignal).where(_manual()).order_by(CtemSignal.id))).scalars())
     except Exception:
         logger.error("CTEM signal purge: the manual signals could not be read before the delete", exc_info=True)
         raise
@@ -414,21 +419,17 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
             recorded_via=row.recorded_via,
             recorded_by=row.recorded_by,
             key=kept_store.MANUAL_KEY,
+            recorded_by_agent_id=row.recorded_by_agent_id,
+            recorded_by_run_id=row.recorded_by_run_id,
         )
         counts["kept" if ok else "not_kept"] += 1
     return counts
 
 
 async def count_manual(sessions: Any) -> int:
-    """How many manual or agent-recorded signals a ``keep_manual: false`` purge drops for good (#2880)."""
+    """How many manual signals a ``keep_manual: false`` purge drops for good (#2880, #2971)."""
     async with sessions() as db:
-        return int(
-            (
-                await db.execute(
-                    select(func.count()).select_from(CtemSignal).where(CtemSignal.recorded_via.in_(MANUAL_INTAKES))
-                )
-            ).scalar_one()
-        )
+        return int((await db.execute(select(func.count()).select_from(CtemSignal).where(_manual()))).scalar_one())
 
 
 async def _replay_manual(sessions: Any) -> dict[str, int]:
@@ -765,6 +766,10 @@ async def run_job(
                 tracker.route_done()
                 await path_done(path, recorded)
 
+            async def route_counts(key: str, counts: dict[str, Any]) -> None:
+                # #2996: each finished route's counts, kept in the status before its progress write.
+                status["steps"]["resync"]["counts"].setdefault("routes", {})[key] = _route_summary(counts)
+
             token = RESYNC_BYPASS.set(True)
             try:
                 # The outside signals the last pass held come back first (#2634): the pass itself
@@ -781,10 +786,15 @@ async def run_job(
                     # The per-source plan (#2745); None: every route on its days window, as before.
                     spans=status.get("spans"),
                     skip=status.get("skip") or [],
+                    on_counts=route_counts,
                 )
             finally:
                 RESYNC_BYPASS.reset(token)
             await mark("resync", "done", **result, **replayed)
+    except asyncio.CancelledError:
+        # #2996: a cancellation is the backend stopping under the job (a restart, a rollout).
+        status["cancelled"] = True
+        raise
     except Exception as exc:
         from app.core.utils import format_exception_message
 
@@ -837,7 +847,42 @@ def _close_running_steps(status: dict[str, Any]) -> None:
     for name in cut:
         status["steps"][name]["state"] = "failed"
     if cut and not status["error"]:
-        status["error"] = f"{cut[0]}: stopped before its end"
+        status["error"] = _cut_reason(status, cut[0])
+
+
+def _cut_reason(status: dict[str, Any], step: str) -> str:
+    """Why *step* stopped before its end: a platform restart when the job was cancelled (#2996).
+
+    A cut resync also names the routes it did not reach (``counts.not_reached``); what the
+    routes that ended recorded stays in ``counts.paths`` and ``counts.routes``.
+    """
+    if not status.get("cancelled"):
+        return f"{step}: stopped before its end"
+    reason = f"{step}: stopped by a platform restart before its end"
+    if step != "resync":
+        return reason
+    from app.services.ctem_signal_resync import ROUTE_KEYS
+
+    counts = status["steps"]["resync"]["counts"]
+    done = set(counts.get("paths") or {})
+    missing = [key for key in ROUTE_KEYS if key not in done]
+    counts["not_reached"] = missing
+    if not missing:
+        return reason
+    return f"{reason}; routes not reached: {', '.join(missing)}"[:1000]
+
+
+def _route_summary(counts: dict[str, Any]) -> dict[str, Any]:
+    """The part of a route's counts the status keeps as the route ends (#2996): read, recorded, errors, skipped."""
+    summary: dict[str, Any] = {
+        "read": int(counts.get("read") or 0),
+        "recorded": int(counts.get("recorded") or 0),
+        "errors": [str(e)[:300] for e in (counts.get("errors") or [])][:5],
+    }
+    for extra in ("skipped", "error"):
+        if counts.get(extra):
+            summary[extra] = str(counts[extra])[:300]
+    return summary
 
 
 async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: list[dict[str, Any]]) -> dict[str, Any]:

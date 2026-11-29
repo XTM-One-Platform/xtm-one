@@ -116,14 +116,14 @@ describe("ModuleAnalystBlock", () => {
     );
   });
 
-  it("locked (#1202): the ceilings stay read-only in edit mode, the switch stays editable, the variable is named", async () => {
+  it("locked (#1202): the ceilings stay read-only in edit mode, the variable is named; the switch lives in Status (#2961)", async () => {
     spendLocked = true;
     renderWithProviders(<ModuleAnalystBlock draft={draft} editing onChange={() => {}} />);
     const notice = await screen.findByTestId("health.module-analyst-locked");
     expect(notice).toHaveTextContent("PLATFORM_HEALTH_SPEND_LIMITS_UNLOCKED");
     expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(screen.getByTestId("health.module-analyst")).toHaveTextContent("$4.00");
-    expect(screen.getByRole("switch", { name: "Investigate the modules" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 
   it("keeps Save off for a negative or fractional token ceiling, and accepts a cleared one", () => {

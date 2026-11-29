@@ -452,6 +452,23 @@ failing; 200 at most). The process states stay owed: they reach the parent proce
 are not a registration-time read. The OpenCRQ push PR adds `health` to
 `buildRegistrationBody`. Owed: version and licence row.
 
+### 4.6 Tenants on OpenAEV and OpenCRQ findings (#2992)
+
+OpenAEV and OpenCRQ are multi-tenant; one registration covers every tenant. Additive keys of
+format 1 (`snapshots.py`, same `schema_version`): each `integrations` and `jobs` entry may
+carry `tenant_id` and `tenant_name` (the name falls back to the id), and `agents` may carry
+`tenants: [{tenant_id, tenant_name, total, offline}]` (200 at most). The checks then read one
+entry per tenant: `tenant_id` joins the subject (`{registration_id, tenant_id,
+integration_id}`, `{registration_id, tenant_id, job}`, `{registration_id, tenant_id}` for the
+agents), so the same injector silent in two tenants gives two findings and a renamed tenant
+keeps its finding; the name is the `tenant` evidence value, the only tenant value a reader is
+shown (`snapshots.tenant_subject`, `snapshots.tenant_evidence`). `agents_offline` reads
+`agents.tenants` when present, the platform totals otherwise. A module sending no tenant
+gives the subjects of before, so nothing is duplicated or reopened on upgrade. The findings
+list (`GET /api/v1/health/findings`) takes a repeated `tenant` filter on that name and answers
+`tenants`, the names the other filters match, for the Tenant filter of the page. Pinned by
+`tests/test_health_tenant_findings.py`.
+
 ## 5. Data acquisition
 
 | Option | For | Against |
@@ -574,11 +591,22 @@ One compact "Platform Health" section (Settings > Agents and automations > Platf
   mails a burst of the findings already open; a failed send never fails the pass.
 - Layout (S13, `pages/settings/HealthSection.tsx` `GROUPS`): one section, a horizontal
   `SectionIndex` ("On this page") jumping to four groups, anchors `#health-settings-<key>`:
-  status (enable and name, scope), spend (budget, analysis), checks (schedule, signals,
-  module thresholds, durations, dry run), alerts (alert emails), then the companion pets.
-  A block names itself; a group adds no second header. Pinned by `HealthSection.test.tsx`.
-  The schedule, durations, dry-run and name blocks stay (the S0 plan to drop them was not
-  applied: they are admin settings the fleet reads).
+  status (the Status switches, run-as, name, scope), spend (budget, analysis and Module
+  Analyst ceilings), checks (schedule, signals, module thresholds, durations), alerts (alert
+  email recipients and delivery), then the companion pets. A block names itself; a group adds
+  no second header. Pinned by `HealthSection.test.tsx`.
+- Status block (#2961, `pages/settings/HealthStatusBlock.tsx`): first block of the section,
+  every switch that decides whether something runs, one line each with its own anchor
+  (`HEALTH_SWITCH_ANCHORS`): `enabled` ("Platform Health for XTM One"),
+  `module_analyst.enabled` ("Platform Health for the modules", XTM One modes),
+  `analysis.enabled`, `alert_emails.enabled`, `dry_run`. Each line says why it cannot run:
+  XTM One off or no `module_run_as_user_id` for the modules; AI off, no routing model or
+  `ceilings_set` false for the analysis (`analysisBlocker`, the prerequisites of section 6);
+  SMTP not configured for the alerts. The module checks the modules push have no switch:
+  `run_pass` and the ingestion never read `enabled`, so the modules' switch is the Module
+  Analyst's. Same draft and PUT as the other blocks: no setting renamed, no API change. The
+  module card's actions menu offers "Turn on the analysis" (to
+  `#health-settings-analysis`) while the analysis is off, instead of a disabled Analyse now.
 
 ## 8. Health page
 
@@ -944,7 +972,7 @@ decision written here).
   never from the payload; its integration is built with the read-only binding rule, then
   every tool outside `MODULE_CHECKER_TOOLS` is withheld and refused by name. Any other
   run, Copilot mode or an inactive registration gets no module tool. The reads act as the
-  **"Run checks as" user** alone (`HealthSettings.module_run_as_user_id`,
+  **"Run agentic checks as" user** alone (`HealthSettings.module_run_as_user_id`,
   `app/services/health/run_as.py`, #1351): a cycle run has no triggering user, a
   platform-managed module integration needs one to sign its JWT, and the XTM One
   administrator generally has no access to OpenCTI or OpenAEV. There is no other
@@ -959,7 +987,9 @@ decision written here).
   nothing written: `detail` is `{code: run_as_missing_module_access, modules, message}`
   (or `{code: run_as_inactive, message}`), worded by the client from its catalogs and
   shown under the picker, never in a toast. The cards' "Set the run-as user" link lands
-  on the block's own anchor `#health-settings-run-as`. A wiring that yields no tool for a usable user is logged as an error
+  on the block's own anchor `#health-settings-run-as`, in the Status and scope group of the
+  settings right under Status (#2961: a primary setting; the programmatic module checks come
+  from the registration push and never use it). A wiring that yields no tool for a usable user is logged as an error
   and named on the run ("Module tools not wired", a platform-side defect), never blamed
   on the allow-list.
 - The orchestrator does not delegate to the analyst; it starts only from its own
@@ -1101,7 +1131,7 @@ module's own objects, and generic integration health.
 | `stale_drafts` | drafts not touched for 30 days | over 20 warn |
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
-| `data_completeness` | the module's own objects without author or without marking, relationships whose source or target no longer exists, where the API exposes them | over 5% of the sampled objects warn, over 20% fail; not exposed: `not_run` |
+| `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
 | `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | rate over 2 x the mean warn, over 5 x fail |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
@@ -1124,7 +1154,7 @@ module's own objects, and generic integration health.
 
 | Check | Reads | Fail / warn (defaults) |
 |---|---|---|
-| `platform_version` | platform version vs the version XTM One supports | behind the supported range fail |
+| `platform_version` | platform version vs the version XTM One supports (`SUPPORTED_MINIMUM`, below) | behind the supported range fail |
 | `jobs_state` | jobs failed or stuck, platform-wide | any failed in 24 h warn, running over 6 h fail |
 | `crq_run_fresh` | CRQ run history: last successful run and its age | over 7 days warn, 30 days fail, none fail |
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
@@ -1132,6 +1162,14 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | risk scenarios and CRQ runs created in the last 30 days vs the previous 30 | 0 after a non-zero month warn |
 | `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
 | `module_link` | the configured links to the Filigran modules it reads (OpenCTI, OpenAEV): configured and last successful call | configured and failing fail |
+
+The supported range is XTM One's knowledge, not the module's (#2997): no module API
+exposes one. `app/core/module_versions.py` `SUPPORTED_MINIMUM` holds the oldest release
+of each module XTM One supports, the first release that registers with XTM One (OpenCTI
+7.260306.0, OpenAEV 2.4.0, OpenCRQ 0.261120.0), and `supported_range_line` ends every
+version answer (`get_opencti_platform_version`, `get_opencrq_platform_version`,
+`get_openaev_platform_health`) with "within" or "behind the supported range", so the
+version checks are judged, never `not_run`. Raising a floor is a one-line change there.
 
 `module_link` is our reading of "integrations, generic": a link between two Filigran modules
 is not a third party. It reads the configured flag and the last call result only, never the
@@ -1174,8 +1212,10 @@ source (13.4 scope).
     `list_opencti_stream_consumers` (live collections, consumers, lag),
     `get_opencti_licence` (expiry, settings sanity fields), `get_opencti_data_health`
     (objects created and updated per day over 7 days, total and newest creation time,
-    the newest 200 works with errors or timed out, counted platform-wide; sampled
-    completeness is read with the existing `get_opencti_entity_stats`),
+    the newest 200 works with errors or timed out, counted platform-wide),
+    `get_opencti_data_completeness` (#2997: knowledge objects in total, without
+    author and without marking, by the `nil` filter operator on `createdBy` and
+    `objectMarking`, platform-wide),
     `get_opencti_error_rate` (Activity log entries with `event_status` error per day over
     7 days; the role needs SETTINGS_SECURITYACTIVITY, else the check is `not_run`).
   - OpenAEV: `get_openaev_platform_health` (version, licence, settings sanity, the
