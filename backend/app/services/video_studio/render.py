@@ -1943,10 +1943,61 @@ def _voice_findings(
     return findings
 
 
-async def build_stem(plan, voice_paths: dict[str, str], workdir: Path) -> stitch.Stem | None:
-    """The voice stem of *plan*: each narration on its sample (``stitch.stitch``); ``None`` with none spoken."""
+def tail_findings(
+    stem: stitch.Stem | None,
+    *,
+    offset: float = 0.0,
+    span: tuple[float, float] | None = None,
+    scene_id: str | None = None,
+) -> list[render_checks.Finding]:
+    """A ``voice_segment`` failure (``data.cause`` ``tail``) for each high-band burst the stem still plays after a
+    narration's last word (#3088): a hiss, a breath or the next sentence's first sound, at its time in the MP4, refusing
+    the render like a narration that failed its check. A preview grades its own scene's."""
+    findings: list[render_checks.Finding] = []
+    for placement in stem.placements if stem is not None else ():
+        if scene_id is not None and placement.scene_id != scene_id:
+            continue
+        for burst in placement.tail:
+            if span is not None and (burst.end < span[0] or burst.start > span[0] + span[1]):
+                continue
+            findings.append(
+                render_checks.Finding(
+                    render_checks.VOICE_SEGMENT,
+                    max(0.0, burst.start - offset),
+                    max(0.0, burst.end - offset),
+                    placement.scene_id,
+                    f"its narration ends with {burst.milliseconds} ms of hiss or sibilant {burst.over_db:.0f} dB over "
+                    "the floor after its last word, with no voice under it (a breath, or the next sentence's first "
+                    "sound)",
+                    render_checks.FAIL,
+                    {"cause": "tail", "ms": burst.milliseconds, "over_db": burst.over_db},
+                )
+            )
+    return findings
+
+
+async def build_stem(
+    plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
+) -> stitch.Stem | None:
+    """The voice stem of *plan*: each narration on its sample (``stitch.stitch``); ``None`` with none spoken.
+
+    With *media*, each take is kept to its own words (#3088): its text (``media.lines``) and the words its voice check
+    heard in the take placed (``SpokenSegment.heard_words``) go with it, never the take's file itself changed.
+    """
+    texts = {line.scene_id: line.text for line in media.lines} if media is not None else {}
+    words = {
+        s.scene_id: s.heard_words
+        for s in (media.spoken if media is not None else ())
+        if s.heard_words and voice_paths.get(s.scene_id) == s.path
+    }
     segments = [
-        stitch.Segment(scene_id, path, plan.narration_starts[scene_id])
+        stitch.Segment(
+            scene_id,
+            path,
+            plan.narration_starts[scene_id],
+            texts.get(scene_id),
+            tuple((str(w), float(a), float(b)) for w, a, b in words[scene_id]) if scene_id in words else None,
+        )
         for scene_id, path in voice_paths.items()
         if scene_id in plan.narration_starts
     ]
@@ -2102,6 +2153,7 @@ async def check_render(
         """The narrations' findings and the voice-over heard back off the MP4 as *stem* lays it."""
         checks = render_checks.Checks(voice=[spoken.summary() for spoken in media.spoken])
         checks.findings.extend(_voice_findings(media, plan, offset=offset, span=span, scene_id=scene_id))
+        checks.findings.extend(tail_findings(stem, offset=offset, span=span, scene_id=scene_id))
         texts = {line.scene_id: line.text for line in media.lines}
         heard = {s.scene_id: s.heard_words for s in media.spoken if s.heard_words and s.scene_id in media.voice_paths}
         spoken_by = {s.scene_id: s for s in media.spoken}
@@ -4060,7 +4112,7 @@ async def _run_render(
                 stage=None,
             )
             return JobOutcome("done")
-        stem = await build_stem(plan, media.voice_paths, workdir)
+        stem = await build_stem(plan, media.voice_paths, workdir, media)
         drawn = (frame_range[1] - frame_range[0]) if frame_range else plan.document["frames"]
         # As many pages as the CPUs and the memory hold, each with the screen inserts it draws at once,
         # laid out in the room its supervisor read on this worker as it launched it - never in
@@ -4401,7 +4453,7 @@ async def _run_render(
             # the same frames, so the MP4 heard and kept plays the new take.
             async with _stage(render_id, "retake", report, timings):
                 await progress(93, "Mixing the sound again with the narration spoken again")
-                laid = await build_stem(plan, media.voice_paths, workdir)
+                laid = await build_stem(plan, media.voice_paths, workdir, media)
                 await encoder.mix_audio(
                     out_path=audio_path,
                     duration=plan.duration,

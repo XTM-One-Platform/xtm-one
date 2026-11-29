@@ -4740,6 +4740,29 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   overlap is a planning defect, never cut or crossfaded). The mix takes it
   as one input (`encoder.VoiceTrack`, `pan` to both channels, no `adelay`, no
   `aresample`); the per-narration `adelay` / `amix` graph is gone.
+- **Each take kept to its own words** (`narration_tail.py`, #3088). A speech
+  model given the neighbouring narrations as context may start saying the
+  next one: the take ends with ~150 ms of the next sentence's first sibilant,
+  or a breath or hiss after its last word, and the scene used to end on it,
+  cut hard. `render.build_stem` now hands each segment its text and the words
+  its voice check heard in the take placed (`SpokenSegment.heard_words`, only
+  when they belong to that very take); `stitch` keeps the segment from its
+  first word to its last plus the decaying voiced energy after it (at most
+  `WORD_REACH_SECONDS`; a frame is voiced when its 150-2500 Hz band is near
+  the take's speech level and over its 2.5-10 kHz band), silent outside,
+  faded equal-power (in 8 ms, out 30 ms). A heard edge word that is not the
+  text's own, or no words, keeps the voiced frames instead: never inside the
+  voice. The segment keeps its length and its place (the words keep their
+  time, pace reads the trimmed voice); the take on disk, and so the voice
+  cache, is never changed. A segment without its text (a caller that gives
+  none) is placed whole with the 10 ms edge fades, as before.
+- **The tail gate** (`narration_tail.tail_bursts`, `render.tail_findings`). On
+  each segment as placed, a 2.5-10 kHz run of at least 60 ms, 10 dB over the
+  take's high-band floor and over its own low band (no voice under it),
+  after the last word plus 120 ms, is a `voice_segment` failure with
+  `data.cause` `tail`, at its time and scene: it refuses the render like a
+  narration that failed its check. Speech-to-text never transcribes a lone
+  sibilant, so the voice check alone passed these takes.
 - **The rendered sound** (`audio_qc.py`). The final AAC is demuxed
   (`encoder.demux_audio`) and decoded with the stem at 16 kHz mono float -
   about 38 MB per track per 10 minutes, so some 80 MB for the two, plus
