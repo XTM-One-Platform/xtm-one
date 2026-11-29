@@ -21,11 +21,11 @@ import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 function Figure({ label, value, exact, hint, testId }: { label: string; value: string; exact: string; hint: string | null; testId: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={testId}>
-      <span className="content-caption text-default-secondary">{label}</span>
+      <span className="content-compact text-default-secondary">{label}</span>
       <CompactFigure exact={exact} className="text-lg font-semibold">
         {value}
       </CompactFigure>
-      {hint && <span className="content-caption text-default-secondary">{hint}</span>}
+      {hint && <span className="content-compact text-default-secondary">{hint}</span>}
     </div>
   );
 }
@@ -91,8 +91,8 @@ export function CaseRisk({ risk }: { risk: CtemCaseRisk | null | undefined }) {
                 testId="ctem-case-risk-avoided"
               />
             </div>
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-default-secondary">
-              <span data-testid="ctem-case-risk-currency">{t_i18n("In {currency}, as OpenCRQ priced them", { currency: priced.currency ?? "" })}</span>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="text-default-secondary" data-testid="ctem-case-risk-currency">{t_i18n("In {currency}, as OpenCRQ priced them", { currency: priced.currency ?? "" })}</span>
               {href && (
                 <a
                   href={href}
