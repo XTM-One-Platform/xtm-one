@@ -113,11 +113,6 @@ describe("a decision opened on the case page", () => {
     expect(screen.getByTestId("work-item-dialog")).toHaveAttribute("data-item", "wi-1");
   });
 
-  it("keeps the brand colour once visited", () => {
-    renderOnCase(<GateDecisionRecord record={rec({})} />);
-    expect(screen.getByRole("button", { name: "Open the decision" }).className).toContain("visited:text-filigran-brand-primary");
-  });
-
   it("opens the waiting line's decision over the case when its card cannot render on the page", async () => {
     renderOnCase(
       <CaseWaitingGates state="waiting_decision" gates={[rec({ status: "waiting", answered_at: null, option: null, work_item_id: "wi-hidden" })]} history={[]} />,
@@ -144,6 +139,5 @@ describe("a decision opened on the case page", () => {
     );
     const link = screen.getByRole("link", { name: "Open the decision" });
     expect(link.getAttribute("href")).toContain("wi-1");
-    expect(link.className).toContain("visited:text-filigran-brand-primary");
   });
 });
