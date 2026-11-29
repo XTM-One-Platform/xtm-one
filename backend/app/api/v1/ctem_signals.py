@@ -636,7 +636,7 @@ class SignalPurge(BaseModel):
     #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
     #: ``remove`` deletes those nobody changed since (#2857).
     module_artifacts: Literal["keep", "remove"] = "keep"
-    #: True (default): the manual and agent-recorded signals, which no route reads again, are
+    #: True (default): the signals whose provider is `manual` (#2971), which no route reads again, are
     #: recorded again through the normal intake once the delete is over (#2880).
     keep_manual: bool = True
 
