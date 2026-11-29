@@ -1733,7 +1733,6 @@ async def _clear_failures() -> None:
 
 async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The tick's pass on the primary organization when its profile turned it on; ``None`` when off."""
-    from app.services import ctem_case_loop
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
@@ -1746,6 +1745,21 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         return None
     if not await pass_due(surface.cadence_hours):
         return None
+    from app.services import ctem_pass_runs
+
+    # #3059: a start marker, then the end outcome with its timing and these settings.
+    return await ctem_pass_runs.track(
+        "attack_surface",
+        ctem_pass_runs.attack_surface_settings(profile),
+        _run_due_pass(db, primary.id, profile),
+    )
+
+
+async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
+    """The pass once its slot is taken: read, diff, record, commit (:func:`scheduled_pass`)."""
+    from app.services import ctem_case_loop
+
+    surface = profile.attack_surface
     completed = False
     try:
         reader = await reader_for(db, profile)
@@ -1753,7 +1767,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
             logger.info("CTEM attack surface pass skipped: %s", reader)
             return {"skipped": reader}
         try:
-            result = await run_pass(db, organization_id=primary.id, profile=profile, reader=reader)
+            result = await run_pass(db, organization_id=organization_id, profile=profile, reader=reader)
         except SurfaceReadError as exc:
             await db.rollback()
             logger.warning("CTEM attack surface pass: provider read failed: %s", exc)

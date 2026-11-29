@@ -785,6 +785,8 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
 
 
 SLOT = "ctem:attack-surface:pass"
+#: The pass's kept run record (#3059), written beside the slot.
+RUN = "ctem:pass-run:attack_surface"
 
 
 @pytest.mark.asyncio
@@ -799,7 +801,7 @@ async def test_a_skipped_pass_keeps_the_slot_for_a_backoff_not_the_cadence(monke
     monkeypatch.setattr(surface, "reader_for", _no_reader)
     result = await surface.scheduled_pass(_tick_db())
     assert result is not None and str(result["skipped"]).startswith("no credential")
-    assert redis.keys == {SLOT} and redis.ttl[SLOT] == surface._BACKOFF_FIRST_SECONDS
+    assert redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == surface._BACKOFF_FIRST_SECONDS
     assert await surface.scheduled_pass(_tick_db()) is None  # the next tick does not retry
 
 
@@ -845,7 +847,7 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
     db = _tick_db()
     redis.counts["ctem:attack-surface:failures"] = 3
     assert await surface.scheduled_pass(db) == {"new_exposure": 0}
-    assert db.commits == 1 and redis.keys == {SLOT} and redis.ttl[SLOT] == 24 * 3600
+    assert db.commits == 1 and redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == 24 * 3600
     assert "ctem:attack-surface:failures" not in redis.counts
     assert await surface.scheduled_pass(db) is None
 
