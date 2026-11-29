@@ -1217,9 +1217,6 @@ def register(
                 with contextlib.suppress(Exception):
                     written = _action_id(resp.json() or {})
                     if written and written != target_id:
-                        if not reused:
-                            # Still a copy this call minted: keep it deletable.
-                            record_orchestrator_session_action(written)
                         target_id = written
 
             minted_id = target_id

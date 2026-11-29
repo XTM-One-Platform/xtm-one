@@ -4536,7 +4536,8 @@ async def test_fork_takes_a_unique_name_when_a_foreign_payload_holds_it(monkeypa
     assert store["fork1"]["action_labels"]["en"] == "Wi-Fi netsh harvest (AI) (2)"
     assert "Verified name: Wi-Fi netsh harvest (AI) (2)" in result.content
     assert "another payload already holds" in result.content
-    # The foreign payload is untouched.
+    # The foreign payload is untouched (the 'ai generated' tag alone, without the
+    # same command, never makes another payload a fork of this source).
     assert store["human1"]["action_labels"]["en"] == "Wi-Fi netsh harvest (AI)"
     assert not [c for c in fake.calls if c["method"] == "delete"]
 
