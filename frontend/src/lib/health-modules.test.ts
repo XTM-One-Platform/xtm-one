@@ -12,6 +12,7 @@ import {
   checkTitle,
   evidenceLabel,
   evidenceTime,
+  findingTenant,
   moduleCardSubtitle,
   periodLabel,
   productHealth,
@@ -151,5 +152,19 @@ describe("Platform Health labels (UX round 1 B2 on #634)", () => {
   it("titles a Module Analyst finding by its slug, never 'Agentic.' (UX round 1 B2 on #953)", () => {
     expect(checkTitle("opencti.agentic.stalled_connector", (key) => key)).toBe("Stalled connector");
     expect(checkTitle("openaev.agentic.injector_down", (key) => key)).toBe("Injector down");
+  });
+});
+
+describe("Platform Health tenant (#2992)", () => {
+  it("labels the tenant evidence value Tenant", () => {
+    expect(evidenceLabel("tenant", (key) => key)).toBe("Tenant");
+  });
+
+  it("reads the tenant name of a per-tenant finding, never its id", () => {
+    expect(findingTenant({ evidence: { values: { tenant: "Acme EU", job: "sync" } } })).toBe("Acme EU");
+    expect(findingTenant({ evidence: { values: { job: "sync" } } })).toBeNull();
+    expect(findingTenant({ evidence: { values: { tenant: "" } } })).toBeNull();
+    expect(findingTenant({ evidence: {} })).toBeNull();
+    expect(findingTenant({ evidence: null })).toBeNull();
   });
 });
