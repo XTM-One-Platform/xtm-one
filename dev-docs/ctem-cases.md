@@ -1290,6 +1290,19 @@ none (section on scope-limited aggregates above).
 `GET /ctem-signals/attack-surface/passes` for an administrator (anyone else
 gets that fact and nothing runs). The built-in CTEM case agents (section 8)
 carry it by their slug when they are not bound to `ctem`.
+
+`get_ctem_stage_assessment` (`ctem_stage_assessment.py`, #2936) serves
+`GET /ctem/stages/{stage}/assessment` to an agent, plus `history` (1 to 10)
+earlier assessments newest first, each with `generated_at` and `stale`, read
+with `ctem_metrics._recent_vertical_artifacts` (an unreadable run skipped, as
+the route does). It reads the acting person's own stage analyst runs only
+(`hide_runs`), and answers `status` `ready`, `generating`, `pending`,
+`not_assessable`, `no_module_account`, `ee_locked` or `unavailable`, never an
+invented score. The Posture Orchestrator holds the whole group; the Loop
+Orchestrator and the five stage analysts hold it scoped by
+`builtin_allowed_tools` (the analysts read their previous assessment for the
+trend). `tests/test_ctem_stage_assessment_tool_2936.py` pins that every seeded
+agent whose persona names stage assessments holds it.
 Tests: `tests/test_ctem_group_tools.py`, `tests/test_ctem_read_tools.py`,
 `tests/test_ctem_repair_tools.py`.
 

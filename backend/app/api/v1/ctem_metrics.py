@@ -1567,19 +1567,20 @@ def _artifact_stale(
     return is_stale(generated_at)
 
 
-async def _latest_vertical_artifact(
-    db: AsyncSession, agent_id, user_id, vertical: str
-) -> tuple[Any | None, dict | None]:
-    """The user's most recent completed run for *agent_id* whose AUTHORED vertical
-    matches *vertical*, returned as ``(run, parsed)``.
+async def _recent_vertical_artifacts(
+    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str, limit: int = 1
+) -> list[tuple[Any, dict[str, Any]]]:
+    """The user's *limit* most recent completed runs for *agent_id* whose AUTHORED
+    vertical matches *vertical*, newest first, each as ``(run, parsed)``.
 
     Multi-vertical platforms switch verticals constantly, so we must NOT discard a
     vertical's artifact just because a different vertical was generated more
     recently. Instead of taking the single latest run, scan the recent runs (newest
-    first) and return the latest one tagged for this vertical - so each vertical
-    keeps its own last-generated briefing / assessment and switching back is instant
-    (no forced regeneration). A legacy run with no ``vertical`` tag is used only as a
-    fallback when nothing matches.
+    first) and keep the ones tagged for this vertical - so each vertical keeps its
+    own last-generated briefing / assessment and switching back is instant (no
+    forced regeneration). Legacy runs with no ``vertical`` tag are used only as a
+    fallback when nothing matches. The history read of the agents' stage
+    assessment tool asks for more than one (#2936).
     """
     rows = (
         await db.execute(
@@ -1594,7 +1595,9 @@ async def _latest_vertical_artifact(
             .limit(_VERTICAL_RUN_SCAN)
         )
     ).scalars().all()
-    legacy: tuple[Any, dict] | None = None
+    wanted = max(1, int(limit))
+    matched: list[tuple[Any, dict[str, Any]]] = []
+    legacy: list[tuple[Any, dict[str, Any]]] = []
     for r in rows:
         # A run that could read none of its integrations is never an
         # artifact: its headline and score were written blind (#1589).
@@ -1606,10 +1609,23 @@ async def _latest_vertical_artifact(
         rv = parsed.get("vertical")
         if rv:
             if normalize_vertical(rv) == vertical:
-                return r, parsed
-        elif legacy is None:
-            legacy = (r, parsed)
-    return legacy if legacy else (None, None)
+                matched.append((r, parsed))
+                if len(matched) >= wanted:
+                    break
+        elif len(legacy) < wanted:
+            legacy.append((r, parsed))
+    return matched or legacy
+
+
+async def _latest_vertical_artifact(
+    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str
+) -> tuple[Any | None, dict[str, Any] | None]:
+    """The user's most recent completed run for *agent_id* authored for *vertical*,
+    as ``(run, parsed)``; ``(None, None)`` when there is none
+    (:func:`_recent_vertical_artifacts`).
+    """
+    found = await _recent_vertical_artifacts(db, agent_id, user_id, vertical, 1)
+    return found[0] if found else (None, None)
 
 
 async def _ai_lock_status(db: AsyncSession, agent: Agent) -> str | None:
