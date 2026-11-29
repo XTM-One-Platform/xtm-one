@@ -16,14 +16,14 @@ This module holds the rules, no model call:
   approval threshold (``risk_appetite.approval_threshold``) and the case's
   expected loss is above it (or unknown), and the recommended option is not a
   pre-approved runbook. With no threshold set it is decided by policy. An
-  option whose effect reaches past the case (``tenant_wide``: an OpenCRQ
-  control capability rating applies to every scenario linked to the
-  capability) always waits, whatever the pin and the threshold (#2937): the
-  case's expected loss does not measure it. An option that is irreversible
-  (archive, decommission, delete: declared, or read from its label) or carries
+  option the agent declares ``tenant_wide`` (an OpenCRQ control capability
+  rating applies to every scenario linked to the capability) always waits,
+  whatever the pin and the threshold (#2937): the case's expected loss does not
+  measure it. An option the agent declares ``irreversible`` or that carries
   owner ``preconditions`` waits for a person whatever the threshold, a ``run``
   pin or a pre-approved runbook; only the Full autonomous level lets it through
-  (#2947).
+  (#2947). These flags are the agent's own judgment, guided by its
+  instructions: the platform never reads them from the label.
 - :func:`decision_ask`: the ask of the unified decision system
   (``services/decision_ask.py``: question, options with their effect, the
   recommendation) when it waits. Figures are left out for a user who cannot
@@ -55,13 +55,6 @@ TEXT_LIMITS: dict[str, int] = {
 #: The room of one precondition on the card and the ticket, and how many an option holds (#2947).
 PRECONDITION_LIMIT = 120
 MAX_PRECONDITIONS = 3
-#: The words that make an option irreversible whatever the agent declared (#2947): an archive,
-#: a decommission or a deletion is not undone by reopening the case.
-_IRREVERSIBLE = re.compile(
-    r"\b(archiv(?:e|es|ed|ing)|decommission(?:s|ed|ing)?|delet(?:e|es|ed|ing|ion)|destroy(?:s|ed|ing)?|"
-    r"wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|eras(?:e|es|ed|ing))\b",
-    re.IGNORECASE,
-)
 #: The autonomy level that lets an irreversible option or one with preconditions pass by policy (#2947).
 FULLY_AUTONOMOUS = "autonomous"
 #: What an option without figures reads when the agent gave no reason (#2174).
@@ -90,9 +83,9 @@ class RemediationOption:
     runbook: str = ""
     preapproved: bool = False
     not_priced_reason: str = ""
-    #: An effect past the case (an OpenCRQ control capability rating), declared or read from the label (#2937).
+    #: An effect past the case (an OpenCRQ control capability rating), declared by the agent (#2937).
     tenant_wide: bool = False
-    #: Not undone by reopening the case (archive, decommission, delete), declared or read from the label (#2947).
+    #: Not undone by reopening the case (archive, decommission, delete), declared by the agent (#2947).
     irreversible: bool = False
     #: What the organization requires before the option is applied, in plain words (#2947).
     preconditions: tuple[str, ...] = ()
@@ -192,11 +185,6 @@ def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
         )
 
 
-def is_irreversible_text(text: str) -> bool:
-    """Whether *text* names an archive, a decommission or a deletion (#2947), whatever the agent declared."""
-    return bool(_IRREVERSIBLE.search(text or ""))
-
-
 def _preconditions(item: dict[str, Any], key: str) -> tuple[str, ...]:
     """The owner preconditions of an option (#2947): plain words, each within its room, readable on the card."""
     from app.services.decision_ask import unreadable_reasons
@@ -261,8 +249,8 @@ def parse_options(raw: Any) -> list[RemediationOption]:
                 runbook=_field(item, "runbook", key),
                 preapproved=bool(item.get("preapproved")) and bool(_field(item, "runbook", key)),
                 not_priced_reason=_field(item, "not_priced_reason", key),
-                tenant_wide=bool(item.get("tenant_wide")) or names_capability_write(label),
-                irreversible=bool(item.get("irreversible")) or is_irreversible_text(label),
+                tenant_wide=bool(item.get("tenant_wide")),
+                irreversible=bool(item.get("irreversible")),
                 preconditions=_preconditions(item, key),
             )
         )
@@ -360,20 +348,6 @@ def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
             if match.group(1) not in known and match.group(1) not in out:
                 out.append(match.group(1))
     return out
-
-
-#: An option label that records or rates a control in OpenCRQ (#2937): a control capability rating
-#: applies to every scenario linked to the capability across the tenant, whatever the agent set
-#: ``tenant_wide`` to. A label naming the case's own scope (a scope posture) stays case-bounded.
-_OPENCRQ = re.compile(r"\bopencrq\b", re.IGNORECASE)
-_CONTROL = re.compile(r"\b(?:control|capabilit\w*)\b", re.IGNORECASE)
-_SCOPE = re.compile(r"\bscope\b", re.IGNORECASE)
-
-
-def names_capability_write(label: str) -> bool:
-    """Whether an option's label records or rates a control (capability) in OpenCRQ, not on a scope (#2937)."""
-    text = label or ""
-    return bool(_OPENCRQ.search(text) and _CONTROL.search(text) and not _SCOPE.search(text))
 
 
 def recommended(options: list[RemediationOption], recommendation: str) -> RemediationOption:

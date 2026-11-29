@@ -661,12 +661,22 @@ class PrioritizationPolicy(BaseModel):
     analyst_review_label: str = Field(default="", max_length=100)
     #: CTEM-29: the scope criticality of an identity of an owned domain (a leaked credential, path 10).
     identity_criticality: Literal["low", "medium", "high", "critical"] = "high"
-    #: CTEM gates (#2976): the decision gate options the organization forbids, by option key (``do_not_run``)
-    #: or intent (``cleanup``, ``manual``, ``complete``). An agent option matching one is refused at the gate,
-    #: a stock option matching one is never added (``ctem_gate_options``). Empty: every option is allowed.
-    forbidden_gate_options: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
-        default_factory=list, max_length=50
-    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_withdrawn_keys(cls, data: Any) -> Any:
+        """A policy saved with a withdrawn setting still loads, the setting ignored.
+
+        ``forbidden_gate_options`` (#2976) was withdrawn: every CTEM gate option is
+        the agent's call, guided by its instructions, never refused by a setting.
+        """
+        if isinstance(data, dict) and any(k in data for k in _WITHDRAWN_POLICY_KEYS):
+            return {k: v for k, v in data.items() if k not in _WITHDRAWN_POLICY_KEYS}
+        return data
+
+
+#: Prioritization policy keys a stored profile may still carry, read and ignored.
+_WITHDRAWN_POLICY_KEYS: frozenset[str] = frozenset({"forbidden_gate_options"})
 
 
 #: The values the settings page proposes for a first policy (never applied unless saved).
