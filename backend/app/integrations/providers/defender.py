@@ -416,6 +416,43 @@ def _detection_permission_error(action: str, *, write: bool, resp: Any = None, g
     )
 
 
+_OFFBOARD_PERMISSION = "Machine.Offboard"
+
+
+def _offboard_permission_error(machine_id: str, *, resp: Any = None, granted: set[str] | None = None) -> str:
+    """The answer to a 403 on the offboard machine API (#3076, pattern of #2386).
+
+    Names Machine.Offboard and the admin consent it needs, never a generic
+    re-authorize; when the token already carries the permission, the cause is
+    the signed-in user's Defender role instead.
+    """
+    detail = ""
+    if resp is not None:
+        code, message, request_id = _graph_error_fields(resp)
+        parts = [f"HTTP {getattr(resp, 'status_code', 403)}"]
+        parts += [p for p in (code, message) if p]
+        if request_id:
+            parts.append(f"request-id {request_id}")
+        detail = f" (Defender: {'; '.join(parts)})"
+    action = f"offboard machine {machine_id}"
+    if granted is not None and _OFFBOARD_PERMISSION.lower() in granted:
+        return (
+            f"Error: {_PROVIDER} refused to {action}{detail}. The token carries "
+            f"{_OFFBOARD_PERMISSION}, so the app's permission is not the cause: the "
+            "signed-in user (OAuth sign-in mode) needs a Defender role allowed to "
+            "offboard devices."
+        )
+    in_token = f" The token does not carry {_OFFBOARD_PERMISSION}." if granted is not None else ""
+    return (
+        f"Error: {_PROVIDER} refused to {action}{detail}.{in_token} A tenant administrator "
+        f"must add the WindowsDefenderATP permission {_OFFBOARD_PERMISSION} on the "
+        "integration's Entra app ('APIs my organization uses' > WindowsDefenderATP; "
+        "Application permission in app-only API Key mode, Delegated in OAuth sign-in "
+        "mode) and click 'Grant admin consent', then retry. Re-authorizing alone will "
+        "not help; a token minted before the consent is dropped by this tool."
+    )
+
+
 def _impacted_assets(assets: list[dict[str, Any]] | None) -> tuple[dict[str, Any], str | None]:
     """Map ``[{type, identifier, field?}]`` to Graph ``entityMappings``, or an error.
 
@@ -2066,28 +2103,51 @@ def build_tools(
     # ══════════════════════════════════════════════════════════════════════
 
     async def _machine_action(
-        machine_id: str, endpoint: str, action_label: str, body: dict[str, Any]
+        machine_id: str,
+        endpoint: str,
+        action_label: str,
+        body: dict[str, Any],
+        *,
+        on_forbidden: Callable[[Any, set[str] | None], str] | None = None,
     ) -> str:
-        access_token = await _mde_token()
-        if not access_token:
-            return _auth_error(_MDE_SCOPE)
-        async with egress_client(timeout=60) as client:
-            resp, err = await safe_request(
-                client,
-                "post",
-                f"{_MDE_BASE}/machines/{machine_id}/{endpoint}",
-                _PROVIDER,
-                f"{action_label} on machine {machine_id}",
-                headers=_headers(access_token),
-                json=body,
-            )
-            if err:
-                return err
-            action = resp.json()
-            return (
-                f"{action_label} initiated on machine {machine_id} "
-                f"(action id: {action.get('id', '?')}, status: {action.get('status', 'Pending')})."
-            )
+        """POST one machine action; ``on_forbidden`` opts in to a named 403.
+
+        With ``on_forbidden`` a 403 drops the cached token and retries once (a
+        token minted before an admin consent lacks the new permission), then
+        answers ``on_forbidden(response, permissions in the token)`` (#3076).
+        """
+        attempts = 2 if on_forbidden is not None else 1
+        resp: Any = None
+        access_token: str | None = None
+        for attempt in range(attempts):
+            access_token = await _mde_token()
+            if not access_token:
+                return _auth_error(_MDE_SCOPE)
+            async with egress_client(timeout=60) as client:
+                resp, err = await safe_request(
+                    client,
+                    "post",
+                    f"{_MDE_BASE}/machines/{machine_id}/{endpoint}",
+                    _PROVIDER,
+                    f"{action_label} on machine {machine_id}",
+                    headers=_headers(access_token),
+                    json=body,
+                    expected_statuses={403} if on_forbidden is not None else None,
+                )
+            forbidden = on_forbidden is not None and resp is not None and resp.status_code == 403
+            if not forbidden:
+                if err:
+                    return err
+                action = resp.json()
+                return (
+                    f"{action_label} initiated on machine {machine_id} "
+                    f"(action id: {action.get('id', '?')}, status: {action.get('status', 'Pending')})."
+                )
+            if attempt == 0:
+                await _forget_token(_MDE_SCOPE)
+        if on_forbidden is None:
+            return "Error: no response."
+        return on_forbidden(resp, entra_token_errors.token_permissions(access_token or ""))
 
     async def isolate_defender_machine(
         machine_id: str, comment: str, isolation_type: str = "Full"
@@ -2156,6 +2216,28 @@ def build_tools(
             "Stop & quarantine file",
             {"Comment": comment, "Sha1": sha1},
         )
+
+    async def offboard_defender_machine(machine_id: str, comment: str) -> str:
+        """Offboard a device from Defender for Endpoint (#3076). Not reversible.
+
+        POST /machines/{id}/offboard with the required Comment; a 403 drops
+        the cached token, retries once, then names Machine.Offboard.
+        """
+        mid = (machine_id or "").strip()
+        if not mid:
+            return "Error: machine_id is required."
+        if not (comment or "").strip():
+            return "Error: comment (the reason of the offboarding) is required."
+        result = await _machine_action(
+            _url_encode(mid, safe=""),
+            "offboard",
+            "Offboarding",
+            {"Comment": comment},
+            on_forbidden=lambda resp, granted: _offboard_permission_error(mid, resp=resp, granted=granted),
+        )
+        if result.startswith("Error"):
+            return result
+        return f"{result} Follow it with get_defender_machine_action; cancel while pending: cancel_defender_machine_action."
 
     async def run_defender_live_response_script(machine_id: str, script_name: str, comment: str, args: str = "") -> str:
         """Run a Live Response library script on a device (approval-gated).
@@ -2959,6 +3041,7 @@ def build_tools(
     )
     executor.register("isolate_defender_machine", isolate_defender_machine)
     executor.register("unisolate_defender_machine", unisolate_defender_machine)
+    executor.register("offboard_defender_machine", offboard_defender_machine)
     executor.register("run_defender_antivirus_scan", run_defender_antivirus_scan)
     executor.register(
         "collect_defender_investigation_package",
@@ -3752,6 +3835,27 @@ def build_tools(
             },
             source=src,
             priority=1,
+        ),
+        ToolDefinition(
+            name="offboard_defender_machine",
+            description=(
+                "Offboard a device from Defender for Endpoint: stops its sensor; not "
+                "reversible from the API (re-onboard with the local package), on Windows "
+                "the onboarding registry stays. Never a containment action: isolate "
+                "instead. Needs Machine.Offboard. Excluding a device from inventory has "
+                "no public API: a portal action."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "machine_id": {"type": "string"},
+                    "comment": {"type": "string", "description": "Reason (required)"},
+                },
+                "required": ["machine_id", "comment"],
+            },
+            source=src,
+            priority=2,
+            always_ask=True,
         ),
         ToolDefinition(
             name="run_defender_antivirus_scan",
