@@ -6338,8 +6338,17 @@ def _refuses_null(prop_schema: Any) -> bool:
 
 
 def _drops_null(value: Any, prop_schema: Any, key: str, required: Any) -> bool:
-    """Is *value* an explicit ``null`` the object holding *key* should drop?"""
-    if value is not None:
+    """Is *value* an explicit ``null`` the object holding *key* should drop?
+
+    A model's ``null`` sometimes arrives as the string ``"null"``: on a
+    property that declares no ``string`` type that text cannot be a real
+    value, so it is read as the ``null`` it stands for. An optional string
+    keeps it, since the text ``"null"`` may be what the model meant.
+    """
+    if isinstance(value, str):
+        if value.strip().lower() != "null" or "string" in _declared_types(prop_schema):
+            return False
+    elif value is not None:
         return False
     if isinstance(required, list) and key in required:
         return False
@@ -6487,7 +6496,8 @@ def coerce_tool_arguments(
     """Return *arguments* with stringified scalars coerced to their declared types.
 
     An explicit ``None`` on an optional property whose schema refuses ``null``
-    is dropped, as if the model had omitted the key (nested objects too).
+    is dropped, as if the model had omitted the key (nested objects too); so
+    is the string ``"null"`` when that property declares no ``string`` type.
 
     Returns the SAME object when nothing changes (so callers can keep identity
     checks) and a shallow copy with the coerced values otherwise. Never
