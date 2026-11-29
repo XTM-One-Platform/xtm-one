@@ -189,6 +189,20 @@ def test_the_last_word_keeps_its_unvoiced_release_past_an_early_heard_end(ending
     assert np.array_equal(shaped[round(end * RATE) : upto], take[round(end * RATE) : upto])
 
 
+@pytest.mark.parametrize("ending", ["s", "t", "k"])
+def test_the_kept_unvoiced_release_never_refuses_the_render(tmp_path: Path, ending: str) -> None:
+    tail = _release(ending)
+    take, start, end = _take(np.concatenate([tail, _silence(0.3)]))
+    path = _write(tmp_path / "a.wav", take)
+    stem = stitch.stitch(
+        [stitch.Segment("a", path, 0.5, "Stop here.", _words(start, end - EARLY))],
+        duration=0.5 + len(take) / RATE + 0.5,
+        out_path=str(tmp_path / "stem.wav"),
+    )
+    # The gate listens past the kept release: the word's own s, t or k is no burst.
+    assert stem.placements[0].tail == ()
+
+
 def test_a_leaked_onset_after_a_gap_is_still_dropped_past_an_early_heard_end() -> None:
     leaked = _sibilant(0.15, seed=24, level=0.35)
     take, start, end = _take(np.concatenate([_silence(0.06), leaked, _silence(0.2)]))
