@@ -19,7 +19,15 @@ import httpx
 import pytest
 
 from app.integrations.providers.github import build_tools
-from app.integrations.providers.github.pr_title import ISSUE, RULES_FILE, parse_title_rule, title_error
+from app.integrations.providers.github.pr_title import (
+    ISSUE,
+    ISSUE_TEMPLATES_DIR,
+    RULES_FILE,
+    issue_form_of,
+    parse_title_rule,
+    template_title_prefix,
+    title_error,
+)
 
 _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 
@@ -44,8 +52,9 @@ title_example = "fix(auth): handle a missing token"
 class _GitHub:
     """Answer the rule read with *rules* (``None``: 404) and record every call."""
 
-    def __init__(self, rules: str | None) -> None:
+    def __init__(self, rules: str | None, templates: dict[str, str] | None = None) -> None:
         self.rules = rules
+        self.templates = templates
         self.calls: list[tuple[str, str, dict]] = []
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
@@ -54,6 +63,13 @@ class _GitHub:
             if self.rules is None:
                 return None, "Error: GitHub API error (404): Not Found"
             return httpx.Response(200, text=self.rules), None
+        if f"/contents/{ISSUE_TEMPLATES_DIR}" in url:
+            if self.templates is None:
+                return None, "Error: GitHub API error (404): Not Found"
+            if url.endswith(ISSUE_TEMPLATES_DIR):
+                listing = [{"type": "file", "name": n, "path": f"{ISSUE_TEMPLATES_DIR}/{n}"} for n in self.templates]
+                return httpx.Response(200, json=listing), None
+            return httpx.Response(200, text=self.templates[url.rsplit("/", 1)[1]]), None
         if method == "post" and url.endswith("/issues"):
             return httpx.Response(201, json={"number": 5, "html_url": "https://github.com/acme/app/issues/5"}), None
         if method == "patch" and "/issues/" in url:
@@ -203,14 +219,91 @@ async def test_a_matching_issue_title_is_created_as_before():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rules", [None, _RULE, "[issue]\nlabels = 1\n"])
-async def test_a_repository_without_an_issue_rule_creates_issues_unchecked(rules):
-    # The pull request rule alone never applies to an issue.
+@pytest.mark.parametrize("rules", [None, '[check.unit]\nargv = ["pytest"]\n', "[issue]\nlabels = 1\n"])
+async def test_a_repository_without_any_issue_rule_creates_issues_with_a_not_checked_note(rules):
     fake = _GitHub(rules)
     with patch(_SAFE_REQUEST, new=fake):
         result = await _tools()["create_github_issue"](repo="acme/app", title="Anything goes")
-    assert result == "Issue #5 created: https://github.com/acme/app/issues/5"
+    first, note = result.split("\n", 1)
+    assert first == "Issue #5 created: https://github.com/acme/app/issues/5"
+    assert note.startswith("Title not checked: acme/app declares no issue title rule")
     assert len(fake.writes()) == 1
+
+
+@pytest.mark.asyncio
+async def test_without_an_issue_rule_the_pull_request_rule_minus_its_reference_applies():
+    fake = _GitHub(_RULE)
+    with patch(_SAFE_REQUEST, new=fake):
+        refused = await _tools()["create_github_issue"](repo="acme/app", title="Anything goes")
+    assert refused.startswith("Error: the issue title does not follow acme/app's title rule")
+    assert "[pull_request] without its issue reference" in refused
+    assert "Rule: type(scope?): description\n" in refused
+    assert "Example: fix: handle missing auth token\n" in refused
+    assert fake.writes() == []
+
+    fake = _GitHub(_RULE)
+    with patch(_SAFE_REQUEST, new=fake):
+        created = await _tools()["create_github_issue"](repo="acme/app", title="fix(auth): handle a missing token")
+    assert created == "Issue #5 created: https://github.com/acme/app/issues/5"
+    # A (#N) suffix is the pull request form, never an issue title.
+    fake = _GitHub(_RULE)
+    with patch(_SAFE_REQUEST, new=fake):
+        suffixed = await _tools()["create_github_issue"](repo="acme/app", title="fix(auth): handle x (#4)")
+    assert suffixed.startswith("Error:") and fake.writes() == []
+
+
+_BUG_TEMPLATE = "---\nname: Bug report\ntitle: 'fix(scope): '\nlabels: needs triage, bug\n---\n\n## Description\n"
+
+
+@pytest.mark.asyncio
+async def test_without_any_checks_file_a_conventional_issue_template_sets_the_rule():
+    # The repository of the defect: no .xtm-one, a bug template titled 'fix(scope): '.
+    templates = {"3-question.md": "---\nname: Question\ntitle: ''\n---\n", "1-bug_report.md": _BUG_TEMPLATE}
+    title = "Distinct findings search scoped to a simulation times out when a text search is added"
+    fake = _GitHub(None, templates)
+    with patch(_SAFE_REQUEST, new=fake):
+        refused = await _tools()["create_github_issue"](repo="acme/app", title=title)
+    assert refused.startswith("Error: the issue title does not follow acme/app's title rule")
+    assert ".github/ISSUE_TEMPLATE/1-bug_report.md, title prefix 'fix(scope): '" in refused
+    assert "Rule: type(scope): description" in refused and "Example: fix(scope): " in refused
+    assert fake.writes() == []
+
+    fake = _GitHub(None, templates)
+    with patch(_SAFE_REQUEST, new=fake):
+        created = await _tools()["create_github_issue"](
+            repo="acme/app", title="fix(findings): distinct findings search times out with a text search"
+        )
+    assert created == "Issue #5 created: https://github.com/acme/app/issues/5"
+
+    fake = _GitHub(None, templates)
+    with patch(_SAFE_REQUEST, new=fake):
+        retitle = await _tools()["update_github_issue"](repo="acme/app", number=5, title=title)
+    assert retitle.startswith("Error: the issue title") and fake.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_templates_without_a_conventional_title_leave_the_issue_unchecked_with_a_note():
+    fake = _GitHub(None, {"1-bug.md": "---\nname: Bug\ntitle: '[BUG] '\n---\n"})
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _tools()["create_github_issue"](repo="acme/app", title="Anything goes")
+    assert result.split("\n", 1)[1].startswith("Title not checked:")
+    assert len(fake.writes()) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "path", "prefix"),
+    [
+        (_BUG_TEMPLATE, "t/1-bug.md", "fix(scope): "),
+        ("name: Feature\ntitle: 'feat(connector-name): '\nbody: []\n", "t/2.yml", "feat(connector-name): "),
+        ("---\r\nname: Bug\r\ntitle: 'fix(injector-name): '\r\n---\r\n", "t/1.md", "fix(injector-name): "),
+        ("---\nname: Bug\ntitle: '[BUG] '\n---\n", "t/1.md", None),
+        ("---\nname: Q\n---\n", "t/1.md", None),
+        ("no front matter", "t/1.md", None),
+        ("title: [", "t/1.yml", None),
+    ],
+)
+def test_a_template_title_prefix_is_read_only_in_the_conventional_form(text, path, prefix):
+    assert template_title_prefix(text, path) == prefix
 
 
 @pytest.mark.asyncio
@@ -262,6 +355,19 @@ def test_xtm_ones_rule_is_the_pattern_its_title_workflow_enforces():
     assert title_error("feat(github): check a title (#7243)", rule, "x") is None
     assert title_error("feat(github): check a title", rule, "x") is not None
     assert title_error("[WIP] feat: x (#1)", rule, "x") is not None
+
+
+def test_xtm_ones_pull_request_rule_derives_the_issue_form_it_already_declares():
+    checks = Path(__file__).resolve().parents[2] / RULES_FILE
+    if not checks.is_file():
+        pytest.skip("no checks.toml next to the backend")
+    pr_rule, _ = parse_title_rule(checks.read_text(encoding="utf-8"))
+    assert pr_rule is not None
+    derived = issue_form_of(pr_rule)
+    assert derived is not None
+    assert title_error("feat(github): check an issue title", derived, "x", ISSUE) is None
+    assert title_error("feat(github): check an issue title (#9260)", derived, "x", ISSUE) is not None
+    assert title_error("Check an issue title", derived, "x", ISSUE) is not None
 
 
 def test_xtm_ones_issue_rule_is_the_pr_form_without_the_reference():
