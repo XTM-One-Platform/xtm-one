@@ -9,7 +9,12 @@ import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
 import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState, withExclusion } from "./signal-sources";
 
-const state = vi.hoisted(() => ({ admin: true, saved: [] as unknown[], created: [] as unknown[] }));
+const state = vi.hoisted(() => ({
+  admin: true,
+  saved: [] as unknown[],
+  created: [] as unknown[],
+  hooksOf: {} as Record<string, { repo: string; target: string }[]>,
+}));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.admin }) }));
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
@@ -18,6 +23,7 @@ vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
 }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({
   useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
+  useGitHubWebhooksOf: (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.hooksOf[id]])),
   useCreateGitHubWebhook: () => ({ isPending: false, mutate: (body: unknown) => state.created.push(body) }),
   usePingGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
   useDeleteGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
@@ -457,6 +463,45 @@ describe("the sources side panel (#1445)", () => {
     expect(screen.getByTestId("ctem-path-sources-missing").textContent).toBe("1 source waiting for its webhook, 1 not connected");
     fireEvent.click(screen.getByTestId("ctem-path-sources-start"));
     expect(screen.getAllByTestId("ctem-path-source-webhook-setup")).toHaveLength(1);
+  });
+
+  it("offers Add an integration on the source, back to this source once created (#3040)", () => {
+    open(codePath(GH()));
+    const add = within(configOf("github")).getByTestId("ctem-path-source-integration-add");
+    const href = add.getAttribute("href") ?? "";
+    expect(href.startsWith("/integrations/new?provider=github&return=")).toBe(true);
+    expect(decodeURIComponent(href.split("return=")[1])).toMatch(/^\//);
+  });
+
+  it("warns under both integrations that receive the same organization (#3040)", () => {
+    state.hooksOf = {
+      "i-gh-1": [{ repo: "Org-One", target: "integration" }],
+      "i-gh-2": [{ repo: "org-one", target: "integration" }],
+    };
+    try {
+      open(codePath(GH()));
+      const notes = within(configOf("github")).getAllByTestId("ctem-path-source-integration-overlap");
+      expect(notes).toHaveLength(2);
+      expect(notes[0].textContent).toContain("Org-One");
+    } finally {
+      state.hooksOf = {};
+    }
+  });
+
+  it("counts the integrations not connected one by one in the header (#3040)", () => {
+    const four = GH({
+      integrations: [
+        ...GH().integrations.map((i) => ({ ...i, webhook_secret_set: true, last_delivery_at: "2026-11-28T09:00:00Z" })),
+        { id: "i-gh-3", name: "GitHub three", status: "disconnected", webhook_secret_set: false, last_delivery_at: null, used: true },
+      ],
+    });
+    const path: CtemSignalPath = { ...codePath(four), sources: [four] };
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} onClose={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-path-sources-missing").textContent).toBe("1 not connected");
   });
 
   it("lays every integration row on one shared grid, a disconnected row included (UX r1 #2796 B2)", () => {

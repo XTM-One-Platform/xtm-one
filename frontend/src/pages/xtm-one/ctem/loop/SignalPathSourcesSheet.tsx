@@ -239,7 +239,13 @@ export function SignalPathSourcesSheet({
   }));
   // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
   const waitingCount = rows.filter((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source))).length;
-  const notConnectedCount = rows.filter((r) => r.state === "not_connected").length;
+  // #3040: counted per integration: a source with no integration counts one, and every integration of a source that is
+  // not connected counts one more (a source fed by four integrations, one of them disconnected, reads "1 not connected").
+  const notConnectedCount =
+    rows.filter((r) => r.state === "not_connected").length +
+    new Set(
+      rows.flatMap((r) => (r.state === "not_connected" ? [] : (r.source.integrations ?? []).filter((i) => i.status !== "connected").map((i) => i.id))),
+    ).size;
   const missing = [
     ...(waitingCount
       ? [t_i18n("{count, plural, one {# source waiting for its webhook} other {# sources waiting for their webhook}}", { count: waitingCount })]

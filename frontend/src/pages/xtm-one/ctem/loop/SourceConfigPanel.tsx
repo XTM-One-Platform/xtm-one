@@ -11,11 +11,11 @@
  * - Paths: the paths it feeds as chips (this one marked) and "Use on this path" as a labelled switch.
  */
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Chip, Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import type { CtemPlatformSource, CtemSignalPath, CtemSignalPathSource, CtemSourceIntegration } from "@/hooks/api/useCtemSignalsApi";
-import { useIntegrations } from "@/hooks/api/useIntegrationApi";
+import { useGitHubWebhooksOf, useIntegrations } from "@/hooks/api/useIntegrationApi";
 import type { OrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
@@ -37,6 +37,7 @@ import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
 import { PLATFORM_NAME, isProvisioned, platformSourceFixRoute, sourceReasonLine } from "./platform-sources";
 import { PirSelection } from "./PirSelection";
+import { overlappingTargets } from "./source-integration-overlap";
 import {
   canExclude,
   connectHref,
@@ -79,11 +80,17 @@ function SourceIntegrationRows({
   onToggle: (integration: CtemSourceIntegration, use: boolean) => void;
 }) {
   const { t_i18n, intl } = useFormatter();
+  const location = useLocation();
   const rows = source.integrations ?? [];
+  // #3040: the organizations or repositories two GitHub integrations of this source both deliver from.
+  const githubIds = source.provider === "github" ? rows.filter((i) => i.id !== "oauth_default" && i.status === "connected").map((i) => i.id) : [];
+  const overlaps = overlappingTargets(useGitHubWebhooksOf(isAdmin && githubIds.length > 1 ? githubIds : []));
+  const addHref = `${connectHref(source)}&return=${encodeURIComponent(`${location.pathname}${location.search}`)}`;
+  // One grid for the whole list (UX round 1 on #2796, B2): every row shares the columns, a row without a switch included;
+  // the delivery column holds its dated line on one line (B3). The name keeps an 8rem floor and the other columns size to
+  // their content, so the name stays readable at 1080 in every locale (UX round 2 on #2796, B1).
   return (
-    // One grid for the whole list (UX round 1 on #2796, B2): every row shares the columns, a row without a switch included;
-    // the delivery column holds its dated line on one line (B3). The name keeps an 8rem floor and the other columns size to
-    // their content, so the name stays readable at 1080 in every locale (UX round 2 on #2796, B1).
+    <div className="flex min-w-0 flex-col gap-1.5">
     <ul
       className="grid min-w-0 grid-cols-[minmax(8rem,1fr)_auto_auto_auto] gap-x-3 gap-y-1"
       data-testid="ctem-path-source-integration-rows"
@@ -137,10 +144,32 @@ function SourceIntegrationRows({
               <GitHubWebhookTargets integration={i} firstSetupOpen={needsWebhookSetup(i)} />
             </div>
           )}
+          {(overlaps[i.id] ?? []).length > 0 && (
+            <span className="col-span-4 flex min-w-0 items-start gap-1.5 text-default-secondary" role="note" data-testid="ctem-path-source-integration-overlap">
+              <Icon name="info" size={16} aria-hidden className="mt-0.5 shrink-0" />
+              <span className="min-w-0">
+                {t_i18n("Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.", {
+                  targets: (overlaps[i.id] ?? []).join(", "),
+                })}
+              </span>
+            </span>
+          )}
           </li>
         );
       })}
     </ul>
+    {/* #3040: a source takes several integrations of its provider, one per organization or token; each feeds it on its own. */}
+    {isAdmin && (
+      <span>
+        <Button asChild variant="secondary" size="sm">
+          <Link to={addHref} data-testid="ctem-path-source-integration-add">
+            <Icon name="plus" size={16} aria-hidden />
+            {t_i18n("Add an integration")}
+          </Link>
+        </Button>
+      </span>
+    )}
+    </div>
   );
 }
 
