@@ -88,7 +88,9 @@ def test_gate_answered_launches_the_chosen_scope_and_a_plain_approve_is_the_defa
     assert "manage_openaev_scenario launch without asset_ids" in prompt
     assert "or on a bounded case its own assets" in prompt
     assert "launch with those asset_ids, a copy of the scenario, the original unchanged" in prompt
-    assert "write the scope, the assets and the scenario launched on the case" in prompt
+    assert "Write the scope, the assets, the injects the copy runs and the scenario launched on the case" in prompt
+    # #3100: an approval of specific checks launches exactly those injects.
+    assert "launches with inject_ids set to exactly those injects, never the whole scenario" in prompt
     assert "scope and asset_count on record_ctem_case_validation" in prompt
 
 
