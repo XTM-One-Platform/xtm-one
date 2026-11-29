@@ -202,8 +202,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "url": {
                                 "type": "string",
                                 "description": (
-                                    "Deep link to that exact entity, built from the platform "
-                                    "base URL in your context + the entity id."
+                                    "Deep link to that exact entity: an OpenCTI / OpenAEV entity "
+                                    "on its product's base URL + the entity id; a CTEM case is "
+                                    "the `url` the case tool returned, copied as is."
                                 ),
                             },
                         },
@@ -272,7 +273,7 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "return. Ground every statement in concrete, named findings (specific "
     "actors, narratives, CVEs, brands, channels) - never generic statements. "
     "When a finding cites a specific OpenCTI/OpenAEV entity, set its OPTIONAL "
-    "`source_ref` to that entity's name + a deep link from the platform base URL "
+    "`source_ref` to that entity's name + a deep link from that product's base URL "
     "in your context and the entity id (for OpenCTI the universal "
     "`/dashboard/id/ID` resolver is always valid); omit `source_ref` when there "
     "is no single linkable source. Prefer aggregation / distribution and count "
@@ -285,8 +286,11 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "validation: report the exposure the case recorded (hosts, versions) and add "
     "one finding naming the conflict ('OpenAEV scored SUCCESS, the case validation "
     "proves exposure on N hosts'), with `source` set to `ctem_case` and "
-    "`source_ref` to the case title and its page (`/ctem/cases/` then the case id, "
-    "from the platform base URL). When the case tools are not available, end the "
+    "`source_ref` to the case title and its page: the `url` that "
+    "`list_ctem_cases` or `get_ctem_case` returned for that case, copied as is "
+    "(the XTM One page under `/ctem/cases/`, never composed and never on an "
+    "OpenCTI or OpenAEV host; omit the url when the case tool returned none). "
+    "When the case tools are not available, end the "
     "`summary` with one clause saying so and never infer a case outcome.\n\n"
     "If only one product is connected (or accessible to this user), center the "
     "whole briefing on what THAT product shows and mark the other in "

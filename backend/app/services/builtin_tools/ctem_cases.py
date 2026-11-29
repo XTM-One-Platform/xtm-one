@@ -188,6 +188,19 @@ def _when(value: object) -> datetime | None:
     return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
 
 
+def case_page_url(case_id: object) -> str:
+    """The case page on the XTM One host (#3063), empty when ``FRONTEND_URL`` is not set.
+
+    Built here so an agent copies it: a model composing the link from a base URL in its
+    context put the case on an OpenCTI host, where the page does not exist.
+    """
+    from app.core.config import settings
+
+    base = (getattr(settings, "frontend_url", "") or "").rstrip("/")
+    # The app route of work_item_ctem_case.case_path, which the frontend serves.
+    return f"{base}/ctem/cases/{case_id}" if base and case_id else ""
+
+
 def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
@@ -414,6 +427,8 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
+    extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
     place = (await routing.catch_up_places(db, [case.id])).get(str(case.id))
     if place is not None:
@@ -619,6 +634,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 history = await store.events_of(db, [uuid.UUID(row["id"]) for row in rows])
                 for row in rows:
                     version_history.with_asset_count(row, history.get(uuid.UUID(row["id"]), []))
+                    # The case page on the XTM One host (#3063), as get_ctem_case serves it.
+                    row["url"] = case_page_url(row["id"])
                 from .ctem_signals import case_signal_scope
 
                 # Which signal rule applied, so an empty list is never read as no case (#1359), and the
