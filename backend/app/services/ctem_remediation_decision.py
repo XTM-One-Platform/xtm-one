@@ -62,6 +62,8 @@ _IRREVERSIBLE = re.compile(
     r"wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|eras(?:e|es|ed|ing))\b",
     re.IGNORECASE,
 )
+#: How the card states the flag (#3062): true of an archive an owner can lift on the target system too.
+NOT_UNDONE_BY_REOPENING = "not undone by reopening the case"
 #: The autonomy level that lets an irreversible option or one with preconditions pass by policy (#2947).
 FULLY_AUTONOMOUS = "autonomous"
 #: What an option without figures reads when the agent gave no reason (#2174).
@@ -278,7 +280,7 @@ def _check_declared_reach(option: RemediationOption) -> None:
 
     A label that archives, decommissions or deletes, or that records or rates a
     control in OpenCRQ outside the case's scope, tells the person an effect the
-    card would not state (``irreversible``, ``applies beyond this case``) and the
+    card would not state (``not undone by reopening the case``, ``applies beyond this case``) and the
     policy would not wait for. The option itself stays allowed: the agent declares
     the flag (the decision then waits for a person) or rewords the label. The
     platform never sets the flag in the agent's place.
@@ -498,9 +500,17 @@ def decide(
 def _needs_person_reason(option: RemediationOption) -> str:
     """Why an option waits for a person whatever the policy (#2947), in plain words, no figure."""
     if option.irreversible and option.preconditions:
-        return f"option {option.key} is irreversible and has preconditions the organization requires"
+        return (
+            f"option {option.key} archives, decommissions or deletes (reopening the case does not undo it) "
+            "and has preconditions the organization requires"
+        )
     if option.irreversible:
-        return f"option {option.key} is irreversible (archive, decommission or delete)"
+        # The flag means "not undone by reopening the case" (#2947), never "cannot be undone on the
+        # target system": an archive an owner can lift stays flagged, and the card must not contradict it (#3062).
+        return (
+            f"option {option.key} archives, decommissions or deletes: reopening the case does not undo it, "
+            "a person decides"
+        )
     return f"option {option.key} has preconditions the organization requires"
 
 
@@ -546,7 +556,8 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
     if option.tenant_wide:
         parts.append("applies beyond this case")
     if option.irreversible:
-        parts.append("irreversible")
+        # True of every member of the class, an archive reversible on the target system included (#3062).
+        parts.append(NOT_UNDONE_BY_REOPENING)
     if option.preconditions:
         parts.append(f"before applying: {'; '.join(option.preconditions)}")
     return "; ".join(parts)

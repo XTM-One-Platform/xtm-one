@@ -42,7 +42,8 @@ def _decide(options: list[dict], *, level: str | None = "low", threshold: float 
 def test_an_irreversible_option_under_the_threshold_with_a_run_pin_waits() -> None:
     decision = _decide([{**ARCHIVE, "irreversible": True}, TICKET])
     assert decision.waits and not decision.chosen
-    assert "irreversible" in decision.case_reason and "threshold" not in decision.case_reason
+    assert "reopening the case does not undo it" in decision.case_reason
+    assert "threshold" not in decision.case_reason
 
 
 def test_an_archive_label_without_the_flag_is_refused_never_flagged_in_the_agent_s_place() -> None:
