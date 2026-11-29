@@ -425,6 +425,49 @@ def case_expected_loss(options: list[RemediationOption]) -> float | None:
     return max(known) if known else None
 
 
+@dataclass(frozen=True)
+class FigureCurrency:
+    """The currency the option figures were read in, and how they compare with the profile's threshold (#3068).
+
+    ``code`` is the risk quantification currency (OpenCRQ prices in its tenant currency, USD by
+    default); the figures are always shown in it, never relabelled. ``rate`` converts one unit of
+    ``code`` into the profile's currency (1 when they are the same); ``None`` when the profile holds
+    no reference rate, so a threshold in the profile's currency cannot be compared and the expected
+    loss is unknown for it. ``line`` states the rate used, for the card.
+    """
+
+    code: str = ""
+    rate: float | None = 1.0
+    line: str = ""
+
+
+def figure_currency(figures: str, profile: str, rate: Any = None) -> FigureCurrency:
+    """How option figures read in *figures* compare with a threshold in the *profile* currency (#3068).
+
+    *rate* is the profile's reference rate (``organization_context.reference_rate``: ``rate``,
+    ``as_of``, ``source``) from *figures* into *profile*, or ``None``. No figure currency given:
+    the figures are taken in the profile's currency, as before.
+    """
+    code = str(figures or "").strip().upper()
+    target = str(profile or "").strip().upper()
+    if code and not re.fullmatch(r"[A-Z]{3}", code):
+        raise DecisionInputError(f"currency {figures!r} is not an ISO 4217 code (e.g. USD, EUR)")
+    if not code or not target or code == target:
+        return FigureCurrency(code=code or target)
+    if rate is None:
+        return FigureCurrency(
+            code=code,
+            rate=None,
+            line=f"Figures in {code}; the organization profile holds no reference rate into {target}.",
+        )
+    value = float(rate.rate)
+    return FigureCurrency(
+        code=code,
+        rate=value,
+        line=f"Figures in {code}; 1 {code} = {value:g} {target} ({rate.source}, {rate.as_of}).",
+    )
+
+
 def decide(
     options: list[RemediationOption],
     recommendation: str,
@@ -434,6 +477,7 @@ def decide(
     approval_threshold: float | None,
     figures_visible: bool = True,
     level: str | None = None,
+    threshold_rate: float | None = 1.0,
 ) -> Decision:
     """Whether the remediation decision waits for a person, and why.
 
@@ -451,6 +495,10 @@ def decide(
     ``run`` pin or a pre-approved runbook, unless the fleet's *level* is Full
     autonomous (#2947): the expected loss measures the case, never the nature of
     the action.
+
+    *threshold_rate* converts the option figures into the threshold's currency
+    (:class:`FigureCurrency`); ``None`` (no reference rate) makes the expected
+    loss unknown for the threshold, never compared across two currencies (#3068).
     """
     choice = recommended(options, recommendation)
     if gate_waits:
@@ -467,6 +515,7 @@ def decide(
         return Decision(True, why, figures_shown=figures_visible, trail_reason=why)
     if approval_threshold is not None:
         loss = case_expected_loss(options) if figures_visible else None
+        loss = None if loss is None or threshold_rate is None else loss * threshold_rate
         if choice.preapproved:
             return Decision(
                 False,
@@ -574,11 +623,13 @@ def decision_ask(
     currency: str = "",
     severity: str = "",
     sla_due_at: Any = None,
+    rate_line: str = "",
 ) -> dict[str, Any]:
     """The ask of the unified decision system for a waiting remediation decision, validated by ``normalize_ask``.
 
-    *currency* is the organization profile's (ISO 4217): the figures read in it;
-    empty when the profile names none. *severity* (P1 to P4) opens the context and
+    *currency* is the one the figures were read in (ISO 4217, #3068: the risk
+    quantification currency, never a relabel); empty when none is known.
+    *rate_line* states the reference rate into the profile's currency, when any. *severity* (P1 to P4) opens the context and
     *sla_due_at* is the ask's deadline, which the card shows in the reader's time
     zone (#2174).
     """
@@ -588,7 +639,11 @@ def decision_ask(
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
     ask: dict[str, Any] = {
         "question": _text(f"Which remediation do we apply to the case {case_title}?", 500),
-        "context": _text(f"{lead}The remediation decision waits because {reason}.", 800),
+        "context": _text(
+            f"{lead}The remediation decision waits because {reason}."
+            + (f" {rate_line}" if figures and rate_line else ""),
+            800,
+        ),
         "options": [
             {"key": o.key, "label": o.label, "effect": option_effect(o, figures=figures, currency=currency)}
             for o in options
