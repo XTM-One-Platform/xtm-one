@@ -22447,7 +22447,7 @@
   "Cannot send: the platform email (SMTP) is not configured.": "送信できません: プラットフォームのメール (SMTP) が設定されていません。",
   "Off: turn it on in Status, at the top.": "オフ: 上部のステータスでオンにしてください。",
   "Turn on the analysis": "分析をオンにする",
-  "Fallback voice": "フォールバック音声",
+  "Fallback Voice": "フォールバック音声",
   "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "モデルが失敗したとき(プロバイダーエラー、クォータ、提供終了)に一度だけ生成を引き受けます。「なし」ではエラーのままです。",
   "Fallback: {model} ({provider})": "フォールバック: {model} ({provider})",
   "Fallback: {model}": "フォールバック: {model}",
