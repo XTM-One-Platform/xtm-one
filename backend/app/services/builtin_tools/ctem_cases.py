@@ -1917,7 +1917,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_validation",
             description=(
-                "Write a validation or re-test result on a CTEM case. passed or not_exposed resolves it "
+                "Write a validation or re-test result on a case. passed or not_exposed resolves it "
                 "(mitigation_only: mitigated, re-test on) unless conclusive is false; failed reopens; "
                 "pending records."
             ),
@@ -1927,9 +1927,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "provider": {
                         "type": "string",
-                        "description": "The integration the test ran on, by its provider key.",
+                        "description": "Provider key of the tested integration.",
                     },
-                    "ref": {"type": "string", "description": "The run, simulation or scenario id."},
+                    "ref": {"type": "string", "description": "Run, simulation or scenario id."},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
@@ -1950,13 +1950,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "conclusive": {
                         "type": "boolean",
                         "description": (
-                            "The check proves its claim: fixed version read (pass), exposure present (exposure)."
+                            "Proves its claim: fixed version read (pass), exposure present (exposure)."
                         ),
                     },
                     "run_order": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Targets in test order.",
+                        "description": "Test order.",
                     },
                     "running_versions": {
                         "type": "array",
