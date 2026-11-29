@@ -80,6 +80,9 @@ PROPOSABLE_PRODUCT_PATHS: tuple[str, ...] = ("shipped_products",)
 PROPOSABLE_KNOWLEDGE_PATHS: tuple[str, ...] = ("enterprise_knowledge",)
 #: What each PIR asks, its owner, cadence and primary assets, by PIR id (#1773). Not a contract field.
 PROPOSABLE_PIR_PATHS: tuple[str, ...] = ("pir_details",)
+#: The OpenAEV asset group each platform's validation sample launches on (#3023), set by an agent as by the
+#: CTEM > Inventory card (#3057): each group must be one the organization's inventory holds. Not a contract field.
+PROPOSABLE_SAMPLE_PATHS: tuple[str, ...] = ("validation_sample_groups",)
 #: The row fields an agent never writes through the profile (#1752): the asset records own them (#1543),
 #: each with its own lock and history. Field -> the ``upsert_organization_rows`` section that writes it.
 ROW_FIELDS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
@@ -108,6 +111,7 @@ def _contract_paths(role: str) -> tuple[str, ...]:
             + PROPOSABLE_PRODUCT_PATHS
             + PROPOSABLE_KNOWLEDGE_PATHS
             + PROPOSABLE_PIR_PATHS
+            + PROPOSABLE_SAMPLE_PATHS
         )
     return tuple(path for path, _label in TRACKED_CONTRACT_FIELDS)
 
@@ -191,6 +195,42 @@ def validate_field_changes(organization: Any, current: dict[str, Any], changes: 
     return kept
 
 
+async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, kept: list[dict[str, Any]]) -> None:
+    """The ``validation_sample_groups`` change of *kept* checked against the inventory (#3057), names filled in.
+
+    Each group must be an OpenAEV asset group the organization's inventory holds, the rule of the
+    CTEM > Inventory card; ``ProposalError`` names the first one it does not hold. A kept group's
+    empty ``name`` takes the inventory's. Any other change is left as it is.
+    """
+    from app.services.ctem_validation_scopes import sample_group_counts
+
+    for entry in kept:
+        if entry["field"] not in PROPOSABLE_SAMPLE_PATHS:
+            continue
+        groups = list(entry["value"] or [])
+        held = await sample_group_counts(db, organization_id, (g.get("asset_group_id") for g in groups))
+        for group in groups:
+            found = held.get(str(group.get("asset_group_id") or ""))
+            if found is None:
+                raise ProposalError(
+                    f"'validation_sample_groups': the OpenAEV asset group {group.get('asset_group_id')!r} "
+                    f"({group.get('platform')}) is not in this organization's inventory; import or sync it first."
+                )
+            if not group.get("name"):
+                group["name"] = found["name"]
+        entry["value"] = groups
+
+
+async def sample_groups_read_back(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The saved ``validation_sample_groups`` of the organization with their inventory member counts (#3057)."""
+    from app.services.ctem_validation_scopes import sample_group_counts
+
+    row = await org_context.current_version(db, organization_id)
+    samples = [g.model_dump() for g in org_context.parse_profile(row.profile if row else {}).validation_sample_groups]
+    held = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
+    return [{**s, "asset_count": (held.get(s["asset_group_id"]) or {}).get("asset_count")} for s in samples]
+
+
 def validate_new_tracked(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """New tracked organizations (``[{name, relationship, criticality, basis}]``), checked."""
     from app.services.organizations import check_criticality, check_relationship
@@ -254,10 +294,12 @@ async def propose(
             target = await orgs.ensure_primary(db)
         current = await org_context.current_version(db, target.id)
         current_profile = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
+        kept = validate_field_changes(target, current_profile, list(changes or []))
+        await check_sample_groups(db, target.id, kept)
         row = OrganizationContextProposal(
             organization_id=target.id,
             kind="fields",
-            proposals=validate_field_changes(target, current_profile, list(changes or [])),
+            proposals=kept,
             based_on_version=current.version if current else None,
             author_user_id=author_user_id,
             conversation_id=conversation_id,
@@ -310,6 +352,7 @@ async def apply_changes(
         )
     data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
+    await check_sample_groups(db, target.id, kept)
     source = f"{AGENT_SOURCE_PREFIX}{agent_name}".strip()[:300] if agent_name.strip() else CHAT_SOURCE
     from datetime import UTC, datetime
 
@@ -332,12 +375,16 @@ async def apply_changes(
         organization_id=target.id,
         sources=org_context.accepted_sources(sources) if target.role == "primary" else sources,
     )
-    return {
+    outcome: dict[str, Any] = {
         "organization_id": str(target.id),
         "organization": target.name,
         "version": row.version,
         "fields": [entry["field"] + (" (confirmed)" if entry.get("confirmed") else "") for entry in kept],
     }
+    if any(entry["field"] in PROPOSABLE_SAMPLE_PATHS for entry in kept):
+        await db.flush()
+        outcome["validation_sample_groups"] = await sample_groups_read_back(db, target.id)
+    return outcome
 
 
 #: Most rows one tracked-organizations AI draft stores (section 6.1: 50 names per run).
@@ -526,14 +573,17 @@ __all__ = [
     "PROPOSABLE_EXPOSURE_PATHS",
     "PROPOSABLE_KNOWLEDGE_PATHS",
     "PROPOSABLE_POLICY_PATHS",
+    "PROPOSABLE_SAMPLE_PATHS",
     "ROW_FIELDS",
     "ProposalError",
     "apply_changes",
+    "check_sample_groups",
     "decide",
     "list_proposals",
     "propose",
     "render_for_agent",
     "row_field_refusal",
+    "sample_groups_read_back",
     "store_tracked_draft",
     "validate_field_changes",
     "validate_new_tracked",

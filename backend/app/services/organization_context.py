@@ -1438,6 +1438,7 @@ PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
     "shipped_products",
     "enterprise_knowledge",
     "pir_details",
+    "validation_sample_groups",
 )
 
 

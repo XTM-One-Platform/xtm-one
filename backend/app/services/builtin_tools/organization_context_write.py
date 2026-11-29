@@ -179,9 +179,22 @@ def build_organization_context_write_tools(
         except Exception:
             logger.warning("Organization profile update failed", exc_info=True)
             return "Error: the profile could not be saved right now. Say so; nothing was changed."
+        read_back = ""
+        if "validation_sample_groups" in outcome:
+            # #3057: the saved sample groups read back, so the agent states what the validation will launch on.
+            rows = [
+                f"{g['platform']}: {g.get('name') or g['asset_group_id']} (group id {g['asset_group_id']}, "
+                + (
+                    f"{g['asset_count']} assets in the inventory)"
+                    if g.get("asset_count") is not None
+                    else "not counted)"
+                )
+                for g in outcome["validation_sample_groups"]
+            ]
+            read_back = f"Validation sample groups now: {'; '.join(rows) or 'none'}. "
         return (
             f"Saved version {outcome['version']} of the profile of {outcome['organization']}: "
-            f"{', '.join(outcome['fields'])}. Settings > Organization shows it in the history; "
+            f"{', '.join(outcome['fields'])}. {read_back}Settings > Organization shows it in the history; "
             "an administrator can restore a field from an earlier version. "
             f"{SHARED_CONTEXT_NOTICE}"
         )
