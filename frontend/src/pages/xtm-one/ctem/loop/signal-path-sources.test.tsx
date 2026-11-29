@@ -470,7 +470,21 @@ describe("the sources side panel (#1445)", () => {
     const add = within(configOf("github")).getByTestId("ctem-path-source-integration-add");
     const href = add.getAttribute("href") ?? "";
     expect(href.startsWith("/integrations/new?provider=github&return=")).toBe(true);
-    expect(decodeURIComponent(href.split("return=")[1])).toMatch(/^\//);
+    // The return names the path and the source, so the panel reopens on this row (UX round 1 on #3041, B1).
+    const back = new URL(decodeURIComponent(href.split("return=")[1]), "https://one.example");
+    expect(back.pathname).toBe("/");
+    expect(back.searchParams.get("path")).toBe("code_flaw");
+    expect(back.searchParams.get("source")).toBe("github:listener");
+  });
+
+  it("opens the source named by the page's URL with the panel (UX round 1 on #3041, B1)", () => {
+    const path = codePath(GH());
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} initialSource="github:listener" onClose={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(within(configOf("github")).getByTestId("ctem-path-source-integration-add")).toBeTruthy();
   });
 
   it("warns under both integrations that receive the same organization (#3040)", () => {
@@ -483,6 +497,14 @@ describe("the sources side panel (#1445)", () => {
       const notes = within(configOf("github")).getAllByTestId("ctem-path-source-integration-overlap");
       expect(notes).toHaveLength(2);
       expect(notes[0].textContent).toContain("Org-One");
+      // Each note sits in its own integration's block, right under that integration's row (UX round 1 on #3041, B2).
+      const blocks = within(configOf("github")).getAllByTestId("ctem-path-source-integration-block");
+      for (const block of blocks) {
+        const row = within(block).getByTestId("ctem-path-source-integration-row");
+        const note = within(block).getByTestId("ctem-path-source-integration-overlap");
+        expect(row.nextElementSibling).toBe(note);
+        expect(note.closest("[data-testid='ctem-path-source-integration-block']")?.getAttribute("data-integration")).toBe(row.getAttribute("data-integration"));
+      }
     } finally {
       state.hooksOf = {};
     }

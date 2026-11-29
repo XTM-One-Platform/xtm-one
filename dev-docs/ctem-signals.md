@@ -350,7 +350,10 @@ alone stops recording, `signal_sources.excluded_integrations`). The typical setu
 integration per organization or token: an Aikido token covers one Aikido organization, so
 four organizations are four Aikido integrations feeding the same source. "Add an
 integration" (administrators) opens the new-integration page on the provider and comes back
-to the source once it is created (`?return=`, a same-origin path only). Every verified
+to the source once it is created (`?return=`, a same-origin path only): the signal sources
+page keeps the open path and source in its URL (`?path=<path id>&source=<source key>`), so
+the return reopens the panel on that source's row. Each integration is its own block
+(separated by a border), its overlap note directly under its own row. Every verified
 delivery is attributed to the integration it came on: the recording point stamps
 `xtm_integration_id` in the evidence and `merge_evidence` keeps every integration that saw
 the signal in `xtm_integrations`; the catch-up resync of a purge (Aikido, Dependabot) does
