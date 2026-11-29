@@ -1972,6 +1972,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": {"type": "string"},
                                 "runbook": {"type": "string"},
                                 "preapproved": {"type": "boolean"},
+                                "tenant_wide": {
+                                    "type": "boolean",
+                                    "description": "Effect reaches past this case (OpenCRQ capability rating): a person decides.",
+                                },
                                 "sources": {
                                     "type": "object",
                                     "description": "Figure name to the scenario, what-if or plan it came from; else refused.",

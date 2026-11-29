@@ -15,7 +15,11 @@ This module holds the rules, no model call:
   the fleet's level or pin says so; else, only when the organization set an
   approval threshold (``risk_appetite.approval_threshold``) and the case's
   expected loss is above it (or unknown), and the recommended option is not a
-  pre-approved runbook. With no threshold set it is decided by policy.
+  pre-approved runbook. With no threshold set it is decided by policy. An
+  option whose effect reaches past the case (``tenant_wide``: an OpenCRQ
+  control capability rating applies to every scenario linked to the
+  capability) always waits, whatever the pin and the threshold (#2937): the
+  case's expected loss does not measure it.
 - :func:`decision_ask`: the ask of the unified decision system
   (``services/decision_ask.py``: question, options with their effect, the
   recommendation) when it waits. Figures are left out for a user who cannot
@@ -70,6 +74,7 @@ class RemediationOption:
     runbook: str = ""
     preapproved: bool = False
     not_priced_reason: str = ""
+    tenant_wide: bool = False
 
     @property
     def priced(self) -> bool:
@@ -191,6 +196,7 @@ def parse_options(raw: Any) -> list[RemediationOption]:
                 runbook=_field(item, "runbook", key),
                 preapproved=bool(item.get("preapproved")) and bool(_field(item, "runbook", key)),
                 not_priced_reason=_field(item, "not_priced_reason", key),
+                tenant_wide=bool(item.get("tenant_wide")) or names_capability_write(label),
             )
         )
         _check_sourced(out[-1], _sources(item, key))
@@ -289,6 +295,20 @@ def unverified_versions(raw: Any, fixed: Iterable[str]) -> list[str]:
     return out
 
 
+#: An option label that records or rates a control in OpenCRQ (#2937): a control capability rating
+#: applies to every scenario linked to the capability across the tenant, whatever the agent set
+#: ``tenant_wide`` to. A label naming the case's own scope (a scope posture) stays case-bounded.
+_OPENCRQ = re.compile(r"\bopencrq\b", re.IGNORECASE)
+_CONTROL = re.compile(r"\b(?:control|capabilit\w*)\b", re.IGNORECASE)
+_SCOPE = re.compile(r"\bscope\b", re.IGNORECASE)
+
+
+def names_capability_write(label: str) -> bool:
+    """Whether an option's label records or rates a control (capability) in OpenCRQ, not on a scope (#2937)."""
+    text = label or ""
+    return bool(_OPENCRQ.search(text) and _CONTROL.search(text) and not _SCOPE.search(text))
+
+
 def recommended(options: list[RemediationOption], recommendation: str) -> RemediationOption:
     wanted = _text(recommendation, 40).casefold()
     for option in options:
@@ -319,11 +339,20 @@ def decide(
     wins. Otherwise the threshold rule applies only when *approval_threshold*
     is set: an expected loss above it, or unknown to this user, waits unless
     the recommended option is a pre-approved runbook. No threshold: decided by
-    policy.
+    policy. A recommended option whose effect reaches past the case
+    (``tenant_wide``) always waits, whatever the pin, level and threshold
+    (#2937): the case's expected loss does not measure a tenant-wide write.
     """
     choice = recommended(options, recommendation)
     if gate_waits:
         return Decision(True, f"the gate waits ({gate_by})", figures_shown=figures_visible)
+    if choice.tenant_wide:
+        return Decision(
+            True,
+            "the recommended option changes a rating beyond this case (an OpenCRQ control capability "
+            "applies to every scenario linked to it): a person decides it, whatever the threshold",
+            figures_shown=figures_visible,
+        )
     if approval_threshold is not None:
         loss = case_expected_loss(options) if figures_visible else None
         if choice.preapproved:
@@ -395,6 +424,8 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
         parts.append(f"time to apply {option.time_to_apply}")
     if option.preapproved:
         parts.append(f"pre-approved runbook {option.runbook}")
+    if option.tenant_wide:
+        parts.append("applies beyond this case")
     return "; ".join(parts)
 
 
