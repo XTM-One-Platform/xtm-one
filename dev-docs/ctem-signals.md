@@ -333,6 +333,17 @@ once a secret is set), the content type, the events and the GitHub settings link
 drawer header counts the sources waiting for their webhook and those not connected; a
 source not connected shows Connect on its row.
 
+One GitHub integration feeds the listeners from any number of organizations and
+repositories: one webhook each, all on the integration's payload URL and signed with its
+one secret, which a later webhook reuses and never regenerates. Under the row of a GitHub
+integration an administrator always sees its webhooks (`GitHubWebhookTargets`, from
+`GET /github-webhooks?with_status=true`, which reads each one's newest delivery on GitHub:
+`last_delivery_at`, `last_delivery_code`, `github_state` ok, missing or unreadable, never
+failing the list), sends a test delivery to one, opens it on GitHub, removes one after a
+confirmation (`DELETE /github-webhooks/{hook_id}`, the others untouched) and adds an
+organization or repository at any time, the organizations the integration reaches
+suggested. A second webhook on the same organization or repository is refused 409.
+
 ## 3. Model (`ctem_signals`, migration `c826ctemsignals1`)
 
 One row per `(organization_id, recorded_by, dedupe_key)`.
