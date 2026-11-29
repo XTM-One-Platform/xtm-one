@@ -29,6 +29,7 @@ import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisi
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
+import { validationScopeLine } from "./validation-sample";
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
 const RESULT_LABEL = {
@@ -204,6 +205,7 @@ export function CaseValidation({
               const label = resultLabel(v);
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
+              const scopeLine = validationScopeLine(v, t_i18n);
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -230,6 +232,12 @@ export function CaseValidation({
                       </span>
                     )}
                   </span>
+                  {scopeLine && (
+                    <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="ctem-case-validation-scope">
+                      <CaseIcon name="server" />
+                      <TruncatedText text={scopeLine} />
+                    </span>
+                  )}
                   {v.note && (
                     <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
                       <TruncatedText text={v.note} />

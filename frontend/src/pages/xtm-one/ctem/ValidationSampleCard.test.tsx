@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { renderWithProviders } from "@/testing/providers";
+import type { AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
+import { ValidationSampleCard } from "./ValidationSampleCard";
+import { openaevGroups, samplesOf, validationScopeLine } from "./validation-sample";
+
+const state = vi.hoisted(() => ({ samples: [] as unknown[] }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
+vi.mock("@/hooks/useModuleBaseUrls", () => ({ useModuleBaseUrls: () => ({ openaev: "https://aev.example" }) }));
+vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
+  useOrganizationContext: () => ({ data: { version: 3, profile: { name: "Acme", primary_assets: [], validation_sample_groups: state.samples } } }),
+  usePatchOrganizationContext: () => ({ isPending: false, mutate: () => undefined }),
+}));
+const group = (over: Partial<AssetGroupRecord>): AssetGroupRecord =>
+  ({ id: "row", row_version: 1, name: "Windows sample", description: "", environment: "", internet_facing: "", owner: "", tags: [], products: [], source: "openaev", external_id: "g-1", member_count: 1, ...over }) as AssetGroupRecord;
+vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
+  useAssetGroups: () => ({ isSuccess: true, data: { items: [group({}), group({ id: "r2", source: "manual", external_id: "", name: "By hand" })] } }),
+}));
+
+const t = (key: string, values?: Record<string, string | number>) => {
+  // The en catalog's plural, enough to read the count back.
+  const count = Number(values?.count ?? 0);
+  const assets = count === 0 ? "no asset" : count === 1 ? "1 asset" : `${count} assets`;
+  return key.startsWith("{count") ? `Validated on ${assets}${values?.where ? ` (${values.where})` : ""}` : key;
+};
+
+describe("validation sample groups (#3023)", () => {
+  it("offers the OpenAEV groups of the inventory only", () => {
+    const groups = openaevGroups([group({}), group({ source: "manual", external_id: "" })]);
+    expect([...groups.keys()]).toEqual(["g-1"]);
+  });
+
+  it("saves one entry per platform set, with the group's name, and none for the 3-asset default", () => {
+    const groups = openaevGroups([group({})]);
+    expect(samplesOf({ Windows: "g-1", Linux: "none" }, groups)).toEqual([{ platform: "Windows", asset_group_id: "g-1", name: "Windows sample" }]);
+    expect(samplesOf({}, groups)).toEqual([]);
+  });
+
+  it("shows the group with its member count and a link to OpenAEV, the 3-asset default elsewhere", () => {
+    state.samples = [{ platform: "Windows", asset_group_id: "g-1", name: "Windows sample" }];
+    renderWithProviders(<ValidationSampleCard />);
+    const rows = screen.getByTestId("ctem-inventory.validation-sample.rows");
+    expect(rows.textContent).toContain("Windows sample");
+    expect(rows.textContent).toContain("1 asset");
+    expect(screen.getByRole("link", { name: /Open in OpenAEV/ }).getAttribute("href")).toBe("https://aev.example/admin/asset_groups/g-1");
+    expect(rows.textContent).toContain("None: the agent samples 3 assets");
+  });
+
+  it("reads where a validation ran, with its count", () => {
+    expect(validationScopeLine({ asset_count: 1, scope: "sample", scope_label: "Windows sample" }, t)).toBe("Validated on 1 asset (sample: Windows sample)");
+    expect(validationScopeLine({ asset_count: 84, scope: "default", scope_label: "All Windows x86_64" }, t)).toBe("Validated on 84 assets (All Windows x86_64)");
+    expect(validationScopeLine({ asset_count: 4, scope: "case_assets" }, t)).toBe("Validated on 4 assets (case assets)");
+    expect(validationScopeLine({ scope: "sample" }, t)).toBeNull();
+  });
+});

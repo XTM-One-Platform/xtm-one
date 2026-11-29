@@ -69,6 +69,18 @@ export interface ProfileLike {
   signal_sources?: SignalSourcesSettings;
   /** How one asset is matched across sources and which source a field shows (#1178), set in CTEM > Inventory; kept whole through the form. */
   asset_identity?: AssetIdentitySettings;
+  /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory, Sources; kept whole. */
+  validation_sample_groups?: ValidationSampleGroup[];
+}
+
+/** The platforms a validation sample group is named for (#3023), as OpenAEV writes them. */
+export const VALIDATION_SAMPLE_PLATFORMS = ["Windows", "Linux", "MacOS", "Generic"] as const;
+
+/** One platform's validation sample (#3023): an OpenAEV asset group, its name kept for when OpenAEV cannot be read. */
+export interface ValidationSampleGroup {
+  platform: (typeof VALIDATION_SAMPLE_PLATFORMS)[number];
+  asset_group_id: string;
+  name?: string;
 }
 
 /**
@@ -726,6 +738,7 @@ export function toForm(profile: ProfileLike): ProfileForm {
     ...(profile.address_ranges ? { address_ranges: [...profile.address_ranges] } : {}),
     ...(profile.attack_surface ? { attack_surface: { ...profile.attack_surface } } : {}),
     ...(profile.case_attention ? { case_attention: { ...profile.case_attention } } : {}),
+    ...(profile.validation_sample_groups ? { validation_sample_groups: profile.validation_sample_groups.map((g) => ({ ...g })) } : {}),
     ...(profile.evidence_health ? { evidence_health: profile.evidence_health } : {}),
     ...(profile.cases_recompute ? { cases_recompute: profile.cases_recompute } : {}),
     ...(profile.signal_sources
@@ -838,6 +851,7 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         ...(form.address_ranges ? { address_ranges: form.address_ranges } : {}),
         ...(form.attack_surface ? { attack_surface: form.attack_surface } : {}),
         ...(form.case_attention ? { case_attention: form.case_attention } : {}),
+        ...(form.validation_sample_groups ? { validation_sample_groups: form.validation_sample_groups } : {}),
         ...(form.evidence_health ? { evidence_health: form.evidence_health } : {}),
         ...(form.cases_recompute ? { cases_recompute: form.cases_recompute } : {}),
         ...(form.signal_sources ? { signal_sources: form.signal_sources } : {}),

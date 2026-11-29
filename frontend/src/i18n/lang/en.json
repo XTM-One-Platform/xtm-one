@@ -22447,5 +22447,20 @@
   "Emails the recipients set in Alerts about health findings.": "Emails the recipients set in Alerts about health findings.",
   "Cannot send: the platform email (SMTP) is not configured.": "Cannot send: the platform email (SMTP) is not configured.",
   "Off: turn it on in Status, at the top.": "Off: turn it on in Status, at the top.",
-  "Turn on the analysis": "Turn on the analysis"
+  "Turn on the analysis": "Turn on the analysis",
+  "case assets": "case assets",
+  "whole group": "whole group",
+  "sample": "sample",
+  "assets named": "assets named",
+  "{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}": "{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}",
+  "{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}": "{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}",
+  "Validation sample groups": "Validation sample groups",
+  "Validation sample groups saved.": "Validation sample groups saved.",
+  "Validation sample groups were not saved": "Validation sample groups were not saved",
+  "{count, plural, =0 {no asset} one {# asset} other {# assets}}": "{count, plural, =0 {no asset} one {# asset} other {# assets}}",
+  "{name} ({count, plural, =0 {no asset} one {# asset} other {# assets}})": "{name} ({count, plural, =0 {no asset} one {# asset} other {# assets}})",
+  "Not in the inventory: sync OpenAEV asset groups to see its assets": "Not in the inventory: sync OpenAEV asset groups to see its assets",
+  "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.": "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.",
+  "None: the agent samples 3 assets": "None: the agent samples 3 assets",
+  "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one.": "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one."
 }

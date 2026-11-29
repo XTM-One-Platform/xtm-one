@@ -22447,5 +22447,20 @@
   "Emails the recipients set in Alerts about health findings.": "Envía por correo los hallazgos de salud a los destinatarios definidos en Alertas.",
   "Cannot send: the platform email (SMTP) is not configured.": "No se puede enviar: el correo de la plataforma (SMTP) no está configurado.",
   "Off: turn it on in Status, at the top.": "Desactivado: actívelo en Estado, arriba.",
-  "Turn on the analysis": "Activar el análisis"
+  "Turn on the analysis": "Activar el análisis",
+  "case assets": "activos del caso",
+  "whole group": "grupo completo",
+  "sample": "muestra",
+  "assets named": "activos indicados",
+  "{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}": "{count, plural, =0 {Validado en ningún activo ({where})} one {Validado en # activo ({where})} other {Validado en # activos ({where})}}",
+  "{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}": "{count, plural, =0 {Validado en ningún activo} one {Validado en # activo} other {Validado en # activos}}",
+  "Validation sample groups": "Grupos de muestra de validación",
+  "Validation sample groups saved.": "Grupos de muestra de validación guardados.",
+  "Validation sample groups were not saved": "Los grupos de muestra de validación no se guardaron",
+  "{count, plural, =0 {no asset} one {# asset} other {# assets}}": "{count, plural, =0 {ningún activo} one {# activo} other {# activos}}",
+  "{name} ({count, plural, =0 {no asset} one {# asset} other {# assets}})": "{name} ({count, plural, =0 {ningún activo} one {# activo} other {# activos}})",
+  "Not in the inventory: sync OpenAEV asset groups to see its assets": "No está en el inventario: sincronice los grupos de activos de OpenAEV para ver sus activos",
+  "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.": "El grupo de activos de OpenAEV en el que se ejecuta una validación cuando una persona elige una muestra en un caso amplio. Un caso con una lista corta de activos se valida en sus propios activos. Sin grupo, el agente muestrea 3 activos de la plataforma.",
+  "None: the agent samples 3 assets": "Ninguno: el agente muestrea 3 activos",
+  "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one.": "El inventario aún no contiene ningún grupo de activos de OpenAEV. Sincronice los grupos de activos de OpenAEV desde las fuentes de arriba para elegir uno."
 }
