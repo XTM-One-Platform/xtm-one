@@ -31,10 +31,9 @@ import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-me
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { ProviderLogo } from "@/components/ui/provider-logo";
 import { BackButton } from "@/components/ui/back-button";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { SourceBadge } from "@/components/ui/source-badge";
+import { SourceBadge, SourceMark } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar } from "@/hooks/useCompactToolbar";
@@ -319,7 +318,7 @@ function SignalsTab() {
       width: COLUMN_WIDTH.source,
       cell: (s) => (
         // The shared source badge (#1357): the official emblem when one exists, then the name.
-        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider)} className="max-w-full" testId="ctem-signal-source-cell" />
+        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider)} className="max-w-full" testId="ctem-signal-source-cell" markUnknown />
       ),
       sortValue: (s) => signalProviderName(s.source.provider),
       csv: (s) => s.source.provider,
@@ -426,7 +425,7 @@ function SignalsTab() {
             options: sources.map((p) => ({
               value: p,
               label: signalProviderName(p),
-              icon: <ProviderLogo provider={p} className="size-4" decorative />,
+              icon: <SourceMark source={p} />,
             })),
           },
         ]}

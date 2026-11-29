@@ -591,7 +591,7 @@ function useSignalFacts(signal: CtemSignal) {
   const day = (iso: string) => formatDayIntl(intl, iso);
   const source: ReactNode = link ? (
     <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 align-top text-accent hover:underline">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <Icon name="external-link" size={16} className="shrink-0" />
       <span className="sr-only">{t_i18n("Open the source")}</span>
     </a>
@@ -599,7 +599,7 @@ function useSignalFacts(signal: CtemSignal) {
     // On the top of the line box, the 24 px pivot pulled into the 16 px line: the value stays on its
     // label's line and the row keeps its height (UX r1 B2 on #1358).
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 align-top">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <ModulePivotLink
         className="-my-1"
         module={pivotModule}
