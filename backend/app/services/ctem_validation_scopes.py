@@ -119,7 +119,8 @@ async def sample_group_counts(
 async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> dict[str, Any] | None:
     """``validation_scopes`` of one case read (read-only), or ``None`` when it cannot be computed now.
 
-    Never fails the case read: a profile or inventory read that fails answers ``None``.
+    Never fails the case read: a profile or inventory read that fails answers ``None``. The reads run in a
+    savepoint, so a database error rolls back to it and leaves the request's transaction usable.
     """
     from app.services import organization_context as org_context
 
@@ -127,10 +128,11 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
     if not isinstance(organization_id, uuid.UUID):
         return None
     try:
-        row = await org_context.current_version(db, organization_id)
-        profile = org_context.parse_profile(row.profile if row else {})
-        samples = [g.model_dump() for g in profile.validation_sample_groups]
-        counts = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
+        async with db.begin_nested():
+            row = await org_context.current_version(db, organization_id)
+            profile = org_context.parse_profile(row.profile if row else {})
+            samples = [g.model_dump() for g in profile.validation_sample_groups]
+            counts = await sample_group_counts(db, organization_id, (s["asset_group_id"] for s in samples))
     except Exception:
         logger.info("CTEM validation scopes unreadable for case %s", getattr(case, "id", None), exc_info=True)
         return None

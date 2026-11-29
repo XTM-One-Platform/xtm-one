@@ -27,6 +27,26 @@ _SAMPLES = [
 ]
 
 
+class _Savepoint:
+    """A session stub whose begin_nested records the savepoint and whether it was rolled back."""
+
+    def __init__(self) -> None:
+        self.entered = 0
+        self.rolled_back = 0
+
+    def begin_nested(self) -> _Savepoint:
+        return self
+
+    async def __aenter__(self) -> _Savepoint:
+        self.entered += 1
+        return self
+
+    async def __aexit__(self, exc_type: Any, _exc: Any, _tb: Any) -> bool:
+        if exc_type is not None:
+            self.rolled_back += 1
+        return False
+
+
 def test_a_bounded_case_offers_its_own_assets_alone() -> None:
     out = scopes.candidate_scopes([{"name": "web-01"}, {"name": "web-02"}], _SAMPLES, {})
     assert out == {
@@ -90,8 +110,10 @@ async def test_for_case_reads_the_profile_and_the_inventory_counts(monkeypatch: 
 
     monkeypatch.setattr(oc, "current_version", _version)
     monkeypatch.setattr(scopes, "sample_group_counts", _counts)
-    out = await scopes.for_case(None, SimpleNamespace(id=uuid.uuid4(), organization_id=org), {"assets": []})  # type: ignore[arg-type]
+    db = _Savepoint()
+    out = await scopes.for_case(db, SimpleNamespace(id=uuid.uuid4(), organization_id=org), {"assets": []})  # type: ignore[arg-type]
     assert out is not None
+    assert db.entered == 1 and db.rolled_back == 0
     assert out["scopes"][1]["asset_count"] == 1
 
 
@@ -101,7 +123,10 @@ async def test_for_case_never_fails_the_case_read(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(oc, "current_version", _boom)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
-    assert await scopes.for_case(None, case, {"assets": []}) is None  # type: ignore[arg-type]
+    db = _Savepoint()
+    assert await scopes.for_case(db, case, {"assets": []}) is None  # type: ignore[arg-type]
+    # The failed read rolled back to its savepoint, so the request's transaction stays usable.
+    assert db.entered == 1 and db.rolled_back == 1
 
 
 async def test_for_case_without_an_organization_answers_none() -> None:
