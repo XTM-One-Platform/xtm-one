@@ -881,7 +881,8 @@ async def prepare_cve_reads(
     profiles: dict[uuid.UUID, Any] | None = None,
     links: dict[uuid.UUID, Any] | None = None,
     release: bool = True,
-) -> None:
+    deadline: float | None = None,
+) -> int:
     """Take the OpenCTI software reads of *rows* now (CVEs #2171, threats #2523), before any row is written.
 
     A bulk pass (:func:`evaluate_open`, :func:`recheck_parked`, :func:`recheck_held`,
@@ -899,10 +900,16 @@ async def prepare_cve_reads(
 
     *release* lets the connection go during the OpenCTI I/O (a commit); it is never taken
     under an open savepoint, whose outer transaction the commit would close (#2781).
+
+    *deadline* (a ``time.monotonic()`` value, #3044) is read before every row after the first:
+    past it the rest is left unread. Answers how many of *rows* were prepared, so a caller
+    decides only those and a slow OpenCTI never spends a whole pass with nothing decided.
     """
     _forget_failures(db)
     release = release and not _in_savepoint(db)
-    for row in rows:
+    for index, row in enumerate(rows):
+        if index and deadline is not None and time.monotonic() >= deadline:
+            return index
         if row.state not in GATED_STATES:
             continue
         # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
@@ -925,6 +932,7 @@ async def prepare_cve_reads(
             await _with_remote_software(db, row, facts, profile, primary_assets, release=release, reuse_failure=True)
         except Exception:
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
+    return len(rows)
 
 
 def dismissed(row: CtemSignal) -> bool:
@@ -1239,6 +1247,7 @@ async def recheck_lookup_failed(
     #2829: also the ``version_not_verified`` ones whose OpenCTI fix read failed, or that a build
     before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
     decided once more with the read, so the signals held before the fix need no purge.
+    #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
@@ -1258,11 +1267,18 @@ async def recheck_lookup_failed(
     )
     # #2829: a ``version_not_verified`` decision whose OpenCTI fix read failed is retried too, and one
     # decided by a build before #2829 (no ``fixed_version_source``) is decided once more with the read.
+    # #3044: and one decided under an older version rule (no ``version_rule``, or a smaller one), so a
+    # change to the version check reaches the signals it held, oldest first, *batch* per pass.
+    rule = decision["version_rule"].as_integer()
     failed = or_(
         decision["incomplete"].as_boolean().is_(True),
         and_(
             decision["reason_code"].as_string() == "version_not_verified",
-            decision[("reconcile", "fixed_version_source")].as_string().is_(None),
+            or_(
+                decision[("reconcile", "fixed_version_source")].as_string().is_(None),
+                rule.is_(None),
+                rule < gate.VERSION_RULE,
+            ),
         ),
         and_(
             decision["incomplete"].as_boolean().is_(None),
@@ -1373,10 +1389,16 @@ async def _decide_again(
             profiles[row.organization_id] = await _profile(db, row.organization_id)
             links[row.organization_id] = await _primary_assets(db, row.organization_id)
     if not prefetched:
-        await prepare_cve_reads(db, rows, profiles=profiles, links=links)
+        # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
+        # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
+        until = None if deadline is None else deadline - DECIDE_RESERVE_SECONDS
+        prepared = await prepare_cve_reads(db, rows, profiles=profiles, links=links, deadline=until)
+        if isinstance(prepared, int) and prepared < len(rows):
+            counts["deferred"] = len(rows) - prepared
+            rows = rows[:prepared]
     for index, row in enumerate(rows):
         if deadline is not None and time.monotonic() >= deadline:
-            counts["deferred"] = len(rows) - index
+            counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
             break
         # One signal's decision per slice of the event loop (#2900): a batch never blocks the web pod.
         await asyncio.sleep(0)
@@ -1409,6 +1431,9 @@ async def _decide_again(
         counts[row.state] = counts.get(row.state, 0) + 1
     return counts
 
+
+#: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
+DECIDE_RESERVE_SECONDS = 5.0
 
 #: How long a signal may stay ``new`` before :func:`recheck_new` decides it.
 UNDECIDED_GRACE = timedelta(minutes=10)

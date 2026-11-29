@@ -74,7 +74,7 @@ async def _case_expiry(_deadline: float) -> None:
 
 
 async def _new_signal_recheck(deadline: float) -> None:
-    """#2530 and #2542: the signals left ``new`` past the grace, then the failed software reads, decided again."""
+    """#2530: the signals left ``new`` past the grace, decided."""
     from app.core.database import async_session
     from app.services import ctem_scope_gate_store
 
@@ -84,6 +84,20 @@ async def _new_signal_recheck(deadline: float) -> None:
         undecided = await ctem_scope_gate_store.drain_new(db, deadline=deadline)
         if undecided:
             logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
+
+
+async def _lookup_retry(deadline: float) -> None:
+    """#2542, #2829: the failed software and fix reads, decided again; #3044: on a pass of its own.
+
+    It ran after :func:`_new_signal_recheck` under the same deadline, which the drain of ``new``
+    signals spent, so every retried row was deferred and the same oldest rows came back forever.
+    """
+    from app.core.database import async_session
+    from app.services import ctem_scope_gate_store
+
+    if await _paused():
+        return
+    async with async_session() as db:
         retried = await ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline)
         await db.commit()
         if retried:
@@ -224,6 +238,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
     ("case expiry", _case_expiry),
     ("new-signal recheck", _new_signal_recheck),
+    ("lookup retry", _lookup_retry),
     ("signal inbox", _signal_inbox),
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),

@@ -1072,7 +1072,26 @@ def version_in_reference(
         return True
     if len(bounds) == 1 and bounds[0][0] == "=" and contains_word(bounds[0][1].lower(), str(label or "").lower()):
         return True
-    return any(all(_satisfies(str(v), op, version) for op, version in bounds) for v in installed)
+    if any(all(_satisfies(str(v), op, version) for op, version in bounds) for v in installed):
+        return True
+    # #3044: a reference naming exact versions only (an old affected-version CPE such as
+    # ``google chrome 6.0.425.0``) that no installed version matches says nothing of the running
+    # one: with the CVE's fix known, an installed version below it is the affected version.
+    if all(op in {"=", "=="} for op, _ in bounds):
+        return below_fix(installed, fixed_version)
+    return False
+
+
+def below_fix(installed: Iterable[str], fixed_version: str | Sequence[str] | None) -> bool:
+    """Whether one *installed* version is below the CVE's fix (#2747), each branch on its own fix (#2777)."""
+    from app.services.ctem_fixed_version import compare_versions
+
+    fixes = _fix_list(fixed_version)
+    if not fixes:
+        return False
+    if len(fixes) > 1:
+        return any(below_branch_fix(str(v), fixes) for v in installed)
+    return any((compare_versions(str(v), fixes[0]) or 0) < 0 for v in installed)
 
 
 def _fix_list(fixed_version: Any) -> list[str]:
