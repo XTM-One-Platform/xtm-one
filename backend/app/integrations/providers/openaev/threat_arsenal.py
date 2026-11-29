@@ -442,6 +442,26 @@ def _normalize_carried_output_parsers(parsers: object) -> object:
     return parsers
 
 
+def _action_payload_id(action: Any) -> str:
+    payload = action.get("action_payload") if isinstance(action, dict) else None
+    return str(payload.get("payload_id") or "") if isinstance(payload, dict) else ""
+
+
+def _new_payload_version_line(before: Any, after: Any) -> str:
+    """A line naming the new payload version an update saved (xtm-one #3092).
+
+    With its catalogue preview on, OpenAEV saves a content change of a local
+    payload as a new version and moves the action to it: the old payload is
+    kept unchanged. Empty when the action still runs the same payload.
+    """
+    old_id, new_id = _action_payload_id(before), _action_payload_id(after)
+    if not old_id or not new_id or old_id == new_id:
+        return ""
+    return (
+        f"Saved as a new payload version: the action now runs payload {new_id}; payload {old_id} is kept unchanged.\n"
+    )
+
+
 def _merge_update_body(
     current: dict, changes: dict, *, require_domain: bool = True
 ) -> tuple[dict, str]:
@@ -1610,7 +1630,8 @@ def register(
             )
             if gerr:
                 return gerr
-            merged, merr = _merge_update_body(current_resp.json(), body)
+            current_action = current_resp.json() if current_resp is not None else {}
+            merged, merr = _merge_update_body(current_action, body)
             if merr:
                 return merr
             if (
@@ -1625,8 +1646,11 @@ def register(
             )
             if err:
                 return err
-            return "Updated threat arsenal action.\n" + _fmt_arsenal_action(
-                resp.json(), base_url, detailed=True
+            answered = resp.json() if resp is not None else {}
+            return (
+                "Updated threat arsenal action.\n"
+                + _new_payload_version_line(current_action, answered)
+                + _fmt_arsenal_action(answered, base_url, detailed=True)
             )
 
         if action == "fork":
