@@ -22493,5 +22493,10 @@
   "Not in the inventory: sync OpenAEV asset groups to see its assets": "インベントリにありません。資産を表示するには OpenAEV の資産グループを同期してください",
   "The OpenAEV asset group a validation runs on when a person chooses a sample on a broad case. A case with a short list of assets is validated on its own assets. Without a group, the agent samples 3 assets of the platform.": "広範なケースで担当者がサンプルを選んだときに検証を実行する OpenAEV の資産グループです。資産の一覧が短いケースは、そのケース自身の資産で検証されます。グループがない場合、エージェントはプラットフォームの資産を 3 件抽出します。",
   "None: the agent samples 3 assets": "なし: エージェントが 3 件の資産を抽出します",
-  "The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one.": "インベントリにはまだ OpenAEV の資産グループがありません。上のソースから OpenAEV の資産グループを同期して選択してください。"
+  "The inventory holds no OpenAEV asset group yet. Refresh from OpenAEV to choose one.": "インベントリにはまだ OpenAEV の資産グループがありません。OpenAEV から更新して選択してください。",
+  "Refresh from OpenAEV": "OpenAEV から更新",
+  "A group created in OpenAEV since the last sync appears here after a refresh.": "前回の同期以降に OpenAEV で作成されたグループは、更新後にここに表示されます。",
+  "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}": "{count, plural, other {OpenAEV の資産グループを更新しました: 新しいグループ # 件}}",
+  "OpenAEV asset groups were not refreshed": "OpenAEV の資産グループは更新されませんでした",
+  "Scope not recorded (groups: {groups})": "範囲は記録されていません (グループ: {groups})"
 }
