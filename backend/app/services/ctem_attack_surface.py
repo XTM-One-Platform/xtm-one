@@ -34,6 +34,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -145,6 +146,7 @@ class Baseline:
     last_seen_at: datetime
     signalled: tuple[str, ...] = ()
     ip: str = ""
+    dns_target: str = ""
 
 
 @dataclass(frozen=True)
@@ -603,7 +605,12 @@ def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
     ports = tuple(f"{p.get('port')}/{p.get('transport') or 'tcp'}" for p in (row.ports or []) if isinstance(p, dict))
     seen = row.last_seen_at if row.last_seen_at.tzinfo else row.last_seen_at.replace(tzinfo=UTC)
     return Baseline(
-        host=row.host, ports=ports, last_seen_at=seen, signalled=tuple(row.signalled or []), ip=row.ip or ""
+        host=row.host,
+        ports=ports,
+        last_seen_at=seen,
+        signalled=tuple(row.signalled or []),
+        ip=row.ip or "",
+        dns_target=row.dns_target or "",
     )
 
 
@@ -704,6 +711,9 @@ async def run_pass(
         counts=counts,
     )
     counts["new_host_withheld"] = len(withheld)
+    if withheld:
+        # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
+        counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
     counts["out_of_scope"] = len(out_of_scope)
     if unread:
         counts["unread_scopes"] = len(unread)
@@ -873,7 +883,9 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
     at = now or datetime.now(UTC)
     rows = await _baseline(db, primary.id)
     declared = _declared(profile)
-    findings: list[Finding] = []
+    # #2969: every undeclared, in-scope host the latest pass saw comes back too, not only the held keys.
+    from_baseline = await baseline_findings(db, primary.id, profile, rows=rows)
+    findings: list[Finding] = list(from_baseline)
     for row in rows.values():
         marks = [k for k in row.signalled or [] if k.startswith(REARM_PREFIX)]
         if not marks:
@@ -891,13 +903,14 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
         if extra:
             row.ports = [*(row.ports or []), *extra]
         row.signalled = [k for k in row.signalled or [] if not k.startswith(REARM_PREFIX)]
-    counts: dict[str, Any] = {"recorded": 0, "held": len(findings)}
+    findings = list({f.dedupe_key: f for f in findings}.values())
+    counts: dict[str, Any] = {"recorded": 0, "held": len(findings), "baseline": len(from_baseline)}
     pending = await _record_findings(
         db,
         organization_id=primary.id,
         findings=findings,
         rows=rows,
-        provider=next((r.source_provider for r in rows.values() if r.source_provider), "attack_surface"),
+        provider=_baseline_provider(rows),
         at=at,
         excluded=parse_excluded(profile),
         seen_by={},
@@ -905,6 +918,106 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
     )
     await db.flush()
     return {"counts": counts, "pending": pending}
+
+
+def _baseline_provider(rows: dict[str, CtemSurfaceObservation]) -> str:
+    return next((r.source_provider for r in rows.values() if r.source_provider), "attack_surface")
+
+
+def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], ranges: list[str]) -> Finding | None:
+    """The path 7 drift of one baseline host that holds no new-host key (no I/O, #2969).
+
+    A host joins the baseline silently when its new-host signal is withheld (no previous pass,
+    a partial read, a provider date) or when a purge deleted its signal before re-arm marks
+    existed: ``diff`` then treats it as known forever. Raised again only when it is in scope,
+    undeclared, resolves (a dangling name is path 6) and holds neither its key nor a mark; the
+    reason is worded as a normal pass words it (#2815), its origin is machine evidence only.
+    A host that holds any drift key or mark already is on path 7 and is left as it is.
+    """
+    # A host already on path 7 (a held drift key, a new-host mark, a port mark of a drift the
+    # purge deleted) is left to the pass and to ``held_findings``: one drift per host, never two.
+    if REARM_NEW_HOST in row.signalled or any(
+        k.removeprefix(REARM_PREFIX).startswith("surface_drift:") for k in row.signalled
+    ):
+        return None
+    if not (row.ip or row.dns_target or row.ports):
+        return None
+    if not in_scope(row.host, row.ip, domains, ranges) or declared_match(declared, row.host, row.ip)[0] is not None:
+        return None
+    evidence: dict[str, Any] = {
+        "source": SOURCE,
+        "hostnames": [row.host],
+        "ports": list(row.ports),
+        "baseline": "absent",
+        "origin": REARM_ORIGIN,
+        "baseline_pass_at": row.last_seen_at.isoformat(),
+    }
+    if row.ip:
+        evidence["ips"] = [row.ip]
+    if row.dns_target:
+        evidence["dns_target"] = row.dns_target
+    return Finding(
+        "surface_drift", row.host, "a host neither declared nor seen by an earlier pass", "new_host", evidence
+    )
+
+
+async def baseline_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    profile: Any,
+    *,
+    rows: dict[str, CtemSurfaceObservation] | None = None,
+) -> list[Finding]:
+    """The drifts of the baseline hosts the latest committed pass saw (:func:`baseline_drift`).
+    Empty before the first committed pass. Pure reads."""
+    latest = await _previous_pass(db, organization_id)
+    if latest is None:
+        return []
+    rows = rows if rows is not None else await _baseline(db, organization_id)
+    declared = _declared(profile)
+    domains = list(getattr(profile, "owned_domains", []) or [])
+    ranges = list(getattr(profile, "address_ranges", []) or [])
+    out: list[Finding] = []
+    for row in rows.values():
+        base = _as_baseline(row)
+        if base.last_seen_at < latest.at:
+            continue  # not seen by the latest pass: path 6 ages it, it is not raised as present
+        found = baseline_drift(base, declared, domains, ranges)
+        if found is not None:
+            out.append(found)
+    return out
+
+
+async def reraise_baseline(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True, now: datetime | None = None
+) -> dict[str, Any]:
+    """One-off repair (#2969): raise as a drift every undeclared, in-scope baseline host the latest
+    pass saw that holds no new-host key, dated now. The caller commits and publishes ``pending``;
+    *dry_run* answers the hosts and writes nothing."""
+    from app.services import organization_context as org_context
+    from app.services.ctem_signal_sources import parse_excluded
+
+    _profile_row, profile = await org_context.current_profile(db, organization_id)
+    rows = await _baseline(db, organization_id)
+    findings = await baseline_findings(db, organization_id, profile, rows=rows)
+    hosts = sorted(f.host for f in findings)
+    answer: dict[str, Any] = {"dry_run": dry_run, "hosts_found": len(hosts), "hosts": hosts[:200]}
+    if dry_run:
+        return answer
+    counts: dict[str, Any] = {"recorded": 0}
+    pending = await _record_findings(
+        db,
+        organization_id=organization_id,
+        findings=findings,
+        rows=rows,
+        provider=_baseline_provider(rows),
+        at=now or datetime.now(UTC),
+        excluded=parse_excluded(profile),
+        seen_by={},
+        counts=counts,
+    )
+    await db.flush()
+    return {**answer, "recorded": counts["recorded"], "excluded": counts.get("excluded", 0), "pending": pending}
 
 
 def empty_reads(statuses: dict[str, str]) -> list[str]:
@@ -964,6 +1077,9 @@ async def quiet_reasons(
             reason["code"] = "baseline"
         elif path == "surface_drift" and counts.get("new_host_withheld"):
             reason.update(code="withheld", count=int(counts["new_host_withheld"]))
+            by_reason = counts.get("new_host_withheld_by_reason")
+            if isinstance(by_reason, dict) and by_reason:
+                reason["reasons"] = {str(k): int(v) for k, v in by_reason.items()}
         elif path == "surface_drift":
             reason["code"] = "no_undeclared_host"
         else:
@@ -1113,7 +1229,6 @@ _SHODAN_URL = "https://api.shodan.io"
 #: ``_SHODAN_SEARCH_PAGES`` per range; a query that hits its bound is a truncated read.
 _SHODAN_DNS_PAGES = 5
 _SHODAN_SEARCH_PAGES = 3
-_SHODAN_SEARCH_PAGE_SIZE = 100
 
 
 class ShodanSurfaceReader:
@@ -1248,10 +1363,17 @@ class ShodanSurfaceReader:
                 host(name, domain).resolves = False
 
     async def _search(self, query: str, scope: str) -> list[dict[str, Any]]:
-        """Every page of the host search up to the bound; truncated when matches remain."""
+        """Every page of the host search while matches remain, up to the bound (#2969).
+
+        A short page does not end the read: Shodan answers fewer than a full page while its
+        ``total`` says more remain, so the next page is read until ``total`` is reached, a page
+        comes back empty or the bound stops it. Only a read the bound stopped with matches left
+        is truncated.
+        """
         matches: list[dict[str, Any]] = []
         total = 0
         pages = 0
+        stopped_by_bound = False
         for page in range(1, _SHODAN_SEARCH_PAGES + 1):
             params: dict[str, Any] = {"query": query, "minify": "false"}
             if page > 1:
@@ -1264,9 +1386,11 @@ class ShodanSurfaceReader:
                 total = max(total, int(data.get("total") or 0))
             except (TypeError, ValueError):
                 total = max(total, len(matches))
-            if len(batch) < _SHODAN_SEARCH_PAGE_SIZE or len(matches) >= total:
+            if not batch or len(matches) >= total:
                 break
-        truncated = len(matches) < total
+        else:
+            stopped_by_bound = True
+        truncated = stopped_by_bound and len(matches) < total
         self.coverage.append(ReadCoverage(self.provider, scope, "search", pages, len(matches), truncated=truncated))
         return matches
 

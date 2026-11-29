@@ -303,3 +303,62 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
         # The next pass that sees the host dedupes on the re-raised key: nothing twice.
         again = await surface.run_pass(session, organization_id=world["org"], profile=profile, reader=_Reader())
         assert again["counts"].get("surface_drift", 0) == 0
+
+
+async def test_a_purge_resync_raises_the_silent_baseline_hosts_as_drifts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2969: undeclared hosts that joined the baseline silently (withheld, or whose signal an older purge
+    deleted) hold no key: the purge resync raises each as a drift again, once, and the next pass dedupes."""
+
+    profile = oc.parse_profile({"owned_domains": ["corp.example"], "attack_surface": {"enabled": True}})
+    hosts = ["a.corp.example", "b.corp.example", "c.corp.example"]
+
+    class _Reader:
+        provider = "shodan"
+
+        async def observe(self, domains: list[str], ranges: list[str]) -> list[surface.Observation]:
+            return [surface.Observation(host=h, ip="203.0.113.30", ports=[surface.Port(443)]) for h in hosts]
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session, signals=1)
+        # The first pass sets the baseline silently: no previous pass, no path 7.
+        first = await surface.run_pass(
+            session, organization_id=world["org"], profile=profile, reader=_Reader(), now=NOW
+        )
+        await session.commit()
+        assert first["counts"].get("surface_drift", 0) == 0
+
+        async def _profile(db: Any, organization_id: Any) -> Any:
+            return None, profile
+
+        async def _primary(db: Any) -> Any:
+            return await db.get(Organization, world["org"])
+
+        async def _no_publish(_pending: Any) -> None:
+            return None
+
+        async def _routes(**_: Any) -> dict[str, Any]:
+            return {"routes": {}}
+
+        monkeypatch.setattr(oc, "current_profile", _profile)
+        monkeypatch.setattr("app.services.organizations.get_primary", _primary)
+        monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _no_publish)
+
+        admin = await session.get(User, world["admin"])
+        status = purge.new_status(str(uuid.uuid4()), admin, resync=True)
+        done = await purge.run_job(status, world["admin"], sessions=sessions, resync=_routes)
+        assert done["state"] == "done", done["error"]
+        assert done["steps"]["resync"]["counts"]["held"]["baseline"] == 3
+        session.expire_all()
+        drift = [
+            s
+            for s in (
+                await session.execute(select(CtemSignal).where(CtemSignal.trigger_path == "surface_drift"))
+            ).scalars()
+            if s.dedupe_key.endswith(":new_host")
+        ]
+        # dev.corp.example, unseen by the latest pass, comes back only through its held port mark (#2634).
+        assert sorted(s.subject_ref for s in drift) == hosts
+        assert all("purge" not in (s.subject_label or "") for s in drift)
+
+        again = await surface.run_pass(session, organization_id=world["org"], profile=profile, reader=_Reader())
+        assert again["counts"].get("surface_drift", 0) == 0
