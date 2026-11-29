@@ -2326,6 +2326,18 @@ async def check_render(
             checks.notes.append(
                 f"The take frames were not read at the render's {render_fps:g} fps ({format_exception_message(exc)[:160]})."
             )
+    if any(f.kind == render_checks.DOUBLE_IMAGE and not f.data.get("cause") for f in checks.findings):
+        try:
+            # Each double image said with its cause, the source take or the drawing path (issue #3105).
+            from app.services.video_studio import double_take
+
+            checks.findings = await double_take.attribute_causes(
+                checks.findings, plan.document, sources=media.assets.sources, offset=offset
+            )
+        except (LeaseLostError, compositor.RenderCancelledError):
+            raise
+        except Exception as exc:  # a cause that cannot be read leaves the finding as it was
+            logger.warning("Double image cause of %s not read: %s", final_path, format_exception_message(exc))
     if scene_id and render_fps and render_fps > fps:
         try:
             # The take frames the whole render's watch reads, through its static chrome watch: a flicker the
