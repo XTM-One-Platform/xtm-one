@@ -22436,10 +22436,6 @@
   "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrija el proyecto de tickets en Configuración > Organización, o conceda a la cuenta de la integración el permiso para crear incidencias en él.",
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "La cuenta de la integración no puede crear incidencias en {project}. Concédale ese permiso en Jira o elija otro proyecto.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} no existe o no se puede leer con la cuenta de la integración. Elija otro proyecto.",
-  "The ticketing project does not exist or cannot be read: fix it in the settings": "El proyecto de ticketing no existe o no se puede leer: corríjalo en la configuración",
-  "The integration's account may not create issues in the ticketing project": "La cuenta de la integración no puede crear tickets en el proyecto de ticketing",
-  "The ticketing project could not be checked": "No se pudo comprobar el proyecto de ticketing",
-  "The ticket could not be created. Next attempt on {date}.": "No se pudo crear el ticket. Próximo intento el {date}.",
-  "The ticket could not be created.": "No se pudo crear el ticket.",
-  "Ticket not created yet": "Ticket aún no creado"
+  "Named in evidence, not in inventory": "Citados en la evidencia, ausentes del inventario",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts que una fuente cita en su evidencia y que el inventario de activos no contiene."
 }
