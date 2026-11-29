@@ -9,7 +9,8 @@ This module holds the rules, no model call:
 - :func:`parse_options`: the options the fleet built (each with its cost,
   expected loss before and after, residual risk, time to apply, and the
   pre-approved runbook it matches, when any), figures read from OpenCRQ by the
-  run with its own user's identity.
+  run with its own user's identity. Each figure names the source it was read
+  from (``sources``); a figure with none is refused, never stored (#2935).
 - :func:`decide`: whether the decision waits for a person. The gate waits when
   the fleet's level or pin says so; else, only when the organization set an
   approval threshold (``risk_appetite.approval_threshold``) and the case's
@@ -45,6 +46,10 @@ TEXT_LIMITS: dict[str, int] = {
 }
 #: What an option without figures reads when the agent gave no reason (#2174).
 NOT_PRICED_DEFAULT = "no risk figures given"
+#: The figures of an option; each one names its source in ``sources`` (#2935).
+FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after")
+#: The room of one figure source (a scenario, what-if or treatment plan reference).
+_SOURCE_LIMIT = 200
 #: The widest currency an effect line names: an ISO 4217 code is three letters (#2179).
 _WIDEST_CURRENCY = "XXX"
 
@@ -68,7 +73,7 @@ class RemediationOption:
 
     @property
     def priced(self) -> bool:
-        """Whether the option carries any risk figure."""
+        """Whether the option carries any risk figure (each one sourced, ``parse_options``)."""
         return any(v is not None for v in (self.cost, self.expected_loss_before, self.expected_loss_after))
 
 
@@ -119,8 +124,45 @@ def _field(item: dict[str, Any], name: str, key: str) -> str:
     return text
 
 
+def _sources(item: dict[str, Any], key: str) -> set[str]:
+    """The figures of *item* that name a source (#2935): ``sources`` maps a figure name to its reference."""
+    raw = item.get("sources")
+    if raw is None or raw == "":
+        return set()
+    if not isinstance(raw, dict):
+        raise DecisionInputError(f"option {key or '?'} sources must be an object keyed by figure name")
+    named: set[str] = set()
+    for name, value in raw.items():
+        text = " ".join(str(value or "").split())
+        if len(text) > _SOURCE_LIMIT:
+            raise DecisionInputError(
+                f"option {key or '?'} sources.{name} is {len(text)} characters, at most {_SOURCE_LIMIT}"
+            )
+        if text:
+            named.add(str(name))
+    return named
+
+
+def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
+    """Refuse a figure no source backs (#2935), before any gate or threshold is read.
+
+    A cost or an expected loss is what a risk quantification tool returned for this
+    option (a scenario run, a what-if, a treatment plan). An estimate would be
+    recorded as priced, could decide the case by policy under the approval
+    threshold and would show a risk reduction nobody computed.
+    """
+    missing = [name for name in FIGURES if getattr(option, name) is not None and name not in sourced]
+    if missing:
+        raise DecisionInputError(
+            f"option {option.key} gives {', '.join(missing)} with no source. Name the risk quantification "
+            f"scenario, what-if or treatment plan each figure was read from in sources (sources.{missing[0]}), "
+            "or leave the figure out and say why in not_priced_reason: the card then shows it as not priced. "
+            "Never estimate a cost or an expected loss"
+        )
+
+
 def parse_options(raw: Any) -> list[RemediationOption]:
-    """The options as given, checked: 1 to 6, unique keys, a label each, figures as numbers."""
+    """The options as given, checked: 1 to 6, unique keys, a label each, figures as sourced numbers."""
     if not isinstance(raw, list) or not raw:
         raise DecisionInputError("options must list at least one remediation option")
     if len(raw) > MAX_OPTIONS:
@@ -151,6 +193,7 @@ def parse_options(raw: Any) -> list[RemediationOption]:
                 not_priced_reason=_field(item, "not_priced_reason", key),
             )
         )
+        _check_sourced(out[-1], _sources(item, key))
         _check_effect_room(out[-1])
         _check_readable(out[-1])
     return out
@@ -316,7 +359,7 @@ def decide(
 def _money(value: float | None, currency: str = "") -> str:
     """A figure in words, with the organization's currency when the profile names one (#1598)."""
     if value is None:
-        return "unknown"
+        return "not priced"
     return f"{value:,.0f} {currency}" if currency else f"{value:,.0f}"
 
 
@@ -338,11 +381,14 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
         # Nothing to print as figures: say why, never "cost unknown" three times (#2174).
         parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
     elif figures:
+        # Per figure (#2935): a figure left out reads "not priced", never an invented reduction.
         parts.append(f"cost {_money(option.cost, currency)}")
         parts.append(
             f"expected loss {_money(option.expected_loss_before, currency)} before, "
             f"{_money(option.expected_loss_after, currency)} after"
         )
+        if option.not_priced_reason and None in (option.cost, option.expected_loss_before, option.expected_loss_after):
+            parts.append(f"not priced: {option.not_priced_reason}")
     if option.residual_risk:
         parts.append(f"residual risk {option.residual_risk}")
     if option.time_to_apply:

@@ -36,6 +36,12 @@ export const EVALUATION_TERMS = {
   baselineAgent:
     "The evaluation's reference agent, marked so the other agents can be compared with it. One agent per evaluation is the baseline; it changes no score.",
   baselineRun: "A run of the evaluation's baseline agent, its reference agent for comparisons.",
+  // A bare model (#2508): the evaluation's own subject, beside its agents.
+  bareModel:
+    "A model given each entry's prompt and files and nothing else, as a person would in a chat: no persona, tool, knowledge base or memory. It runs on every model of the evaluation, so each agent reads beside the same model bare.",
+  // Imported answers (#2508): collected outside the platform, never run.
+  importedAnswers:
+    "Imported answers are collected by hand in a vendor's chat application, with its own instructions and tools, then imported: each import is scored like a run.",
 
   // Prediction reuse (`services/evaluation/fingerprint.py`).
   predictionReuse:

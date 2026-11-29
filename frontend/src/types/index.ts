@@ -8332,6 +8332,8 @@ export interface Evaluation {
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
+  /** Bare models (#2508): the entry's prompt and files handed to a model, nothing else; never in `agent_ids`. */
+  external_subjects?: EvaluationExternalSubject[];
   /** Per-agent prediction extractors (#3290). Absent = score the raw output. */
   agent_extractors?: Record<string, ExtractorSpec> | null;
   agents: {
@@ -8434,16 +8436,46 @@ export interface MetricExclusion {
 }
 
 /** The mode an evaluation run executed in, as the run recorded it. */
-type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm";
+type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_model" | "imported";
+
+/** One entry an import of answers can answer (#2508), named by its dataset and position. */
+export interface AnswerSheetEntry {
+  dataset_id: string;
+  dataset_name: string;
+  position: number;
+  description: string | null;
+  input_prompt: string;
+  files: { id: string; filename: string }[];
+}
+
+/**
+ * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
+ * model of the evaluation: each entry's prompt and files, its own system prompt
+ * when set, no persona, tool, knowledge base or memory. Its system prompt and
+ * temperature are fixed at creation.
+ */
+export interface EvaluationExternalSubject {
+  id: string;
+  /** `imported_answers`: answers collected outside the platform, imported by hand; never run. */
+  kind: "bare_model" | "imported_answers";
+  name: string;
+  system_prompt: string | null;
+  /** `null`: the vendors' default, 1.0. */
+  temperature: number | null;
+  tags?: Record<string, string> | null;
+  is_baseline?: boolean;
+}
 
 export interface EvaluationRun {
   id: string;
   evaluation_id: string;
   evaluation_name: string;
-  /** The subject (#8257): an agent, or a flow (`flow_id`); `agent_name` names either. */
+  /** The subject (#8257, #2508): an agent, a flow (`flow_id`) or a bare model
+   *  (`external_subject_id`); `agent_name` names any of them. */
   agent_id: string | null;
   flow_id?: string | null;
-  subject_kind?: "agent" | "flow";
+  external_subject_id?: string | null;
+  subject_kind?: "agent" | "flow" | "external";
   agent_name: string;
   agent_slug: string;
   agent_user_name: string | null;

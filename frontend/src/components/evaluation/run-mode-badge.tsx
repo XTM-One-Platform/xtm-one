@@ -22,25 +22,43 @@ import { cn } from "@/lib/utils";
 import { type RecordedRunMode, runModeBadges } from "./run-mode";
 
 /**
- * A run's recorded mode: **LLM Only** when it ran in LLM Only, and how
- * many of its entries fell back to LLM Only (older runs only). Nothing otherwise.
+ * A run's recorded mode: **LLM Only** when it ran in LLM Only, **Bare model**
+ * for a bare model's run, **Imported answers** for answers imported by hand,
+ * and how many of its entries fell back to LLM Only
+ * (older runs only). Nothing otherwise.
  */
 export function RunModeBadge({ run, className }: { run: RecordedRunMode; className?: string }) {
   const { t_i18n } = useFormatter();
-  const { llmOnly, fallbackEntries } = runModeBadges(run);
-  if (!llmOnly && fallbackEntries === 0) return null;
+  const { llmOnly, bareModel, imported, fallbackEntries } = runModeBadges(run);
+  if (!llmOnly && !bareModel && !imported && fallbackEntries === 0) return null;
   const { llmOnly: llmOnlyStyle, fallback: fallbackStyle } = RUN_MODE_BADGE_CONFIG;
+  // One call to the model, styled alike: with the agent's persona (LLM Only) or the entry alone (a bare model).
+  const singleCall = imported
+    ? {
+        label: t_i18n("Imported answers"),
+        note: t_i18n("These answers were collected outside the platform and imported by hand; nothing ran here, so no performance is measured."),
+      }
+    : bareModel
+    ? {
+        label: t_i18n("Bare model"),
+        note: t_i18n(
+          "Only the entry's prompt and files were sent to the model, as a person would in a chat: no persona, tool or knowledge base.",
+        ),
+      }
+    : llmOnly
+      ? {
+          label: t_i18n("LLM Only"),
+          note: t_i18n(
+            "Only the agent's persona and the entry were sent to the model. Its handovers, tools and knowledge bases did not run.",
+          ),
+        }
+      : null;
   return (
     <>
-      {llmOnly && (
-        <InfoLabel
-          className="inline-flex shrink-0"
-          content={t_i18n(
-            "Only the agent's persona and the entry were sent to the model. Its handovers, tools and knowledge bases did not run.",
-          )}
-        >
+      {singleCall && (
+        <InfoLabel className="inline-flex shrink-0" content={singleCall.note}>
           <Badge className={cn("shrink-0 text-[9px]", llmOnlyStyle.color, llmOnlyStyle.bg, className)}>
-            {t_i18n("LLM Only")}
+            {singleCall.label}
           </Badge>
         </InfoLabel>
       )}

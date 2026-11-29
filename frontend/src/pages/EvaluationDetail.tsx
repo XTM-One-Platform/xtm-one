@@ -69,6 +69,7 @@ import { EvaluationExtractorCard } from "@/components/evaluation/evaluation-extr
 import { OverallScoreComposition } from "@/components/evaluation/metric-selector";
 import { MetricName } from "@/components/evaluation/metric-name";
 import { EvaluationAgentPickerCard } from "@/components/evaluation/evaluation-agent-picker-card";
+import { EvaluationBareModelCard } from "@/components/evaluation/evaluation-bare-model-card";
 import { EvaluationModelPickerCard, ModelActiveLabel } from "@/components/evaluation/evaluation-model-picker-card";
 import { EvaluationSettingsCard } from "@/components/evaluation/evaluation-settings-card";
 import { RunModeBadge } from "@/components/evaluation/run-mode-badge";
@@ -150,7 +151,7 @@ import {
   seriesEncoding,
 } from "@/lib/constants";
 import type { HeadlineDef, SeriesEncoding } from "@/lib/constants";
-import type { CorrelationKey, EvaluationFamily, EvaluationPlaceboConfig, ExtractorSpec, FamilyInfo, FieldScoringOverrides, HeadlineTrendKey, LinkedDataset } from "@/types";
+import type { CorrelationKey, EvaluationExternalSubject, EvaluationFamily, EvaluationPlaceboConfig, ExtractorSpec, FamilyInfo, FieldScoringOverrides, HeadlineTrendKey, LinkedDataset } from "@/types";
 import { FIELD_SCORING_MODES, type FieldScoringMode } from "@/types";
 import {
   LineChart,
@@ -2376,6 +2377,7 @@ function ConfigTab({
     disabled_model_ids: string[];
     unavailable_model_ids?: string[];
     agent_ids: string[];
+    external_subjects?: EvaluationExternalSubject[];
     placebo_config?: EvaluationPlaceboConfig | null;
   };
   canManage: boolean;
@@ -2873,6 +2875,14 @@ function ConfigTab({
         editing={editing}
         onAdd={handleAddAgent}
         onRemove={handleRemoveAgent}
+      />
+
+      {/* Bare models (#2508): the entry alone, handed to a model */}
+      <EvaluationBareModelCard
+        evaluationId={evaluation.id}
+        subjects={evaluation.external_subjects ?? []}
+        canManage={canManage}
+        editing={editing}
       />
 
       {/* Agent tags & baseline */}

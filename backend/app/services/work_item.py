@@ -2283,6 +2283,12 @@ async def create_work_item(
 
     # The sources the reader opens, from the item's own text when the agent gave none (#834).
     structured_ask = with_source_links(normalize_ask(ask), description, payload)
+    due_warning: str | None = None
+    if needs_human:
+        from app.services.decision_ask import ask_with_due_deadline
+
+        # One deadline per decision: an earlier due date is the card's "answer needed by" (#2924).
+        structured_ask, due_warning = ask_with_due_deadline(structured_ask, _parse_due(due_at))
     if require_person_ask and needs_human:
         from app.services.work_item_ask import refuse_incomplete_person_ask
 
@@ -2329,7 +2335,7 @@ async def create_work_item(
     from app.services.work_item_ask import cut_warnings
 
     # A text the card's caps cut is said to the writer, never lost silently (#2778).
-    ask_warnings: list[str] = cut_warnings(ask) if structured_ask else []
+    ask_warnings: list[str] = [*(cut_warnings(ask) if structured_ask else []), *([due_warning] if due_warning else [])]
 
     async with async_session() as db:
         # A target outside the fleet of its owner or creator is refused.
@@ -3083,6 +3089,16 @@ async def update_work_item(
                 # (a keep-waiting answer included) no longer stands, so the item waits
                 # for the person again in the list, its count and the inbox (#2500).
                 item.payload = _without_answer(item.payload)
+        if (due_at is not None or ask is not None) and getattr(item, "needs_human", None):
+            from app.services.decision_ask import ask_with_due_deadline
+
+            # One deadline per decision: an earlier due date is the card's "answer needed by" (#2924).
+            # An ask.deadline written without a due_at and brought back to the stored
+            # earlier due date is said to the writer, never reverted silently.
+            deadline_written = due_at is None and isinstance(new_ask, dict) and bool(new_ask.get("deadline"))
+            item.ask, due_warning = ask_with_due_deadline(item.ask, item.due_at, deadline_written=deadline_written)
+            if due_warning:
+                ask_warnings.append(due_warning)
         if item.status != "blocked" and previous_status == "blocked":
             # No longer blocked: what it waited for no longer applies. An item put
             # back to work keeps the pull requests it still waited for, so a

@@ -87,6 +87,7 @@ def compute_input_fingerprint(
     placebo: dict | None = None,
     flow_id: Any = None,
     flow_version: int | None = None,
+    external_subject: dict | None = None,
 ) -> str:
     """Compute the SHA-256 reuse fingerprint for one entry within a run.
 
@@ -118,11 +119,17 @@ def compute_input_fingerprint(
     ``flow_id`` and ``flow_version`` name a flow subject (#8257) in place of the
     agent: every save of a flow writes a new version. Left out for an agent,
     whose fingerprint is unchanged.
+
+    ``external_subject`` names an external subject (#2508) in place of the
+    agent: its id and what shapes its answer (a bare model's system prompt and
+    temperature), as ``{"id", "system_prompt", "temperature"}``.
     """
     mode = execution_mode or "full_loop"
     subject: dict[str, Any] = (
         {"flow_id": str(flow_id), "flow_version": flow_version}
         if flow_id is not None
+        else {"external_subject": _canonical(external_subject)}
+        if external_subject is not None
         else {"agent_id": str(agent_id)}
     )
     payload: dict[str, Any] = {
