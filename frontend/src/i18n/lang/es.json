@@ -20481,6 +20481,7 @@
   "Attached on {date}": "Vinculado el {date}",
   "Attached the treatment plan": "Vinculó el plan de tratamiento",
   "A plan exists in OpenCRQ: restricted to OpenCRQ readers": "Existe un plan en OpenCRQ: restringido a los lectores de OpenCRQ",
+  "Expected loss": "Pérdida esperada",
   "Payout created or updated": "Pago creado o actualizado",
   "Payout newly owed": "Pago recién adeudado",
   "Payout resolved": "Pago liquidado",
@@ -22498,5 +22499,18 @@
   "A group created in OpenAEV since the last sync appears here after a refresh.": "Un grupo creado en OpenAEV desde la última sincronización aparece aquí tras una actualización.",
   "{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}": "{count, plural, =0 {Grupos de activos de OpenAEV actualizados: ningún grupo nuevo} one {Grupos de activos de OpenAEV actualizados: # grupo nuevo} other {Grupos de activos de OpenAEV actualizados: # grupos nuevos}}",
   "OpenAEV asset groups were not refreshed": "Los grupos de activos de OpenAEV no se actualizaron",
-  "Scope not recorded (groups: {groups})": "Alcance no registrado (grupos: {groups})"
+  "Scope not recorded (groups: {groups})": "Alcance no registrado (grupos: {groups})",
+  "The expected loss risk quantification prices for the case before the fix, after its treatment plan and once the re-test passed.": "La pérdida esperada que la cuantificación del riesgo calcula para el caso antes de la corrección, tras su plan de tratamiento y una vez superada la nueva prueba.",
+  "Expected loss figures exist in OpenCRQ: restricted to OpenCRQ readers": "Existen cifras de pérdida esperada en OpenCRQ: restringidas a los lectores de OpenCRQ",
+  "Before the fix": "Antes de la corrección",
+  "Not priced yet": "Aún sin cuantificar",
+  "After the re-test": "Tras la nueva prueba",
+  "After the plan (simulated)": "Tras el plan (simulado)",
+  "Re-priced on {date}": "Recalculado el {date}",
+  "Known once a treatment plan is simulated": "Se conoce una vez simulado un plan de tratamiento",
+  "Loss avoided": "Pérdida evitada",
+  "Known once the re-test passes and the scenarios are re-priced": "Se conoce una vez superada la nueva prueba y recalculados los escenarios",
+  "In {currency}, as OpenCRQ priced them": "En {currency}, como los cuantificó OpenCRQ",
+  "Open the scenario in OpenCRQ": "Abrir el escenario en OpenCRQ",
+  "Recorded the expected loss": "Registró la pérdida esperada"
 }
