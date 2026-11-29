@@ -863,6 +863,72 @@ def _default_regex_groups(element: dict[str, Any], canonical: str, *, refuse_mul
     return None
 
 
+#: The fields OpenAEV's processor of each multi-field finding type reads, and
+#: the ones its ``validate`` requires (each tuple: at least one of its fields).
+#: StructuredOutputUtils.buildStructuredJsonNode fills a field only from the
+#: regex groups whose ``regex_group_field`` equals its key, so a group named
+#: anything else fills nothing and the match is dropped (#3078).
+_OBJECT_FINDING_FIELDS: dict[str, tuple[frozenset[str], tuple[tuple[str, ...], ...]]] = {
+    "cve": (frozenset({"asset_id", "id", "host", "severity"}), (("id",), ("host",), ("severity",))),
+    "credentials": (
+        frozenset({"asset_id", "username", "password", "hash", "host"}),
+        (("username",), ("password", "hash")),
+    ),
+    "portscan": (frozenset({"asset_id", "host", "port", "service"}), (("host",), ("port",), ("service",))),
+    "vulnerability": (
+        frozenset({"asset_id", "name", "status", "details", "host"}),
+        (("name",), ("status",)),
+    ),
+    "share": (frozenset({"asset_id", "share_name", "permissions", "host"}), (("share_name",), ("permissions",))),
+    "password_policy": (frozenset({"asset_id", "key", "value", "host"}), (("key",), ("value",))),
+}
+
+
+def _check_object_group_fields(element: dict[str, Any], canonical: str) -> str | None:
+    """Refuse a finding element whose groups never fill what OpenAEV validates.
+
+    A group field is matched case-insensitively and rewritten to OpenAEV's key;
+    a field the type does not know, or a required field no group fills, is
+    refused with the fields to map: OpenAEV would drop every match, record no
+    finding and, for ``cve``, score the vulnerability expectation "Not
+    vulnerable" on a vulnerable host (#3078). An element without any group, or
+    not a finding, is left to the caller. Returns an error string, else ``None``.
+    """
+    spec = _OBJECT_FINDING_FIELDS.get(canonical)
+    if spec is None or element.get("contract_output_element_is_finding") is False:
+        return None
+    groups = element.get("contract_output_element_regex_groups")
+    if not isinstance(groups, list) or not groups:
+        return None
+    known, required = spec
+    example, needed = _MULTI_FIELD_OUTPUT_TYPES[canonical]
+    filled: set[str] = set()
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        raw = str(grp.get("regex_group_field") or "").strip()
+        field = raw.lower()
+        if field not in known:
+            return (
+                f"output parser element typed '{canonical}' maps a regex group to "
+                f"the field '{raw}', which OpenAEV's '{canonical}' finding does not "
+                f"have: the match would be dropped and no finding recorded. Name "
+                f"each group after a field ({', '.join(sorted(known))}); it needs "
+                f'{needed}, e.g. "fields": {example}.'
+            )
+        grp["regex_group_field"] = field
+        filled.add(field)
+    missing = [" or ".join(choice) for choice in required if not filled.intersection(choice)]
+    if missing:
+        return (
+            f"output parser element typed '{canonical}' fills no group for "
+            f"{', '.join(missing)}: OpenAEV drops a '{canonical}' match without "
+            f"{needed}, so no finding would be recorded. Capture each one in the "
+            f'rule and map it, e.g. "fields": {example}.'
+        )
+    return None
+
+
 def _lift_flat_parser_element(parser: dict) -> dict | None:
     """Lift a legacy FLAT parser into one nested element, else ``None``.
 
@@ -1122,7 +1188,9 @@ def _normalize_output_parsers(body: dict) -> str | None:
                                 "'fields' map (e.g. {\"username\": 1})."
                             )
                         grp["regex_group_index_values"] = _fmt_group_index(gidx)
-                group_err = _default_regex_groups(element, canonical, refuse_multi_field=False)
+                group_err = _default_regex_groups(
+                    element, canonical, refuse_multi_field=False
+                ) or _check_object_group_fields(element, canonical)
                 if group_err:
                     return group_err
 
@@ -1268,7 +1336,8 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
         if groups:
             element["contract_output_element_regex_groups"] = groups
         lowered = ftype.strip().lower()
-        group_err = _default_regex_groups(element, _CONTRACT_OUTPUT_TYPE_ALIASES.get(lowered, lowered))
+        canonical = _CONTRACT_OUTPUT_TYPE_ALIASES.get(lowered, lowered)
+        group_err = _default_regex_groups(element, canonical) or _check_object_group_fields(element, canonical)
         if group_err:
             return [], f"findings[{idx}]: {group_err}"
         if mode not in by_mode:
