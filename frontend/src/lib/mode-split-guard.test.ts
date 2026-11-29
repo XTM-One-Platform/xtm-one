@@ -76,6 +76,7 @@ const MODE_READERS: Record<string, [ModeClass, string]> = {
   "pages/xtm-one/ctem/CaseWorkCard.tsx": ["domain content", "the case work card offers the built-in CTEM loop setup in XTM One mode only (#1266)"],
   "pages/settings/HealthModuleAnalystBlock.tsx": ["domain content", "Module Analyst spend limits of Platform Health (OpenCTI, OpenAEV, OpenCRQ modules); Copilot mode has no module"],
   "pages/settings/HealthModuleThresholdsBlock.tsx": ["domain content", "OpenCTI / OpenAEV module thresholds of Platform Health; Copilot mode has no module"],
+  "pages/settings/HealthStatusBlock.tsx": ["domain content", "the 'Platform Health for the modules' switch (OpenCTI, OpenAEV, OpenCRQ) of the Status group; Copilot mode has no module"],
   "pages/settings/HealthRunAsBlock.tsx": ["domain content", "'Run checks as' user of the Platform Health module checks (OpenCTI, OpenAEV, OpenCRQ modules); Copilot mode has no module (#1351)"],
   "pages/settings/OrganizationSection.tsx": ["domain content", "Copilot mode keeps the Identity card alone: risk appetite, ticketing and CTEM case sync are CTEM inputs, and no fields-not-filled banner (#1690)"],
   "pages/settings/ParametersSection.tsx": ["domain content", "XTM Hub registration card; Reset onboarding card (guided setup, XTM One mode only); edition badge (licence)"],

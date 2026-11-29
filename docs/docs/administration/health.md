@@ -29,21 +29,30 @@ The settings are one section. A bar at its top (**On this page**) jumps to its f
 
 | Group | Blocks |
 |---|---|
-| Status and scope | Status (enable, name), run-as user (XTM One modes), scope |
-| Spend limits | Budget, analysis, Module Analyst (XTM One modes) |
-| Health checks | Schedule, signals, module thresholds, durations, dry-run |
-| Alerts | Alert emails |
+| Status and scope | Status (every switch), run-as user (XTM One modes), name, scope |
+| Spend limits | Budget, analysis ceilings, Module Analyst ceilings (XTM One modes) |
+| Health checks | Schedule, signals, module thresholds, durations |
+| Alerts | Alert email recipients, severity and delivery |
+
+The **Status** block comes first and holds every switch that decides whether something runs, each on one line with the reason it cannot run when a prerequisite is missing. The detail of each one stays in the groups below. Each line has its own link (`#health-settings-xtm-one`, `#health-settings-modules`, `#health-settings-analysis`, `#health-settings-alert-emails`, `#health-settings-dry-run`); a module card whose analysis is off offers **Turn on the analysis**, which opens its line.
+
+| Switch | What it turns on | When it cannot run |
+|---|---|---|
+| Platform Health for XTM One | The supervision of agents, fleets and flows: schedules, signals and proposals. Its line also says how many schedule cycles are on. | Off: the module investigation and the analysis do not run either. |
+| Platform Health for the modules (XTM One modes) | The Module Analyst: a read-only investigation of OpenCTI, OpenAEV and OpenCRQ (see [Module Analyst spend limits](#module-analyst-spend-limits)). The checks the modules push are shown whatever it says. | Platform Health for XTM One off, or no run-as user set. |
+| Analyse the findings | The routing model's explanation of the findings (see [Analysis](#analysis)). | AI off on the platform, no routing model, or a ceiling left empty; the line links to the setting to fix. |
+| Send alert emails | The alert emails of the Alerts group. | The platform email (SMTP) is not configured. |
+| Log every write instead of executing it | Dry-run: every write of every Platform Health agent is logged instead of executed. | Never blocked. |
 
 | Block | What it sets |
 |---|---|
 | Run agentic checks as | The user the agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module as (XTM One modes, see [Run agentic checks as](#run-agentic-checks-as)). |
-| Enable, name, scope, budget | Whether Platform Health works, the name the entry points and refusals use, which agents and flows it supervises among those their managers enrolled (all of them, or a list), and its budget per cycle and per month, in tokens and in dollars. |
-| Analysis | Whether the routing model explains the findings, and its hard ceilings per day and per month, in tokens and in dollars (see [Analysis](#analysis)). |
+| Name, scope, budget | The name the entry points and refusals use, which agents and flows it supervises among those their managers enrolled (all of them, or a list), and its budget per cycle and per month, in tokens and in dollars. |
+| Analysis | The hard ceilings of the routing model's explanation of the findings per day and per month, in tokens and in dollars (see [Analysis](#analysis)). |
 | Schedule | When each fleet-wide cycle starts, as a cron expression in the time zone chosen: memory consolidation (default every night at 02:00), quality review (Mondays 03:00), flow review (Mondays 04:00) and the weekly digest (Mondays 07:00). Each can be switched off. A schedule never fires at start-up: it first fires at its next occurrence. |
 | Signals | The thresholds below, each with its own switch. |
-| Alert emails | Off by default. On, Platform Health emails the recipients named (up to 20) from the platform sender: one email per critical finding as soon as a health pass opens it, once per finding, and one digest a day (UTC) of the open findings at or above the minimum severity, sent only when there is at least one. Each of the two can be switched off. Nothing is sent while the platform email (SMTP) is not configured; no model call. |
+| Alert emails | Off by default (switch in Status). On, Platform Health emails the recipients named (up to 20) from the platform sender: one email per critical finding as soon as a health pass opens it, once per finding, and one digest a day (UTC) of the open findings at or above the minimum severity, sent only when there is at least one. Each of the two can be switched off. Nothing is sent while the platform email (SMTP) is not configured; no model call. |
 | Durations | How long an applied proposal is watched for a regression (7 days), how long a flow that replaces an assignment runs in shadow first (3 days), how long it is watched after the switch (7 days), and how many shadow runs it needs (5). |
-| Dry-run | Every write of every Platform Health agent is logged instead of executed: memory changes, proposals, sandbox copies. Digests count what was logged. |
 
 ### Spend limits locked by default
 

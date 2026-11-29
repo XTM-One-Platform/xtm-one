@@ -68,6 +68,7 @@ const SURFACES: Readonly<Record<string, Audience>> = {
   /* The run-as picker: also rendered by the CTEM setup dialog; it draws no link, so it is held to the stricter rule. */
   "pages/settings/HealthRunAsBlock.tsx": { kind: "any" },
   "pages/settings/HealthSection.tsx": { kind: "admin-via", via: "pages/Settings.tsx" },
+  "pages/settings/HealthStatusBlock.tsx": { kind: "admin-via", via: "pages/settings/HealthSection.tsx" },
   "pages/settings/HealthTriggerBlocks.tsx": { kind: "admin-via", via: "pages/settings/HealthSection.tsx" },
   "pages/Settings.tsx": { kind: "admin-route", route: "/settings" },
   /* Not a Health file: its critical findings notice links to /health (#101 S8b). */
@@ -80,6 +81,8 @@ const DYNAMIC: Readonly<Record<string, string>> = {
   "components/health/ImprovementsInbox.tsx": "healthTargetHref: the target's own page (tested below)",
   "components/health/ImprovementEvidence.tsx": "the evidence links the server resolves for this reader (hidden ones carry no href)",
   "pages/xtm-one/DashboardNotices.tsx": "its sharing notice opens /integrations[/<id>], a page with no route guard; not a Health link",
+  "components/health/ModuleAnalysisSummary.tsx": "HEALTH_ANALYSIS_SETTINGS_PATH: the analysis switch in Settings > Platform Health, an administrator page on an administrator surface (#2961)",
+  "pages/settings/HealthStatusBlock.tsx": "ANALYSIS_BLOCKER_LINKS: /settings/platform, /settings/ai or the spend group's anchor, administrator pages on an administrator surface",
 };
 
 /** Every non-test Health source: the components folder and the Health* pages. */
