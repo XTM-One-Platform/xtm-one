@@ -25,7 +25,8 @@ EvaluationAdapter.execute → execute_evaluation          (evaluation_engine.py)
   ▼
 execute_evaluation_run, one per run, own DB session
   │  per entry: run_agent_chat(evaluation_mode=True)    Full Loop
-  │             or one streamed model call                LLM Only
+  │             or one streamed model call                LLM Only, bare model (#2508)
+  │             or the flow run                           flow subject
   │  → extraction → metric_package (quality, performance) → LLM judge
   │  → EvaluationResult (execution_details) + evaluation_metrics rows
   ▼
