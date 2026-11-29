@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
@@ -123,7 +124,8 @@ async def test_json_export_follows_next_links_and_returns_graph_objects_unmodifi
     exported = json.loads(kept["data"])
     assert exported["value"] == expected
     assert exported["count"] == 150
-    assert exported["next_page"] is None
+    # count was reached on a page without nextLink: a $skip token lets the caller resume.
+    assert dict(parse_qsl(urlsplit(exported["next_page"]).query))["$skip"] == "150"
 
 
 @pytest.mark.asyncio
@@ -245,11 +247,12 @@ async def test_default_call_keeps_todays_text(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_timed_out_page_is_tried_once_more(monkeypatch):
-    graph = _Graph([_TIMEOUT, {"value": [_incident(1)]}])
+    # The empty third answer ends the $skip read past a page without nextLink.
+    graph = _Graph([_TIMEOUT, {"value": [_incident(1)]}, {"value": []}])
 
     result = await _run(monkeypatch, graph, "list_defender_incidents", output="json")
 
-    assert len(graph.calls) == 2
+    assert len(graph.calls) == 3
     assert json.loads(result.content)["count"] == 1
 
 
@@ -272,6 +275,150 @@ async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
 
     assert "50 incident(s) were read before the failure" in result.content
     assert f"page_token={_URL}?$skiptoken=p50" in result.content
+
+
+@pytest.mark.asyncio
+async def test_window_export_reads_past_a_page_graph_ends_without_next_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production retest of 73a0a0d3: a createdDateTime window answered 50, then
+    no nextLink, while older in-window incidents remained. The export asks past
+    what it read with $skip until a page brings nothing new."""
+    older = [_incident(n) for n in range(50, 75)]
+    graph = _Graph(
+        [
+            {"value": [_incident(n) for n in range(50)]},
+            {"value": older},
+            {"value": []},
+        ]
+    )
+
+    result = await _run(
+        monkeypatch,
+        graph,
+        "list_defender_incidents",
+        count=1000,
+        created_after="2026-10-30T06:42:00Z",
+        created_before="2026-11-29T06:42:00Z",
+        output="json",
+    )
+
+    body = json.loads(result.content)
+    assert len(graph.calls) == 3
+    # The export sends no $orderby: /security/incidents does not support it.
+    assert "$orderby" not in graph.calls[0]["params"]
+    window = "createdDateTime ge 2026-10-30T06:42:00Z and createdDateTime le 2026-11-29T06:42:00Z"
+    for call, skip in ((graph.calls[1], "50"), (graph.calls[2], "75")):
+        query = dict(parse_qsl(urlsplit(call["url"]).query))
+        assert call["url"].startswith(_URL + "?")
+        assert query["$skip"] == skip
+        assert query["$filter"] == window
+        assert query["$top"] == "50"
+    assert body["count"] == 75
+    assert body["next_page"] is None
+
+
+@pytest.mark.asyncio
+async def test_window_export_returns_a_skip_token_when_count_is_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page without nextLink that fills count still hands back a $skip token,
+    so the caller can tell the window was cut and resume it."""
+    graph = _Graph([{"value": [_incident(n) for n in range(50)]}])
+
+    result = await _run(
+        monkeypatch,
+        graph,
+        "list_defender_incidents",
+        count=50,
+        created_after="2026-10-30T06:42:00Z",
+        created_before="2026-11-29T06:42:00Z",
+        output="json",
+    )
+
+    body = json.loads(result.content)
+    assert len(graph.calls) == 1
+    assert body["count"] == 50
+    query = dict(parse_qsl(urlsplit(body["next_page"]).query))
+    assert body["next_page"].startswith(_URL + "?")
+    assert query["$skip"] == "50"
+    assert query["$filter"] == "createdDateTime ge 2026-10-30T06:42:00Z and createdDateTime le 2026-11-29T06:42:00Z"
+
+
+@pytest.mark.asyncio
+async def test_window_export_follows_three_next_links_under_the_date_filter(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = _pages(130)
+    graph = _Graph([*pages, {"value": []}])
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+
+    result = await _run(
+        monkeypatch,
+        graph,
+        "list_defender_incidents",
+        count=1000,
+        created_after="2026-10-30",
+        created_before="2026-11-29",
+        output="json",
+    )
+
+    body = json.loads(result.content)
+    # Page 3 ends without nextLink: one more $skip read comes back empty.
+    graph_calls = [c["url"] for c in graph.calls]
+    assert graph_calls[1:3] == [f"{_URL}?$skiptoken=p50", f"{_URL}?$skiptoken=p100"]
+    assert dict(parse_qsl(urlsplit(graph_calls[3]).query))["$skip"] == "130"
+    assert body["count"] == 130
+    assert [i["id"] for i in body["value"]] == [str(n) for n in range(130)]
+
+
+@pytest.mark.asyncio
+async def test_a_skip_page_repeating_incidents_ends_the_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = [_incident(n) for n in range(50)]
+    graph = _Graph([{"value": first}, {"value": first[:10]}])
+
+    result = await _run(
+        monkeypatch, graph, "list_defender_incidents", count=100, created_after="2026-10-30", output="json"
+    )
+
+    body = json.loads(result.content)
+    assert len(graph.calls) == 2
+    assert body["count"] == 50
+    assert body["next_page"] is None
+
+
+@pytest.mark.asyncio
+async def test_json_export_carries_the_resolution_time_from_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
+    resolved = _incident(
+        11032,
+        status="resolved",
+        alerts=[
+            {"id": "a1", "resolvedDateTime": "2026-11-20T08:30:00Z"},
+            {"id": "a2", "resolvedDateTime": "2026-11-21T09:15:00Z"},
+        ],
+    )
+    active = _incident(11033, alerts=[{"id": "a3", "resolvedDateTime": None}])
+    graph = _Graph([{"value": [resolved, active]}, {"value": []}])
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", count=100, output="json")
+
+    body = json.loads(result.content)
+    assert graph.calls[0]["params"]["$expand"] == "alerts"
+    # The Graph objects stay as received; the resolution time is a derived map.
+    assert body["value"][0] == resolved
+    assert body["resolved_date_times"] == {"11032": "2026-11-21T09:15:00Z"}
+
+
+@pytest.mark.asyncio
+async def test_get_incident_shows_the_resolution_time_of_its_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
+    inc = _incident(
+        11032,
+        status="resolved",
+        lastUpdateDateTime="2026-11-22T09:00:00Z",
+        alerts=[{"id": "a1", "title": "A", "resolvedDateTime": "2026-11-21T09:15:00Z"}],
+    )
+    graph = _Graph([inc])
+
+    result = await _run(monkeypatch, graph, "get_defender_incident", incident_id="11032", include_alerts=False)
+
+    # The alerts are read for the resolution time but not listed.
+    assert graph.calls[0]["params"] == {"$expand": "alerts"}
+    assert "Resolved: 2026-11-21T09:15:00" in result.content
+    assert "Alerts (" not in result.content
 
 
 @pytest.mark.asyncio

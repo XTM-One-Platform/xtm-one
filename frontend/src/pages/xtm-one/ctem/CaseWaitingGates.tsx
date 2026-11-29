@@ -7,7 +7,7 @@
  * waiting gate record, "Waits for <recipient>: <gate>" (#2464). The decision is
  * answered on the page: no link away while its card renders in place (here or
  * in its section); "Open the decision", a DS button, only when the viewer
- * cannot read the item on the page. Read from the case's resolved records
+ * cannot read the item on the page, opened over the case page (#3021). Read from the case's resolved records
  * (`gates`) alone, never from who works the case, so a running, failed or
  * unknown worker never hides a waiting decision. A gate no section of the page
  * owns (`ctem.accept_risk`, `ctem.close_without_retest`, any gate added later)
@@ -25,6 +25,7 @@ import { workItemPath } from "@/lib/task-routes";
 import { GATE_LABEL, REMEDIATION_GATE, SCOPING_GATE } from "./case-gates";
 import { CASE_FACT_ICON, CaseCardTitleText } from "./case-icons";
 import { CaseGateDecision, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
+import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CollapseFrame, useCollapseOut } from "./GateApplyingNotice";
 import { useGatesAnsweredPhase } from "./gate-applying";
 import { MOBILIZATION_GATES } from "./CaseMobilization";
@@ -76,6 +77,7 @@ export function waitingGateRecords(
 /** One waiting line; its link away only when the decision card cannot render on the page. */
 function WaitingGateLine({ record, recipient }: { record: CtemCaseGateRecord; recipient: string }) {
   const { t_i18n } = useFormatter();
+  const openDecision = useOpenCaseDecision();
   // The same read as the card's own (CaseGateDecision, the sections): found, the card is on the page.
   const { item, isLoading } = useGateDecisionItem(record, true);
   // Answered and being applied (#2746): no link to a decision that is no longer open.
@@ -89,7 +91,20 @@ function WaitingGateLine({ record, recipient }: { record: CtemCaseGateRecord; re
           ? t_i18n("Decision recorded: {gate}", { gate })
           : t_i18n("Waits for {name}: {gate}", { name: recipient, gate })}
       </span>
-      {linkAway && (
+      {linkAway && openDecision && (
+        // On the case page it opens over the case (#3021), never on the Work items screen.
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          onClick={() => openDecision(record.work_item_id!)}
+          data-testid="ctem-case-waiting-gate-open"
+        >
+          <Icon name="maximize-2" size={16} aria-hidden />
+          {t_i18n("Open the decision")}
+        </Button>
+      )}
+      {linkAway && !openDecision && (
         <Button variant="outline" size="sm" className="gap-1.5" asChild>
           <RouterLink to={workItemPath(record.work_item_id!)} data-testid="ctem-case-waiting-gate-open">
             <Icon name="external-link" size={16} />

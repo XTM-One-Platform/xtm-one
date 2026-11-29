@@ -51,6 +51,13 @@ def opened_by(events: list[Any]) -> dict[str, Any] | None:
     return {"actor": first.actor, "at": first.at.isoformat(), "how": first.to_value}
 
 
+#: Why a case that is not an upgrade serves no running version (#3026): the inventory is read
+#: for an upgrade only, but a conclusive validation can record versions on any case (#2980).
+NOT_UPGRADE_RUNNING_VERSIONS = (
+    "no running version read: the inventory is read only for an upgrade case, and no validation recorded one"
+)
+
+
 def empty_sections(
     rendered: dict[str, Any],
     running_versions: Any,
@@ -64,6 +71,8 @@ def empty_sections(
     asset owner with those sources listed, never asks what they already answered (#1736).
     *software_assets*, the assets the organization software row of the case's product
     counts: when it is not zero the read failed to match them, which is said (#2450).
+    *running_versions* is the value the read serves, validated versions included (#2980,
+    #3026), never the inventory's answer alone.
     """
     reasons: dict[str, str] = {}
     if not rendered.get("exploitation"):
@@ -78,9 +87,14 @@ def empty_sections(
         reasons["tickets"] = "no ticket recorded on this case"
     if not rendered.get("validations"):
         reasons["validations"] = "no validation recorded on this case"
+    if not rendered.get("fixed_version") and rendered.get("fixed_versions"):
+        # One fix per product or platform (#1572, #2883): no single version to serve (#3026).
+        reasons["fixed_version"] = (
+            "no single fixed version: the fix differs per product or platform, see fixed_versions"
+        )
     if running_versions is None:
         if rendered.get("remediation_kind") != "upgrade":
-            reasons["running_versions"] = "only an upgrade case has running versions"
+            reasons["running_versions"] = NOT_UPGRADE_RUNNING_VERSIONS
         elif software_assets > 0:
             reasons["running_versions"] = (
                 f"the running versions could not be matched: the organization software of this product counts "
@@ -176,7 +190,10 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                     running = {**running, "history": version_history.history_of(events)}
                 # The asset count agrees with the running versions this read serves (#2225).
                 version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
-                unread = running is None and rendered.get("remediation_kind") == "upgrade"
+                base = await case_read_extra(db, case, rendered, running, user_id=str(scope))
+                # The empty reasons read the running versions served, validated ones included (#3026).
+                served = base.get("running_versions")
+                unread = served is None and rendered.get("remediation_kind") == "upgrade"
                 sources = await case_versions.inventory_sources(db, primary.id) if unread else None
                 # A software row that counts assets the case matched none of: the match failed (#2450).
                 software_assets = (
@@ -186,10 +203,10 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
 
                 # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
                 extra = {
-                    **await case_read_extra(db, case, rendered, running, user_id=str(scope)),
+                    **base,
                     "opened_by": opened_by(events),
                     "history_total": len(events),
-                    "empty_sections": empty_sections(rendered, running, sources, software_assets),
+                    "empty_sections": empty_sections(rendered, served, sources, software_assets),
                     "scope": await case_signal_scope(db, scope, view.signals, case_id=case.id),
                 }
                 # A page of issues under the answer budget, as the case tools (#2092, #2103, #2681):

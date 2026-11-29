@@ -81,7 +81,7 @@ import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
-import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
+import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
@@ -89,6 +89,7 @@ import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
 import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
+import { CaseDecisionDialogProvider } from "./ctem/CaseDecisionDialog";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useAssignments } from "@/hooks/api/useAssignmentApi";
 import { useAgents } from "@/hooks/api/useAgentApi";
@@ -597,7 +598,7 @@ export default function CtemCaseDetail() {
               {r.issue.lens && <ToneBadge tone="neutral" className="shrink-0">{t_i18n(signalLensLabel(r.issue.lens))}</ToneBadge>}
               {r.issue.source_provider && (
                 <ToneBadge tone="neutral" className="shrink-0" data-testid="ctem-case-issue-signal-source">
-                  {t_i18n("From {source}", { source: signalProviderName(r.issue.source_provider) })}
+                  {signalSourcePhrase(r.issue.source_provider, t_i18n)}
                 </ToneBadge>
               )}
               {/* A signal from OpenCTI, OpenAEV or OpenCRQ opens its object in the module (#1357),
@@ -809,6 +810,8 @@ export default function CtemCaseDetail() {
   const pairable = pairVersionsAndAssets(kase);
 
   return (
+    // Every "Open the decision" of the page opens over the case, never on the Work items screen (#3021).
+    <CaseDecisionDialogProvider caseId={kase.id}>
     <div className="space-y-6">
       {/* The app's standard entity header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           back link, the title, state, priority and owner on its meta row, the actions on the title line. */}
@@ -1128,5 +1131,6 @@ export default function CtemCaseDetail() {
         </DialogContent>
       </Dialog>
     </div>
+    </CaseDecisionDialogProvider>
   );
 }
