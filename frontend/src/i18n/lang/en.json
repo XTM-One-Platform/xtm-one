@@ -22437,5 +22437,11 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project.",
   "Named in evidence, not in inventory": "Named in evidence, not in inventory",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold."
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts a source named in its evidence that the asset inventory does not hold.",
+  "The ticketing project does not exist or cannot be read: fix it in the settings": "The ticketing project does not exist or cannot be read: fix it in the settings",
+  "The integration's account may not create issues in the ticketing project": "The integration's account may not create issues in the ticketing project",
+  "The ticketing project could not be checked": "The ticketing project could not be checked",
+  "The ticket could not be created. Next attempt on {date}.": "The ticket could not be created. Next attempt on {date}.",
+  "The ticket could not be created.": "The ticket could not be created.",
+  "Ticket not created yet": "Ticket not created yet"
 }
