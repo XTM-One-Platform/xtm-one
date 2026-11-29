@@ -82,7 +82,8 @@ async def test_without_the_setting_a_cleanup_option_asks_for_confirmation(monkey
 
 def test_a_not_playable_card_drops_the_stock_cleanup_when_forbidden() -> None:
     found = {"techniques_total": 4, "techniques_playable": 1, "playable": False, "name": "S", "url": None}
-    ask = scenario.complete_ask(_VALIDATION, found, None, "APT")
+    # No agent cleanup option: since #2970 an agent option carrying the cleanup intent replaces the stock one.
+    ask = scenario.complete_ask({**_VALIDATION, "options": [_RUN]}, found, None, "APT")
     labels = [o["label"] for o in ask["options"]]
     assert "Reject and clean up" in labels
     kept = gate_options.confirm_cleanups(gate_options.drop_forbidden(ask, ["cleanup"]))
