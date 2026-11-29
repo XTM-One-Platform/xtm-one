@@ -2860,6 +2860,8 @@ async def update_work_item(
             )
         if writer_run_ids is not None:
             _refuse_work_on_finished_item(item, status)
+            # A person's decision is answered, never lifted by an agent's write (#2943).
+            _refuse_lifting_decision_without_answer(item, landing)
             # A note the run has not seen yet holds its terminal write (#2266).
             await _refuse_terminal_over_unseen_notes(item.id, status, writer_run_ids)
         # The stored card stands only for the decision it was written for: a
@@ -3285,6 +3287,37 @@ def _refuse_work_on_finished_item(item: WorkItem, status: str | None) -> None:
         f"this item is already {item.status}: nothing is left to work on, so it stays {item.status}. "
         "Read its result with get_work_item and end the run; to reopen it on purpose, set status open"
     )
+
+
+DECISION_LIFT_REFUSAL = (
+    "this item waits for a person's decision (needs_human): an agent's write cannot put it back to work "
+    "without an answer, because no answer would be recorded and the listeners that apply answers would "
+    "never hear it. Answer it with answer_decision_as_delegate when a decision delegation covers you; "
+    "otherwise the person answers it from its card. To withdraw the question, set status cancelled and "
+    "file it again. Nothing was written"
+)
+
+
+def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> None:
+    """Refuse an agent run moving a blocked ``needs_human`` item back to work (#2943).
+
+    ``update_work_item`` clears the decision and its card when an item leaves
+    ``blocked``, with no ``payload.answer`` and no ``answered`` mark on the
+    event, so an ``answered_only`` listener (the CTEM loop's "Gate answered")
+    never runs and the case stalls while the writer believes it answered.
+    The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
+    record the answer and raise it. Cancelling, completing or keeping the item
+    blocked stays free, and so does moving on an item whose answer is already
+    recorded (a keep-waiting answer); a person's write is not concerned.
+    """
+    if not getattr(item, "needs_human", None) or item.status != "blocked":
+        return
+    answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
+    if isinstance(answer, dict) and answer.get("answered_at"):
+        return
+    if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
+        return
+    raise ValueError(DECISION_LIFT_REFUSAL)
 
 
 def _hold_by_writer_run(
