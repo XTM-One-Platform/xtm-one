@@ -349,7 +349,8 @@ One row per `(organization_id, recorded_by, dedupe_key)`.
 | `state` | `new` (written here), then `confirmed`, `to_validate`, `discarded`, `watchlist` (reconcile and scope gate, `ctem-scope-gate.md`), `case_opened` (cases from signals; a check constraint requires `case_id`) |
 | `decision` | JSON written by the reconcile and scope gate: inputs, outcome, reason (`ctem-scope-gate.md` section 6) |
 | `case_id` | The case the signal opened or joined (FK to `ctem_cases`, set null on delete) |
-| `recorded_via`, `recorded_by` | `api`, `tool` or `listener`; the user id, or `system` for a listener |
+| `recorded_via`, `recorded_by` | `api`, `tool` or `listener`; `recorded_by` is `{user_id, agent_id, run_id}`: the user id (or `system` for a listener), and the agent and the run of a tool call (null otherwise) |
+| `created_at` | when the row was first written |
 
 Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder
@@ -704,7 +705,9 @@ order:
    lifted; `RESYNC_BYPASS` stays set for this step). It opens with `reraise_held` (#2634): every `rearm:` mark of the
    baseline is raised again at once, dated now, from what the last committed pass
    held (a new host still undeclared on path 7, a held port on path 5 or 7), and
-   the mark is replaced by the signal key, so the next pass dedupes on it; the
+   the mark is replaced by the signal key, so the next pass dedupes on it; every
+   undeclared, in-scope baseline host the latest pass saw that holds no new-host key
+   is raised as a drift too (#2969, `baseline_findings`); the
    pass itself runs only after every route and diffs against the pre-purge pass.
    Its live progress is `steps.resync.counts.progress` (#2652): `read` entities
    over every route, `rate_per_minute`, `elapsed_seconds`, `routes_done` of
@@ -779,10 +782,12 @@ module the administrator has no access to. The `purge` step's counts carry
 `artifacts_removed` and `artifacts_kept` per module and `artifacts` (each
 `{case_id, module, type, id, action}`, at most 200).
 
-**Manual and agent signals (#2880).** No resync route reads a signal recorded
-through the API or a tool (`recorded_via` `api` or `tool`) again. With
+**Manual signals (#2880).** No resync route reads a manual signal again: one
+recorded through the API or a tool (`recorded_via` `api` or `tool`) under the
+provider `manual`. A signal an agent recorded under another provider (an
+integration it read) is not manual and goes with the purge. With
 `keep_manual` true (default), step 2 first keeps each of them as recorded
-(recorder, provider, subject, evidence, dedupe key) in the Redis hash
+(recorder, agent and run, provider, subject, evidence, dedupe key) in the Redis hash
 `ctem_signal_refused.MANUAL_KEY`; a snapshot that cannot keep every one fails
 the job before any delete. Once intake reopens the job records them again
 through `record_signal`, as the recorder did, so the scope gate opens or joins

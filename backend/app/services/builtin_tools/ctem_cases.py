@@ -25,6 +25,7 @@ as actor. The answers are the API's own shapes (``api/v1/ctem_cases.py``).
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -99,6 +100,9 @@ _COMPACT_FIELDS: tuple[str, ...] = (
 _ISSUE_FIELDS: tuple[str, ...] = ("full", "compact")
 #: A case read slower than this is logged with its size (#2092).
 _SLOW_READ_SECONDS = 5.0
+#: A version-looking token in a validation note (#2980): only to say the note is not parsed.
+_NOTE_VERSION = re.compile(r"\b\d+\.\d+(?:\.[0-9x]+)*\b")
+NOTE_NOT_PARSED = "note not parsed: give running_versions to clear 'to validate'"
 
 
 def offers_ctem_case_tools(agent_slug: str | None, *, is_builtin: bool) -> bool:
@@ -396,6 +400,8 @@ async def case_read_extra(
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
 
+    # The running versions a conclusive check read on the hosts (#2980): served and matched.
+    running = matching.with_validated_versions(running, getattr(case, "validations", None))
     match = (
         matching.version_match(
             running,
@@ -464,6 +470,8 @@ def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] |
                 shown["mitigation_only"] = True
             if entry.get("run_order"):
                 shown["run_order"] = entry["run_order"]
+            if entry.get("running_versions"):
+                shown["running_versions"] = entry["running_versions"]
             return {"index": index, **shown}
     return None
 
@@ -958,6 +966,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         conclusive: bool | None = None,
         not_tested: list[str] | None = None,
         evidence_type: str = "",
+        running_versions: list[Any] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1002,6 +1011,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     run_order=[str(n) for n in run_order] if isinstance(run_order, list) else None,
                     conclusive=conclusive if isinstance(conclusive, bool) else None,
                     evidence_type=(evidence_type or "").strip() or None,
+                    running_versions=running_versions if isinstance(running_versions, list) else None,
                     actor=agent_id,
                     events=pending,
                 )
@@ -1018,6 +1028,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                kept_versions = newest.get("running_versions") or []
+                if kept_versions:
+                    answer["running_versions_recorded"] = kept_versions
+                elif _NOTE_VERSION.search(note or ""):
+                    answer["note_not_parsed"] = NOTE_NOT_PARSED
                 if result in rules.PASSING_RESULTS and newest.get("conclusive") is False:
                     answer["inconclusive"] = (
                         "recorded as inconclusive: the case stays open with its remediation; only a check "
@@ -1885,8 +1900,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="record_ctem_case_validation",
             description=(
                 "Write a validation or re-test result on a CTEM case. passed or not_exposed resolves it "
-                "(mitigation_only: mitigated, re-test kept on) unless conclusive is false; failed reopens a "
-                "resolved case; pending only records."
+                "(mitigation_only: mitigated, re-test on) unless conclusive is false; failed reopens; "
+                "pending records."
             ),
             input_schema={
                 "type": "object",
@@ -1904,28 +1919,31 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Requested ids with no template: not tested, never recorded as a negative.",
+                        "description": "Ids with no template: never a negative.",
                     },
                     "evidence_type": {
                         "type": "string",
                         "enum": ["remediation", "validation", "exposure"],
                         "description": (
-                            "remediation: every in-scope endpoint at or above the fixed build; validation: a "
-                            "detection test, never resolves a patch case; exposure: endpoints still below it "
-                            "(result failed, conclusive true)."
+                            "remediation: all endpoints at or above the fixed build; validation: a detection "
+                            "test, never resolves a patch; exposure: endpoints below it (failed, conclusive)."
                         ),
                     },
                     "conclusive": {
                         "type": "boolean",
                         "description": (
-                            "True when the check proves its claim: the exposure gone for a pass (the fixed "
-                            "version read), the exposure present for exposure evidence."
+                            "The check proves its claim: fixed version read (pass), exposure present (exposure)."
                         ),
                     },
                     "run_order": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Target asset groups in the order they were tested.",
+                    },
+                    "running_versions": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "[{asset, product, version}] read; clears to-validate if conclusive.",
                     },
                 },
                 "required": ["case_id", "provider", "ref", "result"],

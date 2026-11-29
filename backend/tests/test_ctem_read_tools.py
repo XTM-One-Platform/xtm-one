@@ -126,6 +126,10 @@ def test_a_signal_names_its_provider_product() -> None:
         decision=None,
         case_id=None,
         recorded_via="tool",
+        recorded_by="u1",
+        recorded_by_agent_id=None,
+        recorded_by_run_id=None,
+        created_at=None,
     )
     source = to_dict(signal)["source"]  # type: ignore[arg-type]
     assert source == {"provider": "aikido", "name": "Aikido Security", "external_id": "42"}

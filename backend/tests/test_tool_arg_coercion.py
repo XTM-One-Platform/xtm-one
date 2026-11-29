@@ -118,7 +118,8 @@ def test_a_string_typed_property_is_never_touched():
         ({"type": "number"}, "1e3", 1000.0),
         ({"type": ["integer", "null"]}, "null", None),
         ({"type": ["integer", "null"]}, "5", 5),
-        ({"type": "integer"}, "null", "null"),
+        # An optional integer's "null" is dropped since #2990:
+        # tests/test_tool_arg_null_optional.py pins it.
         ({"type": "array", "items": {"type": "string"}}, '["a", "b"]', ["a", "b"]),
         ({"type": "array"}, "a, b", "a, b"),
         ({"type": "array"}, "[not json", "[not json"),

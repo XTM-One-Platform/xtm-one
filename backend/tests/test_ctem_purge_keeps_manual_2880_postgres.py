@@ -97,6 +97,10 @@ async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
         yield db.sessions
 
 
+AGENT = str(uuid.uuid4())
+RUN = str(uuid.uuid4())
+
+
 async def _world(session: Any) -> dict[str, Any]:
     org = Organization(id=uuid.uuid4(), name="Org", role="primary")
     admin = User(id=uuid.uuid4(), email="admin@test.local", full_name="Admin", hashed_password="x", role="admin")
@@ -121,6 +125,24 @@ async def _world(session: Any) -> dict[str, Any]:
                 case_id=case.id,
                 recorded_via="tool",
                 recorded_by=str(admin.id),
+                recorded_by_agent_id=AGENT,
+                recorded_by_run_id=RUN,
+            ),
+            # #2971: an agent recorded it through the tool under an integration it read, not under manual.
+            CtemSignal(
+                organization_id=org.id,
+                trigger_path="new_vulnerability",
+                lens="world",
+                source_provider="defender",
+                subject_kind="software",
+                subject_ref="CVE-2026-125350",
+                evidence={"source": "an inventory read by an agent"},
+                dedupe_key="agent-defender-1",
+                state="new",
+                recorded_via="tool",
+                recorded_by=str(admin.id),
+                recorded_by_agent_id=AGENT,
+                recorded_by_run_id=RUN,
             ),
             CtemSignal(
                 organization_id=org.id,
@@ -147,7 +169,16 @@ async def test_the_manual_signal_is_recorded_again_and_its_case_audited(
     replayed: list[dict[str, Any]] = []
 
     async def _gate(db: Any, row: Any, *, created: bool) -> list[Any]:
-        replayed.append({"via": row.recorded_via, "by": row.recorded_by, "ref": row.subject_ref, "new": created})
+        replayed.append(
+            {
+                "via": row.recorded_via,
+                "by": row.recorded_by,
+                "ref": row.subject_ref,
+                "new": created,
+                "agent": row.recorded_by_agent_id,
+                "run": row.recorded_by_run_id,
+            }
+        )
         return []
 
     monkeypatch.setattr("app.services.ctem_scope_gate_store.evaluate_after_record", _gate)
@@ -162,7 +193,18 @@ async def test_the_manual_signal_is_recorded_again_and_its_case_audited(
         assert purged["removed_case_ids"] == {"new_vulnerability": [str(world["case"])]}
         assert done["steps"]["resume"]["counts"]["manual_replayed"] == 1
         # Recorded again as it was, by the same recorder through the same intake: the gate opens its case.
-        assert replayed == [{"via": "tool", "by": str(world["admin"]), "ref": "CVE-2022-22965", "new": True}]
+        # #2971: only the manual one; the agent's defender signal went with the purge, and the replay keeps
+        # the agent and the run that recorded it.
+        assert replayed == [
+            {
+                "via": "tool",
+                "by": str(world["admin"]),
+                "ref": "CVE-2022-22965",
+                "new": True,
+                "agent": AGENT,
+                "run": RUN,
+            }
+        ]
         session.expire_all()
         back = (await session.execute(select(CtemSignal))).scalars().all()
         assert [(s.subject_ref, s.evidence.get("note")) for s in back] == [
@@ -201,7 +243,8 @@ async def test_a_snapshot_that_cannot_keep_stops_before_any_delete(monkeypatch: 
             purge.new_status(str(uuid.uuid4()), admin, resync=False), world["admin"], sessions=sessions
         )
         assert done["state"] == "failed" and "nothing was deleted" in done["error"]
-        assert await session.scalar(select(func.count()).select_from(CtemSignal)) == 2
+        # The world's three signals (manual, the agent's defender one, the listener's) are all still there.
+        assert await session.scalar(select(func.count()).select_from(CtemSignal)) == 3
         assert await session.scalar(select(func.count()).select_from(CtemCase)) == 1
 
 
