@@ -50,6 +50,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, update
@@ -2524,14 +2525,11 @@ async def create_work_item(
         reference_states = item.status == "blocked" and names_reference_state(refs)
         a2a_tasks = item.status == "blocked" and names_a2a_task(refs)
         tags = item.status == "blocked" and names_tag(refs)
-        from types import SimpleNamespace
-
-        events = created_events(item, writer=SimpleNamespace(agent_id=creator_uuid, run_id=None))
+        # The events name the run the item is created in, as its row does (#2942).
+        creation_writer = creating_writer(creator_uuid, item)
+        events = created_events(item, writer=creation_writer)
         if grouped is not None and grouped[1]:
-            events = [
-                *created_events(grouped[0], writer=SimpleNamespace(agent_id=creator_uuid, run_id=None)),
-                *events,
-            ]
+            events = [*created_events(grouped[0], writer=creation_writer), *events]
 
     await _publish(events)
     if blockers:
@@ -2860,6 +2858,8 @@ async def update_work_item(
             )
         if writer_run_ids is not None:
             _refuse_work_on_finished_item(item, status)
+            # A person's decision is answered, never lifted by an agent's write (#2943).
+            _refuse_lifting_decision_without_answer(item, landing)
             # A note the run has not seen yet holds its terminal write (#2266).
             await _refuse_terminal_over_unseen_notes(item.id, status, writer_run_ids)
         # The stored card stands only for the decision it was written for: a
@@ -3287,6 +3287,37 @@ def _refuse_work_on_finished_item(item: WorkItem, status: str | None) -> None:
     )
 
 
+DECISION_LIFT_REFUSAL = (
+    "this item waits for a person's decision (needs_human): an agent's write cannot put it back to work "
+    "without an answer, because no answer would be recorded and the listeners that apply answers would "
+    "never hear it. Answer it with answer_decision_as_delegate when a decision delegation covers you; "
+    "otherwise the person answers it from its card. To withdraw the question, set status cancelled and "
+    "file it again. Nothing was written"
+)
+
+
+def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> None:
+    """Refuse an agent run moving a blocked ``needs_human`` item back to work (#2943).
+
+    ``update_work_item`` clears the decision and its card when an item leaves
+    ``blocked``, with no ``payload.answer`` and no ``answered`` mark on the
+    event, so an ``answered_only`` listener (the CTEM loop's "Gate answered")
+    never runs and the case stalls while the writer believes it answered.
+    The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
+    record the answer and raise it. Cancelling, completing or keeping the item
+    blocked stays free, and so does moving on an item whose answer is already
+    recorded (a keep-waiting answer); a person's write is not concerned.
+    """
+    if not getattr(item, "needs_human", None) or item.status != "blocked":
+        return
+    answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
+    if isinstance(answer, dict) and answer.get("answered_at"):
+        return
+    if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
+        return
+    raise ValueError(DECISION_LIFT_REFUSAL)
+
+
 def _hold_by_writer_run(
     item: WorkItem,
     status: str | None,
@@ -3660,6 +3691,16 @@ def _needs_human_event(item: Any, *, previous_status: str | None, writer: Any = 
     return ("work_item.needs_human", data)
 
 
+def creating_writer(agent_id: uuid.UUID | None, item: Any) -> SimpleNamespace:
+    """The writer the creation events of *item* name: its creator agent and creating run.
+
+    The run is the one the row stores (``origin_run_id``); an item created
+    outside a run (a person, the platform) names none, or the background task
+    that holds the write (:func:`current_claim_holder`).
+    """
+    return SimpleNamespace(agent_id=agent_id, run_id=getattr(item, "origin_run_id", None))
+
+
 def created_events(item: Any, *, writer: Any = None) -> list[tuple[str, dict]]:
     """The platform events the creation of *item* raises; never raises."""
     try:
@@ -3747,8 +3788,6 @@ async def publish_transition(
     key the decision item was filed under, and not any other release of a
     blocked item. Never raises.
     """
-    from types import SimpleNamespace
-
     from app.core.database import async_session
 
     wid = safe_uuid(str(work_item_id)) if work_item_id else None
