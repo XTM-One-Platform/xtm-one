@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -31,7 +34,7 @@ def _band_noise(seconds: float, lo: float, hi: float, seed: int, rate: int = RAT
     freqs = np.fft.rfftfreq(n, 1.0 / rate)
     spectrum[(freqs < lo) | (freqs > hi)] = 0
     band = np.fft.irfft(spectrum, n)
-    return (band / np.max(np.abs(band))).astype(np.float32)
+    return np.asarray(band / np.max(np.abs(band)), dtype=np.float32)
 
 
 def _voiced(seconds: float, seed: int, rate: int = RATE) -> np.ndarray:
@@ -40,14 +43,14 @@ def _voiced(seconds: float, seed: int, rate: int = RATE) -> np.ndarray:
     harmonics = sum(np.sin(2 * np.pi * 140 * k * t + k) / k for k in range(1, 16))
     envelope = 0.6 + 0.4 * np.sin(2 * np.pi * 4.0 * t + seed) ** 2
     signal = harmonics * envelope + 0.05 * _band_noise(seconds, 150, 2500, seed, rate)
-    return (0.4 * signal / np.max(np.abs(signal))).astype(np.float32)
+    return np.asarray(0.4 * signal / np.max(np.abs(signal)), dtype=np.float32)
 
 
 def _sibilant(seconds: float, seed: int, level: float = 0.3, rate: int = RATE) -> np.ndarray:
     return (level * _band_noise(seconds, 3000, 10000, seed, rate)).astype(np.float32)
 
 
-def _write(path, samples: np.ndarray, rate: int = RATE) -> str:
+def _write(path: Path, samples: np.ndarray, rate: int = RATE) -> str:
     pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
     header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
     header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
@@ -55,7 +58,9 @@ def _write(path, samples: np.ndarray, rate: int = RATE) -> str:
     return str(path)
 
 
-def _take(tail: np.ndarray, *, lead: float = 0.1, speech: float = 1.2, seed: int = 1) -> tuple[np.ndarray, float, float]:
+def _take(
+    tail: np.ndarray, *, lead: float = 0.1, speech: float = 1.2, seed: int = 1
+) -> tuple[np.ndarray, float, float]:
     """A take: *lead* s of silence, *speech* s of voice, then *tail*; with its voice's start and end."""
     body = np.concatenate([np.zeros(round(lead * RATE), np.float32), _voiced(speech, seed), tail])
     return body, lead, lead + speech
@@ -67,7 +72,7 @@ def _words(start: float, end: float) -> tuple[tuple[str, float, float], ...]:
 
 
 def _db(x: np.ndarray) -> float:
-    return 10.0 * np.log10(float(np.mean(np.asarray(x, np.float64) ** 2)) + 1e-12)
+    return float(10.0 * np.log10(float(np.mean(np.asarray(x, np.float64) ** 2)) + 1e-12))
 
 
 #: Where the music bed sits under the voice in the mix (between ``music_level``'s 6 and 28 dB): what a step ends on.
@@ -83,10 +88,10 @@ def _max_step_db(samples: np.ndarray, at: int, voice: np.ndarray, rate: int = RA
     levels = [
         max(bed, _db(samples[i : i + w])) for i in range(max(0, at - 6 * w), min(len(samples) - w, at + 6 * w), w)
     ]
-    return max((a - b for a, b in zip(levels, levels[1:], strict=False)), default=0.0)
+    return max((a - b for a, b in pairwise(levels)), default=0.0)
 
 
-def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_path):
+def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_path: Path) -> None:
     # Scene A's take ends with 150 ms of the "S" of scene B's "Seven", cut hard: what the speech model did.
     take_a, start_a, end_a = _take(_sibilant(0.15, seed=7, level=0.35))
     take_b, start_b, end_b = _take(np.zeros(round(0.05 * RATE), np.float32), seed=2)
@@ -97,7 +102,9 @@ def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_pa
     stem = stitch.stitch(
         [
             stitch.Segment("a", a, 0.5, "Stop here.", _words(start_a, end_a)),
-            stitch.Segment("b", b, boundary, "Seven sins.", (("Seven", 0.12 + start_b, 0.6), ("sins.", 0.65, 0.12 + end_b))),
+            stitch.Segment(
+                "b", b, boundary, "Seven sins.", (("Seven", 0.12 + start_b, 0.6), ("sins.", 0.65, 0.12 + end_b))
+            ),
         ],
         duration=boundary + len(take_b) / RATE + 0.5,
         out_path=str(tmp_path / "stem.wav"),
@@ -108,7 +115,9 @@ def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_pa
     # No energy over the bed (silence here) after the last word plus its release.
     assert _db(after) < -60.0
     # No hard cut: the end of the take steps no more than 12 dB in 5 ms.
-    a_end = stem.placements[0].first + stem.placements[0].kept[1]
+    kept = stem.placements[0].kept
+    assert kept is not None
+    a_end = stem.placements[0].first + kept[1]
     assert _max_step_db(samples, a_end, take_a) <= 12.0
     # The measure sees the fault: the take cut hard on its S (a scene cut through it) steps far more.
     assert _max_step_db(np.concatenate([take_a, np.zeros(RATE // 10, np.float32)]), len(take_a), take_a) > 12.0
@@ -120,7 +129,7 @@ def test_a_leaked_s_of_the_next_scene_is_never_placed_after_the_last_word(tmp_pa
     assert _db(samples[first_b : first_b + round(0.08 * RATE)]) < -60.0
 
 
-def test_a_hiss_after_the_last_word_is_trimmed_faded_and_the_gate_flags_it_untrimmed(tmp_path):
+def test_a_hiss_after_the_last_word_is_trimmed_faded_and_the_gate_flags_it_untrimmed() -> None:
     hiss = _sibilant(0.25, seed=11, level=0.08)
     take, start, end = _take(hiss)
     words = _words(start, end)
@@ -141,14 +150,14 @@ def test_a_hiss_after_the_last_word_is_trimmed_faded_and_the_gate_flags_it_untri
     assert narration_tail.tail_bursts(shaped, RATE, after=after, until=len(take) / RATE, speech=take) == []
 
 
-def test_a_take_without_known_words_is_kept_to_its_voiced_frames(tmp_path):
-    take, start, end = _take(_sibilant(0.2, seed=3, level=0.2))
-    first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
+def test_a_take_without_known_words_is_kept_to_its_voiced_frames() -> None:
+    take, _start, end = _take(_sibilant(0.2, seed=3, level=0.2))
+    _first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
     assert last / RATE <= end + narration_tail.WORD_REACH_SECONDS + 1e-3
     assert last / RATE < end + 0.2
 
 
-def test_a_last_word_heard_wrong_never_cuts_into_the_voice():
+def test_a_last_word_heard_wrong_never_cuts_into_the_voice() -> None:
     take, start, end = _take(np.zeros(round(0.3 * RATE), np.float32))
     # Speech-to-text heard the take stop early on a word that is not the text's last: the voice is kept whole.
     early = (("Stop", start, start + 0.3),)
@@ -156,7 +165,7 @@ def test_a_last_word_heard_wrong_never_cuts_into_the_voice():
     assert last / RATE >= end - 0.02
 
 
-def test_equal_power_fades_in_and_out():
+def test_equal_power_fades_in_and_out() -> None:
     flat = np.full(RATE // 2, 0.5, np.float32)
     shaped = narration_tail.shape(flat, RATE)
     n_in, n_out = round(narration_tail.FADE_IN_SECONDS * RATE), round(narration_tail.FADE_OUT_SECONDS * RATE)
@@ -166,7 +175,7 @@ def test_equal_power_fades_in_and_out():
     assert float(shaped[len(flat) - n_out // 2]) == pytest.approx(0.5 / np.sqrt(2), abs=0.01)
 
 
-def test_a_segment_without_its_text_is_placed_whole_as_before(tmp_path):
+def test_a_segment_without_its_text_is_placed_whole_as_before(tmp_path: Path) -> None:
     take, _start, _end = _take(_sibilant(0.2, seed=5))
     path = _write(tmp_path / "a.wav", take)
     stem = stitch.stitch([stitch.Segment("a", path, 0.0)], duration=3.0, out_path=str(tmp_path / "stem.wav"))
@@ -174,13 +183,15 @@ def test_a_segment_without_its_text_is_placed_whole_as_before(tmp_path):
     assert placement.kept is None and placement.tail == () and placement.end - placement.first == len(take)
 
 
-def test_the_words_keep_their_place_and_pace_reads_the_trimmed_take(tmp_path):
+def test_the_words_keep_their_place_and_pace_reads_the_trimmed_take(tmp_path: Path) -> None:
     from app.services.video_studio import mix_check
 
     take, start, end = _take(_sibilant(0.25, seed=9, level=0.3))
     path = _write(tmp_path / "a.wav", take)
     stem = stitch.stitch(
-        [stitch.Segment("a", path, 1.0, "Stop here.", _words(start, end))], duration=4.0, out_path=str(tmp_path / "s.wav")
+        [stitch.Segment("a", path, 1.0, "Stop here.", _words(start, end))],
+        duration=4.0,
+        out_path=str(tmp_path / "s.wav"),
     )
     samples, _rate = read_wav(stem.path)
     # The segment keeps its length and its place: the words are where the take says.
@@ -189,9 +200,11 @@ def test_the_words_keep_their_place_and_pace_reads_the_trimmed_take(tmp_path):
     assert pace.voiced is not None and pace.voiced[1] <= 1.0 + end + narration_tail.WORD_REACH_SECONDS + 0.03
 
 
-def test_a_burst_left_after_the_last_word_refuses_the_render():
+def test_a_burst_left_after_the_last_word_refuses_the_render() -> None:
     burst = narration_tail.Burst(3.10, 3.35, 14.0)
-    stem = stitch.Stem("stem.wav", RATE, 5 * RATE, (stitch.Placement("s2", RATE, 4 * RATE, RATE, False, None, (burst,)),))
+    stem = stitch.Stem(
+        "stem.wav", RATE, 5 * RATE, (stitch.Placement("s2", RATE, 4 * RATE, RATE, False, None, (burst,)),)
+    )
     [finding] = render.tail_findings(stem, offset=0.5)
     assert finding.kind == render_checks.VOICE_SEGMENT and finding.severity == render_checks.FAIL
     assert finding.scene_id == "s2" and finding.at == pytest.approx(2.60) and finding.end == pytest.approx(2.85)
@@ -202,10 +215,16 @@ def test_a_burst_left_after_the_last_word_refuses_the_render():
 
 
 @pytest.mark.asyncio
-async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(tmp_path, monkeypatch):
-    seen = []
-    monkeypatch.setattr(render.stitch, "stitch", lambda segments, **kw: seen.extend(segments) or None)
-    media = SimpleNamespace(
+async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[stitch.Segment] = []
+
+    def fake_stitch(segments: list[stitch.Segment], **_kw: Any) -> None:
+        seen.extend(segments)
+
+    monkeypatch.setattr(stitch, "stitch", fake_stitch)
+    media: Any = SimpleNamespace(
         lines=[SimpleNamespace(scene_id="a", text="Stop here."), SimpleNamespace(scene_id="b", text="Seven.")],
         spoken=[
             SimpleNamespace(scene_id="a", path="a.wav", heard_words=(("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))),

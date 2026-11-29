@@ -61,6 +61,8 @@ from pathlib import Path
 
 import numpy as np
 
+from app.services.video_studio import narration_tail
+
 #: The rate of the mix, and so of the stem (``encoder`` mixes at 48 kHz).
 MIX_RATE = 48000
 #: Every segment fades in and out over this long: no click at its edges.
@@ -103,7 +105,7 @@ class Placement:
     #: The samples of the segment kept (``(first, end)`` from its own start, at the stem's rate); ``None``: all.
     kept: tuple[int, int] | None = None
     #: High-band bursts still heard after its last word (``narration_tail.Burst``, seconds of the stem).
-    tail: tuple = ()
+    tail: tuple[narration_tail.Burst, ...] = ()
 
     def seconds(self, rate: int = MIX_RATE) -> tuple[float, float]:
         return self.first / rate, self.end / rate
@@ -197,11 +199,11 @@ class _FloatWav:
         self._file.close()
 
 
-def _placed(segment: Segment, samples: np.ndarray, rate: int) -> tuple[np.ndarray, tuple[int, int] | None, list]:
+def _placed(
+    segment: Segment, samples: np.ndarray, rate: int
+) -> tuple[np.ndarray, tuple[int, int] | None, list[narration_tail.Burst]]:
     """*segment*'s *samples* (at *rate*) as placed: kept to its own words and faded when its text is known, with the
     high-band bursts still heard past its last word (seconds of the segment); else faded whole."""
-    from app.services.video_studio import narration_tail
-
     if not segment.text:
         return edge_fades(samples, rate), None, []
     kept = narration_tail.kept_span(samples, rate, segment.words, segment.text)

@@ -96,7 +96,7 @@ def band_levels(samples: np.ndarray, rate: int) -> Levels:
 
     def level(band: tuple[float, float]) -> np.ndarray:
         inside = (freqs >= band[0]) & (freqs < min(band[1], rate / 2))
-        return 10.0 * np.log10(power[:, inside].sum(axis=1) * scale + 1e-12)
+        return np.asarray(10.0 * np.log10(power[:, inside].sum(axis=1) * scale + 1e-12), dtype=np.float64)
 
     return Levels(level(VOICED_BAND), level(HIGH_BAND), rate)
 
@@ -206,7 +206,9 @@ class Burst:
         return round((self.end - self.start) * 1000)
 
 
-def last_word_end(samples: np.ndarray, rate: int, words: Sequence[Timed] | None = None, text: str | None = None) -> float:
+def last_word_end(
+    samples: np.ndarray, rate: int, words: Sequence[Timed] | None = None, text: str | None = None
+) -> float:
     """Where a take's last word ends, in its seconds: the last heard word when it is *text*'s last, else the later of
     it and the take's last voiced frame."""
     levels = band_levels(samples, rate)
@@ -220,7 +222,9 @@ def last_word_end(samples: np.ndarray, rate: int, words: Sequence[Timed] | None 
     return end if written and heard[-1][0] == written[-1] else max(end, voiced_end)
 
 
-def tail_bursts(samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None) -> list[Burst]:
+def tail_bursts(
+    samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None
+) -> list[Burst]:
     """The high-band bursts of *samples* between *after* and *until* (seconds): at least :data:`BURST_SECONDS` of
     frames whose high band is :data:`BURST_DB` over the floor and over their low band by
     :data:`UNVOICED_MARGIN_DB` (no voiced energy under it). The floor is the quietest tenth of the high band over

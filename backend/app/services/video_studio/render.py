@@ -1977,7 +1977,7 @@ def tail_findings(
 
 
 async def build_stem(
-    plan, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
+    plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
 ) -> stitch.Stem | None:
     """The voice stem of *plan*: each narration on its sample (``stitch.stitch``); ``None`` with none spoken.
 
