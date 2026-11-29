@@ -23,7 +23,18 @@ const state = vi.hoisted(() => ({
   closed: false,
   closedState: "resolved",
   resolutionKind: "closed_by_decision" as string | null,
+  // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
+  stubWorkCard: false,
 }));
+
+vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ctem/CaseWorkCard")>();
+  return {
+    ...actual,
+    CaseWorkCard: (props: Parameters<typeof actual.CaseWorkCard>[0]) =>
+      state.stubWorkCard ? <div data-testid="ctem-case-work" /> : actual.CaseWorkCard(props),
+  };
+});
 
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
@@ -185,6 +196,29 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     expect(screen.getAllByTestId("ctem-case-waiting-gates")).toHaveLength(1);
     expect(screen.getAllByTestId("ctem-case-waiting-gate")).toHaveLength(1);
     state.waitingGate = false;
+  });
+
+  it.each([false, true])("draws Opened by above Worked by, waiting for a person: %s (#2956)", (waiting) => {
+    state.notFound = false;
+    state.waitingGate = waiting;
+    state.stubWorkCard = true;
+    page();
+    const openedBy = screen.getByTestId("ctem-case-opened-by");
+    const work = screen.getByTestId("ctem-case-work");
+    expect(openedBy.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    state.waitingGate = false;
+    state.stubWorkCard = false;
+  });
+
+  it("keeps Opened by and no work card on a closed case (#2956)", () => {
+    state.notFound = false;
+    state.closed = true;
+    state.stubWorkCard = true;
+    page();
+    expect(screen.getByTestId("ctem-case-opened-by")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-case-work")).not.toBeInTheDocument();
+    state.closed = false;
+    state.stubWorkCard = false;
   });
 
   it("counts the members of a closed case open at source apart (#2675)", () => {
