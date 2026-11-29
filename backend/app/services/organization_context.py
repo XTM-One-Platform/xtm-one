@@ -165,6 +165,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "case_attention",
     # Per path source exclusions (#1445): read where a signal is recorded, never dumped into the always-on block.
     "signal_sources",
+    # Validation sample groups (#3023): read by the CTEM orchestrators by category, never dumped into the always-on block.
+    "validation_sample_groups",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -1004,6 +1006,26 @@ class CaseAttentionWeights(BaseModel):
     age_max: int = Field(default=10, ge=0, le=100)
 
 
+#: The platforms a validation sample group is named for (#3023), as OpenAEV writes them.
+VALIDATION_SAMPLE_PLATFORMS: tuple[str, ...] = ("Windows", "Linux", "MacOS", "Generic")
+
+
+class ValidationSampleGroup(BaseModel):
+    """The OpenAEV asset group a CTEM validation samples on one platform (#3023, ``dev-docs/ctem-cases.md``).
+
+    The Sample scope of a broad case's validation launches on its members; a
+    platform without one keeps the agent's pick of three assets.
+    """
+
+    model_config = _Strict
+
+    platform: Literal["Windows", "Linux", "MacOS", "Generic"]
+    #: The OpenAEV asset group id.
+    asset_group_id: str = Field(min_length=1, max_length=100)
+    #: Its name when it was set, shown when OpenAEV cannot be read.
+    name: str = Field(default="", max_length=200)
+
+
 class AssetIdentity(BaseModel):
     """How the asset store matches one asset across sources and which source a field shows (#1178).
 
@@ -1127,6 +1149,8 @@ class OrganizationProfile(BaseModel):
     asset_identity: AssetIdentity = Field(default_factory=AssetIdentity)
     #: The points of the Cases attention score (#1176): what needs attention first.
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
+    #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
+    validation_sample_groups: list[ValidationSampleGroup] = Field(default_factory=list, max_length=4)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
@@ -1161,6 +1185,12 @@ class OrganizationProfile(BaseModel):
     def _skipped_paths(cls, value: list[str]) -> list[str]:
         paths = {path for path, _label in CONTRACT_FIELDS}
         return [path for path in dict.fromkeys(str(v).strip() for v in value) if path in paths]
+
+    @field_validator("validation_sample_groups")
+    @classmethod
+    def _one_sample_per_platform(cls, value: list[ValidationSampleGroup]) -> list[ValidationSampleGroup]:
+        """One sample group per platform (#3023): the last one given for a platform wins."""
+        return list({group.platform: group for group in value}.values())
 
     @field_validator("regions")
     @classmethod
