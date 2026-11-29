@@ -149,11 +149,12 @@ export function useSaveOrganizationContextInjection() {
 export type SetupStepKey = "organization" | "modules" | "ecosystem" | "gates" | "preview" | "enable";
 
 /**
- * The first-connection setup proposal (#9173 S3, versioned by #1087): proposed
- * at install and once after an upgrade that carries a new setup version.
+ * The guided CTEM loop setup state (#9173 S3, versioned by #1087). Nothing
+ * opens it by itself since #2977: the command center and the CTEM loop fleet
+ * page open the guided setup.
  */
 export interface OrganizationSetupPrompt {
-  /** True when the caller must be shown the proposal now. */
+  /** True while the current version is unanswered (kept by the API; the frontend no longer reads it). */
   propose: boolean;
   /** The instance's recorded answer to the current version, null while unanswered. */
   outcome: OrganizationSetupAnswer | null;
@@ -165,24 +166,6 @@ export interface OrganizationSetupPrompt {
 }
 
 export type OrganizationSetupAnswer = "started" | "later" | "dismissed";
-
-/** Asked only for an administrator in XTM One mode: the server decides, the client never shows it twice. */
-export function useOrganizationSetupPrompt(enabled: boolean) {
-  return useQuery<OrganizationSetupPrompt>({
-    queryKey: [...KEY, "setup-prompt"],
-    queryFn: () => api.get("/organization-context/setup-prompt"),
-    enabled,
-    staleTime: Infinity,
-  });
-}
-
-export function useAnswerOrganizationSetupPrompt() {
-  const qc = useQueryClient();
-  return useMutation<OrganizationSetupPrompt, Error, OrganizationSetupAnswer>({
-    mutationFn: (outcome) => api.post("/organization-context/setup-prompt", { outcome }),
-    onSuccess: (state) => qc.setQueryData([...KEY, "setup-prompt"], state),
-  });
-}
 
 /**
  * Record one step of the guided setup as done or skipped (`PUT
@@ -201,29 +184,10 @@ export function useRecordSetupStep() {
 }
 
 /**
- * How many times Reset onboarding succeeded in this page session: a client-only
- * counter, never fetched. The setup proposal reopens on a new value only, not on
- * a refetch of the setup-prompt query (which any `organization-context`
- * invalidation triggers with identical data).
- */
-const SETUP_PROMPT_RESETS_KEY = [...KEY, "setup-prompt-resets"] as const;
-
-export function useOrganizationSetupPromptResets(): number {
-  const { data } = useQuery<number>({
-    queryKey: SETUP_PROMPT_RESETS_KEY,
-    queryFn: () => 0,
-    enabled: false,
-    initialData: 0,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  return data;
-}
-
-/**
  * Reset onboarding (`DELETE /organization-context/setup-prompt`, administrators,
- * XTM One mode): the answer and step progress are forgotten, so the guided setup
- * is proposed again as after a fresh install. Nothing else is changed.
+ * XTM One mode): the recorded answer and step progress are forgotten, so the
+ * guided setup starts again from its first step. Nothing opens by itself
+ * (#2977) and nothing else is changed.
  */
 export function useResetOrganizationSetupPrompt() {
   const qc = useQueryClient();
@@ -231,8 +195,6 @@ export function useResetOrganizationSetupPrompt() {
     mutationFn: () => api.delete("/organization-context/setup-prompt"),
     onSuccess: (state) => {
       qc.setQueryData([...KEY, "setup-prompt"], state);
-      qc.setQueryData<number>(SETUP_PROMPT_RESETS_KEY, (count) => (count ?? 0) + 1);
-      qc.invalidateQueries({ queryKey: [...KEY, "setup-prompt"] });
       qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
     },
   });

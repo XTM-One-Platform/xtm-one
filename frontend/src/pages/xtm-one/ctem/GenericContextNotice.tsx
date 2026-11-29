@@ -14,7 +14,7 @@
  * generic, and Settings > Organization keeps the way to set the context up.
  */
 import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/OrganizationSetupPrompt";
+import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
 import { useAuth } from "@/hooks/useAuth";
 import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";

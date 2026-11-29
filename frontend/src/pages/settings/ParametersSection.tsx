@@ -394,9 +394,9 @@ export function ParametersSection() {
 }
 
 /**
- * Reset onboarding: the guided setup is proposed again to administrators, as
- * after a fresh install (XTM One mode, administrators). Only the proposal's
- * answer and step progress are cleared; profile, integrations and fleets stay.
+ * Reset onboarding: the guided setup's progress is cleared, so it starts again
+ * from its first step (XTM One mode, administrators). Nothing opens by itself
+ * (#2977); profile, integrations and fleets stay.
  */
 function ResetOnboardingCard() {
   const { t_i18n } = useFormatter();
@@ -411,7 +411,7 @@ function ResetOnboardingCard() {
     const ok = await confirm({
       title: t_i18n("Reset onboarding?"),
       description: t_i18n(
-        "The guided setup is proposed again to administrators. Your organization profile, integrations and fleets are not changed.",
+        "The guided setup starts again from its first step. Your organization profile, integrations and fleets are not changed.",
       ),
       confirmLabel: t_i18n("Reset onboarding"),
       variant: "default",
@@ -427,7 +427,7 @@ function ResetOnboardingCard() {
       <SettingsCard
         icon={RotateCcw}
         title={t_i18n("Onboarding")}
-        description={t_i18n("Show the guided setup again now, as after a fresh install.")}
+        description={t_i18n("Clear the guided setup's progress, as after a fresh install.")}
         action={
           <Button variant="outline" onClick={handleReset} disabled={reset.isPending}>
             {t_i18n("Reset onboarding")}
