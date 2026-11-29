@@ -20,7 +20,7 @@
  * reached from the Signals page's header button and its summary strip.
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Chip, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -49,6 +49,8 @@ import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
 import { isProvisioned } from "./platform-sources";
 import { signalsHref } from "./signals-route";
 import {
+  OPEN_PATH_PARAM,
+  OPEN_SOURCE_PARAM,
   connectHref,
   connectNeedsAdmin,
   connectTarget,
@@ -344,8 +346,23 @@ export function SignalSourcesPanel() {
   const { isAdmin } = useAuth();
   const { data, isLoading, isError, refetch } = useCtemSignalPaths();
   const paths = data?.paths ?? [];
-  // The path whose sources the side panel shows (#1445): read from the live list so a save refreshes it.
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  // The path whose sources the side panel shows (#1445): read from the live list so a save refreshes it. It lives in
+  // the URL with the source opened in it (UX round 1 on #3041, B1), so a page left from a source comes back to it.
+  const [params, setParams] = useSearchParams();
+  const openPath = params.get(OPEN_PATH_PARAM);
+  const openSource = params.get(OPEN_SOURCE_PARAM);
+  const setOpenPath = (pathId: string | null, sourceKey: string | null = null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (pathId) next.set(OPEN_PATH_PARAM, pathId);
+        else next.delete(OPEN_PATH_PARAM);
+        if (pathId && sourceKey) next.set(OPEN_SOURCE_PARAM, sourceKey);
+        else next.delete(OPEN_SOURCE_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   const opened = paths.find((p) => p.id === openPath) ?? null;
   // The platform sources an administrator turns on from the row's Set up (#2434).
   const { data: platform } = useCtemPlatformSources(isAdmin);
@@ -591,7 +608,14 @@ export function SignalSourcesPanel() {
         emptyLabel={t_i18n("No trigger path is known yet.")}
         rowTestId="ctem-signal-sources-path"
       />
-      <SignalPathSourcesSheet path={opened} paths={paths} connected={connected} onClose={() => setOpenPath(null)} onOpenPath={setOpenPath} />
+      <SignalPathSourcesSheet
+        path={opened}
+        paths={paths}
+        connected={connected}
+        initialSource={openSource}
+        onClose={() => setOpenPath(null)}
+        onOpenPath={(pathId) => setOpenPath(pathId)}
+      />
       <PlatformSourceEnableDialog
         source={enabling}
         label={

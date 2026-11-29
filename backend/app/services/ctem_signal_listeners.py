@@ -869,6 +869,10 @@ async def note_event(
 
             # #2436: the source that recorded it, so the signal sources view counts each source apart.
             fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(provider, kind, row.source)
+            # #3040: the integration the delivery came on, so a source fed by several integrations of one
+            # provider says which one produced the signal (every one that saw it is merged, never doubled).
+            if integration_id:
+                fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=primary.id,

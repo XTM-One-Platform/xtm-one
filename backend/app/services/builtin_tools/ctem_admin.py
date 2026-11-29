@@ -29,7 +29,10 @@ an administrator, else nothing is read or changed.
   deadline, ``state``, ``limit``, ``cursor``: #2882) or
   ``POST /ctem-signals/{id}/evaluate``.
 - ``count_ctem_signals``: the signals counted by trigger path, state, gate
-  ``reason_code`` or source, no rows (``ctem_signals.count_signals``).
+  ``reason_code``, source or the hour of the latest decision, no rows
+  (``ctem_signals.count_signals``).
+- ``get_ctem_pass_outcomes``: the last outcome of each scheduled pass, read
+  only (#3042): what ``run_ctem_pass`` answers, without running one.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -50,7 +53,15 @@ PURGE_TOOL = "purge_ctem_signals"
 RUN_PASS_TOOL = "run_ctem_pass"  # noqa: S105 - a tool name, not a password
 EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
-CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (PURGE_READ_TOOL, PURGE_TOOL, RUN_PASS_TOOL, EVALUATE_TOOL, COUNT_TOOL)
+PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
+CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
+    PURGE_READ_TOOL,
+    PURGE_TOOL,
+    RUN_PASS_TOOL,
+    EVALUATE_TOOL,
+    COUNT_TOOL,
+    PASS_OUTCOMES_TOOL,
+)
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
 PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_staleness")
@@ -81,8 +92,30 @@ async def purge_running() -> bool:
     return bool((status or {}).get("state") == "running" or await purge.intake_paused())
 
 
+async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
+    """The last outcome of each scheduled pass (#3042), read only; ``None`` for a pass with none kept.
+
+    The attack surface from its latest committed pass record; the inventory evaluation and the
+    evidence health pass from the outcome each keeps after a run (30 days).
+    """
+    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+
+    latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
+    surface: dict[str, Any] | None
+    if latest:
+        surface = ctem_attack_surface.pass_to_dict(latest[0])
+        surface.pop("coverage", None)
+    else:
+        surface = {"never_run": await ctem_attack_surface.why_no_pass(db, organization_id)}
+    return {
+        "attack_surface": surface,
+        "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
+        "evidence_health": await ctem_evidence_health.last_outcome(),
+    }
+
+
 def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The five administrator functions, acting for *user_id*; the admin gate is re-read at each call."""
+    """The administrator functions, acting for *user_id*; the admin gate is re-read at each call."""
     scope = _uuid(user_id)
 
     async def _admin(db: Any) -> tuple[Any, uuid.UUID | None, str]:
@@ -265,6 +298,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         reason_code: str = "",
         since: str = "",
         cve: str = "",
+        decided_since: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
@@ -274,6 +308,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         since_at = _since(since)
         if since and since_at is None:
             return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
+        decided_at = _since(decided_since)
+        if decided_since and decided_at is None:
+            return "decided_since must be an ISO-8601 date or time, e.g. 2026-11-20T08:00:00Z."
         try:
             async with async_session() as db:
                 _user, org_id, fact = await _admin(db)
@@ -290,6 +327,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     reason_code=reason_code or None,
                     since=since_at,
                     cve=cve or None,
+                    decided_since=decided_at,
                 )
             return _dump({"total": total, "group_by": list(dict.fromkeys(group_by or ["state"])), "rows": rows})
         except signals.SignalError as exc:
@@ -297,6 +335,20 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         except Exception:
             logger.warning("CTEM signal count failed", exc_info=True)
             return "Error: the signals could not be counted right now. Say so; do not guess them."
+
+    async def _pass_outcomes() -> str:
+        from app.core.database import async_session
+
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact
+                outcomes = await pass_outcomes(db, org_id)
+            return _dump({"passes": outcomes, "note": "null: no outcome kept (never ran, or older than 30 days)"})
+        except Exception:
+            logger.warning("CTEM pass outcomes read failed", exc_info=True)
+            return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_signals import COUNT_DIMENSIONS
@@ -307,6 +359,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(RUN_PASS_TOOL, _run_pass)
     executor.register(EVALUATE_TOOL, _evaluate)
     executor.register(COUNT_TOOL, _count)
+    executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
@@ -384,9 +437,17 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "reason_code": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
                     "cve": {"type": "string"},
+                    "decided_since": {"type": "string"},
                 },
                 "required": [],
             },
+            source=_SOURCE,
+            read_only=True,
+        ),
+        ToolDefinition(
+            name=PASS_OUTCOMES_TOOL,
+            description="Admin: last outcome of each CTEM pass.",
+            input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
         ),
@@ -398,6 +459,7 @@ __all__ = [
     "COUNT_TOOL",
     "CTEM_ADMIN_TOOL_NAMES",
     "EVALUATE_TOOL",
+    "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
     "RUN_PASS_TOOL",

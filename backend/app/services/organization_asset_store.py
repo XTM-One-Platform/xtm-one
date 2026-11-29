@@ -772,7 +772,7 @@ def _summary(
 #: The asset fields the list filters on (``fields.<name>.value``), in the order the facets answer them.
 FILTER_FIELDS: tuple[str, ...] = ("category", "subcategory", "criticality", "internet_facing")
 #: Fields a list filters on with no facet in the sidebar: the agent read of the inventory (#1774).
-LIST_ONLY_FILTER_FIELDS: tuple[str, ...] = ("os_family",)
+LIST_ONLY_FILTER_FIELDS: tuple[str, ...] = ("os_family", "status")
 #: The fields a free-text search reads besides the name (#2085): an OS family or a build number finds its hosts.
 TEXT_FIELDS: tuple[str, ...] = ("os_family", "os_version", "owner")
 #: The most values :func:`held_values` names per field.

@@ -330,6 +330,21 @@ export const SOURCE_STATE_LEGEND = [
   { states: ["not_connected"], label: LEGEND_LABEL.missing },
 ] as const satisfies readonly { states: readonly SourceState[]; label: string }[];
 
+/** The URL parameters of the signal sources page (#3040, UX round 1 on #3041, B1): the path whose sources panel is open, and the source opened in it. */
+export const OPEN_PATH_PARAM = "path";
+export const OPEN_SOURCE_PARAM = "source";
+
+/**
+ * Where a page left from one source comes back to (#3040, UX round 1 on #3041, B1): the same page and search, with
+ * the path's panel and that source's row open, so creating an integration lands on the source it was added from.
+ */
+export function sourceReturnPath(pathname: string, search: string, pathId: string, key: string): string {
+  const params = new URLSearchParams(search);
+  params.set(OPEN_PATH_PARAM, pathId);
+  params.set(OPEN_SOURCE_PARAM, key);
+  return `${pathname}?${params.toString()}`;
+}
+
 /** The key of one source in the profile's `signal_sources` (#1445): `provider:kind`, `provider:kind:name` when named (#2436). */
 export function sourceKey(source: Pick<CtemSignalPathSource, "provider" | "kind" | "name" | "key">): string {
   return source.key ?? (source.name ? `${source.provider}:${source.kind}:${source.name}` : `${source.provider}:${source.kind}`);

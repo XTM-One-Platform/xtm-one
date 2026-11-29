@@ -344,6 +344,25 @@ confirmation (`DELETE /github-webhooks/{hook_id}`, the others untouched) and add
 organization or repository at any time, the organizations the integration reaches
 suggested. A second webhook on the same organization or repository is refused 409.
 
+Several integrations of one provider feed one source (#3040), each its own row with its own
+state, last delivery and "Use on this source" switch (an integration taken off the source
+alone stops recording, `signal_sources.excluded_integrations`). The typical setup is one
+integration per organization or token: an Aikido token covers one Aikido organization, so
+four organizations are four Aikido integrations feeding the same source. "Add an
+integration" (administrators) opens the new-integration page on the provider and comes back
+to the source once it is created (`?return=`, a same-origin path only): the signal sources
+page keeps the open path and source in its URL (`?path=<path id>&source=<source key>`), so
+the return reopens the panel on that source's row. Each integration is its own block
+(separated by a border), its overlap note directly under its own row. Every verified
+delivery is attributed to the integration it came on: the recording point stamps
+`xtm_integration_id` in the evidence and `merge_evidence` keeps every integration that saw
+the signal in `xtm_integrations`; the catch-up resync of a purge (Aikido, Dependabot) does
+the same per integration. The dedupe key stays per provider and alert, so two integrations
+with a webhook on the same organization record one signal, seen twice; the source shows a
+note under both rows naming the organization so one webhook can be removed. The drawer
+header counts the integrations not connected one by one. No schema change: existing
+bindings and exclusions are read as they are.
+
 ## 3. Model (`ctem_signals`, migration `c826ctemsignals1`)
 
 One row per `(organization_id, recorded_by, dedupe_key)`.
@@ -582,7 +601,7 @@ signal.
 
 ### 6.1 Administrator functions: run the loop end to end (#2830)
 
-The `ctem` group also carries five administrator functions
+The `ctem` group also carries six administrator functions
 (`builtin_tools/ctem_admin.py`), so an agent (a partner orchestrator over A2A
 included) runs a reset and the passes itself. Each re-reads at call time that
 the person the turn or run acts for is an administrator, as the route does;
@@ -594,7 +613,14 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
 | `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
-| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`; no rows |
+| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042); filter `decided_since` on that time; no rows. A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
+| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); never runs a pass |
+
+`list_ctem_signal_sources` answers what the Signal sources page reads (#3042):
+per path `count_30d`, `last_signal_at`, `silent_reason` (`silent_reason`, with
+the inventory evaluation's outcome for `stale_asset`) and `quiet_reason` when
+the path counted nothing; per source `count_30d` and `last_signal_at`
+(`source_activity`), under the caller's scope.
 
 `list_ctem_signals` takes a `reason_code` filter (the same JSON read of
 `decision.reason_code`). `list_ctem_signals` and `count_ctem_signals` take a

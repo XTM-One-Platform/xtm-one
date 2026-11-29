@@ -722,7 +722,8 @@ async def resync_aikido(
             out["read"] += 1
             await _tick()
             payload = {"event_type": "issue.open.created", "payload": issue}
-            if await notify("aikido", "issue_open_created", payload, verified=True):
+            # #3040: each Aikido integration's issues are attributed to it, as its live deliveries are.
+            if await notify("aikido", "issue_open_created", payload, verified=True, integration_id=str(integration.id)):
                 out["recorded"] += 1
     return out
 
@@ -798,7 +799,13 @@ async def resync_github(
                         out["read"] += 1
                         await _tick()
                         payload = {"action": "reopened", "alert": alert, "repository": alert.get("repository") or {}}
-                        if await notify("github", "dependabot_alert.reopened", payload, verified=True):
+                        if await notify(
+                            "github",
+                            "dependabot_alert.reopened",
+                            payload,
+                            verified=True,
+                            integration_id=str(integration.id),
+                        ):
                             out["recorded"] += 1
                     url = (getattr(resp, "links", None) or {}).get("next", {}).get("url")
     return out

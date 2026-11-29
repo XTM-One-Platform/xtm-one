@@ -378,6 +378,22 @@ describe("SignalSourcesPanel", () => {
     expect(silentReasonText(unknown, t, fmt)).toBe("This path records no signal yet");
   });
 
+  it("keeps the open path in the URL and reopens it from there, back from a page left from a source (UX round 1 on #3041, B1)", async () => {
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals/sources?path=code_flaw&source=aikido%3Alistener"]}>
+        <SignalSourcesPanel />
+        <Probe />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("ctem-signal-sources-path");
+    expect(screen.getByTestId("ctem-path-sources").getAttribute("data-path")).toBe("code_flaw");
+    fireEvent.click(screen.getByTestId("ctem-path-sources-close"));
+    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/sources");
+    const rows = screen.getAllByTestId("ctem-signal-sources-path");
+    fireEvent.click(within(rows.find((r) => r.getAttribute("data-path") === "new_vulnerability") as HTMLElement).getByTestId("ctem-signal-sources-30d"));
+    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/sources?path=new_vulnerability");
+  });
+
   it("opens the Signals tab on the path clicked, never the whole list (davidloiret review on #1194)", async () => {
     renderWithProviders(
       <MemoryRouter initialEntries={["/ctem/signals/sources"]}>
