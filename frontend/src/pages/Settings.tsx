@@ -44,7 +44,14 @@ import { Switch } from "@/components/ui/switch";
 import { SecretField } from "@/components/ui/secret-field";
 import { ModelListRefreshing, ModelSelect } from "@/components/ui/model-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { fallbackChoice, keptFallback, MediaFallbackField, MediaFallbackSummary, savedFallback } from "@/pages/settings/MediaFallbackField";
+import {
+  fallbackChoice,
+  keptFallback,
+  MediaFallbackField,
+  MediaFallbackSummary,
+  mediaFallbackRefusal,
+  savedFallback,
+} from "@/pages/settings/MediaFallbackField";
 import { MusicGenerationSection } from "@/pages/settings/MusicGenerationSection";
 import { emptyChatProviders } from "@/pages/settings/emptyChatProviders";
 import { PronunciationLexiconSection } from "@/pages/settings/PronunciationLexiconSection";
@@ -1739,7 +1746,7 @@ function SettingsPage() {
                   // fronting OpenAI/Gemini — enables the configurator.
                   return isAdmin && (availableImageModels ?? []).length > 0 ? (
                     !imageEditing ? (
-                      <Button variant="secondary" size="sm" className="gap-1.5" onClick={() => { setImageModelDraft(modelChoiceValue(gaConfig?.image_model, gaConfig?.image_provider_id)); setImageFallbackDraft(savedFallback(gaConfig?.image_fallback_model, gaConfig?.image_fallback_provider_id)); setImageEditing(true); void refetchImageModels(); }}>
+                      <Button variant="secondary" size="sm" className="gap-1.5" onClick={() => { setImageModelDraft(modelChoiceValue(gaConfig?.image_model, gaConfig?.image_provider_id)); setImageFallbackDraft(savedFallback(gaConfig?.image_fallback_model, gaConfig?.image_fallback_provider_id)); updateGAConfig.reset(); setImageEditing(true); void refetchImageModels(); }}>
                         <Pencil className="h-3 w-3" /> {t_i18n("Configure")}
                       </Button>
                     ) : null
@@ -1805,7 +1812,11 @@ function SettingsPage() {
                         providers={providers}
                         defaultChoice={imageModelDraft}
                         value={imageFallbackDraft}
-                        onValueChange={setImageFallbackDraft}
+                        error={mediaFallbackRefusal(updateGAConfig.error, "image", t_i18n)}
+                        onValueChange={(v) => {
+                          setImageFallbackDraft(v);
+                          if (mediaFallbackRefusal(updateGAConfig.error, "image", t_i18n)) updateGAConfig.reset();
+                        }}
                       />
                       <SettingsSaveBar
                         dirty={

@@ -26,7 +26,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * asks the providers again.
  */
 import { useEffect, useId, useState } from "react";
-import { SettingsGroupDescription, SettingsGroupTitle, SettingsSaveBar } from "@/components/ui/settings-form";
+import { SettingsField, SettingsGroupDescription, SettingsGroupTitle, SettingsSaveBar, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Clapperboard, Info, Pencil } from "lucide-react";
 
@@ -201,29 +201,29 @@ export function VideoGenerationSection({
             </div>
           )}
           {editing && (
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-video-model`} className="content-base font-medium text-default-primary">
-                {t_i18n("Video Generation Model")}
-              </label>
-              <p id={`${fieldId}-video-model-hint`} className="content-compact text-default-secondary">
-                {t_i18n("Model the Video Studio generates AI clips with, unless the assistant is asked for another.")}
-              </p>
+            <div className="space-y-3">
               <ModelListRefreshing active={refreshing} />
-              <ModelSelect
+              <SettingsField
                 id={`${fieldId}-video-model`}
-                aria-label={t_i18n("Video Generation Model")}
-                aria-describedby={`${fieldId}-video-model-hint`}
-                models={options}
-                providers={providers}
-                pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
-                value={draft || "__none__"}
-                onValueChange={(v) => {
-                  const next = v === "__none__" ? "" : v;
-                  setDraft(next);
-                  // The default is never its own fallback: a fallback the new default takes is cleared.
-                  setFallbackDraft(keptFallback(next, fallbackDraft));
-                }}
-              />
+                label={t_i18n("Video Generation Model")}
+                helper={t_i18n("Model the Video Studio generates AI clips with, unless the assistant is asked for another.")}
+              >
+                <ModelSelect
+                  id={`${fieldId}-video-model`}
+                  aria-label={t_i18n("Video Generation Model")}
+                  aria-describedby={settingsFieldHintId(`${fieldId}-video-model`)}
+                  models={options}
+                  providers={providers}
+                  pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
+                  value={draft || "__none__"}
+                  onValueChange={(v) => {
+                    const next = v === "__none__" ? "" : v;
+                    setDraft(next);
+                    // The default is never its own fallback: a fallback the new default takes is cleared.
+                    setFallbackDraft(keptFallback(next, fallbackDraft));
+                  }}
+                />
+              </SettingsField>
               <MediaFallbackField
                 id={`${fieldId}-video-fallback`}
                 models={options}

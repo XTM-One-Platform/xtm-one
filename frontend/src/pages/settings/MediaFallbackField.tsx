@@ -18,14 +18,43 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * (image, video, speech, music). It serves a generation, once, when the model
  * it ran on fails (provider error, quota, model no longer served); "None"
  * keeps today's error. The default model of the kind is never offered: the
- * backend refuses it at save too.
+ * backend refuses it at save too, with a coded 422 this field words inline
+ * (`mediaFallbackRefusal`) instead of the global toast.
  */
 import { ModelSelect } from "@/components/ui/model-select";
+import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useFormatter } from "@/i18n";
+import { mediaFallbackRefusalOf } from "@/lib/media-fallback-refusal";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, LLMProvider } from "@/types";
 
 const NONE = "__none__";
+
+/** The media kinds whose fallback the backend checks at save (`media_fallback_settings.REFUSAL_CODES`). */
+export type MediaFallbackKind = "image" | "speech" | "music";
+
+/** The refusal of *kind*'s fallback in the reader's language, or `undefined` when the error is not one. */
+export function mediaFallbackRefusal(
+  error: unknown,
+  kind: MediaFallbackKind,
+  t_i18n: (key: string, values?: Record<string, string>) => string,
+): string | undefined {
+  const refusal = mediaFallbackRefusalOf(error);
+  if (!refusal || refusal.kind !== kind) return undefined;
+  const model = refusal.model ?? "";
+  switch (refusal.code) {
+    case "fallback_is_default":
+      return t_i18n("{model} is already the default model: pick another fallback, or None.", { model });
+    case "fallback_not_listed":
+      return t_i18n("{model} is no longer offered by its provider: pick one the list offers.", { model });
+    case "fallback_list_failed":
+      return t_i18n("The models of {provider} could not be read to check this fallback: try again, or pick another.", {
+        provider: refusal.provider ?? "",
+      });
+    default:
+      return t_i18n("The provider of this fallback is no longer configured: pick another fallback model.");
+  }
+}
 
 /** The offerings a fallback may be: every model of the kind but the default one (same provider config). */
 function fallbackOptions(models: readonly AvailableModel[], defaultChoice: string): AvailableModel[] {
@@ -58,6 +87,7 @@ export function MediaFallbackField({
   defaultChoice,
   value,
   onValueChange,
+  error,
 }: {
   id: string;
   models: readonly AvailableModel[];
@@ -67,28 +97,30 @@ export function MediaFallbackField({
   /** The fallback picked, a `modelChoiceValue`; "" for none. */
   value: string;
   onValueChange: (value: string) => void;
+  /** The save refusal of this fallback, worded (`mediaFallbackRefusal`): shown instead of the helper. */
+  error?: string;
 }) {
   const { t_i18n } = useFormatter();
   const options = fallbackOptions(models, defaultChoice);
   return (
-    <div className="space-y-2">
-      <label htmlFor={id} className="content-base font-medium text-default-primary">
-        {t_i18n("Fallback model")}
-      </label>
-      <p id={`${id}-hint`} className="content-compact text-default-secondary">
-        {t_i18n("Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.")}
-      </p>
+    <SettingsField
+      id={id}
+      label={t_i18n("Fallback model")}
+      helper={t_i18n("Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.")}
+      error={error}
+    >
       <ModelSelect
         id={id}
         aria-label={t_i18n("Fallback model")}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={settingsFieldHintId(id)}
+        aria-invalid={error ? true : undefined}
         models={options}
         providers={providers}
         pinned={[{ value: NONE, label: t_i18n("None") }]}
         value={value || NONE}
         onValueChange={(v) => onValueChange(v === NONE ? "" : v)}
       />
-    </div>
+    </SettingsField>
   );
 }
 

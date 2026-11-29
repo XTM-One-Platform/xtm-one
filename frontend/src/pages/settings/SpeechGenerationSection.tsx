@@ -25,6 +25,7 @@ import { EnvLockBadge } from "@/components/ui/env-lock-badge";
 import { Input } from "@/components/ui/input";
 import { ModelListRefreshing, ModelSelect } from "@/components/ui/model-select";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
+import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import {
   useAvailableSpeechModels,
   useMediaModelsInUse,
@@ -36,7 +37,14 @@ import { sortWithinGroups } from "@/lib/select-options";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider, SpeechVoice } from "@/types";
 
-import { fallbackChoice, keptFallback, MediaFallbackField, MediaFallbackSummary, savedFallback } from "./MediaFallbackField";
+import {
+  fallbackChoice,
+  keptFallback,
+  MediaFallbackField,
+  MediaFallbackSummary,
+  mediaFallbackRefusal,
+  savedFallback,
+} from "./MediaFallbackField";
 
 const DEFAULT_VOICE = "__default__";
 
@@ -113,6 +121,7 @@ export function SpeechGenerationSection({
     setVoiceDraft(gaConfig?.speech_voice ?? "");
     setFallbackDraft(savedFallbackChoice);
     setFallbackVoiceDraft(gaConfig?.speech_fallback_voice ?? "");
+    updateGAConfig.reset();
     setEditing(true);
     void refreshModels();
     void queryClient.invalidateQueries({ queryKey: ["speech-voices"] });
@@ -136,6 +145,7 @@ export function SpeechGenerationSection({
   };
 
   const currentVoice = gaConfig?.speech_voice || null;
+  const fallbackError = mediaFallbackRefusal(updateGAConfig.error, "speech", t_i18n);
 
   return (
     <div>
@@ -203,18 +213,16 @@ export function SpeechGenerationSection({
           </div>
           {editing && (
             <div className="space-y-3">
-              <div className="space-y-2">
-                <label htmlFor={`${fieldId}-speech-model`} className="content-base font-medium text-default-primary">
-                  {t_i18n("Speech Model")}
-                </label>
-                <p id={`${fieldId}-speech-model-hint`} className="content-compact text-default-secondary">
-                  {t_i18n("Model the read-aloud and the voice-over speak with, unless a video names another.")}
-                </p>
-                <ModelListRefreshing active={refreshing} />
+              <ModelListRefreshing active={refreshing} />
+              <SettingsField
+                id={`${fieldId}-speech-model`}
+                label={t_i18n("Speech Model")}
+                helper={t_i18n("Model the read-aloud and the voice-over speak with, unless a video names another.")}
+              >
                 <ModelSelect
                   id={`${fieldId}-speech-model`}
                   aria-label={t_i18n("Speech Model")}
-                  aria-describedby={`${fieldId}-speech-model-hint`}
+                  aria-describedby={settingsFieldHintId(`${fieldId}-speech-model`)}
                   models={options}
                   providers={providers}
                   pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
@@ -231,24 +239,24 @@ export function SpeechGenerationSection({
                     }
                   }}
                 />
-              </div>
+              </SettingsField>
               {draftChoice.model && (
-                <div className="space-y-2">
-                  <label htmlFor={`${fieldId}-speech-voice`} className="content-base font-medium text-default-primary">
-                    {t_i18n("Voice")}
-                  </label>
-                  <p id={`${fieldId}-speech-voice-hint`} className="content-compact text-default-secondary">
-                    {voicesQuery.isLoading
+                <SettingsField
+                  id={`${fieldId}-speech-voice`}
+                  label={t_i18n("Voice")}
+                  helper={
+                    voicesQuery.isLoading
                       ? t_i18n("Reading the voices of this model...")
                       : voices.length > 0
                         ? t_i18n("The voice everything is spoken with, unless a video names another.")
-                        : voicesQuery.data?.message ?? t_i18n("This model lists no voice: type the voice its provider expects.")}
-                  </p>
+                        : voicesQuery.data?.message ?? t_i18n("This model lists no voice: type the voice its provider expects.")
+                  }
+                >
                   {voices.length > 0 ? (
                     <SearchableSelect
                       id={`${fieldId}-speech-voice`}
                       aria-label={t_i18n("Voice")}
-                      aria-describedby={`${fieldId}-speech-voice-hint`}
+                      aria-describedby={settingsFieldHintId(`${fieldId}-speech-voice`)}
                       options={sortWithinGroups(voices.map(voiceOption), (v) => v.group, (v) => v.label, locale)}
                       sort={false}
                       pinned={[
@@ -262,14 +270,14 @@ export function SpeechGenerationSection({
                   ) : (
                     <Input aria-label={t_i18n("Voice")}
                       id={`${fieldId}-speech-voice`}
-                      aria-describedby={`${fieldId}-speech-voice-hint`}
+                      aria-describedby={settingsFieldHintId(`${fieldId}-speech-voice`)}
                       value={voiceDraft}
                       maxLength={200}
                       disabled={voicesQuery.isLoading}
                       onChange={(e) => setVoiceDraft(e.target.value)}
                     />
                   )}
-                </div>
+                </SettingsField>
               )}
               <MediaFallbackField
                 id={`${fieldId}-speech-fallback`}
@@ -277,26 +285,28 @@ export function SpeechGenerationSection({
                 providers={providers}
                 defaultChoice={draft}
                 value={fallbackDraft}
+                error={fallbackError}
                 onValueChange={(v) => {
                   setFallbackDraft(v);
                   setFallbackVoiceDraft("");
+                  if (fallbackError) updateGAConfig.reset();
                 }}
               />
               {fallbackPicked.model && (
-                <div className="space-y-2">
-                  <label htmlFor={`${fieldId}-speech-fallback-voice`} className="content-base font-medium text-default-primary">
-                    {t_i18n("Fallback voice")}
-                  </label>
-                  <p id={`${fieldId}-speech-fallback-voice-hint`} className="content-compact text-default-secondary">
-                    {fallbackVoicesQuery.isLoading
+                <SettingsField
+                  id={`${fieldId}-speech-fallback-voice`}
+                  label={t_i18n("Fallback voice")}
+                  helper={
+                    fallbackVoicesQuery.isLoading
                       ? t_i18n("Reading the voices of this model...")
-                      : t_i18n("The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.")}
-                  </p>
+                      : t_i18n("The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.")
+                  }
+                >
                   {fallbackVoices.length > 0 ? (
                     <SearchableSelect
                       id={`${fieldId}-speech-fallback-voice`}
                       aria-label={t_i18n("Fallback voice")}
-                      aria-describedby={`${fieldId}-speech-fallback-voice-hint`}
+                      aria-describedby={settingsFieldHintId(`${fieldId}-speech-fallback-voice`)}
                       options={sortWithinGroups(fallbackVoices.map(voiceOption), (v) => v.group, (v) => v.label, locale)}
                       sort={false}
                       pinned={[
@@ -312,14 +322,14 @@ export function SpeechGenerationSection({
                   ) : (
                     <Input aria-label={t_i18n("Fallback voice")}
                       id={`${fieldId}-speech-fallback-voice`}
-                      aria-describedby={`${fieldId}-speech-fallback-voice-hint`}
+                      aria-describedby={settingsFieldHintId(`${fieldId}-speech-fallback-voice`)}
                       value={fallbackVoiceDraft}
                       maxLength={200}
                       disabled={fallbackVoicesQuery.isLoading}
                       onChange={(e) => setFallbackVoiceDraft(e.target.value)}
                     />
                   )}
-                </div>
+                </SettingsField>
               )}
               <SettingsSaveBar
                 dirty={

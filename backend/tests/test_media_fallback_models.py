@@ -266,7 +266,11 @@ def test_settings_refuse_the_default_as_its_own_fallback(monkeypatch):
     body = _Body(image_fallback_model="image-a", image_fallback_provider_id=str(PROVIDER_A))
     with pytest.raises(HTTPException) as refused:
         asyncio.run(media_fallback_settings.apply_media_fallbacks(None, ps, body, user_id=None))
-    assert refused.value.status_code == 422 and "is the default image model" in refused.value.detail
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "fallback_is_default"
+    assert refused.value.detail["field"] == "image_fallback_model"
+    assert refused.value.detail["model"] == "image-a"
+    assert "is the default image model" in refused.value.detail["message"]
     assert ps.image_fallback_model is None
 
 
@@ -274,8 +278,22 @@ def test_settings_refuse_a_model_the_provider_does_not_list(monkeypatch):
     _listing(monkeypatch, ["music-b"])
     ps = _settings()
     body = _Body(music_fallback_model="music-x", music_fallback_provider_id=str(PROVIDER_B))
-    with pytest.raises(HTTPException, match="not a music model"):
+    with pytest.raises(HTTPException) as refused:
         asyncio.run(media_fallback_settings.apply_media_fallbacks(None, ps, body, user_id=None))
+    assert refused.value.detail["code"] == "fallback_not_listed"
+    assert (refused.value.detail["kind"], refused.value.detail["model"]) == ("music", "music-x")
+    assert "not a music model" in refused.value.detail["message"]
+
+
+def test_settings_refusals_carry_a_code_settings_can_translate(monkeypatch):
+    _listing(monkeypatch, ["speech-b"])
+    body = _Body(speech_fallback_model="speech-b", speech_fallback_provider_id="not-a-uuid")
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(media_fallback_settings.apply_media_fallbacks(None, _settings(), body, user_id=None))
+    assert refused.value.detail["code"] == "fallback_provider_invalid"
+    assert refused.value.detail["code"] in media_fallback_settings.REFUSAL_CODES
+    with pytest.raises(ValueError):
+        media_fallback_settings._refused("made_up", "image", "x")
 
 
 def test_settings_save_and_clear_a_speech_fallback(monkeypatch):

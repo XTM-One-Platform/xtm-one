@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import type { AvailableModel } from "@/types";
 
-import { fallbackChoice, keptFallback } from "./MediaFallbackField";
+import { fallbackChoice, keptFallback, mediaFallbackRefusal } from "./MediaFallbackField";
+
+const t = (key: string, values?: Record<string, string>) =>
+  Object.entries(values ?? {}).reduce((text, [name, value]) => text.replace(`{${name}}`, value), key);
+const refused = (detail: unknown) => Object.assign(new Error("x"), { status: 422, detail });
 
 const models = [
   { model: "gpt-image-1", provider: "openai", provider_id: "p1" },
@@ -27,5 +31,17 @@ describe("media fallback choice (#3020)", () => {
   it("resolves the provider of a bare model id from the offerings", () => {
     expect(fallbackChoice(models, "imagen-4")).toEqual({ model: "imagen-4", providerId: "p2" });
     expect(fallbackChoice(models, "p1::gpt-image-1")).toEqual({ model: "gpt-image-1", providerId: "p1" });
+  });
+
+  it("words a coded refusal for the kind it names, in a catalog phrase", () => {
+    const error = refused({ code: "fallback_is_default", kind: "speech", model: "tts-1", message: "English" });
+    expect(mediaFallbackRefusal(error, "speech", t)).toBe("tts-1 is already the default model: pick another fallback, or None.");
+    expect(mediaFallbackRefusal(error, "music", t)).toBeUndefined();
+  });
+
+  it("leaves any other error to the global toast", () => {
+    expect(mediaFallbackRefusal(refused("Plain refusal"), "image", t)).toBeUndefined();
+    expect(mediaFallbackRefusal(refused({ code: "ai_disabled" }), "image", t)).toBeUndefined();
+    expect(mediaFallbackRefusal(null, "image", t)).toBeUndefined();
   });
 });

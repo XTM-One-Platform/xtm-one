@@ -5,7 +5,9 @@
 Read into the General Assistant config response (:func:`media_fallback_fields`)
 and written by its update (:func:`apply_media_fallbacks`). A fallback is saved
 only when it is a model of that capability on a configured provider, and never
-the kind's default model: anything else is refused with a 422 naming why.
+the kind's default model: anything else is refused with a 422 whose detail is
+``{code, kind, field, message, model?, provider?}`` (:data:`REFUSAL_CODES`), so
+Settings words the refusal in the reader's language under the field it names.
 ``""`` clears a field; a field left out is kept.
 """
 
@@ -27,6 +29,25 @@ _LISTING = {
     MUSIC: "list_music_models",
 }
 _LABEL = {IMAGE: "image", SPEECH: "speech", MUSIC: "music"}
+
+#: The refusal codes of a fallback save; the frontend maps each to one catalog phrase.
+REFUSAL_CODES = (
+    "fallback_provider_invalid",
+    "fallback_provider_required",
+    "fallback_provider_missing",
+    "fallback_list_failed",
+    "fallback_is_default",
+    "fallback_not_listed",
+)
+
+
+def _refused(code: str, kind: str, message: str, **params: str) -> HTTPException:
+    """A 422 naming the refused field by code, with an English message for API callers."""
+    if code not in REFUSAL_CODES:
+        raise ValueError(f"unknown media fallback refusal code {code!r}")
+    detail: dict[str, str] = {"code": code, "kind": kind, "field": f"{kind}_fallback_model", "message": message}
+    detail.update(params)
+    return HTTPException(status_code=422, detail=detail)
 
 
 class MediaFallbackFields(TypedDict):
@@ -65,7 +86,7 @@ def _parsed_id(raw: str | None, kind: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(raw)
     except ValueError:
-        raise HTTPException(status_code=422, detail=f"{kind}_fallback_provider_id is not a provider id.") from None
+        raise _refused("fallback_provider_invalid", kind, f"{kind}_fallback_provider_id is not a provider id.") from None
 
 
 async def _listed_models(db: Any, kind: str, provider_id: uuid.UUID) -> list[str]:
@@ -75,15 +96,18 @@ async def _listed_models(db: Any, kind: str, provider_id: uuid.UUID) -> list[str
     configs = (await db.execute(select_provider_configs())).scalars().all()
     config = next((c for c in configs if c.id == provider_id), None)
     if config is None:
-        raise HTTPException(status_code=422, detail=f"The {_LABEL[kind]} fallback's provider is not configured.")
+        raise _refused("fallback_provider_missing", kind, f"The {_LABEL[kind]} fallback's provider is not configured.")
     try:
         provider = await _cached_provider(config)
         return list(await asyncio.wait_for(getattr(provider, _LISTING[kind])(), timeout=20))
     except Exception as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"The {_LABEL[kind]} models of {getattr(config, 'display_name', None) or config.provider} could not be "
-            f"listed to check the fallback: {format_exception_message(exc)[:200]}",
+        provider_name = str(getattr(config, "display_name", None) or config.provider)
+        raise _refused(
+            "fallback_list_failed",
+            kind,
+            f"The {_LABEL[kind]} models of {provider_name} could not be listed to check the fallback: "
+            f"{format_exception_message(exc)[:200]}",
+            provider=provider_name,
         ) from None
 
 
@@ -108,18 +132,24 @@ async def apply_media_fallbacks(db: Any, ps: Any, body: Any, *, user_id: object)
             continue
         provider_id = _parsed_id(raw_id, kind)
         if provider_id is None:
-            raise HTTPException(status_code=422, detail=f"Name the provider of the {_LABEL[kind]} fallback {model}.")
+            raise _refused(
+                "fallback_provider_required", kind, f"Name the provider of the {_LABEL[kind]} fallback {model}.", model=model
+            )
         default_model = (getattr(ps, f"{kind}_model", None) or "").strip()
         default_id = getattr(ps, f"{kind}_provider_id", None)
         if model == default_model and (default_id is None or default_id == provider_id):
-            raise HTTPException(
-                status_code=422,
-                detail=f"{model} is the default {_LABEL[kind]} model: its fallback is another model, or none.",
+            raise _refused(
+                "fallback_is_default",
+                kind,
+                f"{model} is the default {_LABEL[kind]} model: its fallback is another model, or none.",
+                model=model,
             )
         if model not in await _listed_models(db, kind, provider_id):
-            raise HTTPException(
-                status_code=422,
-                detail=f"{model} is not a {_LABEL[kind]} model of the provider named: pick one the list offers.",
+            raise _refused(
+                "fallback_not_listed",
+                kind,
+                f"{model} is not a {_LABEL[kind]} model of the provider named: pick one the list offers.",
+                model=model,
             )
         setattr(ps, model_key, model)
         setattr(ps, provider_key, provider_id)
