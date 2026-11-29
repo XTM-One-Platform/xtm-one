@@ -77,6 +77,8 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "on is reminded once, else the step the reminder carries is carried out and the loop goes on.\n"
         "- **Fleet run failed or orphaned**: a member's run failed or ended without finishing; the "
         "orchestrator reads the cause and moves the case on or names what releases it.\n"
+        "- **Fleet run left frictions undisposed**: a member's run ended with frictions undisposed; "
+        "each harness friction goes to the fleet's gaps register.\n"
         "- **New relevant threat** and **Threat activity flagged in a PIR**: the OpenCTI intake; each "
         "delivery records a relevant threat signal, with no run of its own.\n"
         "- **Threat signal recorded**: a threat signal an organization PIR flags at or above the policy "
