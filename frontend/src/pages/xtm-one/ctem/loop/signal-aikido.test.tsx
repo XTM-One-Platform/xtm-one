@@ -11,7 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { SignalTraceBody, aikidoFacts, signalProviderName } from "./SignalLoopTrace";
+import { SignalTraceBody, aikidoFacts, signalProviderName, signalSourcePhrase } from "./SignalLoopTrace";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -73,6 +73,14 @@ describe("aikido signal facts", () => {
     expect(signalProviderName("manual", t)).toBe("fr:Manual");
     expect(signalProviderName("api", t)).toBe("fr:API");
     expect(signalProviderName("red team notes", t)).toBe("red team notes");
+  });
+
+  it("phrases a built-in source as its own sentence, never 'From Manual' (#2972, UX B1)", () => {
+    const t = (s: string, values?: Record<string, string>) => `fr:${s.replace("{source}", values?.source ?? "")}`;
+    expect(signalSourcePhrase("manual", t)).toBe("fr:Recorded manually");
+    expect(signalSourcePhrase("api", t)).toBe("fr:From the API");
+    expect(signalSourcePhrase("opencti", t)).toBe("fr:From OpenCTI");
+    expect(signalSourcePhrase("red team notes", t)).toBe("fr:From red team notes");
   });
 
   it("reads the finding facts of an Aikido signal only", () => {

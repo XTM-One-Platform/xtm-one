@@ -135,6 +135,22 @@ export function signalProviderName(provider: string, t_i18n: (s: string) => stri
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
 }
 
+/**
+ * The chip phrase of a built-in source on the case page (#2972, UX round 1 B1): "Manual" is a
+ * common word, so it never fills "From {source}" (which would read "From Manual"). @i18n-keys
+ */
+const BUILT_IN_SIGNAL_SOURCE_PHRASE = { manual: "Recorded manually", api: "From the API" } as const;
+
+/**
+ * Where a signal came from, as a chip phrase: the built-in phrase (Recorded manually), else
+ * "From {source}" with the source's name (From OpenCTI, From red team notes).
+ */
+export function signalSourcePhrase(provider: string, t_i18n: (s: string, values?: Record<string, string>) => string): string {
+  const builtIn = (BUILT_IN_SIGNAL_SOURCE_PHRASE as Record<string, string>)[provider];
+  if (builtIn) return t_i18n(builtIn);
+  return t_i18n("From {source}", { source: signalProviderName(provider, t_i18n) });
+}
+
 /** The Aikido finding types in words (CTEM-25-UI). @i18n-keys */
 const AIKIDO_FINDING_TYPE = {
   open_source: "Dependency",

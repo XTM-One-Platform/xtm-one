@@ -20527,6 +20527,8 @@
   "Named in": "Citado en",
   "Organization criticality": "Criticidad de la organización",
   "From {source}": "Desde {source}",
+  "Recorded manually": "Registrado manualmente",
+  "From the API": "Desde la API",
   "Security stack": "Pila de seguridad",
   "Gates and autonomy": "Aprobaciones y autonomía",
   "What the fleet will do": "Lo que hará la flota",
