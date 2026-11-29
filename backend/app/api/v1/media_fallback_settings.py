@@ -86,7 +86,9 @@ def _parsed_id(raw: str | None, kind: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(raw)
     except ValueError:
-        raise _refused("fallback_provider_invalid", kind, f"{kind}_fallback_provider_id is not a provider id.") from None
+        raise _refused(
+            "fallback_provider_invalid", kind, f"{kind}_fallback_provider_id is not a provider id."
+        ) from None
 
 
 async def _listed_models(db: Any, kind: str, provider_id: uuid.UUID) -> list[str]:
@@ -133,7 +135,10 @@ async def apply_media_fallbacks(db: Any, ps: Any, body: Any, *, user_id: object)
         provider_id = _parsed_id(raw_id, kind)
         if provider_id is None:
             raise _refused(
-                "fallback_provider_required", kind, f"Name the provider of the {_LABEL[kind]} fallback {model}.", model=model
+                "fallback_provider_required",
+                kind,
+                f"Name the provider of the {_LABEL[kind]} fallback {model}.",
+                model=model,
             )
         default_model = (getattr(ps, f"{kind}_model", None) or "").strip()
         default_id = getattr(ps, f"{kind}_provider_id", None)
