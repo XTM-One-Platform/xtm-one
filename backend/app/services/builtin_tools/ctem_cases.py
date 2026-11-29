@@ -1686,10 +1686,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_ctem_cases",
             description=(
-                "List the CTEM cases you can see (open exposures grouped by the fix that closes them), "
-                "highest priority first, with the counts by state. A null count is unknown for you, never "
-                "none (aggregates_reason says why); scope.hidden_cases counts cases you are refused, "
-                "scope.unjudged_cases those not readable now (scope.view says why)."
+                "CTEM cases you can see (exposures grouped by fix), highest priority first, counts by "
+                "state. Null count: unknown for you (aggregates_reason); scope.hidden_cases: refused; "
+                "scope.unjudged_cases: unreadable now (scope.view)."
             ),
             input_schema={
                 "type": "object",
@@ -1708,9 +1707,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="get_ctem_case",
             description=(
-                "Read one CTEM case: its fix, its member issues with their source product and id, "
-                "assets, primary assets and its latest history. A null count is unknown for you, never none. "
-                "An asset's asset_id is the inventory id; its id in a source product is in source_ids[].external_id."
+                "One CTEM case: fix, member issues (source product, id), assets, primary assets, latest "
+                "history. Null count: unknown for you. asset_id is the inventory id; source_ids[].external_id "
+                "the product's."
             ),
             input_schema={
                 "type": "object",
@@ -1751,12 +1750,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="update_ctem_case",
             description=(
-                "Change a CTEM case: owner, due date, note, state with its reason, exploitation, attack "
-                "path, gate, treatment plan, threat package, scenario, or a change applied through an "
-                "integration (gate ctem.production_change); these move the status. resolved needs evidence, "
-                "reopening a reason; accepted_risk and dismissed need a person. note has no size limit; a state's "
-                "reason and evidence keep 2000 characters. Writes of one case run one at a time; a Busy answer "
-                "changed nothing: retry it."
+                "Change a CTEM case: owner, due, note, state+reason, exploitation, attack path, gate, "
+                "treatment plan, threat package, scenario, integration change (gate ctem.production_change). "
+                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. note "
+                "unbounded; reason and evidence 2000 chars. Busy: nothing changed, retry."
             ),
             input_schema={
                 "type": "object",

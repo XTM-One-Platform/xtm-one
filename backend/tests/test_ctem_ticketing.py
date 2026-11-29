@@ -224,7 +224,7 @@ def _profile(record_type: str):
 
 async def test_settings_save_refuses_an_unknown_servicenow_table_only():
     problem = await tk.target_problem(_IntegrationSession("servicenow"), _profile("sn_vul_vulnerable_item"))
-    assert problem and "record_type" in problem
+    assert problem and problem["field"] == "ticketing.sync.record_type" and "record_type" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("change_request")) is None
     assert await tk.target_problem(_IntegrationSession("servicenow"), _profile("")) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _profile("Bug")) is None
@@ -248,6 +248,11 @@ def _jira(scheme: list[str] | None = ITS_SCHEME) -> tuple[tk.JiraAdapter, list[t
             return {"fields": [{"fieldId": "priority", "allowedValues": [{"name": n} for n in scheme]}]}
         if method == "post" and path == "issue":
             return {"key": "ITS-7"}
+        # The save-time target check (#2887): the project reads and the account holds both permissions.
+        if path == "project/ITS":
+            return {"key": "ITS"}
+        if path == "mypermissions":
+            return {"permissions": {name: {"havePermission": True} for name in ("BROWSE_PROJECTS", "CREATE_ISSUES")}}
         return {"key": "ITS-7", "fields": {"status": {"name": "To Do"}}}
 
     adapter._call = _call  # type: ignore[method-assign]
@@ -307,6 +312,10 @@ class _Resp:
         (400, {"errors": {"priority": "The priority selected is invalid."}}, "fix_ticketing_field"),
         (401, {"errorMessages": ["unauthorized"]}, "reconnect_jira"),
         (400, {"errorMessages": ["bad"]}, "reconnect_jira"),
+        # The project itself is the target fix of #2887, never a sync field.
+        (400, {"errors": {"project": "valid project is required"}}, "fix_ticketing_project"),
+        (404, {"errorMessages": ["No project could be found"]}, "fix_ticketing_project"),
+        (403, {"errorMessages": ["forbidden"]}, "grant_jira_create_permission"),
     ],
 )
 async def test_a_jira_field_refusal_is_typed_never_a_reconnect(monkeypatch, status, body, fix_code):
@@ -357,8 +366,9 @@ async def test_settings_save_refuses_a_jira_priority_the_project_does_not_offer(
 
     monkeypatch.setattr(tk, "adapter_for", _adapter_for)
     problem = await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Highest"}))
-    assert problem and problem.startswith("ticketing.sync.priority_map.P1:")
-    assert "Blocker, High, Medium, Low" in problem
+    assert problem and problem["field"] == "ticketing.sync.priority_map.P1"
+    assert problem["message"].startswith("ticketing.sync.priority_map.P1:")
+    assert "Blocker, High, Medium, Low" in problem["message"]
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({"P1": "Blocker"})) is None
     assert await tk.target_problem(_IntegrationSession("jira"), _jira_profile({})) is None
 
@@ -812,5 +822,149 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
         "choose_servicenow_table",
         "check_servicenow_credentials",
         "relink_case",
+        "fix_ticketing_project",
+        "grant_jira_create_permission",
         "fix_ticketing_field",
     }
+
+
+def test_a_jira_failure_names_its_own_fix_2887() -> None:
+    # A missing project, a missing permission and a lost connection are three different fixes.
+    assert tk.jira_failure(404, "Issue does not exist").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(400, "valid project is required").fix_code == "fix_ticketing_project"
+    assert tk.jira_failure(403, "You do not have permission").fix_code == "grant_jira_create_permission"
+    assert tk.jira_failure(401, "Unauthorized").fix_code == "reconnect_jira"
+    assert tk.jira_failure(None, "connection refused").fix_code == "reconnect_jira"
+    assert tk.jira_failure(400, "Field 'summary' is required").fix_code == "reconnect_jira"
+
+
+class _Resp:
+    def __init__(self, status: int, body: dict[str, Any] | None = None) -> None:
+        import json
+
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self._body = body or {}
+        self.content = json.dumps(self._body).encode()
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+def _jira_answers(monkeypatch: pytest.MonkeyPatch, answers: dict[str, _Resp | None]) -> list[str]:
+    """Patch the Jira request helper: each path suffix answers its response (None: transport failure)."""
+    from app.integrations.providers.jira import _common as jira
+
+    calls: list[str] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        calls.append(url)
+        for suffix, resp in answers.items():
+            if suffix in url:
+                if resp is None:
+                    return None, "Jira unreachable"
+                if not resp.is_success:
+                    return resp, f"Jira {resp.status_code}: {resp.json()}"
+                return resp, None
+        return _Resp(200, {}), None
+
+    monkeypatch.setattr(jira, "jira_request", request)
+    return calls
+
+
+async def test_a_sync_create_on_a_missing_project_records_the_project_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    _jira_answers(monkeypatch, {"/issue": _Resp(400, {"errors": {"project": "valid project is required"}})})
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "NOPE")
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(404)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "fix_ticketing_project"
+    _jira_answers(monkeypatch, {"/issue": _Resp(403)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "grant_jira_create_permission"
+    _jira_answers(monkeypatch, {"/issue": _Resp(401)})
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
+    assert raised.value.fix_code == "reconnect_jira"
+
+
+def _permissions(**held: bool) -> _Resp:
+    return _Resp(200, {"permissions": {name: {"havePermission": value} for name, value in held.items()}})
+
+
+async def test_the_jira_target_check_reads_the_project_and_the_create_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "ITS")
+    calls = _jira_answers(
+        monkeypatch,
+        {
+            "/project/ITS": _Resp(200, {"key": "ITS"}),
+            "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=True),
+        },
+    )
+    assert (await adapter.check_target()).ok is True
+    assert any("/project/ITS" in url for url in calls)
+
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(404)})
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+
+    _jira_answers(
+        monkeypatch,
+        {"/project/ITS": _Resp(200), "/mypermissions": _permissions(BROWSE_PROJECTS=True, CREATE_ISSUES=False)},
+    )
+    denied = await adapter.check_target()
+    assert denied.ok is False and denied.fix_code == "grant_jira_create_permission"
+    assert "CREATE_ISSUES" in denied.problem
+
+    # A lost credential or an unreachable Jira is nothing to judge: never a refusal.
+    _jira_answers(monkeypatch, {"/project/ITS": _Resp(401)})
+    assert (await adapter.check_target()).ok is None
+    _jira_answers(monkeypatch, {"/project/ITS": None})
+    assert (await adapter.check_target()).ok is None
+
+
+async def test_the_save_refuses_a_missing_jira_project_and_keeps_a_valid_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.organization_context import OrganizationProfile
+
+    profile = OrganizationProfile(ticketing=TicketingTarget(integration=str(uuid.uuid4()), project="NOPE"))
+
+    async def judged(ok: bool | None, fix_code: str = ""):
+        async def check(db, prof):
+            return tk.TargetCheck(ok=ok, problem="the project NOPE does not exist", fix_code=fix_code)
+
+        monkeypatch.setattr(tk, "check_target", check)
+        return await tk.target_problem(_IntegrationSession("jira"), profile)
+
+    problem = await judged(False, "fix_ticketing_project")
+    # The 422 detail names the field and the fix code the form draws on it (UX B1), never only English.
+    assert problem and problem["field"] == "ticketing.project" and problem["code"] == "fix_ticketing_project"
+    assert problem["project"] == "NOPE" and problem["message"].startswith("ticketing.project:")
+    denied = await judged(False, "grant_jira_create_permission")
+    assert denied and denied["code"] == "grant_jira_create_permission"
+    assert await judged(True) is None
+    # Jira unreachable or the credential lost: the save goes through.
+    assert await judged(None) is None
+
+
+async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.servicenow import _common as sn
+
+    rows: list[dict[str, str]] = []
+
+    async def request(method: str, url: str, action: str, **kw: Any):
+        assert "sys_user_group" in url
+        return _Resp(200, {"result": rows}), None
+
+    monkeypatch.setattr(sn, "sn_request", request)
+    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident", group="Network team")
+    missing = await adapter.check_target()
+    assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
+    rows.append({"sys_id": "abc"})
+    assert (await adapter.check_target()).ok is True
+    assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True

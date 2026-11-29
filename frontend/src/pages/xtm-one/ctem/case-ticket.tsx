@@ -52,6 +52,8 @@ const FIX_LABELS = {
   choose_servicenow_table: "Choose a supported ServiceNow table in the ticketing settings.",
   check_servicenow_credentials: "Check the ServiceNow credentials.",
   relink_case: "Relink the case to an existing ServiceNow record.",
+  fix_ticketing_project: "Fix the ticketing project in the settings: it does not exist or cannot be read.",
+  grant_jira_create_permission: "Grant the Jira integration's account the permission to create issues in the ticketing project.",
 } as const;
 
 type FixCode = keyof typeof FIX_LABELS;
