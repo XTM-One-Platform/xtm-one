@@ -52,6 +52,13 @@ for (const [path, fields] of Object.entries(CARDS)) {
   });
 }
 
+test("the OpenAEV asset group refresh runs the existing import with no filter and nothing removed (#3051)", () => {
+  const hooks = read("./useOrganizationContextApi.ts");
+  const body = hooks.slice(hooks.indexOf("export function useRefreshOpenAevAssetGroups"));
+  assert.match(body, /const apply = useApplyOrganizationImport\(\);/);
+  assert.match(body, /apply\.mutate\(\{ section: "asset_groups", source: "openaev", filters: \{\}, batch_type: "" \}, options\)/);
+});
+
 test("the settings list and policy cards patch their field; the asset rows are never written from settings", () => {
   const section = read("../../pages/settings/OrganizationSection.tsx");
   assert.match(section, /patch\.mutate\(\{ fields: \{ \[key\]: parsed\.profile\[key\] \}/);

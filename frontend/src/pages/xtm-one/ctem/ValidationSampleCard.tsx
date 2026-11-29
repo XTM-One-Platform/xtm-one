@@ -16,7 +16,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
-import { useApplyOrganizationImport, useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
+import { useOrganizationContext, usePatchOrganizationContext, useRefreshOpenAevAssetGroups } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { useFormatter } from "@/i18n";
@@ -30,7 +30,7 @@ export function ValidationSampleCard() {
   const { isAdmin } = useAuth();
   const { data: context } = useOrganizationContext();
   const save = usePatchOrganizationContext();
-  const importGroups = useApplyOrganizationImport();
+  const importGroups = useRefreshOpenAevAssetGroups();
   const groupsQuery = useAssetGroups({ throwOnError: false });
   const openaevUrl = useModuleBaseUrls().openaev;
   const [draft, setDraft] = useState<Partial<Record<Platform, string>> | null>(null);
@@ -58,8 +58,7 @@ export function ValidationSampleCard() {
   // The asset group import of OpenAEV, run now (#3051): no filter, nothing removed, then the groups read again.
   // OpenAEV unreadable (unreachable, a permission missing) answers a plan carrying `error` and nothing saved: an error.
   const onRefresh = () => {
-    importGroups.mutate(
-      { section: "asset_groups", source: "openaev", filters: {}, batch_type: "" },
+    importGroups.refresh(
       {
         onSuccess: async (result) => {
           if (result.plan.error) {

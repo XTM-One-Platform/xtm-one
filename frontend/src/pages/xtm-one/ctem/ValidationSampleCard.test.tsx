@@ -19,10 +19,10 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
   useOrganizationContext: () => ({ data: { version: 3, profile: { name: "Acme", primary_assets: [], validation_sample_groups: state.samples } } }),
   usePatchOrganizationContext: () => ({ isPending: false, mutate: () => undefined }),
-  useApplyOrganizationImport: () => ({
+  useRefreshOpenAevAssetGroups: () => ({
     isPending: false,
-    mutate: (body: unknown, options: { onSuccess?: (result: unknown) => unknown }) => {
-      state.imported.push(body);
+    refresh: (options: { onSuccess?: (result: unknown) => unknown }) => {
+      state.imported.push("openaev-asset-groups");
       void options.onSuccess?.(state.importResult);
     },
   }),
@@ -86,7 +86,7 @@ describe("validation sample groups (#3023)", () => {
     expect(screen.queryByTestId("ctem-inventory.validation-sample.refresh")).toBeNull();
     fireEvent.click(screen.getByTestId("ctem-inventory.validation-sample.edit"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
-    expect(state.imported).toEqual([{ section: "asset_groups", source: "openaev", filters: {}, batch_type: "" }]);
+    expect(state.imported).toEqual(["openaev-asset-groups"]);
     await waitFor(() => expect(state.refetch).toHaveBeenCalled());
     await waitFor(() => expect(toasts.calls[toasts.calls.length - 1]?.variant).toBe("success"));
   });
