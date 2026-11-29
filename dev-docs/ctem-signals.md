@@ -611,10 +611,19 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | --- | --- | --- |
 | `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, artifact counts per module, confirm word, resync routes and default windows, the running or last job |
 | `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
-| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped` |
+| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped`; the answer carries `settings` (the profile values the pass runs with, `ctem_pass_runs.pass_settings`: the profile stays the source of truth, no settings argument) and `run` (the kept run, below); `dry_run: true` answers `settings` alone and runs nothing (#3059) |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042); filter `decided_since` on that time; no rows. A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
-| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); never runs a pass |
+| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry` and `new_signal_recheck` (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); never runs a pass |
+
+A pass run (#3059, `services/ctem_pass_runs.py`) is written `running` at its
+start with its settings and a heartbeat key (60 s, refreshed while it runs),
+then rewritten at its end with the timing, the state and the counts. A
+`running` record whose heartbeat expired is read `interrupted`: its process
+ended mid-pass (a restart, a lost pod), and its work is rolled back to its
+last committed batch. A pass cancelled past its budget is kept `failed`.
+Records live 30 days in Redis; without Redis nothing is kept and the pass
+still runs.
 
 `list_ctem_signal_sources` answers what the Signal sources page reads (#3042):
 per path `count_30d`, `last_signal_at`, `silent_reason` (`silent_reason`, with
@@ -866,28 +875,6 @@ failed and the counts reached kept. Its steps say what is true now:
 the pause is still there, `resume` stays `pending` and the dialog says intake is
 still paused. The progress dialog stops polling and the purge button opens the
 confirm dialog again.
-
-**Resume a cut resync (#3058).** A job whose resync step was cut (a restart, a
-rollout, a stray error) ends `failed` with the signals already deleted. Its
-resync alone runs again, never the delete: `GET /purge` (and the
-`get_ctem_signal_purge` tool) answers `resume` `{resumable, routes, why_not,
-confirm_word}` (`ctem_signal_purge.resumable`): resumable is a `failed` job
-that asked for a resync, whose `purge` step is `done`, whose `resync` step is
-`failed` or `skipped`, with routes left; the routes are every `ROUTE_KEYS` entry
-not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
-(unticked). `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
-(administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the
-word `RESYNC` (422), then `resume_resync`: 409 when a job runs, the id is not the
-last job, or the job is not resumable; else it takes the job lock, puts the same
-job back to `running` on its resync step and runs `ctem_signal_purge.run_resume`
-in the background: the heartbeat as in the job, intake live (#2820), the
-finished routes passed as `skip` and their counts kept, the held signals raised
-again only when the cut run had not, the refused signals replayed at the end,
-one `audit_logs` row with action `resync_resumed`. The reason the run before
-stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
-`interrupted`, `not_reached`, the routes run). A resume cut again ends `failed`
-with the union of the finished routes in `counts.paths`, so it resumes again on
-what is left.
 
 ## 6quater. Retention of discarded, watchlist and unmatched signals (#2581, #2726)
 

@@ -23,11 +23,9 @@ an administrator, else nothing is read or changed.
 - ``purge_ctem_signals``: ``POST /ctem-signals/purge`` (confirmation word,
   ``resync``, ``resync_windows``, ``resync_sources``); ``always_ask``: every call
   waits for a person, as the other destructive tools; the job audits itself.
-- ``resume_ctem_signal_resync``: ``POST /ctem-signals/purge/resume-resync``
-  (#3058): only the resync step of the last failed job, on the routes it did not
-  finish; deletes nothing; ``always_ask`` as the purge.
 - ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
-  for one name), refused while a purge job runs.
+  for one name), refused while a purge job runs; it answers the profile settings
+  the pass runs with, and ``dry_run`` answers them alone (#3059).
 - ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` (one page under a
   deadline, ``state``, ``limit``, ``cursor``: #2882) or
   ``POST /ctem-signals/{id}/evaluate``.
@@ -35,7 +33,10 @@ an administrator, else nothing is read or changed.
   ``reason_code``, source or the hour of the latest decision, no rows
   (``ctem_signals.count_signals``).
 - ``get_ctem_pass_outcomes``: the last outcome of each scheduled pass, read
-  only (#3042): what ``run_ctem_pass`` answers, without running one.
+  only (#3042): what ``run_ctem_pass`` answers, without running one; since
+  #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
+  settings, trigger, state, ``interrupted`` when a restart cut it), the lookup
+  retry and new-signal recheck passes included.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -53,7 +54,6 @@ from ._shared import logger
 
 PURGE_READ_TOOL = "get_ctem_signal_purge"
 PURGE_TOOL = "purge_ctem_signals"
-RESUME_RESYNC_TOOL = "resume_ctem_signal_resync"
 RUN_PASS_TOOL = "run_ctem_pass"  # noqa: S105 - a tool name, not a password
 EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
@@ -65,7 +65,6 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     EVALUATE_TOOL,
     COUNT_TOOL,
     PASS_OUTCOMES_TOOL,
-    RESUME_RESYNC_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -76,6 +75,10 @@ NOT_ADMIN = (
     "turn acts for is not one. Nothing was read or changed."
 )
 PURGE_RUNNING = "Refused: a purge of the signals is running; wait for it to end (get_ctem_signal_purge). Nothing ran."
+OUTCOMES_NOTE = (
+    "null: no outcome kept (never ran, or older than 30 days); an outcome is kept only from the build "
+    "carrying #3046, a run (runs) only from the build carrying #3059; a run interrupted was cut by a restart"
+)
 
 
 def _dump(payload: dict[str, Any]) -> str:
@@ -101,9 +104,11 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     """The last outcome of each scheduled pass (#3042), read only; ``None`` for a pass with none kept.
 
     The attack surface from its latest committed pass record; the inventory evaluation and the
-    evidence health pass from the outcome each keeps after a run (30 days).
+    evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
+    last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
+    recheck passes included.
     """
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
 
     latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
     surface: dict[str, Any] | None
@@ -116,6 +121,7 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "attack_surface": surface,
         "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
         "evidence_health": await ctem_evidence_health.last_outcome(),
+        "runs": await ctem_pass_runs.read_all(),
     }
 
 
@@ -148,7 +154,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     return fact
                 counts = await purge.counts(db)
                 artifact_counts = await purge.read_artifact_counts(db)
-            job = await purge.read_status()
             return _dump(
                 {
                     "counts": counts,
@@ -157,9 +162,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "resync_routes": resync.describe_windows(),
                     "resync_max_days": resync.MAX_WINDOW_DAYS,
                     "resync_units": list(resync.UNITS),
-                    "job": job,
-                    # #3058: whether the last job's cut resync can be resumed, and on which routes.
-                    "resume": purge.resume_view(job),
+                    "job": await purge.read_status(),
                 }
             )
         except Exception:
@@ -219,33 +222,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _resume_resync(job_id: str = "", confirm: str = "") -> str:
+    async def _run_pass(name: str = "", dry_run: bool = False) -> str:
         from app.core.database import async_session
-        from app.services import ctem_signal_purge as purge
-
-        try:
-            async with async_session() as db:
-                user, _org, fact = await _admin(db)
-                if fact:
-                    return fact
-                actor = SimpleNamespace(id=user.id, email=getattr(user, "email", None))
-        except Exception:
-            logger.warning("CTEM resync resume: the acting person could not be read", exc_info=True)
-            return "Error: the resync could not be resumed right now. Say so; nothing ran."
-        if str(confirm or "").strip() != purge.RESUME_CONFIRM_WORD:
-            return f"Refused: confirm must be {purge.RESUME_CONFIRM_WORD}. Nothing ran."
-        try:
-            job = await purge.resume_resync(actor, str(job_id or ""))
-        except purge.ResumeRefusedError as exc:
-            return f"Refused: {exc} Nothing ran."
-        except Exception:
-            logger.warning("CTEM resync resume failed to start", exc_info=True)
-            return "Error: the resync could not be resumed right now. Say so; nothing ran."
-        return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
-
-    async def _run_pass(name: str = "") -> str:
-        from app.core.database import async_session
-        from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+        from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
@@ -261,18 +240,30 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 _user, _org, fact = await _admin(db)
                 if fact:
                     return fact
+                # #3059: the profile is the source of truth; the settings are answered, never taken.
+                try:
+                    settings: dict[str, Any] | None = await ctem_pass_runs.pass_settings(db, wanted)
+                except Exception:
+                    logger.warning("CTEM pass %s: its settings could not be read", wanted, exc_info=True)
+                    settings = None
+            if dry_run and settings is None:
+                return "Error: the pass settings could not be read right now. Say so; nothing ran."
+            if dry_run:
+                return _dump({"pass": wanted, "dry_run": True, "settings": settings, "ran": False})
             if await purge_running():
                 return PURGE_RUNNING
             # As the purge resync does: the cadence slot is given back so the pass runs now.
             await module.release_pass_slot()
             async with async_session() as db:
                 try:
-                    outcome = pass_outcome(await module.scheduled_pass(db))
+                    with ctem_pass_runs.triggered_by("run_ctem_pass"):
+                        outcome = pass_outcome(await module.scheduled_pass(db))
                 except Exception as exc:
                     await db.rollback()
                     logger.warning("CTEM pass %s failed", wanted, exc_info=True)
                     outcome = {"recorded": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
-            return _dump({"pass": wanted, **outcome})
+            run = await ctem_pass_runs.read(wanted)
+            return _dump({"pass": wanted, "settings": settings, **outcome, "run": run})
         except Exception:
             logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
             return "Error: the pass could not run right now. Say so; do not guess its outcome."
@@ -377,7 +368,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 if fact or org_id is None:
                     return fact
                 outcomes = await pass_outcomes(db, org_id)
-            return _dump({"passes": outcomes, "note": "null: no outcome kept (never ran, or older than 30 days)"})
+            return _dump({"passes": outcomes, "note": OUTCOMES_NOTE})
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
@@ -392,14 +383,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(EVALUATE_TOOL, _evaluate)
     executor.register(COUNT_TOOL, _count)
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
-    executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
-            description=(
-                "Admin: what a CTEM signal purge deletes, resync routes, default "
-                "windows, last purge job steps."
-            ),
+            description=("Admin: what a CTEM signal purge deletes, resync routes, default windows, last job steps."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
@@ -409,7 +396,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             description=(
                 "Destructive admin purge of all CTEM signals and cases. "
                 "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drops unedited ones."
+                "module_artifacts remove: drop unedited module objects."
             ),
             input_schema={
                 "type": "object",
@@ -429,12 +416,15 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=RUN_PASS_TOOL,
             description=(
-                "Admin: run one CTEM pass now: counts or skip reason. "
-                "inside_state is inventory_staleness. Refused during a purge."
+                "Admin: run a CTEM pass now: settings, counts or skip reason. "
+                "inside_state=inventory_staleness. None in a purge."
             ),
             input_schema={
                 "type": "object",
-                "properties": {"name": {"type": "string", "enum": [*PASSES, *PASS_ALIASES]}},
+                "properties": {
+                    "name": {"type": "string", "enum": [*PASSES, *PASS_ALIASES]},
+                    "dry_run": {"type": "boolean"},
+                },
                 "required": ["name"],
             },
             source=_SOURCE,
@@ -442,7 +432,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Admin: rerun the CTEM gate on signal_id, or a page of open signals "
+                "Admin: rerun the CTEM gate on signal_id, or one page of open signals "
                 "(state, limit<=200, cursor=next_cursor)."
             ),
             input_schema={
@@ -479,21 +469,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome of each CTEM pass.",
+            description="Admin: last outcome and run per CTEM pass.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
-        ),
-        ToolDefinition(
-            name=RESUME_RESYNC_TOOL,
-            description="Admin: resume a cut CTEM purge resync; deletes nothing.",
-            input_schema={
-                "type": "object",
-                "properties": {"job_id": {"type": "string"}, "confirm": {"type": "string"}},
-                "required": ["job_id", "confirm"],
-            },
-            source=_SOURCE,
-            always_ask=True,
         ),
     ]
     return definitions, executor
@@ -506,7 +485,6 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
-    "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",
     "build_ctem_admin_tools",
 ]
