@@ -300,6 +300,11 @@ def _intent(option: Mapping[str, Any]) -> str | None:
     return None
 
 
+def option_intent(option: Mapping[str, Any]) -> str | None:
+    """The intent of a gate option (:func:`_intent`), for the forbidden gate options of #2976 (pure)."""
+    return _intent(option)
+
+
 def _closes_patch_case(option: Mapping[str, Any]) -> bool:
     """Whether an agent option of a patch case brings evidence that closes it (pure, #2683, #2749).
 

@@ -176,19 +176,25 @@ def member_choice(ask: object) -> tuple[tuple[str, ...], str, str] | None:
     return keys, str(match["key"]).strip(), label
 
 
-def decline_key(option_keys: Sequence[str] | None) -> str | None:
+def decline_key(option_keys: Sequence[str] | None, forbidden: Sequence[str] = ()) -> str | None:
     """The option "decline all" gives every member: the first of :data:`DECLINE_KEYS` the set offers (pure).
 
     ``None`` for an option set with none of them. A legacy group, whose set was
-    never stored, keeps the binary ``decline``.
+    never stored, keeps the binary ``decline``. A key the organization forbids
+    (*forbidden*, by key or intent, #2976) is never the decline.
     """
-    if option_keys is None:
-        return CASE_DECLINE
-    offered = {k.casefold(): k for k in option_keys}
-    return next((offered[k.casefold()] for k in DECLINE_KEYS if k.casefold() in offered), None)
+    from app.services.ctem_gate_options import forbidden_match
+
+    candidates = [CASE_DECLINE] if option_keys is None else None
+    if candidates is None:
+        offered = {k.casefold(): k for k in option_keys or ()}
+        candidates = [offered[k.casefold()] for k in DECLINE_KEYS if k.casefold() in offered]
+    return next((k for k in candidates if forbidden_match({"key": k}, forbidden) is None), None)
 
 
-def member_answer(ask: object, *, approving: bool, legacy: bool) -> tuple[str, str] | None:
+def member_answer(
+    ask: object, *, approving: bool, legacy: bool, forbidden: Sequence[str] = ()
+) -> tuple[str, str] | None:
     """``(option key, label)`` a member receives from its group's answer, ``None`` when none of its options fits (pure).
 
     Approve gives the option its own ask recommends; decline gives the first
@@ -200,11 +206,13 @@ def member_answer(ask: object, *, approving: bool, legacy: bool) -> tuple[str, s
     if choice is None:
         if not legacy:
             return None
-        return (CASE_APPROVE, "Approve") if approving else (CASE_DECLINE, "Decline")
+        if approving:
+            return CASE_APPROVE, "Approve"
+        return (CASE_DECLINE, "Decline") if decline_key(None, forbidden) else None
     option_keys, recommended, recommended_label = choice
     if approving:
         return recommended, recommended_label
-    key = decline_key(option_keys)
+    key = decline_key(option_keys, forbidden)
     if key is None:
         return None
     options = ask.get("options") if isinstance(ask, Mapping) else None
@@ -227,11 +235,12 @@ def build_ask(
     *,
     cases_url: str | None = None,
     option_keys: Sequence[str] | None = None,
+    forbidden: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The card of a group: the count, the priority mix, each case with its recommended option, the options (pure).
 
     "Decline all" is offered only when the members' option set has a decline
-    option (:func:`decline_key`).
+    option the organization does not forbid (:func:`decline_key`, #2976).
     """
     n = len(members)
     mix: dict[str, int] = {}
@@ -268,7 +277,7 @@ def build_ask(
             },
             *(
                 [{"key": DECLINE_ALL, "label": "Decline all", "effect": "Every case is parked with your reason."}]
-                if decline_key(option_keys)
+                if decline_key(option_keys, forbidden)
                 else []
             ),
             {
@@ -322,6 +331,13 @@ async def _lock(db: AsyncSession, key: str) -> None:
     from sqlalchemy import text as sql_text
 
     await db.execute(sql_text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": key})
+
+
+async def _forbidden(db: AsyncSession) -> list[str]:
+    """The gate options the organization forbids (#2976), read live; ``[]`` when unreadable."""
+    from app.services.ctem_gate_options import forbidden_gate_options
+
+    return await forbidden_gate_options(db)
 
 
 def _cases_url() -> str | None:
@@ -435,7 +451,7 @@ async def join_group(
             if m.get("case_id") != case_id
         ]
         members.append(member)
-    _write_group(group, kind, recipient, members, now, option_keys=list(option_keys))
+    _write_group(group, kind, recipient, members, now, option_keys=list(option_keys), forbidden=await _forbidden(db))
     # The group's id is what the case's item waits on: give a new group its row now.
     await db.flush()
     return group, created
@@ -531,6 +547,7 @@ def _write_group(
     now: datetime,
     *,
     option_keys: list[str] | None = None,
+    forbidden: Sequence[str] = (),
 ) -> None:
     """Rewrite the group's title, card, due date, priority and member list from *members*.
 
@@ -544,7 +561,7 @@ def _write_group(
     payload["group"] = spec
     group.payload = payload
     group.title = f"CTEM: {len(members)} decision(s) grouped ({kind.replace('_', ' ')})"
-    group.ask = build_ask(kind, members, cases_url=_cases_url(), option_keys=option_keys)
+    group.ask = build_ask(kind, members, cases_url=_cases_url(), option_keys=option_keys, forbidden=forbidden)
     group.due_at = earliest_due(members)
     ranks = [_PRIORITY_RANK.get(str(m.get("priority")), 2) for m in members]
     group.priority = next(p for p, r in _PRIORITY_RANK.items() if r == min(ranks or [2]))
@@ -603,6 +620,7 @@ async def _prune(db: AsyncSession, group: Any, now: datetime) -> bool:
         kept,
         now,
         option_keys=[str(k) for k in stored_keys] if isinstance(stored_keys, list) else None,
+        forbidden=await _forbidden(db),
     )
     return True
 
@@ -752,11 +770,17 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
+    # An approval maps each member to its own recommended option: only a decline reads the forbidden keys (#2976).
+    forbidden: list[str] = [] if approving else await _forbidden(db)
+    if not approving and decline_key(option_keys, forbidden) is None:
+        raise ValueError(
+            "decline_all is not an answer of this grouped decision: its cases offer no decline the organization allows"
+        )
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
     returned: list[uuid.UUID] = []
     for item in rows:
-        mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None)
+        mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None, forbidden=forbidden)
         if mapped is None:
             # No option of its own gate fits the group's answer: it gets its own card back (#2801).
             _back_to_own_card(item, group, now)
@@ -790,6 +814,7 @@ async def fan_out(
             remaining,
             now,
             option_keys=option_keys,
+            forbidden=forbidden or await _forbidden(db),
         )
         return answered, True
     return answered, False
