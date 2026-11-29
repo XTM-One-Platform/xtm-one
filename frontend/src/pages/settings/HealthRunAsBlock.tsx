@@ -53,7 +53,7 @@ export function runAsRefusalText(error: unknown, t_i18n: Translate): string | nu
   if (code === "run_as_missing_module_access") {
     const names = Array.isArray(modules) ? modules.filter((m): m is string => typeof m === "string").join(", ") : "";
     return t_i18n(
-      "This user has no access to {modules}: Platform Health runs the module checks as this user. Give them access to {modules}, or pick a user who has it.",
+      "This user has no access to {modules}: Platform Health runs the agentic checks as this user. Give them access to {modules}, or pick a user who has it.",
       { modules: names },
     );
   }
@@ -123,7 +123,14 @@ export function HealthRunAsBlock({ draft, editing, onChange, runAsError }: Block
       />
       <div className="rounded-sm bg-elevation-default p-3.5">
         {editing ? (
-          <SettingsField id={fieldId} label={t_i18n("User")} info={info} error={runAsError ?? undefined}>
+          <SettingsField
+            id={fieldId}
+            label={t_i18n("User")}
+            helper={t_i18n("Agentic module checks read OpenCTI, OpenAEV and OpenCRQ as this user.")}
+            info={info}
+            error={runAsError ?? undefined}
+            className="max-w-md"
+          >
             <HealthRunAsPicker
               id={fieldId}
               invalid={Boolean(runAsError)}
@@ -133,7 +140,7 @@ export function HealthRunAsBlock({ draft, editing, onChange, runAsError }: Block
             />
           </SettingsField>
         ) : (
-          <SettingsReadField label={t_i18n("User")} info={info} value={label} />
+          <SettingsReadField label={t_i18n("User")} info={info} value={label} className="max-w-md" />
         )}
       </div>
     </div>
