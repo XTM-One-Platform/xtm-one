@@ -1536,10 +1536,6 @@ export interface ManagedWebhook {
   created_at: string;
   /** An organization webhook: `repo` is the organization login (#2822). */
   org?: boolean;
-  /** With `with_status` (#2962): GitHub's newest delivery of the hook, its HTTP status, and whether GitHub answered. */
-  last_delivery_at?: string | null;
-  last_delivery_code?: number | null;
-  github_state?: "ok" | "missing" | "unreadable" | null;
 }
 
 interface ExtraFieldOption {
@@ -16898,6 +16894,8 @@ export interface HealthFinding {
 export interface HealthFindingList {
   items: HealthFinding[];
   total: number;
+  /** The tenant names the list's findings name (#2992): the Tenant filter's options; absent on an older backend. */
+  tenants?: string[];
 }
 
 /** What a Dismiss all or a Restore all changed, and the ids it left as they were. */
