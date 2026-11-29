@@ -22437,5 +22437,11 @@
   "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "連携のアカウントは {project} に課題を作成できません。Jira でその権限を付与するか、別のプロジェクトを選択してください。",
   "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} は存在しないか、連携のアカウントでは読み取れません。別のプロジェクトを選択してください。",
   "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。",
+  "The ticketing project does not exist or cannot be read: fix it in the settings": "チケット管理プロジェクトが存在しないか読み取れません。設定で修正してください",
+  "The integration's account may not create issues in the ticketing project": "インテグレーションのアカウントはチケット管理プロジェクトに課題を作成できません",
+  "The ticketing project could not be checked": "チケット管理プロジェクトを確認できませんでした",
+  "The ticket could not be created. Next attempt on {date}.": "チケットを作成できませんでした。次回の試行は {date} です。",
+  "The ticket could not be created.": "チケットを作成できませんでした。",
+  "Ticket not created yet": "チケット未作成"
 }
