@@ -21,7 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useId } from "react";
 import { Link } from "react-router-dom";
-import { Power } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 
 import { SettingsSwitchField } from "@/components/ui/settings-form";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
@@ -34,6 +34,9 @@ import { cn } from "@/lib/utils";
 import type { HealthModuleAnalystSettings, HealthSettings } from "@/types";
 
 import { BlockTitle, type BlockProps } from "./health-block";
+
+/** The design-system glyph of the Status block. */
+const PowerGlyph = ({ className }: { className?: string }) => <Icon name="sliders-horizontal" size={16} className={className} aria-hidden />;
 
 /** The anchor of each switch of the Status group: a link lands on its line (the module cards' Analyse now). */
 const HEALTH_SWITCH_ANCHORS = {
@@ -131,7 +134,7 @@ export function HealthStatusBlock({ draft, editing, onChange }: BlockProps) {
   return (
     <div data-testid="health.status">
       <BlockTitle
-        icon={Power}
+        icon={PowerGlyph}
         title={t_i18n("Status")}
         hint={t_i18n("Every switch of Platform Health, and why it cannot run when something is missing. Their settings are in the groups below.")}
       />
