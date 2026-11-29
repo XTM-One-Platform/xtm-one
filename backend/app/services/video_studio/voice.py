@@ -471,6 +471,8 @@ class Line:
     next_text: str | None
     #: How fast it is said, when not the voice-over's (:func:`line_speed`): its scene's ``narration_speed``.
     speed: float | None = None
+    #: The language it is spoken in (:func:`narration_language`), pinned on the models that take one.
+    language: str | None = None
 
 
 def line_speed(line: Line, voiceover: Any) -> float:
@@ -500,13 +502,65 @@ def delivery(style: str | None) -> str | None:
     return STYLE_PRESETS.get(style.strip().casefold(), style)
 
 
+#: Words English writes often enough that a narration made mostly of English carries them: what
+#: :func:`narration_language` reads a narration's language from when the voice-over names none.
+_ENGLISH_WORDS = frozenset(
+    {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with", "is", "are", "was", "be", "it"}
+    | {"this", "that", "your", "you", "we", "our", "from", "by", "as", "at", "not", "can"}
+)
+#: The share of a voice-over's words :data:`_ENGLISH_WORDS` holds over which it is English.
+_ENGLISH_SHARE = 0.12
+#: The fewest words a voice-over's language is read from.
+_LANGUAGE_MIN_WORDS = 12
+
+
+#: The ISO 639-1 code of each language the speech-to-text names a transcript's language with (``english``): what
+#: :func:`language_code` compares a heard language with ``voiceover.language`` by.
+_LANGUAGE_CODES = {
+    "afrikaans": "af", "arabic": "ar", "bengali": "bn", "bulgarian": "bg", "catalan": "ca", "chinese": "zh",
+    "croatian": "hr", "czech": "cs", "danish": "da", "dutch": "nl", "english": "en", "estonian": "et",
+    "finnish": "fi", "french": "fr", "german": "de", "greek": "el", "hebrew": "he", "hindi": "hi",
+    "hungarian": "hu", "indonesian": "id", "italian": "it", "japanese": "ja", "korean": "ko", "latvian": "lv",
+    "lithuanian": "lt", "malay": "ms", "norwegian": "no", "persian": "fa", "polish": "pl", "portuguese": "pt",
+    "romanian": "ro", "russian": "ru", "serbian": "sr", "slovak": "sk", "slovenian": "sl", "spanish": "es",
+    "swedish": "sv", "tagalog": "tl", "tamil": "ta", "thai": "th", "turkish": "tr", "ukrainian": "uk",
+    "urdu": "ur", "vietnamese": "vi", "welsh": "cy",
+}  # fmt: skip
+
+
+def language_code(language: str | None) -> str | None:
+    """*language* as an ISO 639-1 code: a two-letter code as it is, a name the speech-to-text writes (``english``)
+    mapped by :data:`_LANGUAGE_CODES`; ``None`` for a name it does not list, never compared."""
+    named = (language or "").strip().casefold()
+    if len(named) == 2 and named.isalpha():
+        return named
+    return _LANGUAGE_CODES.get(named)
+
+
+def narration_language(spec: Any) -> str | None:
+    """The language *spec*'s narration is spoken in (ISO 639-1): ``voiceover.language``, else ``en`` when its
+    narrations are English (:data:`_ENGLISH_WORDS`), else ``None`` - the speech model then guesses, as before."""
+    import re
+
+    voiceover = getattr(spec, "voiceover", None)
+    named = (_field(voiceover, "language") or "").strip().casefold() if voiceover is not None else ""
+    if named:
+        return named
+    words = re.findall(r"[a-z']+", " ".join(s.narration or "" for s in spec.scenes).casefold())
+    if len(words) < _LANGUAGE_MIN_WORDS:
+        return None
+    return "en" if sum(w in _ENGLISH_WORDS for w in words) / len(words) >= _ENGLISH_SHARE else None
+
+
 def lines_of(spec: Any, *, within: Collection[str] | None = None) -> list[Line]:
-    """The narrated scenes of *spec*, each with its neighbours: what the render and the preview speak alike.
+    """The narrated scenes of *spec*, each with its neighbours and the voice-over's language: what the render and the
+    preview speak alike.
 
     *within*: the scenes a scene preview draws, each still with its neighbours in the whole of *spec* - a
     window cut at a scene that says nothing would give them others, and a digest the whole render never reads.
     """
     narrated = [scene for scene in spec.scenes if scene.narration]
+    language = narration_language(spec)
     return [
         Line(
             scene.id or "",
@@ -514,6 +568,7 @@ def lines_of(spec: Any, *, within: Collection[str] | None = None) -> list[Line]:
             narrated[index - 1].narration if index else None,
             narrated[index + 1].narration if index + 1 < len(narrated) else None,
             getattr(scene, "narration_speed", None),
+            language,
         )
         for index, scene in enumerate(narrated)
         if within is None or scene.id in within
@@ -530,6 +585,8 @@ class _Request:
     digest: str
     #: How the text says the lexicon's terms (``lexicon.Rendition``).
     rendition: Any = None
+    #: The language pinned on the request (:func:`pinned_language`).
+    language: str | None = None
 
 
 def _request(
@@ -544,11 +601,14 @@ def _request(
     lexicon: Any,
     level: str,
     reframe: Collection[str] = (),
+    language: str | None = None,
 ) -> _Request:
     """What the speech model is asked, and the digest of everything that decides its answer.
 
     A narration that writes no lexicon term keeps the digest it always had:
     its cached take still plays. *reframe*: the terms said in another context at the ``REFRAMED`` level.
+    *language* is pinned only on a model that takes one (:func:`pinned_language`): on any other the digest is
+    the one it always had.
     """
     from app.llm.speech import clamp_speed
     from app.services.video_studio import encoder
@@ -574,7 +634,23 @@ def _request(
     ]
     if rendition.terms:
         parts.append(rendition.key())
-    return _Request(wanted, speed, rendition.text, previous_text, next_text, cache_digest(*parts), rendition)
+    pinned = pinned_language(target, language)
+    if pinned:
+        parts.append(f"language:{pinned}")
+    return _Request(wanted, speed, rendition.text, previous_text, next_text, cache_digest(*parts), rendition, pinned)
+
+
+def pinned_language(target: Any, language: str | None) -> str | None:
+    """*language* when *target*'s speech model takes the language it speaks in (``speech_takes_language``), else
+    ``None``: a foreign name then keeps the voice's phonetics instead of switching the model's language."""
+    if not language:
+        return None
+    try:
+        takes = target.provider.speech_takes_language(target.model)
+    except Exception as exc:  # a provider that cannot say is never sent one
+        logger.debug("Speech language support not read: %s", format_exception_message(exc))
+        return None
+    return language if takes is True else None
 
 
 def _line_request(target, line: Line, voiceover: Any, lexicon: Any, level: str, reframe: Collection[str] = ()) -> _Request:
@@ -591,6 +667,7 @@ def _line_request(target, line: Line, voiceover: Any, lexicon: Any, level: str, 
         lexicon=lexicon_of(voiceover, lexicon),
         level=level or lexicons.STRONGEST,
         reframe=reframe,
+        language=line.language,
     )
 
 
@@ -621,8 +698,9 @@ def text_digest_of(target, line: Line, voiceover: Any, lexicon: Any = None) -> s
     from app.services.video_studio import lexicon as lexicons
 
     said = lexicons.Lexicon(tuple(lexicon_of(voiceover, lexicon).voice().present(line.text)))
+    pinned = pinned_language(target, line.language)
     return cache_digest(
-        "said",
+        *(("said", f"language:{pinned}") if pinned else ("said",)),
         target.config.provider,
         str(target.config.id),
         target.model,
@@ -815,6 +893,7 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
                 ssml=bool(rendition is not None and rendition.ssml),
                 lexicons=lexicons,
                 pronunciations=tuple(rendition.ipa) if rendition is not None else (),
+                language=asked.language,
             )
         )
     except Exception:
@@ -844,11 +923,12 @@ async def synthesize(
     lexicon: Any = None,
     level: str = "",
     reframe: Collection[str] = (),
+    language: str | None = None,
 ) -> tuple[str, list[str]]:
     """Write the narration of *text* to *out_path* (48 kHz stereo float WAV, conditioned); the voice used and the notes.
 
     *lexicon* (``lexicon.Lexicon``) says the terms at *level* (``lexicon.STRONGEST`` by default), those *reframe*
-    names in another context at ``lexicon.REFRAMED``.
+    names in another context at ``lexicon.REFRAMED``; *language* is pinned where the model takes one.
     """
     from app.services.file_storage import file_storage
     from app.services.video_studio import lexicon as lexicons
@@ -864,6 +944,7 @@ async def synthesize(
         lexicon=lexicon if lexicon is not None else lexicons.Lexicon(),
         level=level or lexicons.STRONGEST,
         reframe=reframe,
+        language=language,
     )
     if await cached(asked.digest, out_path):
         return asked.voice or "", []
@@ -890,6 +971,7 @@ async def speak_take(
     lexicon: Any = None,
     level: str = "",
     reframe: Collection[str] = (),
+    language: str | None = None,
 ) -> tuple[str, list[str], str]:
     """Another take of the narration: never read from the cache, never written over the take it holds.
 
@@ -909,6 +991,7 @@ async def speak_take(
         lexicon=lexicon if lexicon is not None else lexicons.Lexicon(),
         level=level or lexicons.STRONGEST,
         reframe=reframe,
+        language=language,
     )
     result = await _say(target, asked, style, out_path)
     name = take_name(asked.digest, Path(out_path).read_bytes())
@@ -976,6 +1059,7 @@ async def _speak(target, caller: tuple[Any, str], line: Line, voiceover: Any, di
                     previous_text=line.previous_text,
                     next_text=line.next_text,
                     lexicon=lexicon_of(voiceover, lexicon),
+                    language=line.language,
                 )
     except Exception as exc:
         error = format_exception_message(exc)

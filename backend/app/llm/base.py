@@ -2897,6 +2897,12 @@ class BaseLLMProvider(ABC):
         """
         raise NotImplementedError(f"{self.provider_name} keeps no pronunciation lexicon.")
 
+    def speech_takes_language(self, model: str) -> bool:
+        """Whether *model* takes the language its text is spoken in (``SpeechRequest.language``). ``False`` by
+        default: a provider says it for the models whose API pins one."""
+        del model
+        return False
+
     async def synthesize_speech(self, request):
         """Speak an ``app.llm.speech.SpeechRequest`` and return a ``SpeechResult``.
 

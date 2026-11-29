@@ -2555,6 +2555,13 @@ class Voiceover(_Strict):
     #: Words the voice says differently from how they are written; the
     #: captions keep the written words.
     pronunciations: list[Pronunciation] = Field(default_factory=list, max_length=60)
+    #: The language the narration is spoken in (ISO 639-1, ``en``): pinned on every narration request of a model
+    #: that takes one, so a foreign name keeps the voice's phonetics. Unset: read from the narration text
+    #: (``voice.narration_language``).
+    language: str | None = Field(None, pattern=r"^[a-zA-Z]{2}$")
+    #: The accent the narration is meant to have (``british``, ``american``...): the save advises when the voice
+    #: chosen is labelled with another one in the voice catalogue.
+    accent: str | None = Field(None, max_length=40)
 
     @field_validator("provider_id", mode="before")
     @classmethod

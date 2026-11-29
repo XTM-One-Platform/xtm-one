@@ -201,11 +201,12 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: insert past what stands in front, off the keyed surface where the footage had colour, fails ``insert_rim``, issue
 #: #11166; 59: an unkeyed contain insert whose bands show the screen's chroma key colour fails
 #: ``insert_band_key_colour``, issue #11271; 60: a recording scene whose kept seconds play its page still loading,
-#: ``scene_loading_span``, issue #11377): a report kept by another
+#: ``scene_loading_span``, issue #11377; 61: a narration whose voiceprint drifts from the video's median one, or
+#: heard in another language than the voice-over's, ``accent_drift``, issue #3087): a report kept by another
 #: release is
 #: never read back, nor shown again by the studio, which keys a revision's report by it (``quality_version`` of the
 #: project).
-QUALITY_REPORT_VERSION = 60
+QUALITY_REPORT_VERSION = 61
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -291,6 +292,7 @@ FindingKind = Literal[
     "texture_noise",
     "insert_capture_floor",
     "synthesised_transition",
+    "accent_drift",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -960,6 +962,11 @@ class ContentFacts:
     #: ``scene id -> (timbre, timbre at speed 1 or None)`` of each narration whose check kept one
     #: (``voice_check.narration_timbres``): what ``synthetic_voice`` reads.
     timbres: dict[str, tuple] = field(default_factory=dict)
+    #: ``scene id -> (voiceprint or None, language heard or None)`` of each narration whose check passed
+    #: (``voice_check.narration_voices``): what ``accent_drift`` reads.
+    voices: dict[str, tuple] = field(default_factory=dict)
+    #: The accent the voice chosen is labelled with in the voice catalogue (``british``...), when it lists one.
+    voice_accent: str | None = None
     #: ``clip id -> (frame file id, perceptual.TextureNoise)`` of each AI shot whose frames carry texture noise.
     textures: dict[str, tuple] = field(default_factory=dict)
     #: Each narration placed with a fallback take of the video's own voice - slower, a term set apart
@@ -1777,6 +1784,13 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         stretched = perceptual.stretched_speed(spec.voiceover.model, timeline.narration_speed(scene, spec))
         if stretched is not None:
             add(scene.id, "synthetic_voice", "advisory", stretched)
+    # A narration said in another accent than the rest of the video: its voiceprint far from the median one, or
+    # heard in another language than the voice-over's (issue #3087).
+    if spec.voiceover.enabled:
+        for sid, why in _accent_drifts(spec, facts, scenes, planned_at):
+            add(sid, "accent_drift", perceptual_level, why)
+        for sid, why in _accent_advisories(spec, facts):
+            add(sid, "accent_drift", "advisory", why)
     # An AI shot whose flat areas carry texture noise or over-sharpening: named with its region and its frame.
     textured: set[str] = set()
     for scene in spec.scenes:
@@ -2309,10 +2323,130 @@ async def content_facts(db, spec, user) -> ContentFacts:
             try:
                 facts.voice_changes = dict(await voice_check.voice_changes(target, spec, facts.lexicon))
                 facts.timbres = await voice_check.narration_timbres(target, spec, facts.lexicon)
+                facts.voices = await voice_check.narration_voices(target, spec, facts.lexicon)
+                facts.voice_accent = await _chosen_voice_accent(target, spec.voiceover)
                 facts.fallback_takes = await voice_check.fallback_takes(target, spec, facts.lexicon)
             except Exception as exc:  # check records that cannot be read say nothing: the render checks again
                 logger.debug("Narration check records not read: %s", format_exception_message(exc))
     return facts
+
+
+async def _chosen_voice_accent(target: Any, voiceover: Any) -> str | None:
+    """The accent the voice catalogue labels the voice *voiceover* speaks with (:func:`voice_accent`); ``None``
+    when the model lists no voice or names no accent."""
+    from app.services.video_studio import voice
+
+    listed = await voice._voices(target)
+    wanted = voice.spoken_voice(target, voiceover.voice)
+    if not listed or not wanted:
+        return None
+    key = wanted.casefold()
+    found = next((v for v in listed if key in (str(v.id).casefold(), str(v.name).casefold())), None)
+    return voice_accent(getattr(found, "description", None)) if found is not None else None
+
+
+def _accent_drifts(spec: Any, facts: Any, scenes: Any, planned_at: dict) -> list[tuple[str, str]]:
+    """``(scene id, why)`` of each narration said in another accent than the video's: its voiceprint drifted
+    (``perceptual.accent_drift``) or the speech-to-text heard it in another language than most narrations (or
+    ``voiceover.language``), named with the time it starts in the video and the fix."""
+    from collections import Counter
+
+    from app.services.video_studio import perceptual, voice
+    from app.services.video_studio.render_checks import clock
+
+    narrated = {scene.id for scene in spec.scenes if scene.narration}
+    kept = {sid: value for sid, value in facts.voices.items() if sid in narrated}
+    if not kept:
+        return []
+    drifted = perceptual.accent_drift({sid: value[0] for sid, value in kept.items()})
+    # The speech-to-text names the language (``english``), the voice-over writes its ISO 639-1 code (``en``): both
+    # are compared as codes, and a name no code is known for is never compared.
+    codes = {sid: voice.language_code(value[1]) for sid, value in kept.items()}
+    heard = Counter(code for code in codes.values() if code)
+    expected = voice.language_code(voice.narration_language(spec)) or (heard.most_common(1)[0][0] if heard else None)
+    fix = (
+        "say it again with voiceover.language set"
+        + ("" if spec.voiceover.language else f' ("{expected}")' if expected else "")
+        + ", add a voiceover.pronunciations reading of its foreign words in the voice-over's language, or reword it"
+    )
+    out: list[tuple[str, str]] = []
+    for sid in [scene.id for scene in spec.scenes if scene.id in kept]:
+        planned = scenes.planned[planned_at[sid]] if sid in planned_at else {}
+        at = clock(float(planned.get("start") or 0.0))
+        language = kept[sid][1]
+        if language and codes[sid] and expected and codes[sid] != expected:
+            out.append((sid, f"its narration at {at} is heard in {language}, the voice-over in {expected}: {fix}"))
+        elif sid in drifted:
+            out.append(
+                (
+                    sid,
+                    f"its narration at {at} is said in another accent than the rest of the video (voiceprint "
+                    f"{drifted[sid]:.2f} from the median, over {perceptual.MAX_PRINT_DISTANCE:.2f} or the video's "
+                    f"spread): {fix}",
+                )
+            )
+    return out
+
+
+#: The accents a voice catalogue labels a voice with, as its description writes them (``speech.Voice``).
+VOICE_ACCENTS = ("british", "american", "australian", "irish", "scottish", "indian", "canadian", "south african")
+
+
+def voice_accent(description: str | None) -> str | None:
+    """The accent a voice's catalogue description names (:data:`VOICE_ACCENTS`), else ``None``."""
+    words = (description or "").casefold()
+    return next((accent for accent in VOICE_ACCENTS if accent in words), None)
+
+
+def _foreign_words(text: str | None) -> list[str]:
+    """The words of *text* written with letters English does not use (é, ç, ñ, ü...): what a speech model reads in
+    another language's phonetics, once each."""
+    import re
+
+    seen: dict[str, None] = {}
+    for word in re.findall(r"[^\W\d_]+", text or ""):
+        if any(not ("a" <= c.casefold() <= "z") for c in word):
+            seen.setdefault(word, None)
+    return list(seen)
+
+
+def _accent_advisories(spec: Any, facts: Any) -> list[tuple[str | None, str]]:
+    """At save: the voice chosen labelled with another accent than ``voiceover.accent`` (or the template's
+    ``voiceover.accent``), said on the first narrated scene, and each foreign word of an English narration the
+    pronunciation lexicon does not say."""
+    from app.services.video_studio import voice
+
+    out: list[tuple[str | None, str]] = []
+    template_voice = getattr(facts.template, "voiceover", None)
+    declared = voice._field(template_voice, "accent") if template_voice is not None else None
+    wanted = (spec.voiceover.accent or declared or "").strip().casefold()
+    first = next((scene.id for scene in spec.scenes if scene.narration), None)
+    if wanted and facts.voice_accent and facts.voice_accent != wanted and first:
+        out.append(
+            (
+                first,
+                f"the voice {spec.voiceover.voice or 'chosen'} is {facts.voice_accent} in the voice catalogue, the "
+                f"video asks for a {wanted} accent: pick a {wanted} voice (video_studio_capabilities lists them) or "
+                "change voiceover.accent",
+            )
+        )
+    if voice.narration_language(spec) != "en":
+        return out
+    said = facts.lexicon
+    for scene in spec.scenes:
+        if not scene.narration:
+            continue
+        covered = " ".join(e.text for e in said.present(scene.narration)) if said is not None else ""
+        missing = [w for w in _foreign_words(scene.narration) if w not in covered]
+        if missing:
+            out.append(
+                (
+                    scene.id,
+                    f"its narration writes {', '.join(missing[:4])}, which an English voice may say in another "
+                    "language's accent: add a voiceover.pronunciations entry (say: how an English speaker reads it)",
+                )
+            )
+    return out
 
 
 def fallback_note(takes: Sequence) -> str:

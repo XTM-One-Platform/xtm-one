@@ -943,6 +943,7 @@ async def _speak(
         "lexicon": speaker.words,
         "level": level,
         "reframe": reframe,
+        "language": line.language,
     }
     if fresh:
         _voice, notes, name = await voices.speak_take(speaker.target, **asked)
@@ -1322,6 +1323,9 @@ def _record(
         out["voice_change"] = voice_change.as_dict()
     if placed.reframed:
         out["reframed"] = list(placed.reframed)
+    # Its voiceprint (``perceptual.voiceprint``): what the quality check's accent_drift holds to the video's median.
+    if status == PASSED and (printed := _voiceprint_of(placed.path)) is not None:
+        out["voiceprint"] = list(printed)
     # How the placed take sounds (``perceptual.timbre``): what the quality check's synthetic_voice reads (issue
     # #10036). A take of the same voice heard at speed 1 (a ``same`` attempt when the video speaks at 1) is kept
     # beside it as the reference a slowed take is held to.
@@ -1357,6 +1361,37 @@ def _timbre_of(path: str | None) -> dict | None:
         logger.debug("Timbre of a narration not read: %s", format_exception_message(exc))
         return None
     return measured.as_dict() if measured is not None else None
+
+
+def _voiceprint_of(path: str | None) -> tuple[float, ...] | None:
+    """The voiceprint of the WAV at *path* (``perceptual.voiceprint``); ``None`` when it cannot be read."""
+    if not path:
+        return None
+    from app.services.video_studio import perceptual
+    from app.services.video_studio.stitch import read_segment
+
+    try:
+        samples, rate = read_segment(path)
+        return perceptual.voiceprint(samples, rate)
+    except Exception as exc:  # a voiceprint never read is never judged
+        logger.debug("Voiceprint of a narration not read: %s", format_exception_message(exc))
+        return None
+
+
+async def narration_voices(target: Any, spec: Any, lexicon: Any = None) -> dict[str, tuple[list | None, str | None]]:
+    """``scene id -> (voiceprint or None, language heard or None)`` of each narration of *spec* whose last check
+    passed: what the quality check's ``accent_drift`` reads."""
+    found: dict[str, tuple[list | None, str | None]] = {}
+    for sid, record in await _narration_records(target, spec, lexicon):
+        if record.get("status") != PASSED:
+            continue
+        printed = record.get("voiceprint")
+        language = record.get("language")
+        found[sid] = (
+            printed if isinstance(printed, list) else None,
+            str(language) if isinstance(language, str) and language else None,
+        )
+    return found
 
 
 async def narration_timbres(target: Any, spec: Any, lexicon: Any = None) -> dict[str, tuple[dict, dict | None]]:

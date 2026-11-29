@@ -6349,6 +6349,31 @@ content findings of `quality.py` (`QUALITY_REPORT_VERSION` 53):
   slows by time-stretching (`TIME_STRETCHING_MODELS`: `tts-1`, `tts-1-hd`) gets
   an advisory `synthetic_voice` whatever the template. Records kept before the
   release carry no timbre and say nothing until the narration is checked again.
+- **`accent_drift`** (issue #3087, report v61): a narration said in another
+  accent than the rest of the video while every word is heard right (0 % words
+  wrong). The narration check keeps the placed take's voiceprint
+  (`perceptual.voiceprint`: the centred mean log energy of its voiced frames in
+  24 log-spaced bands, 100 Hz to 7 kHz) and the language the speech-to-text
+  heard it in (`voice_check.narration_voices`). A narration whose voiceprint is
+  over 0.12 (cosine distance) from the video's median one, or over 0.04 and 4
+  median absolute deviations past the median distance (3 voiceprints at least),
+  drifts; so does one heard in another language than `voiceover.language` (else
+  the narration's language, else the language most narrations were heard in).
+  The finding names the scene and its start time, blocking (`dense`) on a
+  brand film or product demo, advice elsewhere. At save, two advisories of the
+  same kind: the voice chosen labelled with another accent in the voice
+  catalogue (`quality.voice_accent` reads its description) than
+  `voiceover.accent` or the template's `voiceover.accent`; and each word of an
+  English narration written with letters English does not use (Hélène, Dupré)
+  that no `pronunciations` entry says. Records kept before the release carry no
+  voiceprint and say nothing until the narration is checked again.
+- **Language pinning** (issue #3087): `voice.narration_language` is
+  `voiceover.language` (ISO 639-1), else `en` when the narrations are English
+  (common English words over 12 % of 12 words or more), else unset. Each
+  `voice.Line` carries it and `voice._request` pins it on a model that takes
+  one (`LLMProvider.speech_takes_language`: ElevenLabs' multilingual models,
+  sent as `language_code`); the cache digest takes `language:<code>` only
+  then, so every other model keeps its cached takes.
 - **`texture_noise`** (issue #10083, report v56): each ready AI shot's three
   kept frames are read on an 8x8 grid (`perceptual.noise_map`). Noise is the
   spatially uncorrelated residual, never fine detail: per pixel the smallest
