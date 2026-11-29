@@ -5,7 +5,8 @@
  * validation offers it as the Sample scope ("N assets: names"); a platform without one keeps the agent's pick of three
  * assets. The groups offered are the OpenAEV groups the inventory syncs (`GET /organization-context/asset-groups`),
  * each with its member count and a link to OpenAEV. Read for everyone; Edit and Save for administrators, the field
- * patched alone (#1752).
+ * patched alone (#1752). While editing, Refresh from OpenAEV imports the OpenAEV asset groups now (#3051), so a group
+ * created in OpenAEV since the last sync is offered at once.
  */
 import { useState } from "react";
 import { Icon, Spinner } from "@filigran/design-system";
@@ -15,7 +16,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useAssetGroups } from "@/hooks/api/useOrganizationAssetsApi";
-import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
+import { useApplyOrganizationImport, useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { useFormatter } from "@/i18n";
@@ -29,6 +30,7 @@ export function ValidationSampleCard() {
   const { isAdmin } = useAuth();
   const { data: context } = useOrganizationContext();
   const save = usePatchOrganizationContext();
+  const importGroups = useApplyOrganizationImport();
   const groupsQuery = useAssetGroups({ throwOnError: false });
   const openaevUrl = useModuleBaseUrls().openaev;
   const [draft, setDraft] = useState<Partial<Record<Platform, string>> | null>(null);
@@ -49,6 +51,25 @@ export function ValidationSampleCard() {
           toast({ title: t_i18n("Validation sample groups saved."), variant: "success" });
         },
         onError: (err) => toast({ title: t_i18n("Validation sample groups were not saved"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+
+  // The asset group import of OpenAEV, run now (#3051): no filter, nothing removed, then the groups read again.
+  const onRefresh = () => {
+    importGroups.mutate(
+      { section: "asset_groups", source: "openaev", filters: {}, batch_type: "" },
+      {
+        onSuccess: async (result) => {
+          await groupsQuery.refetch();
+          toast({
+            title: t_i18n("{count, plural, =0 {OpenAEV asset groups refreshed: no new group} one {OpenAEV asset groups refreshed: # new group} other {OpenAEV asset groups refreshed: # new groups}}", {
+              count: result.plan.counts.new,
+            }),
+            variant: "success",
+          });
+        },
+        onError: (err) => toast({ title: t_i18n("OpenAEV asset groups were not refreshed"), description: err.message, variant: "error" }),
       },
     );
   };
@@ -136,8 +157,26 @@ export function ValidationSampleCard() {
           </dl>
           {draft && groupsQuery.isSuccess && groups.size === 0 && (
             <p className="text-default-secondary" data-testid="ctem-inventory.validation-sample.no-groups">
-              {t_i18n("The inventory holds no OpenAEV asset group yet. Sync the asset groups of OpenAEV from the sources above to choose one.")}
+              {t_i18n("The inventory holds no OpenAEV asset group yet. Refresh from OpenAEV to choose one.")}
             </p>
+          )}
+          {draft && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Button
+                variant="secondary"
+                className="gap-1.5"
+                disabled={importGroups.isPending}
+                aria-busy={importGroups.isPending || undefined}
+                onClick={onRefresh}
+                data-testid="ctem-inventory.validation-sample.refresh"
+              >
+                {/* The visible text names the button while busy: the spinner carries no second label. */}
+                {importGroups.isPending && <Spinner size="sm" tone="inherit" />}
+                {!importGroups.isPending && <Icon name="refresh-cw" size={16} aria-hidden />}
+                {t_i18n("Refresh from OpenAEV")}
+              </Button>
+              <span className="text-default-secondary">{t_i18n("A group created in OpenAEV since the last sync appears here after a refresh.")}</span>
+            </div>
           )}
           {draft && <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => setDraft(null)} />}
         </div>

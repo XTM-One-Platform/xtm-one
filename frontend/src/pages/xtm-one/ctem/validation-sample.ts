@@ -68,14 +68,18 @@ const SCOPE_WITH_LABEL = {
 } as const;
 
 /**
- * Where a validation ran: "Validated on 1 asset (sample: Windows sample)", or null when the writer gave no count. The
+ * Where a validation ran: "Validated on 1 asset (sample: Windows sample)". A validation recorded before the scope
+ * fields (#3050) that names its groups reads "Scope not recorded (groups: A, B)"; null when it names neither. The
  * label names the group or the sample; without one, the scope word alone.
  */
 export function validationScopeLine(
-  v: { asset_count?: number; scope?: string; scope_label?: string },
+  v: { asset_count?: number; scope?: string; scope_label?: string; run_order?: readonly string[] },
   t_i18n: (key: string, values?: Record<string, string | number>) => string,
 ): string | null {
-  if (typeof v.asset_count !== "number") return null;
+  if (typeof v.asset_count !== "number") {
+    const groups = (v.run_order ?? []).map((g) => g.trim()).filter(Boolean);
+    return groups.length > 0 ? t_i18n("Scope not recorded (groups: {groups})", { groups: groups.join(", ") }) : null;
+  }
   const known = v.scope && v.scope in SCOPE_LABEL ? (v.scope as keyof typeof SCOPE_LABEL) : null;
   let where = "";
   if (v.scope_label) {

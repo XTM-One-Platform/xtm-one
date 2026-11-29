@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
 import type { AssetGroupRecord } from "@/hooks/api/useOrganizationAssetsApi";
 import { ValidationSampleCard } from "./ValidationSampleCard";
 import { openaevGroups, samplesOf, validationScopeLine } from "./validation-sample";
 
-const state = vi.hoisted(() => ({ samples: [] as unknown[] }));
+const state = vi.hoisted(() => ({ samples: [] as unknown[], imported: [] as unknown[], refetch: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/hooks/useModuleBaseUrls", () => ({ useModuleBaseUrls: () => ({ openaev: "https://aev.example" }) }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
   useOrganizationContext: () => ({ data: { version: 3, profile: { name: "Acme", primary_assets: [], validation_sample_groups: state.samples } } }),
   usePatchOrganizationContext: () => ({ isPending: false, mutate: () => undefined }),
+  useApplyOrganizationImport: () => ({
+    isPending: false,
+    mutate: (body: unknown, options: { onSuccess?: (result: unknown) => unknown }) => {
+      state.imported.push(body);
+      void options.onSuccess?.({ plan: { counts: { new: 1 } }, applied: true });
+    },
+  }),
 }));
 const group = (over: Partial<AssetGroupRecord>): AssetGroupRecord =>
   ({ id: "row", row_version: 1, name: "Windows sample", description: "", environment: "", internet_facing: "", owner: "", tags: [], products: [], source: "openaev", external_id: "g-1", member_count: 1, ...over }) as AssetGroupRecord;
 vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
-  useAssetGroups: () => ({ isSuccess: true, data: { items: [group({}), group({ id: "r2", source: "manual", external_id: "", name: "By hand" })] } }),
+  useAssetGroups: () => ({ isSuccess: true, refetch: state.refetch, data: { items: [group({}), group({ id: "r2", source: "manual", external_id: "", name: "By hand" })] } }),
 }));
 
 const t = (key: string, values?: Record<string, string | number>) => {
@@ -27,7 +34,7 @@ const t = (key: string, values?: Record<string, string | number>) => {
   const count = Number(values?.count ?? 0);
   const assets = count === 0 ? "no asset" : count === 1 ? "1 asset" : `${count} assets`;
   if (key.startsWith("{count")) return `Validated on ${assets}${values?.where ? ` (${values.where})` : ""}`;
-  return key.replace("{label}", String(values?.label ?? ""));
+  return key.replace("{label}", String(values?.label ?? "")).replace("{groups}", String(values?.groups ?? ""));
 };
 
 describe("validation sample groups (#3023)", () => {
@@ -67,11 +74,28 @@ describe("validation sample groups (#3023)", () => {
     expect(rows.textContent).toContain("macOS");
   });
 
+  it("imports the OpenAEV asset groups on demand while editing, then reads the groups again (#3051)", async () => {
+    state.samples = [];
+    state.imported = [];
+    renderWithProviders(<ValidationSampleCard />);
+    expect(screen.queryByTestId("ctem-inventory.validation-sample.refresh")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-inventory.validation-sample.edit"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh from OpenAEV" }));
+    expect(state.imported).toEqual([{ section: "asset_groups", source: "openaev", filters: {}, batch_type: "" }]);
+    await waitFor(() => expect(state.refetch).toHaveBeenCalled());
+  });
+
   it("reads where a validation ran, with its count", () => {
     expect(validationScopeLine({ asset_count: 1, scope: "sample", scope_label: "Windows sample" }, t)).toBe("Validated on 1 asset (sample: Windows sample)");
     expect(validationScopeLine({ asset_count: 84, scope: "default", scope_label: "All Windows x86_64" }, t)).toBe("Validated on 84 assets (All Windows x86_64)");
     expect(validationScopeLine({ asset_count: 4, scope: "case_assets" }, t)).toBe("Validated on 4 assets (case assets)");
     expect(validationScopeLine({ asset_count: 2, scope: "custom", scope_label: "web-01, web-02" }, t)).toBe("Validated on 2 assets (assets named: web-01, web-02)");
     expect(validationScopeLine({ scope: "sample" }, t)).toBeNull();
+  });
+
+  it("names the groups of a validation recorded before the scope fields (#3050)", () => {
+    expect(validationScopeLine({ run_order: ["Windows workstations", " Linux servers "] }, t)).toBe("Scope not recorded (groups: Windows workstations, Linux servers)");
+    expect(validationScopeLine({ run_order: [""] }, t)).toBeNull();
+    expect(validationScopeLine({ run_order: [] }, t)).toBeNull();
   });
 });
