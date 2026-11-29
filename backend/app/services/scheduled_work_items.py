@@ -326,6 +326,28 @@ def running_one_off(action: dict | None) -> Iterator[None]:
         _RUNNING_ONE_OFF_NOTIFY.reset(token)
 
 
+_WORKSPACE_PATH_IN_TEXT = re.compile(r"\bworkspace/[\w./-]+")
+
+
+def unreachable_workspace_warning(action: dict, *, conversation_id: object) -> str | None:
+    """The warning a new instruction one-off gets when its prompt names a workspace path its run cannot reach.
+
+    A one-off scheduled from a chat works in that chat's workspace (#3126);
+    one with no source conversation starts with an empty workspace of its own.
+    """
+    if conversation_id or (action or {}).get("mode") != "instruction":
+        return None
+    paths = sorted(set(_WORKSPACE_PATH_IN_TEXT.findall(str((action or {}).get("prompt") or ""))))
+    if not paths:
+        return None
+    shown = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+    return (
+        f"Warning: the prompt names {shown}, but this one-off has no source conversation: its run starts "
+        "with an empty sandbox workspace of its own. Hand the file over as a conversation file or a work item "
+        "attachment, or schedule it from the chat that holds the file."
+    )
+
+
 def default_notify(caller_is_person: bool) -> bool:
     """The ``notify`` a new one-off gets when the call does not set it.
 

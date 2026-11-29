@@ -1122,6 +1122,7 @@ async def _execute_instruction(
     replay: Any = None,
     place: tuple[int, int] | None = None,
     trace_meta: dict | None = None,
+    source_conversation: uuid.UUID | None = None,
 ) -> _Executed:
     """Run the instruction turn; its checkpoint outlives it only when it is handed back.
 
@@ -1154,6 +1155,7 @@ async def _execute_instruction(
             trace_meta=trace_meta,
             checkpoint=checkpoint,
             history=history,
+            source_conversation=source_conversation,
         )
         return executed
     finally:
@@ -1186,6 +1188,7 @@ async def _execute_instruction_body(
     trace_meta: dict | None,
     checkpoint: Any,
     history: list,
+    source_conversation: uuid.UUID | None = None,
 ) -> _Executed:
     import contextlib
 
@@ -1199,6 +1202,7 @@ async def _execute_instruction_body(
     from app.services.failure_causes import FailureContext, classify_run_failure
     from app.services.langfuse_tracing import next_root_trace
     from app.services.orchestration_reconciler import worker_stopping
+    from app.services.sandbox_workspace.store import inherited_conversation
     from app.services.sub_agent import resolve_chat_sub_agent_timeout
 
     messages_out: list = []
@@ -1211,10 +1215,13 @@ async def _execute_instruction_body(
             timeout = max(min(timeout, (deadline_at - _now()).total_seconds() - 30), 30)
         try:
             # The one-offs this turn schedules inherit this one's ``notify``
-            # (a silent check that re-schedules itself stays silent).
+            # (a silent check that re-schedules itself stays silent). Scheduled
+            # from a chat, the turn works in that chat's sandbox workspace, read
+            # and write, and so do the one-offs it schedules (#3126).
             with (
                 acting_for(user_id),
                 swi.running_one_off(action),
+                inherited_conversation(source_conversation),
                 (next_root_trace(trace_meta) if trace_meta else contextlib.nullcontext()),
             ):
                 text, _ = await asyncio.wait_for(
@@ -1430,6 +1437,7 @@ async def execute_scheduled_run(
         turn_receipt = turn_receipt_token(run_uuid, attempt, run.trigger_context)
         trace_meta = assignment_run_resume.resumed_trace_meta(run.id, run.trigger_context) if replay else None
         agent_id, user_id, item_id = item.owner_agent_id, str(item.user_id), item.id
+        source_conversation = await _source_conversation(db, item)
         await db.commit()
 
     await publish_transition(item_id, previous_status=previous, actor_agent_id=agent_id, actor_run_id=run_uuid)
@@ -1451,6 +1459,7 @@ async def execute_scheduled_run(
                 replay=replay,
                 place=place,
                 trace_meta=trace_meta,
+                source_conversation=source_conversation,
             )
     except Exception as exc:
         logger.error(
@@ -1469,6 +1478,28 @@ async def execute_scheduled_run(
         # checkpoint flushed; the adapter makes it due again at once.
         return RunOutcome(HANDED_BACK, executed.text)
     return await _settle(run_uuid, executed, place=place)
+
+
+async def _source_conversation(db, item) -> uuid.UUID | None:
+    """The conversation *item* was scheduled from, when it still exists and is its person's; else ``None``.
+
+    Its run works in that conversation's sandbox workspace (#3126). A one-off
+    with no source conversation (a timer, an assignment) keeps a workspace of
+    its own run, as before.
+    """
+    conversation_id = getattr(item, "conversation_id", None)
+    if conversation_id is None:
+        return None
+    from app.models.chat import Conversation
+
+    found = (
+        await db.execute(
+            select(Conversation.id).where(
+                Conversation.id == conversation_id, Conversation.user_id == item.user_id
+            )
+        )
+    ).scalar_one_or_none()
+    return found
 
 
 async def _place_attempt(run_uuid: uuid.UUID, attempt: int) -> tuple[int, int] | None:
