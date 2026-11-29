@@ -623,6 +623,7 @@ ee:
   - frontend/src/pages/settings/scanned-tools.ts
   - frontend/src/pages/xtm-one/ModelConfigWarnings.tsx
   - frontend/src/pages/xtm-one/ctem/BriefingCard.tsx
+  - frontend/src/pages/xtm-one/ctem/briefing-source*.ts  # the briefing finding source label (#3039)
   - frontend/src/types/traces.ts
   # By precaution (EE can still become CE, never the other way): the channel bots agents
   # speak through, and the post-processing of what an agent sends.
