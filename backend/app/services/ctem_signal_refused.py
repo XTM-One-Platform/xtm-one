@@ -55,13 +55,23 @@ def _field(organization_id: uuid.UUID, recorded_by: str, dedupe_key: str) -> str
     return f"{organization_id}:{recorded_by}:{dedupe_key}"
 
 
-def _entry(organization_id: uuid.UUID, signal: Any, recorded_via: str, recorded_by: str) -> str:
+def _entry(
+    organization_id: uuid.UUID,
+    signal: Any,
+    recorded_via: str,
+    recorded_by: str,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
+) -> str:
     observed = signal.observed_at.isoformat() if signal.observed_at else None
     return json.dumps(
         {
             "organization_id": str(organization_id),
             "recorded_via": recorded_via,
             "recorded_by": recorded_by,
+            # #2971: the agent and the run that recorded it, replayed with it.
+            "recorded_by_agent_id": recorded_by_agent_id,
+            "recorded_by_run_id": recorded_by_run_id,
             "signal": {
                 "trigger_path": signal.trigger_path,
                 "source_provider": signal.source_provider,
@@ -79,7 +89,16 @@ def _entry(organization_id: uuid.UUID, signal: Any, recorded_via: str, recorded_
     )
 
 
-async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, recorded_by: str, key: str = KEY) -> bool:
+async def keep(
+    organization_id: uuid.UUID,
+    signal: Any,
+    *,
+    recorded_via: str,
+    recorded_by: str,
+    key: str = KEY,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
+) -> bool:
     """Keep one refused, normalized *signal* for the replay; False when it could not be kept (full, store down).
 
     *key* is the hash it goes to: :data:`KEY` (refused during a pause) or :data:`MANUAL_KEY` (a purge's snapshot, #2880).
@@ -90,7 +109,11 @@ async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, re
         if not await client.hexists(key, field) and int(await client.hlen(key)) >= MAX_KEPT:
             logger.warning("CTEM refused signals: %d already kept in %s, this one is not kept", MAX_KEPT, key)
             return False
-        await client.hset(key, field, _entry(organization_id, signal, recorded_via, recorded_by))
+        await client.hset(
+            key,
+            field,
+            _entry(organization_id, signal, recorded_via, recorded_by, recorded_by_agent_id, recorded_by_run_id),
+        )
         await client.expire(key, TTL_SECONDS)
         return True
     except Exception:
@@ -137,6 +160,8 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
             signal=_input(entry.get("signal") or {}),
             recorded_via=str(entry.get("recorded_via") or ""),
             recorded_by=str(entry.get("recorded_by") or ""),
+            recorded_by_agent_id=entry.get("recorded_by_agent_id") or None,
+            recorded_by_run_id=entry.get("recorded_by_run_id") or None,
         )
         pending = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
         await db.commit()

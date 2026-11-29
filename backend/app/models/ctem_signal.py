@@ -105,5 +105,8 @@ class CtemSignal(Base):
     recorded_via: Mapped[str] = mapped_column(String(10), nullable=False)
     #: The user the signal was recorded for, or ``system`` for a listener.
     recorded_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The agent and the run that recorded it through a tool (#2971); null for a listener or an API call.
+    recorded_by_agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recorded_by_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
