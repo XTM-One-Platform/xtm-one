@@ -1934,7 +1934,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "risk": {
                         "type": "object",
                         "description": (
-                            "Risk quantification expected loss: stage (priced|planned|repriced), scenario_id, scenario_url, "
+                            "Expected loss: stage (priced|planned|repriced), scenario_id, scenario_url, "
                             "plan_id, currency, expected_loss_before/after, sources per figure."
                         ),
                     },
