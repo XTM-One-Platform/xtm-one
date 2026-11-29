@@ -31,4 +31,11 @@ describe("managed GitHub webhook rows", () => {
     const source = await readFile(path.join(SRC, "components/integrations/ManagedWebhookRow.tsx"), "utf8");
     expect(source).toMatch(/<li className="[^"]*\bcontent-compact\b[^"]*"/);
   });
+
+  it("the name has priority over the meta: the meta is capped, the name group keeps a floor and clips (UX round 3 B6)", async () => {
+    const source = await readFile(path.join(SRC, "components/integrations/ManagedWebhookRow.tsx"), "utf8");
+    expect(source).toMatch(/"min-w-0 max-w-\[35%\] truncate"[\s\S]*data-testid="managed-webhook-meta"/);
+    expect(source).toMatch(/<Tip content=\{meta\}>/);
+    expect(source).toMatch(/className="[^"]*\bmin-w-\[30%\][^"]*\boverflow-hidden\b[^"]*" data-testid="managed-webhook-name-group"/);
+  });
 });

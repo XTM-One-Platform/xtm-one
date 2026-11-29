@@ -6,7 +6,10 @@
  * assignment's own webhooks (TriggerCard). Name cut on one line with the full name in the tooltip (hover and focus),
  * scope, one meta line (the last delivery, or the events and age), then icon actions with their tooltip and
  * accessible name: Send a test delivery (when offered), Open on GitHub, Remove after a confirmation. One row height at
- * every width: nothing wraps (UX round 1 B1). Gate: tests_unit/managed-webhook-row-guard.test.ts.
+ * every width: nothing wraps (UX round 1 B1). The name has priority over the meta (UX round 3 B6): the meta is capped
+ * at 35% of the row with its full text in a tooltip, the name group keeps a 30% floor and clips its own content, and
+ * the scope word stays for screen readers only below the @md container width (the icon already tells an organization
+ * from a repository). Gate: tests_unit/managed-webhook-row-guard.test.ts.
  */
 import { useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -53,22 +56,26 @@ export function ManagedWebhookRow({
   const openLabel = t_i18n("Open on GitHub");
   const removeLabel = t_i18n("Remove {name}", { name: hook.repo });
   return (
-    <li className="flex h-9 items-center gap-3 content-compact" data-testid="managed-webhook-row" data-hook={hook.hook_id}>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+    <li className="@container flex h-9 items-center gap-3 content-compact" data-testid="managed-webhook-row" data-hook={hook.hook_id}>
+      <span className="flex min-w-[30%] flex-1 items-center gap-1.5 overflow-hidden" data-testid="managed-webhook-name-group">
         <Icon name={hook.org ? "building-2" : "folder"} size={16} className="shrink-0 text-default-secondary" aria-hidden />
         <Tip content={hook.repo}>
           <span tabIndex={0} className={cn("min-w-0 truncate font-medium", TIP_WRAP_FOCUS_RING)} data-testid="managed-webhook-name">
             {hook.repo}
           </span>
         </Tip>
-        <span className="shrink-0 text-default-secondary">{hook.org ? t_i18n("Organization") : t_i18n("Repository")}</span>
+        <span className="sr-only shrink-0 text-default-secondary @md:not-sr-only">
+          {hook.org ? t_i18n("Organization") : t_i18n("Repository")}
+        </span>
       </span>
-      <span
-        className={cn("min-w-0 truncate", metaTone === "error" ? "text-feedback-error-primary" : "text-default-secondary")}
-        data-testid="managed-webhook-meta"
-      >
-        {meta}
-      </span>
+      <Tip content={meta}>
+        <span
+          className={cn("min-w-0 max-w-[35%] truncate", metaTone === "error" ? "text-feedback-error-primary" : "text-default-secondary")}
+          data-testid="managed-webhook-meta"
+        >
+          {meta}
+        </span>
+      </Tip>
       <span className="flex shrink-0 items-center gap-1">
         {onPing && (
           <Tip content={pingLabel}>
