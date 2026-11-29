@@ -182,6 +182,10 @@ class SourceIssue:
     #: A signal member (#2635): what put its gate decision in scope, by kind (``asset_group``,
     #: ``owned_domain``, ``risk_scenario``...), the reason a case that matched no asset was opened.
     scope_kinds: tuple[str, ...] = ()
+    #: A signal member (#2890): the hosts its evidence named that the inventory lacks, never in ``assets``.
+    assets_not_in_inventory: tuple[str, ...] = ()
+    #: How many more such hosts its decision counted past the recorded cap (#2890).
+    assets_not_in_inventory_more: int = 0
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None

@@ -77,6 +77,7 @@ import { CaseClosure, CaseScoping } from "./ctem/CasePhaseSections";
 import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind } from "./ctem/case-mobilization";
 import { CaseRunningVersions } from "./ctem/CaseRunningVersions";
 import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
+import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
@@ -919,6 +920,9 @@ export default function CtemCaseDetail() {
           <CaseAffectedAssets data={kase.affected_assets} paired={pairable} />
         </CaseVersionsAssetsRow>
       )}
+
+      {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
+      <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
