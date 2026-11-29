@@ -1079,7 +1079,12 @@ def played_record(bed: Bed | None, file_id: object | None) -> dict:
     return record
 
 
-_PLAYED_WORDS = {"track": "the built-in track `{}`", "music": "the AI track `{}`", "file": "an uploaded sound"}
+_PLAYED_WORDS = {
+    "track": "the built-in track `{}`",
+    "music": "the AI track `{}`",
+    "file": "an uploaded sound",
+    "score": "a score of music cues",
+}
 
 
 def _played_words(kind: str, ref: str) -> str:
@@ -1097,6 +1102,8 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
     """
     from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
 
+    if music is not None and getattr(music, "scored", False):
+        return await _score_render_note(db, render, music, music_changed=music_changed)
     source = music.source if music is not None else None
     record = getattr(render, "music", None)
     if not isinstance(record, dict):
@@ -1142,6 +1149,53 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
             "music notes describe that take; render again to hear the new one."
         )
     return f"The current render `{render.id}` was made with the music the video plays now."
+
+
+async def _score_render_note(db: Any, render: Any, music: Any, *, music_changed: bool) -> str | None:
+    """:func:`render_music_note` for a video that plays a score of cues: the render's record names the same cues,
+    and each AI cue the file it played is still that track's take."""
+    from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
+
+    record = getattr(render, "music", None)
+    if not isinstance(record, dict):
+        if not music_changed:
+            return None
+        return (
+            f"The current render `{render.id}` does not record the music it played (made before renders recorded "
+            "it): render again to be sure it plays the music the video has now."
+        )
+    if record.get("kind") != "score":
+        played = (str(record.get("kind") or "none"), str(record.get("ref") or ""))
+        return (
+            f"The current render `{render.id}` was made with {_played_words(*played)}, not with the score of music "
+            "cues the video plays now: render again to hear the score."
+        )
+    played_cues = [cue for cue in record.get("cues") or [] if isinstance(cue, dict)]
+    wanted = [cue.source for cue in music.cues if cue.source is not None]
+    if [(str(cue.get("kind") or ""), str(cue.get("ref") or "")) for cue in played_cues] != wanted:
+        return (
+            f"The current render `{render.id}` was made with other music cues than the ones the video plays now: "
+            "render again to hear them."
+        )
+    for index, cue in enumerate(played_cues):
+        if cue.get("kind") != "music":
+            continue
+        ref = str(cue.get("ref") or "")
+        row = await db.get(VideoMusic, uuid.UUID(ref)) if _is_uuid(ref) else None
+        track = f"cue {index + 1}'s AI track `{ref}`"
+        if row is None:
+            return f"The current render `{render.id}` plays {track}, which no longer exists: choose another music."
+        if row.status in (JOB_PENDING, JOB_RUNNING):
+            return (
+                f"The current render `{render.id}` plays an earlier take of {track}, being composed again now. "
+                f"Render again once it is ready (get_video_jobs(music_ids=['{ref}']))."
+            )
+        if row.status != JOB_READY or str(row.file_id or "") != str(cue.get("file_id") or ""):
+            return (
+                f"The current render `{render.id}` was made with an earlier take of {track} (composed again since): "
+                "render again to hear the new one."
+            )
+    return f"The current render `{render.id}` was made with the score the video plays now."
 
 
 def _is_uuid(value: str) -> bool:
@@ -1456,6 +1510,13 @@ class ScoreBed:
         raw = json.dumps({"v": BED_VERSION, **self.claims()}, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def cache_key(self, file_ids: list[object | None]) -> str:
+        """The joined bed's render-cache key: the score's digest and the file each cue is read from, so an AI
+        cue composed again in place (a refit keeps its music id, not its file) is never served the earlier take."""
+        files = [str(file_id) if file_id else "" for file_id in file_ids]
+        raw = json.dumps({"score": self.digest(), "files": files}, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
     def ranges_words(self) -> str:
         """``cue 1 0-312 s, cue 2 312-690 s``: where each cue plays, as a render's notes say it."""
         return ", ".join(f"cue {i + 1} {cue.at:.0f}-{cue.until:.0f} s" for i, cue in enumerate(self.cues))
@@ -1500,14 +1561,26 @@ def join_cues(score: ScoreBed, parts: list[Any], rate: int = SCORE_RATE) -> Any:
     return out.astype(np.float32)
 
 
-async def make_score_bed(score: ScoreBed, out_path: str, *, source_paths: list[str | None], workdir: Path) -> list[str]:
+async def make_score_bed(
+    score: ScoreBed,
+    out_path: str,
+    *,
+    source_paths: list[str | None],
+    file_ids: list[object | None],
+    workdir: Path,
+) -> list[str]:
     """Prepare *score* as a 48 kHz float WAV at the reference loudness: each cue fitted to its range as a single
-    bed is (:func:`make_bed`), then joined with its crossfades (:func:`join_cues`). Returns the render's notes."""
+    bed is (:func:`make_bed`), then joined with its crossfades (:func:`join_cues`). Returns the render's notes.
+
+    The joined bed is cached under :meth:`ScoreBed.cache_key`: the files the cues are read from (*file_ids*, one
+    per cue) are part of it, so a cue's AI track composed again is heard on the next render.
+    """
     import numpy as np
 
     from app.services.video_studio import render_cache
 
-    if await render_cache.get_file("beds", score.digest(), out_path, suffix=".wav"):
+    key = score.cache_key(file_ids)
+    if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
         return []
     notes: list[str] = []
     parts: list[Any] = []
@@ -1535,7 +1608,7 @@ async def make_score_bed(score: ScoreBed, out_path: str, *, source_paths: list[s
         Path(path).unlink(missing_ok=True)
     joined = join_cues(score, parts)
     await _written(joined, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
-    await render_cache.put_file("beds", score.digest(), out_path, suffix=".wav")
+    await render_cache.put_file("beds", key, out_path, suffix=".wav")
     notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
     return notes
 

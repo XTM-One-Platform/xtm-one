@@ -156,3 +156,49 @@ def test_the_render_records_each_cue_it_played() -> None:
     assert record["kind"] == "score"
     assert [cue["at"] for cue in record["cues"]] == [0.0, 312.4, 731.25]
     assert record["cues"][0]["file_id"] == "file-a" and "file_id" not in record["cues"][2]
+
+
+def test_a_refit_cue_changes_the_joined_bed_cache_key() -> None:
+    score = music.ScoreBed.of(_three_cue_music(), 1100.0, STARTS)
+    assert score is not None
+    before = score.cache_key(["file-a", "file-b", FILE_ID])
+    # A refit keeps the cue's music id (same digest) but composes a new file.
+    assert score.cache_key(["file-a", "file-b2", FILE_ID]) != before
+    assert score.cache_key(["file-a", "file-b", FILE_ID]) == before
+
+
+class _Row:
+    def __init__(self, file_id: str, status: str = "ready") -> None:
+        self.file_id = file_id
+        self.status = status
+
+
+class _Db:
+    def __init__(self, rows: dict[str, _Row]) -> None:
+        self.rows = rows
+
+    async def get(self, _model: object, key: object) -> object:
+        return self.rows.get(str(key))
+
+
+class _Render:
+    def __init__(self, record: dict[str, object]) -> None:
+        self.id = "r1"
+        self.music = record
+
+
+@pytest.mark.asyncio
+async def test_a_render_that_played_the_score_is_described_as_playing_it() -> None:
+    from app.models.video_studio import JOB_READY
+
+    cues = _three_cue_music()
+    score = music.ScoreBed.of(cues, 1100.0, STARTS)
+    assert score is not None
+    render = _Render(music.score_record(score, ["file-a", "file-b", FILE_ID]))
+    db = _Db({TRACK_A: _Row("file-a", JOB_READY), TRACK_B: _Row("file-b", JOB_READY)})
+    note = await music.render_music_note(db, render, cues)
+    assert note is not None and "no music" not in note and "the score the video plays now" in note
+    # Cue 2 composed again since the render: told apart by the file it played.
+    db.rows[TRACK_B] = _Row("file-b2", JOB_READY)
+    note = await music.render_music_note(db, render, cues)
+    assert note is not None and "earlier take of cue 2" in note

@@ -4297,6 +4297,7 @@ async def _run_render(
                             score,
                             bed_path,
                             source_paths=[media.music_cue_paths.get(key) for key in keys],
+                            file_ids=[media.music_cue_file_ids.get(key) for key in keys],
                             workdir=workdir,
                         )
                     )
