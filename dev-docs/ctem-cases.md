@@ -626,6 +626,20 @@ explained. A single-platform answer draws the card as before.
   of them to it. Manual split: the user picks member issues; the new case
   carries a pinned key `split:<uuid>` that owns those issue ids; recompute
   keeps them there while they stay open.
+- Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
+  caller passes `inherit=false` (`create_ctem_case`, `POST /ctem-cases/split`),
+  the new case inherits the loop context of the cases its issues leave, read as
+  the case page reads it: the threat package (its newest `threat_package` event
+  with the newest `ctem.analyst_review` gate, so an approved package stays
+  approved and `verify_package` accepts its live Grouping page on the new case),
+  the validation scenario, the treatment plan, the `risk` history, the `tickets`
+  (the ticket sync finds them) and the `validations` with `validation_plan`. One
+  source case: every part it holds is copied. Several: a part is copied only
+  when every source holds the same value, else it is listed under
+  `not_inherited`. The copies are new events of the new case written by the
+  splitter in the order of the originals, then one `note` naming the source
+  cases and the parts; the source cases are left unchanged. The tool answer
+  carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
 
 ## 5. Model (additive, reversible migration)
 
@@ -1210,7 +1224,7 @@ context: every figure 0.
 |---|---|
 | `list_ctem_cases` | filters (state, owner, priority), paging (max 50); returns the API's case rows and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092) |
-| `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave) |
+| `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `update_ctem_case` | owner, due date, note, state with `reason`; `resolved` needs `evidence`; `accepted_risk` refused for an agent (a person accepts risk). Answers a compact result (#2092): id, title, state, owner, due date, `changed`, `unchanged` and `history_written`, never the whole case; a gate decision identical to the newest one of its key is not recorded again (`unchanged: ["gate"]`); a committed write never answers an error; a move from an open state into `accepted_risk`, `resolved` or `mitigated_watching` (this tool, the single PATCH or the bulk endpoint) cancels every open work item and armed timer of the case, `needs_human` cleared, the result naming the transition and who made it, through `ctem_case_delete.cancel_case_work`, the helper a delete and a retired-asset resolve use (an agent's close keeps the item its run holds); a gate `answered` on a closed case is refused, nothing written (#2494) |
 | `record_ctem_case_validation` | a validation or re-test reference (provider, ref, result, kind, mitigation_only) through `ctem_case_loop.record_validation`: passed or not_exposed resolves (mitigated, watching when mitigation only), failed reopens, the events raised after the commit; answers compactly (#2473): id, title, state after the write, `state_changed` (with `previous_state` and `resolution_kind` when it moved), the `validation` entry recorded with its index and the `history_written` events, never the case re-read |
 | `record_ctem_case_ticket` | a ticket reference (integration, key, url, status) through `ctem_case_loop.record_ticket`: one entry per `(integration, key)` updated in place, a `ticket` event on change, never a state move; answers compactly (#2473): id, title, state, `state_changed`, the `ticket` recorded and the `history_written` events |

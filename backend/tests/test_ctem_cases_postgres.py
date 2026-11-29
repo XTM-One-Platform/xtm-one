@@ -684,6 +684,90 @@ async def test_a_manual_split_announces_the_new_case() -> None:
         assert events.items[0][1]["case_id"] == str(manual.id)
 
 
+async def test_a_manual_split_inherits_the_source_loop_context_unless_told_not_to() -> None:
+    """#3111: the split case carries the source's package, review, scenario and ticket; inherit=false nothing."""
+    from app.services import ctem_cases_view as view_of
+    from app.services.ctem_case_split_inherit import REVIEW_GATE, Inheritance
+
+    async with _database() as sessions, sessions() as session:
+        org_id, owner_id = await _seed(session)
+        issues = [_issue("v1", "CVE-1"), _issue("v2", "CVE-2"), _issue("v3", "CVE-3")]
+        await store.apply_recompute(session, organization_id=org_id, vertical="cyber", issues=issues, now=NOW)
+        source = (await session.execute(select(CtemCase))).scalar_one()
+        ticket = {
+            "integration": "jira",
+            "key": "SEC-1",
+            "status": "open",
+            "at": NOW.isoformat(),
+            "sync": {"state": "synced"},
+        }
+        source.tickets = [ticket]
+        page = "https://opencti.example/dashboard/analyses/groupings/grouping--1"
+        session.add_all(
+            [
+                CtemCaseEvent(
+                    case_id=source.id,
+                    actor="system",
+                    kind="gate",
+                    at=NOW - timedelta(minutes=5),
+                    from_value=REVIEW_GATE,
+                    to_value="passed_automatically",
+                ),
+                CtemCaseEvent(
+                    case_id=source.id,
+                    actor="system",
+                    kind="threat_package",
+                    at=NOW - timedelta(minutes=4),
+                    to_value="grouping--1",
+                    reason="Tomcat",
+                    evidence=page,
+                ),
+                CtemCaseEvent(
+                    case_id=source.id,
+                    actor="system",
+                    kind="scenario",
+                    at=NOW - timedelta(minutes=3),
+                    from_value="2/2",
+                    to_value="scn-1",
+                    reason="Tomcat check",
+                ),
+            ]
+        )
+        await session.flush()
+        report = Inheritance()
+        manual = await store.create_manual_case(
+            session,
+            organization_id=org_id,
+            vertical="cyber",
+            title="DMZ",
+            member_ids=["opencti:v2"],
+            visible={"opencti:v1", "opencti:v2", "opencti:v3"},
+            actor=str(owner_id),
+            now=NOW,
+            report=report,
+        )
+        bare = await store.create_manual_case(
+            session,
+            organization_id=org_id,
+            vertical="cyber",
+            title="Lab",
+            member_ids=["opencti:v3"],
+            visible={"opencti:v1", "opencti:v2", "opencti:v3"},
+            actor=str(owner_id),
+            now=NOW,
+            inherit=False,
+        )
+        await session.commit()
+        history = await store.events_of(session, [source.id, manual.id, bare.id])
+        assert {"threat_package", "scenario", "ticket"} <= set(report.inherited) and report.not_inherited == []
+        assert (view_of.threat_package_of(history[manual.id]) or {})["url"] == page
+        assert view_of.review_outcome(history[manual.id]) == view_of.REVIEW_APPROVED
+        assert manual.tickets == [ticket] and source.tickets == [ticket]
+        assert (view_of.threat_package_of(history[source.id]) or {})["url"] == page
+        assert bare.tickets == [] and view_of.threat_package_of(history[bare.id]) is None
+        assert {e.kind for e in history[bare.id]} <= {"created", "announced"}
+
+
 async def test_the_openaev_identity_remap_keeps_the_case_merges_duplicates_and_retires_the_rest():
     """OpenAEV #9233 re-keyed every finding (xtm-one #1994): the case keeps its row, owner and history."""
     async with _database() as sessions, sessions() as session:

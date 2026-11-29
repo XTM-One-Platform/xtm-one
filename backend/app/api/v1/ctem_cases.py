@@ -106,6 +106,8 @@ class CaseSplit(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     issue_ids: list[str] = Field(min_length=1, max_length=500)
     reason: str | None = Field(default=None, max_length=1000)
+    #: Copy the loop context the source cases agree on to the new case (#3111).
+    inherit: bool = True
 
 
 class CaseMerge(BaseModel):
@@ -444,6 +446,7 @@ async def split_ctem_case(
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
             events=pending,
+            inherit=body.inherit,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

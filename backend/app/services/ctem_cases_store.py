@@ -35,6 +35,7 @@ from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_case_split_inherit import Inheritance
 
 #: Most cases one list page returns.
 MAX_PAGE = 200
@@ -743,8 +744,16 @@ async def create_manual_case(
     reason: str | None = None,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    inherit: bool = True,
+    report: Inheritance | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
+
+    *inherit* (default true) copies the loop context the source cases agree on to
+    the new case (#3111, ``ctem_case_split_inherit``): threat package with its
+    analyst review, validation scenario, treatment plan, risk, tickets and
+    validation results. *report*, when given, is filled with what was inherited
+    and what the source cases differ on.
 
     *events* collects ``ctem_case.opened`` for the new case, published by the
     caller after its commit; without it the scheduled backfill announces it.
@@ -770,6 +779,8 @@ async def create_manual_case(
     if unknown:
         raise rules.CaseRuleError(f"not an open issue of a case: {', '.join(unknown[:5])}")
     moved = [by_member[m] for m in wanted]
+    origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
+    history = await events_of(db, [c.id for c in origins]) if inherit else {}
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -789,6 +800,14 @@ async def create_manual_case(
         db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=True))
         await db.delete(row)
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    if inherit:
+        from app.services import ctem_case_split_inherit as split_inherit
+
+        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now)
+        if report is not None:
+            report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
+    elif report is not None:
+        report.enabled = False
     announce(db, case, events, now, reason="manual split")
     for source_id, ids in left.items():
         source = cases[source_id]
