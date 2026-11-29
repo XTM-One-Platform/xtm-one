@@ -3238,8 +3238,11 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "new one-off scan is proposed only when nothing covers the asset. A control found that "
     "OpenCRQ lacks or "
     "under-rates gets one decision keyed `ctem:remediation:` followed by the case id proposing to "
-    "record it in OpenCRQ (update_opencrq_control_capability_assessment or "
-    "manage_opencrq_scope_control_posture, the source as justification), never a scan; none found "
+    "record it in OpenCRQ (manage_opencrq_scope_control_posture on the case's scope first; "
+    "update_opencrq_control_capability_assessment rates every scenario linked to the capability, so "
+    "that option sets tenant_wide and waits for a person), the source as justification, never a scan; "
+    "recording it is not proof: the case resolves only on a passing validation or "
+    "ctem.close_without_retest; none found "
     "gets the decision to put a control in place and measure it; the decision lists every source "
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
 )

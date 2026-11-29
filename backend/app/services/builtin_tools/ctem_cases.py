@@ -1949,9 +1949,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="decide_ctem_case_remediation",
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision): options and your "
-                "recommendation. Decided by policy unless the gate or the approval threshold waits (a "
-                "decision item). answered_option records a person's answer."
+                "Remediation decision of a CTEM case (gate ctem.remediation.decision). By policy unless the "
+                "gate, the approval threshold or a tenant_wide option waits. "
+                "answered_option records a person's answer."
             ),
             input_schema={
                 "type": "object",
@@ -1972,9 +1972,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": {"type": "string"},
                                 "runbook": {"type": "string"},
                                 "preapproved": {"type": "boolean"},
+                                "tenant_wide": {"type": "boolean"},
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure name to the scenario, what-if or plan it came from; else refused.",
+                                    "description": "Figure name to the scenario, what-if or plan read; else refused.",
                                 },
                                 "version_source": {
                                     "type": "string",

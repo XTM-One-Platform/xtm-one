@@ -56,6 +56,10 @@ ALL_FIXED_BELOW_RUNNING = (
 
 #: The resolution of a case a person dropped at a gate (#2252): never an agent's own call.
 DISMISSED = "dismissed"
+#: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
+NOT_RELEVANT = "not_relevant"
+#: The trigger path of a case on a control whose evidence is missing or stale (#2937).
+CONTROL_DECAY_PATH = "control_decay"
 #: The option key of a CTEM gate ask that rejects and closes the case as not relevant (#2252).
 CLOSE_OPTION = "reject_and_close"
 #: What the history says when the person who closed the case gave no reason (#2252).
@@ -722,6 +726,7 @@ def check_transition(
     resolution_kind: str | None = None,
     close_without_retest_answered: bool = False,
     dismissal_answered: bool = False,
+    trigger_path: str | None = None,
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
 
@@ -737,6 +742,10 @@ def check_transition(
     person's own move, or a gate of the case a person answered with the option
     ``reject_and_close`` (*dismissal_answered*); it closes to ``resolved``
     without evidence or re-test, and an agent never dismisses on its own.
+    A ``control_decay`` case (*trigger_path*) says the evidence that a control
+    works is missing or stale: an agent resolves it only on a passing
+    validation reference or an answered ``ctem.close_without_retest``, never
+    on a declared control (#2937); ``not_relevant`` (scoping) stays open to it.
     """
     if target not in CASE_STATES:
         raise CaseRuleError(f"unknown state {target!r}")
@@ -765,6 +774,18 @@ def check_transition(
     decided = actor_kind == "user" or close_without_retest_answered
     if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided:
         raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
+    if (
+        target == "resolved"
+        and actor_kind == "agent"
+        and trigger_path == CONTROL_DECAY_PATH
+        and resolution_kind != NOT_RELEVANT
+        and not proven
+        and not decided
+    ):
+        raise CaseRuleError(
+            "a control_decay case resolves only on a passing validation reference of the control (a declared "
+            "or recorded control is not proof it works): run the validation, or file ctem.close_without_retest"
+        )
     if target == "mitigated_watching" and not proven and not decided:
         raise CaseRuleError("mitigated, watching needs a passing validation reference of the mitigation")
     if target == "accepted_risk":
