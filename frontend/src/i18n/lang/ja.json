@@ -22090,6 +22090,7 @@
   "Last delivery recorded nothing: {reason}": "最後の配信では何も記録されませんでした: {reason}",
   "Create, off": "作成 (無効)",
   "Answer recorded": "回答を記録しました",
+  "Answer recorded, not applied yet": "回答を記録しました（まだ適用されていません）",
   "Answered: {option} by {person}, {date}.": "回答: {option}（{person}、{date}）",
   "Answered: {option}, {date}.": "回答: {option}（{date}）",
   "Change the answer": "回答を変更",
@@ -22515,5 +22516,6 @@
   "Known once the re-test passes and the scenarios are re-priced": "再テスト合格とシナリオの再算出後に判明します",
   "In {currency}, as OpenCRQ priced them": "{currency} (OpenCRQ の算出どおり)",
   "Open the scenario in OpenCRQ": "OpenCRQ でシナリオを開く",
-  "Recorded the expected loss": "予想損失を記録しました"
+  "Recorded the expected loss": "予想損失を記録しました",
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "この作業項目のエージェントの自動化はオフです。フリートが有効になると回答が適用されます。"
 }
