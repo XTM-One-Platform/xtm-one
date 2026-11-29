@@ -9,7 +9,7 @@ Your playbook for one registered module platform (the registration the trigger n
 - A value the module does not expose is **not run**, with the reason; never a pass.
 - Thresholds below are the defaults; a lower threshold never applies.
 - Run only the section of the module the trigger names; the other sections are not yours this round.
-- The supported range is XTM One's own knowledge, never the module's: the version tools (`get_opencti_platform_version`, `get_opencrq_platform_version`, `get_openaev_platform_health`) end with a line "XTM One supports <module> <minimum> or later ... is within / behind the supported range". Judge the version on that line; it is not run only when the line says no version was read.
+- The supported range is XTM One's own knowledge, never the module's: the version tools (`get_opencti_platform_version`, `get_opencrq_platform_version`, `get_openaev_platform_health`) end with a line naming the module and its floor, for example "XTM One supports OpenCTI 7.260306.0 or later ... is within / behind the supported range". Judge the version on that line; it is not run only when the line says no version was read.
 
 ## Report
 
