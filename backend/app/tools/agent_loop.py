@@ -6337,16 +6337,38 @@ def _refuses_null(prop_schema: Any) -> bool:
     return False
 
 
+def _unquote_scalar(value: str) -> str:
+    """*value* with one level of JSON string quoting removed, else *value*.
+
+    A model's scalar sometimes reaches the loop JSON-encoded twice: the
+    string holds the quote characters (``'"null"'``, ``'"5"'``). Only a text
+    that starts and ends with a double quote and decodes to a string is
+    unwrapped; anything else comes back unchanged. Callers apply it only to
+    a property that declares no ``string`` type.
+    """
+    text = value.strip()
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return value
+    try:
+        decoded = json.loads(text)
+    except ValueError:
+        return value
+    return decoded if isinstance(decoded, str) else value
+
+
 def _drops_null(value: Any, prop_schema: Any, key: str, required: Any) -> bool:
     """Is *value* an explicit ``null`` the object holding *key* should drop?
 
-    A model's ``null`` sometimes arrives as the string ``"null"``: on a
-    property that declares no ``string`` type that text cannot be a real
-    value, so it is read as the ``null`` it stands for. An optional string
-    keeps it, since the text ``"null"`` may be what the model meant.
+    A model's ``null`` sometimes arrives as the string ``"null"``, or that
+    string JSON-quoted once more (``'"null"'``): on a property that declares
+    no ``string`` type that text cannot be a real value, so it is read as the
+    ``null`` it stands for. An optional string keeps it, since the text
+    ``"null"`` may be what the model meant.
     """
     if isinstance(value, str):
-        if value.strip().lower() != "null" or "string" in _declared_types(prop_schema):
+        if "string" in _declared_types(prop_schema):
+            return False
+        if _unquote_scalar(value).strip().lower() != "null":
             return False
     elif value is not None:
         return False
@@ -6410,7 +6432,7 @@ def _coerce_string(value: str, types: set[str]) -> Any:
     """Coerce a string scalar to the declared primitive when unambiguous."""
     if "string" in types or not types:
         return value
-    text = value.strip()
+    text = _unquote_scalar(value).strip()
     lowered = text.lower()
     if "boolean" in types and lowered in ("true", "false"):
         return lowered == "true"
@@ -6497,7 +6519,9 @@ def coerce_tool_arguments(
 
     An explicit ``None`` on an optional property whose schema refuses ``null``
     is dropped, as if the model had omitted the key (nested objects too); so
-    is the string ``"null"`` when that property declares no ``string`` type.
+    is the string ``"null"`` (also JSON-quoted once more, ``'"null"'``) when
+    that property declares no ``string`` type. On such a property a scalar
+    quoted twice (``'"5"'``) is unwrapped once before it is coerced.
 
     Returns the SAME object when nothing changes (so callers can keep identity
     checks) and a shallow copy with the coerced values otherwise. Never

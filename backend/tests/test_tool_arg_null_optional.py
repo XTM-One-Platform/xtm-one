@@ -241,3 +241,96 @@ def test_search_memory_with_a_stringified_null_limit_validates() -> None:
     coerced = coerce_tool_arguments(args, schema)
     assert coerced == {"query": "x"}
     assert validate_tool_arguments("search_memory", coerced, schema) is None
+
+
+# #3012: a model's null (or scalar) that reached the loop JSON-encoded twice,
+# the string holding the quote characters: '"null"', '"5"'.
+
+
+@pytest.mark.parametrize("kind", ["integer", "number", "boolean", "array", "object"])
+@pytest.mark.parametrize("text", ['"null"', ' "NULL" ', '" null "'])
+def test_a_json_quoted_null_on_an_optional_non_string_property_is_dropped(kind: str, text: str) -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": kind}}}
+    args = {"limit": text}
+    assert validate_tool_arguments("t", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {}
+    assert args == {"limit": text}  # never mutated in place
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_search_memory_with_a_json_quoted_null_limit_validates() -> None:
+    """The reproduction of #3012 on the real tool schema."""
+    definitions, _executor = build_memory_search_tool(agent_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()))
+    schema = next(d.input_schema for d in definitions if d.name == "search_memory")
+    args = {"query": "x", "limit": '"null"'}
+    assert validate_tool_arguments("search_memory", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {"query": "x"}
+    assert validate_tool_arguments("search_memory", coerced, schema) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "expected"),
+    [
+        ("integer", '"5"', 5),
+        ("number", '"2.5"', 2.5),
+        ("boolean", '"true"', True),
+    ],
+)
+def test_a_json_quoted_scalar_is_unwrapped_once_and_coerced(kind: str, text: str, expected: Any) -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": kind}}}
+    coerced = coerce_tool_arguments({"limit": text}, schema)
+    assert coerced == {"limit": expected}
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_a_json_quoted_null_on_a_nullable_type_becomes_none() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": ["integer", "null"]}}}
+    assert coerce_tool_arguments({"limit": '"null"'}, schema) == {"limit": None}
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        pytest.param({"type": "string"}, id="string"),
+        pytest.param({"type": ["string", "integer"]}, id="string-or-integer"),
+    ],
+)
+def test_an_optional_string_keeps_the_json_quoted_null(prop: dict[str, Any]) -> None:
+    schema = {"type": "object", "properties": {"a": prop}}
+    args = {"a": '"null"'}
+    assert coerce_tool_arguments(args, schema) is args
+
+
+def test_a_required_json_quoted_null_is_kept_and_still_rejected() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": ["limit"]}
+    args = {"limit": '"null"'}
+    assert coerce_tool_arguments(args, schema) is args
+    assert validate_tool_arguments("t", args, schema) is not None
+
+
+@pytest.mark.parametrize("text", ['"nullable"', '"', '""', '"null', '"\\u006eull" x'])
+def test_a_quoted_text_that_is_not_a_quoted_null_is_kept(text: str) -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+    args = {"limit": text}
+    assert coerce_tool_arguments(args, schema) is args
+
+
+def test_a_nested_json_quoted_null_is_dropped() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}, "cost": {"type": "number"}},
+                    "required": ["key"],
+                },
+            }
+        },
+    }
+    coerced = coerce_tool_arguments({"options": [{"key": "a", "cost": '"null"'}]}, schema)
+    assert coerced == {"options": [{"key": "a"}]}
+    assert validate_tool_arguments("t", coerced, schema) is None
