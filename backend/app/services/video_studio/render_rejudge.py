@@ -92,6 +92,41 @@ def _framed(findings: list, fps: float) -> list:
     return out
 
 
+def _attributed(findings: list[Any], document: dict[str, Any], fps: float) -> list[Any]:
+    """Each finding with the scene of *document* whose span holds its time (issue #3108): a finding attributed to a
+    scene that does not play at its time is moved to the one that does, and one past every scene's end (an MP4 longer
+    than the plan it is judged on) names no scene, ``data.outside_scenes`` saying so - never the last scene seen."""
+    from dataclasses import replace
+
+    from app.services.video_studio import render_checks
+
+    scenes = [s for s in document.get("scenes") or [] if isinstance(s, dict)]
+    if not scenes:
+        return findings
+    slack = 1.0 / fps if fps else 0.0
+    last_end = max(float(s.get("end") or 0.0) for s in scenes)
+    out = []
+    for finding in findings:
+        data = finding.data or {}
+        first = float(finding.at or 0.0)
+        last = max(first, float(finding.end if finding.end is not None else first))
+        # The second the finding shows (its strongest or darkest frame), else the middle of its stretch.
+        at = float(data.get("frame_at", data.get("minimum_at", (first + last) / 2)) or 0.0)
+        spans = [
+            (float(s.get("start") or 0.0), float(s.get("end") or 0.0))
+            for s in scenes
+            if s.get("id") == finding.scene_id
+        ]
+        if finding.scene_id is None or any(start - slack <= at <= end + slack for start, end in spans):
+            out.append(finding)
+        elif at > last_end + slack:
+            out.append(replace(finding, scene_id=None, data={**data, "outside_scenes": True}))
+        else:
+            scene = render_checks.scene_at(document, at) or {}
+            out.append(replace(finding, scene_id=scene.get("id")))
+    return out
+
+
 def kept_reports(checks: dict | None, report: dict) -> list[dict]:
     """The re-judged reports *checks* keeps once *report* is added: one per quality report version (a re-judge at a
     version already kept replaces it), the newest :data:`REJUDGED_KEPT`, oldest first."""
@@ -237,7 +272,7 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                     sampled.append("the cut joins were not read in time")
                 except Exception as exc:
                     checks.cuts = cut_blend.not_read(format_exception_message(exc)[:160])
-    checks.findings = _framed(checks.findings, fps)
+    checks.findings = _attributed(_framed(checks.findings, fps), document, fps)
     checks.notes.extend(notes)
     report = {
         **checks.as_dict(),
