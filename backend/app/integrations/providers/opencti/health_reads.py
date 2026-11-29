@@ -37,6 +37,13 @@ taking or returning a connector id:
   the newest creation time (``stixCoreObjects``), the platform-wide total
   (``stixCoreObjectsNumber``) and the newest works with errors or timed out
   (``works``, MODULES), counted platform-wide: no connector is named.
+* ``get_opencti_data_completeness``: knowledge objects (``stixCoreObjectsNumber``)
+  in total, without an author (``createdBy`` ``nil``) and without a marking
+  (``objectMarking`` ``nil``), counted platform-wide, with their share of the
+  total (xtm-one #2997). Relationships whose source or target no longer exists
+  cannot occur: OpenCTI deletes the relationships of a deleted element in the
+  same operation (``elDeleteElements`` -> ``getRelationsToRemove``,
+  ``database/engine.ts``), so the answer says that part holds by design.
 * ``get_opencti_error_rate``: activity log entries in error per day over 7 days
   (``auditsTimeSeries`` on the ``Activity`` stream, ``event_status`` error;
   SETTINGS_SECURITYACTIVITY).
@@ -189,6 +196,27 @@ _ERROR_FILTER: Final[dict[str, Any]] = {
     "filters": [{"key": ["event_status"], "values": ["error"], "operator": "eq"}],
     "filterGroups": [],
 }
+
+_COUNT_QUERY: Final = (
+    "query HealthCompleteness($filters: FilterGroup) { stixCoreObjectsNumber(filters: $filters) { total count } }"
+)
+#: The fields whose absence the completeness read counts: (filter key, label).
+_COMPLETENESS_FIELDS: Final = (("createdBy", "without an author"), ("objectMarking", "without a marking"))
+_DANGLING_BY_DESIGN: Final = (
+    "Relationships whose source or target no longer exists: none by design (OpenCTI deletes"
+    " the relationships of a deleted element in the same operation)."
+)
+
+
+def _nil_filter(key: str) -> dict[str, Any]:
+    return {"mode": "and", "filters": [{"key": [key], "values": [], "operator": "nil"}], "filterGroups": []}
+
+
+def _share(part: Any, total: Any) -> str:
+    if not isinstance(part, int) or not isinstance(total, int) or total <= 0:
+        return "share unknown"
+    return f"{part * 100 / total:.1f}% of the total"
+
 
 #: The newest background tasks one call reads.
 _TASK_LIMIT: Final = 50
@@ -465,6 +493,22 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             lines.append(f"Works (newest {len(works)}, platform-wide): {errored} with errors, {timed_out} timed out")
         return f"OpenCTI data health (last {_DAYS} days):\n" + "\n".join(lines)
 
+    async def get_opencti_data_completeness() -> str:
+        data, err = await _gql(_COUNT_QUERY, {"filters": None})
+        if err:
+            return f"Data completeness: {err}"
+        total = (data.get("stixCoreObjectsNumber") or {}).get("total")
+        lines = [f"Knowledge objects in total: {total if total is not None else '?'}"]
+        for key, label in _COMPLETENESS_FIELDS:
+            data, err = await _gql(_COUNT_QUERY, {"filters": _nil_filter(key)})
+            if err:
+                lines.append(f"Objects {label}: {err}")
+                continue
+            count = (data.get("stixCoreObjectsNumber") or {}).get("total")
+            lines.append(f"Objects {label}: {count if count is not None else '?'} ({_share(count, total)})")
+        lines.append(_DANGLING_BY_DESIGN)
+        return "OpenCTI data completeness (platform-wide):\n" + "\n".join(lines)
+
     async def get_opencti_error_rate() -> str:
         data, err = await _gql(_ERROR_RATE_QUERY, {**_window(), "filters": _ERROR_FILTER})
         if err:
@@ -480,6 +524,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     executor.register("list_opencti_stream_consumers", list_opencti_stream_consumers)
     executor.register("get_opencti_licence", get_opencti_licence)
     executor.register("get_opencti_data_health", get_opencti_data_health)
+    executor.register("get_opencti_data_completeness", get_opencti_data_completeness)
     executor.register("get_opencti_error_rate", get_opencti_error_rate)
 
     return [
@@ -534,6 +579,12 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ToolDefinition(
             name="get_opencti_data_health",
             description="Read-only: OpenCTI objects created and updated per day over 7 days, totals, newest works in error.",
+            input_schema={"type": "object", "properties": {}, "required": []},
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="get_opencti_data_completeness",
+            description="Read-only: OpenCTI knowledge objects in total and without author or marking, platform-wide.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),

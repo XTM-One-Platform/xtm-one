@@ -1101,7 +1101,7 @@ module's own objects, and generic integration health.
 | `stale_drafts` | drafts not touched for 30 days | over 20 warn |
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
-| `data_completeness` | the module's own objects without author or without marking, relationships whose source or target no longer exists, where the API exposes them | over 5% of the sampled objects warn, over 20% fail; not exposed: `not_run` |
+| `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
 | `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | rate over 2 x the mean warn, over 5 x fail |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
@@ -1124,7 +1124,7 @@ module's own objects, and generic integration health.
 
 | Check | Reads | Fail / warn (defaults) |
 |---|---|---|
-| `platform_version` | platform version vs the version XTM One supports | behind the supported range fail |
+| `platform_version` | platform version vs the version XTM One supports (`SUPPORTED_MINIMUM`, below) | behind the supported range fail |
 | `jobs_state` | jobs failed or stuck, platform-wide | any failed in 24 h warn, running over 6 h fail |
 | `crq_run_fresh` | CRQ run history: last successful run and its age | over 7 days warn, 30 days fail, none fail |
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
@@ -1132,6 +1132,14 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | risk scenarios and CRQ runs created in the last 30 days vs the previous 30 | 0 after a non-zero month warn |
 | `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
 | `module_link` | the configured links to the Filigran modules it reads (OpenCTI, OpenAEV): configured and last successful call | configured and failing fail |
+
+The supported range is XTM One's knowledge, not the module's (#2997): no module API
+exposes one. `app/core/module_versions.py` `SUPPORTED_MINIMUM` holds the oldest release
+of each module XTM One supports, the first release that registers with XTM One (OpenCTI
+7.260306.0, OpenAEV 2.4.0, OpenCRQ 0.261120.0), and `supported_range_line` ends every
+version answer (`get_opencti_platform_version`, `get_opencrq_platform_version`,
+`get_openaev_platform_health`) with "within" or "behind the supported range", so the
+version checks are judged, never `not_run`. Raising a floor is a one-line change there.
 
 `module_link` is our reading of "integrations, generic": a link between two Filigran modules
 is not a third party. It reads the configured flag and the last call result only, never the
@@ -1174,8 +1182,10 @@ source (13.4 scope).
     `list_opencti_stream_consumers` (live collections, consumers, lag),
     `get_opencti_licence` (expiry, settings sanity fields), `get_opencti_data_health`
     (objects created and updated per day over 7 days, total and newest creation time,
-    the newest 200 works with errors or timed out, counted platform-wide; sampled
-    completeness is read with the existing `get_opencti_entity_stats`),
+    the newest 200 works with errors or timed out, counted platform-wide),
+    `get_opencti_data_completeness` (#2997: knowledge objects in total, without
+    author and without marking, by the `nil` filter operator on `createdBy` and
+    `objectMarking`, platform-wide),
     `get_opencti_error_rate` (Activity log entries with `event_status` error per day over
     7 days; the role needs SETTINGS_SECURITYACTIVITY, else the check is `not_run`).
   - OpenAEV: `get_openaev_platform_health` (version, licence, settings sanity, the

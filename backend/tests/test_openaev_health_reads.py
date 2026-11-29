@@ -251,6 +251,8 @@ async def test_platform_health_answers_version_licence_services_and_links(monkey
     )
     out = await _call(monkeypatch, fake, "get_openaev_platform_health")
     assert "Version: 3.261116.1" in out
+    # #2997: judged against XTM One's own supported minimum, so platform_version_licence runs.
+    assert 'version "3.261116.1" is within the supported range' in out
     assert "enterprise true, validated true, expired false, expires 2027-01-31T00:00:00Z" in out
     assert "XTM Hub reachable: false" in out
     assert "IMAP available: unknown" in out

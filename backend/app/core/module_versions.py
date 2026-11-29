@@ -42,6 +42,51 @@ _DEV_COMMIT = re.compile(r"-dev\.([0-9a-f]{7,40})$", re.IGNORECASE)
 #: Longest version shown: the column holds 50 characters.
 _MAX_SHOWN = 80
 
+#: The oldest release of each module XTM One supports: the first release that
+#: registers with XTM One (``POST /api/v1/platform/register``). The range is XTM
+#: One's knowledge, not the module's: no module API exposes it, so the module
+#: checker's ``platform_version`` checks judge the version against this floor
+#: (xtm-one #2997). OpenCTI 7.260306.0 carries the registration of opencti
+#: 6329d8fa (#14798), OpenAEV 2.4.0 the XTM One JWT client of openaev 516dc681
+#: (#5205), OpenCRQ 0.261120.0 is its first release.
+SUPPORTED_MINIMUM: dict[str, str] = {
+    "opencti": "7.260306.0",
+    "openaev": "2.4.0",
+    "opencrq": "0.261120.0",
+}
+_VERSION_PARTS = re.compile(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?")
+
+
+def parse_version(version: str | None) -> tuple[int, int, int] | None:
+    """``"7.261119.0-dev.d736806"`` -> ``(7, 261119, 0)``; ``None`` when it does not read."""
+    match = _VERSION_PARTS.match(version.strip()) if isinstance(version, str) else None
+    if not match:
+        return None
+    return int(match[1]), int(match[2]), int(match[3] or 0)
+
+
+def supported_range_line(module: str, version: str | None, *, quote: bool = True) -> str:
+    """One line judging *version* of *module* against :data:`SUPPORTED_MINIMUM`.
+
+    Says ``within`` or ``behind`` the supported range, or why it cannot judge.
+    ``quote=False`` judges without repeating the version (a provider that
+    quarantines its live answer).
+    """
+    key = "openaev" if module.lower() == "openbas" else module.lower()
+    floor = SUPPORTED_MINIMUM.get(key)
+    floor_parts = parse_version(floor)
+    if floor is None or floor_parts is None:
+        return f"XTM One holds no supported range for {module}."
+    parsed = parse_version(version)
+    if parsed is None:
+        return f"XTM One supports {module} {floor} or later; no version read to judge it against."
+    verdict = "within" if parsed >= floor_parts else "behind"
+    shown = json.dumps(_clean(version)) if quote else "read above"
+    return (
+        f"XTM One supports {module} {floor} or later (its own range, not the module's): "
+        f"version {shown} is {verdict} the supported range."
+    )
+
 
 def build_commit(version: str | None) -> str | None:
     """The commit a version string names after ``-dev.``, ``None`` for a release or no version."""
@@ -184,7 +229,8 @@ def version_answer(
         return (
             f"{live_answer}\n"
             f"Source: {module}'s own live answer. XTM One holds no registered version for this integration, "
-            "so this live answer is the only source (a fallback, not the Command Center value)."
+            "so this live answer is the only source (a fallback, not the Command Center value).\n"
+            + supported_range_line(module, live_version, quote=quote_live)
         )
     commit = f", commit {registered.commit}" if registered.commit else ""
     lines = [
@@ -205,4 +251,5 @@ def version_answer(
             "Judge which build runs on the registered "
             "version; the live answer alone tells no upgrade or downgrade."
         )
+    lines.append(supported_range_line(module, registered.version))
     return "\n".join(lines)
