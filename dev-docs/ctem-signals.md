@@ -867,6 +867,28 @@ the pause is still there, `resume` stays `pending` and the dialog says intake is
 still paused. The progress dialog stops polling and the purge button opens the
 confirm dialog again.
 
+**Resume a cut resync (#3058).** A job whose resync step was cut (a restart, a
+rollout, a stray error) ends `failed` with the signals already deleted. Its
+resync alone runs again, never the delete: `GET /purge` (and the
+`get_ctem_signal_purge` tool) answers `resume` `{resumable, routes, why_not,
+confirm_word}` (`ctem_signal_purge.resumable`): resumable is a `failed` job
+that asked for a resync, whose `purge` step is `done`, whose `resync` step is
+`failed` or `skipped`, with routes left; the routes are every `ROUTE_KEYS` entry
+not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
+(unticked). `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
+(administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the
+word `RESYNC` (422), then `resume_resync`: 409 when a job runs, the id is not the
+last job, or the job is not resumable; else it takes the job lock, puts the same
+job back to `running` on its resync step and runs `ctem_signal_purge.run_resume`
+in the background: the heartbeat as in the job, intake live (#2820), the
+finished routes passed as `skip` and their counts kept, the held signals raised
+again only when the cut run had not, the refused signals replayed at the end,
+one `audit_logs` row with action `resync_resumed`. The reason the run before
+stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
+`interrupted`, `not_reached`, the routes run). A resume cut again ends `failed`
+with the union of the finished routes in `counts.paths`, so it resumes again on
+what is left.
+
 ## 6quater. Retention of discarded, watchlist and unmatched signals (#2581, #2726)
 
 Without it a signal is only deleted by the purge (section 6ter) or with its

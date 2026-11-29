@@ -23,6 +23,9 @@ an administrator, else nothing is read or changed.
 - ``purge_ctem_signals``: ``POST /ctem-signals/purge`` (confirmation word,
   ``resync``, ``resync_windows``, ``resync_sources``); ``always_ask``: every call
   waits for a person, as the other destructive tools; the job audits itself.
+- ``resume_ctem_signal_resync``: ``POST /ctem-signals/purge/resume-resync``
+  (#3058): only the resync step of the last failed job, on the routes it did not
+  finish; deletes nothing; ``always_ask`` as the purge.
 - ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
   for one name), refused while a purge job runs.
 - ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` (one page under a
@@ -50,6 +53,7 @@ from ._shared import logger
 
 PURGE_READ_TOOL = "get_ctem_signal_purge"
 PURGE_TOOL = "purge_ctem_signals"
+RESUME_RESYNC_TOOL = "resume_ctem_signal_resync"
 RUN_PASS_TOOL = "run_ctem_pass"  # noqa: S105 - a tool name, not a password
 EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
@@ -61,6 +65,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     EVALUATE_TOOL,
     COUNT_TOOL,
     PASS_OUTCOMES_TOOL,
+    RESUME_RESYNC_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -143,6 +148,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     return fact
                 counts = await purge.counts(db)
                 artifact_counts = await purge.read_artifact_counts(db)
+            job = await purge.read_status()
             return _dump(
                 {
                     "counts": counts,
@@ -151,7 +157,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "resync_routes": resync.describe_windows(),
                     "resync_max_days": resync.MAX_WINDOW_DAYS,
                     "resync_units": list(resync.UNITS),
-                    "job": await purge.read_status(),
+                    "job": job,
+                    # #3058: whether the last job's cut resync can be resumed, and on which routes.
+                    "resume": purge.resume_view(job),
                 }
             )
         except Exception:
@@ -209,6 +217,30 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         except Exception:
             logger.warning("CTEM purge start failed", exc_info=True)
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
+        return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
+
+    async def _resume_resync(job_id: str = "", confirm: str = "") -> str:
+        from app.core.database import async_session
+        from app.services import ctem_signal_purge as purge
+
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                actor = SimpleNamespace(id=user.id, email=getattr(user, "email", None))
+        except Exception:
+            logger.warning("CTEM resync resume: the acting person could not be read", exc_info=True)
+            return "Error: the resync could not be resumed right now. Say so; nothing ran."
+        if str(confirm or "").strip() != purge.RESUME_CONFIRM_WORD:
+            return f"Refused: confirm must be {purge.RESUME_CONFIRM_WORD}. Nothing ran."
+        try:
+            job = await purge.resume_resync(actor, str(job_id or ""))
+        except purge.ResumeRefusedError as exc:
+            return f"Refused: {exc} Nothing ran."
+        except Exception:
+            logger.warning("CTEM resync resume failed to start", exc_info=True)
+            return "Error: the resync could not be resumed right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
     async def _run_pass(name: str = "") -> str:
@@ -360,6 +392,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(EVALUATE_TOOL, _evaluate)
     executor.register(COUNT_TOOL, _count)
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
+    executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
@@ -451,6 +484,20 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             source=_SOURCE,
             read_only=True,
         ),
+        ToolDefinition(
+            name=RESUME_RESYNC_TOOL,
+            description=(
+                "Admin: rerun only the cut resync of the last failed CTEM purge, on routes not reached; "
+                "deletes nothing. job_id and confirm from get_ctem_signal_purge resume."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"job_id": {"type": "string"}, "confirm": {"type": "string"}},
+                "required": ["job_id", "confirm"],
+            },
+            source=_SOURCE,
+            always_ask=True,
+        ),
     ]
     return definitions, executor
 
@@ -462,6 +509,7 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
+    "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",
     "build_ctem_admin_tools",
 ]
