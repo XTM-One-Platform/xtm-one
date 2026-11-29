@@ -26,7 +26,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * asks the providers again.
  */
 import { useEffect, useId, useState } from "react";
-import { SettingsGroupDescription, SettingsGroupTitle, SettingsSaveBar } from "@/components/ui/settings-form";
+import { SettingsField, SettingsGroupDescription, SettingsGroupTitle, SettingsSaveBar, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Clapperboard, Info, Pencil } from "lucide-react";
 
@@ -38,6 +38,15 @@ import { useAvailableVideoModels, useUpdateGeneralAssistantConfig, useVideoModel
 import { useFormatter } from "@/i18n";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider } from "@/types";
+
+import { keptFallback, MediaFallbackField } from "./MediaFallbackField";
+
+/** The picker value of a video fallback: the stored list holds bare model ids, matched to the first offering of that id. */
+function videoFallbackChoice(models: readonly AvailableModel[], model: string | undefined): string {
+  if (!model) return "";
+  const offered = models.find((m) => m.model === model);
+  return modelChoiceValue(model, offered?.provider_id ?? null);
+}
 
 export function VideoGenerationSection({
   gaConfig,
@@ -60,6 +69,7 @@ export function VideoGenerationSection({
   const updateGAConfig = useUpdateGeneralAssistantConfig();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [fallbackDraft, setFallbackDraft] = useState("");
   // The lock arrives with the config, after a Configure click may have opened the form.
   useEffect(() => {
     if (envLocked) setEditing(false);
@@ -73,6 +83,10 @@ export function VideoGenerationSection({
     gaConfig?.video_provider_id ?? null,
     providers,
   );
+  // Settings edits the first stored fallback; the others (set through the API) are kept and listed read-only.
+  const storedFallbacks = gaConfig?.video_fallback_models ?? [];
+  const savedFallbackChoice = videoFallbackChoice(options, storedFallbacks[0]);
+  const laterFallbacks = storedFallbacks.slice(1);
   const fallbackProvider = !current && options[0] ? providerDisplayName(options[0].provider, options[0].provider_id ?? null, providers) : null;
 
   const save = () => {
@@ -80,12 +94,15 @@ export function VideoGenerationSection({
     const matched = model
       ? options.find((m) => m.model === model && (m.provider_id ?? null) === providerId) ?? options.find((m) => m.model === model)
       : undefined;
+    const firstFallback = parseModelChoice(fallbackDraft || "").model;
+    const fallbacks = [firstFallback, ...laterFallbacks].filter((m) => m && m !== model);
     updateGAConfig.mutate(
       {
         // "Auto" clears the choice: the platform then takes the first provider with a built-in video model.
         video_provider: model ? matched?.provider ?? "" : "",
         video_provider_id: model ? providerId ?? matched?.provider_id ?? null : null,
         video_model: model || "",
+        video_fallback_models: firstFallback ? fallbacks : laterFallbacks.filter((m) => m !== model),
       },
       {
         onSuccess: () => {
@@ -118,6 +135,7 @@ export function VideoGenerationSection({
                 className="gap-1.5"
                 onClick={() => {
                   setDraft(modelChoiceValue(gaConfig?.video_model, gaConfig?.video_provider_id));
+                  setFallbackDraft(savedFallbackChoice);
                   setEditing(true);
                   void refreshModels();
                   void queryClient.invalidateQueries({ queryKey: ["video-model-status"] });
@@ -147,6 +165,11 @@ export function VideoGenerationSection({
                         })
                       : t_i18n('Click "Configure" to pick a default video model')}
                 </span>
+                {storedFallbacks.length > 0 && (
+                  <p className="content-compact text-default-secondary" data-testid="settings.media-fallback-summary">
+                    {t_i18n("Fallback: {model}", { model: storedFallbacks.join(", ") })}
+                  </p>
+                )}
               </div>
             </div>
             {current &&
@@ -178,26 +201,47 @@ export function VideoGenerationSection({
             </div>
           )}
           {editing && (
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-video-model`} className="content-base font-medium text-default-primary">
-                {t_i18n("Video Generation Model")}
-              </label>
-              <p id={`${fieldId}-video-model-hint`} className="content-compact text-default-secondary">
-                {t_i18n("Model the Video Studio generates AI clips with, unless the assistant is asked for another.")}
-              </p>
+            <div className="space-y-3">
               <ModelListRefreshing active={refreshing} />
-              <ModelSelect
+              <SettingsField
                 id={`${fieldId}-video-model`}
-                aria-label={t_i18n("Video Generation Model")}
-                aria-describedby={`${fieldId}-video-model-hint`}
+                label={t_i18n("Video Generation Model")}
+                helper={t_i18n("Model the Video Studio generates AI clips with, unless the assistant is asked for another.")}
+              >
+                <ModelSelect
+                  id={`${fieldId}-video-model`}
+                  aria-label={t_i18n("Video Generation Model")}
+                  aria-describedby={settingsFieldHintId(`${fieldId}-video-model`)}
+                  models={options}
+                  providers={providers}
+                  pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
+                  value={draft || "__none__"}
+                  onValueChange={(v) => {
+                    const next = v === "__none__" ? "" : v;
+                    setDraft(next);
+                    // The default is never its own fallback: a fallback the new default takes is cleared.
+                    setFallbackDraft(keptFallback(next, fallbackDraft));
+                  }}
+                />
+              </SettingsField>
+              <MediaFallbackField
+                id={`${fieldId}-video-fallback`}
                 models={options}
                 providers={providers}
-                pinned={[{ value: "__none__", label: t_i18n("Auto (provider default)") }]}
-                value={draft || "__none__"}
-                onValueChange={(v) => setDraft(v === "__none__" ? "" : v)}
+                defaultChoice={draft}
+                value={fallbackDraft}
+                onValueChange={setFallbackDraft}
               />
+              {laterFallbacks.length > 0 && (
+                <p className="content-compact text-default-secondary" data-testid="settings.video-later-fallbacks">
+                  {t_i18n("Then, in order (set through the API, kept): {models}", { models: laterFallbacks.join(", ") })}
+                </p>
+              )}
               <SettingsSaveBar
-                dirty={draft !== modelChoiceValue(gaConfig?.video_model, gaConfig?.video_provider_id)}
+                dirty={
+                  draft !== modelChoiceValue(gaConfig?.video_model, gaConfig?.video_provider_id)
+                  || fallbackDraft !== savedFallbackChoice
+                }
                 saving={updateGAConfig.isPending}
                 onSave={save}
                 onCancel={() => setEditing(false)}

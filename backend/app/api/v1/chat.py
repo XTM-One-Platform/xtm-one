@@ -6843,14 +6843,20 @@ async def text_to_speech(
         target = await get_speech_provider(db, user_id=user.id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    from app.llm.media_fallback import speak_with_fallback
+
     try:
-        result = await target.provider.synthesize_speech(
+        # The platform's speech fallback reads aloud when its model cannot (#3020).
+        result, _spoke = await speak_with_fallback(
+            db,
+            target,
             SpeechRequest(
                 model=target.model,
                 text=body.text[:4096],
                 voice=body.voice or target.voice,
                 audio_format="wav" if body.format == "wav" else "mp3",
-            )
+            ),
+            user_id=user.id,
         )
     except Exception as e:
         logger.error("TTS error: %s", format_exception_message(e), exc_info=True)

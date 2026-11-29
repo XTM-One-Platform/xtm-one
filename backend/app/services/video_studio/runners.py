@@ -2673,6 +2673,16 @@ async def _padded(take: dict, seconds: float, workdir: Path) -> tuple[str, Any]:
     return path, MusicResult(b"", "audio/wav", notes=[note])
 
 
+async def _composed_with_fallback(provider: Any, request: Any, *, user_id: object, provider_id: object) -> Any:
+    """The take of *request* (``music.generate_with_fallback``), its result carrying the model that served it."""
+    from app.services.video_studio import music
+
+    made, fallback = await music.generate_with_fallback(provider, request, user_id=user_id, provider_id=provider_id)
+    if fallback:
+        made.served_model = fallback
+    return made
+
+
 async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None) -> JobOutcome:
     import math
     import time
@@ -2744,6 +2754,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             negative_prompt=params.get("negative_prompt"),
         )
     workdir = tempfile.mkdtemp(prefix="xtm-music-")
+    # A (path, take) pair on an extension or a pad, a take alone on a composition.
+    made_by: Any
     if padding:
         made_by = _padded(extending, target, Path(workdir))
     elif extending is not None:
@@ -2751,7 +2763,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
     elif motif_file is not None:
         made_by = _with_motif(provider, request, motif_file, Path(workdir))
     else:
-        made_by = music.generate(provider, request)
+        # The platform's music fallback serves a composition its model could not (#3020).
+        made_by = _composed_with_fallback(provider, request, user_id=user_id, provider_id=params.get("provider_id"))
     composing = asyncio.create_task(made_by)
 
     async def ended_without(reason: str, **changes: Any) -> None:
@@ -2802,6 +2815,17 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             replaced.append(str(extending["file_id"]))
         # The motif's fallback, said before the composition, stays with what the model said.
         params["notes"] = [*(params.get("notes") or [] if motif_id else []), *made.notes]
+        if served := made.served_model:
+            # Made on the fallback (#3020): the track names the model that composed it, its asked one kept.
+            params["fallback_from"] = request.model
+            served_row: dict[str, Any] = {"model": served}
+            if made.served_provider_id:
+                # The fallback's provider config with its model: a refit never pairs it with the failed provider.
+                params["fallback_from_provider_id"] = params.get("provider_id")
+                params["provider_id"] = made.served_provider_id
+            if made.served_provider:
+                served_row["provider"] = made.served_provider
+            await jobs.mark("music", music_id, **served_row)
         if made.description:
             params["description"] = made.description
         await jobs.mark(

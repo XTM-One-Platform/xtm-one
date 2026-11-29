@@ -666,6 +666,7 @@ ee:
   - frontend/src/pages/settings/PronunciationLexiconSection.tsx
   - frontend/src/pages/settings/RenderRetentionSection.tsx
   - frontend/src/pages/settings/MusicGenerationSection.tsx
+  - frontend/src/pages/settings/MediaFallbackField.tsx
   - frontend/src/pages/settings/AgentRunsSettings.tsx
   - frontend/src/pages/settings/WorkspaceKnowledgeSettingsCard.tsx
   - frontend/src/pages/xtm-one/ExposureBriefing.tsx

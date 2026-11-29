@@ -103,4 +103,16 @@ describe("the image card", () => {
     expect(screen.getByText("No image model selected")).toBeTruthy();
     expect(screen.getByText('Click "Configure" to pick a default image model')).toBeTruthy();
   });
+
+  it("draws the fallback line inside the tile, under the provider line", () => {
+    renderWithProviders(
+      <ImageModelSummary model="gpt-image-2" providerName="OpenAI" inUse={null} providers={[]}>
+        <p data-testid="settings.media-fallback-summary">Fallback: imagen-4.0-generate-001</p>
+      </ImageModelSummary>,
+    );
+    const provider = screen.getByText("Image Provider: OpenAI");
+    const fallback = screen.getByTestId("settings.media-fallback-summary");
+    expect(provider.parentElement?.contains(fallback)).toBe(true);
+    expect(provider.compareDocumentPosition(fallback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

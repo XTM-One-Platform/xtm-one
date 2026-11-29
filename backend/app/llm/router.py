@@ -3637,6 +3637,39 @@ async def get_embedding_provider(
     )
 
 
+async def get_image_fallback_provider(
+    db: AsyncSession,
+    *,
+    user_id: object = None,
+    provider_id: object = None,
+    model: str,
+) -> tuple[BaseLLMProvider, str]:
+    """The provider and model of the image fallback (``PlatformSettings.image_fallback_model``, #3020).
+
+    Its provider config by id, else the newest config that lists *model*
+    among its image models. :class:`ValueError` when none is configured,
+    :class:`ProviderNotUsableError` when the person may not use it.
+    """
+    configs = list((await db.execute(select_provider_configs())).scalars().all())
+    if provider_id:
+        config = next((c for c in configs if str(c.id) == str(provider_id)), None)
+        if config is None:
+            raise ValueError("The image fallback's provider is no longer configured.")
+        await ensure_not_excluded(db, config, "Image generation", user_id)
+        return await _cached_provider(config), model
+    for config in reversed(configs):
+        try:
+            provider = await _cached_provider(config)
+            listed = await asyncio.wait_for(provider.list_image_models(), timeout=15)
+        except Exception as exc:
+            logger.info("Image models of %s not listed: %s", config.provider, format_exception_message(exc))
+            continue
+        if model in listed:
+            await ensure_not_excluded(db, config, "Image generation", user_id)
+            return provider, model
+    raise ValueError(f"No configured provider serves the image fallback {model}.")
+
+
 async def get_image_provider(
     db: AsyncSession,
     *,

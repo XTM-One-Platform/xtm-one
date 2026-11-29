@@ -559,6 +559,50 @@ async def generate(provider: Any, request: MusicRequest) -> MusicResult:
         raise MusicError(f"The music provider failed: {format_exception_message(exc)}") from exc
 
 
+async def generate_with_fallback(
+    provider: Any, request: MusicRequest, *, user_id: object, provider_id: object = None
+) -> tuple[MusicResult, str | None]:
+    """The track's audio (:func:`generate`), from the platform's music fallback when *provider* cannot serve (#3020).
+
+    ``(result, fallback model or None)``. The fallback serves once, only for a
+    failure another model may not share (``media_fallback.is_fallback_failure``);
+    none set, or it failing too, the first failure is raised as before.
+    """
+    from dataclasses import replace
+
+    from app.core.database import async_session
+    from app.llm.media_fallback import MUSIC, is_fallback_failure, resolve_fallback, served_note
+
+    try:
+        return await generate(provider, request), None
+    except MusicProviderBusyError:
+        raise
+    except MusicError as exc:
+        # Only a provider failure carried as the cause: a refusal the provider worded (MusicGenerationError) or a
+        # model that composes no music is the request's, said as before.
+        cause = exc.__cause__
+        if cause is None or not is_fallback_failure(cause):
+            raise
+        async with async_session() as db:
+            found = await resolve_fallback(
+                db, MUSIC, user_id=user_id, failed_model=request.model, failed_provider_id=provider_id
+            )
+        if found is None:
+            raise
+        _choice, (fb_provider, fb_model, fb_config) = found
+        try:
+            made = await generate(fb_provider, replace(request, model=fb_model))
+        except Exception as fb_exc:
+            logger.warning("Music fallback %s failed too: %s", fb_model, format_exception_message(fb_exc))
+            raise exc from None
+        made.notes = [*made.notes, f"The track was {served_note(fb_model, request.model)}."]
+        # The fallback's provider with its model: a later refit or extension resolves the pair that served.
+        fb_config_id = getattr(fb_config, "id", None)
+        made.served_provider_id = str(fb_config_id) if fb_config_id is not None else None
+        made.served_provider = getattr(fb_config, "provider", None)
+        return made, fb_model
+
+
 def held_files(row: Any) -> list[object]:
     """Every file *row* holds: the take it plays, the take an extension keeps and the takes a refit replaces -
     what deleting the track deletes."""

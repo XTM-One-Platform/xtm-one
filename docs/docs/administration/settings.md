@@ -102,6 +102,14 @@ A deployment can set these choices from its environment, the way it sets the def
 
 `Image Generation` lists the image models of the configured providers: OpenAI's (`gpt-image-*`), Gemini's Imagen models and its Gemini image models ("Nano Banana", `gemini-2.5-flash-image`; "Nano Banana Pro", `gemini-3-pro-image-preview`), Azure OpenAI's image models (the model chosen is the name of your image deployment), ElevenLabs' (GPT Image, Nano Banana and Seedream through its Image & Video API), and those a gateway serves. A Gemini or ElevenLabs image model draws at the aspect ratio it offers nearest the size asked for. ElevenLabs images need a Pro plan, and its key's "Image & Video Generation" permission; choose one of its models here, it is never picked on its own. With no image model chosen, the platform draws with OpenAI's or Gemini's built-in image model, else with the image model the Filigran AI Gateway marks as its default.
 
+### Fallback models
+
+`Image Generation`, `Video Generation`, `Speech Generation` and `Music Generation` each take a `Fallback Model` below the default, under `Configure`. It serves a generation once when the model it ran on (the default, or the one a video or the assistant named) fails after its retries: a provider error, a rate limit or quota, a model the provider no longer serves, the provider unavailable. `None`, the default, keeps today's behaviour: the generation fails with its error. The list holds the configured models of that capability, the default itself left out; a model of another capability, or not listed by its provider, is refused at save, and a fallback that stops being served is skipped at run time with a log line.
+
+- `Video Generation` edits the first model of the video fallbacks; a longer list set through the API is kept and shown below the picker.
+- `Speech Generation` also takes a `Fallback Voice`. A video's voice-over never mixes two voices: when the narration model fails, the whole narration is made again on the fallback, with the fallback voice, else the counterpart of the video's voice on the fallback's provider, else its first voice.
+- What a fallback made says so: the image, the music track and the render record the model that served them, and the video's render result reads `made on fallback <model> (<default> unavailable)`. Nothing is re-made when the default comes back.
+
 ### Video generation
 
 `Video Generation` and `Music Generation` are shown only while the Video Studio is turned on (`ENABLED_FEATURES=VIDEO_STUDIO`, see [Configuration](../deployment/configuration.md#video-studio)).
