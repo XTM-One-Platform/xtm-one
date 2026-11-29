@@ -50,6 +50,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import socket
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection
@@ -86,6 +88,16 @@ PROGRESS_WRITE_SECONDS = 5.0
 REFUSED_REPLAY_BUDGET_SECONDS = 300.0
 #: The Redis key that keeps a second job out, and the one that holds the job status.
 JOB_LOCK_KEY = "ctem:signals:purge-job"
+#: The liveness key of the job's process (#3129): set with the job lock to this process's
+#: :data:`_OWNER` token and refreshed every :data:`ALIVE_REFRESH_SECONDS`; a job lock or a pause
+#: whose owner's liveness key is gone belongs to a dead process, read as interrupted at once.
+ALIVE_KEY = "ctem:signals:purge-alive"
+ALIVE_TTL_SECONDS = 90
+ALIVE_REFRESH_SECONDS = 30
+#: The value of the job lock, the pause and the liveness key this process writes. A lock or a pause
+#: valued ``1`` was written by an older build: no liveness key, the TTL alone ends it.
+_OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+_LEGACY = "1"
 STATUS_KEY = "ctem:signals:purge-status"
 STATUS_TTL_SECONDS = 7 * 24 * 3600
 #: The steps of a job, in order.
@@ -124,9 +136,24 @@ async def intake_paused() -> bool:
         return True
     try:
         client = await _redis()
-        return bool(await client.exists(PAUSE_KEY))
+        return await _held(client, await client.get(PAUSE_KEY))
     except Exception:
         return False
+
+
+async def _held(client: Any, owner: Any) -> bool:
+    """True when a job lock or pause valued *owner* belongs to a live process (#3129).
+
+    Absent: False. ``1`` (an older build): True, its TTL ends it. A token: True while its
+    liveness key still holds that token, or while this process runs the job.
+    """
+    if not owner:
+        return False
+    if owner == _LEGACY:
+        return True
+    if owner == _OWNER and any(not task.done() for task in _JOBS):
+        return True
+    return bool(await client.get(ALIVE_KEY) == owner)
 
 
 async def job_running() -> bool:
@@ -141,7 +168,7 @@ async def job_running() -> bool:
         return True
     try:
         client = await _redis()
-        return bool(await client.exists(JOB_LOCK_KEY))
+        return await _held(client, await client.get(JOB_LOCK_KEY))
     except Exception:
         return False
 
@@ -150,7 +177,7 @@ async def pause_intake() -> None:
     _LOCAL["paused"] = True
     try:
         client = await _redis()
-        await client.set(PAUSE_KEY, "1", ex=PAUSE_TTL_SECONDS)
+        await client.set(PAUSE_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not shared through Redis", exc_info=True)
 
@@ -160,25 +187,28 @@ async def _sleep(seconds: float) -> None:
 
 
 async def _refresh_keys() -> None:
-    """One heartbeat: the job lock, and the pause while this process holds intake paused, live for one more TTL."""
+    """One heartbeat: the job lock, and the pause while this process holds intake paused, live for one more
+    TTL; the liveness key for one more :data:`ALIVE_TTL_SECONDS` (#3129)."""
     try:
         client = await _redis()
-        await client.set(JOB_LOCK_KEY, "1", ex=PAUSE_TTL_SECONDS)
+        await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
+        await client.set(JOB_LOCK_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
         if _LOCAL["paused"]:
-            await client.set(PAUSE_KEY, "1", ex=PAUSE_TTL_SECONDS)
+            await client.set(PAUSE_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
     except Exception:
         logger.info("CTEM signal purge: job lock and pause not refreshed in Redis", exc_info=True)
 
 
 async def _heartbeat() -> None:
-    """Refresh the job lock and the intake pause every third of their TTL until cancelled (#2652).
+    """Refresh the liveness key, the job lock and the intake pause until cancelled (#2652, #3129).
 
     Run beside the job by :func:`run_job` and cancelled before it resumes intake and releases
     the lock, so a resync of any length stays ``running`` on every pod, no second job starts
-    and intake stays paused everywhere; never raises.
+    and intake stays paused everywhere; never raises. Every :data:`ALIVE_REFRESH_SECONDS` (or a
+    third of the lock TTL when shorter), so the liveness key never lapses while the process lives.
     """
     while True:
-        await _sleep(max(1.0, PAUSE_TTL_SECONDS / 3))
+        await _sleep(max(1.0, min(ALIVE_REFRESH_SECONDS, PAUSE_TTL_SECONDS / 3)))
         await _refresh_keys()
 
 
@@ -672,18 +702,21 @@ async def _hold_recompute(sessions: Any) -> None:
 async def read_status() -> dict[str, Any] | None:
     """The running or last job: ``{id, state, resync, step, steps: {name: {state, counts}}, error, ...}``.
 
-    A ``running`` status whose job lock is gone is read back as interrupted (#2539): the
-    process that ran it restarted mid-job, so its ``finally`` never wrote the end. It is a
-    ``failed`` status with ``interrupted`` true and a reason, the counts reached kept, so a
-    new purge can start and the progress dialog stops polling.
+    A ``running`` status whose job lock is gone, or whose lock owner's liveness key is gone
+    (#3129: the owner died, read within :data:`ALIVE_TTL_SECONDS` instead of the lock's 2 h), is
+    read back as interrupted (#2539): the process that ran it restarted mid-job, so its
+    ``finally`` never wrote the end. It is a ``failed`` status with ``interrupted`` true and a
+    reason, the counts reached kept, so a new purge or a resume can start and the progress
+    dialog stops polling.
     """
     try:
         client = await _redis()
         raw = await client.get(STATUS_KEY)
         if raw:
             stored: dict[str, Any] = json.loads(raw)
-            if stored.get("state") == "running" and not await client.exists(JOB_LOCK_KEY):
-                return _interrupted(stored, paused=_LOCAL["paused"] or bool(await client.exists(PAUSE_KEY)))
+            if stored.get("state") == "running" and not await _held(client, await client.get(JOB_LOCK_KEY)):
+                paused = _LOCAL["paused"] or await _held(client, await client.get(PAUSE_KEY))
+                return _interrupted(stored, paused=paused)
             return stored
     except Exception:
         logger.info("CTEM signal purge: status read from this process only", exc_info=True)
@@ -707,7 +740,17 @@ async def _take_job() -> bool:
         return False
     try:
         client = await _redis()
-        return bool(await client.set(JOB_LOCK_KEY, "1", nx=True, ex=PAUSE_TTL_SECONDS))
+        if await client.set(JOB_LOCK_KEY, _OWNER, nx=True, ex=PAUSE_TTL_SECONDS):
+            await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
+            return True
+        # #3129: the lock of a dead process is taken over at once. Its liveness key is gone, so the
+        # nx write of a new one lets exactly one taker win when two pods race for it.
+        if await _held(client, await client.get(JOB_LOCK_KEY)):
+            return False
+        if not await client.set(ALIVE_KEY, _OWNER, nx=True, ex=ALIVE_TTL_SECONDS):
+            return False
+        await client.set(JOB_LOCK_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
+        return True
     except Exception:
         return True  # no Redis: this process's own guard above
 
@@ -716,6 +759,7 @@ async def _release_job() -> None:
     try:
         client = await _redis()
         await client.delete(JOB_LOCK_KEY)
+        await client.delete(ALIVE_KEY)
     except Exception:
         logger.info("CTEM signal purge: job lock not released in Redis (its TTL ends it)", exc_info=True)
 
