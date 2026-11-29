@@ -482,6 +482,9 @@ class _Media:
         self.music_path: str | None = None
         #: The file the music was read from: what the render records it played.
         self.music_file_id: object | None = None
+        #: A score's cue files, by source (``kind:ref``): where each was downloaded, and the file it was read from.
+        self.music_cue_paths: dict[str, str | None] = {}
+        self.music_cue_file_ids: dict[str, object | None] = {}
         self.notes: list[str] = []
         self.palette: dict = {}
         #: ``scene id -> (figures.FigureSource, the figure page's document)``: drawn once the timeline is planned.
@@ -856,6 +859,19 @@ async def _read_references(spec, user: User, template_id: str | None) -> dict:
             found["music_file"] = await music_tracks.ready_file(db, source[1])
         elif source is not None and source[0] == "file":
             found["music_file"] = source[1]
+        if spec.music is not None and spec.music.scored:
+            # A score: each cue's file, by its source (``kind:ref``); a built-in track needs none.
+            cue_files: dict[str, object] = {}
+            for cue in spec.music.cues:
+                cue_source = cue.source
+                if cue_source is None or cue_source[0] == "track":
+                    continue
+                key = f"{cue_source[0]}:{cue_source[1]}"
+                if cue_source[0] == "music":
+                    cue_files[key] = await music_tracks.ready_file(db, cue_source[1])
+                else:
+                    cue_files[key] = cue_source[1]
+            found["music_cue_files"] = cue_files
     return found
 
 
@@ -1744,6 +1760,13 @@ async def _gather_media(
             media.notes.append("The music file is gone: rendered without music.")
         media.music_path = final
         media.music_file_id = refs["music_file"] if final else None
+    elif spec.music is not None and spec.music.scored:
+        for index, (key, file_id) in enumerate((refs.get("music_cue_files") or {}).items()):
+            final, _row = await _download_as(file_id, workdir / f"music-cue-{index}", ".mp3")
+            if final is None:
+                media.notes.append(f"A music cue's file is gone ({key.split(':')[0]}): that cue is silent.")
+            media.music_cue_paths[key] = final
+            media.music_cue_file_ids[key] = file_id if final else None
     elif spec.music is not None and spec.music.enabled and spec.music.source is None:
         media.notes.append("The music's AI track was never started (no music model): rendered without music.")
     # The music's beats, where the cuts and the builds land: the preview reads the same ones.
@@ -4256,8 +4279,36 @@ async def _run_render(
                 )
             music = None
             played_bed = None
+            played_record = None
             loop_at = None
-            bed = music_tracks.Bed.of(spec.music, plan.duration, plan.cues())
+            score = music_tracks.ScoreBed.of(
+                spec.music,
+                plan.duration,
+                {str(s.get("id")): float(s["start"]) for s in plan.document.get("scenes") or [] if s.get("id")},
+            )
+            bed = None if score is not None else music_tracks.Bed.of(spec.music, plan.duration, plan.cues())
+            if score is not None:
+                await progress(90, "Preparing the score")
+                bed_path = str(workdir / "bed.wav")
+                keys = [f"{cue.kind}:{cue.ref}" for cue in score.cues]
+                try:
+                    media.notes.extend(
+                        await music_tracks.make_score_bed(
+                            score,
+                            bed_path,
+                            source_paths=[media.music_cue_paths.get(key) for key in keys],
+                            workdir=workdir,
+                        )
+                    )
+                    windows = plan.duck_windows(voiced=set(media.voice_paths)) if spec.music.ducking else []
+                    music = encoder.MusicTrack(
+                        bed_path, spec.music.volume, spec.music.duck_db if spec.music.ducking else 0.0, tuple(windows)
+                    )
+                    played_record = music_tracks.score_record(
+                        score, [media.music_cue_file_ids.get(key) for key in keys]
+                    )
+                except encoder.EncoderError as exc:
+                    media.notes.append(f"The score could not be prepared ({format_exception_message(exc)[:200]}).")
             if bed is not None and (bed.kind == "track" or media.music_path):
                 await progress(90, "Preparing the music")
                 bed_path = str(workdir / "bed.wav")
@@ -4841,7 +4892,7 @@ async def _run_render(
             # A scene preview is a check of one scene, never what the video plays: it has no chapters.
             "chapters": timeline.chapters(spec, plan.document, media.scene_names) if times is None else None,
             "notes": (media.notes + plan.notes)[:40] or None,
-            "music": music_tracks.played_record(played_bed, media.music_file_id),
+            "music": played_record or music_tracks.played_record(played_bed, media.music_file_id),
             # What it drew, kept in its video's media index while it is ready.
             "asset_refs": asset_refs(source),
             "measured": measured,

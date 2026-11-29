@@ -2651,6 +2651,16 @@ async def _extended(provider: Any, request: Any, take: dict, workdir: Path) -> t
     return await music.extend_take(provider, request, take_path, cut=float(take["cut"]), workdir=workdir)
 
 
+async def _with_motif(provider: Any, request: Any, motif_file_id: str, workdir: Path) -> tuple[str, Any]:
+    """A new track continuing the theme of the earlier cue's track *motif_file_id* (``music.continue_motif``)."""
+    from app.services.video_studio import music
+
+    motif_path = str(workdir / "motif")
+    if await assets.download_file(motif_file_id, motif_path) is None:
+        raise music.MusicError("The motif's file is gone: compose the cue without motif_music_id.")
+    return await music.continue_motif(provider, request, motif_path, workdir=workdir)
+
+
 async def _padded(take: dict, seconds: float, workdir: Path) -> tuple[str, Any]:
     """The kept *take* (``music.EXTENDED_FROM``, ``pad``) held to *seconds* with no model call (``music.pad_take``)."""
     from app.llm.music import MusicResult
@@ -2680,6 +2690,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         extending = params.get(music.EXTENDED_FROM) if isinstance(params.get(music.EXTENDED_FROM), dict) else None
         # A padded refit: the take held to its length, no model asked.
         padding = bool(extending is not None and extending.get("pad"))
+        # A score's cue carrying the theme of an earlier cue's track, for a model that continues a clip.
+        motif_id = params.get(music.MOTIF_FROM) if extending is None else None
         row.status = JOB_RUNNING
         row.progress = 3
         row.stage = "Holding the take's last chord" if padding else "Composing with the music model"
@@ -2701,6 +2713,18 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
                 provider, model, _config = await music.resolve(
                     db, user_id, model=row.model, provider_id=params.get("provider_id")
                 )
+            motif_file = None
+            if motif_id:
+                params["notes"] = []
+                motif_row = await db.get(VideoMusic, uuid.UUID(str(motif_id)))
+                if motif_row is None or not motif_row.file_id:
+                    params.setdefault("notes", []).append("The motif's track is not ready: composed as a new piece.")
+                elif not provider.continues_music(model):
+                    params.setdefault("notes", []).append(
+                        f"{model} does not continue a clip: composed as a new piece, without the motif."
+                    )
+                else:
+                    motif_file = str(motif_row.file_id)
         except music.MusicError as exc:
             kept = music.kept_take(params, str(exc))
             for name, value in (kept or {"status": JOB_FAILED, "error": str(exc)[:2000]}).items():
@@ -2724,6 +2748,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         made_by = _padded(extending, target, Path(workdir))
     elif extending is not None:
         made_by = _extended(provider, request, extending, Path(workdir))
+    elif motif_file is not None:
+        made_by = _with_motif(provider, request, motif_file, Path(workdir))
     else:
         made_by = music.generate(provider, request)
     composing = asyncio.create_task(made_by)
@@ -2751,7 +2777,7 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         except music.MusicError as exc:
             await ended_without(str(exc), status=JOB_FAILED, error=str(exc)[:2000])
             return JobOutcome("done")
-        if extending is not None:
+        if extending is not None or motif_file is not None:
             path, made = made
             mime, suffix = "audio/wav", ".wav"
         else:
@@ -2774,7 +2800,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         if params.pop(music.EXTENDED_FROM, None) is not None:
             # The extended take holds the kept take's head: the kept take's own file goes now.
             replaced.append(str(extending["file_id"]))
-        params["notes"] = made.notes
+        # The motif's fallback, said before the composition, stays with what the model said.
+        params["notes"] = [*(params.get("notes") or [] if motif_id else []), *made.notes]
         if made.description:
             params["description"] = made.description
         await jobs.mark(
