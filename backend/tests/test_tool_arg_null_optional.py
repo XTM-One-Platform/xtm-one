@@ -11,6 +11,7 @@ schema that may admit ``null``, keeps its ``None`` for the validator.
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
@@ -315,6 +316,62 @@ def test_a_quoted_text_that_is_not_a_quoted_null_is_kept(text: str) -> None:
     schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
     args = {"limit": text}
     assert coerce_tool_arguments(args, schema) is args
+
+
+_TWICE_QUOTED_NULL = json.dumps(json.dumps("null"))  # '"\\"null\\""', #3047
+
+
+@pytest.mark.parametrize("kind", ["integer", "number", "boolean", "array", "object"])
+def test_a_null_quoted_twice_on_an_optional_non_string_property_is_dropped(kind: str) -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": kind}}}
+    args = {"limit": _TWICE_QUOTED_NULL}
+    assert validate_tool_arguments("t", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {}
+    assert args == {"limit": _TWICE_QUOTED_NULL}  # never mutated in place
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_search_memory_with_a_null_quoted_twice_limit_validates() -> None:
+    """The reproduction of #3047 on the real tool schema."""
+    definitions, _executor = build_memory_search_tool(agent_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()))
+    schema = next(d.input_schema for d in definitions if d.name == "search_memory")
+    args = {"query": "x", "limit": _TWICE_QUOTED_NULL}
+    assert validate_tool_arguments("search_memory", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {"query": "x"}
+    assert validate_tool_arguments("search_memory", coerced, schema) is None
+
+
+def test_a_scalar_quoted_twice_is_unwrapped_and_coerced() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+    coerced = coerce_tool_arguments({"limit": json.dumps(json.dumps("5"))}, schema)
+    assert coerced == {"limit": 5}
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_an_optional_string_keeps_the_null_quoted_twice() -> None:
+    schema = {"type": "object", "properties": {"a": {"type": "string"}}}
+    args = {"a": _TWICE_QUOTED_NULL}
+    assert coerce_tool_arguments(args, schema) is args
+
+
+def test_a_required_null_quoted_twice_is_kept_and_still_rejected() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": ["limit"]}
+    args = {"limit": _TWICE_QUOTED_NULL}
+    assert coerce_tool_arguments(args, schema) is args
+    assert validate_tool_arguments("t", args, schema) is not None
+
+
+def test_unwrapping_stops_at_its_level_bound() -> None:
+    """A null quoted past the bound is not read as null: the validator reports it."""
+    text = "null"
+    for _ in range(5):
+        text = json.dumps(text)
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+    args = {"limit": text}
+    assert coerce_tool_arguments(args, schema) == args
+    assert validate_tool_arguments("t", args, schema) is not None
 
 
 def test_a_nested_json_quoted_null_is_dropped() -> None:

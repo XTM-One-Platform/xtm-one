@@ -6337,30 +6337,40 @@ def _refuses_null(prop_schema: Any) -> bool:
     return False
 
 
-def _unquote_scalar(value: str) -> str:
-    """*value* with one level of JSON string quoting removed, else *value*.
+_UNQUOTE_MAX_LEVELS = 3
 
-    A model's scalar sometimes reaches the loop JSON-encoded twice: the
-    string holds the quote characters (``'"null"'``, ``'"5"'``). Only a text
-    that starts and ends with a double quote and decodes to a string is
-    unwrapped; anything else comes back unchanged. Callers apply it only to
-    a property that declares no ``string`` type.
+
+def _unquote_scalar(value: str) -> str:
+    """*value* with its JSON string quoting removed, else *value*.
+
+    A model's scalar sometimes reaches the loop JSON-encoded once or more:
+    the string holds the quote characters (``'"null"'``, ``'"5"'``), or a
+    second quoted level with escaped inner quotes (#3047). Each level is
+    unwrapped while the text starts and ends with a double quote and decodes
+    to a string, up to ``_UNQUOTE_MAX_LEVELS`` levels; anything else comes
+    back unchanged. Callers apply it only to a property that declares no
+    ``string`` type.
     """
-    text = value.strip()
-    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
-        return value
-    try:
-        decoded = json.loads(text)
-    except ValueError:
-        return value
-    return decoded if isinstance(decoded, str) else value
+    current = value
+    for _ in range(_UNQUOTE_MAX_LEVELS):
+        text = current.strip()
+        if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+            break
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            break
+        if not isinstance(decoded, str):
+            break
+        current = decoded
+    return current
 
 
 def _drops_null(value: Any, prop_schema: Any, key: str, required: Any) -> bool:
     """Is *value* an explicit ``null`` the object holding *key* should drop?
 
     A model's ``null`` sometimes arrives as the string ``"null"``, or that
-    string JSON-quoted once more (``'"null"'``): on a property that declares
+    string JSON-quoted once or more (``'"null"'``): on a property that declares
     no ``string`` type that text cannot be a real value, so it is read as the
     ``null`` it stands for. An optional string keeps it, since the text
     ``"null"`` may be what the model meant.
