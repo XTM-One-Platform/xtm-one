@@ -94,6 +94,7 @@ def test_a_window_in_hours_and_an_unticked_source() -> None:
         {"vulnerability": {"extra": 1}},
         {"vulnerability": 3},
         {"attack_surface": {"window": 3}},  # a pass reads the current state
+        {"inventory_staleness": {"window": 3}},  # #3113: the inventory pass too
         {"gitlab": {"enabled": False}},  # no listing: nothing to tick
         {"nope": {"enabled": False}},
     ],
@@ -101,6 +102,22 @@ def test_a_window_in_hours_and_an_unticked_source() -> None:
 def test_a_bad_source_entry_is_refused(sources: dict[str, Any]) -> None:
     with pytest.raises(resync.WindowError):
         resync.plan(None, sources)
+
+
+def test_the_dialog_offers_every_route_the_resync_reports() -> None:
+    """#3113: the selectable routes are the progress routes, so a new pass cannot drift out of the dialog."""
+    selectable = [r["key"] for r in resync.describe_windows() if r["selectable"]]
+    assert len(selectable) == len(set(selectable))
+    assert set(selectable) == set(resync.ROUTE_KEYS)
+    assert len(selectable) == resync.ROUTE_COUNT
+
+
+def test_the_inventory_pass_can_be_unticked() -> None:
+    """#3113: ``inventory_staleness`` was refused as an unknown route."""
+    assert resync.plan(None, {"inventory_staleness": {"enabled": False}})["skip"] == ["inventory_staleness"]
+    assert resync.plan(None, {"inventory_staleness": {"enabled": True}})["skip"] == []
+    with pytest.raises(resync.WindowError, match="reads the current state and takes no window"):
+        resync.plan(None, {"inventory_staleness": {"window": 3}})
 
 
 def test_the_route_reports_its_window_in_days_or_hours() -> None:
@@ -167,6 +184,13 @@ async def test_unticked_passes_do_not_run(monkeypatch: pytest.MonkeyPatch) -> No
     assert ran == ["release inventory", "pass inventory"]
     assert out["attack_surface"]["skipped"] == resync.NOT_SELECTED
     assert out["evidence_health"]["skipped"] == resync.NOT_SELECTED
+
+    # #3113: the inventory pass, unticked in the dialog, does not run either.
+    ran.clear()
+    skip = resync.plan(None, {"inventory_staleness": {"enabled": False}})["skip"]
+    out = await resync.resync_passes(lambda: _Session(), skip=skip)
+    assert ran == ["release surface", "pass surface", "release evidence", "pass evidence"]
+    assert out["inventory_staleness"]["skipped"] == resync.NOT_SELECTED
 
 
 def _stub_steps(monkeypatch: pytest.MonkeyPatch, called: list[str], seen: dict[str, Any]) -> None:
