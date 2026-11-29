@@ -3693,8 +3693,9 @@ CTEM_F1_ASSIGNMENTS.append(
         "name": CTEM_LOOP_REMINDER,
         "description": (
             "A reminder the loop armed with arm_timer (key `ctem-loop-reminder:CASE_ID`) "
-            "reached its due time: the case and its open gates are re-read and the deciding person is "
-            "reminded once when a gate is still unanswered."
+            "reached its due time: the case and its open gates are re-read; the deciding person is "
+            "reminded once when a gate is still unanswered, else the step the reminder carries (a "
+            "validation's results to read, a deferred step) is carried out and the loop goes on (#3007)."
         ),
         "trigger_type": "platform_event",
         "trigger_config": {
@@ -3719,9 +3720,21 @@ CTEM_F1_ASSIGNMENTS.append(
             "(`ctem-loop-reminder:CASE_ID`) and its payload. Read the case with "
             "get_ctem_case and its open gates. When a gate still waits on a person, remind that person "
             "once on the gate's decision item (one note naming the decision and the SLA), and arm the "
-            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. When "
-            "nothing waits any more (the gate is answered, the case closed or moved on), do nothing and "
-            "end with one line saying so. Never remind twice for the same gate in one run."
+            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. "
+            "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
+            "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "
+            "else the case's next step as the case and its last notes state it (a launched validation: "
+            "read the simulation results and record them with record_ctem_case_validation). Run it as "
+            "the case listener would, write every result on the case with update_ctem_case, set the "
+            "next state, and add a note to the case's own work item keyed `ctem:f1:case:` followed by "
+            "the case id; then continue the loop from that step. When the step cannot finish yet (the "
+            "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
+            "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
+            "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
+            "same. End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
+            "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
+            "is closed or a newer run already moved it past the step, do nothing and end with one line "
+            "saying so. Never remind twice for the same gate in one run."
         ),
     }
 )
