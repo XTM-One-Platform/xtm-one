@@ -800,14 +800,23 @@ def resolve(
     return out
 
 
+def unmatched_assets_skipped(profile: OrganizationProfile) -> bool:
+    """#2890 review: whether the profile's asset list is too short to call an evidence host absent."""
+    return len(profile.assets_exposure) >= PROFILE_ASSET_CAP
+
+
 def _unmatched_evidence_assets(
     profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None
 ) -> list[str]:
     """#2890: the evidence asset values no profile asset, group, primary asset or inventory asset names.
 
     Each once by :func:`stable_key` (``ghost-1`` and ``GHOST-1`` are one host), in the first spelling
-    the evidence gives; the subject reference and the source id are never part of it.
+    the evidence gives; the subject reference and the source id are never part of it. Empty when the
+    profile's asset list is cut at its model cap: an inventory host past the cap and linked to no primary
+    asset is in none of the sets read here, so absence cannot be told (``unmatched_assets_skipped``).
     """
+    if unmatched_assets_skipped(profile):
+        return []
     known: set[str] = set()
     for asset in profile.assets_exposure:
         known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
@@ -1112,6 +1121,8 @@ def decide(
             # and how many were cut past the cap.
             "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
             "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
+            # #2890 review: the list was not computed because the profile's asset list is capped.
+            "unmatched_assets_skipped": unmatched_assets_skipped(profile),
             "asset_groups": resolution.groups,
             "primary_assets_named": resolution.named_primary_assets,
             "products": resolution.products,

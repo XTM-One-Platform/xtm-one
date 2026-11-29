@@ -62,6 +62,21 @@ def test_the_decision_records_unmatched_assets_and_an_empty_list_when_every_asse
     assert full["reconcile"]["unmatched_assets"] == []
 
 
+def test_a_capped_profile_records_no_unmatched_list_and_says_so() -> None:
+    # Review P2: a host past the profile cap and linked to no primary asset is in none of the
+    # sets resolve() reads, so absence cannot be told: the list is skipped and the record says so.
+    capped = OrganizationProfile(assets_exposure=[AssetEntry(name=f"h-{i}") for i in range(gate.PROFILE_ASSET_CAP)])
+    out = gate.resolve(capped, _facts(["h-0", "beyond-cap"]))
+    assert [a.name for a in out.assets] == ["h-0"]
+    assert out.unmatched_assets == []
+    record = gate.decide(capped, _facts(["h-0", "beyond-cap"]), today=date(2026, 11, 28)).record
+    assert record["reconcile"]["assets_capped"] is True
+    assert record["reconcile"]["unmatched_assets_skipped"] is True
+    assert record["reconcile"]["unmatched_assets"] == []
+    uncapped = gate.decide(_profile(), _facts(["A", "ghost-1"]), today=date(2026, 11, 28)).record
+    assert uncapped["reconcile"]["unmatched_assets_skipped"] is False
+
+
 def test_the_record_caps_the_unmatched_list_and_counts_the_rest() -> None:
     hosts = [f"ghost-{i}" for i in range(gate.UNMATCHED_ASSETS_CAP + 3)]
     record = gate.decide(_profile(), _facts(hosts), today=date(2026, 11, 28)).record
