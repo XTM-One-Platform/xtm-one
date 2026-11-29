@@ -471,6 +471,42 @@ def _new_payload_version_line(before: Any, after: Any) -> str:
     )
 
 
+async def _written_action_view(
+    base_url: str,
+    headers: Any,
+    answered: Any,
+    sent: dict[str, Any],
+    *,
+    fallback_id: str = "",
+) -> dict[str, Any]:
+    """The action as stored after a create or update (xtm-one #3116).
+
+    The POST / PUT answer may omit ``action_expectations``, which the formatter
+    would read as "measures nothing". Read the action back with the GET the
+    'get' action uses; when that read fails, take the expectations the request
+    sent.
+    """
+    view: dict[str, Any] = dict(answered) if isinstance(answered, dict) else {}
+    action_id = view.get("injector_contract_id") or view.get("action_id") or fallback_id
+    if action_id:
+        resp, err = await _api(
+            base_url,
+            headers,
+            "get",
+            f"{_ARSENAL}/{action_id}",
+            "read back threat arsenal action",
+        )
+        stored: Any = None
+        if not err and resp is not None:
+            with contextlib.suppress(ValueError, AttributeError):
+                stored = resp.json()
+        if isinstance(stored, dict) and stored:
+            return {**view, **stored}
+    if view.get("action_expectations") is None and "action_expectations" in sent:
+        view["action_expectations"] = sent["action_expectations"]
+    return view
+
+
 def _merge_update_body(
     current: dict, changes: dict, *, require_domain: bool = True
 ) -> tuple[dict, str]:
@@ -1613,8 +1649,9 @@ def register(
                 record_orchestrator_session_action(
                     created.get("injector_contract_id") or created.get("action_id")
                 )
+                shown = await _written_action_view(base_url, headers, created, body)
                 return "Created threat arsenal action.\n" + _fmt_arsenal_action(
-                    created, base_url, detailed=True
+                    shown, base_url, detailed=True
                 )
 
         if action == "update":
@@ -1656,10 +1693,11 @@ def register(
             if err:
                 return err
             answered = resp.json() if resp is not None else {}
+            shown = await _written_action_view(base_url, headers, answered, merged, fallback_id=action_id)
             return (
                 "Updated threat arsenal action.\n"
                 + _new_payload_version_line(current_action, answered)
-                + _fmt_arsenal_action(answered, base_url, detailed=True)
+                + _fmt_arsenal_action(shown, base_url, detailed=True)
             )
 
         if action == "fork":

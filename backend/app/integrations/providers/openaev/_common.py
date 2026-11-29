@@ -3412,6 +3412,11 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
     if expectations:
         families = sorted({expectation_result_type(str(x)) for x in expectations})
         lines.append(f"  Measures: {', '.join(families)}")
+    elif detailed and "action_expectations" not in a:
+        # An absent field is unknown, never "nothing" (xtm-one #3116).
+        lines.append(
+            "  Measures: unknown - the expectations were not returned; read the action back with action='get'."
+        )
     elif detailed:
         lines.append(
             "  Measures: nothing - this action declares no expectations, so "
