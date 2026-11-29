@@ -160,7 +160,8 @@ export function VideoSettings({
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const { data: templates } = useVideoTemplates();
-  const { data: speechModels } = useAvailableSpeechModels();
+  // Only the models this person may use: the ones a save accepts (`voice.check_voiceover`).
+  const { data: speechModels } = useAvailableSpeechModels(true);
   const upload = useUploadVideoFile();
   const logoInput = useRef<HTMLInputElement>(null);
   const off = !canEdit;
@@ -339,13 +340,12 @@ export function VideoSettings({
             <SelectField
               label={t_i18n("Speech model")}
               value={voiceModelKey === PLATFORM ? undefined : voiceModelKey}
-              unsetLabel={platformModel ? t_i18n("The platform's speech model ({model})", { model: platformModel }) : t_i18n("The platform's speech model")}
+              unsetLabel={platformModel ? t_i18n("Platform default ({model})", { model: platformModel }) : t_i18n("Platform default")}
               options={speechModelOptions}
               onChange={(value) => {
                 const [providerId, model] = value ? value.split("::") : [null, null];
                 onChange({ voiceover: { provider_id: providerId || null, model: model || null, voice: null } });
               }}
-              hint={voiceModelKey === PLATFORM ? undefined : t_i18n("This video keeps its own speech model when the platform's changes.")}
               disabled={off}
             />
             <SelectField
