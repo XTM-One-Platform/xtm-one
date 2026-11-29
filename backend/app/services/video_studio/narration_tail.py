@@ -19,18 +19,18 @@ after its last word. Placed whole, the scene ends on that sound, cut hard. So, a
 never changed):
 
 * **Kept to its words** (:func:`kept_span`). The take is kept from its first word to its last, timed by the
-  speech-to-text of its own voice check (``voice_check.SpokenSegment.heard_words``). Past each heard edge it keeps
-  the speech energy contiguous with the word, voiced or in the high band (a final "s", "t" or "k" a speech-to-text
-  end often comes before, :func:`speech_frames`), up to :data:`WORD_REACH_SECONDS`, and stops at the first gap of
-  :data:`GAP_SECONDS` without it; anything after the gap (a leaked onset, which comes after a pause) is dropped, and
-  so is a breath or a hiss too quiet to be speech. A take whose words are not known, or whose first or last heard
-  word is not its text's, is kept from its first voiced frame to its last instead (the voiced frames: energy under
-  2.5 kHz, :func:`voiced_frames`), never inside a heard word.
-* **Faded** (:func:`shape`): equal-power, in over :data:`FADE_IN_SECONDS`, out over :data:`FADE_OUT_SECONDS`, each
-  outside the word's kept release, never inside it.
+  speech-to-text of its own voice check (``voice_check.SpokenSegment.heard_words``). Past each end it keeps at most
+  :data:`RELEASE_SECONDS` of the voiced energy the word decays with, never less than its fade; anything after (a
+  leaked onset, a breath, noise) is dropped. A take whose words are not known, or whose first or last heard word is
+  not its text's, is kept from its first voiced frame to its last instead (the voiced frames: energy under 2.5 kHz,
+  :func:`voiced_frames`), never inside a heard word.
+* **Faded** (:func:`shape`): equal-power, in over :data:`FADE_IN_SECONDS`, out over :data:`FADE_OUT_SECONDS`.
 * **Gated** (:func:`tail_bursts`): on the stem as placed, a burst of the high band (2.5-10 kHz) at least
   :data:`BURST_SECONDS` long, :data:`BURST_DB` over the floor, with no voiced energy under it, heard after a
   narration's last word (past its release), is a finding that refuses the render like a failed narration.
+* **Reported** (:class:`Trim`, #3106): what was kept of each take (its head and tail times, the ms dropped at each
+  end), the gate's result (a burst found or not, the loudest high band it heard over the bed) and whether the kept
+  span ends inside the last heard word; the quality report states it per narration.
 """
 
 from __future__ import annotations
@@ -47,11 +47,6 @@ RELEASE_SECONDS = 0.120
 #: How far past a heard word's end its voiced energy is followed at most: the release plus what a speech-to-text
 #: word end is early by.
 WORD_REACH_SECONDS = 0.250
-#: The silence that ends a word's release: this many seconds without speech energy (a leaked onset follows a pause).
-GAP_SECONDS = 0.030
-#: A frame of the high band within this of the take's speech level (dB) is speech (a sibilant, a plosive burst);
-#: a breath or a hiss is quieter.
-UNVOICED_RANGE_DB = 18.0
 #: Equal-power fades at the kept edges.
 FADE_IN_SECONDS = 0.008
 FADE_OUT_SECONDS = 0.030
@@ -117,34 +112,6 @@ def voiced_frames(levels: Levels) -> np.ndarray:
     return (levels.low >= speech - VOICED_RANGE_DB) & (levels.low >= levels.high)
 
 
-def speech_frames(levels: Levels) -> np.ndarray:
-    """Which frames carry speech energy: voiced (:func:`voiced_frames`), or a high band within
-    :data:`UNVOICED_RANGE_DB` of the take's speech level (a sibilant, a plosive release)."""
-    if not len(levels):
-        return np.zeros(0, dtype=bool)
-    speech = float(np.percentile(levels.low, 95))
-    return voiced_frames(levels) | (levels.high >= speech - UNVOICED_RANGE_DB)
-
-
-def _contiguous(sounding: np.ndarray, frame: int, step: int, reach: int, gap: int) -> int:
-    """How many frames from *frame* (going by *step*, +1 or -1) carry speech energy contiguous with it, at most
-    *reach*: up to the last sounding frame before the first run of *gap* frames without it, or the take's edge."""
-    kept = quiet = 0
-    count = 0
-    while count < reach:
-        index = frame + step * count
-        if not 0 <= index < len(sounding):
-            break
-        count += 1
-        if sounding[index]:
-            kept, quiet = count, 0
-        else:
-            quiet += 1
-            if quiet >= gap:
-                break
-    return kept
-
-
 def _tokens(text: str | None) -> list[str]:
     from app.services.video_studio.voice_check import normalized_tokens
 
@@ -167,15 +134,14 @@ def kept_span(
 ) -> tuple[int, int]:
     """The samples of a take (mono at *rate*) kept when it is placed: ``(first, end)``, end past the last.
 
-    From its first word less its lead to its last word plus its release (the speech energy contiguous with the word,
-    each at most :data:`WORD_REACH_SECONDS`, up to a :data:`GAP_SECONDS` gap) and the fade past it, by the heard
-    *words* (``(token, start, end)`` in the take's seconds); by its voiced frames where a heard edge word is not
-    *text*'s or no word is known. Never inside a heard word; the whole take when nothing in it is voiced.
+    From its first word less its voiced lead to its last word plus its voiced release (each at most
+    :data:`RELEASE_SECONDS`), by the heard *words* (``(token, start, end)`` in the take's seconds); by its voiced
+    frames where a heard edge word is not *text*'s or no word is known. Never inside a heard word; the whole take
+    when nothing in it is voiced.
     """
     total = len(samples)
     levels = band_levels(samples, rate)
     voiced = voiced_frames(levels)
-    sounding = speech_frames(levels)
     hop = levels.frame
     if not voiced.any():
         return 0, total
@@ -183,34 +149,27 @@ def kept_span(
     heard = _heard(words)
     written = _tokens(text)
     voiced_start, voiced_end = first_voiced * hop / rate, (last_voiced + 1) * hop / rate
-    # An edge timed by a heard word of the text follows its speech energy, voiced or not; an edge read off the voiced
-    # frames (no word known, or not the text's) follows voiced energy only.
-    head_sound = tail_sound = voiced
     if heard:
         start, end = float(heard[0][1]), float(heard[-1][2])
         if not written or heard[0][0] != written[0]:
             start = min(start, voiced_start)
-        else:
-            head_sound = sounding
         if not written or heard[-1][0] != written[-1]:
             end = max(end, voiced_end)
-        else:
-            tail_sound = sounding
     else:
         start, end = voiced_start, voiced_end
-    # Past the last word as heard: the speech energy contiguous with it, voiced or a final sibilant or plosive (a
-    # speech-to-text end is often early), at most WORD_REACH_SECONDS, up to the first GAP_SECONDS without it (a
-    # leaked onset comes after a pause); then the fade out, after that release and never inside it.
+    # Past the last word as heard: the voiced energy it still has (a speech-to-text end is often early), then its
+    # release, together at most WORD_REACH_SECONDS; never a frame without voiced energy (a leaked onset, a breath).
     reach = round(WORD_REACH_SECONDS * rate / hop)
-    gap = max(1, round(GAP_SECONDS * rate / hop))
-    tail_frame = min(len(tail_sound), int(np.ceil(end * rate / hop)))
-    extra = _contiguous(tail_sound, tail_frame, 1, reach, gap)
-    stop = max(end * rate, (tail_frame + extra) * hop if extra else 0) + FADE_OUT_SECONDS * rate
-    # Before the first word, the same rule (a first word that starts unvoiced), then the fade in before it.
+    tail_frame = min(len(voiced), int(np.ceil(end * rate / hop)))
+    extra = 0
+    while extra < reach and tail_frame + extra < len(voiced) and voiced[tail_frame + extra]:
+        extra += 1
+    stop = max(end * rate + extra * hop, end * rate + FADE_OUT_SECONDS * rate)
     head_frame = int(np.floor(start * rate / hop))
-    lead = _contiguous(head_sound, head_frame - 1, -1, reach, gap)
-    onset = min(start * rate, (head_frame - lead) * hop) if lead else start * rate
-    begin = min(onset - FADE_IN_SECONDS * rate, start * rate - HEAD_LEAD_SECONDS * rate)
+    lead = 0
+    while lead < reach and head_frame - lead - 1 >= 0 and voiced[head_frame - lead - 1]:
+        lead += 1
+    begin = min(start * rate - lead * hop, start * rate - HEAD_LEAD_SECONDS * rate)
     first = max(0, int(np.floor(begin)))
     last = min(total, int(np.ceil(stop)))
     return (first, last) if last > first else (0, total)
@@ -266,6 +225,110 @@ def last_word_end(
     return end if written and heard[-1][0] == written[-1] else max(end, voiced_end)
 
 
+def _floor(samples: np.ndarray, rate: int, speech: np.ndarray | None) -> float:
+    """The bed the gate measures against: the quietest tenth of the high band of *speech* (*samples* by default),
+    never under :data:`FLOOR_DBFS`."""
+    reference = band_levels(samples if speech is None else speech, rate)
+    return max(FLOOR_DBFS, float(np.percentile(reference.high, 10)) if len(reference) else FLOOR_DBFS)
+
+
+def gate_peak_db(
+    samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None
+) -> float | None:
+    """The loudest high band of *samples* between *after* and *until* (seconds), in dB over the gate's bed
+    (:func:`tail_bursts`); ``None`` when that window holds no whole frame."""
+    floor = _floor(samples, rate, speech)
+    lo, hi = max(0, round(after * rate)), min(len(samples), round(until * rate))
+    levels = band_levels(samples[lo:hi], rate) if hi > lo else None
+    if levels is None or not len(levels):
+        return None
+    return round(float(np.max(levels.high)) - floor, 1)
+
+
+@dataclass(frozen=True)
+class Trim:
+    """What placing a take kept of it and what the gate heard after its last word (#3106), in seconds of the take.
+
+    *kept_from* and *kept_to* bound the span kept (:func:`kept_span`) of a take *length* long; *word_end* is where
+    its last word ends (:func:`last_word_end`), *heard_end* where its last heard word ends (``None``: no word
+    heard); the gate listened from *gate_from* to *gate_to* and found *bursts*, the loudest high band there
+    *peak_db* over the bed (``None``: nothing to listen to).
+    """
+
+    kept_from: float
+    kept_to: float
+    length: float
+    word_end: float
+    heard_end: float | None
+    gate_from: float
+    gate_to: float
+    bursts: tuple[Burst, ...] = ()
+    peak_db: float | None = None
+
+    @property
+    def head_dropped_ms(self) -> int:
+        return max(0, round(self.kept_from * 1000))
+
+    @property
+    def tail_dropped_ms(self) -> int:
+        return max(0, round((self.length - self.kept_to) * 1000))
+
+    @property
+    def cut_into_word_ms(self) -> int:
+        """How far before the end of the last heard word the kept span stops (ms); 0 when it keeps it whole."""
+        if self.heard_end is None:
+            return 0
+        return max(0, round((self.heard_end - self.kept_to) * 1000))
+
+    def as_dict(self) -> dict:
+        loudest = max(self.bursts, key=lambda b: b.over_db) if self.bursts else None
+        return {
+            "kept": {"from": round(self.kept_from, 3), "to": round(self.kept_to, 3)},
+            "take_seconds": round(self.length, 3),
+            "dropped_ms": {"head": self.head_dropped_ms, "tail": self.tail_dropped_ms},
+            "last_word_end": round(self.word_end, 3),
+            "last_heard_word_end": round(self.heard_end, 3) if self.heard_end is not None else None,
+            "gate": {
+                "from": round(self.gate_from, 3),
+                "to": round(self.gate_to, 3),
+                "burst": bool(self.bursts),
+                "bursts": len(self.bursts),
+                "burst_ms": loudest.milliseconds if loudest else None,
+                "over_db": loudest.over_db if loudest else self.peak_db,
+            },
+            "cut_into_word_ms": self.cut_into_word_ms,
+        }
+
+
+def trim_of(
+    samples: np.ndarray,
+    rate: int,
+    kept: tuple[int, int],
+    *,
+    words: Sequence[Timed] | None,
+    word_end: float,
+    after: float,
+    until: float,
+    bursts: Sequence[Burst],
+    placed: np.ndarray,
+) -> Trim:
+    """The :class:`Trim` of a take (*samples* at *rate*) placed as *placed* with *kept* (``(first, end)``), its last
+    word ending at *word_end* (:func:`last_word_end`), its gate having listened from *after* to *until* and found
+    *bursts* (all in seconds of the take)."""
+    heard = _heard(words)
+    return Trim(
+        kept_from=kept[0] / rate,
+        kept_to=kept[1] / rate,
+        length=len(samples) / rate,
+        word_end=word_end,
+        heard_end=float(heard[-1][2]) if heard else None,
+        gate_from=after,
+        gate_to=until,
+        bursts=tuple(bursts),
+        peak_db=gate_peak_db(placed, rate, after=after, until=until, speech=samples),
+    )
+
+
 def tail_bursts(
     samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None
 ) -> list[Burst]:
@@ -273,8 +336,7 @@ def tail_bursts(
     frames whose high band is :data:`BURST_DB` over the floor and over their low band by
     :data:`UNVOICED_MARGIN_DB` (no voiced energy under it). The floor is the quietest tenth of the high band over
     *speech* (the narration's own samples; *samples* by default), never under :data:`FLOOR_DBFS`."""
-    reference = band_levels(samples if speech is None else speech, rate)
-    floor = max(FLOOR_DBFS, float(np.percentile(reference.high, 10)) if len(reference) else FLOOR_DBFS)
+    floor = _floor(samples, rate, speech)
     lo, hi = max(0, round(after * rate)), min(len(samples), round(until * rate))
     if hi <= lo:
         return []
