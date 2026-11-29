@@ -4822,7 +4822,6 @@
   "Remove the tool \"{name}\": it was imported without an implementation.": "Quitar la herramienta \"{name}\": se importó sin implementación.",
   "Remove user": "Quitar el usuario",
   "Remove webhook": "Eliminar webhook",
-  "Remove webhook from repository": "Eliminar el webhook del repositorio",
   "Remove {name} from this channel": "Quitar a {name} de este canal",
   "Removed": "Eliminado",
   "Removed from catalog": "Retirado del catálogo",
@@ -22447,5 +22446,19 @@
   "Emails the recipients set in Alerts about health findings.": "Envía por correo los hallazgos de salud a los destinatarios definidos en Alertas.",
   "Cannot send: the platform email (SMTP) is not configured.": "No se puede enviar: el correo de la plataforma (SMTP) no está configurado.",
   "Off: turn it on in Status, at the top.": "Desactivado: actívelo en Estado, arriba.",
-  "Turn on the analysis": "Activar el análisis"
+  "Turn on the analysis": "Activar el análisis",
+  "Webhook created on {target}. Waiting for its first delivery.": "Webhook creado en {target}. A la espera de su primera entrega.",
+  "Send a test delivery from one of its webhooks below, then check again.": "Envíe una recepción de prueba desde uno de sus webhooks de abajo y vuelva a comprobar.",
+  "Not found on GitHub": "No encontrado en GitHub",
+  "Last delivery: unknown": "Última entrega: desconocida",
+  "Last delivery failed: {date} (HTTP {code})": "Última entrega fallida: {date} (HTTP {code})",
+  "Webhook removed from {target}.": "Webhook eliminado de {target}.",
+  "Webhooks on GitHub": "Webhooks en GitHub",
+  "GitHub sent a test delivery to {target}.": "GitHub envió una recepción de prueba a {target}.",
+  "Open on GitHub": "Abrir en GitHub",
+  "Add an organization or repository": "Añadir una organización o un repositorio",
+  "Remove the webhook on {target}?": "¿Eliminar el webhook de {target}?",
+  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "El webhook se elimina en GitHub y sus alertas dejan de llegar a XTM One. Las demás organizaciones y repositorios de {name} siguen entregando.",
+  "Remove the webhook": "Eliminar el webhook",
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "El webhook se elimina en GitHub y sus eventos dejan de llegar a {platform}."
 }
