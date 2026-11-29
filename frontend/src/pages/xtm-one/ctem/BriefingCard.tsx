@@ -59,7 +59,8 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
-import { CTEM_PRIORITY_CONFIG, CTEM_PRODUCT_INFO } from "@/lib/constants";
+import { CTEM_PRIORITY_CONFIG } from "@/lib/constants";
+import { briefingSourceLabel } from "./briefing-source";
 import type { CtemBriefing, CtemVertical } from "@/types";
 import { useNoOrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
 import { GenericContextNotice } from "./GenericContextNotice";
@@ -83,11 +84,6 @@ const TREND: Record<string, { label: string; icon: LucideIcon; color: string }> 
 
 /** Findings and next steps drawn before "Show more". */
 const BRIEFING_COLLAPSED = 3;
-
-function sourceLabel(source: string): string {
-  if (source === "both") return "Correlated";
-  return CTEM_PRODUCT_INFO[source]?.name ?? source;
-}
 
 export function BriefingCard({
   briefing,
@@ -268,7 +264,7 @@ export function BriefingCard({
                       <div className="min-w-0 flex-1">
                         <p className="content-compact font-medium leading-tight">
                           {f.title}{" "}
-                          <span className="content-caption font-normal text-default-secondary">· {t_i18n(sourceLabel(f.source))}</span>
+                          <span className="content-caption font-normal text-default-secondary">· {t_i18n(briefingSourceLabel(f.source))}</span>
                         </p>
                         {f.recommendation && (
                           <p className="mt-1 content-caption leading-snug text-accent">
