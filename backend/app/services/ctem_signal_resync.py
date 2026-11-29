@@ -120,6 +120,8 @@ WINDOWS: tuple[Window, ...] = (
     Window("openaev", "inside", "OpenAEV simulation results", None, windowed=False, note="Delivered by event only"),
     Window("attack_surface", "pass", "Attack surface pass", None, windowed=False),
     Window("evidence_health", "pass", "Evidence health pass", None, windowed=False),
+    # #3113: the inventory pass (#2642) runs on every resync, so the dialog lists it and may untick it.
+    Window("inventory_staleness", "pass", "Inventory staleness pass", None, windowed=False),
 )
 _BY_KEY: dict[str, Window] = {w.key: w for w in WINDOWS}
 
