@@ -209,6 +209,10 @@ interface CtemCaseValidation {
   note?: string | null;
   /** CTEM-12: the target asset groups in the order they were tested. */
   run_order?: string[];
+  /** #3023: where it ran (the case's own assets, the whole group, a sample, assets named), how many assets, which group. */
+  scope?: "case_assets" | "default" | "sample" | "custom";
+  asset_count?: number;
+  scope_label?: string;
 }
 
 /** A member issue the caller sees. */

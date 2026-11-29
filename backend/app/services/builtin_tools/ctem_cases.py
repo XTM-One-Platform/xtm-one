@@ -454,6 +454,20 @@ async def _compact_write(
     return answer
 
 
+def _validation_scope(scope: Any) -> dict[str, Any]:
+    """``record_validation`` keywords from the tool's ``scope`` object (#3023): kind, asset count, label.
+
+    ``assets`` is a count or the list of assets the validation ran on (its length is the count).
+    """
+    if not isinstance(scope, dict):
+        return {}
+    kind = str(scope.get("kind") or "").strip() or None
+    assets = scope.get("assets")
+    count = len(assets) if isinstance(assets, list) else assets if isinstance(assets, int) else None
+    label = str(scope.get("label") or "").strip() or None
+    return {"scope": kind, "asset_count": count, "scope_label": label}
+
+
 def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] | None:
     """The stored validation entry of *(provider, ref)* with its index, as the write keeps it (#2473)."""
     wanted = ((provider or "").strip()[:40], (ref or "").strip()[:300])
@@ -967,6 +981,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         not_tested: list[str] | None = None,
         evidence_type: str = "",
         running_versions: list[Any] | None = None,
+        scope: dict[str, Any] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -986,7 +1001,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
-                if org_id is None or scope is None:
+                # The ``scope`` argument (#3023) shadows the acting user here: _context already
+                # answers no organization when there is no acting user.
+                if org_id is None:
                     return f"No case {case_id}."
                 shown = await _shown(db, wanted, org_id, vertical, lock=True)
                 if shown is None:
@@ -1012,6 +1029,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     conclusive=conclusive if isinstance(conclusive, bool) else None,
                     evidence_type=(evidence_type or "").strip() or None,
                     running_versions=running_versions if isinstance(running_versions, list) else None,
+                    **_validation_scope(scope),
                     actor=agent_id,
                     events=pending,
                 )
@@ -1899,7 +1917,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_validation",
             description=(
-                "Write a validation or re-test result on a CTEM case. passed or not_exposed resolves it "
+                "Write a validation or re-test result on a case. passed or not_exposed resolves it "
                 "(mitigation_only: mitigated, re-test on) unless conclusive is false; failed reopens; "
                 "pending records."
             ),
@@ -1909,9 +1927,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "provider": {
                         "type": "string",
-                        "description": "The integration the test ran on, by its provider key.",
+                        "description": "Provider key of the tested integration.",
                     },
-                    "ref": {"type": "string", "description": "The run, simulation or scenario id."},
+                    "ref": {"type": "string", "description": "Run, simulation or scenario id."},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
@@ -1932,18 +1950,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "conclusive": {
                         "type": "boolean",
                         "description": (
-                            "The check proves its claim: fixed version read (pass), exposure present (exposure)."
+                            "Proves its claim: fixed version read (pass), exposure present (exposure)."
                         ),
                     },
                     "run_order": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Target asset groups in the order they were tested.",
+                        "description": "Test order.",
                     },
                     "running_versions": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "[{asset, product, version}] read; clears to-validate if conclusive.",
+                        "description": "[{asset, product, version}] read.",
+                    },
+                    "scope": {
+                        "type": "object",
+                        "description": "{kind: case_assets|default|sample|custom, assets, label}",
                     },
                 },
                 "required": ["case_id", "provider", "ref", "result"],

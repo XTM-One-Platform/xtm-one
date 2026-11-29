@@ -902,6 +902,8 @@ VALIDATION_EVIDENCE = "validation"
 #: (#2118): written with ``failed`` (still exposed) or ``pending``, never with a pass.
 EXPOSURE_EVIDENCE = "exposure"
 EVIDENCE_TYPES: tuple[str, ...] = (REMEDIATION_EVIDENCE, VALIDATION_EVIDENCE, EXPOSURE_EVIDENCE)
+#: Where a validation ran (#3023): the case's own assets, the whole group(s), a sample, or assets named.
+VALIDATION_SCOPES: tuple[str, ...] = ("case_assets", "default", "sample", "custom")
 
 
 def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
@@ -971,6 +973,9 @@ async def record_validation(
     conclusive: bool | None = None,
     evidence_type: str | None = None,
     running_versions: list[Any] | None = None,
+    scope: str | None = None,
+    asset_count: int | None = None,
+    scope_label: str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
@@ -1004,7 +1009,10 @@ async def record_validation(
     pending one, and the same outcome repeated only refreshes it. A patch or upgrade case resolves only on
     remediation evidence; when the writer does not say, a provider re-scan and
     a conclusive check (the fixed version read) count as remediation, anything
-    else as validation, recorded and never resolving. The caller commits.
+    else as validation, recorded and never resolving. ``scope`` (#3023): where it ran,
+    ``case_assets``, ``default``, ``sample`` or ``custom``, with ``asset_count`` and
+    ``scope_label`` (the group or sample named), kept on the entry so the case reads
+    "Validated on 1 asset (sample: Windows sample)". The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -1024,6 +1032,16 @@ async def record_validation(
     versions = running_version_rows(running_versions)
     if versions:
         entry["running_versions"] = versions
+    if scope is not None and scope not in VALIDATION_SCOPES:
+        raise rules.CaseRuleError(f"unknown validation scope {scope!r}")
+    if scope:
+        entry["scope"] = scope
+    if asset_count is not None:
+        if asset_count < 0:
+            raise rules.CaseRuleError("asset_count cannot be negative")
+        entry["asset_count"] = int(asset_count)
+    if (scope_label or "").strip():
+        entry["scope_label"] = scope_label.strip()[:200]
     if evidence_type is not None and evidence_type not in EVIDENCE_TYPES:
         raise rules.CaseRuleError(f"unknown evidence type {evidence_type!r}")
     if evidence_type == EXPOSURE_EVIDENCE and result in rules.PASSING_RESULTS:

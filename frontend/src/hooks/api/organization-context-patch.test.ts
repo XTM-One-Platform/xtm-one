@@ -37,6 +37,7 @@ const CARDS: Record<string, RegExp> = {
   "../../pages/xtm-one/ctem/InventorySourcesCard.tsx": /fields: \{ asset_identity: /,
   "../../pages/xtm-one/ctem/loop/SignalPathSourcesSheet.tsx": /fields: next,/,
   "../../pages/xtm-one/ctem/CaseAttentionWeightsDialog.tsx": /fields: \{ case_attention: /,
+  "../../pages/xtm-one/ctem/ValidationSampleCard.tsx": /fields: \{ validation_sample_groups: next \}/,
   "../../pages/xtm-one/CtemGovernance.tsx": /fields: \{ posture_target: value \}/,
 };
 

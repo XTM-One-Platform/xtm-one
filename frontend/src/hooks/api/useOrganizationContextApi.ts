@@ -12,6 +12,7 @@ import type {
   PrioritizationPolicy,
   SignalSourcesSettings,
   TicketingSync,
+  ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
 interface PrimaryAsset {
@@ -71,6 +72,8 @@ export interface OrganizationProfile {
   attack_surface?: AttackSurfacePass;
   /** The points of the Cases attention score (#1176); absent on an older backend: the defaults. */
   case_attention?: CaseAttentionProfile;
+  /** The OpenAEV asset group of each platform's validation sample (#3023); absent or empty: the agent samples 3 assets. */
+  validation_sample_groups?: ValidationSampleGroup[];
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;
