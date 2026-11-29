@@ -698,7 +698,18 @@ class _Store:
     def __init__(self):
         self.rows: dict[tuple[uuid.UUID, str, str], CtemSignal] = {}
 
-    async def record(self, _db, *, organization_id, signal, recorded_via, recorded_by, now=None):
+    async def record(
+        self,
+        _db: Any,
+        *,
+        organization_id: uuid.UUID,
+        signal: Any,
+        recorded_via: str,
+        recorded_by: str,
+        now: datetime | None = None,
+        recorded_by_agent_id: str | None = None,
+        recorded_by_run_id: str | None = None,
+    ) -> tuple[CtemSignal, bool]:
         clean = signals.normalize(signal)
         key = (organization_id, recorded_by, clean.dedupe_key)
         at = clean.observed_at or now or datetime.now(UTC)
@@ -728,6 +739,9 @@ class _Store:
             state="new",
             recorded_via=recorded_via,
             recorded_by=recorded_by,
+            recorded_by_agent_id=recorded_by_agent_id,
+            recorded_by_run_id=recorded_by_run_id,
+            created_at=now or NOW,
         )
         self.rows[key] = row
         return row, True
@@ -1156,6 +1170,39 @@ def test_only_the_ctem_trigger_agents_are_offered_the_tools(monkeypatch):
     assert not offers_ctem_signal_tools("ctem-remediation-coordinator", is_builtin=True)
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
     assert not offers_ctem_signal_tools("ctem-assistant", is_builtin=True)
+
+
+async def test_the_tool_stores_and_returns_the_agent_and_run_that_recorded_it(tools: Any) -> None:
+    """#2971: a tool call stores the agent and the run bound for it, and the signal returns who and when."""
+    from app.services.frictions import binding_friction_scope, make_scope
+
+    agent, run = uuid.uuid4(), uuid.uuid4()
+    _defs, call = tools(ALICE)
+    with binding_friction_scope(make_scope(agent, user_id=ALICE, run_id=run)):
+        out = json.loads(
+            await call(
+                "record_ctem_signal",
+                trigger_path="new_vulnerability",
+                source_provider="defender",
+                subject_kind="vulnerability",
+                subject_ref="CVE-2026-125350",
+            )
+        )
+    # A free-text provider stays accepted (Sam, 29 Nov 2026); the signal names who recorded it.
+    assert out["created"] is True
+    assert out["signal"]["source"]["provider"] == "defender"
+    assert out["signal"]["recorded_by"] == {"user_id": ALICE, "agent_id": str(agent), "run_id": str(run)}
+    assert out["signal"]["created_at"] == NOW.isoformat()
+    outside = json.loads(
+        await call(
+            "record_ctem_signal",
+            trigger_path="new_vulnerability",
+            source_provider="manual",
+            subject_kind="vulnerability",
+            subject_ref="CVE-2026-125351",
+        )
+    )
+    assert outside["signal"]["recorded_by"] == {"user_id": ALICE, "agent_id": None, "run_id": None}
 
 
 async def test_the_tool_records_one_signal_for_each_of_the_12_paths_idempotently(tools):

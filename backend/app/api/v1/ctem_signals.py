@@ -636,7 +636,7 @@ class SignalPurge(BaseModel):
     #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
     #: ``remove`` deletes those nobody changed since (#2857).
     module_artifacts: Literal["keep", "remove"] = "keep"
-    #: True (default): the manual and agent-recorded signals, which no route reads again, are
+    #: True (default): the signals whose provider is `manual` (#2971), which no route reads again, are
     #: recorded again through the normal intake once the delete is over (#2880).
     keep_manual: bool = True
 
@@ -754,6 +754,28 @@ async def repair_attack_surface_new_hosts(
     # A dry run writes nothing, so the commit is a no-op there; committing on every path
     # keeps the writes visible before the response is sent.
     await db.commit()
+    return result
+
+
+@router.post("/attack-surface/reraise-baseline")
+async def reraise_attack_surface_baseline(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Raise as a drift every undeclared, in-scope baseline host the latest pass saw (#2969).
+
+    One-off repair, administrators: a host that joined the baseline silently (withheld, or
+    whose signal an older purge deleted) comes back dated now. ``dry_run`` answers the hosts.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.reraise_baseline(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None:
+        await case_loop.publish_pending(pending)
     return result
 
 

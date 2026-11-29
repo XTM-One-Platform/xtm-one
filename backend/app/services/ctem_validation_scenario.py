@@ -47,8 +47,9 @@ NOT_PLAYABLE_LEAD = "Scenario not playable:"
 NOT_PLAYABLE_QUESTION = "The scenario cannot test this threat: how should the case be validated?"
 _MAX_CONTEXT_CHARS = 800
 _MAX_TESTS_CHARS = 200
-#: The remediation kind of a patch case: only remediation evidence closes it, never a validation (#2683).
-PATCH_KIND = "upgrade"
+#: The remediation kinds of a patch case: a version fix, proven by remediation evidence only, never a
+#: validation (#2683). ``patch`` is the same version proof as ``upgrade`` (#2970).
+PATCH_KINDS: frozenset[str] = frozenset({"upgrade", "patch"})
 #: What the validation options of a patch case say of their pass (#2683, the #2461 rule).
 PATCH_NOT_CLOSING = "; its pass does not close the case: a patch case closes on remediation evidence only."
 #: What a kept remediation option of a patch case says of its pass when the agent did not say it.
@@ -110,6 +111,17 @@ NOT_PLAYABLE_OPTIONS: tuple[dict[str, str], ...] = (
         ),
     },
 )
+
+#: The option a not-playable card of a patch case offers when no option closes it (#2970): the version
+#: read-back that proves the fix, passive, recommended over building exploitation payloads.
+VERSION_CHECK_OPTION: dict[str, str] = {
+    "key": "V",
+    "label": "Read-only version check",
+    "effect": (
+        "Read the installed version on every in-scope endpoint and compare it with the fixed build; "
+        "nothing is exploited. Its pass closes the case."
+    ),
+}
 
 
 def _int(value: object) -> int | None:
@@ -371,8 +383,10 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     (completion, manual validation, cleanup), and only within
     :data:`~app.services.decision_ask.MAX_OPTIONS`: the agent's set is never cut,
     the stock options that do not fit are returned to be named on the card.
-    The recommendation is the agent's when its option closes the case, else
-    the first agent option that closes it, else the first option.
+    When no agent option closes the case, :data:`VERSION_CHECK_OPTION` comes first among the added options
+    and is recommended (#2970): the stock completion, which builds exploitation payloads, never is while
+    a closing option is on the card. The recommendation is the agent's when its option closes the case,
+    else the first agent option that closes it, else the version check, else the first option.
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, MAX_OPTIONS, fit
 
@@ -381,13 +395,17 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     standard = {(o["label"], o["effect"]) for o in NOT_PLAYABLE_OPTIONS} | {
         (o["label"], fit(o["effect"].rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)) for o in NOT_PLAYABLE_OPTIONS
     }
+    standard.add((VERSION_CHECK_OPTION["label"], VERSION_CHECK_OPTION["effect"]))
     given = [
         o
         for o in (ask.get("options") or [])
         if isinstance(o, Mapping) and (o.get("label"), o.get("effect")) not in standard and _intent(o) != "launch"
     ][:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
-    wanted = [o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered]
+    closing = any(_closes_patch_case(o) for o in given)
+    wanted = ([] if closing else [VERSION_CHECK_OPTION]) + [
+        o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered
+    ]
     room = max(MAX_OPTIONS - len(given), 0)
     stock, left_out = wanted[:room], [o["label"] for o in wanted[room:]]
     keys = iter("ABCDEFGH")
@@ -398,10 +416,50 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
         if _closes_patch_case(source) and (recommendation is None or str(source.get("key")) == recommended):
             recommendation = option["key"]
     for option in stock:
+        key = next(keys)
         effect = option["effect"]
-        if _STOCK_INTENT[option["key"]] != "cleanup":
+        if option is VERSION_CHECK_OPTION:
+            recommendation = recommendation or key
+        elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
-        options.append({**option, "key": next(keys), "effect": effect})
+        options.append({**option, "key": key, "effect": effect})
+    return options, recommendation or (options[0]["key"] if options else None), left_out
+
+
+def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[str]]:
+    """The options of a not-playable card of a case that is no patch case, its recommendation, the stock
+    labels left out (pure, #2970).
+
+    Every agent option that says what it does (an effect) and is no plain launch (#2468) is kept, in its
+    order, its key rewritten A, B, C... and a letter prefix of its label dropped; a stock not-playable
+    option is added only when no agent option carries its intent, within
+    :data:`~app.services.decision_ask.MAX_OPTIONS`. The recommendation is the agent's when its option is
+    kept, else the first agent option, else the first stock option: the stock set never overwrites the
+    agent's options and the completion is never forced over them.
+    """
+    from app.services.decision_ask import MAX_OPTIONS
+
+    standard = {(o["label"], o["effect"]) for o in NOT_PLAYABLE_OPTIONS}
+    given = [
+        o
+        for o in (ask.get("options") or [])
+        if isinstance(o, Mapping)
+        and (o.get("label"), o.get("effect")) not in standard
+        and str(o.get("effect") or "").strip()
+        and _intent(o) != "launch"
+    ][:MAX_OPTIONS]
+    covered = {_intent(o) for o in given}
+    wanted = [o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered]
+    room = max(MAX_OPTIONS - len(given), 0)
+    stock, left_out = wanted[:room], [o["label"] for o in wanted[room:]]
+    keys = iter("ABCDEFGH")
+    options = [{**dict(o), "key": next(keys), "label": _label(o)} for o in given]
+    recommended = str(ask.get("recommendation") or "")
+    recommendation = next(
+        (option["key"] for source, option in zip(given, options, strict=True) if str(source.get("key")) == recommended),
+        None,
+    )
+    options.extend({**dict(o), "key": next(keys)} for o in stock)
     return options, recommendation or (options[0]["key"] if options else None), left_out
 
 
@@ -414,10 +472,10 @@ def complete_ask(
     patch_case: bool = False,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
-    playable, the not-playable line first and the three options of :data:`NOT_PLAYABLE_OPTIONS` (pure).
+    playable, the not-playable line first and the options of :func:`_threat_options` (pure).
 
-    On a patch case (*patch_case*), every agent option is kept and one that closes the case recommended
-    (:func:`_patch_options`, #2683, #2749). The agent's context keeps its figures and requests first
+    On a patch case (*patch_case*), every agent option is kept and one that closes the case recommended,
+    the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
     when it does not fit after the platform line (#2749).
     """
     from app.services.decision_ask import full_context, lead_full_context
@@ -445,15 +503,13 @@ def complete_ask(
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
             out["options"], out["recommendation"], left_out = _patch_options(ask)
-            if left_out:
-                head += f" Not shown for room: {', '.join(left_out)}."
-            if not rest.startswith(NOT_PLAYABLE_LEAD):
-                out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
         else:
-            if not rest.startswith(NOT_PLAYABLE_LEAD):
-                out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS)
-            out["options"] = [dict(o) for o in NOT_PLAYABLE_OPTIONS]
-            out["recommendation"] = "A"
+            out["options"], out["recommendation"], left_out = _threat_options(ask)
+        if left_out:
+            head += f" Not shown for room: {', '.join(left_out)}."
+        if not rest.startswith(NOT_PLAYABLE_LEAD):
+            keep = _keeps_sentence if patch_case else None
+            out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out
 
 
@@ -490,4 +546,4 @@ async def complete_gate_ask(
     # The threat is what the scenario emulates: the threat package, else the scenario itself; never
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None
-    return complete_ask(ask, found, package, threat, patch_case=getattr(case, "remediation_kind", None) == PATCH_KIND)
+    return complete_ask(ask, found, package, threat, patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS)

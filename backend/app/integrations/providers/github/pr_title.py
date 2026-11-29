@@ -29,6 +29,14 @@ Steps that only run on a condition read from an earlier step (the body names
 no public issue, for instance) are alternatives: a title that matches one of
 them is written, with a note when it misses the first. No workflow found, or
 one that cannot be read or parsed: the write goes on with "Title not checked".
+
+An issue title on a repository that declares no ``[issue]`` rule falls back, in
+order, to the ``[pull_request]`` rule without its trailing issue reference
+(``" (#123)"``), then to the issue templates under ``.github/ISSUE_TEMPLATE``:
+a template whose ``title:`` prefix is a Conventional Commits type and scope
+(``'fix(scope): '``) says the repository files issues in that form, checked
+against :data:`CONVENTIONAL_ISSUE_RULE`. No rule at all: the issue is written
+with "Title not checked", never silently.
 """
 
 from __future__ import annotations
@@ -336,6 +344,145 @@ def workflow_title_verdict(
     return title_error(title, first, repo), None
 
 
+#: Where a repository keeps its issue templates.
+ISSUE_TEMPLATES_DIR = ".github/ISSUE_TEMPLATE"
+
+#: The issue title form a Conventional Commits issue template asks for.
+CONVENTIONAL_ISSUE_RULE = TitleRule(
+    pattern=re.compile(rf"^({_TYPES})(\([a-z0-9_.,\- ]+\))?!?: .+"),
+    rule="type(scope): description",
+    example="fix(scope): a short lower-case description",
+)
+
+# A template title prefix in the Conventional Commits form: 'fix(scope): '.
+_TEMPLATE_PREFIX = re.compile(rf"^({_TYPES})(\([^)]*\))?!?:$")
+# The trailing issue reference of a pull request rule: ' \(#[0-9]+\)$' and its wording ' (#123)'.
+_PATTERN_REFERENCE = re.compile(r" ?\\\(#\[0-9\]\+.*\\\)\$$")
+_WORDING_REFERENCE = re.compile(r"\s*\(#[0-9][^)]*\)\s*$")
+
+
+def issue_form_of(rule: TitleRule) -> TitleRule | None:
+    """A pull request *rule* without its trailing issue reference, the issue form;
+    ``None`` when the rule ends with no such reference."""
+    raw = rule.pattern.pattern
+    stripped = _PATTERN_REFERENCE.sub("$", raw)
+    if stripped == raw:
+        return None
+    try:
+        # The reference that ended the pull request form never ends an issue title.
+        pattern = re.compile(rf"(?!.*\(#[0-9]+\)\s*$)(?:{stripped})")
+    except re.error:
+        return None
+    return TitleRule(
+        pattern=pattern,
+        rule=_WORDING_REFERENCE.sub("", rule.rule) if rule.rule != raw else stripped,
+        example=_WORDING_REFERENCE.sub("", rule.example),
+        source=f"{RULES_FILE}, [{PULL_REQUEST}] without its issue reference",
+    )
+
+
+def template_title_prefix(text: str, path: str) -> str | None:
+    """The Conventional Commits ``title:`` prefix of one issue template (a Markdown
+    template's front matter or an issue form), ``None`` when it has none."""
+    body = text
+    if path.endswith(".md"):
+        parts = re.split(r"^---\s*$", text, maxsplit=2, flags=re.M)
+        if len(parts) < 3:
+            return None
+        body = parts[1]
+    try:
+        data = yaml.safe_load(body)
+    except yaml.YAMLError:
+        return None
+    title = data.get("title") if isinstance(data, dict) else None
+    if not isinstance(title, str) or not _TEMPLATE_PREFIX.match(title.strip()):
+        return None
+    return title
+
+
+async def _read_template_rule(client: Any, owner: str, name: str, headers: dict[str, str]) -> TitleRule | None:
+    """The issue title rule the issue templates of *owner/name* ask for, ``None`` when
+    no template asks for a Conventional Commits title or the folder cannot be read."""
+    resp, err = await _common.safe_request(
+        client,
+        "get",
+        f"{_BASE_URL}/repos/{owner}/{name}/contents/{ISSUE_TEMPLATES_DIR}",
+        _PROVIDER,
+        f"list the issue templates of {owner}/{name}",
+        headers=headers,
+    )
+    if err or resp is None:
+        return None
+    listing = resp.json()
+    files = sorted(
+        entry["path"]
+        for entry in (listing if isinstance(listing, list) else [])
+        if isinstance(entry, dict)
+        and entry.get("type") == "file"
+        and str(entry.get("name", "")).endswith((".md", ".yml", ".yaml"))
+        and not str(entry.get("name", "")).startswith("config.")
+        and isinstance(entry.get("path"), str)
+    )
+    for path in files[:MAX_WORKFLOW_FILES]:
+        resp, err = await _common.safe_request(
+            client,
+            "get",
+            f"{_BASE_URL}/repos/{owner}/{name}/contents/{path}",
+            _PROVIDER,
+            f"read the issue template {path} of {owner}/{name}",
+            headers={**headers, "Accept": "application/vnd.github.raw+json"},
+        )
+        if err or resp is None or len(resp.text) > MAX_WORKFLOW_BYTES:
+            continue
+        prefix = template_title_prefix(resp.text, path)
+        if prefix is not None:
+            return TitleRule(
+                **{
+                    **CONVENTIONAL_ISSUE_RULE.__dict__,
+                    "source": f"{path}, title prefix '{prefix}'",
+                }
+            )
+    return None
+
+
+async def _checked_issue_title(
+    client: Any, owner: str, name: str, title: str, headers: dict[str, str]
+) -> tuple[str | None, str | None]:
+    """``(refusal, note)`` for an issue *title* on the default branch, through the
+    fallbacks of the module docstring; never silent when no rule applies."""
+    repo = f"{owner}/{name}"
+    resp, err = await _common.safe_request(
+        client,
+        "get",
+        f"{_BASE_URL}/repos/{owner}/{name}/contents/{RULES_FILE}",
+        _PROVIDER,
+        f"read the issue title rule of {repo}",
+        headers={**headers, "Accept": "application/vnd.github.raw+json"},
+        params=None,
+    )
+    text = resp.text if not err and resp is not None else ""
+    if text:
+        rule, note = parse_title_rule(text, ISSUE)
+        if rule is not None:
+            return title_error(title, rule, repo, ISSUE), None
+        if note:
+            return None, f"Title not checked: {note}"
+        pr_rule, _ = parse_title_rule(text, PULL_REQUEST)
+        derived = issue_form_of(pr_rule) if pr_rule is not None else None
+        if derived is not None:
+            return title_error(title, derived, repo, ISSUE), None
+    try:
+        template_rule = await _read_template_rule(client, owner, name, headers)
+    except Exception:  # best effort: an unreadable template never blocks the write
+        template_rule = None
+    if template_rule is not None:
+        return title_error(title, template_rule, repo, ISSUE), None
+    return None, (
+        f"Title not checked: {repo} declares no issue title rule ({RULES_FILE} [{ISSUE}] or "
+        f"[{PULL_REQUEST}]) and no issue template asks for a Conventional Commits title."
+    )
+
+
 async def checked_title(
     client: Any,
     owner: str,
@@ -349,7 +496,10 @@ async def checked_title(
     refusal stops the write; a note (a malformed rule) rides along with the write's result.
 
     A pull request title on a repository that declares no rule is checked
-    against the title checks of its workflows; a workflow read never blocks."""
+    against the title checks of its workflows; an issue title against the
+    fallbacks of :func:`_checked_issue_title`. A fallback read never blocks."""
+    if table_name == ISSUE:
+        return await _checked_issue_title(client, owner, name, title, headers)
     rule, note = await read_title_rule(client, owner, name, ref, headers, table_name)
     if rule is None:
         if note or table_name != PULL_REQUEST:

@@ -264,6 +264,20 @@ def hidden_note(hidden: int, *, on_case: bool = False) -> str:
     return f"{hidden} {noun}{where} that this run's person did not record; an administrator's run reads them."
 
 
+def run_recorder() -> tuple[str | None, str | None]:
+    """The agent and the run of the call in flight (#2971), from the scope the turn or run bound.
+
+    The engine and the chat turn bind it for every tool call (``frictions.binding_friction_scope``);
+    a call outside a run (a test, a script) records neither. ``(agent_id, run_id)``.
+    """
+    from app.services.frictions import current_friction_scope
+
+    scope = current_friction_scope()
+    if scope is None:
+        return None, None
+    return str(scope.agent_id), (str(scope.run_id) if scope.run_id else None)
+
+
 def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The two signal tools, acting for *user_id*: an administrator lists the organization's signals.
 
@@ -331,6 +345,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         results: list[dict[str, Any]] = []
         written: list[Any] = []
         pendings: list[Any] = []
+        agent_id, run_id = run_recorder()
         try:
             async with async_session() as db:
                 primary = await get_primary(db)
@@ -348,6 +363,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                                 signal=_input(**raw),
                                 recorded_via="tool",
                                 recorded_by=str(scope),
+                                recorded_by_agent_id=agent_id,
+                                recorded_by_run_id=run_id,
                             )
                             pendings.append(await ctem_scope_gate_store.evaluate_after_record(db, row, created=created))
                     except store.SignalIntakePausedError as exc:
@@ -417,6 +434,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
         if scope is None:
             return "No user: no signal can be recorded."
+        agent_id, run_id = run_recorder()
         try:
             observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00")) if observed_at else None
         except ValueError:
@@ -443,6 +461,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     ),
                     recorded_via="tool",
                     recorded_by=str(scope),
+                    recorded_by_agent_id=agent_id,
+                    recorded_by_run_id=run_id,
                 )
                 from app.services import ctem_case_loop, ctem_scope_gate_store
 

@@ -917,6 +917,21 @@ describe("DataTable", () => {
     expect(document.activeElement).toBe(first);
   });
 
+  it("clamps an opened row to its cell, so a stale or rounded measured width never scrolls the table sideways (#2985)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <OpeningTable />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getAllByTestId("opening-row")[0]);
+    fireEvent.click(screen.getAllByTestId("opening-row")[1]);
+    const opened = screen.getAllByTestId("data-table-expanded-content");
+    expect(opened).toHaveLength(2);
+    // The width is measured after layout (an integer, one frame late on a resize); a 100% max width
+    // keeps the row inside its full-span cell whatever that measure says.
+    for (const row of opened) expect(row.style.maxWidth).toBe("100%");
+  });
+
   it("asks a server page with the page size the user kept (UX round 3 on #10980, B1)", () => {
     const many: Row[] = Array.from({ length: 30 }, (_, index) => ({ id: `r${index}`, name: `Row ${index}`, status: "active", runs: index }));
     const limits: number[] = [];

@@ -230,7 +230,8 @@ async def test_intake_resumes_after_a_forced_failure(redis: _Redis, monkeypatch:
     status = purge.new_status("j2", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
     done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions)
     assert done["state"] == "failed" and done["error"].startswith("purge: ")
-    assert done["steps"]["purge"]["state"] == "failed" and done["steps"]["resync"]["state"] == "pending"
+    # #2959: the resync the job never reached reads skipped, never pending in an ended job.
+    assert done["steps"]["purge"]["state"] == "failed" and done["steps"]["resync"]["state"] == "skipped"
     assert done["steps"]["resume"]["state"] == "done"
     assert not await purge.intake_paused() and purge.PAUSE_KEY not in redis.data
     assert "audit failed" in calls and purge.JOB_LOCK_KEY not in redis.data

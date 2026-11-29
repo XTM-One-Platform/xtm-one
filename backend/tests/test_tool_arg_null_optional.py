@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
+from app.services.builtin_tools.memory import build_memory_search_tool
 from app.tools.agent_loop import coerce_tool_arguments, validate_tool_arguments
 
 _PLAIN = {"type": "object", "properties": {"a": {"type": "string"}}}
@@ -163,3 +164,80 @@ def test_decide_ctem_case_remediation_option_nulls_validate() -> None:
     assert coerced is not None
     assert coerced["options"] == [{"key": "a", "label": "A", "expected_loss_before": 1000}]
     assert validate_tool_arguments("decide_ctem_case_remediation", coerced, schema) is None
+
+
+# A model's null that reaches the loop as the string "null" (#2990).
+
+
+@pytest.mark.parametrize("kind", ["integer", "number", "boolean", "array", "object"])
+@pytest.mark.parametrize("text", ["null", " NULL ", "Null"])
+def test_a_stringified_null_on_an_optional_non_string_property_is_dropped(kind: str, text: str) -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": kind}}}
+    args = {"limit": text}
+    assert validate_tool_arguments("t", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {}
+    assert args == {"limit": text}  # never mutated in place
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_a_required_stringified_null_is_kept_and_still_rejected() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": ["limit"]}
+    args = {"limit": "null"}
+    assert coerce_tool_arguments(args, schema) is args
+    assert validate_tool_arguments("t", args, schema) is not None
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        pytest.param({"type": "string"}, id="string"),
+        pytest.param({"type": ["string", "integer"]}, id="string-or-integer"),
+        pytest.param({"anyOf": [{"type": "string"}, {"type": "integer"}]}, id="anyOf-string"),
+    ],
+)
+def test_an_optional_string_keeps_the_text_null(prop: dict[str, Any]) -> None:
+    schema = {"type": "object", "properties": {"a": prop}}
+    args = {"a": "null"}
+    assert coerce_tool_arguments(args, schema) is args
+
+
+def test_a_nullable_type_still_turns_the_text_null_into_none() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": ["integer", "null"]}}}
+    assert coerce_tool_arguments({"limit": "null"}, schema) == {"limit": None}
+
+
+def test_a_text_that_only_contains_null_is_not_dropped() -> None:
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+    args = {"limit": "nullable"}
+    assert coerce_tool_arguments(args, schema) is args
+
+
+def test_a_nested_stringified_null_is_dropped() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}, "cost": {"type": "number"}},
+                    "required": ["key"],
+                },
+            }
+        },
+    }
+    coerced = coerce_tool_arguments({"options": [{"key": "a", "cost": "null"}]}, schema)
+    assert coerced == {"options": [{"key": "a"}]}
+    assert validate_tool_arguments("t", coerced, schema) is None
+
+
+def test_search_memory_with_a_stringified_null_limit_validates() -> None:
+    """The reproduction of #2990 on the real tool schema."""
+    definitions, _executor = build_memory_search_tool(agent_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()))
+    schema = next(d.input_schema for d in definitions if d.name == "search_memory")
+    args = {"query": "x", "limit": "null"}
+    assert validate_tool_arguments("search_memory", args, schema) is not None
+    coerced = coerce_tool_arguments(args, schema)
+    assert coerced == {"query": "x"}
+    assert validate_tool_arguments("search_memory", coerced, schema) is None

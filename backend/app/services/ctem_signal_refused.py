@@ -22,13 +22,21 @@ meanwhile, a field now invalid) or a malformed kept entry is dropped and logged;
 other failure (a database or lock error, a failure of the scope gate or the publish,
 #2849) keeps it, counted ``left``, for the next replay, the TTL still bounding it; a
 pause back mid-replay stops it with the rest kept.
+
+A replay never blocks its caller (#2959): each recording has a deadline
+(:data:`ENTRY_TIMEOUT_SECONDS`), one that hangs is cut and kept, counted ``left``; a
+caller can bound the whole replay (``budget``), what is not reached then stays kept for
+the background pass, and can follow it (``progress``, called with done and total).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
@@ -43,6 +51,8 @@ MANUAL_KEY = "ctem:signals:purge-manual"
 MAX_KEPT = 5000
 #: How long the kept signals live without a replay (a lost store never keeps them for good).
 TTL_SECONDS = 7 * 24 * 3600
+#: How long one kept signal's recording may take before it is cut and kept for the next replay (#2959).
+ENTRY_TIMEOUT_SECONDS = 30.0
 
 
 async def _redis() -> Any:
@@ -55,13 +65,23 @@ def _field(organization_id: uuid.UUID, recorded_by: str, dedupe_key: str) -> str
     return f"{organization_id}:{recorded_by}:{dedupe_key}"
 
 
-def _entry(organization_id: uuid.UUID, signal: Any, recorded_via: str, recorded_by: str) -> str:
+def _entry(
+    organization_id: uuid.UUID,
+    signal: Any,
+    recorded_via: str,
+    recorded_by: str,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
+) -> str:
     observed = signal.observed_at.isoformat() if signal.observed_at else None
     return json.dumps(
         {
             "organization_id": str(organization_id),
             "recorded_via": recorded_via,
             "recorded_by": recorded_by,
+            # #2971: the agent and the run that recorded it, replayed with it.
+            "recorded_by_agent_id": recorded_by_agent_id,
+            "recorded_by_run_id": recorded_by_run_id,
             "signal": {
                 "trigger_path": signal.trigger_path,
                 "source_provider": signal.source_provider,
@@ -79,7 +99,16 @@ def _entry(organization_id: uuid.UUID, signal: Any, recorded_via: str, recorded_
     )
 
 
-async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, recorded_by: str, key: str = KEY) -> bool:
+async def keep(
+    organization_id: uuid.UUID,
+    signal: Any,
+    *,
+    recorded_via: str,
+    recorded_by: str,
+    key: str = KEY,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
+) -> bool:
     """Keep one refused, normalized *signal* for the replay; False when it could not be kept (full, store down).
 
     *key* is the hash it goes to: :data:`KEY` (refused during a pause) or :data:`MANUAL_KEY` (a purge's snapshot, #2880).
@@ -90,7 +119,11 @@ async def keep(organization_id: uuid.UUID, signal: Any, *, recorded_via: str, re
         if not await client.hexists(key, field) and int(await client.hlen(key)) >= MAX_KEPT:
             logger.warning("CTEM refused signals: %d already kept in %s, this one is not kept", MAX_KEPT, key)
             return False
-        await client.hset(key, field, _entry(organization_id, signal, recorded_via, recorded_by))
+        await client.hset(
+            key,
+            field,
+            _entry(organization_id, signal, recorded_via, recorded_by, recorded_by_agent_id, recorded_by_run_id),
+        )
         await client.expire(key, TTL_SECONDS)
         return True
     except Exception:
@@ -137,6 +170,8 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
             signal=_input(entry.get("signal") or {}),
             recorded_via=str(entry.get("recorded_via") or ""),
             recorded_by=str(entry.get("recorded_by") or ""),
+            recorded_by_agent_id=entry.get("recorded_by_agent_id") or None,
+            recorded_by_run_id=entry.get("recorded_by_run_id") or None,
         )
         pending = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
         await db.commit()
@@ -144,11 +179,21 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
         await publish_signal_update(db, row)
 
 
-async def replay(sessions: Any = None, *, key: str = KEY) -> dict[str, int]:
+async def replay(
+    sessions: Any = None,
+    *,
+    key: str = KEY,
+    progress: Callable[[int, int], Awaitable[None]] | None = None,
+    budget: float | None = None,
+    entry_timeout: float | None = None,
+) -> dict[str, int]:
     """Record every kept signal of *key* now intake is open; ``{recorded, dropped, left}``. Never raises.
 
     ``dropped``: refused for good (a ``SignalError`` other than the pause, a malformed
-    entry), removed. ``left``: kept for the next replay (a pause back, a transient failure).
+    entry), removed. ``left``: kept for the next replay (a pause back, a transient failure,
+    a recording past *entry_timeout* seconds (:data:`ENTRY_TIMEOUT_SECONDS` by default), or
+    every entry not reached within *budget* seconds, #2959). *progress* is awaited after each
+    entry with the entries handled and the total; a failure of it never stops the replay.
     """
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signals
@@ -166,15 +211,29 @@ async def replay(sessions: Any = None, *, key: str = KEY) -> dict[str, int]:
         logger.warning("CTEM refused signals: the kept signals could not be read", exc_info=True)
         return counts
     fields = list(kept or {})
+    timeout = ENTRY_TIMEOUT_SECONDS if entry_timeout is None else entry_timeout
+    started = time.monotonic()
     for index, field in enumerate(fields):
+        if index and progress is not None:
+            await _progress(progress, index, len(fields))
+        if budget is not None and time.monotonic() - started >= budget:
+            # Past the caller's budget (#2959): the rest stays kept, the background pass replays it.
+            counts["left"] += len(fields) - index
+            logger.info("CTEM refused signals: %d left for the background pass (budget spent)", len(fields) - index)
+            return counts
         try:
             entry = json.loads(kept[field])
-            await _record_one(sessions, entry)
+            await asyncio.wait_for(_record_one(sessions, entry), timeout=timeout)
             counts["recorded"] += 1
         except ctem_signals.SignalIntakePausedError:
             # Paused again (another purge): what is left stays kept for the next replay.
             counts["left"] += len(fields) - index
             return counts
+        except TimeoutError:
+            # A recording that hangs (#2959): cut, kept for the next replay, never blocking the caller.
+            logger.warning("CTEM refused signals: kept signal %s cut after %ss, left", field, timeout)
+            counts["left"] += 1
+            continue
         except (ValueError, KeyError, TypeError):
             # A SignalError (a ValueError) or a malformed entry: refused for good, dropped.
             logger.warning("CTEM refused signals: kept signal %s dropped, its replay was refused", field, exc_info=True)
@@ -190,6 +249,15 @@ async def replay(sessions: Any = None, *, key: str = KEY) -> dict[str, int]:
             logger.info(
                 "CTEM refused signals: %s not removed after its replay (its dedupe key absorbs a repeat)", field
             )
+    if fields and progress is not None:
+        await _progress(progress, len(fields), len(fields))
     if counts["recorded"] or counts["dropped"]:
         logger.info("CTEM refused signals replayed: %s", counts)
     return counts
+
+
+async def _progress(progress: Callable[[int, int], Awaitable[None]], done: int, total: int) -> None:
+    try:
+        await progress(done, total)
+    except Exception:
+        logger.info("CTEM refused signals: a progress report failed (the replay goes on)", exc_info=True)

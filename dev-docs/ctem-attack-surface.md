@@ -142,11 +142,14 @@ in scope only through an owned range keeps it.
 Credit budget per pass (Shodan): up to `_SHODAN_DNS_PAGES` (5) pages of
 `/dns/domain` and `_SHODAN_SEARCH_PAGES` (3) pages of 100 matches of each host
 search, so at most 8 query credits per owned domain and 3 per range. GTI ASM
-keeps its 5 projects and 10 pages of 100.
+keeps its 5 projects and 10 pages of 100. A short search page does not end the
+read (#2969): the next page is read while `total` says matches remain, and a
+search is truncated only when the page bound stops it with matches left.
 
 Every committed pass is stored (`ctem_surface_passes`, `models/ctem_surface_pass.py`):
 time, provider label, hosts observed, the coverage list, the statuses, the counts
-per path (with `recorded`, `new_host_withheld` and `out_of_scope`) and the time of the pass it
+per path (with `recorded`, `new_host_withheld`, `new_host_withheld_by_reason` (#2969: the count per
+reason, which the path 7 quiet reason carries as `reasons`) and `out_of_scope`) and the time of the pass it
 compared with. An administrator reads the latest ones with
 `GET /api/v1/ctem-signals/attack-surface/passes?limit=N` (`truncated` true when
 a read hit its bound), so a pass that found nothing is still visible. No pass
@@ -161,6 +164,15 @@ hosts) discards the open path 7 `new_host` signals of the outside lens that carr
 no `previous_pass_at` (raised before this rule), with the verdict
 `false_positive` and reason code `partial_previous_read`. The hosts stay in the
 baseline; a signal that opened a case is left to the case step.
+
+Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
+with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
+hosts) raises as a path 7 drift, dated now, every baseline host the latest
+committed pass saw that is in scope, undeclared, resolves and holds no new-host
+key or mark (`baseline_findings`). A host joins the baseline silently when its
+new-host signal is withheld or an older purge deleted it before re-arm marks:
+without this, `diff` treats it as known forever. The purge resync's
+`reraise_held` runs the same selection beside the held marks.
 
 Agents read the passes through the `ctem` built-in group
 (`list_ctem_attack_surface_passes`, `dev-docs/ctem-cases.md` section 8.1); the

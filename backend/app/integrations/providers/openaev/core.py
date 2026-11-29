@@ -60,6 +60,7 @@ from ._common import (
     asset_group_not_found,
     count_scenario_injects,
     describe_filter_group,
+    extra_target_ids,
     fmt_asset_group_members,
     inject_targets_line,
     inventory_group_source_id,
@@ -70,6 +71,7 @@ from ._common import (
     tool_client,
     ui_tenant_id,
 )
+from .injects import stored_inject_input
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -1152,8 +1154,16 @@ def register_core(
         asset_group_ids: list[str] | None = None,
         content: str = "",
         expectations: list[str] | None = None,
+        keep_tag_rule_targets: bool = False,
     ) -> str:
-        """Add an inject (action step) to a scenario."""
+        """Add an inject (action step) to a scenario.
+
+        OpenAEV adds the asset groups of the tag rules matching the scenario's
+        tags to a created inject. When the caller asked for assets or asset
+        groups and the inject stores more, the exact lists are written back
+        through the inject update route and read back (xtm-one #2973), unless
+        *keep_tag_rule_targets* keeps OpenAEV's widened targets.
+        """
         body: dict[str, Any] = {
             "inject_title": title,
             "inject_description": description,
@@ -1230,8 +1240,69 @@ def register_core(
         data = resp.json()
         iid = data.get("inject_id", "unknown")
         lines = [f"Inject added to scenario {scenario_id}: [{title}] (Inject ID: {iid})"]
-        lines += [t for t in (targets_note, inject_targets_line(data), expectations_note) if t]
+        asked_assets = list(body["inject_assets"])
+        asked_groups = list(body["inject_asset_groups"])
+        added = extra_target_ids(data, asked_assets, asked_groups)
+        honour_note = ""
+        if added and not keep_tag_rule_targets and iid != "unknown":
+            data, honour_note = await _honour_asked_targets(scenario_id, str(iid), data, asked_assets, asked_groups)
+        lines += [
+            t
+            for t in (
+                targets_note,
+                inject_targets_line(data, asked_assets, asked_groups),
+                honour_note,
+                expectations_note,
+            )
+            if t
+        ]
         return "\n".join(lines)
+
+    async def _honour_asked_targets(
+        scenario_id: str,
+        inject_id: str,
+        created: dict[str, Any],
+        asked_assets: list[str],
+        asked_groups: list[str],
+    ) -> tuple[dict[str, Any], str]:
+        """Write the asked targets back over the tag-rule ones, then the stored answer.
+
+        OpenAEV's update route applies no tag rule, so the full stored inject is
+        sent back with only the asked relations replaced. Returns the inject to
+        report (the update's answer, else the create answer) and one line saying
+        what was removed or why nothing was.
+        """
+        removed = extra_target_ids(created, asked_assets, asked_groups)
+        changes: dict[str, Any] = {}
+        if asked_assets:
+            changes["inject_assets"] = asked_assets
+        if asked_groups:
+            changes["inject_asset_groups"] = asked_groups
+        url = f"{base_url}/api/scenarios/{scenario_id}/injects/{inject_id}"
+        kept = (
+            f"Warning: OpenAEV's tag rules added {', '.join(removed)} and the asked targets "
+            "could not be written back ({why}); the inject targets them. Update it with "
+            "manage_openaev_inject to remove them."
+        )
+        async with tool_client(hdrs, timeout=30) as client:
+            read, err = await scoped_safe_request(client, "get", url, _PROVIDER, "read inject", headers=hdrs)
+            if err or read is None:
+                return created, kept.format(why="the stored inject could not be read")
+            update, refusal = stored_inject_input(read.json(), changes)
+            if refusal:
+                return created, kept.format(why=refusal)
+            put, err = await scoped_safe_request(
+                client, "put", url, _PROVIDER, "update inject", headers=hdrs, json=update
+            )
+        if err or put is None:
+            return created, kept.format(why="the update failed")
+        stored = put.json()
+        if extra_target_ids(stored, asked_assets, asked_groups):
+            return stored, kept.format(why="the update still stores them")
+        return stored, (
+            f"Tag-rule targets removed to honour the asked targets: {', '.join(removed)} "
+            "(pass keep_tag_rule_targets=true to keep OpenAEV's tag rules)."
+        )
 
     # ── 19. Search injector contracts ─────────────────────────────────
 
@@ -2292,6 +2363,11 @@ def register_core(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Target asset group IDs",
+                    },
+                    "keep_tag_rule_targets": {
+                        "type": "boolean",
+                        "description": "Keep the asset groups OpenAEV's tag rules add beyond the asked targets",
+                        "default": False,
                     },
                     "content": {
                         "type": "string",
