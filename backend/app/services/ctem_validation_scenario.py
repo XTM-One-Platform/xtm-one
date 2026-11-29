@@ -313,7 +313,7 @@ def _intent(option: Mapping[str, Any]) -> str | None:
 
 
 def option_intent(option: Mapping[str, Any]) -> str | None:
-    """The intent of a gate option (:func:`_intent`), for the forbidden gate options of #2976 (pure)."""
+    """The intent of a gate option (:func:`_intent`), for the cleanup confirmation of #2976 (pure)."""
     return _intent(option)
 
 

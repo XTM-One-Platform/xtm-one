@@ -709,15 +709,14 @@ threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
 `identity_criticality`; #2129); the exclusions and accepted risks stay with
-Settings > Organization. `prioritization_policy.forbidden_gate_options` lists
-the decision gate options the organization forbids, by option key
-(`do_not_run`) or intent (`cleanup`, `manual`, `complete`): on every CTEM gate
-card (an ask keyed `ctem:...`, `work_item._complete_case_ask`) an agent option
-matching one is refused with a message naming the rule, a stock option the
-platform adds (the not-playable "Reject and clean up") is left out, and a
-grouped card offers no "Decline all" that would map to one
-(`ctem_gate_options`, `ctem_decision_groups.decline_key`). Whatever the
-setting, every cleanup option carries `confirm: true`. `enterprise_knowledge`
+Settings > Organization. Every option an agent writes on a CTEM gate card
+(an ask keyed `ctem:...`, `work_item._complete_case_ask`) is its own call,
+guided by its persona: reject and clean up, skip the validation, a ticket
+instead and do not run are never refused or dropped by the platform; every
+cleanup option carries `confirm: true` (`ctem_gate_options.confirm_cleanups`).
+The `prioritization_policy.forbidden_gate_options` setting of #2976 was
+withdrawn (29 Nov 2026): a stored value is read and ignored
+(`PrioritizationPolicy._drop_withdrawn_keys`). `enterprise_knowledge`
 is never paged as rows: without `query` the tool names each linked knowledge
 base and whether the caller can search it; with `query` it answers passages
 from the linked knowledge bases the person the turn acts for can read

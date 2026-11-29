@@ -2,7 +2,7 @@
 
 ``services/ctem_remediation_decision.py``: the expected-loss policy measures the
 case, never the nature of the action. An option that archives, decommissions or
-deletes (declared ``irreversible``, or read from its label) or that carries
+deletes (declared ``irreversible`` by the agent, never read from its label) or that carries
 ``preconditions`` waits whatever the approval threshold, a ``run`` pin or a
 pre-approved runbook; only the Full autonomous level lets it through, and the
 preconditions are still written on the case note and the ticket.
@@ -39,13 +39,14 @@ def test_an_irreversible_option_under_the_threshold_with_a_run_pin_waits() -> No
     assert "irreversible" in decision.case_reason and "threshold" not in decision.case_reason
 
 
-def test_an_archive_label_is_irreversible_without_the_agent_saying_so() -> None:
+def test_the_flag_is_the_agent_s_declaration_never_the_label() -> None:
     for label in ("Archive the repository", "Decommission the host", "Delete the stale bucket"):
         (option,) = rd.parse_options([{"key": "A", "label": label}])
-        assert option.irreversible and option.needs_person, label
-    (plain,) = rd.parse_options([TICKET])
-    assert not plain.irreversible and not plain.needs_person
-    assert _decide([ARCHIVE, TICKET]).waits
+        assert not option.irreversible and not option.needs_person, label
+        (declared,) = rd.parse_options([{"key": "A", "label": label, "irreversible": True}])
+        assert declared.irreversible and declared.needs_person, label
+    assert not _decide([ARCHIVE, TICKET], threshold=None).waits
+    assert _decide([{**ARCHIVE, "irreversible": True}, TICKET], threshold=None).waits
 
 
 def test_preconditions_with_no_threshold_wait_and_the_card_names_them() -> None:
@@ -58,7 +59,7 @@ def test_preconditions_with_no_threshold_wait_and_the_card_names_them() -> None:
 
 
 def test_a_preapproved_runbook_does_not_lift_the_wait() -> None:
-    option = {**ARCHIVE, "runbook": "archive-repo", "preapproved": True}
+    option = {**ARCHIVE, "irreversible": True, "runbook": "archive-repo", "preapproved": True}
     assert _decide([option, TICKET]).waits
 
 

@@ -7590,17 +7590,14 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
 
     if not ctem_gate_options.is_gate_key(correlation_key):
         return ask
-    # An option the organization forbids is refused, naming the rule (#2976).
-    forbidden = await ctem_gate_options.forbidden_gate_options(db) if ask.get("options") else []
-    ctem_gate_options.refuse_forbidden(ask, forbidden)
     # The assets line goes first, then the version match above it: the version match leads the card.
     ask = await ctem_case_assets.complete_gate_ask(db, correlation_key, ask)
     ask = await complete_gate_ask(db, correlation_key, ask)
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
     ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask)
-    # A stock option the organization forbids is never added; a cleanup always asks for a second click (#2976).
-    return ctem_gate_options.confirm_cleanups(ctem_gate_options.drop_forbidden(ask, forbidden))
+    # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
+    return ctem_gate_options.confirm_cleanups(ask)
 
 
 def _ux_review_of(correlation_key: object, title: object) -> dict[str, Any] | None:
