@@ -143,6 +143,8 @@ In XTM One mode, AI switched off included, every registered OpenAEV is checked e
 
 The figures marked (E) are defaults, changed like the OpenCTI ones, in the same **Module thresholds** block (keys `openaev.integration_silent_minutes` and `openaev.agents_offline_max_percent`).
 
+When OpenAEV sends its snapshot per tenant, each finding names its tenant: an injector silent in two tenants gives two findings, the agents are counted per tenant, and the evidence shows a **Tenant** row with the tenant name. The findings list can be filtered by tenant. An OpenAEV release that does not send tenants keeps one finding per integration for the whole platform.
+
 ## OpenCRQ checks
 
 In XTM One mode, AI switched off included, every registered OpenCRQ is checked every 5 minutes, with no enrolment, on the same rules as OpenCTI and OpenAEV: the heartbeat reads the registration, the job check reads the health snapshot OpenCRQ sends with its registration while it is under 15 minutes old. An OpenCRQ release that sends no snapshot is only checked for its heartbeat.
@@ -151,6 +153,8 @@ In XTM One mode, AI switched off included, every registered OpenCRQ is checked e
 |---|---|---|
 | Heartbeat | Critical | OpenCRQ has not registered for 15 minutes |
 | Job failing | Warning | The last run of a background job ended in the dead-letter queue (one finding per job) |
+
+When OpenCRQ reports its jobs per tenant, the job check gives one finding per job and tenant, and the evidence shows a **Tenant** row with the tenant name.
 
 ## Agent checks
 

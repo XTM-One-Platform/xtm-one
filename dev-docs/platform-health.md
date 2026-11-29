@@ -452,6 +452,23 @@ failing; 200 at most). The process states stay owed: they reach the parent proce
 are not a registration-time read. The OpenCRQ push PR adds `health` to
 `buildRegistrationBody`. Owed: version and licence row.
 
+### 4.6 Tenants on OpenAEV and OpenCRQ findings (#2992)
+
+OpenAEV and OpenCRQ are multi-tenant; one registration covers every tenant. Additive keys of
+format 1 (`snapshots.py`, same `schema_version`): each `integrations` and `jobs` entry may
+carry `tenant_id` and `tenant_name` (the name falls back to the id), and `agents` may carry
+`tenants: [{tenant_id, tenant_name, total, offline}]` (200 at most). The checks then read one
+entry per tenant: `tenant_id` joins the subject (`{registration_id, tenant_id,
+integration_id}`, `{registration_id, tenant_id, job}`, `{registration_id, tenant_id}` for the
+agents), so the same injector silent in two tenants gives two findings and a renamed tenant
+keeps its finding; the name is the `tenant` evidence value, the only tenant value a reader is
+shown (`snapshots.tenant_subject`, `snapshots.tenant_evidence`). `agents_offline` reads
+`agents.tenants` when present, the platform totals otherwise. A module sending no tenant
+gives the subjects of before, so nothing is duplicated or reopened on upgrade. The findings
+list (`GET /api/v1/health/findings`) takes a repeated `tenant` filter on that name and answers
+`tenants`, the names the other filters match, for the Tenant filter of the page. Pinned by
+`tests/test_health_tenant_findings.py`.
+
 ## 5. Data acquisition
 
 | Option | For | Against |
