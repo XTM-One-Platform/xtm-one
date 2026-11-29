@@ -2353,6 +2353,10 @@ async def create_work_item(
             from app.services import ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
+            # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
+            from app.services.ctem_card_quality import refuse_low_quality
+
+            refuse_low_quality(key, structured_ask)
             # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
             gate_warning = await ctem_gate_order.mobilize_before_review_warning(
                 db, key, needs_human, user_id=user_uuid, workspace_id=workspace_id
@@ -2883,6 +2887,10 @@ async def update_work_item(
                     waiting=bool(stored_human) and item.status not in WORK_ITEM_TERMINAL_STATUSES,
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
+                # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
+                from app.services.ctem_card_quality import refuse_low_quality
+
+                refuse_low_quality(item.correlation_key, new_ask)
             if needs_human and not stored_human:
                 # The order of the decisions is the agent's call (#1675): a warning, never a refusal.
                 gate_warning = await ctem_gate_order.mobilize_before_review_warning(

@@ -1,11 +1,13 @@
-"""A tenant-wide OpenCRQ rating the agent declares waits for a person; the rest is persona guidance (#2937).
+"""A policy decision never writes a tenant-wide OpenCRQ rating nor closes a control_decay case unproven (#2937).
 
-- ``services/ctem_remediation_decision.py``: an option the agent declares
-  ``tenant_wide`` waits for a person whatever the pin and the approval
-  threshold. The flag is the agent's own judgment: the label is never read.
-- ``services/ctem_cases.py`` ``check_transition``: closing a ``control_decay``
-  case is the agent's call, guided by its persona (a validation first, or
-  ``ctem.close_without_retest``); no refusal by trigger path (withdrawn 29 Nov 2026).
+- ``services/ctem_remediation_decision.py``: an option whose effect reaches past
+  the case (``tenant_wide``, declared by the agent) waits for a person whatever
+  the pin and the approval threshold; a label recording a control capability in
+  OpenCRQ without the flag is refused with its fix, never flagged in the
+  agent's place and never forbidden (#3024).
+- ``services/ctem_cases.py`` ``check_transition``: an agent resolves a
+  ``control_decay`` case only on a passing validation reference or an answered
+  ``ctem.close_without_retest``; a person's own move and ``not_relevant`` stay.
 """
 
 from __future__ import annotations
@@ -57,10 +59,26 @@ def test_the_flag_set_by_the_agent_waits_too() -> None:
     assert rd.decide(options, "A", gate_waits=False, gate_by="pin run", approval_threshold=None).waits
 
 
-def test_the_label_never_sets_the_flag() -> None:
-    options = _options(tenant_wide=False)
-    assert not options[0].tenant_wide
-    assert not rd.decide(options, "A", gate_waits=False, gate_by="pin run", approval_threshold=None).waits
+@pytest.mark.parametrize(
+    ("label", "wide"),
+    [
+        ("Record the control in OpenCRQ", True),
+        ("Rate the capability in OpenCRQ at L1", True),
+        ("Record the control on the case's scope in OpenCRQ", False),
+        ("Run the validation scenario on the asset", False),
+    ],
+)
+def test_the_label_names_a_capability_write(label: str, wide: bool) -> None:
+    assert rd.names_capability_write(label) is wide
+
+
+def test_a_capability_write_label_without_the_flag_is_refused_with_its_fix() -> None:
+    with pytest.raises(rd.DecisionInputError, match="declare tenant_wide") as exc:
+        _options(tenant_wide=False)
+    assert "The option itself is allowed" in str(exc.value)
+    # Never set in the agent's place: a label naming the case's scope stays case-bounded.
+    (scoped,) = rd.parse_options([{"key": "A", "label": "Record the control on the case's scope in OpenCRQ"}])
+    assert not scoped.tenant_wide
 
 
 def test_a_case_bounded_option_keeps_today_s_policy() -> None:
@@ -83,21 +101,32 @@ def _resolve(**kw: object) -> None:
         "owner_user_id": None,
         "evidence": "two CI workflow files exist",
         "now": NOW,
+        "trigger_path": "control_decay",
     }
     base.update(kw)
     cc.check_transition(**base)  # type: ignore[arg-type]
 
 
-def test_an_agent_resolving_a_case_with_evidence_is_never_refused_by_trigger_path() -> None:
-    _resolve()
+def test_an_agent_cannot_resolve_a_control_decay_case_on_declared_evidence() -> None:
+    with pytest.raises(cc.CaseRuleError, match="control_decay"):
+        _resolve()
+
+
+def test_a_passing_validation_resolves_it() -> None:
     _resolve(validations=[{"result": "passed"}])
+
+
+def test_an_answered_close_without_retest_resolves_it() -> None:
+    _resolve(close_without_retest_answered=True)
+
+
+def test_a_person_and_not_relevant_keep_their_way() -> None:
     _resolve(actor_kind="user")
+    _resolve(resolution_kind="not_relevant")
 
 
-def test_a_validation_plan_still_needs_its_validation() -> None:
-    with pytest.raises(cc.CaseRuleError, match="validation plan"):
-        _resolve(validation_plan=True)
-    _resolve(validation_plan=True, close_without_retest_answered=True)
+def test_another_trigger_path_is_unchanged() -> None:
+    _resolve(trigger_path="new_vulnerability")
 
 
 def test_the_seeded_text_no_longer_resolves_on_approval() -> None:

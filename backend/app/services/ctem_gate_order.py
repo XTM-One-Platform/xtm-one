@@ -53,8 +53,9 @@ MOBILIZE_PREREQUISITES: tuple[str, ...] = ("ctem.analyst_review", "ctem.validati
 #: The gate keys of builtin_agents.CTEM_*_GATE_PREFIXES the case page does not draw.
 _EXTRA_GATE_PREFIXES: tuple[str, ...] = ("ctem:f1:launch:",)
 _RUN_POINTER = re.compile(
-    r"\b(?:see|read|open|check|look at|refer to|details in)\s+(?:the\s+|this\s+|that\s+)?"
-    r"(?:agent\s+|assignment\s+|loop\s+)?(?:run|trace|transcript)\b",
+    r"\b(?:see|read|open|check|view|consult|look at|look in|refer to|details in|more in|full detail in)\s+"
+    r"(?:the\s+|this\s+|that\s+|its\s+|my\s+)?(?:agent(?:'s)?\s+|assignment\s+|loop\s+|run\s+)?"
+    r"(?:run|trace|transcript|logs?|conversation|chat|output)\b",
     re.I,
 )
 
