@@ -210,6 +210,57 @@ def _body_is_command_based(body: dict) -> bool:
     return any(body.get(k) for k in _COMMAND_PAYLOAD_KEYS)
 
 
+#: The finding types that settle a VULNERABILITY expectation in OpenAEV (#3027).
+_VULNERABILITY_FINDING_TYPES = frozenset({"cve", "vulnerability"})
+
+
+def _declares_vulnerability(action: dict) -> bool:
+    """True when the action (body or read-back) declares the VULNERABILITY expectation."""
+    expectations = action.get("action_expectations")
+    return isinstance(expectations, list) and any(
+        str(value).strip().upper() == "VULNERABILITY" for value in expectations
+    )
+
+
+def _vulnerability_findings_count(action: dict) -> int:
+    """Count the finding elements of type ``cve`` or ``vulnerability`` (#3027).
+
+    OpenAEV settles a VULNERABILITY expectation only from such a finding. A
+    command that prints its verdict with no parser leaves the expectation empty
+    until the expiration sweep, which scores silence as SUCCESS "Not
+    vulnerable": every exposed host reads clean.
+    """
+    count = 0
+    parsers = action.get("action_output_parsers")
+    if not isinstance(parsers, list):
+        return 0
+    for parser in parsers:
+        elements = parser.get("output_parser_contract_output_elements") if isinstance(parser, dict) else None
+        if not isinstance(elements, list):
+            continue
+        for element in elements:
+            if (
+                isinstance(element, dict)
+                and element.get("contract_output_element_is_finding") is True
+                and str(element.get("contract_output_element_type") or "").strip().lower()
+                in _VULNERABILITY_FINDING_TYPES
+            ):
+                count += 1
+    return count
+
+
+#: The refusal of a vulnerability check that cannot produce its finding (#3027).
+VULNERABILITY_PARSER_REQUIRED = (
+    "a command action that declares the VULNERABILITY expectation must carry a "
+    "'cve' (or 'vulnerability') finding parser: without one OpenAEV never settles "
+    "the expectation from the output, and its expiration scores every host 'Not "
+    "vulnerable', the exposed ones included. Pass the 'findings' param with a regex "
+    "on the line the payload prints for an exposed host, capturing the CVE id, e.g. "
+    'findings=[{"type": "cve", "regex": "RESULT=VULNERABLE.*?(CVE-\\\\d{4}-\\\\d{4,})"}] '
+    "(the payload prints the CVE id on that line)."
+)
+
+
 def _is_unknown_filter_error(err: str) -> bool:
     """True when OpenAEV rejected a search because a filter key is not indexed.
 
@@ -875,6 +926,14 @@ def register(
                     "the copy produces no findings (no REGEX output parser landed)",
                     current,
                 )
+            if _declares_vulnerability(current) and _vulnerability_findings_count(current) < 1:
+                return (
+                    False,
+                    "the copy declares VULNERABILITY but produces no 'cve' or "
+                    "'vulnerability' finding, so OpenAEV would score every host "
+                    "'Not vulnerable' at expiry",
+                    current,
+                )
             tags = [str(t) for t in (current.get("action_tags") or [])]
             if ai_tag_id and tags and ai_tag_id not in tags:
                 return False, "the 'ai generated' tag did not land", current
@@ -1268,6 +1327,15 @@ def register(
                     "expectation test (measured by a security platform, not a "
                     "parser) is exempt - and that is not a command payload."
                 )
+            # Vulnerability-check gate (#3027), every caller: a command that
+            # declares VULNERABILITY and carries no cve/vulnerability finding
+            # parser is scored 'Not vulnerable' on every host at expiry.
+            if (
+                _body_is_command_based(body)
+                and _declares_vulnerability(body)
+                and _vulnerability_findings_count(body) < 1
+            ):
+                return "Refused to create the action: " + VULNERABILITY_PARSER_REQUIRED
             # Stamp the AI-provenance tag so every authored action is traceable
             # in the Threat Arsenal UI without the agent having to resolve and
             # pass a tag id itself. Deterministic + additive: it never replaces
@@ -1327,6 +1395,12 @@ def register(
             merged, merr = _merge_update_body(current_resp.json(), body)
             if merr:
                 return merr
+            if (
+                _body_is_command_based(merged)
+                and _declares_vulnerability(merged)
+                and _vulnerability_findings_count(merged) < 1
+            ):
+                return "Refused to update the action: " + VULNERABILITY_PARSER_REQUIRED
             resp, err = await _api(
                 base_url, headers, "put", f"{_ARSENAL}/{action_id}",
                 "update threat arsenal action", json=merged,
