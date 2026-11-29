@@ -779,17 +779,6 @@ export interface GeneralAssistantConfig {
   music_provider?: string | null;
   music_provider_id?: string | null;
   music_model?: string | null;
-  /** The fallback of each media kind: serves a generation once when its model fails; unset = the error. */
-  image_fallback_provider_id?: string | null;
-  image_fallback_model?: string | null;
-  /** Video's fallbacks, in order; Settings edits the first, a longer stored list is kept. */
-  video_fallback_models?: string[];
-  speech_fallback_provider_id?: string | null;
-  speech_fallback_model?: string | null;
-  /** A voice of the speech fallback; unset, its counterpart of the default voice, else its first voice. */
-  speech_fallback_voice?: string | null;
-  music_fallback_provider_id?: string | null;
-  music_fallback_model?: string | null;
   /** Lightweight LLM for evaluating mandatory transfer routing conditions. */
   routing_model: string | null;
   routing_provider_id: string | null;
@@ -6045,7 +6034,7 @@ interface CtemBriefingFinding {
   detail?: string;
   recommendation?: string;
   severity: "critical" | "high" | "medium" | "low" | "info";
-  source: "opencti" | "openaev" | "both";
+  source: "opencti" | "openaev" | "both" | "ctem_case";
   /** Optional concrete source the agent cited: the specific OpenCTI/OpenAEV
    *  entity, with a deep link. May be absent (no single linkable source). */
   source_ref?: { label?: string; url?: string };

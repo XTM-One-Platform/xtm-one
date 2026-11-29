@@ -2118,6 +2118,7 @@
   "Copy {field}": "Copy {field}",
   "Corrections you can apply before importing:": "Corrections you can apply before importing:",
   "Correlated": "Correlated",
+  "CTEM case": "CTEM case",
   "Correlation key prefix": "Correlation key prefix",
   "Corroborated": "Corroborated",
   "Cost": "Cost",
@@ -22447,12 +22448,6 @@
   "Cannot send: the platform email (SMTP) is not configured.": "Cannot send: the platform email (SMTP) is not configured.",
   "Off: turn it on in Status, at the top.": "Off: turn it on in Status, at the top.",
   "Turn on the analysis": "Turn on the analysis",
-  "Fallback Voice": "Fallback Voice",
-  "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.": "Serves a generation once when its model fails (provider error, quota, model no longer served). None keeps the error.",
-  "Fallback: {model} ({provider})": "Fallback: {model} ({provider})",
-  "Fallback: {model}": "Fallback: {model}",
-  "Then, in order (set through the API, kept): {models}": "Then, in order (set through the API, kept): {models}",
-  "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.": "The voice a whole narration switches to when the speech model fails. Default: the counterpart of the video's voice, else the first voice.",
   "Webhook created on {target}. Waiting for its first delivery.": "Webhook created on {target}. Waiting for its first delivery.",
   "Send a test delivery from one of its webhooks below, then check again.": "Send a test delivery from one of its webhooks below, then check again.",
   "Not found on GitHub": "Not found on GitHub",
@@ -22467,8 +22462,6 @@
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
   "Remove the webhook": "Remove the webhook",
   "The webhook is deleted on GitHub and its events stop reaching {platform}.": "The webhook is deleted on GitHub and its events stop reaching {platform}.",
-  "{model} is already the default model: pick another fallback, or None.": "{model} is already the default model: pick another fallback, or None.",
-  "{model} is no longer offered by its provider: pick one the list offers.": "{model} is no longer offered by its provider: pick one the list offers.",
-  "The models of {provider} could not be read to check this fallback: try again, or pick another.": "The models of {provider} could not be read to check this fallback: try again, or pick another.",
-  "The provider of this fallback is no longer configured: pick another fallback model.": "The provider of this fallback is no longer configured: pick another fallback model."
+  "Add an integration": "Add an integration",
+  "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed.": "Another integration of this source also receives {targets}: each alert is recorded once, but one of the two webhooks can be removed."
 }
