@@ -92,13 +92,13 @@ export function CaseRisk({ risk }: { risk: CtemCaseRisk | null | undefined }) {
               />
             </div>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-default-secondary">
-              <span data-testid="ctem-case-risk-currency">{t_i18n("In {currency}, as OpenCRQ priced them", { currency: priced.currency })}</span>
+              <span data-testid="ctem-case-risk-currency">{t_i18n("In {currency}, as OpenCRQ priced them", { currency: priced.currency ?? "" })}</span>
               {href && (
                 <a
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-default hover:underline"
+                  className="inline-flex items-center gap-1 font-medium hover:underline"
                   data-testid="ctem-case-risk-scenario-link"
                 >
                   {t_i18n("Open the scenario in OpenCRQ")}
