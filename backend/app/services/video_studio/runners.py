@@ -2663,6 +2663,16 @@ async def _padded(take: dict, seconds: float, workdir: Path) -> tuple[str, Any]:
     return path, MusicResult(b"", "audio/wav", notes=[note])
 
 
+async def _composed_with_fallback(provider: Any, request: Any, *, user_id: object, provider_id: object) -> Any:
+    """The take of *request* (``music.generate_with_fallback``), its result carrying the model that served it."""
+    from app.services.video_studio import music
+
+    made, fallback = await music.generate_with_fallback(provider, request, user_id=user_id, provider_id=provider_id)
+    if fallback:
+        made.served_model = fallback
+    return made
+
+
 async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None) -> JobOutcome:
     import math
     import time
@@ -2725,7 +2735,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
     elif extending is not None:
         made_by = _extended(provider, request, extending, Path(workdir))
     else:
-        made_by = music.generate(provider, request)
+        # The platform's music fallback serves a composition its model could not (#3020).
+        made_by = _composed_with_fallback(provider, request, user_id=user_id, provider_id=params.get("provider_id"))
     composing = asyncio.create_task(made_by)
 
     async def ended_without(reason: str, **changes: Any) -> None:
@@ -2775,6 +2786,10 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             # The extended take holds the kept take's head: the kept take's own file goes now.
             replaced.append(str(extending["file_id"]))
         params["notes"] = made.notes
+        if served := made.served_model:
+            # Made on the fallback (#3020): the track names the model that composed it, its asked one kept.
+            params["fallback_from"] = request.model
+            await jobs.mark("music", music_id, model=served)
         if made.description:
             params["description"] = made.description
         await jobs.mark(

@@ -147,6 +147,36 @@ async def resolve_fallback(
     return choice, target
 
 
+async def speak_with_fallback(db: Any, target: Any, request: Any, *, user_id: object) -> tuple[Any, Any]:
+    """*request* (``speech.SpeechRequest``) spoken on *target*, else on the platform's speech fallback (#3020).
+
+    ``(result, the SpeechTarget that spoke)``. The fallback speaks with its own
+    voice (the fallback voice, else its model's): a voice of the failed model is
+    never sent to it. Raises the first failure when no fallback serves.
+    """
+    from dataclasses import replace
+
+    try:
+        return await target.provider.synthesize_speech(request), target
+    except Exception as exc:
+        if not is_fallback_failure(exc):
+            raise
+        found = await resolve_fallback(
+            db, SPEECH, user_id=user_id, failed_model=target.model, failed_provider_id=getattr(target.config, "id", None)
+        )
+        if found is None:
+            raise
+        _choice, fallback = found
+        try:
+            spoken = await fallback.provider.synthesize_speech(
+                replace(request, model=fallback.model, voice=fallback.voice)
+            )
+        except Exception as fb_exc:
+            logger.warning("Speech fallback %s failed too: %s", fallback.model, format_exception_message(fb_exc))
+            raise exc from None
+        return spoken, fallback
+
+
 def served_note(served: str, default: str | None) -> str:
     """What a generation made on the fallback says: ``made on fallback <model> (<default> unavailable)``."""
     return f"made on fallback {served} ({default or 'the default model'} unavailable)"

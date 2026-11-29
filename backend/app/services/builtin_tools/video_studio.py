@@ -3442,7 +3442,16 @@ def build_video_studio_tools(
 
                 info = await encoder.probe(path)
             except Exception as exc:
-                return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
+                # The platform's speech fallback speaks a preview its model could not (#3020).
+                fallen = await _preview_on_fallback(exc, target, user.id, spoken_text, style, speed, path, lexicon)
+                if fallen is None:
+                    return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
+                failed_model = target.model
+                target, chosen, notes, info = fallen
+                voice = None
+                from app.llm.media_fallback import served_note
+
+                notes = [*notes, f"The preview was {served_note(target.model, failed_model)}."]
             readings, checked = await _heard_back(spoken_text, path, lexicon, transcriber, unheard)
             row = (
                 None
@@ -3483,6 +3492,37 @@ def build_video_studio_tools(
             f"{audio}. " + "".join(f"{note} " for note in notes) + advice + said + f"\n{checked}",
             files=[FileRef.from_attachment(row)] if row is not None else None,
         )
+
+    async def _preview_on_fallback(
+        failure: BaseException, failed: Any, uid: Any, text: str, style: Any, speed: Any, path: str, lexicon: Any
+    ) -> tuple[Any, Any, list, Any] | None:
+        """The preview spoken on the platform's speech fallback after *failure*: ``(target, voice, notes, probe)``."""
+        from app.llm.media_fallback import SPEECH, is_fallback_failure, resolve_fallback
+        from app.services.video_studio import encoder
+
+        if not is_fallback_failure(failure):
+            return None
+        async with async_session() as session:
+            found = await resolve_fallback(
+                session, SPEECH, user_id=uid, failed_model=failed.model, failed_provider_id=failed.config.id
+            )
+        if found is None:
+            return None
+        fallback = voice_providers.detached(found[1])
+        try:
+            chosen, notes = await voice_providers.synthesize(
+                fallback,
+                text=text,
+                voice=fallback.voice,
+                style=style,
+                speed=float(speed or 1.0),
+                out_path=path,
+                lexicon=lexicon,
+            )
+            return fallback, chosen, list(notes), await encoder.probe(path)
+        except Exception as exc:
+            logger.warning("Speech fallback %s failed too: %s", fallback.model, format_exception_message(exc))
+            return None
 
     async def _transcriber(session: Any, uid: Any) -> tuple[Any, str | None]:
         """What hears a preview back, or why nothing does."""

@@ -644,6 +644,17 @@ class VoiceChange:
         )
 
 
+def model_unavailable(spoken: Any) -> bool:
+    """Whether *spoken* failed because its speech model could not serve any take (#3020), not on what it said."""
+    attempts = list(getattr(spoken, "attempts", None) or [])
+    return (
+        getattr(spoken, "status", None) == FAILED
+        and not getattr(spoken, "path", None)
+        and bool(attempts)
+        and all(a.model_unavailable for a in attempts)
+    )
+
+
 @dataclass
 class Attempt:
     voice: str
@@ -677,6 +688,9 @@ class Attempt:
     speed: float | None = None
     #: The terms it said in another context, heard wrong in two takes before it (``lexicon.REFRAMED``).
     reframed: tuple[str, ...] = ()
+    #: The speech model itself could not serve the take (``media_fallback.is_fallback_failure``): the render may
+    #: make its whole narration on the platform's speech fallback (#3020).
+    model_unavailable: bool = False
 
     @property
     def passed(self) -> bool:
@@ -1140,7 +1154,10 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
                 speaker, line, voice_name, speed, path, fresh=fresh, level=level, reframe=reframe
             )
         except Exception as exc:
+            from app.llm.media_fallback import is_fallback_failure
+
             attempt.path, attempt.error = None, format_exception_message(exc)
+            attempt.model_unavailable = is_fallback_failure(exc)
             return None
         spoken_notes = [*spoken_notes, *rendition.notes(_model_of(speaker.target))]
         notes.extend(note for note in spoken_notes if note not in notes)

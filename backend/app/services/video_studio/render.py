@@ -105,7 +105,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -115,6 +115,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
+from app.llm import media_fallback
 from app.llm.identity import bind_llm_caller
 from app.models.user import User
 from app.models.video_studio import (
@@ -492,6 +493,9 @@ class _Media:
         self.spoken: list[voice_check.SpokenSegment] = []
         #: What spoke them: what speaks a drifted take again (:func:`_retake_drifted`); ``None`` with no voice.
         self.speaker: voice_check.Speaker | None = None
+        #: ``(the speech fallback that narrated, the model that could not)`` when the whole narration was made on the
+        #: platform's speech fallback (#3020); ``None`` on the video's own model.
+        self.served_voice: tuple[str, str] | None = None
         #: The narrations as written (``voice.lines_of``) and the lexicon they are said with.
         self.lines: list[voice.Line] = []
         self.lexicon: Any = None
@@ -1770,8 +1774,11 @@ async def _gather_media(
             origin=origin,
         )
         media.speaker = speaker
-        for index, line in enumerate(lines):
-            kept = (keep or {}).get(line.scene_id)
+        fallen_to = None
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
             spoken = (
                 await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
@@ -1781,9 +1788,55 @@ async def _gather_media(
             )
             if spoken is None:
                 spoken = await voice_check.speak_checked(speaker, line, workdir=str(workdir))
+            if fallen_to is None and voice_check.model_unavailable(spoken):
+                # The narration model cannot serve (#3020): the WHOLE narration is made on the platform's speech
+                # fallback, so one render never mixes two voices; the lines spoken so far are spoken again.
+                fallen_to = await _narration_fallback(user.id, target)
+                if fallen_to is not None:
+                    speaker = voice_check.Speaker(
+                        fallen_to,
+                        spec.voiceover,
+                        refs["transcriber"],
+                        refs["unchecked_reason"],
+                        lexicon=media.lexicon,
+                        origin=origin,
+                    )
+                    media.speaker = speaker
+                    media.spoken.clear()
+                    media.plan.voices.clear()
+                    media.voice_paths.clear()
+                    media.served_voice = (fallen_to.model, target.model)
+                    media.notes.append(f"The narration was {media_fallback.served_note(fallen_to.model, target.model)}.")
+                    index = 0
+                    continue
             _place_narration(media, spoken, forced=forced)
-            await progress(6 + int(6 * (index + 1) / len(lines)), "Voice-over (spoken and heard back)")
+            index += 1
+            await progress(6 + int(6 * index / len(lines)), "Voice-over (spoken and heard back)")
     return media
+
+
+async def _narration_fallback(user_id: object, failed: Any) -> Any:
+    """The ``router.SpeechTarget`` of the platform's speech fallback for a render whose narration model failed (#3020).
+
+    Its fallback voice, else the voice of the video mapped to its gender-preserving counterpart when the fallback
+    model lists it (``voice.resolve``'s map), else the model's own; ``None`` when no fallback serves.
+    """
+    async with async_session() as db:
+        found = await media_fallback.resolve_fallback(
+            db,
+            media_fallback.SPEECH,
+            user_id=user_id,
+            failed_model=failed.model,
+            failed_provider_id=getattr(failed.config, "id", None),
+        )
+    if found is None:
+        return None
+    choice, target = found
+    if not choice.voice and failed.voice:
+        mapped = voice.VOICE_COUNTERPARTS.get(str(failed.voice).casefold())
+        if mapped:
+            target = replace(target, replaces=(str(failed.voice), mapped))
+    return voice.detached(target)
 
 
 def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool) -> None:
@@ -4821,6 +4874,11 @@ async def _run_render(
                 "encoded_as": encoded_as,
             }
             media.notes.extend(voice_recheck.fallback_notes(played["fallbacks"]))
+        if media.served_voice is not None and played is not None:
+            # The model that actually narrated (#3020), informative: no re-render follows from it. A scene preview
+            # says it in its notes alone.
+            served, unavailable = media.served_voice
+            played["speech_served_by"] = {"model": served, "fallback_from": unavailable}
         kept_until = None
         if checks_failed and played is not None:
             # Failed at a check stage after its drawing: its frames stay for the next render of the revision.
