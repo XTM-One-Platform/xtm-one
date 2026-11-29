@@ -150,6 +150,11 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, redis: _Redis, seen: dict[str,
     monkeypatch.setattr(purge, "_announce", _noop)
     monkeypatch.setattr(purge, "_hold_recompute", _noop)
     monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+
+    async def _no_hand_made_cases(_sessions: Any) -> dict[str, Any]:
+        return {"manual_cases_kept": 0, "manual_case_signals_kept": 0, "kept_case_ids": []}
+
+    monkeypatch.setattr(purge, "keep_manual_cases", _no_hand_made_cases)
     monkeypatch.setattr(ctem_signal_resync, "reraise_held", _reraise)
 
     order: list[str] = seen.setdefault("order", [])

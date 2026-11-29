@@ -534,7 +534,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_TOOL,
             description=(
-                "Destructive: purge all CTEM signals and cases. "
+                "Destructive: purge signals, non-manual cases. "
                 "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
                 "module_artifacts remove: drops unedited."
             ),

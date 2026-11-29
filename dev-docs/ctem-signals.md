@@ -844,7 +844,21 @@ purge. `purge.counts.manual_kept`, then `manual_replayed`,
 replayed, before the refused signals (#2959), and again on the resync step when
 the job resyncs; what is left the background pass replays. With
 `keep_manual` false they are dropped and `purge.counts.manual_dropped` says
-how many. `purge.removed_case_ids` lists the deleted case ids by trigger path
+how many.
+
+**Cases made by hand (#3114).** With `keep_manual` true, a case a person or an
+agent made by hand (`create_ctem_case`, a split: a `created` event to `manual`)
+is never purged: it keeps its id, ticket, validations, owner, due date, SLA and
+history. Before the delete, every signal it holds (a `signal` member, whatever its
+provider) is pointed at that case and left in place, so the delete of the
+automatic case it was split from never releases it, and a resync or a live
+delivery of the same object meets the same row (same recorder and dedupe key)
+instead of opening a new case. Those signals are neither deleted nor snapshotted:
+`manual_kept` and `manual_replayed` count only the manual signals of other cases.
+`purge.counts.manual_cases_kept` and `manual_case_signals_kept` say how many,
+`purge.kept_case_ids` lists the kept cases (at most 500); the live counts
+(`GET /ctem-signals/purge`) leave them out. With `keep_manual` false these cases
+are deleted and tombstoned like the others. `purge.removed_case_ids` lists the deleted case ids by trigger path
 (at most 500 per path; `counts.cases` is the total). Every deleted case keeps
 its tombstone (`ctem_case_delete.deleted_case_answer`, its title and path
 included), answered by id or by an 8+ character prefix on every case tool.
