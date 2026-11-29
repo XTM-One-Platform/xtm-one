@@ -178,7 +178,7 @@ def _stub_steps(monkeypatch: pytest.MonkeyPatch, called: list[str], seen: dict[s
 
         return _run
 
-    async def _world(sessions: Any, *, windows: Any) -> dict[str, Any]:
+    async def _world(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         called.append("world")
         seen["world"] = windows
         return {"vulnerability": {**resync._route("vulnerability", windows), "recorded": 1}}

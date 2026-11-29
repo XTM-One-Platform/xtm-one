@@ -360,7 +360,7 @@ async def test_the_step_reports_every_route_and_survives_a_failed_one(monkeypatc
 
         return _run
 
-    async def _world(sessions: Any, *, windows: Any) -> dict[str, Any]:
+    async def _world(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         return {"vulnerability": {**resync._route("vulnerability", windows), "recorded": 4}}
 
     async def _boom(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
