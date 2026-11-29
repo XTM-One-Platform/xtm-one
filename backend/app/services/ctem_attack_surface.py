@@ -630,7 +630,7 @@ async def _previous_pass(db: AsyncSession, organization_id: uuid.UUID) -> Previo
     return PreviousPass(at=at, statuses={str(k): str(v) for k, v in (row.statuses or {}).items()})
 
 
-def _kept_for_path(excluded: dict[str, set[tuple[str, str]]], path: str, providers: Iterable[str]) -> bool:
+def _kept_for_path(excluded: dict[str, set[tuple[str, ...]]], path: str, providers: Iterable[str]) -> bool:
     """Whether a finding seen by *providers* is recorded on *path*: at least one of them is not excluded
     from it (#1445). A host no provider of the pass is named for keeps the old behaviour."""
     off = excluded.get(path, set())
@@ -698,7 +698,7 @@ async def run_pass(
     from app.services.ctem_signal_sources import parse_excluded
 
     seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
-    counts: dict[str, int] = {"observed": len(observations), "recorded": 0}
+    counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
     pending = await _record_findings(
         db,
         organization_id=organization_id,
@@ -741,7 +741,7 @@ async def _record_findings(
     rows: dict[str, CtemSurfaceObservation],
     provider: str,
     at: datetime,
-    excluded: dict[str, set[tuple[str, str]]],
+    excluded: dict[str, set[tuple[str, ...]]],
     seen_by: dict[str, list[str]],
     counts: dict[str, int],
 ) -> Any:

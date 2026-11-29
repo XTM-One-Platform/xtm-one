@@ -84,7 +84,8 @@ async def test_baseline_findings_keep_only_the_hosts_the_latest_pass_saw(monkeyp
     seen = _Rows(NOW)
     aged = _Rows(NOW - timedelta(days=3))
     aged.host = "aged.corp.example"
-    found = await surface.baseline_findings(None, None, profile, rows={"a": seen, "b": aged})  # type: ignore[arg-type]
+    rows: Any = {"a": seen, "b": aged}
+    found = await surface.baseline_findings(None, None, profile, rows=rows)  # type: ignore[arg-type]
     assert [f.host for f in found] == ["old.corp.example"]
 
 
@@ -95,7 +96,8 @@ async def test_no_committed_pass_means_no_baseline_drift(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(surface, "_previous_pass", _none)
     profile = type("P", (), {"owned_domains": ["corp.example"], "address_ranges": [], "assets_exposure": []})()
-    assert await surface.baseline_findings(None, None, profile, rows={"a": _Rows(NOW)}) == []  # type: ignore[arg-type]
+    rows: Any = {"a": _Rows(NOW)}
+    assert await surface.baseline_findings(None, None, profile, rows=rows) == []  # type: ignore[arg-type]
 
 
 # ── Shodan paging ─────────────────────────────────────────────────────────
