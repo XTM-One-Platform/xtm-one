@@ -113,7 +113,11 @@ function SwitchLine({
       ) : (
         <SettingsReadField label={label} info={info} value={checked ? t_i18n("On") : t_i18n("Off")} />
       )}
-      {status ? <p className="px-3 content-compact text-default-secondary" data-testid={`${testId}.status`}>{status}</p> : null}
+      {status ? (
+        <p className={cn("content-compact text-default-secondary", !editing && "px-3")} data-testid={`${testId}.status`}>
+          {status}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -138,7 +142,7 @@ export function HealthStatusBlock({ draft, editing, onChange }: BlockProps) {
         title={t_i18n("Status")}
         hint={t_i18n("Every switch of Platform Health, and why it cannot run when something is missing. Their settings are in the groups below.")}
       />
-      <div className="grid grid-cols-1 gap-3 rounded-sm bg-elevation-default p-3.5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 rounded-sm bg-elevation-default p-3.5 md:grid-cols-2 md:gap-x-10">
         <SwitchLine
           anchor={HEALTH_SWITCH_ANCHORS.xtmOne}
           testId="health.status.xtm-one"
