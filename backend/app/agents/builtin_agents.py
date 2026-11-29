@@ -360,6 +360,15 @@ _STAGE_ASSESSMENT_SCHEMA: dict = {
             "properties": {
                 "opencti": {"type": "boolean"},
                 "openaev": {"type": "boolean"},
+                "unread": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Products whose tools are held but could not be read this run "
+                        "(group not loaded, or a failed read), each as 'product: error'. "
+                        "Unread is not 'not connected'."
+                    ),
+                },
             },
             "required": ["opencti", "openaev"],
         },
@@ -481,6 +490,11 @@ def _stage_persona(d: dict) -> str:
         "full scope for this user.\n"
         "5. Every count you write in the headline or the assessment equals the "
         "number of items you list (six techniques written, six named).\n"
+        "6. A product whose tool group is offered through load_tools IS "
+        "connected: load that group before setting its coverage flag to false. "
+        "A held group you did not load, or a read that failed, goes to "
+        "coverage.unread with the error text after the product name, never a bare false, "
+        "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
@@ -516,7 +530,9 @@ def _stage_prompt(d: dict) -> str:
         "score_read, the 1-3 key_metrics that matter (with real values), and ONE "
         "specific, prioritized recommended_action a team can act on this week "
         "(name the asset / CVE / actor / narrative where possible). Set "
-        "`coverage` to which products returned data. Every count written in "
+        "`coverage` to which products returned data; load a product's tool "
+        "group before calling it not connected, and put a held product you "
+        "could not read in coverage.unread with the error. Every count written in "
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + " Output only the JSON object."
