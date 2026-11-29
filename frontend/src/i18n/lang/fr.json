@@ -22443,5 +22443,6 @@
   "The ticketing project could not be checked": "Le projet de ticketing n'a pas pu être vérifié",
   "The ticket could not be created. Next attempt on {date}.": "Le ticket n'a pas pu être créé. Prochaine tentative le {date}.",
   "The ticket could not be created.": "Le ticket n'a pas pu être créé.",
-  "Ticket not created yet": "Ticket pas encore créé"
+  "Ticket not created yet": "Ticket pas encore créé",
+  "{system} ticket not created yet": "Ticket {system} pas encore créé"
 }

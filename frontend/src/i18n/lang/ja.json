@@ -22443,5 +22443,6 @@
   "The ticketing project could not be checked": "チケット管理プロジェクトを確認できませんでした",
   "The ticket could not be created. Next attempt on {date}.": "チケットを作成できませんでした。次回の試行は {date} です。",
   "The ticket could not be created.": "チケットを作成できませんでした。",
-  "Ticket not created yet": "チケット未作成"
+  "Ticket not created yet": "チケット未作成",
+  "{system} ticket not created yet": "{system} チケット未作成"
 }
