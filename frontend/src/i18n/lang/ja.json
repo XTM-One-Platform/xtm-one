@@ -22429,5 +22429,7 @@
   "Without an agent": "エージェントなし",
   "e.g. ChatGPT app": "例: ChatGPT アプリ",
   "e.g. ChatGPT app, GPT-5": "例: ChatGPT アプリ、GPT-5",
-  "{count} of {total} entries answered": "{total} 件中 {count} 件のエントリーに回答済み"
+  "{count} of {total} entries answered": "{total} 件中 {count} 件のエントリーに回答済み",
+  "Named in evidence, not in inventory": "証拠に記載、インベントリ外",
+  "Hosts a source named in its evidence that the asset inventory does not hold.": "ソースが証拠に記載したホストのうち、資産インベントリにないもの。"
 }
