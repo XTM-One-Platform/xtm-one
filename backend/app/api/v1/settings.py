@@ -133,6 +133,7 @@ from app.llm.router import (
     provider_for_config,
     provider_instance,
 )
+from app.api.v1.media_fallback_settings import apply_media_fallbacks, media_fallback_fields
 from app.llm.router import PROVIDER_MAP as ROUTER_PROVIDER_MAP
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
@@ -445,6 +446,7 @@ def _build_ga_response(
             else None
         ),
         music_model=getattr(ps, "music_model", None) if ps else None,
+        **media_fallback_fields(ps),
         routing_model=getattr(ps, "routing_model", None) if ps else None,
         routing_provider_id=(
             str(getattr(ps, "routing_provider_id", None))
@@ -3298,6 +3300,7 @@ async def get_general_assistant_config(
                 else None
             ),
             music_model=getattr(ps, "music_model", None),
+            **media_fallback_fields(ps),
             routing_model=getattr(ps, "routing_model", None),
             routing_provider_id=(
                 str(getattr(ps, "routing_provider_id", None))
@@ -3969,6 +3972,8 @@ async def update_general_assistant_config(
         )
     if body.music_model is not None:
         ps.music_model = body.music_model or None
+    # Media fallbacks (#3020): checked against the configured models of their capability, never the default.
+    await apply_media_fallbacks(db, ps, body, user_id=user.id)
 
     # Keep provider names and UUIDs aligned when one side is omitted.
     for provider_attr, provider_id_attr in _GA_ALIGNED_PROVIDER_PAIRS:
