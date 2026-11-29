@@ -32,8 +32,8 @@ def _tight_prints() -> dict:
 
 def _short_mover() -> list:
     """A narration that moved under the absolute ceiling but past the spread of a tight video (a short take): about
-    0.07 from the median, as the film's "Meet Marguerite." take was."""
-    return list(perceptual.voiceprint(_voice(f0=148), RATE))
+    0.27 from the median, between the floor and the ceiling the voiceprint is judged by (issue #3107)."""
+    return list(perceptual.voiceprint(_voice(f0=150, formant=900), RATE))
 
 
 def test_spread_rule_alone_flags_a_short_narration_without_durations() -> None:
@@ -151,7 +151,9 @@ async def test_accent_line_reads_the_recorded_checks(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(voice_check, "narration_voices", recorded)
     line = await quality.accent_line(object(), _spec(ENGLISH))
-    assert line == "Narration language pinned: en. Accent: passed, 6 narrations compared."
+    assert line is not None
+    assert line.startswith("Narration language pinned: en. Accent: passed, 6 narrations compared. ")
+    assert "Voiceprint distance to the median (ceiling 0.35): normandy-run 0.27" in line
 
     async def broken(target, spec, lexicon=None):
         raise RuntimeError("store down")

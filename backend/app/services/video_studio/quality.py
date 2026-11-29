@@ -207,7 +207,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: never read back, nor shown again by the studio, which keys a revision's report by it (``quality_version`` of the
 #: project). 62: a narration shorter than ``perceptual.MIN_SPREAD_SECONDS`` is no longer an accent drift by the
 #: spread rule alone, and every report says the narration language pinned and the accent check (#3087 reopened).
-QUALITY_REPORT_VERSION = 62
+#: 63: the voiceprint ceilings calibrated on fresh takes of one voice (``MAX_PRINT_DISTANCE`` 0.35, floor 0.12), and
+#: every report gives each narration's distance to the median voiceprint (issue #3107).
+QUALITY_REPORT_VERSION = 63
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -2381,8 +2383,8 @@ def _accent_drifts(spec: Any, facts: Any, scenes: Any, planned_at: dict) -> list
                 (
                     sid,
                     f"its narration at {at} is said in another accent than the rest of the video (voiceprint "
-                    f"{drifted[sid]:.2f} from the median, over {perceptual.MAX_PRINT_DISTANCE:.2f} or the video's "
-                    f"spread): {fix}",
+                    f"{drifted[sid]:.2f} from the median voiceprint of its {len(kept)} narrations, over "
+                    f"{perceptual.MAX_PRINT_DISTANCE:.2f} or the video's spread): {fix}",
                 )
             )
     return out
@@ -2431,7 +2433,23 @@ def accent_fact(spec: Any, facts: Any, findings: int) -> str | None:
         )
     else:
         accent = f"Accent: passed, {compared} narrations compared"
-    return f"{language}. {accent}."
+    distances = print_distance_line(spec, facts)
+    return f"{language}. {accent}." + (f" {distances}." if distances else "")
+
+
+def print_distance_line(spec: Any, facts: Any) -> str | None:
+    """Each narration's voiceprint distance to the video's median voiceprint (``perceptual.print_distances``), the
+    farthest first, beside the ceiling it is judged by (issue #3107); ``None`` when there is no median."""
+    from app.services.video_studio import perceptual
+
+    narrated = {scene.id for scene in spec.scenes if scene.narration}
+    voices = getattr(facts, "voices", None) or {}
+    distances = perceptual.print_distances({sid: value[0] for sid, value in voices.items() if sid in narrated})
+    if not distances:
+        return None
+    ranked = sorted(distances.items(), key=lambda item: -item[1])
+    listed = ", ".join(f"{sid} {distance:.2f}" for sid, distance in ranked)
+    return f"Voiceprint distance to the median (ceiling {perceptual.MAX_PRINT_DISTANCE:.2f}): {listed}"
 
 
 async def accent_line(target: Any, spec: Any, lexicon: Any = None) -> str | None:
