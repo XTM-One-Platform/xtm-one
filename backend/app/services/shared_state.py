@@ -171,15 +171,28 @@ _HIDDEN_KEY = (
 )
 
 
-async def _key_held_out_of_sight(db, uid: uuid.UUID | None, key: str) -> bool:
-    """Whether the user scope's unique ``(user_id, key)`` slot is taken by an
-    entry the agent's lookup could not reach (its owner agent keeps it out)."""
-    if uid is None:
+async def _key_held_out_of_sight(
+    db: AsyncSession, uid: uuid.UUID | None, key: str, owner_agent_id: uuid.UUID | None = None
+) -> bool:
+    """Whether a unique slot of *key* is taken by an entry the agent's lookup
+    could not reach (its owner agent keeps it out): the user scope's
+    ``(user_id, key)`` or the company-managed ``(owner_agent_id, key)``."""
+    slots = []
+    if uid is not None:
+        slots.append(SharedState.user_id == uid)
+    if owner_agent_id is not None:
+        slots.append(
+            and_(
+                SharedState.is_company_managed.is_(True),
+                SharedState.owner_agent_id == owner_agent_id,
+            )
+        )
+    if not slots:
         return False
     return (
         await db.execute(
             select(SharedState.id).where(
-                SharedState.user_id == uid,
+                or_(*slots),
                 SharedState.key == key,
                 SharedState.workspace_id.is_(None),
             )
@@ -3267,14 +3280,17 @@ async def upsert_state(
             try:
                 await db.commit()
             except IntegrityError:
-                # A concurrent first-touch won the unique constraint - reload
-                # and apply our changes as an update instead.
+                # A concurrent first-touch won a unique index - the per-user
+                # one, or for a company-managed entry the per-owner-agent one
+                # whoever its creator - reload and apply our changes as an
+                # update of the winning row instead.
+                tried_owner = state.owner_agent_id if is_company_managed else None
                 await db.rollback()
                 state = (
                     await db.execute(_visible_state_query(uid, key, readable, writer))
                 ).scalars().first()
                 if state is None:
-                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key):
+                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key, tried_owner):
                         raise CompanyManagedKeyHiddenError(_HIDDEN_KEY) from None
                     raise
                 _refuse_scope_switch(state)
