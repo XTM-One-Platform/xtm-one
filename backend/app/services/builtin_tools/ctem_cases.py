@@ -758,6 +758,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         applied_change: dict[str, Any] | None = None,
         scenario: dict[str, Any] | None = None,
         evidence_request: dict[str, Any] | None = None,
+        risk: dict[str, Any] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -902,6 +903,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     case_loop.record_treatment_plan(
                         db, case, treatment_plan, view_of.treatment_plan_of(history), actor=agent_id
                     )
+                if risk is not None:
+                    case_loop.record_risk(db, case, risk, actor=agent_id)
                 if threat_package is not None:
                     from app.services import ctem_threat_package_live as package_live
 
@@ -955,6 +958,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("applied_change", applied_change),
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
+                                    ("risk", risk),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
@@ -1127,6 +1131,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recommendation: str = "",
         answered_by: str = "",
         answered_option: str = "",
+        currency: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1139,6 +1144,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         try:
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
+            decision_rules.figure_currency(currency, "")
         except decision_rules.DecisionInputError as exc:
             return f"Refused: {exc}. Nothing was changed."
         # Set once the case is read and visible: a failure after it leaves a note on the case (#2930).
@@ -1196,6 +1202,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await db.commit()
                     return _dump({"decided": True, "option": chosen.key, "by": answered_by or "a person"})
                 waits, by, level = await _gate_state(db)
+                # The figures keep the currency they were read in; the threshold compares only
+                # through the profile's reference rate, never a relabel (#3068).
+                money = await _figure_currency(db, org_id, currency)
                 decision = decision_rules.decide(
                     parsed,
                     recommendation,
@@ -1204,6 +1213,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     approval_threshold=await _approval_threshold(db, org_id),
                     figures_visible=figures,
                     level=level,
+                    threshold_rate=money.rate,
                 )
                 item_id = ""
                 if decision.waits:
@@ -1212,8 +1222,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         parsed,
                         recommendation,
                         decision,
-                        await _currency(db, org_id),
+                        money.code,
                         await _gate_recipient(db),
+                        money.line,
                     )
                 case_loop.record_gate(
                     db,
@@ -1334,6 +1345,21 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.info("Organization currency unavailable for the remediation ask", exc_info=True)
             return ""
 
+    async def _figure_currency(db: AsyncSession, org_id: uuid.UUID | None, given: str) -> Any:
+        """The figures' currency (*given*, else the profile's) and its reference rate into the profile's (#3068)."""
+        from app.services import ctem_remediation_decision as decision_rules
+        from app.services import organization_context as org_context
+
+        profile = await _currency(db, org_id)
+        rate = None
+        if given and profile and given.strip().upper() != profile:
+            try:
+                row = await org_context.current_version(db, org_id)
+                rate = org_context.reference_rate(org_context.parse_profile(row.profile if row else {}), given)
+            except Exception:  # no rate read: the threshold comparison is unknown, never made
+                logger.info("Reference rate unavailable for the remediation decision", exc_info=True)
+        return decision_rules.figure_currency(given, profile, rate)
+
     async def _gate_recipient(db: AsyncSession) -> str | None:
         """The CTEM decide groups a company agent's gate waits for (#1748); ``None``: today's routing."""
         from sqlalchemy import select
@@ -1357,6 +1383,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         decision: Any,
         currency: str = "",
         recipient: str | None = None,
+        rate_line: str = "",
     ) -> str:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
@@ -1374,6 +1401,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             currency=currency,
             severity=str(getattr(case, "severity", None) or ""),
             sla_due_at=getattr(case, "sla_due_at", None),
+            rate_line=rate_line,
         )
         item = await create_work_item(
             user_id=str(scope),
@@ -1903,6 +1931,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                         "required": ["integration", "kind", "pushed", "ids", "rollback"],
                     },
+                    "risk": {
+                        "type": "object",
+                        "description": (
+                            "Risk quantification expected loss: stage (priced|planned|repriced), scenario_id, scenario_url, "
+                            "plan_id, currency, expected_loss_before/after, sources per figure."
+                        ),
+                    },
                     "evidence_request": {
                         "type": "object",
                         "description": "A fact scoping could not read: what to confirm, on which assets; answered once read.",
@@ -1978,10 +2013,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="record_ctem_case_ticket",
-            description=(
-                "Write or update the reference of a remediation ticket on a CTEM case (integration, key, "
-                "url, status). One entry per ticket; never changes the case state."
-            ),
+            description=("Write a remediation ticket reference on a CTEM case; never changes its state."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1998,9 +2030,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="decide_ctem_case_remediation",
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision). By policy unless the "
-                "gate, threshold, a tenant_wide or irreversible option or preconditions wait. "
-                "answered_option: a person's answer"
+                "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
+                "threshold, tenant_wide, irreversible or preconditions."
             ),
             input_schema={
                 "type": "object",
@@ -2008,7 +2039,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "options": {
                         "type": "array",
-                        "description": "1 to 6; figures in the org currency; oversize text refused.",
+                        "description": "1 to 6; figures as read; oversize text refused.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2041,6 +2072,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                     },
                     "recommendation": {"type": "string", "description": "The key of the recommended option."},
+                    "currency": {"type": "string", "description": "ISO code the figures were read in."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
@@ -2050,11 +2082,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=(
-                "Create or sync the one remediation ticket of a CTEM case in the declared ticketing system. "
-                "create=true opens it when missing (Mobilize gate); otherwise it pushes the case state or "
-                "pulls the ticket status."
-            ),
+            description=("Create (create=true, Mobilize gate) or sync the remediation ticket of a CTEM case."),
             input_schema={
                 "type": "object",
                 "properties": {

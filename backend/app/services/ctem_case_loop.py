@@ -26,6 +26,7 @@ so the seeded fleets can start a run from a case.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import time
@@ -1628,6 +1629,85 @@ def record_treatment_plan(
     moved = case_status.after_remediation_plan(case, now or datetime.now(UTC), actor=actor, evidence=url or plan_id)
     if moved is not None:
         db.add(moved)
+    return case
+
+
+#: The stages a case's risk figures are recorded at (#3068): priced (before any treatment), planned (the
+#: treatment plan's simulated move), repriced (the scenario re-priced after the passing re-test).
+RISK_STAGES: tuple[str, ...] = ("priced", "planned", "repriced")
+_CURRENCY_CODE = re.compile(r"^[A-Z]{3}$")
+
+
+def _amount(value: Any, name: str) -> float | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise rules.CaseRuleError(f"risk.{name} must be a number of at least 0")
+    return float(value)
+
+
+def record_risk(
+    db: AsyncSession,
+    case: CtemCase,
+    risk: dict[str, Any],
+    *,
+    actor: str = rules.SYSTEM_ACTOR,
+    now: datetime | None = None,
+) -> CtemCase:
+    """Record the case's expected loss as risk quantification read it (#3068).
+
+    *risk* is ``{stage, scenario_id, currency, expected_loss_before, expected_loss_after, sources,
+    scenario_url, plan_id}``: the figures in the currency they were read in (ISO 4217, never a
+    relabel), each figure given naming its source (the scenario run, the what-if or the plan) in
+    ``sources``, as a remediation option's figures (#2935). One ``risk`` event: ``to`` the stage,
+    ``from`` the scenario id, ``evidence`` the record as JSON. The view serves it, with the loss
+    avoided, only to a viewer who reads the risk product. The caller commits.
+    """
+    if not isinstance(risk, dict):
+        raise rules.CaseRuleError("risk must be an object with stage, scenario_id, currency and the figures")
+    stage = str(risk.get("stage") or "").strip()
+    if stage not in RISK_STAGES:
+        raise rules.CaseRuleError(f"risk.stage must be one of {', '.join(RISK_STAGES)}")
+    scenario = str(risk.get("scenario_id") or "").strip()[:200]
+    if not scenario:
+        raise rules.CaseRuleError("risk.scenario_id must name the risk scenario the figures were read from")
+    currency = str(risk.get("currency") or "").strip().upper()
+    if not _CURRENCY_CODE.match(currency):
+        raise rules.CaseRuleError("risk.currency must be the ISO 4217 code the figures were read in (e.g. USD)")
+    before = _amount(risk.get("expected_loss_before"), "expected_loss_before")
+    after = _amount(risk.get("expected_loss_after"), "expected_loss_after")
+    if before is None and after is None:
+        raise rules.CaseRuleError("risk needs expected_loss_before or expected_loss_after")
+    raw_sources = risk.get("sources")
+    sources: dict[str, Any] = raw_sources if isinstance(raw_sources, dict) else {}
+    for name, value in (("expected_loss_before", before), ("expected_loss_after", after)):
+        if value is not None and not str(sources.get(name) or "").strip():
+            raise rules.CaseRuleError(
+                f"risk.{name} has no source: name the scenario run, what-if or plan it was read from in risk.sources"
+            )
+    record = {
+        "stage": stage,
+        "scenario_id": scenario,
+        "scenario_url": str(risk.get("scenario_url") or "").strip()[:500] or None,
+        "plan_id": str(risk.get("plan_id") or "").strip()[:200] or None,
+        "currency": currency,
+        "expected_loss_before": before,
+        "expected_loss_after": after,
+        "sources": {
+            k: str(v)[:300] for k, v in sources.items() if k in ("expected_loss_before", "expected_loss_after") and v
+        },
+    }
+    db.add(
+        _event(
+            case.id,
+            actor,
+            "risk",
+            now or datetime.now(UTC),
+            from_value=scenario,
+            to_value=stage,
+            evidence=json.dumps(record, sort_keys=True),
+        )
+    )
     return case
 
 
