@@ -589,13 +589,17 @@ async def generate_with_fallback(
             )
         if found is None:
             raise
-        _choice, (fb_provider, fb_model, _config) = found
+        _choice, (fb_provider, fb_model, fb_config) = found
         try:
             made = await generate(fb_provider, replace(request, model=fb_model))
         except Exception as fb_exc:
             logger.warning("Music fallback %s failed too: %s", fb_model, format_exception_message(fb_exc))
             raise exc from None
         made.notes = [*made.notes, f"The track was {served_note(fb_model, request.model)}."]
+        # The fallback's provider with its model: a later refit or extension resolves the pair that served.
+        fb_config_id = getattr(fb_config, "id", None)
+        made.served_provider_id = str(fb_config_id) if fb_config_id is not None else None
+        made.served_provider = getattr(fb_config, "provider", None)
         return made, fb_model
 
 

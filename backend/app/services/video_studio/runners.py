@@ -2818,7 +2818,14 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         if served := made.served_model:
             # Made on the fallback (#3020): the track names the model that composed it, its asked one kept.
             params["fallback_from"] = request.model
-            await jobs.mark("music", music_id, model=served)
+            served_row: dict[str, Any] = {"model": served}
+            if made.served_provider_id:
+                # The fallback's provider config with its model: a refit never pairs it with the failed provider.
+                params["fallback_from_provider_id"] = params.get("provider_id")
+                params["provider_id"] = made.served_provider_id
+            if made.served_provider:
+                served_row["provider"] = made.served_provider
+            await jobs.mark("music", music_id, **served_row)
         if made.description:
             params["description"] = made.description
         await jobs.mark(

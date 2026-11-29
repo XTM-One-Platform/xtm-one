@@ -220,7 +220,7 @@ def test_music_falls_back_and_says_so(platform, monkeypatch):
     platform.music_fallback_model, platform.music_fallback_provider_id = "music-b", PROVIDER_B
 
     async def music_provider(_db, *, user_id, provider_id, model):
-        return _MusicProvider(), model, SimpleNamespace(id=provider_id)
+        return _MusicProvider(), model, SimpleNamespace(id=provider_id, provider="provider-b")
 
     monkeypatch.setattr(router, "get_music_provider", music_provider)
     monkeypatch.setattr("app.core.database.async_session", _Session)
@@ -229,6 +229,9 @@ def test_music_falls_back_and_says_so(platform, monkeypatch):
     made, served = asyncio.run(music.generate_with_fallback(failing, request, user_id=None))
     assert served == "music-b"
     assert any("made on fallback music-b (music-a unavailable)" in note for note in made.notes)
+    # The fallback's provider travels with its model, never the failed provider's config.
+    assert made.served_provider_id == str(PROVIDER_B)
+    assert made.served_provider == "provider-b"
 
 
 def test_narration_falls_back_only_when_the_model_served_nothing():
