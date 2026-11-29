@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +31,7 @@ from ._common import (
     _inject_row_executed,
     _relation_ids,
     _search_body,
+    extra_target_ids,
     inject_read_answer,
     inject_targets_line,
     json_window,
@@ -476,6 +478,80 @@ def stored_inject_input(stored: Any, changes: dict[str, Any]) -> tuple[dict[str,
     return body, ""
 
 
+#: One OpenAEV call of an inject write-back: (method, path, action, json) to
+#: (response, error). Each caller binds its own transport to it.
+InjectCall = Callable[[str, str, str, dict[str, Any] | None], Awaitable[tuple[Any, str | None]]]
+
+
+def asked_target_ids(body: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The asset and asset group ids an inject create body asks for."""
+    return (
+        [str(a) for a in body.get("inject_assets") or []],
+        [str(g) for g in body.get("inject_asset_groups") or []],
+    )
+
+
+async def honour_asked_targets(
+    call: InjectCall,
+    path: str,
+    created: Any,
+    asked_assets: list[str],
+    asked_groups: list[str],
+    keep_tag_rule_targets: bool = False,
+) -> tuple[Any, str]:
+    """Write the asked targets back over the ones OpenAEV's tag rules added.
+
+    OpenAEV adds the asset groups of the tag rules matching a scenario's tags
+    when it creates an inject (TagRuleService.applyTagRuleToInjectCreation);
+    its update route applies no tag rule. When the created inject (*path* is
+    its update route) stores ids beyond a non-empty asked list, the full stored
+    inject is sent back with only the asked relations replaced and the answer
+    is read back (xtm-one #2973, #3101). Returns the inject to report (the
+    update's answer, else *created*) and one line saying what was removed or
+    why nothing was; ``(created, "")`` when nothing was added or
+    *keep_tag_rule_targets* keeps OpenAEV's targets (the targets line names
+    them).
+    """
+    removed = extra_target_ids(created, asked_assets, asked_groups)
+    if not removed or keep_tag_rule_targets:
+        return created, ""
+    changes: dict[str, Any] = {}
+    if asked_assets:
+        changes["inject_assets"] = asked_assets
+    if asked_groups:
+        changes["inject_asset_groups"] = asked_groups
+    kept = (
+        f"Warning: OpenAEV's tag rules added {', '.join(removed)} and the asked targets "
+        "could not be written back ({why}); the inject targets them. Update it with "
+        "manage_openaev_inject to remove them."
+    )
+    read, err = await call("get", path, "read inject", None)
+    if err or read is None:
+        return created, kept.format(why="the stored inject could not be read")
+    update, refusal = stored_inject_input(read.json(), changes)
+    if refusal:
+        return created, kept.format(why=refusal)
+    put, err = await call("put", path, "update inject", update)
+    if err or put is None:
+        return created, kept.format(why="the update failed")
+    stored = put.json()
+    if extra_target_ids(stored, asked_assets, asked_groups):
+        return stored, kept.format(why="the update still stores them")
+    return stored, (
+        f"Tag-rule targets removed to honour the asked targets: {', '.join(removed)} "
+        "(pass keep_tag_rule_targets=true to keep OpenAEV's tag rules)."
+    )
+
+
+def _api_call(base_url: str, headers: dict[str, str]) -> InjectCall:
+    """An InjectCall over ``_api`` for this module's scoped routes."""
+
+    async def call(method: str, path: str, action: str, body: dict[str, Any] | None) -> tuple[Any, str | None]:
+        return await _api(base_url, headers, method, path, action, json=body)
+
+    return call
+
+
 #: Why an update cannot move an inject to a fork: OpenAEV moves a payload-backed
 #: inject only to another version of the SAME payload (ScenarioInjectService
 #: changePayloadVersion -> PayloadVersionService.refuseUnlessOtherVersion), and a
@@ -604,7 +680,12 @@ async def _rewire_children(
 
 
 async def replace_inject(
-    base_url: str, headers: dict[str, str], base: str, inject_id: str, changes: dict[str, Any]
+    base_url: str,
+    headers: dict[str, str],
+    base: str,
+    inject_id: str,
+    changes: dict[str, Any],
+    keep_tag_rule_targets: bool = False,
 ) -> str:
     """Swap a scenario inject onto another payload's contract (a fork included).
 
@@ -613,7 +694,9 @@ async def replace_inject(
     teams, assets, asset groups, tags, delay, parent chain, the content keys the
     new contract accepts), *changes* laid over it; the injects that ran after
     the old one are rewired to the new one; the old one is disabled, never
-    deleted, so its execution history stays on it.
+    deleted, so its execution history stays on it. The targets OpenAEV's tag
+    rules add on the create are written back to the copied or asked ones
+    unless *keep_tag_rule_targets* (xtm-one #3101).
     """
     resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "read inject")
     if err:
@@ -639,6 +722,15 @@ async def replace_inject(
             f"OpenAEV answered the create without an inject id, so inject {inject_id} was left "
             "enabled and its children unchanged. List the scenario's injects before retrying."
         )
+    asked_assets, asked_groups = asked_target_ids(body)
+    created, honour_note = await honour_asked_targets(
+        _api_call(base_url, headers),
+        f"{base}/injects/{new_id}",
+        created,
+        asked_assets,
+        asked_groups,
+        keep_tag_rule_targets,
+    )
     rewired, failed = await _rewire_children(base_url, headers, base, inject_id, new_id)
     _, off_err = await _api(
         base_url,
@@ -670,7 +762,7 @@ async def replace_inject(
             f"Old inject {inject_id} disabled; its execution history and findings stay on it "
             "(delete it only when that history is not needed)."
         )
-    lines += [t for t in (inject_targets_line(created),) if t]
+    lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups), honour_note) if t]
     return "\n".join(lines)
 
 
@@ -701,6 +793,7 @@ def register(
         search: str = "",
         limit: int | None = None,
         offset: int = 0,
+        keep_tag_rule_targets: bool = False,
     ) -> str:
         action = (action or "").strip().lower()
         scope = (scope or "scenario").strip().lower()
@@ -898,7 +991,21 @@ def register(
             i = resp.json()
             verb = "Created" if action == "create" else "Updated"
             lines = [f"{verb} inject '{i.get('inject_title')}' (id: {i.get('inject_id')})."]
-            lines += [t for t in (targets_note, inject_targets_line(i)) if t]
+            asked_assets: list[str] = []
+            asked_groups: list[str] = []
+            honour_note = ""
+            new_id = str(i.get("inject_id") or "") if isinstance(i, dict) else ""
+            if action == "create" and new_id:
+                asked_assets, asked_groups = asked_target_ids(body)
+                i, honour_note = await honour_asked_targets(
+                    _api_call(base_url, headers),
+                    f"{base}/injects/{new_id}",
+                    i,
+                    asked_assets,
+                    asked_groups,
+                    keep_tag_rule_targets,
+                )
+            lines += [t for t in (targets_note, inject_targets_line(i, asked_assets, asked_groups), honour_note) if t]
             return "\n".join(lines)
 
         if action == "replace":
@@ -920,7 +1027,7 @@ def register(
                     changes["inject_assets"] = assets
                 if groups is not None:
                     changes["inject_asset_groups"] = groups
-            return await replace_inject(base_url, headers, base, inject_id, changes)
+            return await replace_inject(base_url, headers, base, inject_id, changes, keep_tag_rule_targets)
 
         if action == "delete":
             if not inject_id:
@@ -1083,6 +1190,11 @@ def register(
                     "asset_group_ids": {"type": "array", "items": {"type": "string"}},
                     "all_teams": {"type": "boolean", "description": "Target all teams (create default false). Omit on update to leave unchanged."},
                     "tag_ids": {"type": "array", "items": {"type": "string"}},
+                    "keep_tag_rule_targets": {
+                        "type": "boolean",
+                        "description": "create/replace: keep the asset groups OpenAEV's tag rules add beyond the asked targets",
+                        "default": False,
+                    },
                     "enabled": {"type": "boolean", "description": "Enabled state (create default true). Required for 'activation'; omit on update to leave unchanged."},
                     "status": {"type": "string", "description": "Inject status (set_status)."},
                     "message": {"type": "string", "description": "Status message (set_status)."},

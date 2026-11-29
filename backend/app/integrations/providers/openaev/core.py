@@ -60,7 +60,6 @@ from ._common import (
     asset_group_not_found,
     count_scenario_injects,
     describe_filter_group,
-    extra_target_ids,
     fmt_asset_group_members,
     inject_targets_line,
     inventory_group_source_id,
@@ -71,7 +70,7 @@ from ._common import (
     tool_client,
     ui_tenant_id,
 )
-from .injects import stored_inject_input
+from .injects import honour_asked_targets
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -1242,10 +1241,16 @@ def register_core(
         lines = [f"Inject added to scenario {scenario_id}: [{title}] (Inject ID: {iid})"]
         asked_assets = list(body["inject_assets"])
         asked_groups = list(body["inject_asset_groups"])
-        added = extra_target_ids(data, asked_assets, asked_groups)
         honour_note = ""
-        if added and not keep_tag_rule_targets and iid != "unknown":
-            data, honour_note = await _honour_asked_targets(scenario_id, str(iid), data, asked_assets, asked_groups)
+        if iid != "unknown":
+            data, honour_note = await honour_asked_targets(
+                _scoped_call,
+                f"/api/scenarios/{scenario_id}/injects/{iid}",
+                data,
+                asked_assets,
+                asked_groups,
+                keep_tag_rule_targets,
+            )
         lines += [
             t
             for t in (
@@ -1258,51 +1263,14 @@ def register_core(
         ]
         return "\n".join(lines)
 
-    async def _honour_asked_targets(
-        scenario_id: str,
-        inject_id: str,
-        created: dict[str, Any],
-        asked_assets: list[str],
-        asked_groups: list[str],
-    ) -> tuple[dict[str, Any], str]:
-        """Write the asked targets back over the tag-rule ones, then the stored answer.
-
-        OpenAEV's update route applies no tag rule, so the full stored inject is
-        sent back with only the asked relations replaced. Returns the inject to
-        report (the update's answer, else the create answer) and one line saying
-        what was removed or why nothing was.
-        """
-        removed = extra_target_ids(created, asked_assets, asked_groups)
-        changes: dict[str, Any] = {}
-        if asked_assets:
-            changes["inject_assets"] = asked_assets
-        if asked_groups:
-            changes["inject_asset_groups"] = asked_groups
-        url = f"{base_url}/api/scenarios/{scenario_id}/injects/{inject_id}"
-        kept = (
-            f"Warning: OpenAEV's tag rules added {', '.join(removed)} and the asked targets "
-            "could not be written back ({why}); the inject targets them. Update it with "
-            "manage_openaev_inject to remove them."
-        )
+    async def _scoped_call(method: str, path: str, action: str, body: dict[str, Any] | None) -> tuple[Any, str | None]:
+        """One scoped OpenAEV call of the inject write-back (xtm-one #2973)."""
         async with tool_client(hdrs, timeout=30) as client:
-            read, err = await scoped_safe_request(client, "get", url, _PROVIDER, "read inject", headers=hdrs)
-            if err or read is None:
-                return created, kept.format(why="the stored inject could not be read")
-            update, refusal = stored_inject_input(read.json(), changes)
-            if refusal:
-                return created, kept.format(why=refusal)
-            put, err = await scoped_safe_request(
-                client, "put", url, _PROVIDER, "update inject", headers=hdrs, json=update
+            if body is None:
+                return await scoped_safe_request(client, method, f"{base_url}{path}", _PROVIDER, action, headers=hdrs)
+            return await scoped_safe_request(
+                client, method, f"{base_url}{path}", _PROVIDER, action, headers=hdrs, json=body
             )
-        if err or put is None:
-            return created, kept.format(why="the update failed")
-        stored = put.json()
-        if extra_target_ids(stored, asked_assets, asked_groups):
-            return stored, kept.format(why="the update still stores them")
-        return stored, (
-            f"Tag-rule targets removed to honour the asked targets: {', '.join(removed)} "
-            "(pass keep_tag_rule_targets=true to keep OpenAEV's tag rules)."
-        )
 
     # ── 19. Search injector contracts ─────────────────────────────────
 
