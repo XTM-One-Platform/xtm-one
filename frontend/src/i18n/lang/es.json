@@ -20426,6 +20426,7 @@
   "The last sync failed.": "La última sincronización falló.",
   "Check the ticketing integration in the settings.": "Compruebe la integración de tickets en la configuración.",
   "Reconnect the Jira integration.": "Vuelva a conectar la integración de Jira.",
+  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Corrija el proyecto de tickets en la configuración: no existe o no se puede leer.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Asocie un estado de Jira a este estado del caso en la configuración de sincronización de tickets.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Elija una tabla de ServiceNow compatible en la configuración de tickets.",
   "Check the ServiceNow credentials.": "Compruebe las credenciales de ServiceNow.",
@@ -22430,6 +22431,9 @@
   "e.g. ChatGPT app": "p. ej. aplicación ChatGPT",
   "e.g. ChatGPT app, GPT-5": "p. ej. aplicación ChatGPT, GPT-5",
   "{count} of {total} entries answered": "{count} de {total} entradas respondidas",
-  "Named in evidence, not in inventory": "Citados en la evidencia, ausentes del inventario",
-  "Hosts a source named in its evidence that the asset inventory does not hold.": "Hosts que una fuente cita en su evidencia y que el inventario de activos no contiene."
+  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Conceda a la cuenta de la integración de Jira el permiso para crear incidencias en el proyecto de tickets.",
+  "Ticketing project not usable": "Proyecto de tickets no utilizable",
+  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Corrija el proyecto de tickets en Configuración > Organización, o conceda a la cuenta de la integración el permiso para crear incidencias en él.",
+  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "La cuenta de la integración no puede crear incidencias en {project}. Concédale ese permiso en Jira o elija otro proyecto.",
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} no existe o no se puede leer con la cuenta de la integración. Elija otro proyecto."
 }
