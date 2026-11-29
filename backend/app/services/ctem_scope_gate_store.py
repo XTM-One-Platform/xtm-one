@@ -716,12 +716,27 @@ async def _with_cve_scores(
 
     def scored(found: Any, how: str) -> gate.SignalFacts:
         cvss, epss, kev = found if isinstance(found, tuple) and len(found) == 3 else (None, None, False)
-        return replace(facts, cve_cvss=cvss, cve_epss=epss, cve_kev=bool(kev), score_lookup=how)
+        return replace(
+            facts,
+            cve_cvss=cvss,
+            cve_epss=epss,
+            cve_kev=bool(kev),
+            cve_cvss_source="opencti",
+            cve_epss_source="opencti",
+            score_lookup=how,
+        )
 
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
-        hit = _software_hit(db, ("cve_scores", scenario_reader(row, fallback), tuple(cves)))
-        return facts if hit is None else scored(*hit)
+        reader = scenario_reader(row, fallback)
+        hit = _software_hit(db, ("cve_scores", reader, tuple(cves)))
+        if hit is None:
+            return facts
+        out = scored(*hit)
+        if not _scores_missing(profile, out):
+            return out
+        crq = _software_hit(db, ("opencrq_scores", reader, tuple(cves)))
+        return out if crq is None else with_opencrq_scores(out, *crq)
     try:
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
@@ -734,8 +749,102 @@ async def _with_cve_scores(
         )
     except Exception:
         logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
+        reader = None
         found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
-    return scored(found, how)
+    out = scored(found, how)
+    if reader is None or not _scores_missing(profile, out):
+        return out
+    try:
+        crq, crq_how = await _software_read(
+            db,
+            ("opencrq_scores", reader, tuple(cves)),
+            lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:  # the gate never fails on OpenCRQ
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
+        crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
+    return with_opencrq_scores(out, crq, crq_how)
+
+
+#: #2966: why the OpenCRQ CVE score read did not answer when the read itself failed.
+OPENCRQ_SCORES_FAILED = "OpenCRQ not read: the read failed"
+
+
+def _scores_missing(profile: Any, facts: gate.SignalFacts) -> bool:
+    """#2966: whether a score the policy sets a minimum for is in neither the evidence nor OpenCTI."""
+    policy = getattr(profile, "prioritization_policy", None)
+    if policy is None:
+        return False
+    scores = gate.signal_scores(facts)
+    return (policy.cvss_min is not None and scores["cvss"] is None) or (
+        policy.epss_min is not None and scores["epss"] is None
+    )
+
+
+def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
+    """#2966: *facts* with the CVSS and EPSS OpenCRQ holds filling only what OpenCTI left empty (pure)."""
+    cvss, epss = found if isinstance(found, tuple) and len(found) == 2 else (None, None)
+    changes: dict[str, Any] = {"opencrq_score_lookup": how}
+    if facts.cve_cvss is None and cvss is not None:
+        changes.update(cve_cvss=cvss, cve_cvss_source="opencrq")
+    if facts.cve_epss is None and epss is not None:
+        changes.update(cve_epss=epss, cve_epss_source="opencrq")
+    return replace(facts, **changes)
+
+
+def _highest(values: list[Any]) -> float | None:
+    numbers: list[float] = []
+    for value in values:
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        try:
+            numbers.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    return max(numbers) if numbers else None
+
+
+async def read_opencrq_scores(
+    db: AsyncSession, *, user_id: uuid.UUID | None, cves: list[str]
+) -> tuple[tuple[float | None, float | None], str]:
+    """#2966: ``((cvss, epss), how the read went)``: the highest scores OpenCRQ's CVE knowledge base
+    holds on *cves*, read with *user_id*'s own OpenCRQ connection (the one :func:`read_scenarios` uses).
+
+    Never raises: no connection or a failed read answers ``(None, None)`` and the reason.
+    """
+    if user_id is None:
+        return (None, None), "OpenCRQ not read: no reader"
+    try:
+        from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+        from app.services.ctem_cve_software import LOOKUP_TIMEOUT_SECONDS, MAX_CVES
+        from app.services.organization_context_opencrq import _opencrq_connection
+
+        connection = await _opencrq_connection(db, str(user_id))
+        if isinstance(connection, str):
+            return (None, None), f"OpenCRQ not read: {connection}"
+        base_url, headers = connection
+        tenant, err = await _resolve_tenant(base_url, headers, "")
+        if err:
+            return (None, None), f"OpenCRQ not read: {err}"
+
+        async def one(cve: str) -> dict[str, Any] | None:
+            found, error = await _trpc(
+                base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant or ""
+            )
+            return found if not error and isinstance(found, dict) else None
+
+        rows = await asyncio.wait_for(
+            asyncio.gather(*(one(cve) for cve in cves[:MAX_CVES])), timeout=LOOKUP_TIMEOUT_SECONDS
+        )
+        known = [row for row in rows if row]
+        return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
+    except TimeoutError:
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores timed out")
+        return (None, None), OPENCRQ_SCORES_FAILED
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores not read: %s", exc)
+        return (None, None), OPENCRQ_SCORES_FAILED
 
 
 async def _with_remote_software(

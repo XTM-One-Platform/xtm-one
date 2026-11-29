@@ -126,8 +126,14 @@ class SignalFacts:
     cve_cvss: float | None = None
     cve_epss: float | None = None
     cve_kev: bool = False
+    #: #2966: where ``cve_cvss`` and ``cve_epss`` were read: ``"opencti"`` (also when empty) or ``"opencrq"``,
+    #: the recorder's OpenCRQ CVE knowledge base read for a score OpenCTI does not hold.
+    cve_cvss_source: str = ""
+    cve_epss_source: str = ""
     #: #2631: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     score_lookup: str = ""
+    #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    opencrq_score_lookup: str = ""
     #: #2829: the fixed versions OpenCTI holds on the signal's CVEs (one per release branch), read by the
     #: store when the evidence names none and a CVE reached inventory software with no version proven.
     cve_fixes: tuple[str, ...] = ()
@@ -299,19 +305,19 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
     """#2631: the CVSS, EPSS and KEV of a signal, each with where it was read.
 
     The evidence first (any key of :data:`CVSS_EVIDENCE_KEYS` / :data:`EPSS_EVIDENCE_KEYS`),
-    then the vulnerability in OpenCTI (``facts.cve_*``, read by the store); ``None`` when
-    neither holds it, never a silent pass.
+    then the vulnerability in OpenCTI, then the OpenCRQ CVE knowledge base (``facts.cve_*``,
+    read by the store, #2966); ``None`` when none holds it, never a silent pass.
     """
     out: dict[str, Any] = {}
-    for name, keys, remote in (
-        ("cvss", CVSS_EVIDENCE_KEYS, facts.cve_cvss),
-        ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss),
+    for name, keys, remote, source in (
+        ("cvss", CVSS_EVIDENCE_KEYS, facts.cve_cvss, facts.cve_cvss_source),
+        ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
     ):
         value = _score(facts.evidence, keys)
         if value is not None:
             out[name], out[f"{name}_source"] = value, "evidence"
         elif remote is not None:
-            out[name], out[f"{name}_source"] = remote, "opencti"
+            out[name], out[f"{name}_source"] = remote, source or "opencti"
         else:
             out[name], out[f"{name}_source"] = None, None
     out["kev"] = _kev(facts.evidence) or facts.cve_kev
@@ -1299,12 +1305,15 @@ def decide(
         )
 
     # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
-    # from the vulnerability in OpenCTI (#2631); a score read nowhere follows ``missing_score``.
+    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
+    # follows ``missing_score``.
     scores = signal_scores(facts)
     if record["inputs"]["cves"] or facts.subject_kind == "vulnerability":
         record["reconcile"]["score_lookup"] = facts.score_lookup or (
             LOOKUP_NOT_NEEDED if scores_in_evidence(facts.evidence) else LOOKUP_NOT_READ
         )
+        if facts.opencrq_score_lookup:
+            record["reconcile"]["score_lookup_opencrq"] = facts.opencrq_score_lookup
         if scores["kev"] and policy.kev_always_in:
             checks.append({"rule": "kev_always_in", "value": True, "passed": True})
         else:
