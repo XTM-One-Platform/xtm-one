@@ -1730,6 +1730,24 @@ async def check_target(db: AsyncSession, profile: Any) -> TargetCheck:
         return TargetCheck(ok=None)
 
 
+async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
+    """The provider, its default priority names and, on Jira, the names the project offers (#3079).
+
+    ``allowed`` is ``None`` when the project's scheme could not be read, with ``allowed_note`` saying so.
+    """
+    answer: dict[str, Any] = {"provider": adapter.provider}
+    if isinstance(adapter, JiraAdapter):
+        record_type = getattr(sync, "record_type", "") or "Task"
+        answer["defaults"] = dict(DEFAULT_JIRA_PRIORITY)
+        answer["record_type"] = record_type
+        answer["allowed"] = await adapter.allowed_priorities(record_type)
+        if answer["allowed"] is None:
+            answer["allowed_note"] = "the project's priority scheme could not be read"
+    else:
+        answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
+    return answer
+
+
 async def _jira_priority_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """The first ``priority_map`` value the Jira project does not offer, named with the allowed ones (#2894).
 

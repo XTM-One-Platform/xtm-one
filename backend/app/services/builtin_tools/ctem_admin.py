@@ -138,7 +138,8 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
 
 async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
     """The ticketing priority map an agent reads (#3079): the stored map, the program defaults of
-    the provider, and the priority names the declared Jira project offers (``None``: not read)."""
+    the provider, and the priority names the declared project offers (``None``: not read); the provider
+    specifics live in ``ctem_ticketing.priority_options`` (invariant 18)."""
     from app.services import ctem_ticketing as ticketing
 
     target = getattr(profile, "ticketing", None)
@@ -156,16 +157,7 @@ async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
     if isinstance(adapter, str):
         answer["reason"] = adapter
         return answer
-    answer["provider"] = adapter.provider
-    if isinstance(adapter, ticketing.JiraAdapter):
-        answer["defaults"] = dict(ticketing.DEFAULT_JIRA_PRIORITY)
-        record_type = getattr(sync, "record_type", "") or "Task"
-        answer["record_type"] = record_type
-        answer["allowed"] = await adapter.allowed_priorities(record_type)
-        if answer["allowed"] is None:
-            answer["allowed_note"] = "the project's priority scheme could not be read"
-    else:
-        answer["defaults"] = dict(ticketing.DEFAULT_SERVICENOW_URGENCY)
+    answer.update(await ticketing.priority_options(adapter, sync))
     return answer
 
 
@@ -631,7 +623,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priority map, defaults, Jira project priorities; priority_map sets it.",
+            description="Admin: CTEM ticket priority map, defaults, project priorities; priority_map sets it.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
