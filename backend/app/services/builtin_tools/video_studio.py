@@ -5546,7 +5546,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "platform's), voice? (one of its voices), style? (how the voice speaks, or a preset: energetic|calm), speed "
         "(0.7-1.3), pronunciations? [{text: "
         "'SaaS', say: 'sass', ipa?, match? exact|word|case_insensitive, apply_to? voice|captions|both}] (over the "
-        "platform's pronunciation lexicon; the captions keep the written words)}, music?: "
+        "platform's lexicon), language? (en: pinned), accent? (british...)}, music?: "
         "{ONE source - track (a built-in track from music_library: composed for this video, its length and its "
         "scene changes; needs no provider), music_id (an AI track, generate_music) or file_id (an uploaded sound) - "
         "or prompt (an AI track composed for the video when it is saved: genre, mood, instruments, tempo, "
