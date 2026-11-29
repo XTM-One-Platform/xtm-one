@@ -3257,6 +3257,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fallback-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fallback models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#video-generation" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4503,6 +4514,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fallback-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fallback models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#video-generation" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5196,6 +5218,13 @@
 <p>A deployment can set these choices from its environment, the way it sets the default model: <code>DEFAULT_EMBEDDING_*</code>, <code>DEFAULT_IMAGE_*</code>, <code>DEFAULT_VIDEO_*</code>, <code>DEFAULT_SPEECH_*</code>, <code>DEFAULT_MUSIC_*</code> and <code>DEFAULT_DECISION_*</code> (see <a href="../../deployment/configuration/#ai-providers">Configuration</a>). The section then shows an <strong>Env</strong> badge instead of <code>Configure</code>: the environment applies its choice again at every restart, so a change made here would not last. A variable naming a provider type that cannot serve the capability (or, for the decision model, given without its model) is ignored and logged at startup, and the section stays editable. One naming a provider type that serves it but is not configured keeps the section locked: add that provider, then restart the platform.</p>
 <h3 id="image-generation">Image generation</h3>
 <p><code>Image Generation</code> lists the image models of the configured providers: OpenAI's (<code>gpt-image-*</code>), Gemini's Imagen models and its Gemini image models ("Nano Banana", <code>gemini-2.5-flash-image</code>; "Nano Banana Pro", <code>gemini-3-pro-image-preview</code>), Azure OpenAI's image models (the model chosen is the name of your image deployment), ElevenLabs' (GPT Image, Nano Banana and Seedream through its Image &amp; Video API), and those a gateway serves. A Gemini or ElevenLabs image model draws at the aspect ratio it offers nearest the size asked for. ElevenLabs images need a Pro plan, and its key's "Image &amp; Video Generation" permission; choose one of its models here, it is never picked on its own. With no image model chosen, the platform draws with OpenAI's or Gemini's built-in image model, else with the image model the Filigran AI Gateway marks as its default.</p>
+<h3 id="fallback-models">Fallback models</h3>
+<p><code>Image Generation</code>, <code>Video Generation</code>, <code>Speech Generation</code> and <code>Music Generation</code> each take a <code>Fallback Model</code> below the default, under <code>Configure</code>. It serves a generation once when the model it ran on (the default, or the one a video or the assistant named) fails after its retries: a provider error, a rate limit or quota, a model the provider no longer serves, the provider unavailable. <code>None</code>, the default, keeps today's behaviour: the generation fails with its error. The list holds the configured models of that capability, the default itself left out; a model of another capability, or not listed by its provider, is refused at save, and a fallback that stops being served is skipped at run time with a log line.</p>
+<ul>
+<li><code>Video Generation</code> edits the first model of the video fallbacks; a longer list set through the API is kept and shown below the picker.</li>
+<li><code>Speech Generation</code> also takes a <code>Fallback Voice</code>. A video's voice-over never mixes two voices: when the narration model fails, the whole narration is made again on the fallback, with the fallback voice, else the counterpart of the video's voice on the fallback's provider, else its first voice.</li>
+<li>What a fallback made says so: the image, the music track and the render record the model that served them, and the video's render result reads <code>made on fallback &lt;model&gt; (&lt;default&gt; unavailable)</code>. Nothing is re-made when the default comes back.</li>
+</ul>
 <h3 id="video-generation">Video generation</h3>
 <p><code>Video Generation</code> and <code>Music Generation</code> are shown only while the Video Studio is turned on (<code>ENABLED_FEATURES=VIDEO_STUDIO</code>, see <a href="../../deployment/configuration/#video-studio">Configuration</a>).</p>
 <p><code>Video Generation</code> chooses the model the <a href="../../usage/video-studio/">Video Studio</a> generates AI clips with. The list is read from the configured providers:</p>
@@ -6117,7 +6146,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 08:26:10 UTC"><span class="timeago" datetime="2026-11-28T08:26:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 08:26:10 UTC">2026-11-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 29, 2026 12:42:00 UTC"><span class="timeago" datetime="2026-11-29T12:42:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 29, 2026 12:42:00 UTC">2026-11-29</span>
   </span>
 
     
