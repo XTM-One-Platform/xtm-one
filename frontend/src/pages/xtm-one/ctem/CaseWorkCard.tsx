@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
 import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
 import type { CaseAutomation, CaseLoopWait, CaseWork } from "./case-workers";
+import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { caseCatchUpAsked, caseCatchUpHint, caseCatchUpLabel } from "./case-catch-up";
 
 interface CaseWorkCardProps {
@@ -346,6 +347,9 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
   const navigate = useNavigate();
   const gateWait = wait.kind === "gate" ? wait : null;
   // Readable, the decision's card is on this page (the waiting card or its section): point to it, never away.
+  // On the case page a decision opens over the case (#3021); elsewhere on the Work items screen.
+  const openDecision = useOpenCaseDecision();
+  const openWorkItem = (id: string) => (openDecision ? openDecision(id) : navigate(workItemPath(id)));
   const { item: decisionInPage } = useGateDecisionItem({ work_item_id: gateWait?.workItemId ?? null }, !!gateWait?.workItemId);
   // Answered and being applied (#2746): neither "Answer on this page" nor a link to a decision that is no longer open.
   const answered = useGateAnswerState({ work_item_id: gateWait?.workItemId ?? null }, !!gateWait?.workItemId);
@@ -379,7 +383,7 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
               data-testid="ctem-case-work-gate-answer"
               data-direction={answerDirection}
               onClick={() => {
-                if (!focusGateDecision(wait.gate)) navigate(workItemPath(wait.workItemId!));
+                if (!focusGateDecision(wait.gate)) openWorkItem(wait.workItemId!);
               }}
             >
               <Icon name={answerDirection === "up" ? "arrow-up" : "arrow-down"} size={16} aria-hidden />
@@ -392,8 +396,8 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
             </span>
           )}
           {wait.workItemId && !decisionInPage && !answered && (
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(workItemPath(wait.workItemId!))}>
-              <Icon name="external-link" size={16} />
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => openWorkItem(wait.workItemId!)}>
+              <Icon name={openDecision ? "maximize-2" : "external-link"} size={16} aria-hidden />
               {t_i18n("Open the decision")}
             </Button>
           )}

@@ -27,7 +27,9 @@ import type {
   CtemCaseState,
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
+import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CASE_EVENT_LABEL } from "./case-events";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
@@ -294,6 +296,7 @@ export function GateDecisionRecord({
   testId?: string;
 }) {
   const { t_i18n, t_text, intl } = useFormatter();
+  const openDecision = useOpenCaseDecision();
   const when = (at: string | null) => (at ? intl.formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : null);
   const status = record.status;
   const chip = gateChipOf(record);
@@ -324,10 +327,19 @@ export function GateDecisionRecord({
   // A waiting gate is answered on its card in the page, never from a link in the Asked step: the page's
   // "Waits for a decision" line holds the single way out when the card cannot render in place.
   const showAsked = !passed && (!!record.asked_by_agent || !!askedOf || !!record.asked_at);
-  const decisionLink = record.work_item_id ? (
+  // On the case page the decision opens in a dialog over the case (#3021); elsewhere it links to the Work items screen.
+  // Either way it keeps the brand colour once visited.
+  const workItemId = record.work_item_id;
+  const decisionLink = workItemId ? (
     <Field label={t_i18n("Decision")} icon={CASE_FACT_ICON.decision} testId={`${testId}-decision`}>
-      <Link asChild>
-        <RouterLink to={workItemPath(record.work_item_id)}>{t_i18n("Open the decision")}</RouterLink>
+      <Link asChild className={IN_APP_LINK_CLASS}>
+        {openDecision ? (
+          <button type="button" className="cursor-pointer text-left" onClick={() => openDecision(workItemId)}>
+            {t_i18n("Open the decision")}
+          </button>
+        ) : (
+          <RouterLink to={workItemPath(workItemId)}>{t_i18n("Open the decision")}</RouterLink>
+        )}
       </Link>
     </Field>
   ) : null;
