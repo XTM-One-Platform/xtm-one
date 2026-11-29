@@ -591,11 +591,22 @@ One compact "Platform Health" section (Settings > Agents and automations > Platf
   mails a burst of the findings already open; a failed send never fails the pass.
 - Layout (S13, `pages/settings/HealthSection.tsx` `GROUPS`): one section, a horizontal
   `SectionIndex` ("On this page") jumping to four groups, anchors `#health-settings-<key>`:
-  status (enable and name, scope), spend (budget, analysis), checks (schedule, signals,
-  module thresholds, durations, dry run), alerts (alert emails), then the companion pets.
-  A block names itself; a group adds no second header. Pinned by `HealthSection.test.tsx`.
-  The schedule, durations, dry-run and name blocks stay (the S0 plan to drop them was not
-  applied: they are admin settings the fleet reads).
+  status (the Status switches, run-as, name, scope), spend (budget, analysis and Module
+  Analyst ceilings), checks (schedule, signals, module thresholds, durations), alerts (alert
+  email recipients and delivery), then the companion pets. A block names itself; a group adds
+  no second header. Pinned by `HealthSection.test.tsx`.
+- Status block (#2961, `pages/settings/HealthStatusBlock.tsx`): first block of the section,
+  every switch that decides whether something runs, one line each with its own anchor
+  (`HEALTH_SWITCH_ANCHORS`): `enabled` ("Platform Health for XTM One"),
+  `module_analyst.enabled` ("Platform Health for the modules", XTM One modes),
+  `analysis.enabled`, `alert_emails.enabled`, `dry_run`. Each line says why it cannot run:
+  XTM One off or no `module_run_as_user_id` for the modules; AI off, no routing model or
+  `ceilings_set` false for the analysis (`analysisBlocker`, the prerequisites of section 6);
+  SMTP not configured for the alerts. The module checks the modules push have no switch:
+  `run_pass` and the ingestion never read `enabled`, so the modules' switch is the Module
+  Analyst's. Same draft and PUT as the other blocks: no setting renamed, no API change. The
+  module card's actions menu offers "Turn on the analysis" (to
+  `#health-settings-analysis`) while the analysis is off, instead of a disabled Analyse now.
 
 ## 8. Health page
 
@@ -961,7 +972,7 @@ decision written here).
   never from the payload; its integration is built with the read-only binding rule, then
   every tool outside `MODULE_CHECKER_TOOLS` is withheld and refused by name. Any other
   run, Copilot mode or an inactive registration gets no module tool. The reads act as the
-  **"Run checks as" user** alone (`HealthSettings.module_run_as_user_id`,
+  **"Run agentic checks as" user** alone (`HealthSettings.module_run_as_user_id`,
   `app/services/health/run_as.py`, #1351): a cycle run has no triggering user, a
   platform-managed module integration needs one to sign its JWT, and the XTM One
   administrator generally has no access to OpenCTI or OpenAEV. There is no other
@@ -976,7 +987,9 @@ decision written here).
   nothing written: `detail` is `{code: run_as_missing_module_access, modules, message}`
   (or `{code: run_as_inactive, message}`), worded by the client from its catalogs and
   shown under the picker, never in a toast. The cards' "Set the run-as user" link lands
-  on the block's own anchor `#health-settings-run-as`. A wiring that yields no tool for a usable user is logged as an error
+  on the block's own anchor `#health-settings-run-as`, in the Status and scope group of the
+  settings right under Status (#2961: a primary setting; the programmatic module checks come
+  from the registration push and never use it). A wiring that yields no tool for a usable user is logged as an error
   and named on the run ("Module tools not wired", a platform-side defect), never blamed
   on the allow-list.
 - The orchestrator does not delegate to the analyst; it starts only from its own

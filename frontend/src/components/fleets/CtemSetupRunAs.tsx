@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /**
- * The "Run checks as" pick of the guided CTEM loop setup, on its Modules step (dev-docs/platform-health.md
+ * The "Run agentic checks as" pick of the guided CTEM loop setup, on its Modules step (dev-docs/platform-health.md
  * 12.3): whom Platform Health reads the modules as. Saved on its own (`PUT /health/settings/run-as`), with the
  * same refusal as the setting (a user without access to a registered module, the modules named); the step may
  * be skipped, and the module cards on the Health page then ask for it.
@@ -38,7 +38,7 @@ export function CtemSetupRunAs() {
   const error = save.isError ? (runAsRefusalText(save.error, t_i18n) ?? t_i18n("The run-as user was not saved.")) : null;
   return (
     <div className="space-y-2 border-t border-elevation-subtle-soft pt-3 content-compact" data-testid="ctem-loop-setup-run-as">
-      <p className="font-medium">{t_i18n("Run checks as")}</p>
+      <p className="font-medium">{t_i18n("Run agentic checks as")}</p>
       <p className="text-default-secondary">
         {t_i18n("Platform Health reads the modules as this user to check them. Pick a user with access to every connected module.")}
       </p>

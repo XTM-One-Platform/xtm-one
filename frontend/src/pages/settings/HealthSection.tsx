@@ -22,7 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Check, Compass, Gauge, Pencil, Power, Radar, Sparkles } from "lucide-react";
+import { Check, Compass, Gauge, Pencil, Radar, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +32,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   SettingsField,
   SettingsFieldGrid,
-  SettingsSwitchField,
   focusFirstInvalidField,
   settingsFieldHintId,
   settingsFieldLabelId,
@@ -54,7 +53,8 @@ import { ModuleAnalystBlock, moduleAnalystValid } from "./HealthModuleAnalystBlo
 import { ModuleThresholdsBlock, moduleThresholdsValid } from "./HealthModuleThresholdsBlock";
 import { HEALTH_RUN_AS_FIELD_ID, HealthRunAsBlock, runAsRefusalText } from "./HealthRunAsBlock";
 import { HealthPetLibrary } from "./HealthPetLibrary";
-import { DryRunBlock, DurationsBlock, ScheduleBlock, SignalsBlock } from "./HealthTriggerBlocks";
+import { HealthStatusBlock } from "./HealthStatusBlock";
+import { DurationsBlock, ScheduleBlock, SignalsBlock } from "./HealthTriggerBlocks";
 import { Spinner } from "@filigran/design-system";
 
 type Draft = HealthSettings;
@@ -114,7 +114,8 @@ function ceilingValid(key: CeilingKey, value: number | string | null): boolean {
 /** The longest name the server accepts (`settings.MAX_NAME_LENGTH`). */
 const MAX_NAME_LENGTH = 40;
 
-function EnableBlock({ draft, editing, onChange }: BlockProps) {
+/** The name Platform Health goes by; its on/off switch is the first line of the Status group (#2961). */
+function NameBlock({ draft, editing, onChange }: BlockProps) {
   const { t_i18n } = useFormatter();
   const fieldId = useId();
   const nameId = `${fieldId}-name`;
@@ -122,19 +123,14 @@ function EnableBlock({ draft, editing, onChange }: BlockProps) {
   return (
     <div>
       <BlockTitle
-        icon={Power}
-        title={t_i18n("Status")}
-        hint={t_i18n("While it is off, Platform Health reads nothing and starts no work.")}
+        icon={Pencil}
+        title={t_i18n("Name")}
+        hint={t_i18n("What people call it on its page, in the inbox and on its agent.")}
       />
       <div className="space-y-4 rounded-sm bg-elevation-default p-3.5">
         {!editing ? (
           // At rest (#10855): read tiles, never disabled controls.
-          <SettingsReadGrid data-testid="health.read.enable">
-            <SettingsReadField
-              label={t_i18n("Enable Platform Health")}
-              info={t_i18n("On: Platform Health watches its scope, runs its schedules and proposes improvements within its budget. Off: it reads nothing and starts no work; its settings are kept.")}
-              value={draft.enabled ? t_i18n("On") : t_i18n("Off")}
-            />
+          <SettingsReadGrid data-testid="health.read.name">
             <SettingsReadField
               label={t_i18n("Name")}
               info={t_i18n("The name shown on Platform Health's page, in the inbox and on its agent, e.g. Jeeves. Up to {max} characters. Left empty: {name}.", { max: MAX_NAME_LENGTH, name: defaultName })}
@@ -143,15 +139,6 @@ function EnableBlock({ draft, editing, onChange }: BlockProps) {
             />
           </SettingsReadGrid>
         ) : (
-        <>
-        <SettingsSwitchField
-          id={`${fieldId}-enabled`}
-          label={t_i18n("Enable Platform Health")}
-          helper={t_i18n("Runs the health checks and their schedules.")}
-          info={t_i18n("On: Platform Health watches its scope, runs its schedules and proposes improvements within its budget. Off: it reads nothing and starts no work; its settings are kept.")}
-          checked={draft.enabled}
-          onCheckedChange={(enabled) => onChange({ ...draft, enabled })}
-        />
         <SettingsField
           id={nameId}
           className="max-w-md"
@@ -170,7 +157,6 @@ function EnableBlock({ draft, editing, onChange }: BlockProps) {
             data-testid="health.name"
           />
         </SettingsField>
-        </>
         )}
       </div>
     </div>
@@ -361,8 +347,7 @@ function AnalysisBlock({ draft, editing, onChange }: BlockProps) {
     const value = raw.trim() === "" ? null : TOKEN_CEILINGS.has(key) ? Number(raw) : raw.trim();
     setAnalysis({ [key]: value });
   };
-  const info = t_i18n("On: once a day, the routing model explains each module's open findings when they changed, within the ceilings below. Off: no model is called. Needs AI to be on.");
-  // #1202: the ceilings are locked at their defaults; the switch stays editable (off only lowers spend).
+  // #1202: the ceilings are locked at their defaults. Its switch is in the Status group (#2961).
   const { locked, envVar } = useSpendLock();
   const editable = editing && !locked;
   return (
@@ -373,18 +358,6 @@ function AnalysisBlock({ draft, editing, onChange }: BlockProps) {
         hint={t_i18n("An optional explanation of the findings by the routing model. Its spend is traced as Platform Health and never counted in agentic quotas.")}
       />
       <div className="space-y-4 rounded-sm bg-elevation-default p-3.5">
-        {editing ? (
-          <SettingsSwitchField
-            id={`${fieldId}-enabled`}
-            label={t_i18n("Analyse the findings")}
-            helper={t_i18n("Runs once a day at most, only for modules whose findings changed.")}
-            info={info}
-            checked={analysis.enabled}
-            onCheckedChange={(enabled) => setAnalysis({ enabled })}
-          />
-        ) : (
-          <SettingsReadField label={t_i18n("Analyse the findings")} info={info} value={analysis.enabled ? t_i18n("On") : t_i18n("Off")} />
-        )}
         {locked && <SpendLockNotice envVar={envVar} testId="health.analysis-locked" />}
         <SettingsFieldGrid>
           {CEILING_KEYS.map((key) => {
@@ -491,12 +464,14 @@ type GroupKey = Exclude<keyof typeof GROUP_TITLES, "pets">;
  * each group; a block names itself, the group adds no second header.
  */
 const GROUPS: readonly { key: GroupKey; blocks: readonly Block[] }[] = [
-  { key: "status", blocks: [EnableBlock, ScopeBlock] },
+  // "Run agentic checks as" (dev-docs 12.3) right under Status: a primary setting, no agentic module check runs without it.
+  // #2961 (Sam, 29 Nov 2026): every switch first, in one Status block; then the name, the run-as and the scope.
+  { key: "status", blocks: [HealthStatusBlock, HealthRunAsBlock, NameBlock, ScopeBlock] },
   // #101 S14d-2: the Module Analyst row, its own ceilings next to the analysis (XTM One modes only).
   { key: "spend", blocks: [BudgetBlock, AnalysisBlock, ModuleAnalystBlock] },
   // Level 8 (#8261) schedule, signals, durations and dry-run; #101 S10c module thresholds.
-  // "Run checks as" (dev-docs 12.3) first: no module check runs without it.
-  { key: "checks", blocks: [HealthRunAsBlock, ScheduleBlock, SignalsBlock, ModuleThresholdsBlock, DurationsBlock, DryRunBlock] },
+  // The dry-run switch is in the Status group (#2961).
+  { key: "checks", blocks: [ScheduleBlock, SignalsBlock, ModuleThresholdsBlock, DurationsBlock] },
   // #101 S12b: the alert emails, off by default.
   { key: "alerts", blocks: [AlertEmailsBlock] },
 ];
@@ -511,7 +486,7 @@ export function HealthSection() {
   const healthName = useHealthName();
   const save = useSaveHealthSettings();
   const [draft, setDraftState] = useState<Draft | null>(null);
-  // A refused "Run checks as" user, shown under its field (UX r1 B1); any edit of the draft clears it.
+  // A refused "Run agentic checks as" user, shown under its field (UX r1 B1); any edit of the draft clears it.
   const [runAsError, setRunAsError] = useState<string | null>(null);
   const setDraft = (next: Draft | null) => {
     setDraftState(next);

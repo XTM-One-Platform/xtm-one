@@ -24,6 +24,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * "all" scope. One AI block per card: the Module Analyst's line joins this block, never a second one.
  */
 import { useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { InfoPopover } from "@/components/ui/info-popover";
@@ -32,7 +33,11 @@ import { useRunHealthAnalysis } from "@/hooks/api/useHealthApi";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { HEALTH_MODULE_LABELS } from "@/lib/health-modules";
+import { HEALTH_SETTINGS_PATH } from "@/pages/settings/settings-routes";
 import type { HealthAnalysisOverview, HealthModule, HealthModuleAnalysis } from "@/types";
+
+/** The analysis switch in Settings > Platform Health > Status (#2961): the anchor HealthStatusBlock gives it. */
+const HEALTH_ANALYSIS_SETTINGS_PATH = `${HEALTH_SETTINGS_PATH}#health-settings-analysis`;
 
 /** The AI glyph, rendered by the library <Icon name> (no direct lucide-react import). */
 function SparklesGlyph({ className }: { className?: string }) {
@@ -106,15 +111,25 @@ export function useAnalyseNowItem(module: HealthModule, overview: HealthAnalysis
   const { t_i18n } = useFormatter();
   const aiOff = useAiActionDisabled();
   const run = useRunHealthAnalysis();
+  const navigate = useNavigate();
   const blocked = runBlockedReason(overview, aiOff, t_i18n);
-  const item: OverflowMenuItem = {
-    id: `health-analysis-run-${module}`,
-    label: t_i18n("Analyse now"),
-    icon: SparklesGlyph,
-    onSelect: () => run.mutate(module),
-    disabled: blocked !== null,
-    disabledReason: blocked ?? undefined,
-  };
+  // Analysis off (#2961): the item opens its switch in Settings instead of staying a dead entry.
+  const analysisOff = !aiOff && !overview?.enabled;
+  const item: OverflowMenuItem = analysisOff
+    ? {
+        id: `health-analysis-run-${module}`,
+        label: t_i18n("Turn on the analysis"),
+        icon: SparklesGlyph,
+        onSelect: () => navigate(HEALTH_ANALYSIS_SETTINGS_PATH),
+      }
+    : {
+        id: `health-analysis-run-${module}`,
+        label: t_i18n("Analyse now"),
+        icon: SparklesGlyph,
+        onSelect: () => run.mutate(module),
+        disabled: blocked !== null,
+        disabledReason: blocked ?? undefined,
+      };
   return { item, busy: run.isPending, failed: run.isError };
 }
 
