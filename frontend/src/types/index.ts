@@ -779,17 +779,6 @@ export interface GeneralAssistantConfig {
   music_provider?: string | null;
   music_provider_id?: string | null;
   music_model?: string | null;
-  /** The fallback of each media kind: serves a generation once when its model fails; unset = the error. */
-  image_fallback_provider_id?: string | null;
-  image_fallback_model?: string | null;
-  /** Video's fallbacks, in order; Settings edits the first, a longer stored list is kept. */
-  video_fallback_models?: string[];
-  speech_fallback_provider_id?: string | null;
-  speech_fallback_model?: string | null;
-  /** A voice of the speech fallback; unset, its counterpart of the default voice, else its first voice. */
-  speech_fallback_voice?: string | null;
-  music_fallback_provider_id?: string | null;
-  music_fallback_model?: string | null;
   /** Lightweight LLM for evaluating mandatory transfer routing conditions. */
   routing_model: string | null;
   routing_provider_id: string | null;
@@ -1547,6 +1536,10 @@ export interface ManagedWebhook {
   created_at: string;
   /** An organization webhook: `repo` is the organization login (#2822). */
   org?: boolean;
+  /** With `with_status` (#2962): GitHub's newest delivery of the hook, its HTTP status, and whether GitHub answered. */
+  last_delivery_at?: string | null;
+  last_delivery_code?: number | null;
+  github_state?: "ok" | "missing" | "unreadable" | null;
 }
 
 interface ExtraFieldOption {
