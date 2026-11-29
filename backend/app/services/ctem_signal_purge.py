@@ -57,7 +57,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import String, and_, cast, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -213,21 +213,57 @@ async def _replay_refused(
 # ── what the purge removes ──────────────────────────────────────────────
 
 
-def _signal_cases() -> Any:
-    """The cases a signal opened or joined: a signal names it, a ``signal`` member, or its history says so."""
+def _hand_made() -> Any:
+    """The cases a person or an agent made by hand (#3114): a ``created`` event to ``manual``.
+
+    The same reading as ``ctem_case_delete.origin`` (``split``). ``remediation_kind`` ``manual``
+    alone is not enough: a signal with no known fix opens an automatic case of that kind.
+    """
+    return exists().where(
+        CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "created", CtemCaseEvent.to_value == "manual"
+    )
+
+
+def _signal_cases(*, keep_manual: bool = False) -> Any:
+    """The cases a signal opened or joined: a signal names it, a ``signal`` member, or its history says so.
+
+    With *keep_manual*, a case made by hand (:func:`_hand_made`) is never one of them (#3114).
+    """
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
     history = exists().where(
         CtemCaseEvent.case_id == CtemCase.id,
         or_(CtemCaseEvent.kind == "signal", (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %")),
     )
-    return or_(CtemCase.id.in_(named), member, history)
+    found = or_(CtemCase.id.in_(named), member, history)
+    return and_(found, ~_hand_made()) if keep_manual else found
 
 
-async def counts(db: AsyncSession) -> dict[str, int]:
-    """``{signals, cases}``: what a purge would delete now (the dialog's live counts)."""
-    signals = await db.scalar(select(func.count()).select_from(CtemSignal))
-    cases = await db.scalar(select(func.count()).select_from(CtemCase).where(_signal_cases()))
+def _pinned_signals() -> Any:
+    """The signals a case made by hand holds (#3114): one of its ``signal`` members, or it names the case.
+
+    EXISTS, never ``IN``: its negation stays true on a signal whose ``case_id`` is null.
+    """
+    hand_made = select(CtemCase.id).where(_hand_made())
+    member = exists().where(
+        CtemCaseIssue.source == "signal",
+        CtemCaseIssue.external_id == cast(CtemSignal.id, String),
+        CtemCaseIssue.case_id.in_(hand_made),
+    )
+    named = exists().where(CtemCase.id == CtemSignal.case_id, _hand_made())
+    return or_(named, member)
+
+
+async def counts(db: AsyncSession, *, keep_manual: bool = True) -> dict[str, int]:
+    """``{signals, cases}``: what a purge would delete now (the dialog's live counts).
+
+    *keep_manual* (the purge's default) leaves out the cases made by hand and the signals they hold (#3114).
+    """
+    signals_query = select(func.count()).select_from(CtemSignal)
+    if keep_manual:
+        signals_query = signals_query.where(~_pinned_signals())
+    signals = await db.scalar(signals_query)
+    cases = await db.scalar(select(func.count()).select_from(CtemCase).where(_signal_cases(keep_manual=keep_manual)))
     return {"signals": int(signals or 0), "cases": int(cases or 0)}
 
 
@@ -262,7 +298,7 @@ async def artifact_counts(db: AsyncSession) -> dict[str, int]:
     rows = await db.execute(
         select(CtemCaseEvent).where(
             CtemCaseEvent.kind.in_(_ARTIFACT_KINDS),
-            CtemCaseEvent.case_id.in_(select(CtemCase.id).where(_signal_cases())),
+            CtemCaseEvent.case_id.in_(select(CtemCase.id).where(_signal_cases(keep_manual=True))),
         )
     )
     history: dict[uuid.UUID, list[CtemCaseEvent]] = {}
@@ -304,18 +340,19 @@ async def _case_batch(
     reason: str,
     collect: list[dict[str, Any]] | None = None,
     removed: dict[str, list[str]] | None = None,
+    keep_manual: bool = False,
 ) -> int:
     """Delete the next :data:`CASE_BATCH` signal cases; how many. The caller commits.
 
     *collect*, when given, receives the module artifacts of the cases deleted (#2857);
-    *removed* the ids of the cases deleted, by trigger path (#2880).
+    *removed* the ids of the cases deleted, by trigger path (#2880); *keep_manual* leaves
+    the cases made by hand (#3114).
     """
     from app.services import ctem_case_delete as case_delete
 
+    wanted = _signal_cases(keep_manual=keep_manual)
     rows = list(
-        (
-            await db.execute(select(CtemCase).where(_signal_cases()).order_by(CtemCase.created_at).limit(CASE_BATCH))
-        ).scalars()
+        (await db.execute(select(CtemCase).where(wanted).order_by(CtemCase.created_at).limit(CASE_BATCH))).scalars()
     )
     if not rows:
         return 0
@@ -335,12 +372,14 @@ async def purge_cases(
     progress: Callable[[int], Awaitable[None]],
     collect: list[dict[str, Any]] | None = None,
     removed: dict[str, list[str]] | None = None,
+    keep_manual: bool = False,
 ) -> int:
     """Every signal case deleted, one transaction per batch; the total.
 
     *collect* receives the module artifacts of the cases deleted (#2857); a batch
     retried after a lock wait adds its artifacts once, after its delete ran.
     *removed* receives the deleted case ids by trigger path, once committed (#2880).
+    *keep_manual* leaves every case made by hand (#3114).
     """
     from sqlalchemy.exc import DBAPIError
 
@@ -356,7 +395,12 @@ async def purge_cases(
                 batch: list[dict[str, Any]] | None = [] if collect is not None else None
                 ids: dict[str, list[str]] | None = {} if removed is not None else None
                 done = await _case_batch(
-                    db, actor, reason="Purge of every CTEM signal (#2528)", collect=batch, removed=ids
+                    db,
+                    actor,
+                    reason="Purge of every CTEM signal (#2528)",
+                    collect=batch,
+                    removed=ids,
+                    keep_manual=keep_manual,
                 )
                 await db.commit()
                 if collect is not None and batch:
@@ -393,7 +437,7 @@ def _manual() -> Any:
     return and_(CtemSignal.recorded_via.in_(MANUAL_INTAKES), CtemSignal.source_provider == MANUAL_PROVIDER)
 
 
-async def snapshot_manual(sessions: Any) -> dict[str, int]:
+async def snapshot_manual(sessions: Any, *, skip: Any = None) -> dict[str, int]:
     """Keep every manual signal for its replay after the delete (#2880); the counts.
 
     A signal recorded through the API or a tool under ``manual`` (:func:`_manual`, #2971) has no
@@ -401,14 +445,16 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
     as it was recorded (same recorder, provider, subject, evidence and dedupe key) in
     ``ctem_signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
     reopens, so it opens or joins its case as a live record would. Never raises: a signal that cannot
-    be kept is counted ``not_kept``.
+    be kept is counted ``not_kept``. *skip* (a condition) leaves out the signals the purge does not
+    delete (a case made by hand holds them, #3114).
     """
     from app.services import ctem_signal_refused as kept_store
 
     counts = {"kept": 0, "not_kept": 0}
+    wanted = and_(_manual(), ~skip) if skip is not None else _manual()
     try:
         async with sessions() as db:
-            rows = list((await db.execute(select(CtemSignal).where(_manual()).order_by(CtemSignal.id))).scalars())
+            rows = list((await db.execute(select(CtemSignal).where(wanted).order_by(CtemSignal.id))).scalars())
     except Exception:
         logger.error("CTEM signal purge: the manual signals could not be read before the delete", exc_info=True)
         raise
@@ -424,6 +470,52 @@ async def snapshot_manual(sessions: Any) -> dict[str, int]:
         )
         counts["kept" if ok else "not_kept"] += 1
     return counts
+
+
+async def keep_manual_cases(sessions: Any) -> dict[str, Any]:
+    """Hold every case made by hand and its signals out of the purge (#3114); what was kept.
+
+    A case a person or an agent made by hand (``create_ctem_case``, a split) keeps its id,
+    ticket, validations, owner, due date, SLA and history. Each signal it holds (a ``signal``
+    member, whatever its provider) stays as it is and is pointed at that case, so the delete
+    of the automatic case it was split from never releases it to be decided again, and a
+    resync or a live delivery of the same object meets the same row (same recorder and dedupe
+    key) instead of opening a new case. The caller then purges with ``keep_manual`` and
+    :func:`purge_signals` with ``keep=_pinned_signals()``.
+    """
+    async with sessions() as db:
+        cases = list(
+            (await db.execute(select(CtemCase.id).where(_hand_made()).order_by(CtemCase.created_at))).scalars()
+        )
+        if not cases:
+            return {"manual_cases_kept": 0, "manual_case_signals_kept": 0, "kept_case_ids": []}
+        members = (
+            await db.execute(
+                select(CtemCaseIssue.case_id, CtemCaseIssue.external_id).where(
+                    CtemCaseIssue.source == "signal", CtemCaseIssue.case_id.in_(cases)
+                )
+            )
+        ).all()
+        holder: dict[str, uuid.UUID] = {}
+        for case_id, external_id in members:
+            holder.setdefault(str(external_id), case_id)
+        rows = list((await db.execute(select(CtemSignal).where(_pinned_signals()))).scalars())
+        now = datetime.now(UTC)
+        for row in rows:
+            case_id = holder.get(str(row.id)) or row.case_id
+            if row.case_id != case_id or row.state != "case_opened":
+                await db.execute(
+                    update(CtemSignal)
+                    .where(CtemSignal.id == row.id)
+                    .values(case_id=case_id, state="case_opened", updated_at=now)
+                    .execution_options(synchronize_session=False)
+                )
+        await db.commit()
+    return {
+        "manual_cases_kept": len(cases),
+        "manual_case_signals_kept": len(rows),
+        "kept_case_ids": [str(c) for c in cases[:REMOVED_IDS_PER_PATH]],
+    }
 
 
 async def count_manual(sessions: Any) -> int:
@@ -449,12 +541,16 @@ async def _replay_manual(sessions: Any) -> dict[str, int]:
     }
 
 
-async def purge_signals(sessions: Any, *, progress: Callable[[int], Awaitable[None]]) -> int:
-    """Every signal deleted, :data:`SIGNAL_BATCH` per transaction; the total."""
+async def purge_signals(sessions: Any, *, progress: Callable[[int], Awaitable[None]], keep: Any = None) -> int:
+    """Every signal deleted, :data:`SIGNAL_BATCH` per transaction; the total.
+
+    *keep* (a condition) leaves the signals it matches (a case made by hand holds them, #3114).
+    """
     total = 0
+    wanted = select(CtemSignal.id) if keep is None else select(CtemSignal.id).where(~keep)
     while True:
         async with sessions() as db:
-            ids = list((await db.execute(select(CtemSignal.id).limit(SIGNAL_BATCH))).scalars())
+            ids = list((await db.execute(wanted.limit(SIGNAL_BATCH))).scalars())
             if not ids:
                 return total
             await db.execute(
@@ -697,8 +793,18 @@ async def run_job(
         # #2880: no route re-reads a manual or agent-recorded signal: kept before the delete, recorded
         # again once intake reopens. A snapshot that cannot keep every one stops the job before any delete.
         keeping = status.get("keep_manual", True) is not False
+        kept_signals: Any = None
         if keeping:
-            snapshot = await snapshot_manual(sessions)
+            # #3114: the cases made by hand stay whole, with every signal they hold, before any snapshot or delete.
+            held = await keep_manual_cases(sessions)
+            kept_ids = held.pop("kept_case_ids")
+            if held["manual_cases_kept"]:
+                status["steps"]["purge"]["kept_case_ids"] = kept_ids
+                await mark("purge", "running", **held)
+                kept_signals = _pinned_signals()
+                snapshot = await snapshot_manual(sessions, skip=kept_signals)
+            else:
+                snapshot = await snapshot_manual(sessions)
             if snapshot["kept"]:
                 await mark("purge", "running", manual_kept=snapshot["kept"])
             if snapshot["not_kept"]:
@@ -713,13 +819,18 @@ async def run_job(
         found: list[dict[str, Any]] = []
         removed_ids: dict[str, list[str]] = {}
         if removing:
-            cases = await purge_cases(sessions, actor_id, progress=cases_done, collect=found, removed=removed_ids)
+            cases = await purge_cases(
+                sessions, actor_id, progress=cases_done, collect=found, removed=removed_ids, keep_manual=keeping
+            )
         else:
-            cases = await purge_cases(sessions, actor_id, progress=cases_done, removed=removed_ids)
+            cases = await purge_cases(sessions, actor_id, progress=cases_done, removed=removed_ids, keep_manual=keeping)
         # #2880: which cases went, by trigger path (bounded per path; ``cases`` is the full count).
         if removed_ids:
             status["steps"]["purge"]["removed_case_ids"] = removed_ids
-        signals = await purge_signals(sessions, progress=signals_done)
+        if kept_signals is not None:
+            signals = await purge_signals(sessions, progress=signals_done, keep=kept_signals)
+        else:
+            signals = await purge_signals(sessions, progress=signals_done)
         async with sessions() as db:
             raised = await clear_raised_state(db)
             await db.commit()

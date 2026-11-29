@@ -192,6 +192,11 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str
     monkeypatch.setattr(purge, "_audit", _audit)
     monkeypatch.setattr(purge, "_announce", _announce)
     monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+
+    async def _no_hand_made_cases(_sessions: Any) -> dict[str, Any]:
+        return {"manual_cases_kept": 0, "manual_case_signals_kept": 0, "kept_case_ids": []}
+
+    monkeypatch.setattr(purge, "keep_manual_cases", _no_hand_made_cases)
     monkeypatch.setattr(purge, "_replay_manual", _replay)
 
 
