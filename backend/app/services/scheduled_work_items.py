@@ -1184,19 +1184,49 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _changed_flags(
+    action: dict[str, Any], notify: bool | None, escalate_to_user: bool | None
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """*action* with ``notify`` / ``escalate_to_user`` set where given.
+
+    Returns the new action and the flags before and after, for the audit. A
+    false ``escalate_to_user`` drops the key, as :func:`build_action` stores it.
+    """
+    before = {key: action.get(key) for key in _FLAG_KEYS}
+    updated = dict(action)
+    if notify is not None:
+        updated[NOTIFY_KEY] = bool(notify)
+    if escalate_to_user is not None:
+        if escalate_to_user:
+            updated[ESCALATE_KEY] = True
+        else:
+            updated.pop(ESCALATE_KEY, None)
+    after = {key: updated.get(key) for key in _FLAG_KEYS}
+    return updated, before, after
+
+
 async def reschedule_scheduled_work_item(
     item_id: str,
-    due: DueAt,
+    due: DueAt | None,
     *,
     user_id: str,
     agent_id: str | None = None,
     via: str = "agent",
+    notify: bool | None = None,
+    escalate_to_user: bool | None = None,
 ) -> dict | None:
-    """Move an item that has not run (scheduled, blocked or missed) to a new time."""
+    """Move an item that has not run (scheduled, blocked or missed) to a new time,
+    and/or change its ``notify`` / ``escalate_to_user`` in place.
+
+    With *due* None only the flags change: same id, same due time, same status
+    and action, so a reference to the item keeps working.
+    """
     from app.core.database import async_session
 
     if not scheduling_enabled():
         raise ScheduledWorkItemError(SCHEDULING_DISABLED_MESSAGE, status_code=403)
+    if due is None and notify is None and escalate_to_user is None:
+        raise ScheduledWorkItemError("Give a new due time, notify or escalate_to_user.")
     uid = safe_uuid(user_id)
     if uid is None:
         return None
@@ -1207,34 +1237,48 @@ async def reschedule_scheduled_work_item(
         item, authority, agent_name = await _locked_changeable_item(db, item_id, uid, agent_uuid)
         if item is None or authority is None:
             return None
-        _refuse_when_settled(item, "rescheduled")
-        _refuse_restart_cut_reschedule(item)
+        _refuse_when_settled(item, "rescheduled" if due is not None else "changed")
+        if due is not None:
+            _refuse_restart_cut_reschedule(item)
         acting = _acting_details(agent_uuid, authority, agent_name)
         previous_due, previous_status = item.due_at, item.status
         now = datetime.now(UTC)
-        item.due_at = due.at
-        item.status = "open"
-        item.outcome_code = None
-        item.result = None
-        item.run_id = None
-        item.claimed_by_agent_id = None
-        item.claimed_at = None
+        flag_details: dict[str, Any] = {}
+        if notify is not None or escalate_to_user is not None:
+            action, flags_before, flags_after = _changed_flags(action_of(item.payload) or {}, notify, escalate_to_user)
+            item.payload = {**(item.payload or {}), "action": action}
+            flag_details = {"flags_before": flags_before, "flags_after": flags_after}
+        if due is not None:
+            item.due_at = due.at
+            item.status = "open"
+            item.outcome_code = None
+            item.result = None
+            item.run_id = None
+            item.claimed_by_agent_id = None
+            item.claimed_at = None
         item.last_activity_at = now
         tz_name = getattr(await _user(db, uid), "timezone", None)
+        if due is not None:
+            summary = f"Rescheduled '{item.title}' to {describe_time(due.at, tz_name)}"
+            due_details: dict[str, str | None] = {
+                "due_at": due.at.isoformat(),
+                "due_at_given": due.given.isoformat(),
+            }
+        else:
+            summary = f"Changed the notification of '{item.title}'"
+            due_details = {"due_at": _iso(previous_due)}
         await _audit(
             db,
             uid,
-            action="reschedule",
+            action="reschedule" if due is not None else "update",
             item=item,
-            summary=(
-                f"Rescheduled '{item.title}' to {describe_time(due.at, tz_name)}"
-            ),
+            summary=summary,
             details={
                 "via": via,
                 "previous_due_at": _iso(previous_due),
                 "previous_status": previous_status,
-                "due_at": due.at.isoformat(),
-                "due_at_given": due.given.isoformat(),
+                **due_details,
+                **flag_details,
                 **acting,
             },
         )
