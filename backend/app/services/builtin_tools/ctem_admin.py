@@ -62,6 +62,7 @@ RUN_PASS_TOOL = "run_ctem_pass"  # noqa: S105 - a tool name, not a password
 EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
+TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -70,10 +71,15 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     COUNT_TOOL,
     PASS_OUTCOMES_TOOL,
     RESUME_RESYNC_TOOL,
+    TICKET_PRIORITIES_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
 PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_staleness")
+#: Not a scheduled pass: the one-off baseline re-raise of the attack surface (#2969, #3079),
+#: run by ``run_ctem_pass`` as the REST route runs it (``dry_run`` answers the hosts).
+RERAISE = "attack_surface_reraise"
+SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
@@ -128,6 +134,31 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
     }
+
+
+async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
+    """The ticketing priority map an agent reads (#3079): the stored map, the program defaults of
+    the provider, and the priority names the declared project offers (``None``: not read); the provider
+    specifics live in ``ctem_ticketing.priority_options`` (invariant 18)."""
+    from app.services import ctem_ticketing as ticketing
+
+    target = getattr(profile, "ticketing", None)
+    sync = getattr(target, "sync", None)
+    answer: dict[str, Any] = {
+        "integration": (getattr(target, "integration", "") or "").strip(),
+        "project": (getattr(target, "project", "") or "").strip(),
+        "priority_map": dict(getattr(sync, "priority_map", {}) or {}),
+    }
+    if not answer["integration"]:
+        answer["connected"] = False
+        answer["reason"] = ticketing.NOT_CONNECTED
+        return answer
+    adapter = await ticketing.adapter_for(db, profile)
+    if isinstance(adapter, str):
+        answer["reason"] = adapter
+        return answer
+    answer.update(await ticketing.priority_options(adapter, sync))
+    return answer
 
 
 def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -260,8 +291,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
+        if wanted == RERAISE:
+            return await _reraise(bool(dry_run))
         if wanted not in PASSES:
-            return f"Refused: name is one of {', '.join((*PASSES, *PASS_ALIASES))}. Nothing ran."
+            return f"Refused: name is one of {', '.join((*PASSES, RERAISE, *PASS_ALIASES))}. Nothing ran."
         module = {
             "attack_surface": ctem_attack_surface,
             "evidence_health": ctem_evidence_health,
@@ -299,6 +332,75 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         except Exception:
             logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
             return "Error: the pass could not run right now. Say so; do not guess its outcome."
+
+    async def _reraise(dry_run: bool) -> str:
+        """``POST /ctem-signals/attack-surface/reraise-baseline`` for an agent (#3079)."""
+        from app.core.database import async_session
+        from app.services import ctem_attack_surface
+        from app.services import ctem_case_loop as case_loop
+
+        if not dry_run and await purge_running():
+            return PURGE_RUNNING
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact or NOT_ADMIN
+                result = await ctem_attack_surface.reraise_baseline(db, org_id, dry_run=dry_run)
+                await db.commit()
+        except Exception:
+            logger.warning("CTEM attack-surface re-raise failed", exc_info=True)
+            return "Error: the re-raise could not run right now. Say so; do not guess its outcome."
+        pending = result.pop("pending", None)
+        if pending is not None:
+            await case_loop.publish_pending(pending)
+        return _dump({"pass": RERAISE, **result})
+
+    async def _ticket_priorities(priority_map: dict[str, Any] | None = None) -> str:
+        """Read the ticketing priority map, its defaults and the project's priorities; set it when given (#3079)."""
+        from app.core.database import async_session
+        from app.services import ctem_ticketing as ticketing
+        from app.services import organization_context as org_context
+
+        wanted: dict[str, str] | None = None
+        if priority_map is not None:
+            if not isinstance(priority_map, dict):
+                return "Refused: priority_map is an object {P1|P2|P3: name}. Nothing changed."
+            unknown = sorted(set(priority_map) - set(SEVERITIES))
+            if unknown:
+                return f"Refused: priority_map keys are {', '.join(SEVERITIES)}, not {', '.join(unknown)}. Nothing changed."
+            wanted = {k: str(v or "").strip() for k, v in priority_map.items() if str(v or "").strip()}
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                current = await org_context.current_version(db)
+                stored = org_context.parse_profile(current.profile if current else {}).model_dump(mode="json")
+                target = dict(stored.get("ticketing") or {})
+                saved_version = None
+                if wanted is not None:
+                    if not (target.get("integration") or "").strip():
+                        return f"Refused: {ticketing.NOT_CONNECTED}. Nothing changed."
+                    target["sync"] = {**(target.get("sync") or {}), "priority_map": wanted}
+                    profile = org_context.parse_profile({**stored, "ticketing": target})
+                    problem = await ticketing.target_problem(db, profile)
+                    if problem:
+                        return f"Refused: {problem.get('message') or problem}. Nothing changed."
+                    row = await org_context.save_version(db, profile, source="api", author_user_id=user.id)
+                    await db.commit()
+                    saved_version = row.version
+                else:
+                    profile = org_context.parse_profile(stored)
+                answer = await ticket_priority_view(db, profile)
+        except ValueError as exc:
+            return f"Refused: {exc}. Nothing changed."
+        except Exception:
+            logger.warning("CTEM ticket priorities failed", exc_info=True)
+            return "Error: the ticket priorities could not be read or saved right now. Say so; do not guess them."
+        if saved_version is not None:
+            answer["saved_version"] = saved_version
+        return _dump(answer)
 
     async def _evaluate(signal_id: str = "", state: str = "", limit: int = 0, cursor: str = "") -> str:
         from app.core.database import async_session
@@ -416,6 +518,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(COUNT_TOOL, _count)
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
+    executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
@@ -450,12 +553,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=RUN_PASS_TOOL,
             description=(
                 "Admin: run a CTEM pass now: settings, counts or skip reason. "
-                "inside_state=inventory_staleness. None in a purge."
+                "inside_state=inventory_staleness. None in a purge. attack_surface_reraise: baseline re-raise."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "enum": [*PASSES, *PASS_ALIASES]},
+                    "name": {"type": "string", "enum": [*PASSES, RERAISE, *PASS_ALIASES]},
                     "dry_run": {"type": "boolean"},
                 },
                 "required": ["name"],
@@ -518,6 +621,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             source=_SOURCE,
             always_ask=True,
         ),
+        ToolDefinition(
+            name=TICKET_PRIORITIES_TOOL,
+            description="Admin: CTEM ticket priority map, defaults, project priorities; priority_map sets it.",
+            input_schema={
+                "type": "object",
+                "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
+                "required": [],
+            },
+            source=_SOURCE,
+        ),
     ]
     return definitions, executor
 
@@ -529,7 +642,10 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
+    "RERAISE",
     "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",
+    "TICKET_PRIORITIES_TOOL",
     "build_ctem_admin_tools",
+    "ticket_priority_view",
 ]

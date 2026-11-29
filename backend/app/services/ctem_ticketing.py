@@ -155,6 +155,8 @@ class RemoteTicket:
     status: str
     #: The system's own status name, kept for the case display.
     external_status: str = ""
+    #: The ticket's priority as the system names it (Jira priority, ServiceNow urgency), #3079.
+    priority: str = ""
 
 
 class TicketingAdapter(Protocol):
@@ -571,7 +573,9 @@ async def ensure_ticket(
         url=remote.url or None,
         status=remote.status,
         now=now,
-        sync=_sync_record("in_sync", now, adapter, draft.correlation, external_status=remote.external_status),
+        sync=_sync_record(
+            "in_sync", now, adapter, draft.correlation, external_status=remote.external_status, priority=remote.priority
+        ),
     )
     return outcome
 
@@ -607,7 +611,14 @@ async def push_case_state(
                 url=linked.url or None,
                 status=linked.status,
                 now=now,
-                sync=_sync_record("in_sync", now, adapter, correlation, external_status=linked.external_status),
+                sync=_sync_record(
+                    "in_sync",
+                    now,
+                    adapter,
+                    correlation,
+                    external_status=linked.external_status,
+                    priority=linked.priority,
+                ),
             )
             outcome.created = True
             return outcome
@@ -630,6 +641,7 @@ async def push_case_state(
             adapter,
             correlation,
             external_status=remote.external_status,
+            priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
         ),
     )
@@ -690,6 +702,7 @@ async def pull_ticket_status(
             adapter,
             correlation,
             external_status=remote.external_status,
+            priority=remote.priority or str((ticket.get("sync") or {}).get("priority") or ""),
             closed_by_case=bool((ticket.get("sync") or {}).get("closed_by_case"))
             and remote.status in ("done", "cancelled"),
         ),
@@ -905,7 +918,8 @@ class JiraAdapter:
         return chosen
 
     def _remote(self, issue: dict[str, Any]) -> RemoteTicket:
-        status = ((issue.get("fields") or {}).get("status")) or {}
+        fields = issue.get("fields") or {}
+        status = fields.get("status") or {}
         name = str(status.get("name") or "")
         category = str((status.get("statusCategory") or {}).get("key") or "")
         key = str(issue.get("key") or "")
@@ -914,10 +928,11 @@ class JiraAdapter:
             url=self._browse(key),
             status=map_status(name, status_map=self.status_map, category=category),
             external_status=name,
+            priority=str((fields.get("priority") or {}).get("name") or ""),
         )
 
     async def find(self, correlation: str) -> RemoteTicket | None:
-        body = {"jql": f'labels = "{correlation}"', "fields": ["status"], "maxResults": 1}
+        body = {"jql": f'labels = "{correlation}"', "fields": ["status", "priority"], "maxResults": 1}
         data = await self._call("post", "search/jql", "find the CTEM ticket", json=body)
         issues = data.get("issues") or []
         return self._remote(issues[0]) if issues else None
@@ -943,7 +958,7 @@ class JiraAdapter:
         key = str(created.get("key") or "")
         if not key:
             raise TicketingError("Jira created no issue key")
-        return RemoteTicket(key=key, url=self._browse(key), status="open", external_status="")
+        return RemoteTicket(key=key, url=self._browse(key), status="open", external_status="", priority=priority)
 
     async def update(self, key: str, draft: TicketDraft, *, status: str | None = None) -> RemoteTicket:
         fields: dict[str, Any] = {"summary": draft.title}
@@ -983,7 +998,7 @@ class JiraAdapter:
         await self._call("post", f"issue/{key}/comment", f"comment on {key}", json={"body": text_to_adf(text)})
 
     async def read_status(self, key: str) -> RemoteTicket:
-        data = await self._call("get", f"issue/{key}", f"read {key}", params={"fields": "status"})
+        data = await self._call("get", f"issue/{key}", f"read {key}", params={"fields": "status,priority"})
         return self._remote(data)
 
 
@@ -1035,6 +1050,7 @@ class ServiceNowAdapter:
             url=record_url(self.base, self.table, sys_id),
             status=map_status(state, status_map=self.status_map, table=self.table),
             external_status=state,
+            priority=str(rec.get("urgency") or ""),
         )
 
     async def check_target(self) -> TargetCheck:
@@ -1074,7 +1090,7 @@ class ServiceNowAdapter:
             "get",
             self._url(),
             action,
-            params={"sysparm_query": query, "sysparm_limit": 1, "sysparm_fields": "sys_id,number,state"},
+            params={"sysparm_query": query, "sysparm_limit": 1, "sysparm_fields": "sys_id,number,state,urgency"},
         )
         return rows[0] if isinstance(rows, list) and rows else None
 
@@ -1712,6 +1728,24 @@ async def check_target(db: AsyncSession, profile: Any) -> TargetCheck:
     except Exception:
         logger.warning("CTEM ticketing target not checked", exc_info=True)
         return TargetCheck(ok=None)
+
+
+async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
+    """The provider, its default priority names and, on Jira, the names the project offers (#3079).
+
+    ``allowed`` is ``None`` when the project's scheme could not be read, with ``allowed_note`` saying so.
+    """
+    answer: dict[str, Any] = {"provider": adapter.provider}
+    if isinstance(adapter, JiraAdapter):
+        record_type = getattr(sync, "record_type", "") or "Task"
+        answer["defaults"] = dict(DEFAULT_JIRA_PRIORITY)
+        answer["record_type"] = record_type
+        answer["allowed"] = await adapter.allowed_priorities(record_type)
+        if answer["allowed"] is None:
+            answer["allowed_note"] = "the project's priority scheme could not be read"
+    else:
+        answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
+    return answer
 
 
 async def _jira_priority_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:

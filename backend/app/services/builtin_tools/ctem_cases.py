@@ -1837,8 +1837,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="update_ctem_case",
             description=(
-                "Change a CTEM case: owner, due, note, state+reason, exploitation, attack path, gate, "
-                "treatment plan, threat package, scenario, integration change (gate ctem.production_change). "
+                "Change a CTEM case; applied_change passes gate ctem.production_change. "
                 "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. "
                 "reason, evidence: 2000 chars. Busy: retry."
             ),
@@ -1858,7 +1857,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per supporting asset: techniques in attack order, exposure, reading. Replaces it.",
+                        "description": "Per supporting asset, techniques in attack order. Replaces it.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1873,10 +1872,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": (
-                            "As get_opencrq_attack_path_reach answers it: origin, hops nearest first, reached, "
-                            "primary (asset names). Replaces the stored one."
-                        ),
+                        "description": "As get_opencrq_attack_path_reach answers it; replaces the stored one.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -1900,9 +1896,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "treatment_plan": {
                         "type": "object",
-                        "description": (
-                            "The remediation decision's risk treatment plan, as the plan tool answered: id, name, Link url."
-                        ),
+                        "description": "The decision's risk treatment plan: id, name, url.",
                         "properties": {
                             "id": {"type": "string"},
                             "name": {"type": "string"},
@@ -1913,8 +1907,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "threat_package": {
                         "type": "object",
                         "description": (
-                            "The Grouping the review drafted (id, name, page url) and its coverage_id. A url not "
-                            "live becomes the draft page; refused until the analyst review approves."
+                            "The drafted Grouping (id, name, url) and coverage_id; refused until the analyst review approves."
                         ),
                         "properties": {
                             "grouping_id": {"type": "string"},

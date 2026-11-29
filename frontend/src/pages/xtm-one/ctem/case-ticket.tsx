@@ -183,6 +183,12 @@ export function CaseTicketChip({
         )}
       </span>
       {!compact && !pending && <span className="whitespace-nowrap text-default-secondary">{t_i18n(TICKET_STATUS_LABELS[ticket.status])}</span>}
+      {/* #3079: the priority the ticketing system holds, as it names it. */}
+      {!compact && !pending && ticket.sync?.priority && (
+        <span className="whitespace-nowrap text-default-secondary" data-testid="ctem-case-ticket-priority">
+          {t_i18n("Priority: {priority}", { priority: ticket.sync.priority })}
+        </span>
+      )}
       <Tip content={sentence}>
         <span tabIndex={tabIndex} className={cn("inline-flex", TIP_WRAP_FOCUS_RING)} data-testid="ctem-case-ticket-sync">
           <Chip label={t_i18n(SYNC_LABELS[state])} severity={SYNC_TONE[state]} className="shrink-0" />

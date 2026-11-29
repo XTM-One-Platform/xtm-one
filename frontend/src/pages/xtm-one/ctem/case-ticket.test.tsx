@@ -148,6 +148,15 @@ describe("CaseTicketChip", () => {
     expect(screen.queryByTestId("ctem-case-ticket-link")).toBeNull();
   });
 
+  it("shows the priority the ticketing system holds, and nothing when it names none (#3079)", () => {
+    const prioritized: CtemCaseTicket = { ...synced, sync: { ...synced.sync!, priority: "Highest" } };
+    const { unmount } = renderWithProviders(<CaseTicketChip tickets={[prioritized]} />);
+    expect(screen.getByTestId("ctem-case-ticket-priority")).toHaveTextContent("Priority: Highest");
+    unmount();
+    renderWithProviders(<CaseTicketChip tickets={[synced]} />);
+    expect(screen.queryByTestId("ctem-case-ticket-priority")).toBeNull();
+  });
+
   it("draws nothing for a case with no ticket when ticketing is connected", () => {
     renderWithProviders(<CaseTicketChip tickets={[]} ticketing={{ connected: true, settings: "/s" }} showNotConnected />);
     expect(screen.queryByTestId("ctem-case-ticket")).toBeNull();

@@ -13140,6 +13140,7 @@
   "{count, plural, one {# note} other {# notes}}": "{count, plural, other {#件のメモ}}",
   "Announced": "予告数",
   "Priority": "優先度",
+  "Priority: {priority}": "優先度: {priority}",
   "a person's decision": "担当者の判断",
   "{count, plural, one {# more pull request or issue} other {# more pull requests or issues}}": "{count, plural, other {他 # 件のプルリクエストまたは Issue}}",
   "Blocked with no reason: nothing says what it waits for. Set the items, pull requests or issues it waits for, a reason, or that it needs a person.": "理由なしでブロック：何を待っているかが示されていません。待機対象の項目、プルリクエスト、Issue、理由、または担当者の判断が必要であることを設定してください。",
