@@ -1937,6 +1937,9 @@ def build_shared_state_tools(
             sized += f"; scope: {_scope_words(s)}"
             if s.get("owner_agent_id"):
                 sized += f"; owner agent {s['owner_agent_id']}"
+            # Two rows under one key read as one: the id tells them apart.
+            if key_counts.get(str(s.get("key")), 0) > 1 and s.get("id"):
+                sized += f"; id {s['id']}"
             return f"- `{s['key']}`{label} [{', '.join(tags)}]{sized}"
 
         blocks = [_row(s) for s in states]
