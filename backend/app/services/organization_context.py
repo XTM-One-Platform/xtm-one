@@ -1974,6 +1974,14 @@ def exposure_line(profile: OrganizationProfile, asset_counts: dict[str, int] | N
     return f"Also filled, read by tool: {parts}; read one with get_organization_context(category=NAME)."
 
 
+#: The scope of the "Fields not filled" line of :func:`render_for_agent` (#2968): it names the contract
+#: fields, so an empty category (address ranges, enterprise knowledge) is never read as filled.
+CATEGORY_SCOPE_NOTE = (
+    "This line covers the profile fields only, not the categories (assets, address ranges, enterprise "
+    'knowledge...): get_organization_context(category="*") lists their sizes, an empty one is not filled.'
+)
+
+
 def render_for_agent(
     row: OrganizationContextVersion | None,
     *,
@@ -2022,6 +2030,8 @@ def render_for_agent(
         "Cite the fields you used. Fields not filled: "
         + (", ".join(labels[path] for path in missing) if missing else "none")
         + "."
+        # #2968: scoped, so "none" is never read as covering the categories (same words with or without rows, #1773).
+        + ("" if identity else f" {CATEGORY_SCOPE_NOTE}")
         + (" Do not guess them: name the ones your work needed in your output." if missing else "")
         + (f" {brief_notice_instruction(missing)}" if missing and ctem_work else ""),
         "",
