@@ -31,6 +31,7 @@ import {
 } from "@/lib/organization-profile";
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
 import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
+import { GitHubWebhookTargets } from "./GitHubWebhookTargets";
 import { EvidenceHealthRunAsRow } from "./EvidenceHealthRunAsRow";
 import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
@@ -127,6 +128,13 @@ function SourceIntegrationRows({
           {needsWebhookSetup(i) && (
             <div className="col-span-4">
               <SourceWebhookSetup source={source} integration={i} isAdmin={isAdmin} />
+            </div>
+          )}
+          {/* Every GitHub webhook of the integration, one per organization or repository, stays listed and editable
+              after the first delivery (#2962). */}
+          {isAdmin && source.provider === "github" && i.id !== "oauth_default" && state !== "disconnected" && (
+            <div className="col-span-4">
+              <GitHubWebhookTargets integration={i} firstSetupOpen={needsWebhookSetup(i)} />
             </div>
           )}
           </li>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/lang/en.json";
-import { unsignedImpact } from "./SourceWebhookSetup";
+import { unsignedImpact } from "./GitHubWebhookTargets";
 
 /** #2854: the 409 of `ensure_secret` on an integration with unsigned receivers becomes a confirmation, never a failure. */
 describe("unsignedImpact", () => {

@@ -4824,7 +4824,6 @@
   "Remove the tool \"{name}\": it was imported without an implementation.": "Remove the tool \"{name}\": it was imported without an implementation.",
   "Remove user": "Remove user",
   "Remove webhook": "Remove webhook",
-  "Remove webhook from repository": "Remove webhook from repository",
   "Remove {name} from this channel": "Remove {name} from this channel",
   "Removed": "Removed",
   "Removed from catalog": "Removed from catalog",
@@ -22447,5 +22446,19 @@
   "Emails the recipients set in Alerts about health findings.": "Emails the recipients set in Alerts about health findings.",
   "Cannot send: the platform email (SMTP) is not configured.": "Cannot send: the platform email (SMTP) is not configured.",
   "Off: turn it on in Status, at the top.": "Off: turn it on in Status, at the top.",
-  "Turn on the analysis": "Turn on the analysis"
+  "Turn on the analysis": "Turn on the analysis",
+  "Webhook created on {target}. Waiting for its first delivery.": "Webhook created on {target}. Waiting for its first delivery.",
+  "Send a test delivery from one of its webhooks below, then check again.": "Send a test delivery from one of its webhooks below, then check again.",
+  "Not found on GitHub": "Not found on GitHub",
+  "Last delivery: unknown": "Last delivery: unknown",
+  "Last delivery failed: {date} (HTTP {code})": "Last delivery failed: {date} (HTTP {code})",
+  "Webhook removed from {target}.": "Webhook removed from {target}.",
+  "Webhooks on GitHub": "Webhooks on GitHub",
+  "GitHub sent a test delivery to {target}.": "GitHub sent a test delivery to {target}.",
+  "Open on GitHub": "Open on GitHub",
+  "Add an organization or repository": "Add an organization or repository",
+  "Remove the webhook on {target}?": "Remove the webhook on {target}?",
+  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
+  "Remove the webhook": "Remove the webhook",
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "The webhook is deleted on GitHub and its events stop reaching {platform}."
 }

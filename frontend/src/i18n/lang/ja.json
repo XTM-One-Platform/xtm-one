@@ -4820,7 +4820,6 @@
   "Remove the tool \"{name}\": it was imported without an implementation.": "ツール「{name}」を削除：実装なしでインポートされました。",
   "Remove user": "ユーザーを削除",
   "Remove webhook": "Webhookを削除",
-  "Remove webhook from repository": "リポジトリからWebhookを削除",
   "Remove {name} from this channel": "{name}をこのチャンネルから削除",
   "Removed": "削除しました",
   "Removed from catalog": "カタログから削除しました",
@@ -22447,5 +22446,19 @@
   "Emails the recipients set in Alerts about health findings.": "アラートで設定した受信者にヘルスの検出結果をメールで送ります。",
   "Cannot send: the platform email (SMTP) is not configured.": "送信できません: プラットフォームのメール (SMTP) が設定されていません。",
   "Off: turn it on in Status, at the top.": "オフ: 上部のステータスでオンにしてください。",
-  "Turn on the analysis": "分析をオンにする"
+  "Turn on the analysis": "分析をオンにする",
+  "Webhook created on {target}. Waiting for its first delivery.": "{target} に Webhook を作成しました。最初の配信を待っています。",
+  "Send a test delivery from one of its webhooks below, then check again.": "下のいずれかの Webhook からテスト配信を送信し、もう一度確認してください。",
+  "Not found on GitHub": "GitHub に見つかりません",
+  "Last delivery: unknown": "最終配信: 不明",
+  "Last delivery failed: {date} (HTTP {code})": "最終配信に失敗: {date} (HTTP {code})",
+  "Webhook removed from {target}.": "{target} から Webhook を削除しました。",
+  "Webhooks on GitHub": "GitHub の Webhook",
+  "GitHub sent a test delivery to {target}.": "GitHub が {target} にテスト配信を送信しました。",
+  "Open on GitHub": "GitHub で開く",
+  "Add an organization or repository": "組織またはリポジトリを追加",
+  "Remove the webhook on {target}?": "{target} の Webhook を削除しますか?",
+  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Webhook は GitHub で削除され、そのアラートは XTM One に届かなくなります。{name} の他の組織とリポジトリは引き続き配信します。",
+  "Remove the webhook": "Webhook を削除",
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "GitHub 上の Webhook が削除され、そのイベントは {platform} に届かなくなります。"
 }

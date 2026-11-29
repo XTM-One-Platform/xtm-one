@@ -20,6 +20,8 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
   useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
   useCreateGitHubWebhook: () => ({ isPending: false, mutate: (body: unknown) => state.created.push(body) }),
   usePingGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
+  useDeleteGitHubWebhook: () => ({ isPending: false, mutate: () => undefined }),
+  useIntegrationElements: () => ({ data: { elements: [] } }),
   useGenerateGitHubWebhookSecret: () => ({ isPending: false, mutate: () => undefined }),
   useIntegrations: () => ({
     data: [

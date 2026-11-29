@@ -21,7 +21,7 @@ API every time.
 
 Endpoints
 ---------
-  GET  /integrations/{id}/github-webhooks          – list managed webhooks
+  GET  /integrations/{id}/github-webhooks          – list managed webhooks (``with_status``: each one's last delivery, read on GitHub)
   POST /integrations/{id}/github-webhooks          – create a repo webhook
   DELETE /integrations/{id}/github-webhooks/{hook_id} – remove a repo webhook
   POST /integrations/{id}/github-webhooks/{hook_id}/ping – ask GitHub for a test delivery
@@ -32,8 +32,13 @@ the integration's ``webhook_secret`` first when it has none, so the deliveries a
 An integration that already receives deliveries without a secret (a webhook this route made, or an
 assignment trigger pinned to it) stops accepting them once the secret exists: ``ensure_secret`` is
 then refused with 409 ``webhook_secret_breaks_unsigned`` unless ``confirm_unsigned_impact`` (#2854).
+
+One integration holds any number of webhooks, one per organization or repository, all on its one payload URL and
+signed with its one secret (#2962): the CTEM source drawer lists them with their last delivery (``with_status``),
+adds one at any time with the secret already set, and removes one without touching the others.
 """
 
+import asyncio
 import json
 import logging
 import secrets
@@ -100,8 +105,24 @@ class ManagedWebhook(BaseModel):
     org: bool = False
 
 
+class ManagedWebhookStatus(ManagedWebhook):
+    """A managed webhook with its last delivery as GitHub reports it (``with_status``, #2962).
+
+    ``github_state``: ``ok`` (read), ``missing`` (GitHub no longer knows the hook) or ``unreadable`` (any other
+    answer); never set without ``with_status``.
+    """
+
+    last_delivery_at: str | None = None
+    last_delivery_code: int | None = None
+    github_state: str | None = None
+
+
 class ManagedWebhookList(BaseModel):
-    webhooks: list[ManagedWebhook]
+    webhooks: list[ManagedWebhookStatus]
+
+
+#: The managed webhooks whose last delivery one list reads on GitHub, in parallel (#2962).
+STATUS_READ_LIMIT = 20
 
 
 # ---------------------------------------------------------------------------
@@ -270,17 +291,65 @@ def _webhook_url(integration_id: str, assignment_id: str | None) -> str:
 )
 async def list_github_webhooks(
     integration_id: str,
+    with_status: bool = False,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return the list of GitHub repo webhooks managed by this integration."""
+    """Return the list of GitHub webhooks managed by this integration.
+
+    ``with_status``: each one's last delivery read on GitHub (``GET .../hooks/{id}/deliveries``), the first
+    :data:`STATUS_READ_LIMIT` in parallel, so the CTEM source drawer says which organization delivers (#2962). A
+    GitHub answer never fails the list: a hook GitHub no longer knows reads ``missing``, any other ``unreadable``.
+    """
     integration = await get_user_integration(db, user.id, integration_id, is_admin=user.is_admin)
     if integration.provider != "github":
         raise HTTPException(status_code=400, detail="Not a GitHub integration")
 
     cfg = _get_extra_config(integration)
-    hooks = cfg.get(_MANAGED_KEY, [])
-    return ManagedWebhookList(webhooks=[ManagedWebhook(**h) for h in hooks])
+    hooks = [ManagedWebhookStatus(**h) for h in cfg.get(_MANAGED_KEY, [])]
+    if with_status and hooks:
+        try:
+            token = await _resolve_token(integration, user)
+        except HTTPException:
+            # The credential cannot act on GitHub for this caller: the list stands, its states unread.
+            for hook in hooks:
+                hook.github_state = "unreadable"
+            return ManagedWebhookList(webhooks=hooks)
+        route = await integration_egress_route(db, integration)
+        async with egress_client(timeout=15, route=route) as client:
+            await asyncio.gather(*(_read_last_delivery(client, token, hook) for hook in hooks[:STATUS_READ_LIMIT]))
+    return ManagedWebhookList(webhooks=hooks)
+
+
+async def _read_last_delivery(client: httpx.AsyncClient, token: str, hook: ManagedWebhookStatus) -> None:
+    """Fill *hook*'s last delivery from GitHub's newest delivery of it (#2962); never raises."""
+    owner_path = "orgs" if hook.org else "repos"
+    try:
+        resp = await client.get(
+            f"{GITHUB_API}/{owner_path}/{hook.repo}/hooks/{hook.hook_id}/deliveries",
+            params={"per_page": "1"},
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        )
+    except httpx.HTTPError:
+        logger.warning("GitHub webhook deliveries of hook=%s not read", hook.hook_id, exc_info=True)
+        hook.github_state = "unreadable"
+        return
+    if resp.status_code == 404:
+        hook.github_state = "missing"
+        return
+    if resp.status_code >= 400:
+        hook.github_state = "unreadable"
+        return
+    hook.github_state = "ok"
+    try:
+        deliveries = resp.json()
+    except ValueError:
+        return
+    newest = deliveries[0] if isinstance(deliveries, list) and deliveries and isinstance(deliveries[0], dict) else None
+    if newest:
+        hook.last_delivery_at = str(newest.get("delivered_at") or "") or None
+        code = newest.get("status_code")
+        hook.last_delivery_code = code if isinstance(code, int) else None
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +401,18 @@ async def create_github_webhook(
 
     # The stored config as written (merged back below) and the webhook secret it names, resolved.
     cfg = _get_extra_config(integration)
+    # One webhook per organization or repository and target: a second one would deliver every event twice (#2962).
+    if any(
+        str(h.get("repo", "")).lower() == body.repo.lower()
+        and bool(h.get("org")) == body.org
+        and h.get("target", "integration") == body.target
+        and h.get("assignment_id") == body.assignment_id
+        for h in cfg.get(_MANAGED_KEY, [])
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"This integration already has a webhook on '{body.repo}'.",
+        )
     secret = await _webhook_secret(integration)
     # No secret: a delivery is not trusted. Generated here, kept in the integration's encrypted config only, never
     # logged or answered (#2822).
