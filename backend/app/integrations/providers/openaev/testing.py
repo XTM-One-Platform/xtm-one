@@ -619,16 +619,26 @@ def register(
             # are mandatory (a payload with no platform cannot run), and omitting them used to null
             # them and break contract rebuilding, so carry the payload's current platforms forward
             # whenever the update did not set them explicitly.
-            if not body.get("payload_platforms"):
+            # Tags are a full replace too: an absent payload_tags binds as an empty
+            # list and strips every tag, the threat-arsenal fork provenance marker
+            # (ai-fork-src:<source>) included, so a later fork no longer finds the
+            # copy and mints a second one. Carry the current tags forward as well.
+            if not body.get("payload_platforms") or "payload_tags" not in body:
                 current, cur_err = await _api(
                     base_url, headers, "get", f"/api/payloads/{payload_id}",
                     "get payload",
                 )
-                if cur_err:
-                    return cur_err
-                existing = current.json().get("payload_platforms") or []
-                if existing:
-                    body["payload_platforms"] = existing
+                if cur_err or current is None:
+                    return cur_err or "Could not read the payload before the update."
+                state = current.json() or {}
+                if not body.get("payload_platforms"):
+                    existing = state.get("payload_platforms") or []
+                    if existing:
+                        body["payload_platforms"] = existing
+                if "payload_tags" not in body:
+                    existing_tags = state.get("payload_tags")
+                    if isinstance(existing_tags, list) and existing_tags:
+                        body["payload_tags"] = [str(t) for t in existing_tags]
             resp, err = await _api(
                 base_url, headers, "put", f"/api/payloads/{payload_id}",
                 "update payload", json=body,
