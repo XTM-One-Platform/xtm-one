@@ -255,9 +255,11 @@ VULNERABILITY_PARSER_REQUIRED = (
     "'cve' (or 'vulnerability') finding parser: without one OpenAEV never settles "
     "the expectation from the output, and its expiration scores every host 'Not "
     "vulnerable', the exposed ones included. Pass the 'findings' param with a regex "
-    "on the line the payload prints for an exposed host, capturing the CVE id, e.g. "
-    'findings=[{"type": "cve", "regex": "RESULT=VULNERABLE.*?(CVE-\\\\d{4}-\\\\d{4,})"}] '
-    "(the payload prints the CVE id on that line)."
+    "on the line the payload prints for an exposed host, capturing the CVE id, the "
+    "host and the severity (OpenAEV keeps a cve match only with all three), e.g. "
+    'findings=[{"type": "cve", "regex": "VULNERABLE (CVE-\\\\S+) host=(\\\\S+) sev=(\\\\w+)", '
+    '"fields": {"id": 1, "host": 2, "severity": 3}}] '
+    "(the payload prints those three values on that line)."
 )
 
 
@@ -1830,9 +1832,12 @@ def register(
                             "chained steps. Each entry: {\"type\": a finding type "
                             "from the output_types list (credentials, username, "
                             "ipv4, cve, port, computer, share, ...), \"regex\": the "
-                            "capture pattern, and OPTIONALLY \"fields\": a "
-                            "{primitive: capture-group-index} map (e.g. "
-                            "{\"username\": 1, \"password\": 2}) and \"mode\": "
+                            'capture pattern, "fields": a {field: '
+                            'capture-group-index} map (e.g. {"username": 1, '
+                            '"password": 2}; OpenAEV keeps a match only '
+                            "through groups: required for credentials, cve, "
+                            "portscan; a single value defaults to group 1) "
+                            'and "mode": '
                             "STDOUT (default), STDERR or READ_FILE}. Example: "
                             '[{"type": "credentials", "regex": "([^:]+):(.+)", '
                             '"fields": {"username": 1, "password": 2}}].'

@@ -4801,7 +4801,13 @@ async def test_arsenal_create_vulnerability_check_with_cve_parser_allowed(monkey
         "manage_openaev_threat_arsenal",
         {
             **_VULN_CHECK_CREATE,
-            "findings": [{"type": "cve", "regex": "RESULT=VULNERABLE.*?(CVE-\\d{4}-\\d{4,})"}],
+            "findings": [
+                {
+                    "type": "cve",
+                    "regex": "VULNERABLE (CVE-\\S+) host=(\\S+) sev=(\\w+)",
+                    "fields": {"id": 1, "host": 2, "severity": 3},
+                }
+            ],
         },
     )
     assert not result.is_error, result.content

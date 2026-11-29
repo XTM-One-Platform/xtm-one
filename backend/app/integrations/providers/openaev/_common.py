@@ -750,6 +750,99 @@ def _fmt_group_index(value: object) -> str:
     return text
 
 
+#: Finding types OpenAEV extracts as ONE primitive value (its output processors
+#: of technical type Text or Number): every regex group of the element is
+#: concatenated into the value, so the group's field name is a label only.
+_PRIMITIVE_OUTPUT_TYPES = frozenset({"text", "number", "port", "ipv4", "ipv6", "action_output"})
+
+#: Object finding types whose OpenAEV processor validates a match on ONE field:
+#: a rule with no group can default that field to the whole capture.
+_SINGLE_FIELD_OUTPUT_TYPES = {
+    "username": "username",
+    "admin_username": "username",
+    "asreproastable_account": "username",
+    "kerberoastable_account": "username",
+    "sid": "sid",
+    "computer": "computer_name",
+    "file": "file_name",
+    "group": "group_name",
+    "delegation": "account",
+    "account_with_password_not_required": "account",
+}
+
+#: Object finding types whose OpenAEV processor needs SEVERAL fields to accept a
+#: match: no default is possible, the caller must map each field to a group.
+_MULTI_FIELD_OUTPUT_TYPES = {
+    "credentials": ('{"username": 1, "password": 2}', "username plus password or hash"),
+    "cve": ('{"id": 1, "host": 2, "severity": 3}', "id, host and severity"),
+    "portscan": ('{"host": 1, "port": 2, "service": 3}', "host, port and service"),
+    "password_policy": ('{"key": 1, "value": 2}', "key and value"),
+    "share": ('{"share_name": 1, "permissions": 2}', "share_name and permissions"),
+    "vulnerability": ('{"name": 1, "status": 2}', "name and status"),
+    "asset": (
+        '{"name": 1, "type": 2, "external_reference": 3}',
+        "name, type and external_reference",
+    ),
+}
+
+
+def _default_regex_groups(element: dict[str, Any], canonical: str, *, refuse_multi_field: bool = True) -> str | None:
+    """Give a finding element without regex groups the group OpenAEV needs.
+
+    OpenAEV (StructuredOutputUtils.buildStructuredJsonNode / extractValues)
+    keeps a regex match ONLY through the element's regex groups: with an empty
+    set every match is dropped and the inject records no finding, whatever the
+    output. So an ``is_finding`` element with no group is completed here: a
+    primitive type, or an object type validated on one field, gets one group
+    ``$1$`` (the rule is wrapped in one capturing group when it has none); an
+    object type that needs several fields is refused with the fields to map
+    when ``refuse_multi_field`` (a caller-authored ``findings`` entry); the
+    normalizer passes False, since a fork or an update carries the source
+    action's stored parsers, which this tool did not author. Returns an error
+    string, else ``None`` (the element is changed in place).
+    """
+    if element.get("contract_output_element_is_finding") is False:
+        return None
+    groups = element.get("contract_output_element_regex_groups")
+    if isinstance(groups, list) and groups:
+        return None
+    if canonical in _PRIMITIVE_OUTPUT_TYPES:
+        field = str(element.get("contract_output_element_key") or "").strip() or "value"
+    elif canonical in _SINGLE_FIELD_OUTPUT_TYPES:
+        field = _SINGLE_FIELD_OUTPUT_TYPES[canonical]
+    elif canonical in _MULTI_FIELD_OUTPUT_TYPES:
+        if not refuse_multi_field:
+            return None
+        example, needed = _MULTI_FIELD_OUTPUT_TYPES[canonical]
+        return (
+            f"output parser element typed '{canonical}' has no regex group: "
+            "OpenAEV keeps a match only through its groups, and a "
+            f"'{canonical}' finding needs {needed}. Map each field to its "
+            f"capture group with 'fields', e.g. \"fields\": {example}."
+        )
+    else:
+        return None
+    rule = element.get("contract_output_element_rule")
+    if not isinstance(rule, str) or not rule.strip():
+        return None
+    try:
+        has_group = re.compile(rule).groups > 0
+    except re.error:
+        return None
+    if not has_group:
+        wrapped = f"({rule})"
+        if len(wrapped) > 100:
+            return (
+                f"output parser element typed '{canonical}' has no capture "
+                "group, and wrapping its rule in one would pass OpenAEV's "
+                "100-character limit. Put the value you want in parentheses "
+                "in a shorter rule, e.g. RESULT=(\\w+)."
+            )
+        element["contract_output_element_rule"] = wrapped
+    element["contract_output_element_regex_groups"] = [{"regex_group_field": field, "regex_group_index_values": "$1$"}]
+    return None
+
+
 def _lift_flat_parser_element(parser: dict) -> dict | None:
     """Lift a legacy FLAT parser into one nested element, else ``None``.
 
@@ -978,10 +1071,12 @@ def _normalize_output_parsers(body: dict) -> str | None:
                         "contract_output_element_rule is not a valid regex "
                         f"({exc}). Fix the capture pattern so it compiles."
                     )
-                # Regex groups are OPTIONAL (regexGroups defaults to an empty set),
-                # but any supplied group needs a non-blank field + index_values.
-                # Coerce a bare/int index (1) into OpenAEV's $1$ form so the model
-                # can pass the natural shape.
+                # OpenAEV keeps a match only through the regex groups (an empty
+                # set drops every match, so the inject records no finding): a
+                # missing group is defaulted or refused just below. Any supplied
+                # group needs a non-blank field + index_values. Coerce a bare/int
+                # index (1) into OpenAEV's $1$ form so the model can pass the
+                # natural shape.
                 groups = element.get("contract_output_element_regex_groups")
                 if isinstance(groups, list):
                     for grp in groups:
@@ -1007,6 +1102,9 @@ def _normalize_output_parsers(body: dict) -> str | None:
                                 "'fields' map (e.g. {\"username\": 1})."
                             )
                         grp["regex_group_index_values"] = _fmt_group_index(gidx)
+                group_err = _default_regex_groups(element, canonical, refuse_multi_field=False)
+                if group_err:
+                    return group_err
 
                 # Dead-branch guard: a finding element typed text/action_output but
                 # keyed as a real primitive (username, password, port, ...) never
@@ -1081,8 +1179,10 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
         return [], (
             "findings must be a non-empty list of objects, each with a finding "
             "'type' (e.g. credentials, username, cve, ipv4, port) and a 'regex' "
-            "capture pattern, optionally 'fields' (a {primitive: capture-group-"
-            "index} map) and 'mode' (STDOUT/STDERR/READ_FILE, default STDOUT)."
+            "capture pattern, 'fields' (a {field: capture-group-index} map, "
+            "needed for multi-field types such as credentials or cve; a single "
+            "value defaults to group 1) and 'mode' (STDOUT/STDERR/READ_FILE, "
+            "default STDOUT)."
         )
     by_mode: dict[str, list[dict]] = {}
     mode_order: list[str] = []
@@ -1147,6 +1247,10 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
                     )
         if groups:
             element["contract_output_element_regex_groups"] = groups
+        lowered = ftype.strip().lower()
+        group_err = _default_regex_groups(element, _CONTRACT_OUTPUT_TYPE_ALIASES.get(lowered, lowered))
+        if group_err:
+            return [], f"findings[{idx}]: {group_err}"
         if mode not in by_mode:
             by_mode[mode] = []
             mode_order.append(mode)
