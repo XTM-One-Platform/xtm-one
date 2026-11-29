@@ -106,9 +106,10 @@ class _Api:
     nothing), a new version under another id, or ``{}`` (no payload in the answer).
     """
 
-    def __init__(self, stored: Any, put_answer: Any = None) -> None:
+    def __init__(self, stored: Any, put_answer: Any = None, contracts: Any = None) -> None:
         self.stored = stored
         self.put_answer = put_answer
+        self.contracts = contracts if contracts is not None else []
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(
@@ -117,6 +118,8 @@ class _Api:
         self.calls.append({"method": method, "path": path, "json": kw.get("json"), "kw": kw})
         if method == "get":
             return _Resp(self.stored), None
+        if method == "post":
+            return _Resp({"content": self.contracts}), None
         if self.put_answer is not None:
             return _Resp(self.put_answer), None
         return _Resp({**(kw.get("json") or {}), "payload_id": "p1"}), None
@@ -239,14 +242,56 @@ async def test_an_answer_without_a_payload_is_checked_by_a_read_back(monkeypatch
     assert "'Old text'" in result.content
 
 
+def _contract(contract_id: str, payload_id: str) -> dict[str, Any]:
+    return {"injector_contract_id": contract_id, "injector_contract_payload": {"payload_id": payload_id}}
+
+
 async def test_a_new_version_names_the_new_payload_id(monkeypatch: pytest.MonkeyPatch) -> None:
     version = {**STORED, "payload_id": "p2", "payload_description": "New text", "payload_version": "1.1.0"}
     api = _Api(STORED, put_answer=version)
     result = await _call(monkeypatch, api, description="New text")
     assert not result.is_error, result.content
     assert "Saved as a new version: payload p2 (version 1.1.0)" in result.content
-    assert "payload p1 is kept unchanged" in result.content
+    assert "Payload p1 and its injector contract are kept unchanged" in result.content
+    assert "could not be found" in result.content
+    assert "now runs" not in result.content
     assert "Updated payload p1" not in result.content
+
+
+async def test_a_new_version_names_its_own_injector_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    """xtm-one #3118: the new version runs on a NEW contract, the old contract keeps the old payload."""
+    version = {**STORED, "payload_id": "p2", "payload_description": "New text", "payload_version": "1.1.0"}
+    contracts = [_contract("c-other", "p9"), _contract("c1", "p1"), _contract("c2", "p2")]
+    api = _Api(STORED, put_answer=version, contracts=contracts)
+    result = await _call(monkeypatch, api, description="New text")
+    assert not result.is_error, result.content
+    assert [c["method"] for c in api.calls] == ["get", "put", "post"]
+    search = api.calls[2]
+    assert search["path"] == "/api/injector_contracts/search"
+    assert search["json"]["textSearch"] == "Chrome version check"
+    assert "payload p2 (version 1.1.0) runs on injector contract c2" in result.content
+    assert "Payload p1 and its injector contract c1 are kept unchanged" in result.content
+    assert "delete both payloads (p1 and p2)" in result.content
+    assert "now runs" not in result.content
+    assert "c-other" not in result.content
+
+
+async def test_an_update_in_place_searches_no_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _Api(STORED, contracts=[_contract("c1", "p1")])
+    result = await _call(monkeypatch, api, description="New text")
+    assert result.content == "Updated payload p1."
+    assert [c["method"] for c in api.calls] == ["get", "put"]
+
+
+def test_the_outcome_never_says_the_old_contract_runs_the_new_payload() -> None:
+    from app.integrations.providers.openaev.testing import payload_update_outcome
+
+    answered = {"payload_id": "p2"}
+    text = payload_update_outcome("p1", {}, answered, contracts={"p1": "c1", "p2": "c2"})
+    assert text.startswith("Saved as a new version: payload p2 runs on injector contract c2.")
+    assert "its injector contract c1 are kept unchanged" in text
+    assert "now runs" not in text
+    assert payload_update_outcome("p1", {}, {"payload_id": "p1"}) == "Updated payload p1."
 
 
 async def test_an_applied_update_in_place_reports_the_same_payload(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -259,11 +304,14 @@ async def test_an_applied_update_in_place_reports_the_same_payload(monkeypatch: 
 def test_a_threat_arsenal_update_names_the_new_payload_version() -> None:
     from app.integrations.providers.openaev.threat_arsenal import _new_payload_version_line
 
-    before = {"action_payload": {"payload_id": "p1"}}
-    after = {"action_payload": {"payload_id": "p2"}}
+    before = {"injector_contract_id": "a1", "action_payload": {"payload_id": "p1"}}
+    after = {"injector_contract_id": "a2", "action_payload": {"payload_id": "p2"}}
     line = _new_payload_version_line(before, after)
-    assert "now runs payload p2" in line
-    assert "payload p1 is kept unchanged" in line
+    assert "payload p2 runs on the new action a2" in line
+    assert "action a1 and payload p1 are kept unchanged" in line
+    assert "now runs" not in line
+    same_id = _new_payload_version_line(before, {**after, "injector_contract_id": "a1"})
+    assert "its own new action" in same_id
     assert _new_payload_version_line(before, before) == ""
     assert _new_payload_version_line({}, after) == ""
 

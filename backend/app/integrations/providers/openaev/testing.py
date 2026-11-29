@@ -306,15 +306,24 @@ def _json_object(resp: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def payload_update_outcome(payload_id: str, requested: dict[str, Any], answered: dict[str, Any]) -> str:
-    """What a payload PUT did, read from the payload OpenAEV answered (xtm-one #3092).
+def payload_update_outcome(
+    payload_id: str,
+    requested: dict[str, Any],
+    answered: dict[str, Any],
+    *,
+    contracts: dict[str, str] | None = None,
+) -> str:
+    """What a payload PUT did, read from the payload OpenAEV answered (xtm-one #3092, #3118).
 
     With its catalogue preview on, OpenAEV saves a content change of a local
-    payload as a NEW version (a new payload id, the injector contract moved to
-    it) and leaves the requested payload untouched, still answering 200. The
-    answered id is therefore the payload to use from now on. A field the caller
-    sent that the answered payload does not hold means nothing was applied: the
-    answer is an error quoting both values, never a success.
+    payload as a NEW version: a new payload id with its OWN injector contract,
+    while the requested payload, its contract and the injects using it stay as
+    they were (immutable versions), still answering 200. The answered id is
+    therefore the payload to use from now on, and *contracts* (payload id to
+    injector contract id, looked up after the PUT) names the contract of each
+    version. A field the caller sent that the answered payload does not hold
+    means nothing was applied: the answer is an error quoting both values,
+    never a success.
     """
     saved_id = str(answered.get("payload_id") or "")
     unchanged = [
@@ -331,13 +340,56 @@ def payload_update_outcome(payload_id: str, requested: dict[str, Any], answered:
     if saved_id and saved_id != payload_id:
         version = answered.get("payload_version")
         label = f" (version {version})" if version else ""
+        found = contracts or {}
+        new_contract, old_contract = found.get(saved_id, ""), found.get(payload_id, "")
+        old_label = f"its injector contract {old_contract}" if old_contract else "its injector contract"
+        if new_contract:
+            head = f"Saved as a new version: payload {saved_id}{label} runs on injector contract {new_contract}."
+            use = f"Use payload {saved_id} and injector contract {new_contract} from now on"
+        else:
+            head = (
+                f"Saved as a new version: payload {saved_id}{label}. OpenAEV gives it its "
+                "own injector contract, which could not be found right after the update: "
+                f"search the injector contracts for payload {saved_id} before a launch."
+            )
+            use = f"Use payload {saved_id} from now on"
         return (
-            f"Saved as a new version: payload {saved_id}{label}. OpenAEV versions a "
-            f"local payload on a content change: payload {payload_id} is kept "
-            f"unchanged and its injector contract now runs {saved_id}. Use "
-            f"{saved_id} from now on; another update of {payload_id} adds one more version."
+            f"{head} Payload {payload_id} and {old_label} are kept unchanged, as "
+            f"are the injects already using it, so launching that contract still runs "
+            f"the old content. {use}; another update of {payload_id} adds one more "
+            f"version. To clean up, delete both payloads ({payload_id} and {saved_id})."
         )
     return f"Updated payload {payload_id}."
+
+
+async def payload_version_contracts(
+    base_url: str, headers: dict[str, str], name: str, payload_ids: tuple[str, ...]
+) -> dict[str, str]:
+    """The injector contract of each payload id, from one contract search (xtm-one #3118).
+
+    The payload PUT answers the new version without its contract, so the
+    contracts are searched by the payload name and matched on the payload id
+    they hold. A payload whose contract is not found is left out.
+    """
+    resp, err = await _api(
+        base_url,
+        headers,
+        "post",
+        "/api/injector_contracts/search",
+        "find the injector contracts of a payload",
+        json=_search_body(size=50, text_search=name),
+        retry_transient=True,
+    )
+    data = resp.json() if not err and resp is not None else None
+    content = data.get("content") if isinstance(data, dict) else None
+    found: dict[str, str] = {}
+    for item in content if isinstance(content, list) else []:
+        payload = item.get("injector_contract_payload") if isinstance(item, dict) else None
+        pid = str(payload.get("payload_id") or "") if isinstance(payload, dict) else ""
+        contract_id = str(item.get("injector_contract_id") or "") if pid else ""
+        if pid in payload_ids and contract_id:
+            found.setdefault(pid, contract_id)
+    return found
 
 
 def readiness_line(answer: Any) -> str:
@@ -815,7 +867,16 @@ def register(
                         f"confirmed: {reread_err or 'no answer'}"
                     )
                 answered = _json_object(reread)
-            return payload_update_outcome(payload_id, requested, answered)
+            saved_id = str(answered.get("payload_id") or "")
+            contracts: dict[str, str] = {}
+            if saved_id and saved_id != payload_id:
+                contracts = await payload_version_contracts(
+                    base_url,
+                    headers,
+                    str(answered.get("payload_name") or body.get("payload_name") or ""),
+                    (payload_id, saved_id),
+                )
+            return payload_update_outcome(payload_id, requested, answered, contracts=contracts)
 
         if action == "delete":
             if not payload_id:

@@ -448,17 +448,26 @@ def _action_payload_id(action: Any) -> str:
 
 
 def _new_payload_version_line(before: Any, after: Any) -> str:
-    """A line naming the new payload version an update saved (xtm-one #3092).
+    """A line naming the new payload version an update saved (xtm-one #3092, #3118).
 
     With its catalogue preview on, OpenAEV saves a content change of a local
-    payload as a new version and moves the action to it: the old payload is
-    kept unchanged. Empty when the action still runs the same payload.
+    payload as a new version with its OWN injector contract (a new action id):
+    the old payload, its action and the injects using it are kept unchanged.
+    Empty when the action still runs the same payload.
     """
     old_id, new_id = _action_payload_id(before), _action_payload_id(after)
     if not old_id or not new_id or old_id == new_id:
         return ""
+    old_action = _action_id(before) if isinstance(before, dict) else ""
+    new_action = _action_id(after) if isinstance(after, dict) else ""
+    if new_action and new_action != old_action:
+        new_part = f"payload {new_id} runs on the new action {new_action} below"
+    else:
+        new_part = f"payload {new_id} runs on its own new action (search the arsenal for it)"
+    old_part = f"action {old_action} and payload {old_id}" if old_action else f"payload {old_id} and its action"
     return (
-        f"Saved as a new payload version: the action now runs payload {new_id}; payload {old_id} is kept unchanged.\n"
+        f"Saved as a new payload version: {new_part}; {old_part} are kept unchanged, "
+        "as are the injects already using them. To clean up, delete both.\n"
     )
 
 
