@@ -259,10 +259,15 @@ interface SaveOrganizationContextBody {
   sources?: Record<string, { source: string; basis: string }>;
 }
 
-export function useSaveOrganizationContext() {
+/**
+ * The whole-profile save. `quietErrors`: the caller says every refusal itself (inline on the field or its own
+ * toast), so the global error toast would repeat the backend text (#2887 UX A1).
+ */
+export function useSaveOrganizationContext({ quietErrors = false }: { quietErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, SaveOrganizationContextBody>({
     mutationFn: (body) => api.put("/organization-context", body),
+    ...(quietErrors ? { meta: { suppressGlobalErrorToast: true } } : {}),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
       // The Inventory Assets tab and the asset page read the canonical assets (useOrganizationAssetsApi):

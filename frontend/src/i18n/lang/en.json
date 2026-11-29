@@ -20426,6 +20426,7 @@
   "The last sync failed.": "The last sync failed.",
   "Check the ticketing integration in the settings.": "Check the ticketing integration in the settings.",
   "Reconnect the Jira integration.": "Reconnect the Jira integration.",
+  "Fix the ticketing project in the settings: it does not exist or cannot be read.": "Fix the ticketing project in the settings: it does not exist or cannot be read.",
   "Map a Jira status to this case status in the ticketing sync settings.": "Map a Jira status to this case status in the ticketing sync settings.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Choose a supported ServiceNow table in the ticketing settings.",
   "Check the ServiceNow credentials.": "Check the ServiceNow credentials.",
@@ -22429,5 +22430,10 @@
   "Without an agent": "Without an agent",
   "e.g. ChatGPT app": "e.g. ChatGPT app",
   "e.g. ChatGPT app, GPT-5": "e.g. ChatGPT app, GPT-5",
-  "{count} of {total} entries answered": "{count} of {total} entries answered"
+  "{count} of {total} entries answered": "{count} of {total} entries answered",
+  "Grant the Jira integration's account the permission to create issues in the ticketing project.": "Grant the Jira integration's account the permission to create issues in the ticketing project.",
+  "Ticketing project not usable": "Ticketing project not usable",
+  "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.": "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.",
+  "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.": "The integration's account cannot create issues in {project}. Give it that permission in Jira, or pick another project.",
+  "{project} does not exist or cannot be read with the integration's account. Pick another project.": "{project} does not exist or cannot be read with the integration's account. Pick another project."
 }
