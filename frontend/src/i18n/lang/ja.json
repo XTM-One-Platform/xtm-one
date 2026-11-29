@@ -4822,7 +4822,6 @@
   "Remove the tool \"{name}\": it was imported without an implementation.": "ツール「{name}」を削除：実装なしでインポートされました。",
   "Remove user": "ユーザーを削除",
   "Remove webhook": "Webhookを削除",
-  "Remove webhook from repository": "リポジトリからWebhookを削除",
   "Remove {name} from this channel": "{name}をこのチャンネルから削除",
   "Removed": "削除しました",
   "Removed from catalog": "カタログから削除しました",
@@ -22457,5 +22456,6 @@
   "Add an organization or repository": "組織またはリポジトリを追加",
   "Remove the webhook on {target}?": "{target} の Webhook を削除しますか?",
   "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Webhook は GitHub で削除され、そのアラートは XTM One に届かなくなります。{name} の他の組織とリポジトリは引き続き配信します。",
-  "Remove the webhook": "Webhook を削除"
+  "Remove the webhook": "Webhook を削除",
+  "The webhook is deleted on GitHub and its events stop reaching {platform}.": "GitHub 上の Webhook が削除され、そのイベントは {platform} に届かなくなります。"
 }
