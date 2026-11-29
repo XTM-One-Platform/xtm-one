@@ -1001,7 +1001,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
-                if org_id is None or scope is None:
+                # The ``scope`` argument (#3023) shadows the acting user here: _context already
+                # answers no organization when there is no acting user.
+                if org_id is None:
                     return f"No case {case_id}."
                 shown = await _shown(db, wanted, org_id, vertical, lock=True)
                 if shown is None:
