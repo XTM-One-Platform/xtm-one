@@ -119,36 +119,9 @@ export function signalRuleFacts(
   return facts;
 }
 
-/**
- * The sources a signal is recorded through without a provider integration, in words (#2972): one
- * table for the Signals page, the trace, the case page and the assignment trigger tile. @i18n-keys
- */
-export const BUILT_IN_SIGNAL_SOURCE_LABEL = { manual: "Manual", api: "API" } as const;
-
-/**
- * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
- * integration's own name (Aikido Security), else the free text the source was recorded with.
- */
-export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
-  const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
-  if (builtIn) return t_i18n(builtIn);
+/** The name of a signal's source: a CTEM product, else the integration's own name (Aikido Security), else its key. */
+export function signalProviderName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
-}
-
-/**
- * The chip phrase of a built-in source on the case page (#2972, UX round 1 B1): "Manual" is a
- * common word, so it never fills "From {source}" (which would read "From Manual"). @i18n-keys
- */
-const BUILT_IN_SIGNAL_SOURCE_PHRASE = { manual: "Recorded manually", api: "From the API" } as const;
-
-/**
- * Where a signal came from, as a chip phrase: the built-in phrase (Recorded manually), else
- * "From {source}" with the source's name (From OpenCTI, From red team notes).
- */
-export function signalSourcePhrase(provider: string, t_i18n: (s: string, values?: Record<string, string>) => string): string {
-  const builtIn = (BUILT_IN_SIGNAL_SOURCE_PHRASE as Record<string, string>)[provider];
-  if (builtIn) return t_i18n(builtIn);
-  return t_i18n("From {source}", { source: signalProviderName(provider, t_i18n) });
 }
 
 /** The Aikido finding types in words (CTEM-25-UI). @i18n-keys */
@@ -351,11 +324,11 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
       label: t_i18n("Connector sync"),
       value: fact.sync.latest !== null && fact.sync.previous !== null
         ? t_i18n("{kind}: {latest, plural, one {# row} other {# rows}} after {previous}; its findings stay open", {
-          kind: signalProviderName(fact.sync.kind, t_i18n),
+          kind: signalProviderName(fact.sync.kind),
           latest: fact.sync.latest,
           previous: fact.sync.previous,
         })
-        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind, t_i18n) }),
+        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind) }),
     });
     if (fact.lastEvidence) rows.push({ label: t_i18n("Last sync"), value: day(fact.lastEvidence) });
     return rows;
@@ -369,7 +342,7 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
     value: fact.sources.length > 0
       ? fact.sources
         .map((s) => {
-          const origin = signalProviderName(s.origin, t_i18n);
+          const origin = signalProviderName(s.origin);
           return s.lastSeen ? t_i18n("{origin}, last reported {date}", { origin, date: day(s.lastSeen) }) : origin;
         })
         .join("; ")
@@ -588,7 +561,7 @@ function FactBlock({ title, rows, testId }: { title: string; rows: FactRow[]; te
 function useSignalFacts(signal: CtemSignal) {
   const { t_i18n, intl } = useFormatter();
   const link = safeExternalUrl(signalSourceLink(signal.evidence));
-  const provider = signalProviderName(signal.source.provider, t_i18n);
+  const provider = signalProviderName(signal.source.provider);
   const moduleUrls = useModuleBaseUrls();
   // No link in the evidence: the OpenCTI entity the signal names, by its id (#1357); an OpenAEV
   // delivery carries its own platform_url, any other source has no module page.
@@ -618,7 +591,7 @@ function useSignalFacts(signal: CtemSignal) {
   const day = (iso: string) => formatDayIntl(intl, iso);
   const source: ReactNode = link ? (
     <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 align-top text-accent hover:underline">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <Icon name="external-link" size={16} className="shrink-0" />
       <span className="sr-only">{t_i18n("Open the source")}</span>
     </a>
@@ -626,7 +599,7 @@ function useSignalFacts(signal: CtemSignal) {
     // On the top of the line box, the 24 px pivot pulled into the 16 px line: the value stays on its
     // label's line and the row keeps its height (UX r1 B2 on #1358).
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 align-top">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <ModulePivotLink
         className="-my-1"
         module={pivotModule}

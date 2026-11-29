@@ -81,7 +81,7 @@ import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
-import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
+import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
@@ -597,7 +597,7 @@ export default function CtemCaseDetail() {
               {r.issue.lens && <ToneBadge tone="neutral" className="shrink-0">{t_i18n(signalLensLabel(r.issue.lens))}</ToneBadge>}
               {r.issue.source_provider && (
                 <ToneBadge tone="neutral" className="shrink-0" data-testid="ctem-case-issue-signal-source">
-                  {signalSourcePhrase(r.issue.source_provider, t_i18n)}
+                  {t_i18n("From {source}", { source: signalProviderName(r.issue.source_provider) })}
                 </ToneBadge>
               )}
               {/* A signal from OpenCTI, OpenAEV or OpenCRQ opens its object in the module (#1357),
@@ -930,17 +930,18 @@ export default function CtemCaseDetail() {
         </p>
       )}
 
-      {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
-        <CaseWorkCard
-          work={work}
-          wait={loopWait}
-          loopFleetId={loopFleet?.id ?? null}
-          onStart={primaryKind === "start" ? () => open("start") : undefined}
-        />
-      )}
-
       <CaseLoopProvider value={loopState}>
+        {/* Origin of the case first, then who works it now (#2956). */}
         <CaseOpenedBy caseId={kase.id} history={kase.history} />
+
+        {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
+          <CaseWorkCard
+            work={work}
+            wait={loopWait}
+            loopFleetId={loopFleet?.id ?? null}
+            onStart={primaryKind === "start" ? () => open("start") : undefined}
+          />
+        )}
 
         {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
         <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
