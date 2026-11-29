@@ -172,6 +172,8 @@ export interface CtemCaseTicket {
     since?: string;
     provider?: string;
     external_status?: string;
+    /** The ticket's priority as the ticketing system names it (Jira priority, ServiceNow urgency), #3079. */
+    priority?: string;
     error?: string;
     fix?: string;
     /** The stable code of the fix (backend ctem_ticketing.FIX_CODES): the UI words it in the reader's language. */

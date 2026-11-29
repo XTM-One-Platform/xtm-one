@@ -105,6 +105,12 @@ class ReadCoverage:
     truncated: bool = False
     failed: bool = False
     error: str = ""
+    #: The records the provider says the query matches (0: it states none), #3079.
+    total: int = 0
+    #: What ended the read (#3079): ``provider_end`` (the provider has no more),
+    #: ``empty_page`` (a page came back empty before the stated total) or ``bound``
+    #: (the page bound stopped it with records left); empty when not stated.
+    stop: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -115,6 +121,10 @@ class ReadCoverage:
             "records": self.records,
             "truncated": self.truncated,
         }
+        if self.total:
+            out["total"] = self.total
+        if self.stop:
+            out["stop"] = self.stop
         if self.failed:
             out["failed"] = True
             out["error"] = self.error[:300]
@@ -717,6 +727,26 @@ async def run_pass(
     counts["out_of_scope"] = len(out_of_scope)
     if unread:
         counts["unread_scopes"] = len(unread)
+    # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
+    # host no drift holds is listed (baseline_unraised): the re-raise brings those back, a quiet
+    # pass never hides them.
+    if withheld:
+        counts["new_host_withheld_hosts"] = dict(sorted(withheld.items())[:HOST_LIST_CAP])
+    unraised = sorted(
+        f.host
+        for f in _unraised_baseline(
+            rows,
+            profile,
+            at=at,
+            domains=domains,
+            ranges=ranges,
+            found={f.host for f in findings},
+            skip=set(withheld),
+        )
+    )
+    counts["baseline_unraised"] = len(unraised)
+    if unraised:
+        counts["baseline_unraised_hosts"] = unraised[:HOST_LIST_CAP]
     db.add(
         CtemSurfacePass(
             organization_id=organization_id,
@@ -959,6 +989,40 @@ def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], 
     return Finding(
         "surface_drift", row.host, "a host neither declared nor seen by an earlier pass", "new_host", evidence
     )
+
+
+#: Hosts a pass record names per list (#3079): the counts stay whole, the names are capped.
+HOST_LIST_CAP = 200
+
+
+def _unraised_baseline(
+    rows: dict[str, CtemSurfaceObservation],
+    profile: Any,
+    *,
+    at: datetime,
+    domains: list[str],
+    ranges: list[str],
+    found: set[str],
+    skip: set[str] | None = None,
+) -> list[Finding]:
+    """The baseline hosts this pass saw that hold no drift although undeclared and in scope (#3079).
+
+    What :func:`reraise_baseline` would raise now: a host absorbed into the baseline silently
+    (withheld by an earlier pass, or its signal purged). Hosts raised by this pass (*found*) and
+    *skip* are left out. No I/O.
+    """
+    declared = _declared(profile)
+    out: list[Finding] = []
+    for host, row in rows.items():
+        if host in found or (skip and host in skip):
+            continue
+        base = _as_baseline(row)
+        if base.last_seen_at < at:
+            continue
+        drift = baseline_drift(base, declared, domains, ranges)
+        if drift is not None:
+            out.append(drift)
+    return out
 
 
 async def baseline_findings(
@@ -1337,7 +1401,15 @@ class ShodanSurfaceReader:
             if not more:
                 break
         self.coverage.append(
-            ReadCoverage(self.provider, domain, "dns", pages, len(records) + len(set(subdomains)), truncated=more)
+            ReadCoverage(
+                self.provider,
+                domain,
+                "dns",
+                pages,
+                len(records) + len(set(subdomains)),
+                truncated=more,
+                stop="bound" if more else "provider_end",
+            )
         )
         named: set[str] = set()
         for record in records:
@@ -1391,7 +1463,18 @@ class ShodanSurfaceReader:
         else:
             stopped_by_bound = True
         truncated = stopped_by_bound and len(matches) < total
-        self.coverage.append(ReadCoverage(self.provider, scope, "search", pages, len(matches), truncated=truncated))
+        # #3079: what ended the read is named, so a short read says whether Shodan or the bound stopped it.
+        if len(matches) >= total:
+            stop = "provider_end"
+        elif truncated:
+            stop = "bound"
+        else:
+            stop = "empty_page"
+        self.coverage.append(
+            ReadCoverage(
+                self.provider, scope, "search", pages, len(matches), truncated=truncated, total=total, stop=stop
+            )
+        )
         return matches
 
     @staticmethod

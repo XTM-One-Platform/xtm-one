@@ -13142,6 +13142,7 @@
   "{count, plural, one {# note} other {# notes}}": "{count, plural, one {# note} other {# notes}}",
   "Announced": "Announced",
   "Priority": "Priority",
+  "Priority: {priority}": "Priority: {priority}",
   "a person's decision": "a person's decision",
   "{count, plural, one {# more pull request or issue} other {# more pull requests or issues}}": "{count, plural, one {# more pull request or issue} other {# more pull requests or issues}}",
   "Blocked with no reason: nothing says what it waits for. Set the items, pull requests or issues it waits for, a reason, or that it needs a person.": "Blocked with no reason: nothing says what it waits for. Set the items, pull requests or issues it waits for, a reason, or that it needs a person.",

@@ -172,7 +172,22 @@ committed pass saw that is in scope, undeclared, resolves and holds no new-host
 key or mark (`baseline_findings`). A host joins the baseline silently when its
 new-host signal is withheld or an older purge deleted it before re-arm marks:
 without this, `diff` treats it as known forever. The purge resync's
-`reraise_held` runs the same selection beside the held marks.
+`reraise_held` runs the same selection beside the held marks. Agents run it
+through `run_ctem_pass` with `name: attack_surface_reraise` (#3079; `dry_run`
+answers the hosts; an administrator only, refused during a purge), which
+commits and publishes as the route does.
+
+What a pass keeps on its record (#3079): besides the counts, `counts` names
+`new_host_withheld_hosts` (host to its reason) and `baseline_unraised` with
+`baseline_unraised_hosts`: the undeclared, in-scope baseline hosts this pass saw
+that hold no drift and were neither raised nor withheld by it, which is what
+the re-raise would bring back now. A quiet pass therefore never hides a host
+absorbed into the baseline. Each name list is capped at `HOST_LIST_CAP` (200);
+the counts stay whole. Each `coverage` row of a host search carries `total`
+(the matches Shodan states) and `stop`: `provider_end` (nothing left),
+`empty_page` (a page came back empty before the stated total; not truncated)
+or `bound` (the page bound stopped it with matches left: `truncated`); a DNS
+row carries `stop` `provider_end` or `bound`.
 
 Agents read the passes through the `ctem` built-in group
 (`list_ctem_attack_surface_passes`, `dev-docs/ctem-cases.md` section 8.1); the
