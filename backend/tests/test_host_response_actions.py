@@ -26,6 +26,7 @@ from app.tools.base import CallableToolExecutor
 
 GATED = {
     "run_defender_live_response_script",
+    "offboard_defender_machine",
     "isolate_aws_ec2_instance",
     "release_aws_ec2_instance_isolation",
     "block_ovhcloud_ip",
@@ -153,6 +154,61 @@ async def test_live_response_result_waits_for_a_pending_run(mde):
     )
     out = await _defender().handler("get_defender_live_response_result")(action_id="A9")
     assert "not finished (status: InProgress)" in out
+
+
+# --- Defender offboarding (#3076) --------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_offboard_posts_the_comment_and_reports_the_action(mde):
+    mde.routes[(MDE, "/api/machines/M1/offboard")] = httpx.Response(201, json={"id": "OB1", "status": "Pending"})
+
+    out = await _defender().handler("offboard_defender_machine")(machine_id="M1", comment="retired laptop")
+
+    assert "action id: OB1" in out and "status: Pending" in out
+    assert "get_defender_machine_action" in out and "cancel_defender_machine_action" in out
+    assert mde.requests[0].method == "POST"
+    assert json.loads(mde.requests[0].content) == {"Comment": "retired laptop"}
+
+
+@pytest.mark.asyncio
+async def test_offboard_refuses_a_missing_reason_before_any_request(mde):
+    run = _defender().handler("offboard_defender_machine")
+    assert (await run(machine_id="M1", comment=" ")).startswith("Error")
+    assert (await run(machine_id=" ", comment="c")).startswith("Error")
+    assert mde.requests == []
+
+
+@pytest.mark.asyncio
+async def test_offboard_403_retries_once_then_names_machine_offboard(mde):
+    forbidden = {"error": {"code": "Forbidden", "message": "Missing application roles"}}
+    mde.routes[(MDE, "/api/machines/M1/offboard")] = httpx.Response(403, json=forbidden)
+    acquirer = AsyncMock(return_value="tok")
+    acquirer.forget = AsyncMock()
+    executor = CallableToolExecutor()
+    defender.build_tools("", executor, token_acquirer=acquirer)
+
+    out = await executor.handler("offboard_defender_machine")(machine_id="M1", comment="retired")
+
+    assert out.startswith("Error") and "Machine.Offboard" in out and "admin consent" in out
+    assert "Re-authorizing alone will not help" in out
+    assert len(mde.requests) == 2
+    acquirer.forget.assert_awaited_once()
+
+
+def test_offboard_403_with_the_permission_in_the_token_names_the_user_role():
+    out = defender._offboard_permission_error("M1", granted={"machine.offboard"})
+    assert "not the cause" in out and "Defender role" in out
+
+
+@pytest.mark.asyncio
+async def test_other_machine_actions_keep_a_403_as_before(mde):
+    mde.routes[(MDE, "/api/machines/M1/isolate")] = httpx.Response(403, json={"error": {"code": "Forbidden"}})
+
+    out = await _defender().handler("isolate_defender_machine")(machine_id="M1", comment="c")
+
+    assert "Machine.Offboard" not in out
+    assert len(mde.requests) == 1
 
 
 # --- AWS EC2 isolation --------------------------------------------------------
