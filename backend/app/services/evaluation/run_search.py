@@ -36,6 +36,7 @@ from app.models.evaluation import EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.evaluation_param import EvaluationRunParam
 from app.services.evaluation.metrics import aggregate_metrics
+from app.services.evaluation.subjects import subject_id
 from app.services.evaluation.tags import (
     RESERVED_TAG_KEYS,
     _coerce_value,
@@ -133,13 +134,13 @@ async def search_evaluation_runs(
     agent_meta = await load_agent_meta(db, eval_ids)
 
     def _effective(run: EvaluationRun) -> dict[str, str]:
-        meta = agent_meta.get((run.evaluation_id, run.flow_id or run.agent_id), {})
+        meta = agent_meta.get((run.evaluation_id, subject_id(run)), {})
         return merge_effective_tags(
             eval_tags.get(run.evaluation_id), meta.get("tags"), run.tags
         )
 
     def _is_baseline(run: EvaluationRun) -> bool:
-        meta = agent_meta.get((run.evaluation_id, run.flow_id or run.agent_id), {})
+        meta = agent_meta.get((run.evaluation_id, subject_id(run)), {})
         return bool(meta.get("is_baseline"))
 
     eff_by_run: dict[uuid.UUID, dict[str, str]] = {

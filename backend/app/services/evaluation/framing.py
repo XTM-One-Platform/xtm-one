@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 
+from app.services.evaluation.constants import BARE_MODEL_EXECUTION_MODE, IMPORTED_ANSWERS_EXECUTION_MODE
 from app.services.failure_causes import (
     FailureCause,
     FailureClassification,
@@ -164,9 +165,12 @@ _TRANSIENT_EXECUTION_KEYWORDS = (
 
 _ERROR_CODE_RE = re.compile(r"error code:\s*(\d{3})(?!\d)", re.IGNORECASE)
 
-# Execution modes whose output is authored by the LLM/agentic loop. Deterministic
+# Execution modes whose output is authored by the LLM/agentic loop, a bare model's
+# and an imported answer included. Deterministic
 # ``skip_llm`` outputs are never flagged.
-_EXEC_ANOMALY_MODES = frozenset({"full_loop", "llm_only", "llm_only_fallback"})
+_EXEC_ANOMALY_MODES = frozenset(
+    {"full_loop", "llm_only", "llm_only_fallback", BARE_MODEL_EXECUTION_MODE, IMPORTED_ANSWERS_EXECUTION_MODE}
+)
 
 EXECUTION_ERROR_REASONING = (
     "Execution anomaly: the agent run failed with a transient LLM provider error "
