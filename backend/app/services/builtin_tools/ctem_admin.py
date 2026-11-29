@@ -397,7 +397,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_READ_TOOL,
             description=(
-                "Admin: what a CTEM signal purge would delete, resync routes, default "
+                "Admin: what a CTEM signal purge deletes, resync routes, default "
                 "windows, last purge job steps."
             ),
             input_schema={"type": "object", "properties": {}, "required": []},
@@ -409,7 +409,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             description=(
                 "Destructive admin purge of all CTEM signals and cases. "
                 "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drop unedited module objects."
+                "module_artifacts remove: drops unedited ones."
             ),
             input_schema={
                 "type": "object",
@@ -429,7 +429,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=RUN_PASS_TOOL,
             description=(
-                "Admin: run one CTEM pass now; counts, or why it was skipped. "
+                "Admin: run one CTEM pass now: counts or skip reason. "
                 "inside_state is inventory_staleness. Refused during a purge."
             ),
             input_schema={
@@ -442,7 +442,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=EVALUATE_TOOL,
             description=(
-                "Admin: rerun the CTEM gate on signal_id, or one page of open signals "
+                "Admin: rerun the CTEM gate on signal_id, or a page of open signals "
                 "(state, limit<=200, cursor=next_cursor)."
             ),
             input_schema={
@@ -486,10 +486,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description=(
-                "Admin: rerun only the cut resync of the last failed CTEM purge, on routes not reached; "
-                "deletes nothing. job_id and confirm from get_ctem_signal_purge resume."
-            ),
+            description="Admin: resume a cut CTEM purge resync; deletes nothing.",
             input_schema={
                 "type": "object",
                 "properties": {"job_id": {"type": "string"}, "confirm": {"type": "string"}},
