@@ -1052,20 +1052,119 @@ async def baseline_findings(
     return out
 
 
+def excluded_by(host: str, patterns: Iterable[str]) -> str:
+    """The first pattern of *patterns* (shell wildcards, whole lower-case name) *host* matches, or ``""`` (#3097)."""
+    from fnmatch import fnmatchcase
+
+    name = str(host or "").strip().lower().rstrip(".")
+    for pattern in patterns:
+        wanted = str(pattern or "").strip().lower()
+        if wanted and fnmatchcase(name, wanted):
+            return wanted
+    return ""
+
+
+async def _first_pass_at(db: AsyncSession, organization_id: uuid.UUID) -> datetime | None:
+    """When the first committed pass ran: the hosts it saw seeded the baseline (#3097)."""
+    at = await db.scalar(select(func.min(CtemSurfacePass.at)).where(CtemSurfacePass.organization_id == organization_id))
+    if at is None:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _withheld_reasons(passes: Iterable[CtemSurfacePass]) -> dict[str, str]:
+    """The reason each host was withheld by a pass, the newest pass first (#3079 names them)."""
+    out: dict[str, str] = {}
+    for row in passes:
+        named: Any = (row.counts or {}).get("new_host_withheld_hosts") or {}
+        if isinstance(named, dict):
+            for host, why in named.items():
+                out.setdefault(str(host), str(why))
+    return out
+
+
+#: Hosts one re-raise answer names per page (#3097); ``offset`` reads the next page.
+RERAISE_PAGE = 200
+
+
 async def reraise_baseline(
-    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True, now: datetime | None = None
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    dry_run: bool = True,
+    now: datetime | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """One-off repair (#2969): raise as a drift every undeclared, in-scope baseline host the latest
-    pass saw that holds no new-host key, dated now. The caller commits and publishes ``pending``;
-    *dry_run* answers the hosts and writes nothing."""
+    """Raise the baseline delta as drifts, dated now (#2969, scoped by #3097). The caller commits
+    and publishes ``pending``; *dry_run* answers the decision of every candidate and writes nothing.
+
+    A candidate is an undeclared, in-scope baseline host the latest pass saw that holds no drift
+    key (:func:`baseline_findings`). It is raised only when it joined the baseline after the first
+    committed pass (withheld by a later pass, or absorbed): a host the first pass seeded is the
+    known baseline. A host matching ``attack_surface.excluded_hosts`` is excluded with its pattern.
+    The answer pages the whole decision list by *offset* (``RERAISE_PAGE`` per page).
+    """
     from app.services import organization_context as org_context
     from app.services.ctem_signal_sources import parse_excluded
 
     _profile_row, profile = await org_context.current_profile(db, organization_id)
+    surface = getattr(profile, "attack_surface", None)
+    patterns = list(getattr(surface, "excluded_hosts", None) or [])
     rows = await _baseline(db, organization_id)
-    findings = await baseline_findings(db, organization_id, profile, rows=rows)
-    hosts = sorted(f.host for f in findings)
-    answer: dict[str, Any] = {"dry_run": dry_run, "hosts_found": len(hosts), "hosts": hosts[:200]}
+    candidates = await baseline_findings(db, organization_id, profile, rows=rows)
+    seeded_at = await _first_pass_at(db, organization_id)
+    passes = await list_passes(db, organization_id, limit=MAX_PASSES)
+    withheld = _withheld_reasons(passes)
+    findings: list[Finding] = []
+    decisions: list[dict[str, str]] = []
+    excluded_by_reason: Counter[str] = Counter()
+    withheld_by_reason: Counter[str] = Counter()
+    known = 0
+    for finding in sorted(candidates, key=lambda f: f.host):
+        row = rows.get(finding.host)
+        first = getattr(row, "first_seen_at", None)
+        if first is not None and first.tzinfo is None:
+            first = first.replace(tzinfo=UTC)
+        pattern = excluded_by(finding.host, patterns)
+        if pattern:
+            excluded_by_reason[pattern] += 1
+            decisions.append({"host": finding.host, "decision": "excluded", "reason": pattern})
+        elif seeded_at is not None and first is not None and first <= seeded_at:
+            known += 1
+            decisions.append({"host": finding.host, "decision": "known", "reason": "seeded_by_first_pass"})
+        else:
+            why = withheld.get(finding.host) or "absorbed"
+            withheld_by_reason[why] += 1
+            findings.append(finding)
+            decisions.append({"host": finding.host, "decision": "raise", "reason": why})
+    start = max(int(offset or 0), 0)
+    page = decisions[start : start + RERAISE_PAGE]
+    following = start + len(page)
+    reads: list[dict[str, Any]] = []
+    if passes:
+        for c in passes[0].coverage or []:
+            if isinstance(c, dict):
+                reads.append(
+                    {k: c[k] for k in ("provider", "scope", "total", "records", "stop", "truncated") if k in c}
+                )
+    answer: dict[str, Any] = {
+        "dry_run": dry_run,
+        "hosts_found": len(findings),
+        "hosts": [d["host"] for d in decisions if d["decision"] == "raise"][:RERAISE_PAGE],
+        "totals": {
+            "candidates": len(candidates),
+            "raise": len(findings),
+            "known": known,
+            "excluded": sum(excluded_by_reason.values()),
+            "excluded_by_reason": dict(excluded_by_reason.most_common()),
+            "raise_by_reason": dict(withheld_by_reason.most_common()),
+        },
+        "excluded_hosts": patterns,
+        "latest_pass_reads": reads,
+        "decisions": page,
+        "offset": start,
+        "next_offset": following if following < len(decisions) else None,
+    }
     if dry_run:
         return answer
     counts: dict[str, Any] = {"recorded": 0}

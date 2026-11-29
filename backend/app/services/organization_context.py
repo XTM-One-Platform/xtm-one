@@ -835,6 +835,15 @@ class AttackSurfacePass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
     #: A host unseen for this many days is a stale asset (path 6).
     stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
+    #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
+    excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=lambda: list(DEFAULT_EXCLUDED_HOSTS), max_length=100
+    )
+
+
+#: Ephemeral pull-request review hosts, left out of the baseline re-raise by default (#3097).
+DEFAULT_EXCLUDED_HOSTS: tuple[str, ...] = ("dev-pr-*", "*.dev-pr-*", "pr-[0-9]*", "*.pr-[0-9]*")
 
 
 class EvidenceHealthPass(BaseModel):
