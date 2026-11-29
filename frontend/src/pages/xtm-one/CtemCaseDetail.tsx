@@ -89,6 +89,7 @@ import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
 import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
+import { CaseDecisionDialogProvider } from "./ctem/CaseDecisionDialog";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useAssignments } from "@/hooks/api/useAssignmentApi";
 import { useAgents } from "@/hooks/api/useAgentApi";
@@ -809,6 +810,8 @@ export default function CtemCaseDetail() {
   const pairable = pairVersionsAndAssets(kase);
 
   return (
+    // Every "Open the decision" of the page opens over the case, never on the Work items screen (#3021).
+    <CaseDecisionDialogProvider caseId={kase.id}>
     <div className="space-y-6">
       {/* The app's standard entity header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           back link, the title, state, priority and owner on its meta row, the actions on the title line. */}
@@ -1128,5 +1131,6 @@ export default function CtemCaseDetail() {
         </DialogContent>
       </Dialog>
     </div>
+    </CaseDecisionDialogProvider>
   );
 }

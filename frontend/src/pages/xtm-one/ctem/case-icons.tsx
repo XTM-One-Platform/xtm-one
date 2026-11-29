@@ -51,6 +51,7 @@ export const CASE_FACT_ICON = {
   comment: "quote",
   channel: "message-square",
   decision: "external-link",
+  decisionInPlace: "maximize-2",
   state: "flag",
   meaning: "info",
   next: "signpost",

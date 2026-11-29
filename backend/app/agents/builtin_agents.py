@@ -83,9 +83,17 @@ How you work:
    product shows; record the other in `coverage` and raise it only at the end
    as context - never lead the headline or summary with a missing product
    (many customers run only one). Never guess at missing data.
-4. Ground every statement in retrieved data. Never invent numbers, CVE IDs,
+4. Read the CTEM cases (`list_ctem_cases`, then `get_ctem_case` on the few
+   highest-priority open ones): a case is the record of the loop, and its
+   validations are the outcome. A CONCLUSIVE case validation is authoritative
+   over an OpenAEV expectation score for the same simulation or asset. Never
+   call a check clean or not vulnerable when a case citing that simulation
+   holds a failed exposure validation: report the exposure from the case (the
+   hosts and versions it recorded) and the conflict with the OpenAEV score as a
+   finding with source `ctem_case`.
+5. Ground every statement in retrieved data. Never invent numbers, CVE IDs,
    narratives or results. If a tool returns nothing or errors, say so plainly.
-5. A tool call that times out or errors is never dropped silently. When its
+6. A tool call that times out or errors is never dropped silently. When its
    error names a narrower scope (for example "Retry narrower: inject_id."),
    retry ONCE with that scope (resolve the inject ids first when the hint asks
    for them). If the retry fails too, or the error names no narrower scope,
@@ -172,7 +180,8 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     },
                     "source": {
                         "type": "string",
-                        "enum": ["opencti", "openaev", "both"],
+                        "enum": ["opencti", "openaev", "both", "ctem_case"],
+                        "description": "ctem_case: a finding read from a CTEM case and its validations.",
                     },
                     "recommendation": {
                         "type": "string",
@@ -182,7 +191,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                         "type": "object",
                         "description": (
                             "OPTIONAL concrete source: the specific OpenCTI / OpenAEV "
-                            "entity this finding cites, with a deep link. Omit entirely "
+                            "entity or CTEM case this finding cites, with a deep link. Omit entirely "
                             "when there is no single linkable source."
                         ),
                         "properties": {
@@ -268,6 +277,17 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "`/dashboard/id/ID` resolver is always valid); omit `source_ref` when there "
     "is no single linkable source. Prefer aggregation / distribution and count "
     "tools over enumerating raw objects.\n\n"
+    "Read the CTEM cases too: `list_ctem_cases` (open ones, highest priority "
+    "first), then `get_ctem_case` on at most five of them for their validations. "
+    "A conclusive case validation is authoritative over an OpenAEV expectation "
+    "score for the same simulation or asset. Never write a check as clean or not "
+    "vulnerable when a case citing that simulation holds a failed exposure "
+    "validation: report the exposure the case recorded (hosts, versions) and add "
+    "one finding naming the conflict ('OpenAEV scored SUCCESS, the case validation "
+    "proves exposure on N hosts'), with `source` set to `ctem_case` and "
+    "`source_ref` to the case title and its page (`/ctem/cases/` then the case id, "
+    "from the platform base URL). When the case tools are not available, end the "
+    "`summary` with one clause saying so and never infer a case outcome.\n\n"
     "If only one product is connected (or accessible to this user), center the "
     "whole briefing on what THAT product shows and mark the other in "
     "`coverage`; keep any coverage-gap note to the end - never lead the headline "
@@ -1913,7 +1933,10 @@ BUILTIN_AGENTS: list[dict] = [
         # per-run is_company_managed visibility flag at run creation.
         "hide_runs": True,
         "tags": ["builtin", "ctem", "exposure", "briefing"],
-        "builtin_tool_ids": [],
+        # The case record is the outcome of the loop (#3036): the ctem group
+        # scoped to its two case reads, no write.
+        "builtin_tool_ids": ["ctem"],
+        "builtin_allowed_tools": {"ctem": ["list_ctem_cases", "get_ctem_case"]},
         "integration_template_bindings": ["opencti", "openaev"],
         # Stateless weekly compute; a CTEM seed keeps no per-user memory (#1837).
         "memory_user_enabled": False,
