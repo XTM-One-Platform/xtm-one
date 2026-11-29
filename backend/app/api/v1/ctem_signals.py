@@ -757,6 +757,28 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
+@router.post("/attack-surface/reraise-baseline")
+async def reraise_attack_surface_baseline(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Raise as a drift every undeclared, in-scope baseline host the latest pass saw (#2969).
+
+    One-off repair, administrators: a host that joined the baseline silently (withheld, or
+    whose signal an older purge deleted) comes back dated now. ``dry_run`` answers the hosts.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.reraise_baseline(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None:
+        await case_loop.publish_pending(pending)
+    return result
+
+
 @router.post("/{signal_id}/evaluate")
 async def evaluate_ctem_signal(
     signal_id: uuid.UUID,

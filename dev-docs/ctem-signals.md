@@ -705,7 +705,9 @@ order:
    lifted; `RESYNC_BYPASS` stays set for this step). It opens with `reraise_held` (#2634): every `rearm:` mark of the
    baseline is raised again at once, dated now, from what the last committed pass
    held (a new host still undeclared on path 7, a held port on path 5 or 7), and
-   the mark is replaced by the signal key, so the next pass dedupes on it; the
+   the mark is replaced by the signal key, so the next pass dedupes on it; every
+   undeclared, in-scope baseline host the latest pass saw that holds no new-host key
+   is raised as a drift too (#2969, `baseline_findings`); the
    pass itself runs only after every route and diffs against the pre-purge pass.
    Its live progress is `steps.resync.counts.progress` (#2652): `read` entities
    over every route, `rate_per_minute`, `elapsed_seconds`, `routes_done` of

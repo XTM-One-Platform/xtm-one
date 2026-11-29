@@ -339,7 +339,7 @@ async def test_the_shodan_reader_pages_dns_and_search_up_to_the_bound(monkeypatc
             return {"more": True, "data": [{"subdomain": f"d{page}", "type": "A", "value": f"203.0.113.{page}"}]}
         matches = [
             {"ip_str": f"198.51.100.{page}", "port": 1000 + i, "hostnames": [f"s{page}.corp.example"]}
-            for i in range(surface._SHODAN_SEARCH_PAGE_SIZE)
+            for i in range(100)
         ]
         return {"total": 10_000, "matches": matches}
 
@@ -919,7 +919,9 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
     async def _evaluate(db: Any, row: Any, *, created: bool) -> None:
         return None
 
-    known = SimpleNamespace(host="shop.corp.example", ports=[], last_seen_at=NOW, signalled=[], ip="203.0.113.10")
+    known = SimpleNamespace(
+        host="shop.corp.example", ports=[], last_seen_at=NOW, signalled=[], ip="203.0.113.10", dns_target=""
+    )
 
     async def _baseline(db: Any, organization_id: Any) -> dict[str, Any]:
         return {"shop.corp.example": known}
