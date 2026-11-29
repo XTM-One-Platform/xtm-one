@@ -318,9 +318,9 @@ function SignalsTab() {
       width: COLUMN_WIDTH.source,
       cell: (s) => (
         // The shared source badge (#1357): the official emblem when one exists, then the name.
-        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider)} className="max-w-full" testId="ctem-signal-source-cell" markUnknown />
+        <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider, t_i18n)} className="max-w-full" testId="ctem-signal-source-cell" markUnknown />
       ),
-      sortValue: (s) => signalProviderName(s.source.provider),
+      sortValue: (s) => signalProviderName(s.source.provider, t_i18n),
       csv: (s) => s.source.provider,
     },
     {
@@ -401,7 +401,7 @@ function SignalsTab() {
         defaultSort={{ key: "first_seen", direction: "desc" }}
         defaultPageSize={25}
         rowLines={2}
-        searchFields={(s) => [s.subject.label, s.subject.ref, s.trigger_path_label, signalProviderName(s.source.provider)]}
+        searchFields={(s) => [s.subject.label, s.subject.ref, s.trigger_path_label, signalProviderName(s.source.provider, t_i18n)]}
         searchPlaceholder={t_i18n("Search signal, type or source")}
         filtersInPill
         // Each option with its icon (the Sources view's) and how many signals it keeps under the
@@ -424,7 +424,7 @@ function SignalsTab() {
             values: (s) => [s.source.provider],
             options: sources.map((p) => ({
               value: p,
-              label: signalProviderName(p),
+              label: signalProviderName(p, t_i18n),
               icon: <SourceMark source={p} />,
             })),
           },

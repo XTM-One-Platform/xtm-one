@@ -51,6 +51,18 @@ describe("SourceBadge", () => {
     expect(isUnknownSource("opencti")).toBe(false);
   });
 
+  it("does not call api an unknown source and gives it its own glyph (#2972, UX r3 B1 on #2984)", () => {
+    renderWithProviders(<SourceBadge source="api" label="API" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.textContent).toBe("API");
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+    expect(badge.querySelector("img")).toBeNull();
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(isUnknownSource("api")).toBe(false);
+    expect(isUnknownSource("manual")).toBe(false);
+    expect(isUnknownSource("zz-unknown-feed")).toBe(true);
+  });
+
   it("draws its name through TruncatedText, with no native title (UX r1 B1 on #1358)", () => {
     renderWithProviders(<SourceBadge source="a-very-long-brand-less-source-name" />);
     const name = screen.getByText("a-very-long-brand-less-source-name");

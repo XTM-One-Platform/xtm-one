@@ -20517,6 +20517,8 @@
   "Named in": "言及元",
   "Organization criticality": "組織の重要度",
   "From {source}": "取得元: {source}",
+  "Recorded manually": "手動で記録",
+  "From the API": "取得元: API",
   "Security stack": "セキュリティスタック",
   "Gates and autonomy": "承認と自律性",
   "What the fleet will do": "フリートが行うこと",

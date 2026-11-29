@@ -7,7 +7,8 @@
  * plug glyph next to a brand-less source.
  *
  * A free-text source (a signal provider key, #2971) opts in with `markUnknown`:
- * `manual` takes the hand glyph and a key that is neither a module nor a known
+ * a built-in source takes its own glyph (`manual` the pencil, `api` the code
+ * glyph, #2972) and a key that is neither built in, a module nor a known
  * integration takes a neutral question-mark glyph, so it never looks like a
  * configured integration.
  *
@@ -29,23 +30,40 @@ function sourceDisplayName(source: string, label?: string | null): string {
   return INTEGRATION_PROVIDER_NAMES[key] ?? label ?? source;
 }
 
-/** True when a source key names no module, no known integration and is not `manual` (#2971). */
+/**
+ * The sources a signal is recorded through without a provider integration, in words (#2972): one
+ * table for the Signals page, the trace, the case page and the assignment trigger tile. @i18n-keys
+ */
+export const BUILT_IN_SIGNAL_SOURCE_LABEL = { manual: "Manual", api: "API" } as const;
+
+/** The design-system glyph of each built-in source (#2972, UX round 3 B1 on #2984). */
+const BUILT_IN_SIGNAL_SOURCE_GLYPH = {
+  manual: "pencil",
+  api: "code-xml",
+} as const satisfies Record<keyof typeof BUILT_IN_SIGNAL_SOURCE_LABEL, string>;
+
+function builtInGlyph(key: string) {
+  return Object.prototype.hasOwnProperty.call(BUILT_IN_SIGNAL_SOURCE_GLYPH, key)
+    ? BUILT_IN_SIGNAL_SOURCE_GLYPH[key as keyof typeof BUILT_IN_SIGNAL_SOURCE_GLYPH]
+    : undefined;
+}
+
+/** True when a source key is not built in and names no module and no known integration (#2971, #2972). */
 export function isUnknownSource(source: string): boolean {
   const key = pivotModuleOf(source) ?? source;
-  return key !== "manual" && !PROVIDER_LOGOS[key] && !(key in INTEGRATION_PROVIDER_NAMES);
+  return !builtInGlyph(key) && !PROVIDER_LOGOS[key] && !(key in INTEGRATION_PROVIDER_NAMES);
 }
 
 /**
- * The mark of a free-text source (#2971): the integration's logo when it has one, the hand glyph for
- * `manual`, else a neutral question-mark glyph; decorative, the name sits beside it.
+ * The mark of a free-text source (#2971): the integration's logo when it has one, the built-in
+ * source's own glyph (#2972), else a neutral question-mark glyph; decorative, the name sits beside it.
  */
 export function SourceMark({ source, className }: { source: string; className?: string }) {
   const key = pivotModuleOf(source) ?? source;
   if (PROVIDER_LOGOS[key]) return <ProviderLogo provider={key} decorative className={cn("size-4 shrink-0", className)} />;
-  const unknown = isUnknownSource(key);
   return (
     <Icon
-      name={unknown ? "circle-question-mark" : "pencil"}
+      name={builtInGlyph(key) ?? (isUnknownSource(key) ? "circle-question-mark" : "pencil")}
       size={16}
       className={cn("shrink-0 text-default-secondary", className)}
       aria-hidden

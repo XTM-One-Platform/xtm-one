@@ -40,7 +40,7 @@ import { NO_SIGNAL_ORIGIN_LABEL, noSignalOrigin } from "./case-loop-reason";
 import { LoopTraceButton } from "./LoopTraceButton";
 import { LoopTraceSheet, useLoopTraceParam } from "./loop/LoopTraceSheet";
 import { SIGNAL_STATE_LABEL, decisionSentence } from "./loop/DecisionReason";
-import { signalProviderName } from "./loop/SignalLoopTrace";
+import { signalSourcePhrase } from "./loop/SignalLoopTrace";
 import {
   OPENED_BY_COLLAPSE_ABOVE,
   OPENED_BY_DETAIL_MAX,
@@ -117,7 +117,7 @@ function PathChips({ signal }: { signal: CtemSignal }) {
       <ToneBadge tone="neutral">{t_i18n(LENS_LABEL[signal.lens] ?? signal.lens)}</ToneBadge>
       {/* Where the signal came from (CTEM-29-UI): the leak source, OpenCTI for a supplier report. */}
       <ToneBadge tone="neutral" data-testid="ctem-case-opened-by-source">
-        {t_i18n("From {source}", { source: signalProviderName(signal.source.provider) })}
+        {signalSourcePhrase(signal.source.provider, t_i18n)}
       </ToneBadge>
     </>
   );
