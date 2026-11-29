@@ -176,7 +176,18 @@ With it:
   next read once OpenCTI places every running version. Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
   then upgrade") and the existing validation record; nothing is discarded or
-  derived from versions;
+  derived from versions. A conclusive validation (`evidence_type` exposure or
+  remediation, `conclusive` true) that passes `running_versions`
+  (`[{asset, product, version}]`, at most 20, kept on the entry and named in
+  its history event) clears "no running version reported" (#2980,
+  `ctem_version_match.validated_versions`); the case read serves those rows
+  under `running_versions.validated`, and as `running_versions.versions`
+  (`source` validation) when the inventory knows no version, so the upgrade
+  `version_match` is no longer blind on the running side. A version OpenCTI
+  cannot place stays to validate (OpenCTI's live outcome is the newer fact),
+  and the `note` is never parsed: a version-looking note with no
+  `running_versions` gets `note_not_parsed` in the answer, which names
+  `running_versions_recorded` otherwise;
 - platform applicability (#2152): a vulnerability whose every vulnerable
   Software (its `has` holders) is built for one operating system
   (`ctem_fixed_version.platform_of_software`: CPE `target_sw` / `target_hw`,
