@@ -28,6 +28,9 @@ never changed):
 * **Gated** (:func:`tail_bursts`): on the stem as placed, a burst of the high band (2.5-10 kHz) at least
   :data:`BURST_SECONDS` long, :data:`BURST_DB` over the floor, with no voiced energy under it, heard after a
   narration's last word (past its release), is a finding that refuses the render like a failed narration.
+* **Reported** (:class:`Trim`, #3106): what was kept of each take (its head and tail times, the ms dropped at each
+  end), the gate's result (a burst found or not, the loudest high band it heard over the bed) and whether the kept
+  span ends inside the last heard word; the quality report states it per narration.
 """
 
 from __future__ import annotations
@@ -222,6 +225,110 @@ def last_word_end(
     return end if written and heard[-1][0] == written[-1] else max(end, voiced_end)
 
 
+def _floor(samples: np.ndarray, rate: int, speech: np.ndarray | None) -> float:
+    """The bed the gate measures against: the quietest tenth of the high band of *speech* (*samples* by default),
+    never under :data:`FLOOR_DBFS`."""
+    reference = band_levels(samples if speech is None else speech, rate)
+    return max(FLOOR_DBFS, float(np.percentile(reference.high, 10)) if len(reference) else FLOOR_DBFS)
+
+
+def gate_peak_db(
+    samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None
+) -> float | None:
+    """The loudest high band of *samples* between *after* and *until* (seconds), in dB over the gate's bed
+    (:func:`tail_bursts`); ``None`` when that window holds no whole frame."""
+    floor = _floor(samples, rate, speech)
+    lo, hi = max(0, round(after * rate)), min(len(samples), round(until * rate))
+    levels = band_levels(samples[lo:hi], rate) if hi > lo else None
+    if levels is None or not len(levels):
+        return None
+    return round(float(np.max(levels.high)) - floor, 1)
+
+
+@dataclass(frozen=True)
+class Trim:
+    """What placing a take kept of it and what the gate heard after its last word (#3106), in seconds of the take.
+
+    *kept_from* and *kept_to* bound the span kept (:func:`kept_span`) of a take *length* long; *word_end* is where
+    its last word ends (:func:`last_word_end`), *heard_end* where its last heard word ends (``None``: no word
+    heard); the gate listened from *gate_from* to *gate_to* and found *bursts*, the loudest high band there
+    *peak_db* over the bed (``None``: nothing to listen to).
+    """
+
+    kept_from: float
+    kept_to: float
+    length: float
+    word_end: float
+    heard_end: float | None
+    gate_from: float
+    gate_to: float
+    bursts: tuple[Burst, ...] = ()
+    peak_db: float | None = None
+
+    @property
+    def head_dropped_ms(self) -> int:
+        return max(0, round(self.kept_from * 1000))
+
+    @property
+    def tail_dropped_ms(self) -> int:
+        return max(0, round((self.length - self.kept_to) * 1000))
+
+    @property
+    def cut_into_word_ms(self) -> int:
+        """How far before the end of the last heard word the kept span stops (ms); 0 when it keeps it whole."""
+        if self.heard_end is None:
+            return 0
+        return max(0, round((self.heard_end - self.kept_to) * 1000))
+
+    def as_dict(self) -> dict:
+        loudest = max(self.bursts, key=lambda b: b.over_db) if self.bursts else None
+        return {
+            "kept": {"from": round(self.kept_from, 3), "to": round(self.kept_to, 3)},
+            "take_seconds": round(self.length, 3),
+            "dropped_ms": {"head": self.head_dropped_ms, "tail": self.tail_dropped_ms},
+            "last_word_end": round(self.word_end, 3),
+            "last_heard_word_end": round(self.heard_end, 3) if self.heard_end is not None else None,
+            "gate": {
+                "from": round(self.gate_from, 3),
+                "to": round(self.gate_to, 3),
+                "burst": bool(self.bursts),
+                "bursts": len(self.bursts),
+                "burst_ms": loudest.milliseconds if loudest else None,
+                "over_db": loudest.over_db if loudest else self.peak_db,
+            },
+            "cut_into_word_ms": self.cut_into_word_ms,
+        }
+
+
+def trim_of(
+    samples: np.ndarray,
+    rate: int,
+    kept: tuple[int, int],
+    *,
+    words: Sequence[Timed] | None,
+    word_end: float,
+    after: float,
+    until: float,
+    bursts: Sequence[Burst],
+    placed: np.ndarray,
+) -> Trim:
+    """The :class:`Trim` of a take (*samples* at *rate*) placed as *placed* with *kept* (``(first, end)``), its last
+    word ending at *word_end* (:func:`last_word_end`), its gate having listened from *after* to *until* and found
+    *bursts* (all in seconds of the take)."""
+    heard = _heard(words)
+    return Trim(
+        kept_from=kept[0] / rate,
+        kept_to=kept[1] / rate,
+        length=len(samples) / rate,
+        word_end=word_end,
+        heard_end=float(heard[-1][2]) if heard else None,
+        gate_from=after,
+        gate_to=until,
+        bursts=tuple(bursts),
+        peak_db=gate_peak_db(placed, rate, after=after, until=until, speech=samples),
+    )
+
+
 def tail_bursts(
     samples: np.ndarray, rate: int, *, after: float, until: float, speech: np.ndarray | None = None
 ) -> list[Burst]:
@@ -229,8 +336,7 @@ def tail_bursts(
     frames whose high band is :data:`BURST_DB` over the floor and over their low band by
     :data:`UNVOICED_MARGIN_DB` (no voiced energy under it). The floor is the quietest tenth of the high band over
     *speech* (the narration's own samples; *samples* by default), never under :data:`FLOOR_DBFS`."""
-    reference = band_levels(samples if speech is None else speech, rate)
-    floor = max(FLOOR_DBFS, float(np.percentile(reference.high, 10)) if len(reference) else FLOOR_DBFS)
+    floor = _floor(samples, rate, speech)
     lo, hi = max(0, round(after * rate)), min(len(samples), round(until * rate))
     if hi <= lo:
         return []

@@ -1983,6 +1983,19 @@ def tail_findings(
     return findings
 
 
+def narration_trims(stem: stitch.Stem | None, *, offset: float = 0.0, scene_id: str | None = None) -> list[dict]:
+    """What placing each narration kept of its take and what the tail gate heard after its last word (#3106), for
+    the quality report: ``narration_tail.Trim.as_dict`` with its scene and where it starts in the MP4 (*at*). A
+    preview reports its own scene's; a narration placed whole (its text unknown) has none."""
+    out: list[dict] = []
+    for placement in stem.placements if stem is not None else ():
+        if placement.trim is None or (scene_id is not None and placement.scene_id != scene_id):
+            continue
+        at = round(max(0.0, placement.first / stem.rate - offset), 3)
+        out.append({"scene_id": placement.scene_id, "at": at, **placement.trim.as_dict()})
+    return out
+
+
 async def build_stem(
     plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
 ) -> stitch.Stem | None:
@@ -2161,6 +2174,7 @@ async def check_render(
         checks = render_checks.Checks(voice=[spoken.summary() for spoken in media.spoken])
         checks.findings.extend(_voice_findings(media, plan, offset=offset, span=span, scene_id=scene_id))
         checks.findings.extend(tail_findings(stem, offset=offset, span=span, scene_id=scene_id))
+        checks.narrations = narration_trims(stem, offset=offset, scene_id=scene_id)
         texts = {line.scene_id: line.text for line in media.lines}
         heard = {s.scene_id: s.heard_words for s in media.spoken if s.heard_words and s.scene_id in media.voice_paths}
         spoken_by = {s.scene_id: s for s in media.spoken}
