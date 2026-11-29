@@ -22444,5 +22444,18 @@
   "The ticket could not be created. Next attempt on {date}.": "Le ticket n'a pas pu être créé. Prochaine tentative le {date}.",
   "The ticket could not be created.": "Le ticket n'a pas pu être créé.",
   "Ticket not created yet": "Ticket pas encore créé",
-  "{system} ticket not created yet": "Ticket {system} pas encore créé"
+  "{system} ticket not created yet": "Ticket {system} pas encore créé",
+  "Webhook created on {target}. Waiting for its first delivery.": "Webhook créé sur {target}. En attente de sa première livraison.",
+  "Send a test delivery from one of its webhooks below, then check again.": "Envoyez une réception de test depuis l'un de ses webhooks ci-dessous, puis vérifiez à nouveau.",
+  "Not found on GitHub": "Introuvable sur GitHub",
+  "Last delivery: unknown": "Dernière livraison : inconnue",
+  "Last delivery failed: {date} (HTTP {code})": "Échec de la dernière livraison : {date} (HTTP {code})",
+  "Webhook removed from {target}.": "Webhook supprimé de {target}.",
+  "Webhooks on GitHub": "Webhooks sur GitHub",
+  "GitHub sent a test delivery to {target}.": "GitHub a envoyé une réception de test à {target}.",
+  "Open on GitHub": "Ouvrir sur GitHub",
+  "Add an organization or repository": "Ajouter une organisation ou un dépôt",
+  "Remove the webhook on {target}?": "Supprimer le webhook sur {target} ?",
+  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "Le webhook est supprimé sur GitHub et ses alertes n'atteignent plus XTM One. Les autres organisations et dépôts de {name} continuent de livrer.",
+  "Remove the webhook": "Supprimer le webhook"
 }
