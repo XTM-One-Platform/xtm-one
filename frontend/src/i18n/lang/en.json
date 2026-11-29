@@ -22444,5 +22444,18 @@
   "The ticket could not be created. Next attempt on {date}.": "The ticket could not be created. Next attempt on {date}.",
   "The ticket could not be created.": "The ticket could not be created.",
   "Ticket not created yet": "Ticket not created yet",
-  "{system} ticket not created yet": "{system} ticket not created yet"
+  "{system} ticket not created yet": "{system} ticket not created yet",
+  "Webhook created on {target}. Waiting for its first delivery.": "Webhook created on {target}. Waiting for its first delivery.",
+  "Send a test delivery from one of its webhooks below, then check again.": "Send a test delivery from one of its webhooks below, then check again.",
+  "Not found on GitHub": "Not found on GitHub",
+  "Last delivery: unknown": "Last delivery: unknown",
+  "Last delivery failed: {date} (HTTP {code})": "Last delivery failed: {date} (HTTP {code})",
+  "Webhook removed from {target}.": "Webhook removed from {target}.",
+  "Webhooks on GitHub": "Webhooks on GitHub",
+  "GitHub sent a test delivery to {target}.": "GitHub sent a test delivery to {target}.",
+  "Open on GitHub": "Open on GitHub",
+  "Add an organization or repository": "Add an organization or repository",
+  "Remove the webhook on {target}?": "Remove the webhook on {target}?",
+  "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.": "The webhook is deleted on GitHub and its alerts stop reaching XTM One. The other organizations and repositories of {name} keep delivering.",
+  "Remove the webhook": "Remove the webhook"
 }

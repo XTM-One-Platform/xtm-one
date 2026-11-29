@@ -1536,6 +1536,10 @@ export interface ManagedWebhook {
   created_at: string;
   /** An organization webhook: `repo` is the organization login (#2822). */
   org?: boolean;
+  /** With `with_status` (#2962): GitHub's newest delivery of the hook, its HTTP status, and whether GitHub answered. */
+  last_delivery_at?: string | null;
+  last_delivery_code?: number | null;
+  github_state?: "ok" | "missing" | "unreadable" | null;
 }
 
 interface ExtraFieldOption {

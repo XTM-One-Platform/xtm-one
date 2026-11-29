@@ -357,10 +357,11 @@ export function useNotionWebhookSetup(integrationId: string, enabled = true) {
 }
 
 // --- GitHub Webhook Management ---
-export function useGitHubWebhooks(integrationId: string, enabled = true) {
+/** The managed webhooks of an integration; `withStatus` adds each one's last delivery, read on GitHub (#2962). */
+export function useGitHubWebhooks(integrationId: string, enabled = true, withStatus = false) {
   return useQuery<{ webhooks: ManagedWebhook[] }>({
-    queryKey: ["github-webhooks", integrationId],
-    queryFn: () => api.get(`/integrations/${integrationId}/github-webhooks`),
+    queryKey: ["github-webhooks", integrationId, ...(withStatus ? ["status"] : [])],
+    queryFn: () => api.get(`/integrations/${integrationId}/github-webhooks${withStatus ? "?with_status=true" : ""}`),
     enabled: !!integrationId && enabled,
   });
 }
