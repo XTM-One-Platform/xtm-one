@@ -220,8 +220,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
 #: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again). 69:
 #: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
-#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed).
-QUALITY_REPORT_VERSION = 69
+#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed). 70: a
+#: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
+#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover).
+QUALITY_REPORT_VERSION = 70
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
