@@ -231,7 +231,7 @@ A placebo comparison's run is refused by `trigger-from-runs`, `replay` and `resc
 - `reuse`: `inherit` (default, writes nothing), `on` or `off`, stored as the `manual` `reuse` parameter, winning over a `reuse` key in `params`; else 422 (§7).
 - `placebo`, `confirm_write_tools`, `placebo_seed`: `dev-docs/agent-placebo-evaluation.md`.
 
-A launch refusal (`check_launchable`, `plan_launch` in `services/evaluation/launch.py`) carries its own status: 400, 422 for an unavailable model, 409 when the evaluation's owner is no longer an active administrator (`owner_refusal`: its runs act as its owner, whoever starts them; an ownerless evaluation is not checked). The same rule fails a run when it starts or resumes, and closes a callback episode's resume with that reason.
+A launch refusal (`check_launchable`, `plan_launch` in `services/evaluation/launch.py`) carries its own status: 400, 422 for an unavailable model, 409 when the evaluation's owner is no longer an active administrator (`owner_refusal`: its runs act as its owner, whoever starts them; an ownerless evaluation is not checked). The same rule fails a run when it starts or resumes, and closes a callback episode's resume with that reason. An ownerless evaluation, Platform Health's, runs its agents as nobody (`"anonymous"`) inside the `OWNERLESS_EVALUATION` scope (`helpers.keeping_company_managed_tier`): its reads keep the company-managed tier, and its turns get the trace tools their agents carry (`helpers.in_ownerless_evaluation`, read by `agent_chat._turn_trace_tool_ids`), which act with no account, so only a sandbox copy's recorded calls answer them. An owned evaluation's turns get them only when its owner may read the agent's chats.
 
 **Re-run and re-score** (§8):
 
