@@ -4176,8 +4176,8 @@
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker-compose.yml<span class="w"> </span>-f<span class="w"> </span>docker-compose.dev.yml<span class="w"> </span>up<span class="w"> </span>--build
 </span></code></pre></div>
 <p><code>docker-compose.dev.yml</code> is an override of the production <code>docker-compose.yml</code>: the same stack, with the platform and the worker running your checkout's backend sources and a Vite dev server in place of the built frontend. To drop the <code>-f</code> flags, set <code>COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml</code> in <code>.env</code> (<code>;</code> as the separator on Windows); the commands below then read <code>docker compose ...</code>.</p>
-<p>The root <code>Makefile</code> wraps these commands: <code>make up</code>, <code>make start</code>, <code>make logs s=platform</code>, <code>make psql</code>, <code>make down</code> (<code>make</code> lists them all). It runs <code>docker compose</code>, or <code>podman compose</code> when <code>docker</code> is not installed; force one with <code>ENGINE=podman</code> (or <code>ENGINE=docker</code>), add profiles with <code>PROFILES="tools ha"</code>. <code>make up</code> and <code>make start</code> first check that the stack's host ports are free: when another checkout or process holds one, they stop, name it, and print a free set of <a href="#host-ports">host ports</a> for <code>.env</code>.</p>
-<p>The frontend is at http://localhost:3100 and the platform API at http://localhost:8100. Both run with hot reload: the platform restarts on a change under <code>backend/app</code> or <code>backend/alembic</code>, the worker on a change under <code>backend/app</code>, and Vite updates the page in place. The platform migrates the database on startup.</p>
+<p>The root <code>Makefile</code> wraps these commands: <code>make up</code>, <code>make start</code>, <code>make logs s=platform</code>, <code>make psql</code>, <code>make down</code> (<code>make</code> lists them all). It runs <code>docker compose</code>, or <code>podman compose</code> when <code>docker</code> is not installed; force one with <code>ENGINE=podman</code> (or <code>ENGINE=docker</code>), add profiles with <code>PROFILES="tools ha"</code>. <code>make up</code> and <code>make start</code> first check that the host ports of the stack (with <code>s=</code>, of those services and the services they depend on) are free: when another checkout or process holds one, they stop, name it, and print a free set of <a href="#host-ports">host ports</a> for <code>.env</code>.</p>
+<p>The frontend is at http://localhost:3100 and the platform API at http://localhost:8100, published by the <code>platform-proxy</code> service, a TCP forwarder that starts with the platform. Both run with hot reload: the platform restarts on a change under <code>backend/app</code> or <code>backend/alembic</code>, the worker on a change under <code>backend/app</code>, and Vite updates the page in place. The platform migrates the database on startup.</p>
 <ul>
 <li>Run <code>up --build</code> again after a change to <code>backend/pyproject.toml</code> or <code>backend/uv.lock</code>. Frontend dependencies install on every start of the <code>frontend</code> service.</li>
 <li>Start it in the background with <code>up -d --build</code>, follow it with <code>logs -f platform worker frontend</code>, stop it with <code>stop</code>.</li>
@@ -4425,7 +4425,7 @@ shard, and no workflow with a <code>paths</code> filter on <code>pull_request</c
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 23, 2026 08:54:32 UTC"><span class="timeago" datetime="2026-11-23T08:54:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 23, 2026 08:54:32 UTC">2026-11-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 15:41:22 UTC"><span class="timeago" datetime="2026-11-30T15:41:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 15:41:22 UTC">2026-11-30</span>
   </span>
 
     
@@ -4452,6 +4452,11 @@ shard, and no workflow with a <code>paths</code> filter on <code>pull_request</c
 
     
     <nav>
+      
+        <a href="https://github.com/antoinegaston" class="md-author" title="@antoinegaston">
+          
+          <img src="https://avatars.githubusercontent.com/u/104137175?v=4&amp;size=72" alt="antoinegaston">
+        </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
           
