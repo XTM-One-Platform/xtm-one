@@ -911,7 +911,8 @@ def narration_trim_lines(narrations: list) -> list[str]:
         kept, dropped, gate = item["kept"], item.get("dropped_ms") or {}, item.get("gate") or {}
         over = gate.get("over_db")
         if isinstance(over, int | float):
-            level = f"{over:.0f} dB over the bed"
+            # #3149: a level that rounds to 0 is never printed "-0".
+            level = f"{round(float(over)) + 0:d} dB over the bed"
         else:
             listened = gate.get("listened_ms")
             level = (
@@ -935,9 +936,10 @@ def narration_trim_lines(narrations: list) -> list[str]:
                 for end in (item.get("last_heard_word_end"), item.get("last_word_audible_end"))
                 if isinstance(end, int | float)
             ]
+            bound = bool(item.get("cut_is_lower_bound"))
             line += (
-                f". Warning: the trim cuts {cut} ms inside the last word (it ends at "
-                f"{max(ends, default=0.0):.3f} s)"
+                f". Warning: the trim cuts {'at least ' if bound else ''}{cut} ms inside the last word (it ends at "
+                f"{'or after ' if bound else ''}{max(ends, default=0.0):.3f} s)"
             )
         lines.append(line + ".")
     return lines
