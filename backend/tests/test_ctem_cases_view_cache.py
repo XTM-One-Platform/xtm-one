@@ -62,7 +62,7 @@ def reads(monkeypatch):
         calls.append(user_id)
         return view_of.ViewerView(open_ids={f"signal:{len(calls)}"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
@@ -117,10 +117,10 @@ def judged(monkeypatch):
         issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, unavailable={"openaev:b"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
-    async def source_signal_members(db, seen):
+    async def source_signal_members(db: Any, seen: Any, **_kw: Any) -> set[str]:
         return set()
 
     async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
@@ -201,7 +201,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         return view_of.ViewerView(missing=["openaev"], reasons={"openaev": "timeout"})
 
-    async def none(db: Any, *a: Any) -> set[str]:
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
@@ -252,7 +252,7 @@ async def test_a_restricted_member_the_older_view_judged_answers_from_it(
         calls.append(f"case:{user_id}")
         return view_of.ViewerView()
 
-    async def none(db: Any, *a: Any) -> set[str]:
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
