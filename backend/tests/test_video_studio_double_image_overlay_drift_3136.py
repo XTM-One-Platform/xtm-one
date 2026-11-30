@@ -1,0 +1,182 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""Issue #3136: a lower third fading over a drifting hold is one sharp picture, never a double image.
+
+A held frame drifting in is the mean of its two neighbours by construction, and an overlay's fade changes its opacity
+alone: ``double_frames.read_blend`` read both as a 50% mix of the frames around them. The frame keeps its neighbours'
+sharpness where they differ, which a blend of two take frames never does:
+
+* an overlay fading over a still or a drifting hold, and a drift alone, are excused with their reason;
+* the quality report (the render's answer) says why;
+* a true two-frame blend, inside a scroll or at a cut, is still a double image.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import numpy as np
+import pytest
+from scipy.ndimage import gaussian_filter, map_coordinates
+
+from app.services.video_studio import double_frames, encoder, frame_freeze, quality, render_answer
+
+RATE = 30.0
+H, W = 108, 192
+RECORDING = {"duration": 4.0, "scenes": [{"id": "s4", "type": "recording", "start": 0.0, "end": 4.0}]}
+
+
+def _page(seed: int, rows: int = H * 4) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    page = np.full((rows, W), 235.0)
+    for y in range(4, rows - 6, 9):
+        x = 4
+        while x < W - 10:
+            width = int(rng.integers(4, 18))
+            page[y : y + 3, x : x + width] = 60
+            x += width + int(rng.integers(3, 6))
+    return page
+
+
+PAGE, OTHER = _page(3), _page(9)
+
+
+def _view(page: np.ndarray, scrolled: int) -> np.ndarray:
+    return gaussian_filter(page[scrolled : scrolled + H], 0.6)
+
+
+def _drifted(picture: np.ndarray, scale: float) -> np.ndarray:
+    """*picture* pushed in by *scale* around its centre, as ``compositor_page.heldDrift`` draws a held frame."""
+    yy, xx = np.mgrid[0:H, 0:W].astype(float)
+    cy, cx = H / 2, W / 2
+    return map_coordinates(picture, [cy + (yy - cy) / scale, cx + (xx - cx) / scale], order=1, mode="nearest")
+
+
+def _lower_third(picture: np.ndarray, alpha: float) -> np.ndarray:
+    """A dark lower third with a line of light text drawn over *picture* at opacity *alpha*."""
+    out = picture.copy()
+    card = (slice(80, 100), slice(10, 110))
+    out[card] = (1 - alpha) * out[card] + alpha * 40.0
+    text = (slice(84, 87), slice(15, 80))
+    out[text] = (1 - alpha) * out[text] + alpha * 230.0
+    return out
+
+
+def _encoded(frame: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    return np.clip(frame + rng.normal(0.0, 1.5, frame.shape), 0, 255).astype(np.uint8)
+
+
+def _fade_over_drift(total: int = 60, drift: float = 0.003) -> list[np.ndarray]:
+    """A held page drifting in at *drift* a frame while a lower third fades out over its first 20 frames."""
+    rng = np.random.default_rng(3136)
+    held = _view(PAGE, 50)
+    frames = []
+    for i in range(total):
+        picture = _drifted(held, 1.0 + drift * i)
+        alpha = max(0.0, 1.0 - i / 20.0)
+        frames.append(_encoded(_lower_third(picture, alpha) if alpha > 0 else picture, rng))
+    return frames
+
+
+def _watch(frames: list[np.ndarray], document: dict = RECORDING) -> frame_freeze.FrameCheck:
+    async def stream(_path, *, width, height, fps, start=0.0):
+        for frame in frames:
+            yield frame.tobytes()
+
+    original = encoder.iter_gray_frames
+    encoder.iter_gray_frames = stream
+    try:
+        return asyncio.run(frame_freeze.check_frames("final.mp4", document=document, width=1920, height=1080, fps=30))
+    finally:
+        encoder.iter_gray_frames = original
+
+
+def test_an_overlay_fading_over_a_still_hold_is_excused_as_an_overlay_fade():
+    rng = np.random.default_rng(1)
+    held = _view(PAGE, 50)
+    read = double_frames.read_blend(*(_encoded(_lower_third(held, a), rng) for a in (0.6, 0.5, 0.4)))
+    assert read is not None and not read.double and not read.one_sided
+    assert read.excused == double_frames.OVERLAY_FADE
+
+
+def test_an_overlay_fading_over_a_drifting_hold_is_never_a_double_image():
+    rng = np.random.default_rng(2)
+    held = _view(PAGE, 50)
+    frames = [_encoded(_lower_third(_drifted(held, 1.0 + 0.003 * k), 0.6 - 0.1 * k), rng) for k in range(3)]
+    read = double_frames.read_blend(*frames)
+    assert read is not None and not read.double and not read.one_sided
+    assert read.excused is not None
+
+
+@pytest.mark.parametrize("drift", [0.001, 0.003, 0.006])
+def test_a_drifting_hold_is_one_sharp_picture(drift):
+    rng = np.random.default_rng(3)
+    held = _view(PAGE, 50)
+    read = double_frames.read_blend(*(_encoded(_drifted(held, 1.0 + drift * k), rng) for k in range(3)))
+    assert read is None or (not read.double and not read.one_sided)
+    if read is not None and read.mixed:
+        assert read.excused == double_frames.DRIFTING_HOLD
+
+
+@pytest.mark.parametrize("mix", [0.3, 0.5, 0.7])
+@pytest.mark.parametrize("step", [3, 6])
+def test_a_blend_of_two_take_frames_is_still_a_double_image(mix, step):
+    rng = np.random.default_rng(4)
+    one, other = _view(PAGE, 40), _view(PAGE, 40 + step)
+    read = double_frames.read_blend(_encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng))
+    assert read is not None and read.excused is None and read.double
+
+
+@pytest.mark.parametrize("mix", [0.3, 0.5])
+def test_a_blend_at_a_cut_is_still_a_double_image(mix):
+    rng = np.random.default_rng(5)
+    one, other = _view(PAGE, 50), _view(OTHER, 0)
+    read = double_frames.read_blend(_encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng))
+    assert read is not None and read.excused is None and read.double
+
+
+def test_the_render_watch_finds_no_double_image_and_says_why_it_excused_the_fade():
+    check = _watch(_fade_over_drift())
+    assert [f for f in check.findings if f.kind == "double_image"] == []
+    excused = check.summary.get("double_images_excused") or []
+    assert excused and all(item["scene"] == "s4" for item in excused)
+    assert {item["because"] for item in excused} <= {double_frames.OVERLAY_FADE, double_frames.DRIFTING_HOLD}
+
+
+def test_the_answer_lists_the_excused_frames_with_their_reason():
+    frames = {
+        "double_images_excused": [
+            {"scene": "s4", "at": 0.1, "end": 0.6, "frames": 15, "because": double_frames.OVERLAY_FADE}
+        ]
+    }
+    answer = render_answer.of_checks({"frames": frames, "findings": []})
+    (spared,) = [item for item in answer.by_design if "double image" in item["what"]]
+    assert spared["scene"] == "s4" and spared["because"] == double_frames.OVERLAY_FADE
+    assert "15 frame(s)" in spared["what"] and "0:00.10 to 0:00.60" in spared["what"]
+    assert answer.findings == []
+
+
+def test_a_resumed_watch_keeps_the_frames_it_excused():
+    watch, holds, doubles = frame_freeze.FreezeWatch(RATE), frame_freeze.DesignedHolds(), double_frames.DoubleWatch()
+    doubles.excused = [[5, double_frames.OVERLAY_FADE], [40, double_frames.DRIFTING_HOLD]]
+    watch.restore(30, [], {})
+    kept = frame_freeze._kept_state(watch, holds, [], [], doubles)
+    assert kept["doubles_excused"] == [[5, double_frames.OVERLAY_FADE]]
+    again = double_frames.DoubleWatch()
+    frame_freeze._restore(kept, frame_freeze.FreezeWatch(RATE), frame_freeze.DesignedHolds(), [], [], again)
+    assert again.excused == [[5, double_frames.OVERLAY_FADE]]
+
+
+def test_the_quality_report_version_is_bumped():
+    assert quality.QUALITY_REPORT_VERSION >= 64
