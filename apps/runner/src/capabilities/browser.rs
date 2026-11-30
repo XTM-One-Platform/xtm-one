@@ -49,7 +49,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! full-desktop `screenshot` capability is the authoritative path; this tool is
 //! for driving the page and capturing its content.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -192,34 +192,56 @@ enum Target<'a> {
     Attach(&'a str),
 }
 
+/// The browsers the commands drive: one per person (`profile`) for the
+/// runner's own, at most [`BROWSERS_KEPT`], or the one the person started.
 #[derive(Default)]
 struct State {
+    slots: Vec<Slot>,
+    /// Why a profile's browser ended, oldest first (at most [`ENDED_KEPT`]),
+    /// until that profile's next command is told.
+    ended: VecDeque<(String, &'static str)>,
+    /// Whether the task closing unused launched browsers runs.
+    watching_idle: bool,
+}
+
+/// One browser and the tab it drives across commands.
+struct Slot {
+    /// The profile it runs on ([`ATTACHED`] for the person's browser).
+    profile: String,
     session: Option<Session>,
     /// The tab being driven (its CDP target id), kept across a reconnect so the
     /// new session re-attaches to it while it is open.
     tab: Option<String>,
-    /// When the last command came, or the person last moved in the window
-    /// (a tab's address or title changed), for [`IDLE_CLOSE`].
-    last_used: Option<Instant>,
-    /// The tabs as the idle watch last saw them, to notice the person's moves.
-    seen_tabs: Vec<Tab>,
-    /// Whether the task closing an unused launched browser runs.
-    watching_idle: bool,
-    /// The profile (`profile` of a command) the launched browser runs on, or
-    /// the next launch uses.
-    profile: Option<String>,
-    /// Why the launched browser of a profile ended, until that profile's next
-    /// command says so (it would otherwise run on a blank tab unawares); at
-    /// most [`ENDED_KEPT`].
-    ended: HashMap<String, &'static str>,
+    /// The last command, or the person's last move in the window, for
+    /// [`IDLE_CLOSE`] and for which browser makes room.
+    last_used: Instant,
+    /// The open tabs (id and address) as the idle watch last saw them.
+    seen: Vec<(String, String)>,
 }
 
+impl Slot {
+    fn new(profile: String) -> Self {
+        Self {
+            profile,
+            session: None,
+            tab: None,
+            last_used: Instant::now(),
+            seen: Vec::new(),
+        }
+    }
+}
+
+/// The slot of the browser the person started.
+const ATTACHED: &str = "attached";
+/// How many of the runner's own browsers run at once, one per person.
+const BROWSERS_KEPT: usize = 3;
 /// How many profiles whose browser ended are remembered, to tell them.
 const ENDED_KEPT: usize = 32;
 
-/// Why a profile's browser ended when a command of another person came.
-const TAKEN_BY_ANOTHER_PERSON: &str =
-    "a command for another person came, and the runner runs one browser at a time";
+const WINDOW_CLOSED: &str = "its window was closed, or it stopped";
+const SAT_UNUSED: &str = "it sat unused for 10 minutes";
+const MADE_ROOM: &str = "more people's agents used the runner's browser at once than it keeps \
+     open (3): the one used least recently was closed";
 
 /// The profile a payload names: the platform names it at delivery (a digest
 /// of the person the command acts for); a platform that predates it names
@@ -240,14 +262,20 @@ fn profile_of(payload: &Value) -> Result<String> {
 }
 
 impl State {
-    /// Remember why the browser of the current profile ended.
-    fn note_ended(&mut self, reason: &'static str) {
-        if let Some(profile) = self.profile.clone() {
-            if self.ended.len() >= ENDED_KEPT {
-                self.ended.clear();
-            }
-            self.ended.insert(profile, reason);
+    /// Remember why `profile`'s browser ended, dropping the oldest notice past
+    /// [`ENDED_KEPT`].
+    fn note_ended(&mut self, profile: &str, reason: &'static str) {
+        self.ended.retain(|(ended, _)| ended != profile);
+        if self.ended.len() >= ENDED_KEPT {
+            self.ended.pop_front();
         }
+        self.ended.push_back((profile.to_string(), reason));
+    }
+
+    /// Take why `profile`'s browser ended, if it is still to be told.
+    fn take_ended(&mut self, profile: &str) -> Option<&'static str> {
+        let at = self.ended.iter().position(|(ended, _)| ended == profile)?;
+        self.ended.remove(at).map(|(_, reason)| reason)
     }
 }
 
@@ -323,18 +351,20 @@ impl BrowserController {
             .ok_or_else(|| anyhow!("missing 'action'"))?;
 
         let mut state = self.inner.lock().await;
-        state.last_used = Some(Instant::now());
         let target = self.target();
         let managed = matches!(target, Target::Managed(_));
-        if managed {
+        let at = if managed {
             let profile = profile_of(payload)?;
-            self.before_launched_command(&mut state, action, profile)
-                .await?;
-        }
-        let outcome = if action == "list_tabs" {
-            list_tabs(&mut state, &target).await
+            self.launched_slot(&mut state, action, profile).await?
         } else {
-            run(&mut state, &target, action, payload).await
+            attached_slot(&mut state)
+        };
+        let slot = &mut state.slots[at];
+        slot.last_used = Instant::now();
+        let outcome = if action == "list_tabs" {
+            list_tabs(slot, &target).await
+        } else {
+            run(slot, &target, action, payload).await
         };
         match outcome {
             Ok(outcome) => Ok(outcome),
@@ -343,10 +373,10 @@ impl BrowserController {
                     return Err(err);
                 };
                 // The session is dead: the next attempt reconnects and re-attaches.
-                state.session = None;
+                slot.session = None;
                 if managed {
-                    // Its browser is gone with it: a retry would run in a new,
-                    // blank browser, without the pages and sign-ins of this one.
+                    // Its browser is gone with it: a retry would run in a new
+                    // browser, without the pages of this one.
                     return Err(err.context(format!(
                         "the browser the runner launched closed while '{action}' ran (its \
                          window was closed, or it stopped); the next command opens it again, \
@@ -364,56 +394,65 @@ impl BrowserController {
                     "browser_control: the CDP connection was lost ({err:#}); reconnecting \
                      and running '{action}' again"
                 );
-                run(&mut state, &target, action, payload)
+                run(slot, &target, action, payload)
                     .await
                     .context("after reconnecting to the browser")
             }
         }
     }
 
-    /// What comes before a command on the runner's own browser, for
-    /// `profile`:
-    ///
-    /// - a browser open on another person's profile is ended first (its
-    ///   profile stays), so no person's agent ever drives what another one
-    ///   signed in to; that person's next command is told, as below;
-    /// - a browser that ended on its own (its window closed, it stopped, it sat
-    ///   unused) is reported once to the command that would otherwise run on a
-    ///   blank tab unawares (`navigate` and `list_tabs` start again), and the
-    ///   idle watch starts, before the command can be cut short.
-    async fn before_launched_command(
+    /// The slot of `profile`'s browser, made ready for a command: a browser
+    /// that ended on its own is reported once to the command that would
+    /// otherwise run on a blank tab (`navigate` and `list_tabs` start again),
+    /// and a new person's browser makes room past [`BROWSERS_KEPT`].
+    async fn launched_slot(
         &self,
         state: &mut State,
         action: &str,
         profile: String,
-    ) -> Result<()> {
-        if state.profile.as_ref() != Some(&profile) {
-            if state.session.is_some() {
-                tracing::info!(
-                    "browser_control: a command for another person came; closing the browser \
-                     of the previous one"
-                );
-                end_session(state).await;
-                state.note_ended(TAKEN_BY_ANOTHER_PERSON);
+    ) -> Result<usize> {
+        let at = match state.slots.iter().position(|slot| slot.profile == profile) {
+            Some(at) => at,
+            None => {
+                if state.slots.len() >= BROWSERS_KEPT {
+                    let oldest = (0..state.slots.len())
+                        .min_by_key(|&at| state.slots[at].last_used)
+                        .expect("the slots are full");
+                    let mut evicted = state.slots.remove(oldest);
+                    if evicted.session.is_some() {
+                        tracing::info!(
+                            "browser_control: closing the browser used least recently to make \
+                             room for another person's"
+                        );
+                        end_session(&mut evicted).await;
+                        state.note_ended(&evicted.profile, MADE_ROOM);
+                    }
+                }
+                state.slots.push(Slot::new(profile.clone()));
+                state.slots.len() - 1
             }
-            state.profile = Some(profile.clone());
-        }
-        if state.session.as_mut().is_some_and(Session::ended) {
-            state.session = None;
-            state.tab = None;
-            state.note_ended("its window was closed, or it stopped");
-        } else if let Some(session) = state.session.as_ref() {
+        };
+        let slot = &mut state.slots[at];
+        let mut ended = None;
+        if slot.session.as_mut().is_some_and(Session::ended) {
+            slot.session = None;
+            slot.tab = None;
+            ended = Some(WINDOW_CLOSED);
+        } else if let Some(session) = slot.session.as_ref() {
             // On macOS the browser keeps running once its last window is
             // closed: no tab left is the person closing it.
             let tabs =
                 tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await;
             if matches!(tabs, Ok(Ok(tabs)) if tabs.is_empty()) {
-                end_session(state).await;
-                state.note_ended("its window was closed, or it stopped");
+                end_session(slot).await;
+                ended = Some(WINDOW_CLOSED);
             }
         }
+        if let Some(reason) = ended {
+            state.note_ended(&profile, reason);
+        }
         self.watch_idle(state);
-        if let Some(reason) = state.ended.remove(&profile) {
+        if let Some(reason) = state.take_ended(&profile) {
             if !matches!(action, "navigate" | "list_tabs") {
                 return Err(anyhow!(
                     "the browser the runner launched was closed ({reason}): its pages are \
@@ -421,7 +460,7 @@ impl BrowserController {
                 ));
             }
         }
-        Ok(())
+        Ok(at)
     }
 
     /// Start the task that ends a launched browser left unused for
@@ -436,9 +475,17 @@ impl BrowserController {
     }
 }
 
-/// End the launched browser once nothing happened for [`IDLE_CLOSE`]: no
-/// command, and no move of the person in its window (a tab's address or title
-/// changing: a sign-in going through its pages).
+/// The slot of the browser the person started (its only one).
+fn attached_slot(state: &mut State) -> usize {
+    if state.slots.is_empty() {
+        state.slots.push(Slot::new(ATTACHED.to_string()));
+    }
+    0
+}
+
+/// End each launched browser once nothing happened in it for [`IDLE_CLOSE`]:
+/// no command, no tab opened, closed or moved to another address, and (with
+/// a window) not the window in front.
 async fn close_when_idle(state: Weak<Mutex<State>>) {
     loop {
         tokio::time::sleep(IDLE_CHECK).await;
@@ -446,45 +493,91 @@ async fn close_when_idle(state: Weak<Mutex<State>>) {
             return;
         };
         let mut state = state.lock().await;
-        // Only the runner's own browser is closed when unused: a browser the
-        // person started stays theirs.
-        let Some(session) = state
-            .session
-            .as_ref()
-            .filter(|session| session.launched.is_some())
-        else {
-            state.watching_idle = false;
-            return;
-        };
-        let tabs = tokio::time::timeout(IDLE_CHECK, launched_tabs(&session.browser)).await;
-        if let Ok(Ok(tabs)) = tabs {
-            if tabs != state.seen_tabs {
-                state.seen_tabs = tabs;
-                state.last_used = Some(Instant::now());
+        let mut ended = Vec::new();
+        for slot in &mut state.slots {
+            // Only the runner's own browser is closed when unused: a browser
+            // the person started stays theirs.
+            if !slot.session.as_ref().is_some_and(|s| s.launched.is_some()) {
+                continue;
+            }
+            if slot.session.as_mut().is_some_and(Session::ended) {
+                slot.session = None;
+                slot.tab = None;
+                ended.push((slot.profile.clone(), WINDOW_CLOSED));
+                continue;
+            }
+            if let Some(session) = slot.session.as_ref() {
+                if person_moved(session, &mut slot.seen).await {
+                    slot.last_used = Instant::now();
+                }
+            }
+            if slot.last_used.elapsed() >= IDLE_CLOSE {
+                tracing::info!(
+                    "browser_control: closing a browser the runner launched, unused for {} min",
+                    IDLE_CLOSE.as_secs() / 60
+                );
+                end_session(slot).await;
+                ended.push((slot.profile.clone(), SAT_UNUSED));
             }
         }
-        if state
-            .last_used
-            .is_some_and(|used| used.elapsed() >= IDLE_CLOSE)
-        {
-            tracing::info!(
-                "browser_control: closing the browser the runner launched, unused for {} min",
-                IDLE_CLOSE.as_secs() / 60
-            );
-            end_session(&mut state).await;
-            state.note_ended("it sat unused for 10 minutes");
+        for (profile, reason) in ended {
+            state.note_ended(&profile, reason);
+        }
+        let running = state
+            .slots
+            .iter()
+            .any(|slot| slot.session.as_ref().is_some_and(|s| s.launched.is_some()));
+        if !running {
             state.watching_idle = false;
             return;
         }
     }
 }
 
+/// Whether the person used the browser since the last check: a tab opened,
+/// closed or moved to another address (a title changing on its own is not a
+/// move), or, with a window, the window in front.
+async fn person_moved(session: &Session, seen: &mut Vec<(String, String)>) -> bool {
+    let mut moved = false;
+    if let Ok(Ok(tabs)) =
+        tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await
+    {
+        let now: Vec<(String, String)> = tabs.into_iter().map(|tab| (tab.id, tab.url)).collect();
+        if now != *seen {
+            *seen = now;
+            moved = true;
+        }
+    }
+    if cfg!(feature = "desktop") && !moved {
+        moved = window_in_front(&session.browser).await;
+    }
+    moved
+}
+
+/// Whether a tab of the browser has the focus: its window is in front.
+async fn window_in_front(browser: &Browser) -> bool {
+    const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);
+    let Ok(pages) = browser.pages().await else {
+        return false;
+    };
+    for page in pages {
+        let focused =
+            tokio::time::timeout(FOCUS_TIMEOUT, page.evaluate("document.hasFocus()")).await;
+        if let Ok(Ok(focused)) = focused {
+            if focused.into_value::<bool>().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// End the session. A browser the runner launched is asked to close, then
 /// ended (its profile stays). A browser the person started is never closed:
 /// only the connection to it is dropped.
-async fn end_session(state: &mut State) {
+async fn end_session(state: &mut Slot) {
     state.tab = None;
-    state.seen_tabs.clear();
+    state.seen.clear();
     let Some(mut session) = state.session.take() else {
         return;
     };
@@ -497,7 +590,7 @@ async fn end_session(state: &mut State) {
 }
 
 async fn run(
-    state: &mut State,
+    state: &mut Slot,
     target: &Target<'_>,
     action: &str,
     payload: &Value,
@@ -891,7 +984,7 @@ async fn frame_content(page: &Page, frame: &str) -> Result<String> {
 /// connection closed), and re-attaches when the driven tab was closed: to the
 /// same tab while it is open, else to the browser's active tab. A runner that
 /// launches its own browser launches one when none runs.
-async fn attach<'a>(state: &'a mut State, target: &Target<'_>) -> Result<&'a mut Session> {
+async fn attach<'a>(state: &'a mut Slot, target: &Target<'_>) -> Result<&'a mut Session> {
     if state.session.as_mut().is_some_and(Session::ended) {
         tracing::warn!("browser_control: the CDP connection had ended; reconnecting");
         state.session = None;
@@ -918,8 +1011,8 @@ async fn attach<'a>(state: &'a mut State, target: &Target<'_>) -> Result<&'a mut
 /// [`attach`] for a browser the runner launches. The session stays in the
 /// state while the tab is chosen, so a tab that fails to attach never ends the
 /// browser.
-async fn attach_launched<'a>(state: &'a mut State, profiles: &Profiles) -> Result<&'a mut Session> {
-    let State {
+async fn attach_launched<'a>(state: &'a mut Slot, profiles: &Profiles) -> Result<&'a mut Session> {
+    let Slot {
         session: slot,
         tab,
         profile,
@@ -927,7 +1020,6 @@ async fn attach_launched<'a>(state: &'a mut State, profiles: &Profiles) -> Resul
     } = state;
     if slot.is_none() {
         *tab = None;
-        let profile = profile.as_deref().unwrap_or("default");
         *slot = Some(Session::launch(profiles, profile).await?);
     }
     let session = slot.as_mut().expect("a session was just launched");
@@ -1062,7 +1154,7 @@ fn is_tab(kind: &str, url: &str) -> bool {
 /// the HTTP endpoint of a browser the person started lists them most recently
 /// active first; for a launched one, read over CDP (unordered), the tabs in
 /// front of their window come first ([`order_by_activity`]).
-async fn tabs_of(state: &mut State, target: &Target<'_>) -> Result<Vec<Tab>> {
+async fn tabs_of(state: &mut Slot, target: &Target<'_>) -> Result<Vec<Tab>> {
     match target {
         Target::Attach(cdp_url) => open_tabs(cdp_url).await,
         Target::Managed(_) => {
@@ -1143,7 +1235,7 @@ async fn page_for(browser: &Browser, tab: Option<&str>) -> Result<Page> {
     }
 }
 
-async fn list_tabs(state: &mut State, target: &Target<'_>) -> Result<CommandOutcome> {
+async fn list_tabs(state: &mut Slot, target: &Target<'_>) -> Result<CommandOutcome> {
     let tabs = tabs_of(state, target).await?;
     Ok(CommandOutcome::completed(json!({
         "action": "list_tabs",
@@ -1170,7 +1262,7 @@ fn tabs_json(tabs: &[Tab], driven: Option<&str>) -> Vec<Value> {
 }
 
 async fn select_tab(
-    state: &mut State,
+    state: &mut Slot,
     target: &Target<'_>,
     payload: &Value,
 ) -> Result<CommandOutcome> {
@@ -1621,7 +1713,7 @@ mod tests {
         // the next screenshot reconnects to the same tab.
         {
             let state = controller.inner.lock().await;
-            let session = state.session.as_ref().unwrap();
+            let session = state.slots[0].session.as_ref().unwrap();
             session.handler.0.abort();
             while !session.handler.0.is_finished() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1868,8 +1960,7 @@ mod tests {
             .inner
             .lock()
             .await
-            .ended
-            .insert("a11ce".into(), "it sat unused for 10 minutes");
+            .note_ended("a11ce", SAT_UNUSED);
         let screenshot = json!({"action": "screenshot", "profile": "a11ce"});
         let error = controller.execute(&screenshot).await.error.unwrap();
         assert!(error.contains("sat unused for 10 minutes"), "{error}");
@@ -1899,21 +1990,60 @@ mod tests {
     }
 
     #[test]
-    fn only_the_latest_ended_profiles_are_remembered() {
+    fn only_the_latest_ended_profiles_are_remembered_one_dropped_at_a_time() {
         let mut state = State::default();
         for n in 0..ENDED_KEPT {
-            state.profile = Some(format!("{n:x}"));
-            state.note_ended("it sat unused for 10 minutes");
+            state.note_ended(&format!("{n:x}"), SAT_UNUSED);
         }
+        // Noted again: still one entry, now the newest.
+        state.note_ended("0", WINDOW_CLOSED);
         assert_eq!(state.ended.len(), ENDED_KEPT);
-        state.profile = Some("ff".into());
-        state.note_ended("it sat unused for 10 minutes");
-        assert!(state.ended.len() <= ENDED_KEPT);
-        assert!(state.ended.contains_key("ff"));
-        // No profile yet: nothing to remember.
-        let mut fresh = State::default();
-        fresh.note_ended("it sat unused for 10 minutes");
-        assert!(fresh.ended.is_empty());
+        state.note_ended("ff", SAT_UNUSED);
+        assert_eq!(state.ended.len(), ENDED_KEPT);
+        // Only the oldest went ("1"); everyone else is still to be told.
+        assert_eq!(state.take_ended("1"), None);
+        assert_eq!(state.take_ended("2"), Some(SAT_UNUSED));
+        assert_eq!(state.take_ended("0"), Some(WINDOW_CLOSED));
+        assert_eq!(state.take_ended("0"), None, "told once");
+        assert_eq!(state.take_ended("ff"), Some(SAT_UNUSED));
+    }
+
+    /// Each person gets a browser slot of their own, at most
+    /// [`BROWSERS_KEPT`]: a new person takes the place of the one used least
+    /// recently, never of the others.
+    #[tokio::test]
+    async fn each_person_gets_a_slot_and_the_least_recent_makes_room() {
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-slots"),
+            attach_url: None,
+        });
+        let mut state = controller.inner.lock().await;
+        for profile in ["a", "b", "c"] {
+            controller
+                .launched_slot(&mut state, "navigate", profile.into())
+                .await
+                .unwrap();
+        }
+        // The same person keeps their slot.
+        let b = controller
+            .launched_slot(&mut state, "navigate", "b".into())
+            .await
+            .unwrap();
+        assert_eq!(state.slots[b].profile, "b");
+        assert_eq!(state.slots.len(), 3);
+        // "a" was used least recently: a fourth person takes its place.
+        state.slots[b].last_used = Instant::now();
+        let c = state.slots.iter().position(|s| s.profile == "c").unwrap();
+        state.slots[c].last_used = Instant::now();
+        controller
+            .launched_slot(&mut state, "navigate", "d".into())
+            .await
+            .unwrap();
+        let mut kept: Vec<_> = state.slots.iter().map(|s| s.profile.as_str()).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, ["b", "c", "d"]);
+        // A slot with no browser open makes room without a notice.
+        assert!(state.ended.is_empty());
     }
 
     /// The runner drives the browser it is set to, for every command: the
@@ -1946,8 +2076,7 @@ mod tests {
             .inner
             .lock()
             .await
-            .ended
-            .insert("default".into(), "it sat unused for 10 minutes");
+            .note_ended("default", SAT_UNUSED);
         let error = controller
             .execute(&json!({"action": "screenshot"}))
             .await
@@ -2021,10 +2150,19 @@ mod tests {
                 json!({"action": "evaluate", "expression": "document.title"}),
             )
         };
-        let cookies = |state: &State| {
-            let page = state.session.as_ref().unwrap().page.clone();
-            async move {
-                page.execute(
+        let session = |state: &State, profile: &str| -> Page {
+            state
+                .slots
+                .iter()
+                .find(|slot| slot.profile == profile)
+                .and_then(|slot| slot.session.as_ref())
+                .expect("a browser open for that profile")
+                .page
+                .clone()
+        };
+        let cookies = |page: Page| async move {
+            let mut names: Vec<String> = page
+                .execute(
                     GetCookiesParams::builder()
                         .urls(vec![SIGNED_IN.to_string()])
                         .build(),
@@ -2035,9 +2173,26 @@ mod tests {
                 .cookies
                 .into_iter()
                 .map(|cookie| cookie.name)
-                .collect::<Vec<_>>()
-            }
+                .collect();
+            names.sort_unstable();
+            names
         };
+        let sign_in = |page: Page, name: &'static str, kept: bool| async move {
+            let mut cookie = SetCookieParams::builder()
+                .name(name)
+                .value("signed-in")
+                .url(SIGNED_IN);
+            if kept {
+                let in_a_year = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs_f64()
+                    + 365.0 * 86_400.0;
+                cookie = cookie.expires(TimeSinceEpoch::new(in_a_year));
+            }
+            page.execute(cookie.build().unwrap()).await.unwrap();
+        };
+        let alice = || async { session(&*controller.inner.lock().await, ALICE) };
 
         completed(&controller.execute(&navigate(ALICE)).await);
         assert_eq!(
@@ -2057,7 +2212,7 @@ mod tests {
         // A tab the person opens comes first, and select_tab takes it.
         {
             let state = controller.inner.lock().await;
-            let browser = &state.session.as_ref().unwrap().browser;
+            let browser = &state.slots[0].session.as_ref().unwrap().browser;
             let opened = browser
                 .new_page("data:text/html,<title>second</title>second")
                 .await
@@ -2069,60 +2224,31 @@ mod tests {
             .await;
         assert_eq!(completed(&selected)["title"], "second");
 
-        // Alice signs in: a session cookie that outlives the browser.
-        {
-            let state = controller.inner.lock().await;
-            let in_a_year = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs_f64()
-                + 365.0 * 86_400.0;
-            state
-                .session
-                .as_ref()
-                .unwrap()
-                .page
-                .execute(
-                    SetCookieParams::builder()
-                        .name("session")
-                        .value("signed-in")
-                        .url(SIGNED_IN)
-                        .expires(TimeSinceEpoch::new(in_a_year))
-                        .build()
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(cookies(&state).await, ["session"]);
-        }
+        // Alice signs in: a cookie with an expiry, and a session cookie (no
+        // expiry, as single sign-on often sets).
+        sign_in(alice().await, "persistent", true).await;
+        sign_in(alice().await, "session", false).await;
+        assert_eq!(cookies(alice().await).await, ["persistent", "session"]);
 
-        // Bob's agent gets a browser on his own profile: Alice's session is
-        // not there, and her browser ended.
+        // Bob's agent gets a browser of his own, at the same time: Alice's
+        // sessions are not there, and her browser stays open.
         completed(&controller.execute(&navigate(BOB)).await);
+        let bob = session(&*controller.inner.lock().await, BOB);
         assert!(
-            cookies(&*controller.inner.lock().await).await.is_empty(),
+            cookies(bob).await.is_empty(),
             "another person never drives what Alice signed in to"
         );
-        // Alice's next command is told, then her browser opens again,
-        // still signed in.
-        let told = controller
+        let shot = controller
             .execute(&of(ALICE, json!({"action": "screenshot"})))
             .await;
-        assert!(
-            told.error
-                .as_deref()
-                .is_some_and(|error| error.contains("another person")),
-            "{:?}",
-            told.error
-        );
-        completed(&controller.execute(&navigate(ALICE)).await);
-        assert_eq!(cookies(&*controller.inner.lock().await).await, ["session"]);
+        assert_eq!(completed(&shot)["title"], "second", "Alice's browser kept");
 
         // Alice closes its last tab (on macOS the browser outlives its last
         // window): the next command is told, and the profile stays.
         {
             let state = controller.inner.lock().await;
-            let browser = &state.session.as_ref().unwrap().browser;
+            let slot = state.slots.iter().find(|s| s.profile == ALICE).unwrap();
+            let browser = &slot.session.as_ref().unwrap().browser;
             for tab in launched_tabs(browser).await.unwrap() {
                 let _ = browser
                     .execute(
@@ -2146,16 +2272,32 @@ mod tests {
         );
         assert!(alice_dir.exists(), "the profile is kept");
         // The next page opens the browser again, on the same profile: still
-        // signed in.
+        // signed in, the session cookie included.
         completed(&controller.execute(&navigate(ALICE)).await);
         assert_eq!(
             completed(&controller.execute(&title(ALICE)).await)["result"],
             "own"
         );
         assert_eq!(
-            cookies(&*controller.inner.lock().await).await,
-            ["session"],
+            cookies(alice().await).await,
+            ["persistent", "session"],
             "the sign-in outlives the browser"
+        );
+
+        // A sign-in made just before the runner stops is kept: the browser
+        // is asked to end before it is killed.
+        sign_in(alice().await, "fresh", true).await;
+        drop(controller);
+        managed_browser::end_all_now();
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: root.clone(),
+            attach_url: None,
+        });
+        completed(&controller.execute(&navigate(ALICE)).await);
+        assert_eq!(
+            cookies(session(&*controller.inner.lock().await, ALICE)).await,
+            ["fresh", "persistent", "session"],
+            "a sign-in just before the runner stopped is kept"
         );
         drop(controller);
         managed_browser::end_all_now();

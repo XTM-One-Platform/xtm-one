@@ -110,10 +110,24 @@ fn default_auto_update() -> bool {
 }
 
 /// Whether the runner's own browser opens a window a person can sign in to: a
-/// desktop build with a browser to launch.
+/// desktop build with a browser to launch, a display, and not run as root
+/// (where it refuses to launch).
 #[cfg(feature = "browser")]
 fn own_browser_shows() -> bool {
-    cfg!(feature = "desktop") && crate::capabilities::managed_browser::can_launch()
+    cfg!(feature = "desktop")
+        && has_display()
+        && !crate::capabilities::managed_browser::runs_as_root()
+        && crate::capabilities::managed_browser::can_launch()
+}
+
+/// Linux: a graphical session to open a window on (`DISPLAY` or
+/// `WAYLAND_DISPLAY`); macOS and Windows always have one.
+#[cfg(feature = "browser")]
+fn has_display() -> bool {
+    !cfg!(target_os = "linux")
+        || ["DISPLAY", "WAYLAND_DISPLAY"]
+            .iter()
+            .any(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()))
 }
 
 #[cfg(not(feature = "browser"))]
@@ -143,17 +157,23 @@ impl RunnerConfig {
         })
     }
 
-    /// Whether `browser_control` drives the browser the person started at
-    /// `cdp_url`, which keeps a DevTools port open, instead of the runner's
-    /// own, which opens none. The setting decides once written (a new
-    /// enrollment writes it: attach only with `--cdp-url`). A config written
-    /// before the setting moves to the runner's own browser where a person can
-    /// sign in to it (a desktop build with a browser to launch), so an upgrade
-    /// closes the port with no action; elsewhere (the headless flavor, a
-    /// server reaching a sidecar browser) it keeps attaching, as nobody could
-    /// sign in to a browser of the runner's own there.
+    /// Whether `browser_control` drives the browser at `cdp_url` (a DevTools
+    /// port open) instead of the runner's own (none). Without the setting,
+    /// only where nobody could sign in to the runner's own browser.
     pub fn attaches_browser(&self) -> bool {
         self.attach_browser.unwrap_or_else(|| !own_browser_shows())
+    }
+
+    /// A config written before `attach_browser` existed gets the choice
+    /// [`Self::attaches_browser`] makes for it, once: written down, it no longer
+    /// follows the browsers installed or the environment of a later start.
+    /// Answers whether it changed.
+    fn settle_browser_choice(&mut self) -> bool {
+        if self.attach_browser.is_some() {
+            return false;
+        }
+        self.attach_browser = Some(self.attaches_browser());
+        true
     }
 
     /// Where the runner's own browser keeps its profiles: `browser-profiles`
@@ -164,6 +184,22 @@ impl RunnerConfig {
         Ok(dirs.data_local_dir().join("browser-profiles"))
     }
 
+    /// Delete the profiles of the runner's own browser, with every sign-in in
+    /// them: an unenrolled machine keeps none for the next instance it joins.
+    pub fn delete_browser_profiles() {
+        let Ok(dir) = Self::browser_profiles_dir() else {
+            return;
+        };
+        if let Err(err) = std::fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    "could not delete the browser profiles at {}: {err}",
+                    dir.display()
+                );
+            }
+        }
+    }
+
     /// Load the persisted config, or `None` if the runner is not yet enrolled.
     pub fn load() -> Result<Option<Self>> {
         let path = Self::config_path()?;
@@ -172,8 +208,12 @@ impl RunnerConfig {
         }
         let raw = std::fs::read_to_string(&path)
             .with_context(|| format!("reading config at {}", path.display()))?;
-        let cfg: RunnerConfig = serde_json::from_str(&raw)
+        let mut cfg: RunnerConfig = serde_json::from_str(&raw)
             .with_context(|| format!("parsing config at {}", path.display()))?;
+        if cfg.settle_browser_choice() {
+            // Best effort: the choice is recomputed on the next load otherwise.
+            let _ = cfg.save();
+        }
         Ok(Some(cfg))
     }
 
@@ -290,6 +330,17 @@ mod tests {
         ] {
             assert_eq!(config(extra).attaches_browser(), !own_browser_shows());
         }
+    }
+
+    #[test]
+    fn the_choice_of_a_config_written_before_it_is_settled_once() {
+        let mut legacy = config(serde_json::json!({}));
+        assert!(legacy.settle_browser_choice(), "written down");
+        assert_eq!(legacy.attach_browser, Some(!own_browser_shows()));
+        assert!(!legacy.settle_browser_choice(), "never recomputed");
+        let mut chosen = config(serde_json::json!({"attach_browser": true}));
+        assert!(!chosen.settle_browser_choice());
+        assert_eq!(chosen.attach_browser, Some(true));
     }
 
     #[test]

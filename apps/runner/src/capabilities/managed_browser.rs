@@ -31,11 +31,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //!   relay joins the two: it listens on a loopback port for the ONE connection
 //!   the runner makes, at a path holding a 256-bit secret kept in memory, and
 //!   refuses any other. It stops listening as soon as that connection is made.
-//! - **Lifetime**: the browser ends after [`IDLE_CLOSE`] without a browser
-//!   command, when the browser exits (its window closed: the next command
-//!   launches it again, on the same profile), when a command of another
-//!   person comes (one browser runs at a time), and when the runner stops
-//!   ([`end_all_now`] for an exit that runs no destructor). Profiles stay.
+//! - **Lifetime**: a browser ends after [`IDLE_CLOSE`] unused, when its window
+//!   closes, when a fourth person needs room, and when the runner stops
+//!   ([`end_all_now`]); its command pipe is closed first, so it saves its
+//!   cookies before any kill. Profiles stay.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -79,6 +78,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// and encrypt cookies with a fixed key on macOS (`--use-mock-keychain`).
 const BROWSER_ARGS: &[&str] = &[
     "--remote-debugging-pipe",
+    // Keeps the session cookies (no expiry, as single sign-on often sets)
+    // across launches; the tabs to restore are deleted first ([`Profiles::prepare`]).
+    "--restore-last-session",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-sync",
@@ -111,68 +113,141 @@ impl Profiles {
         Self { root }
     }
 
-    /// The folder of profile `key`, created when missing, only its owner can
-    /// open. A browser still holding it is waited for, up to [`LOCK_WAIT`]:
-    /// the runner's own previous one may still be ending (a connection lost,
-    /// a browser killed on a thread; `taskkill` takes a while on Windows).
-    /// Past that, an error: a browser this runner did not launch holds it
-    /// (another runner process on the machine), which a new browser would
-    /// hand the launch to.
+    /// The folder of profile `key`, created when missing, owner-only, its
+    /// lock checked ([`lock_of`]) and its tabs to restore deleted.
     async fn prepare(&self, key: &str) -> Result<PathBuf> {
         let path = self.root.join(key);
         private_dir_all(&self.root)
             .and_then(|()| private_dir_all(&path))
             .with_context(|| format!("creating {}", path.display()))?;
         let deadline = tokio::time::Instant::now() + LOCK_WAIT;
-        while in_use(&path) {
-            if tokio::time::Instant::now() >= deadline {
-                bail!(
-                    "the runner's browser profile ({}) is still held by a browser after {} s: \
-                     close any other browser started on it (another runner process on this \
-                     machine?), then try again",
-                    path.display(),
-                    LOCK_WAIT.as_secs()
-                );
+        loop {
+            match lock_of(&path) {
+                Lock::Free => break,
+                Lock::Stale => {
+                    clear_lock(&path);
+                    break;
+                }
+                Lock::Ending if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Lock::Ending | Lock::Held => bail!(
+                    "the runner's browser profile ({}) is held by another browser: close any \
+                     browser started on it (another runner process on this machine?), then try \
+                     again",
+                    path.display()
+                ),
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // `--restore-last-session` keeps the session cookies; the tabs it
+        // would reopen (and load again) are not wanted.
+        for tabs in ["Sessions", "Sessions_Encrypted"] {
+            let _ = std::fs::remove_dir_all(path.join("Default").join(tabs));
         }
         Ok(path)
     }
 }
 
-/// Whether a running browser holds the profile: on macOS and Linux its
-/// `SingletonLock` link names a live process (`<host>-<pid>`).
+/// Who holds a profile's lock.
+#[derive(Debug, PartialEq, Eq)]
+// Windows tells only a held lock from a free one.
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Lock {
+    Free,
+    /// A browser this process launched, still shutting down: wait for it.
+    Ending,
+    /// Another browser on this machine (another runner process): refuse.
+    Held,
+    /// Left by a browser that is gone (killed, a crash, another host name):
+    /// the browser itself would refuse it, so it is removed.
+    Stale,
+}
+
+/// macOS and Linux: the `SingletonLock` link names `<host>-<pid>`. It holds
+/// the profile only while that pid is a browser on this host, as the
+/// browser's own check has it.
 #[cfg(unix)]
-fn in_use(profile: &Path) -> bool {
+fn lock_of(profile: &Path) -> Lock {
     let Ok(target) = std::fs::read_link(profile.join("SingletonLock")) else {
-        return false;
+        return Lock::Free;
     };
-    let Some(pid) = target
+    let Some((host, pid)) = target
         .to_str()
-        .and_then(|target| target.rsplit('-').next())
-        .and_then(|pid| pid.parse::<i32>().ok())
-        .filter(|pid| *pid > 0)
+        .and_then(|target| target.rsplit_once('-'))
+        .and_then(|(host, pid)| Some((host, pid.parse::<u32>().ok()?)))
     else {
-        return false;
+        return Lock::Stale;
     };
-    // SAFETY: kill(2) with signal 0 only checks the process exists.
-    let alive = unsafe { libc::kill(pid, 0) } == 0;
-    alive || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    if is_ours(pid) {
+        Lock::Ending
+    } else if host == host_name() && is_browser(pid) {
+        Lock::Held
+    } else {
+        Lock::Stale
+    }
 }
 
 /// Windows: a running browser keeps its profile's `lockfile` open, so it
-/// cannot be deleted.
+/// cannot be deleted (a stale one is deleted here).
 #[cfg(windows)]
-fn in_use(profile: &Path) -> bool {
+fn lock_of(profile: &Path) -> Lock {
     match std::fs::remove_file(profile.join("lockfile")) {
-        Ok(()) => false,
-        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Lock::Ending,
+        _ => Lock::Free,
     }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn in_use(_profile: &Path) -> bool {
-    false
+fn lock_of(_profile: &Path) -> Lock {
+    Lock::Free
+}
+
+/// Remove a stale lock and the files that go with it.
+fn clear_lock(profile: &Path) {
+    for file in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+        let _ = std::fs::remove_file(profile.join(file));
+    }
+}
+
+#[cfg(unix)]
+fn host_name() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: gethostname(2) writes at most `len` bytes into the buffer.
+    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return String::new();
+    }
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    String::from_utf8_lossy(&name[..end]).into_owned()
+}
+
+/// Whether `pid` runs a Chromium-based browser (Chrome, Edge, Chromium).
+#[cfg(unix)]
+fn is_browser(pid: u32) -> bool {
+    process_name(pid).is_some_and(|name| {
+        let name = name.to_lowercase();
+        ["chrome", "chromium", "edge"]
+            .iter()
+            .any(|browser| name.contains(browser))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn process_name(pid: u32) -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: proc_name(3) writes at most `buffersize` bytes into the buffer.
+    let len = unsafe {
+        libc::proc_name(
+            i32::try_from(pid).ok()?,
+            name.as_mut_ptr().cast(),
+            name.len() as u32,
+        )
+    };
+    (len > 0).then(|| String::from_utf8_lossy(&name[..len as usize]).into_owned())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn process_name(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()
 }
 
 #[cfg(unix)]
@@ -199,13 +274,29 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-/// The process ids of the browsers this process launched that may still run:
-/// [`end_all_now`] ends them.
-static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// The browser's end of its command pipe, shared by the relay's writer and
+/// the paths that end the browser: closing it asks the browser to shut down
+/// cleanly (it saves its cookies), which a kill does not.
+type BrowserInput = Arc<Mutex<Option<File>>>;
 
-fn remember(pid: Option<u32>) {
+/// Close the browser's command pipe: the browser shuts down within a moment.
+fn close_input(input: &BrowserInput) {
+    if let Ok(mut input) = input.lock() {
+        input.take();
+    }
+}
+
+/// How long a browser whose pipe was closed may take to shut down before it
+/// is killed.
+const GRACEFUL_EXIT: Duration = Duration::from_secs(3);
+
+/// The browsers this process launched that may still run: [`end_all_now`]
+/// ends them.
+static RUNNING: Mutex<Vec<(u32, BrowserInput)>> = Mutex::new(Vec::new());
+
+fn remember(pid: Option<u32>, input: &BrowserInput) {
     if let (Some(pid), Ok(mut running)) = (pid, RUNNING.lock()) {
-        running.push(pid);
+        running.push((pid, Arc::clone(input)));
     }
 }
 
@@ -213,30 +304,67 @@ fn remember(pid: Option<u32>) {
 /// reused).
 fn forget(pid: Option<u32>) {
     if let (Some(pid), Ok(mut running)) = (pid, RUNNING.lock()) {
-        running.retain(|running| *running != pid);
+        running.retain(|(running, _)| *running != pid);
     }
 }
 
-/// End every browser this process launched, now and synchronously: for an
-/// exit that runs no destructor (the desktop app's quit and update restart,
-/// the end of `run`).
+/// Whether `pid` is one of the browsers this process launched.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn is_ours(pid: u32) -> bool {
+    RUNNING
+        .lock()
+        .is_ok_and(|running| running.iter().any(|(running, _)| *running == pid))
+}
+
+/// End every browser this process launched, now and synchronously, for an
+/// exit that runs no destructor (the app's quit and update restart, a daemon
+/// restart, the end of `run`): each is asked to shut down, then killed.
 pub fn end_all_now() {
     let running = RUNNING
         .lock()
         .map(|mut running| std::mem::take(&mut *running))
         .unwrap_or_default();
-    for pid in running {
+    if running.is_empty() {
+        return;
+    }
+    for (_, input) in &running {
+        close_input(input);
+    }
+    wait_exited(running.iter().map(|(pid, _)| *pid), GRACEFUL_EXIT);
+    for (pid, _) in running {
         kill_tree_now(pid);
     }
 }
 
+/// Wait up to `budget` for the processes `pids` (children of this process)
+/// to exit.
+#[cfg(unix)]
+fn wait_exited(pids: impl Iterator<Item = u32>, budget: Duration) {
+    let mut waiting: Vec<i32> = pids.filter_map(|pid| i32::try_from(pid).ok()).collect();
+    let deadline = std::time::Instant::now() + budget;
+    while !waiting.is_empty() && std::time::Instant::now() < deadline {
+        // SAFETY: waitpid(2) with WNOHANG on a child pid; it reads no memory
+        // (a null status pointer). A child already reaped answers ECHILD.
+        waiting
+            .retain(|&pid| unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == 0);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Windows: a browser whose pipe closed exits within a moment; give it that
+/// moment before the kill (`taskkill` then waits for the tree to end).
+#[cfg(not(unix))]
+fn wait_exited(_pids: impl Iterator<Item = u32>, _budget: Duration) {
+    std::thread::sleep(Duration::from_secs(1));
+}
+
 /// A browser the runner launched: its process and the relay to its pipe,
-/// ended together. Dropping it kills the browser on a thread;
-/// [`Launched::end`] lets a browser asked to close exit first.
+/// ended together, the browser always asked to shut down before a kill.
 pub(crate) struct Launched {
     /// Taken by the drop, which ends it on a thread.
     child: Option<Child>,
     pid: Option<u32>,
+    input: BrowserInput,
     relay: tokio::task::JoinHandle<()>,
     /// The browser launched: `chrome`, `edge`, `chromium`, or `CHROME` (the
     /// environment variable's executable).
@@ -247,6 +375,7 @@ impl Launched {
     /// Wait for the browser, asked to close, to exit; kill it past
     /// [`EXIT_TIMEOUT`].
     pub(crate) async fn end(mut self) {
+        close_input(&self.input);
         if let Some(mut child) = self.child.take() {
             if tokio::time::timeout(EXIT_TIMEOUT, child.wait())
                 .await
@@ -275,10 +404,18 @@ impl Drop for Launched {
             return;
         };
         let pid = self.pid;
-        // Off the async runtime, which a drop may run on: ending the process
-        // tree waits for `taskkill` on Windows.
+        close_input(&self.input);
+        // Off the async runtime, which a drop may run on: the browser gets a
+        // moment to save its cookies, and ending the tree waits for
+        // `taskkill` on Windows.
         std::thread::spawn(move || {
-            if !matches!(child.try_wait(), Ok(Some(_))) {
+            let deadline = std::time::Instant::now() + GRACEFUL_EXIT;
+            while std::time::Instant::now() < deadline
+                && !matches!(child.try_wait(), Ok(Some(_)) | Err(_))
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if !matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
                 // The tree first: on Windows it is found from the browser's pid.
                 if let Some(pid) = pid {
                     kill_tree_now(pid);
@@ -357,14 +494,16 @@ pub(crate) async fn launch(profiles: &Profiles, key: &str) -> Result<(Browser, H
         .spawn(command)
         .with_context(|| format!("starting the browser {}", executable.display()))?;
     let pid = child.id();
-    remember(pid);
+    let input: BrowserInput = Arc::new(Mutex::new(Some(to_browser)));
+    remember(pid, &input);
     let mut launched = Launched {
         child: Some(child),
         pid,
+        input: Arc::clone(&input),
         relay: tokio::spawn(async {}),
         browser,
     };
-    let (url, relay) = start_relay(to_browser, from_browser).await?;
+    let (url, relay) = start_relay(input, from_browser).await?;
     launched.relay = relay;
     let (cdp, handler) = Browser::connect(url)
         .await
@@ -391,7 +530,7 @@ fn browser_args(profile: &Path) -> Vec<String> {
 
 /// Whether the runner runs as root (Linux): the browser starts there only
 /// without its sandbox.
-fn runs_as_root() -> bool {
+pub(crate) fn runs_as_root() -> bool {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: geteuid(2) has no failure mode and reads no memory.
@@ -407,7 +546,7 @@ fn runs_as_root() -> bool {
 /// the WebSocket URL to connect to (a loopback port and a secret path) and the
 /// relay's task.
 async fn start_relay(
-    to_browser: File,
+    to_browser: BrowserInput,
     from_browser: File,
 ) -> Result<(String, tokio::task::JoinHandle<()>)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -491,7 +630,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 
 /// Carry the CDP messages between the WebSocket and the browser's pipes until
 /// either side ends.
-async fn relay(socket: WebSocketStream<TcpStream>, to_browser: File, from_browser: File) {
+async fn relay(socket: WebSocketStream<TcpStream>, to_browser: BrowserInput, from_browser: File) {
     // The pipes are blocking files: one thread writes, one reads.
     let (to_tx, to_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || write_messages(to_browser, to_rx));
@@ -539,22 +678,28 @@ async fn relay(socket: WebSocketStream<TcpStream>, to_browser: File, from_browse
     let _ = sink.close().await;
 }
 
-/// Write each message to the browser, NUL-terminated, until the relay ends.
-fn write_messages(mut pipe: File, messages: std::sync::mpsc::Receiver<Vec<u8>>) {
+/// Write each message to the browser, NUL-terminated, until the relay ends
+/// or the pipe is closed; then close it.
+fn write_messages(pipe: BrowserInput, messages: std::sync::mpsc::Receiver<Vec<u8>>) {
     for mut message in messages {
         message.push(0);
-        if pipe.write_all(&message).is_err() {
+        let Ok(mut input) = pipe.lock() else {
+            return;
+        };
+        let written = input
+            .as_mut()
+            .is_some_and(|input| input.write_all(&message).is_ok());
+        if !written {
+            input.take();
             return;
         }
     }
+    close_input(&pipe);
 }
 
-/// Read the browser's NUL-terminated messages until it closes its end.
-/// Stops the thread reading the browser's pipe when the relay ends, aborted
-/// or not. Its read otherwise waits for the end of the pipe, which does not
-/// come while another process holds the browser's end of it: one the runner
-/// started on another thread while the browser was launched, on Windows, where
-/// the browser's ends are inheritable for that moment ([`pipes`]).
+/// Stops the thread reading the browser's pipe when the relay ends: its read
+/// would otherwise wait for every holder of the pipe's other end, which on
+/// Windows may include a process started while the browser launched.
 struct StopReader {
     thread: std::thread::JoinHandle<()>,
     stop: Arc<AtomicBool>,
@@ -563,12 +708,19 @@ struct StopReader {
 impl Drop for StopReader {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if !self.thread.is_finished() {
+        // Cancelled again until the thread ends: one that had not entered its
+        // read yet would otherwise block in it once there.
+        for _ in 0..20 {
+            if self.thread.is_finished() {
+                return;
+            }
             pipes::cancel_read(&self.thread);
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
 
+/// Read the browser's NUL-terminated messages until it closes its end.
 fn read_messages(mut pipe: File, messages: mpsc::Sender<String>, stop: &AtomicBool) {
     let mut framer = Framer::default();
     let mut chunk = vec![0u8; 64 * 1024];
@@ -915,42 +1067,101 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
-    async fn a_launch_waits_for_a_browser_letting_its_profile_go_then_gives_up() {
+    async fn a_launch_waits_only_for_its_own_browser_and_clears_a_stale_lock() {
         let root = scratch("lock");
         let profiles = Profiles::new(root.clone());
         let profile = profiles.prepare("a11ce").await.unwrap();
         let lock = profile.join("SingletonLock");
-        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
-        assert!(in_use(&profile));
-        // The runner's own browser still ending: it lets go within the wait.
+        let set_lock = |target: String| {
+            let _ = std::fs::remove_file(&lock);
+            std::os::unix::fs::symlink(target, &lock).unwrap();
+        };
+        let input: BrowserInput = Arc::new(Mutex::new(None));
+
+        // The runner's own browser still shutting down: waited for.
+        let ending = 2_000_000_001;
+        remember(Some(ending), &input);
+        set_lock(format!("{}-{ending}", host_name()));
+        assert_eq!(lock_of(&profile), Lock::Ending);
         let releasing = tokio::spawn({
             let lock = lock.clone();
             async move {
                 tokio::time::sleep(Duration::from_secs(2)).await;
+                forget(Some(ending));
                 std::fs::remove_file(&lock).unwrap();
             }
         });
         assert_eq!(profiles.prepare("a11ce").await.unwrap(), profile);
         releasing.await.unwrap();
-        // A browser that holds it past the wait: refused, and said why.
-        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
+        // Past the wait: refused, and said why.
+        remember(Some(ending), &input);
+        set_lock(format!("{}-{ending}", host_name()));
         let refused = profiles.prepare("a11ce").await.unwrap_err().to_string();
-        assert!(refused.contains("still held by a browser"), "{refused}");
-        std::fs::remove_file(&lock).unwrap();
-        // A lock left by a browser that is gone holds nothing.
-        std::os::unix::fs::symlink("host-2147483646", &lock).unwrap();
-        assert!(!in_use(&profile));
+        assert!(refused.contains("held by another browser"), "{refused}");
+        forget(Some(ending));
+
+        // A lock no live browser holds is cleared, and the launch goes on: a
+        // pid that is gone, one reused by a process that is no browser (this
+        // test), another host name, a lock that names nothing.
+        for target in [
+            format!("{}-2147483646", host_name()),
+            format!("{}-{}", host_name(), std::process::id()),
+            format!("another-host-{}", std::process::id()),
+            "garbage".to_string(),
+        ] {
+            set_lock(target.clone());
+            std::fs::write(profile.join("SingletonCookie"), b"x").unwrap();
+            assert_eq!(
+                profiles.prepare("a11ce").await.unwrap(),
+                profile,
+                "{target}"
+            );
+            assert!(std::fs::symlink_metadata(&lock).is_err(), "{target}");
+            assert!(!profile.join("SingletonCookie").exists(), "{target}");
+        }
+        assert_eq!(lock_of(&root.join("no-such-profile")), Lock::Free);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_launch_drops_the_tabs_to_restore_and_keeps_the_sign_ins() {
+        let root = scratch("restore");
+        let profiles = Profiles::new(root.clone());
+        let profile = profiles.prepare("a11ce").await.unwrap();
+        let default = profile.join("Default");
+        for tabs in ["Sessions", "Sessions_Encrypted"] {
+            std::fs::create_dir_all(default.join(tabs)).unwrap();
+        }
+        std::fs::write(default.join("Cookies"), b"x").unwrap();
         profiles.prepare("a11ce").await.unwrap();
-        assert!(!in_use(&root.join("no-such-profile")));
+        assert!(!default.join("Sessions").exists());
+        assert!(!default.join("Sessions_Encrypted").exists());
+        assert!(default.join("Cookies").exists());
+        assert!(browser_args(&profile)
+            .iter()
+            .any(|arg| arg == "--restore-last-session"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
+    fn closing_the_input_closes_the_pipe_once() {
+        let dir = scratch("input");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = File::create(dir.join("pipe")).unwrap();
+        let input: BrowserInput = Arc::new(Mutex::new(Some(file)));
+        close_input(&input);
+        assert!(input.lock().unwrap().is_none());
+        close_input(&input);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_browser_gone_is_never_signalled_again() {
-        remember(Some(u32::MAX));
-        assert!(RUNNING.lock().unwrap().contains(&u32::MAX));
+        let input: BrowserInput = Arc::new(Mutex::new(None));
+        remember(Some(u32::MAX), &input);
+        assert!(is_ours(u32::MAX));
         forget(Some(u32::MAX));
-        assert!(!RUNNING.lock().unwrap().contains(&u32::MAX));
+        assert!(!is_ours(u32::MAX));
     }
 
     #[tokio::test]

@@ -473,6 +473,10 @@ fn stop_daemon(state: &AppState) {
         let _ = handle.shutdown_tx.send(true);
         handle.join.abort();
     }
+    // A command still running keeps the stopped loop's browsers: end them, or
+    // the next loop's launch on the same profile would find it held.
+    #[cfg(feature = "browser")]
+    crate::capabilities::managed_browser::end_all_now();
 }
 
 /// Mirror every status transition onto the tray + the panel + the chat window.
@@ -1458,6 +1462,7 @@ fn unenroll(app: AppHandle) -> Result<Snapshot, String> {
         let _ = credential::delete(&config.runner_id);
         let _ = RunnerConfig::delete();
     }
+    RunnerConfig::delete_browser_profiles();
     let _ = app.autolaunch().disable();
     apply_status(&app, &RunnerStatus::NotEnrolled);
     show_panel(&app, "onboarding");

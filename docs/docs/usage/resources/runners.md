@@ -408,17 +408,19 @@ runners is online, it can:
 The runner opens its own browser window, Chrome or Edge, on a profile of its
 own for each person whose agents use it, kept in its folder and readable by
 the machine's account only, never your everyday profile. Sign in there once
-when an agent needs a session: your profile keeps it, so your scheduled tasks
-and flows that follow find you signed in. On a runner shared with a group or
-managed by your company, another person's agents get a profile of their own
-and never use what you signed in to; the runner shows one window at a time,
-so a task for someone else closes yours, and your agent's next step says so
-before it opens yours again. The window says it
-is controlled by automated software. Other programs on the machine cannot
-drive it: the runner talks to it over a private channel, and the browser opens
-no debugging port. The browser closes after 10 minutes in which neither an
-agent nor you used it, when you close its window, or when the runner stops;
-the next page an agent opens starts it again, still signed in.
+when an agent needs a session: your profile keeps it, single sign-on sessions
+included, so your scheduled tasks and flows that follow find you signed in. On
+a runner shared with a group or managed by your company, another person's
+agents get a profile and a window of their own and never use what you signed
+in to; up to three people's windows stay open at once. The window says it is
+controlled by automated software. Other programs on the machine cannot drive
+it: the runner talks to it over a private channel, and the browser opens no
+debugging port. A window closes after 10 minutes in which no agent used it, no
+tab was opened, closed or moved to another page, and it was not in front on
+your screen; it also closes when you close it, when a fourth person needs a
+window, or when the runner stops, and it saves what you signed in to before it
+does. The next page an agent opens starts it again, still signed in.
+Unenrolling the machine deletes these profiles.
 
 To have agents drive a browser you started yourself instead, turn on **Use a
 browser I started** in the app's settings and set its browser CDP URL

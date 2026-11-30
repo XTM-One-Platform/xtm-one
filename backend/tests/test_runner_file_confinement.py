@@ -433,6 +433,7 @@ async def test_the_delivered_command_carries_the_runner_decisions():
         runner_id=runner_id,
         kind="read_file",
         payload={"path": "/srv/data/a.txt"},
+        user_id=None,
         status="pending",
         dispatched_at=None,
     )
@@ -464,6 +465,7 @@ def _queued(runner_id, kind: str, payload: dict) -> SimpleNamespace:
         runner_id=runner_id,
         kind=kind,
         payload=payload,
+        user_id=None,
         status="pending",
         dispatched_at=None,
         error=None,

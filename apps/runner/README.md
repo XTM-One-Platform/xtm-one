@@ -354,24 +354,33 @@ itself (`capabilities/managed_browser.rs`):
   for: `browser-profiles/<profile>/` under its local data folder
   (`%LOCALAPPDATA%` on Windows, inheriting its per-user ACL; `0700` on macOS
   and Linux, set again at every launch), never anyone's everyday profile. The
-  platform names the profile at delivery (`profile`: a digest of the command's
-  `user_id`, the chatting user or a run's execution identity, or of the
-  company for a run that acts for nobody; `with_browser_profile` in
-  `backend/app/services/runners.py`, a value in the payload replaced); a
-  platform that predates it names none, and every command shares `default`.
-  Each profile is kept from one launch to the next: a person signs in once,
-  and their scheduled tasks find the session, while another person's agents
-  on a shared or company-managed runner get their own profile and never drive
-  it. One browser runs at a time: a command for another person ends the open
-  one (its profile stays), and the previous person's next command is told. A
-  launch on a profile a browser still holds (`SingletonLock` on macOS and
-  Linux, `lockfile` on Windows) waits up to 10 s for it, the runner's own
-  previous browser still ending; past that, the error says another browser
-  holds it. The window is visible (desktop flavor) and shows the
-  "controlled by automated test software" bar; the headless flavor runs it
-  `--headless=new`. chromiumoxide's default flags are not used: they store
-  passwords in clear and use a fixed cookie key on macOS, so the profile keeps
-  the browser's own encryption of its cookies and passwords.
+  platform names the profile at delivery (`profile`: a digest of the runner and
+  the command's `user_id`, the chatting user or a run's execution identity, or
+  of the runner alone for a run that acts for nobody; `with_browser_profile`
+  in `backend/app/services/runners.py`, through `delivery_payload`, a value in
+  the payload replaced); a platform that predates it names none, and every
+  command shares `default`. Each profile is kept from one launch to the next,
+  session cookies included (`--restore-last-session`, the tabs it would
+  reopen deleted first): a person signs in once and their scheduled tasks find
+  the session, while another person's agents on a shared or company-managed
+  runner get their own profile and never drive it. A new enrollment is a new
+  runner, so it starts from new profiles; unenrolling or `reset` deletes
+  `browser-profiles/`.
+- **Up to three browsers at once**, one per person (`BROWSERS_KEPT`): two
+  people's tasks run side by side without closing each other's browser. A
+  fourth person's command closes the browser used least recently (its profile
+  stays), and that person's next command is told.
+- **Profile lock**: a launch on a profile whose `SingletonLock` (macOS, Linux)
+  names one of the runner's own browsers still shutting down waits up to 10 s
+  for it; a lock held by another live browser on this host (another runner
+  process) refuses the launch; a lock nobody holds (a browser killed, a crash,
+  a pid reused by another process, another host name) is removed, as the
+  browser itself would do. On Windows a held `lockfile` is waited for, then
+  refused. The window is visible (desktop flavor) and shows the "controlled by
+  automated test software" bar; the headless flavor runs it `--headless=new`.
+  chromiumoxide's default flags are not used: they store passwords in clear
+  and use a fixed cookie key on macOS, so the profile keeps the browser's own
+  encryption of its cookies and passwords.
 - **No DevTools port**: the browser runs with `--remote-debugging-pipe`, so it
   listens on nothing: CDP goes over two pipes only the runner holds (fds 3 and
   4 on macOS and Linux, opened close-on-exec; on Windows the handles named by
@@ -382,15 +391,18 @@ itself (`capabilities/managed_browser.rs`):
   runner's ONE connection, at a path holding a 256-bit secret kept in memory,
   refuses any other (403), and stops listening once that connection is made.
   The tabs are read over CDP (`Target.getTargets`).
-- **Lifetime**: the browser ends (its profile stays) when a command for
-  another person comes, after 10 minutes with no browser command and no move
-  in the window (a tab's address or title
-  changing counts: a sign-in going through its pages), when the runner stops
-  (the desktop app's quit and its update restart end it synchronously,
-  `end_all_now`), and when its window is closed (on macOS, where the browser
-  outlives its last window: when no tab is left). The next command other than
-  `navigate` / `list_tabs` says it was closed; the next page launches it
-  again, signed in as before.
+- **Lifetime**: a browser ends (its profile stays) after 10 minutes in which
+  it saw no browser command, no tab opened, closed or moved to another address,
+  and (desktop flavor) its window was not in front (`document.hasFocus()`); a
+  title changing on its own is not activity. It also ends when a fourth
+  person's command needs room, when its window is closed (on macOS, where the
+  browser outlives its last window: when no tab is left), and when the runner
+  stops or its loop restarts (quit, update restart, a setting changed:
+  `end_all_now`). Every end first closes the browser's command pipe, so it
+  shuts down cleanly and saves its cookies (a sign-in made a moment before is
+  kept), and is killed only if it is still running 3 s later. The next command
+  other than `navigate` / `list_tabs` says it was closed; the next page
+  launches it again, signed in as before.
 - **Root**: on Linux the browser starts as root only without its sandbox
   (`--no-sandbox`). The desktop flavor refuses to launch it as root; the
   headless flavor launches it, with a warning in the log, for containers whose
@@ -398,8 +410,10 @@ itself (`capabilities/managed_browser.rs`):
   can.
 - **Which browser**: the `CHROME` environment variable's executable, else the
   first installed Chrome, Edge or Chromium of the host facts' list
-  (`launchable_browsers`, a snap build left out) whose `RemoteDebuggingAllowed`
-  policy is not off. The headless flavor adds `--disable-dev-shm-usage`.
+  (`launchable_browsers`) whose `RemoteDebuggingAllowed` policy is not off. A
+  snap build is left out (a link into `/snap/` or to `/usr/bin/snap`, or a
+  wrapper script that runs one, as Ubuntu's `/usr/bin/chromium` does): its
+  confinement refuses a profile under the runner's hidden data folder. The headless flavor adds `--disable-dev-shm-usage`.
 
 **Attaching to a browser you started** (**Use a browser I started** in the
 app's settings, `attach_browser` in `config.json`): every command drives the
@@ -410,11 +424,14 @@ authentication: any process on the machine can drive the browser while it
 runs, which is why it is opt-in. A new enrollment attaches only with
 `--cdp-url`. A `config.json` written before the setting existed
 (`RunnerConfig::attaches_browser`) moves to the runner's own browser where a
-person can sign in to it (a desktop build with a browser to launch), so an
-upgrade closes the port with no action; the person signs in once in the new
-window. Elsewhere (the headless flavor, a server reaching a browser in a
-sidecar container) it keeps attaching, as nobody could sign in to a window-less
-browser of the runner's own.
+person can sign in to it (a desktop build with a browser to launch, a display,
+and not run as root), so an upgrade closes the port with no action; the person
+signs in once in the new window. Elsewhere (the headless flavor, a server
+reaching a browser in a sidecar container, a desktop build run as root or with
+no display) it keeps attaching. The choice is written to `config.json` the
+first time it is made, so it no longer changes with the browsers installed. A
+headless enrollment without `--cdp-url` gets the runner's own window-less
+browser, which starts signed out: give `--cdp-url` for one you keep signed in.
 
 `capabilities/browser.rs` drives one tab, kept across commands:
 

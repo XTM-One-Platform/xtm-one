@@ -432,6 +432,7 @@ async fn cmd_reset() -> Result<()> {
         Some(config) => {
             credential::delete(&config.runner_id)?;
             RunnerConfig::delete()?;
+            RunnerConfig::delete_browser_profiles();
             info!(
                 "removed credential and config for runner {}",
                 config.runner_id

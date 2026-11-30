@@ -298,11 +298,29 @@ pub(crate) fn launchable_browsers() -> Vec<(&'static str, std::path::PathBuf)> {
         .into_iter()
         .filter(|candidate| matches!(candidate.name, "chrome" | "edge" | "chromium"))
         .map(|candidate| (candidate.name, std::path::PathBuf::from(candidate.path)))
-        .filter(|(_, path)| path.is_file())
-        .filter(|(_, path)| {
-            !std::fs::canonicalize(path).is_ok_and(|real| real.starts_with("/snap/"))
-        })
+        .filter(|(_, path)| path.is_file() && !is_snap(path))
         .collect()
+}
+
+/// Whether `path` launches a snap build: a link into `/snap/` or to the
+/// `snap` launcher (`/snap/bin/chromium -> /usr/bin/snap`), or a wrapper
+/// script that runs one (Ubuntu's `/usr/bin/chromium`).
+#[cfg(feature = "browser")]
+fn is_snap(path: &std::path::Path) -> bool {
+    if std::fs::canonicalize(path).is_ok_and(|real| {
+        real.starts_with("/snap/") || real == std::path::Path::new("/usr/bin/snap")
+    }) {
+        return true;
+    }
+    let mut head = [0u8; 4096];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .unwrap_or(0);
+    let head = &head[..read];
+    head.starts_with(b"#!")
+        && [&b"/snap/bin/"[..], b"snap run"]
+            .iter()
+            .any(|needle| head.windows(needle.len()).any(|window| window == *needle))
 }
 
 struct BrowserCandidate {
@@ -499,5 +517,39 @@ fn detect_monitors() -> Vec<MonitorFact> {
             })
             .collect(),
         Err(_) => Vec::new(),
+    }
+}
+
+#[cfg(all(test, feature = "browser", unix))]
+mod snap_tests {
+    use super::is_snap;
+
+    #[test]
+    fn a_snap_build_is_recognised_behind_a_link_or_a_wrapper_script() {
+        let dir = std::env::temp_dir().join(format!("xtm-runner-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Ubuntu's chromium deb: a script that runs the snap.
+        let wrapper = dir.join("chromium");
+        std::fs::write(&wrapper, "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n").unwrap();
+        assert!(is_snap(&wrapper));
+        // A real browser binary, and a script that runs no snap.
+        let binary = dir.join("chrome");
+        std::fs::write(&binary, b"\x7fELF\x02\x01\x01 /snap/bin/ in data").unwrap();
+        assert!(!is_snap(&binary));
+        let script = dir.join("google-chrome");
+        std::fs::write(
+            &script,
+            "#!/bin/bash\nexec /opt/google/chrome/chrome \"$@\"\n",
+        )
+        .unwrap();
+        assert!(!is_snap(&script));
+        // A link to the snap launcher (/snap/bin/chromium -> /usr/bin/snap).
+        if std::path::Path::new("/usr/bin/snap").exists() {
+            let link = dir.join("snap-chromium");
+            std::os::unix::fs::symlink("/usr/bin/snap", &link).unwrap();
+            assert!(is_snap(&link));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

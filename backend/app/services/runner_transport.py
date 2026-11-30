@@ -568,7 +568,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     with the refusal and the next one is claimed. What is checked is
     the payload the runner gets, its secret variables restored.
     """
-    from app.services.runners import authorize_command, delivery_payload, with_browser_profile
+    from app.services.runners import authorize_command, delivery_payload
 
     lease_cutoff = datetime.now(UTC) - timedelta(seconds=_command_lease_seconds())
     stmt = (
@@ -615,9 +615,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     # The runner's allowed folders and the read cap are added at delivery,
     # from the runner as it is now; the stored payload stays what was
     # asked.
-    payload = delivery_payload(runner, cmd.kind, payload)
-    if cmd.kind == "browser_control":
-        payload = with_browser_profile(payload, cmd.user_id)
+    payload = delivery_payload(runner, cmd.kind, payload, user_id=cmd.user_id)
     await session.commit()
     return {
         "id": str(cmd.id),
