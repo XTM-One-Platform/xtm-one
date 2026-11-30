@@ -208,8 +208,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: project). 62: a narration shorter than ``perceptual.MIN_SPREAD_SECONDS`` is no longer an accent drift by the
 #: spread rule alone, and every report says the narration language pinned and the accent check (#3087 reopened).
 #: 63: the voiceprint ceilings calibrated on fresh takes of one voice (``MAX_PRINT_DISTANCE`` 0.35, floor 0.12), and
-#: every report gives each narration's distance to the median voiceprint (issue #3107).
-QUALITY_REPORT_VERSION = 63
+#: every report gives each narration's distance to the median voiceprint (issue #3107). 64: a recording frame that
+#: keeps its neighbours' sharpness (an overlay fading over a held picture, a drifting hold) is no ``double_image``,
+#: and the report says why it was excused (``double_images_excused``, issue #3136).
+QUALITY_REPORT_VERSION = 64
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second

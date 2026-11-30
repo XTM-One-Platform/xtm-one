@@ -296,6 +296,19 @@ def of_checks(checks: dict | None) -> RenderAnswer:
                     "because": held.get("because") or "still by design",
                 }
             )
+    # A recording frame read as a mix of its neighbours that is one sharp picture: why it was not a double image.
+    for spared in ((checks or {}).get("frames") or {}).get("double_images_excused") or []:
+        if isinstance(spared, dict):
+            answer.by_design.append(
+                {
+                    "scene": spared.get("scene"),
+                    "what": (
+                        f"{int(spared.get('frames') or 0)} frame(s) read as a mix of the frames around them, not a "
+                        f"double image ({render_checks.clock(spared.get('at'))} to {render_checks.clock(spared.get('end'))})"
+                    ),
+                    "because": spared.get("because") or "one sharp picture",
+                }
+            )
     answer.versions = versions_of(checks)
     answer.headlines = render_checks.check_lines(checks)
     answer.facts.extend({"what": line} for line in answer.headlines)

@@ -33,6 +33,13 @@ edges of its own to be judged so; a watch told to read such pairs (``DoubleWatch
 preview's read of a take's synthesised spans, ``double_take``) judges the frame on the drawing side's edges alone
 (:attr:`Blend.drawn`) when the two neighbours differ by such an appearance (``transition_pacing.appeared``, #10100).
 
+A held frame drifting in (``compositor_page.heldDrift``) is the mean of its neighbours by construction, and an overlay
+fading over a hold (a lower third, a caption, a badge) changes its opacity alone: neither is two pictures. A mix whose
+neighbours differ by a small push about the centre (:data:`DRIFT_EXPLAINED`, :data:`DRIFT_PIXELS`), or by a change
+over under :data:`OVERLAY_AREA` of the frame whose edges run alike (:data:`COHERENT`), is excused
+(:attr:`Blend.excused`, :attr:`DoubleWatch.excused`) and the quality report says why (:func:`excused`, #3136); a blend
+of two take frames (a scroll step, a page swap, a cut) is still judged.
+
 A run of such frames is one ``double_image`` finding with its time, its scene and the frame at its strongest blend,
 outside every blended transition, every declared transition in and the video's own fades; three frames of the
 same scene are compared, never across a cut.
@@ -62,6 +69,19 @@ BLEND_RANGE = (0.15, 0.85)
 #: The share of the neighbours' difference (root of the energies) a mix of the two may leave unexplained: a blend
 #: reads about 0.02 (the encoder's noise), a page that moves on between its neighbours 0.5 and more.
 MAX_RESIDUAL = 0.25
+#: How alike the neighbours' edges must run where they differ for a mix of the two to be one picture: the same picture
+#: at another opacity (an overlay's fade) or pushed in (a drifting hold) reads 0.55 and more, two take frames (a
+#: scroll step of 2 px or more, a cut) 0.2 and less (#3136).
+COHERENT = 0.45
+#: Under this share of the frame changing between the neighbours, what changes is an overlay, not the held picture.
+OVERLAY_AREA = 0.2
+#: A held frame drifting in: a push about the centre explains this share of the neighbours' change, moving their
+#: corners by at most this many pixels of the watch's grey copy (a scroll or a cut: under 0.01 explained).
+DRIFT_EXPLAINED = 0.8
+DRIFT_PIXELS = 3.0
+#: Why a frame read as a mix is excused: what the quality report says.
+OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
+DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
 #: Two double frames with at most this many watch frames between them are one run, one finding.
 RUN_GAP = 1
 #: What to change for a double image.
@@ -89,12 +109,41 @@ class Blend:
     #: The share of the drawing neighbour's own edges the frame draws when the other has too few of its own (content
     #: drawn on one side only); ``None`` otherwise.
     drawn: float | None = None
+    #: How alike the neighbours' edges run where they differ (``None``: they differ nowhere an edge tells), and the
+    #: share of the frame that differs (:func:`_coherence`).
+    coherence: float | None = None
+    area: float = 1.0
+    #: How much of the neighbours' change a push in about the centre explains, and the pixels it moves the corners
+    #: by (:func:`_zoom_fit`).
+    zoom: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def mixed(self) -> bool:
+        """Fitted as a mix of its neighbours (blend and residual), before its edges and sharpness are weighed."""
+        low, high = BLEND_RANGE
+        return low < self.blend < high and self.residual < MAX_RESIDUAL
+
+    @property
+    def excused(self) -> str | None:
+        """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``.
+
+        Never when both neighbours draw edges of their own (:attr:`share` read): an opacity change or a push of a few
+        pixels leaves one side at most with edges the other lacks, two take frames (a page step, a cut) leave both."""
+        if not self.mixed or self.share is not None:
+            return None
+        explained, moved = self.zoom
+        if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
+            return DRIFTING_HOLD
+        if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
+            return OVERLAY_FADE
+        return None
 
     @property
     def double(self) -> bool:
         low, high = BLEND_RANGE
         return (
-            self.share is not None
+            self.excused is None
+            and self.share is not None
             and self.share >= MIN_SHARE
             and low < self.blend < high
             and self.residual < MAX_RESIDUAL
@@ -105,7 +154,8 @@ class Blend:
         """A mix of two neighbours one of which draws content the other has not (a spinner, then a panel's text)."""
         low, high = BLEND_RANGE
         return (
-            self.drawn is not None
+            self.excused is None
+            and self.drawn is not None
             and self.drawn >= MIN_SHARE
             and low < self.blend < high
             and self.residual < MAX_RESIDUAL
@@ -127,6 +177,8 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     blend = float(((f - a) * diff).sum() / energy)
     rest = f - a - blend * diff
     residual = float(np.sqrt(float((rest * rest).sum()) / energy))
+    coherence, area = _coherence(a, b)
+    zoom = _zoom_fit(a, b)
     first, second = _edges(a, EDGE_LEVELS), _edges(b, EDGE_LEVELS)
     only_first = first & ~binary_dilation(second, iterations=2)
     only_second = second & ~binary_dilation(first, iterations=2)
@@ -134,17 +186,70 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     if int(only_first.sum()) < MIN_OWN_EDGES or int(only_second.sum()) < MIN_OWN_EDGES:
         drawing = only_first if int(only_first.sum()) >= int(only_second.sum()) else only_second
         drawn = float(seen[drawing].mean()) if int(drawing.sum()) >= MIN_OWN_EDGES else None
-        return Blend(blend, residual, None, drawn)
-    return Blend(blend, residual, min(float(seen[only_first].mean()), float(seen[only_second].mean())))
+        return Blend(blend, residual, None, drawn, coherence, area, zoom)
+    share = min(float(seen[only_first].mean()), float(seen[only_second].mean()))
+    return Blend(blend, residual, share, None, coherence, area, zoom)
+
+
+def _coherence(a: Any, b: Any) -> tuple[float | None, float]:
+    """How alike the edges of *a* and *b* run where the two differ (the normalised correlation of their gradients,
+    ``None`` when they differ nowhere an edge tells), and the share of the frame that differs: the same picture at
+    another opacity or pushed in a little reads near 1, two pictures (a scroll step, a cut) far under it."""
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
+    soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
+    where = binary_dilation(np.abs(soft_b - soft_a) > EDGE_LEVELS, iterations=2)
+    area = float(where.mean())
+    if int(where.sum()) < MIN_OWN_EDGES:
+        return None, area
+    ay, ax = np.gradient(soft_a)
+    by, bx = np.gradient(soft_b)
+    ay, ax, by, bx = ay[where], ax[where], by[where], bx[where]
+    norm = float(np.sqrt(float((ay * ay + ax * ax).sum()) * float((by * by + bx * bx).sum())))
+    return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area
+
+
+def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
+    """How much of the change from *a* to *b* a push in or out about the centre explains (the optical-flow fit of
+    one scale, the pixels an overlay changes left out), and the pixels that push moves the corners by."""
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
+    soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
+    gy, gx = np.gradient(0.5 * (soft_a + soft_b))
+    height, width = a.shape
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    yy -= height / 2
+    xx -= width / 2
+    column = (gx * xx + gy * yy).ravel()
+    target = (soft_a - soft_b).ravel()
+    keep = np.ones(target.shape, dtype=bool)
+    scale = 0.0
+    for _ in range(2):
+        weight = float((column[keep] * column[keep]).sum())
+        if weight <= 1e-6:
+            return 0.0, 0.0
+        scale = float((column[keep] * target[keep]).sum()) / weight
+        rest = (target - scale * column).reshape(a.shape)
+        spread = max(1.0, float(np.sqrt(np.mean(rest.ravel()[keep] ** 2))))
+        outliers = binary_dilation(np.abs(rest) > 4 * spread, iterations=3).ravel()
+        if outliers.mean() > OVERLAY_AREA:
+            break
+        keep = ~outliers
+    energy = float((target[keep] ** 2).sum())
+    if energy <= 1e-6:
+        return 0.0, 0.0
+    explained = 1.0 - float(((target - scale * column)[keep] ** 2).sum()) / energy
+    return explained, abs(scale) * float(np.hypot(width / 2, height / 2))
 
 
 @dataclass
 class DoubleWatch:
     """The watch over a render's frames, fed each frame the frozen-picture watch reads: keeps the last two frames of
     the recording scene on screen and judges the middle one once the third arrives (:attr:`hits`: ``[watch frame,
-    blend, share]``)."""
+    blend, share]``; :attr:`excused`: ``[watch frame, why]`` for a frame read as a mix that is one picture)."""
 
     hits: list[list[float]] = field(default_factory=list)
+    excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
     _kept: list[tuple[int, Any, Any]] = field(default_factory=list)
@@ -165,6 +270,9 @@ class DoubleWatch:
         read = read_blend(before, current, after)
         if read is None:
             return
+        if (why := read.excused) is not None:
+            self.excused.append([middle, why])
+            return
         if read.double:
             self.hits.append([middle, round(read.blend, 3), round(float(read.share or 0.0), 3)])
         elif self.appearing and read.one_sided:
@@ -181,6 +289,45 @@ class DoubleWatch:
     def kept(self, at: int) -> list[list[float]]:
         """The hits judged before watch frame *at* (a checkpoint's)."""
         return [hit for hit in self.hits if hit[0] < at]
+
+    def restore_excused(self, excused: list[Any] | None) -> None:
+        self.excused = [[int(e[0]), str(e[1])] for e in excused or [] if isinstance(e, list | tuple) and len(e) == 2]
+
+    def kept_excused(self, at: int) -> list[list[Any]]:
+        """The frames excused before watch frame *at* (a checkpoint's)."""
+        return [item for item in self.excused if item[0] < at]
+
+
+def excused(
+    items: list[list[Any]], rate: float, document: dict[str, Any], *, offset: float = 0.0, shown: Any = None
+) -> list[dict[str, Any]]:
+    """What the quality report says of the frames read as a mix and excused (*items*: :attr:`DoubleWatch.excused`,
+    read at *rate*): one entry per run of frames excused for the same reason, its scene, its time in the MP4 and why."""
+    from app.services.video_studio.frame_freeze import Shown
+
+    if not items:
+        return []
+    if shown is None:
+        shown = Shown.of(document, float(document.get("fps") or rate), rate, offset=offset)
+    runs: list[list[list[Any]]] = []
+    for item in sorted(items, key=lambda e: e[0]):
+        if runs and item[1] == runs[-1][-1][1] and item[0] - runs[-1][-1][0] <= RUN_GAP + 1:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    out = []
+    for run in runs:
+        first, last = int(run[0][0]), int(run[-1][0])
+        out.append(
+            {
+                "scene": shown.scene(first).get("id"),
+                "at": round(first / rate, 3),
+                "end": round((last + 1) / rate, 3),
+                "frames": len(run),
+                "because": str(run[0][1]),
+            }
+        )
+    return out
 
 
 def _excused(document: dict, start: float, end: float) -> bool:

@@ -767,6 +767,9 @@ def _restore(
     if doubles is not None:
         # A watch kept by an older release kept none: its frames are not judged again for a double image.
         doubles.restore([hit for hit in kept.get("doubles") or [] if isinstance(hit, list) and hit and hit[0] < at])
+        doubles.restore_excused(
+            [e for e in kept.get("doubles_excused") or [] if isinstance(e, list) and e and e[0] < at]
+        )
     if empties is not None:
         # A watch kept by an older release kept none: its frames are not judged again for an empty canvas.
         empties.restore([hit for hit in kept.get("empties") or [] if isinstance(hit, list) and hit and hit[0] < at])
@@ -798,6 +801,7 @@ def _kept_state(
         kept["lumas"] = [None if math.isnan(value) else round(value, 2) for value in lumas[:at]]
     if doubles is not None:
         kept["doubles"] = doubles.kept(at)
+        kept["doubles_excused"] = doubles.kept_excused(at)
     if empties is not None:
         kept["empties"] = empties.kept(at)
     if chrome is not None:
@@ -958,6 +962,8 @@ async def check_frames(
 
     doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes)
     findings.extend(doubled)
+    # The frames read as a mix that are one picture (an overlay's fade, a drifting hold): said, never a finding.
+    double_excused = double_frames.excused(doubles.excused, rate, document, offset=offset, shown=scenes)
     # A recording's canvas left near empty past a beat, the cursor alone moving: read on the same frames.
     from app.services.video_studio import near_empty
 
@@ -973,6 +979,8 @@ async def check_frames(
         summary["brightness_dips"] = len(dipped)
     if doubled:
         summary["double_images"] = len(doubled)
+    if double_excused:
+        summary["double_images_excused"] = double_excused
     if emptied:
         summary["near_empty"] = len(emptied)
     if flickered:
