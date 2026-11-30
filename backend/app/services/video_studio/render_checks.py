@@ -902,19 +902,27 @@ def check_lines(checks: dict | None) -> list[str]:
 
 def narration_trim_lines(narrations: list) -> list[str]:
     """One line per narration placed with its text (#3106): the span of its take kept, the ms dropped at each end,
-    the tail gate's result and its level over the bed, and a warning when the kept span stops inside the last heard
-    word."""
+    the tail gate's result and its level over the bed (or why it has none), and a warning when the kept span stops
+    inside the last word, heard or still sounding on the audio."""
     lines: list[str] = []
     for item in narrations:
         if not isinstance(item, dict) or not isinstance(item.get("kept"), dict):
             continue
         kept, dropped, gate = item["kept"], item.get("dropped_ms") or {}, item.get("gate") or {}
         over = gate.get("over_db")
-        level = f" {over:.0f} dB over the bed" if isinstance(over, int | float) else ""
-        if gate.get("burst"):
-            heard = f"burst found ({gate.get('burst_ms')} ms,{level})"
+        if isinstance(over, int | float):
+            level = f"{over:.0f} dB over the bed"
         else:
-            heard = f"no burst (loudest{level})" if level else "no burst"
+            listened = gate.get("listened_ms")
+            level = (
+                f"no level: its window holds {int(listened)} ms, less than one 10 ms frame, the take ends there"
+                if isinstance(listened, int | float) and listened < 10
+                else "no level measured"
+            )
+        if gate.get("burst"):
+            heard = f"burst found ({gate.get('burst_ms')} ms, {level})"
+        else:
+            heard = f"no burst (loudest {level})" if isinstance(over, int | float) else f"no burst ({level})"
         line = (
             f"Narration `{item.get('scene_id')}`: kept {float(kept.get('from') or 0.0):.3f} to "
             f"{float(kept.get('to') or 0.0):.3f} s of its {float(item.get('take_seconds') or 0.0):.3f} s take, "
@@ -922,9 +930,14 @@ def narration_trim_lines(narrations: list) -> list[str]:
             f"tail gate: {heard}"
         )
         if (cut := int(item.get("cut_into_word_ms") or 0)) > 0:
+            ends = [
+                float(end)
+                for end in (item.get("last_heard_word_end"), item.get("last_word_audible_end"))
+                if isinstance(end, int | float)
+            ]
             line += (
-                f". Warning: the trim cuts {cut} ms inside the last heard word (it ends at "
-                f"{float(item.get('last_heard_word_end') or 0.0):.3f} s)"
+                f". Warning: the trim cuts {cut} ms inside the last word (it ends at "
+                f"{max(ends, default=0.0):.3f} s)"
             )
         lines.append(line + ".")
     return lines
