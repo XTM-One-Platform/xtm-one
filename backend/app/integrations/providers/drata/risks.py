@@ -22,6 +22,26 @@ from ._common import (
     _resolve_uploaded_evidence_file,
 )
 
+#: Drata public API v2 caps a risk note ``comment`` at 768 characters.
+_RISK_NOTE_MAX_CHARS = 768
+
+
+def _expanded(row: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """Read an expanded collection, a plain list or a ``{data: [...]}`` page."""
+    value = row.get(key) or []
+    if isinstance(value, dict):
+        value = value.get("data") or []
+    return [v for v in value if isinstance(v, dict)]
+
+
+def _note_too_long(comment: str) -> str:
+    if len(comment) <= _RISK_NOTE_MAX_CHARS:
+        return ""
+    return (
+        f"Error: comment is {len(comment)} characters; Drata accepts at most "
+        f"{_RISK_NOTE_MAX_CHARS} per risk note. Shorten it or split it into several notes."
+    )
+
 
 def register(
     base_url: str,
@@ -44,53 +64,65 @@ def register(
             )
 
     async def list_drata_risk_categories(risk_register_id: int = 1) -> str:
-        """List risk categories in a risk register."""
+        """List the risk categories known through the public API.
+
+        Drata public API v2 serves no category route under a register (the
+        former ``/risk-registers/{id}/risk-categories`` answers 404). The
+        categories are read from the routes it does serve: the categories
+        expanded on the register's risks (with the number of risks using each)
+        and on its Risk Library items, merged by id.
+        """
         async with egress_client(timeout=30) as client:
-            items, err = await _common._paginated_fetch(
+            risks, risks_err = await _common._paginated_fetch(
                 client,
-                f"{base_url}/risk-registers/{risk_register_id}/risk-categories",
+                f"{base_url}/risk-registers/{risk_register_id}/risks",
                 headers,
-                {},
+                {"expand[]": ["categories"]},
             )
-            if err:
-                return err
-            return format_entity_list(
-                items,
-                lambda c: f"[{c.get('id')}] {c.get('name', 'Unnamed')}",
-                noun="risk category",
-            )
-
-    async def create_drata_risk_category(risk_register_id: int, name: str) -> str:
-        """Create a new risk category."""
-        async with egress_client(timeout=30) as client:
-            resp, err = await _common.safe_request(
+            library, library_err = await _common._paginated_fetch(
                 client,
-                "post",
-                f"{base_url}/risk-registers/{risk_register_id}/risk-categories",
-                _PROVIDER,
-                "create risk category",
-                headers=headers,
-                json={"name": name},
+                f"{base_url}/risk-registers/{risk_register_id}/risk-library",
+                headers,
+                {"expand[]": ["categories"]},
             )
-            if err:
-                return err
-            data = resp.json() if resp.content else {}
-            return f"Risk category '{name}' created (ID: {data.get('id', '?')})."
+        if risks_err and library_err:
+            return risks_err
+        categories: dict[Any, dict[str, Any]] = {}
+        for source, rows in (("register", risks), ("library", library)):
+            for row in rows:
+                for cat in _expanded(row, "categories"):
+                    key = cat.get("id") or cat.get("name")
+                    if key is None:
+                        continue
+                    entry = categories.setdefault(key, {"id": cat.get("id"), "name": cat.get("name"), "used": 0})
+                    if source == "register":
+                        entry["used"] += 1
+        rows_out = sorted(categories.values(), key=lambda c: str(c.get("name") or "").lower())
+        answer = format_entity_list(
+            rows_out,
+            lambda c: f"[{c.get('id')}] {c.get('name') or 'Unnamed'} (used by {c['used']} risk(s) of the register)",
+            noun="risk category",
+        )
+        partial = risks_err or library_err
+        if partial:
+            answer += f"\nPartial list: {partial}"
+        return answer
 
-    async def delete_drata_risk_category(category_id: int, risk_register_id: int = 1) -> str:
-        """Delete a risk category."""
-        async with egress_client(timeout=30) as client:
-            _, err = await _common.safe_request(
-                client,
-                "delete",
-                f"{base_url}/risk-registers/{risk_register_id}/risk-categories/{category_id}",
-                _PROVIDER,
-                "delete risk category",
-                headers=headers,
-            )
-            if err:
-                return err
-            return f"Risk category {category_id} deleted."
+    def _category_writes_unsupported(action: str) -> str:
+        return (
+            f"Error: cannot {action} a risk category: the Drata public API v2 has no route to "
+            "create or delete categories. Manage categories in the Drata UI (Risk Management "
+            "settings); list_drata_risk_categories lists the ones in use or in the Risk Library, "
+            "and create_drata_risk / update_drata_risk take their ids in category_ids."
+        )
+
+    async def create_drata_risk_category(risk_register_id: int = 1, name: str = "") -> str:
+        """Answer that the public API cannot create a risk category."""
+        return _category_writes_unsupported("create")
+
+    async def delete_drata_risk_category(category_id: int = 0, risk_register_id: int = 1) -> str:
+        """Answer that the public API cannot delete a risk category."""
+        return _category_writes_unsupported("delete")
 
     async def list_drata_risks(
         status: str = "",
@@ -101,7 +133,14 @@ def register(
         max_score: int = 0,
         vendor_id: int = 0,
     ) -> str:
-        """List risks from a risk register. Filter by status, treatment plan, title, score range, or vendor."""
+        """List risks from a risk register. Filter by status, treatment plan, title, score range, or vendor.
+
+        ``title`` is a case-insensitive contains match applied here on the
+        fetched risks: the server-side ``title`` filter of ``GET /risks``
+        matches title prefixes only in practice, so "SSH" missed "Shared
+        privileged SSH account ..." and title dedupe was unreliable.
+        """
+        needle = (title or "").strip().lower()
         async with egress_client(timeout=30) as client:
             params: dict[str, Any] = {
                 "expand[]": ["categories", "owners", "reviewers", "controls"],
@@ -110,23 +149,23 @@ def register(
                 params["status"] = status
             if treatment_plan:
                 params["treatmentPlan"] = treatment_plan
-            if title:
-                params["title"] = title
             if min_score:
                 params["minScore"] = min_score
             if max_score:
                 params["maxScore"] = max_score
             if vendor_id:
                 params["vendorId"] = vendor_id
-            items, err = await _common._paginated_fetch(
+            items, err, truncated = await _common._paginated_fetch_all(
                 client,
                 f"{base_url}/risk-registers/{risk_register_id}/risks",
                 headers,
                 params,
-                page_size=20,
+                page_size=100 if needle else 20,
             )
             if err:
                 return err
+            if needle:
+                items = [r for r in items if needle in str(r.get("title") or "").lower()]
 
             def _owner_str(o: dict) -> str:
                 email = (o.get("email") or "").strip()
@@ -156,7 +195,13 @@ def register(
                     f"Reviewers: {reviewer_names}"
                 )
 
-            return format_entity_list(items, _fmt, noun="risk")
+            answer = format_entity_list(items, _fmt, noun="risk")
+            if needle and truncated:
+                answer += (
+                    "\nOnly the first risks of the register were searched for the title: "
+                    "narrow with status, treatment_plan or a score range."
+                )
+            return answer
 
     async def get_drata_risk(risk_id: int, risk_register_id: int = 1) -> str:
         """Get full details of a specific risk including controls, notes, tasks."""
@@ -740,6 +785,8 @@ def register(
         comment = (comment or "").strip()
         if not comment:
             return "Error: comment is required."
+        if too_long := _note_too_long(comment):
+            return too_long
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
                 client,
@@ -760,6 +807,8 @@ def register(
         comment = (comment or "").strip()
         if not comment:
             return "Error: comment is required."
+        if too_long := _note_too_long(comment):
+            return too_long
         async with egress_client(timeout=30) as client:
             _, err = await _common.safe_request(
                 client,
@@ -1000,7 +1049,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risk_categories",
-            description="List risk categories in a Drata risk register.",
+            description="List the risk categories used in a Drata risk register or its Risk Library, with ids for category_ids.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1013,7 +1062,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_risk_category",
-            description="Create a new risk category in a Drata risk register.",
+            description="Not available in the Drata public API: answers how to manage risk categories.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1027,7 +1076,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_risk_category",
-            description="Delete a risk category.",
+            description="Not available in the Drata public API: answers how to manage risk categories.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1054,7 +1103,7 @@ def register(
                         "enum": ["UNTREATED", "ACCEPT", "TRANSFER", "AVOID", "MITIGATE"],
                     },
                     "risk_register_id": {"type": "integer", "default": 1},
-                    "title": {"type": "string"},
+                    "title": {"type": "string", "description": "Case-insensitive contains match"},
                     "min_score": {"type": "integer"},
                     "max_score": {"type": "integer"},
                     "vendor_id": {
@@ -1289,7 +1338,7 @@ def register(
                 "type": "object",
                 "properties": {
                     "risk_id": {"type": "integer"},
-                    "comment": {"type": "string"},
+                    "comment": {"type": "string", "description": "At most 768 characters"},
                     "risk_register_id": {"type": "integer", "default": 1},
                 },
                 "required": ["risk_id", "comment"],
@@ -1305,7 +1354,7 @@ def register(
                 "properties": {
                     "risk_id": {"type": "integer"},
                     "note_id": {"type": "integer"},
-                    "comment": {"type": "string"},
+                    "comment": {"type": "string", "description": "At most 768 characters"},
                     "risk_register_id": {"type": "integer", "default": 1},
                 },
                 "required": ["risk_id", "note_id", "comment"],
