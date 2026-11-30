@@ -96,7 +96,7 @@ in one line (section 7.3).
 
 | Source | What counts as an open issue | Read |
 |---|---|---|
-| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
+| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223, or a signal of the case is a repository dependency finding, trigger path `code_flaw` or a language ecosystem `evidence.purl`, #3244, whose `installed_version` is also the version match's running version when no asset reports the package); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
 | OpenAEV | A finding of type `cve` on an asset or asset group, not older than the validation window | `/api/findings/search`, per-user credentials |
 
 Without a tech stack in the profile, OpenCTI contributes nothing (no case from
@@ -238,18 +238,8 @@ An upgrade proposal never asserts the hosts are vulnerable without a version
 compared. `ctem_version_match.version_match` states three facts: the running
 versions (from `running_versions` below, or `unknown: no asset reports
 <product>`), the affected range (`unknown: OpenCTI holds no affected versions`
-until a source gives one) and the fixed version (the case's, or `unknown`).
-`blind` is true when the running version is unknown, or when the affected range
-is unknown and the running versions do not decide against the fixed version
-(#3245): an asset below the fixed release is vulnerable to the advisory it
-fixes (`fixed_comparison` `below`, the card line "Vulnerable by version: N
-asset(s) below the fixed version ..."), and every asset compared at or above it,
-none uncompared, clears it (`none_below`, "Not below the fixed version"). A
-conclusive exposure validation of the case is served as `exposure_proofs` and
-named on the card ("Exposure proven: ..."); a card that carries one never says
-the hosts are not known to be vulnerable, blind or not. The platform completion
-(`match_for_case`) completes the inventory with the validated running versions
-(#2980) and passes the case's validations.
+until a source gives one) and the fixed version (the case's, or `unknown`);
+`blind` is true when the running version or the affected range is unknown.
 `get_ctem_case` answers it as `version_match` on an upgrade case (`null`
 otherwise), and the Remediation Coordinator's `actions` carry it.
 
