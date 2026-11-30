@@ -424,7 +424,11 @@ concurrently: the audit trail and the gate records on the request's session,
 the inventory reads (`running_versions`, `affected_assets`) and the settings
 reads (`ticketing`, `owner_fleet`) each on a session of their own. Its
 `Server-Timing` header names each group (`details-trail`, `details-inventory`,
-`details-settings`) beside the total `details` phase.
+`details-settings`) beside the total `details` phase. The gate records and
+the other open decisions read the viewer's work items once, every `ctem:`
+item naming the case (`ctem_case_gate_records_view._items_by_key`, at most 5
+per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
+session of its own, were about 0.6 s of `details-trail` on ctem.one).
 
 **Leaving the scope.** At every recompute (`ctem_cases_store.apply_recompute`)
 an upgrade case with a known fixed version, open or resolved, is checked

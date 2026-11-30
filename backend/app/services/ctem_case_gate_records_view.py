@@ -48,14 +48,44 @@ def _row(decision: Decision) -> dict[str, Any]:
     }
 
 
-async def _gate_items(case_id: str, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
+#: The most items of one key a case read serves (the newest first), as each key's own read did.
+PER_KEY = 5
+#: The most ``ctem:`` items of one case the single read below fetches.
+CASE_ITEMS_MAX = 500
+
+
+async def _items_by_key(
+    case_id: str, keys: set[str], viewer_id: uuid.UUID, *, open_only: bool = False
+) -> dict[str, list[dict[str, Any]]]:
+    """The items of *keys* the viewer may read, newest first, at most :data:`PER_KEY` per key.
+
+    One read of the viewer's ``ctem:`` items naming the case (#3164) instead of one
+    ``list_work_items`` per key: each opened its own session and read the viewer's
+    workspaces again, ten times for the gate catalog alone (about 0.6 s on a case read).
+    """
     from app.services import work_item as work_item_service
 
-    found: list[dict[str, Any]] = []
-    for key, gate in gates.item_keys(case_id).items():
-        items = await work_item_service.list_work_items(user_id=str(viewer_id), correlation_key=key, limit=5)
-        found.extend({**item, "_gate": gate} for item in items)
-    return found
+    if not keys:
+        return {}
+    items = await work_item_service.list_work_items(
+        user_id=str(viewer_id),
+        correlation_key_prefix="ctem:",
+        search=case_id,
+        open_only=open_only,
+        limit=CASE_ITEMS_MAX,
+    )
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        key = item.get("correlation_key")
+        if key in keys and len(by_key.setdefault(key, [])) < PER_KEY:
+            by_key[key].append(item)
+    return by_key
+
+
+async def _gate_items(case_id: str, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
+    keys = gates.item_keys(case_id)
+    by_key = await _items_by_key(case_id, set(keys), viewer_id)
+    return [{**item, "_gate": gate} for key, gate in keys.items() for item in by_key.get(key, [])]
 
 
 async def _names(db: AsyncSession, ids: dict[str, set[str]], viewer_id: uuid.UUID) -> dict[str, str]:
@@ -145,15 +175,10 @@ async def other_decisions(db: AsyncSession, case_id: str, *, viewer_id: uuid.UUI
     decision the viewer may not read is never served.
     """
     from app.services import ctem_gate_order
-    from app.services import work_item as work_item_service
 
     keys = sorted(k for k in await ctem_gate_order.open_gate_item_keys(db, case_id) if gates.other_key(k, case_id))
-    items: list[dict[str, Any]] = []
-    for key in keys:
-        found = await work_item_service.list_work_items(
-            user_id=str(viewer_id), correlation_key=key, open_only=True, limit=5
-        )
-        items.extend(i for i in found if i.get("needs_human"))
+    by_key = await _items_by_key(case_id, set(keys), viewer_id, open_only=True)
+    items = [i for key in keys for i in by_key.get(key, []) if i.get("needs_human")]
     if not items:
         return []
     rows: dict[str, dict[str, Any]] = {}
