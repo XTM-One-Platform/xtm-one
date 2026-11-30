@@ -15,7 +15,7 @@ import openai
 import pytest
 
 from app.core.xtm_auth import _normalize_url, get_jwks_payload
-from app.llm.base import ChatMessage, ModelDeclinedError
+from app.llm.base import ChatMessage, ModelDeclinedError, ModelRetirement
 from app.llm.gateway_provider import (
     FiligranGatewayProvider,
     StaticTokenAuth,
@@ -1926,6 +1926,74 @@ class TestListedDefaults:
         assert await provider.marked_default_model("image") is None
         assert await provider.marked_default_model("speech") is None
         assert len(listed) == 1
+
+
+class TestModelRetirements:
+    """#3218: the listing's ``deprecated`` / ``retires_at`` / ``replacement`` (XTM-One-Platform/ai-gateway#424)."""
+
+    @pytest.mark.asyncio
+    async def test_the_models_the_listing_marks_deprecated(self):
+        provider = _listing_provider(
+            {"id": "claude-3-5-haiku", "types": ["chat"], "deprecated": True,
+             "retires_at": "2026-02-19T00:00:00Z", "replacement": "claude-haiku-5-5"},
+            {"id": "gemini-2.5-flash", "types": ["chat"], "deprecated": True},
+            {"id": "gpt-6", "types": ["chat"]},
+        )
+        assert await provider.model_retirements() == {
+            "claude-3-5-haiku": ModelRetirement("2026-02-19T00:00:00Z", "claude-haiku-5-5"),
+            "gemini-2.5-flash": ModelRetirement(None, None),
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_date_alone_or_a_bad_field_is_not_a_retirement(self):
+        provider = _listing_provider(
+            # Azure dates a model it retires in more than 90 days without deprecating it.
+            {"id": "gpt-4o", "types": ["chat"], "retires_at": "2027-06-01T00:00:00Z"},
+            {"id": "gpt-5", "types": ["chat"], "deprecated": "true"},
+            {"id": "gpt-5-mini", "types": ["chat"], "deprecated": True, "retires_at": "soon", "replacement": 3},
+        )
+        assert await provider.model_retirements() == {"gpt-5-mini": ModelRetirement(None, None)}
+
+    @pytest.mark.asyncio
+    async def test_the_date_is_handed_on_in_rfc_3339_utc(self):
+        provider = _listing_provider(
+            {"id": "a", "types": ["chat"], "deprecated": True, "retires_at": "20270115"},
+            {"id": "b", "types": ["chat"], "deprecated": True, "retires_at": "2027-01-15T02:00:00+02:00"},
+        )
+        retirements = await provider.model_retirements()
+        assert retirements["a"].retires_at == retirements["b"].retires_at == "2027-01-15T00:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_the_fields_ride_on_the_listed_model(self):
+        provider = _listing_provider(
+            {"id": "gpt-6", "types": ["chat"], "deprecated": True, "retires_at": "2027-01-15T00:00:00Z"},
+            {"id": "gpt-7", "types": ["chat"]},
+        )
+        old, new = sorted(await provider._models_with_meta())
+        assert (old.deprecated, old.retires_at, old.replacement) == (True, "2027-01-15T00:00:00Z", None)
+        assert (new.deprecated, new.retires_at, new.replacement) == (False, None, None)
+
+    @pytest.mark.asyncio
+    async def test_one_listing_serves_the_defaults_and_the_retirements(self):
+        listed: list[httpx.Request] = []
+        provider = TestListedDefaults._counting(
+            ({"id": "gpt-6", "types": ["chat"], "deprecated": True, "default_for": ["chat"]},), listed
+        )
+        assert await provider.marked_default_model("chat") == "gpt-6"
+        assert "gpt-6" in await provider.model_retirements()
+        assert len(listed) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_failed_listing_retires_nothing(self):
+        listed: list[httpx.Request] = []
+        provider = TestListedDefaults._counting((), listed, httpx.Response(503, json={"error": {"message": "down"}}))
+        assert await provider.model_retirements() == {}
+
+    @pytest.mark.asyncio
+    async def test_any_other_provider_retires_nothing(self):
+        from app.llm.base import BaseLLMProvider
+
+        assert not BaseLLMProvider.reports_retirements and FiligranGatewayProvider.reports_retirements
 
 
 class TestImageFallsBackToTheGatewayDefault:

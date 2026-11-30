@@ -22613,5 +22613,11 @@
   "Run resumed": "実行を再開しました",
   "Failed to resume runs": "実行の再開に失敗しました",
   "Unable to resume runs": "実行を再開できません",
-  "Resuming...": "再開中..."
+  "Resuming...": "再開中...",
+  "Retires on {date}, replaced by {replacement}": "{date} に提供終了、後継は {replacement}",
+  "Retires on {date}": "{date} に提供終了",
+  "Being retired, replaced by {replacement}": "提供終了予定、後継は {replacement}",
+  "Being retired by its provider": "プロバイダーが提供終了を予定",
+  "{model}, retires on {date}": "{model}、{date} に提供終了",
+  "{model}, being retired": "{model}、提供終了予定"
 }

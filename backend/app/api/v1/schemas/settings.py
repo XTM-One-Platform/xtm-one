@@ -619,6 +619,10 @@ class AvailableModelItem(BaseModel):
     provider_id: str | None = None
     # Its provider is restricted to some groups and users.
     access_restricted: bool = False
+    # Its provider is retiring it (the AI Gateway listing): still served until ``retires_at``.
+    deprecated: bool = False
+    retires_at: str | None = None
+    replacement: str | None = None
 
 
 class MediaModelsInUse(BaseModel):

@@ -342,6 +342,7 @@ def _decision_configs(monkeypatch, delays: dict[str, float]):
         return _SlowDecisionProvider(cfg.api_key_enc, delays[cfg.api_key_enc])
 
     monkeypatch.setattr("app.api.v1.settings.provider_for_config", _provider_for_config)
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai_enabled)
     monkeypatch.setattr("app.api.v1.settings.PROVIDER_MAP", {"ollama": _SlowDecisionProvider})
     return configs
 
@@ -366,6 +367,7 @@ async def test_list_models_by_capability_asks_the_providers_concurrently(monkeyp
         return _BarrierDecisionProvider(cfg.api_key_enc, 0.0)
 
     monkeypatch.setattr("app.api.v1.settings.provider_for_config", _provider_for_config)
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai_enabled)
     db = _MockAsyncSession([_MockSQLAlchemyResult([first, second])])
 
     user = SimpleNamespace(id=uuid.uuid4(), email="admin@example.com")
@@ -1142,3 +1144,106 @@ async def test_other_providers_report_no_offered_ids(monkeypatch):
 
     assert response.models == ["gpt-x"]
     assert response.offered_models is None
+
+
+async def _ai_enabled(_db):
+    return True
+
+
+class _RetiringGateway:
+    reports_retirements = True
+
+    def __init__(self, retirements):
+        self._retirements = retirements
+
+    async def model_retirements(self):
+        if isinstance(self._retirements, Exception):
+            raise self._retirements
+        return self._retirements
+
+
+@pytest.mark.asyncio
+async def test_the_pickers_mark_the_models_the_gateway_retires(monkeypatch):
+    """#3218: each offering of a gateway carries its retirement; other providers' never do."""
+    from app.api.v1 import settings as settings_api
+    from app.api.v1.schemas.settings import AvailableModelItem
+    from app.llm.base import ModelRetirement
+
+    gateway, failing = uuid.uuid4(), uuid.uuid4()
+    configs = [
+        SimpleNamespace(id=gateway, provider="filigran_gateway"),
+        SimpleNamespace(id=failing, provider="filigran_gateway"),
+    ]
+    instances = {
+        gateway: _RetiringGateway({"gpt-5": ModelRetirement("2027-01-15T00:00:00Z", "gpt-6")}),
+        failing: _RetiringGateway(RuntimeError("gateway down")),
+    }
+
+    async def _provider_for_config(cfg):
+        return instances[cfg.id]
+
+    monkeypatch.setattr("app.api.v1.settings.provider_for_config", _provider_for_config)
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai_enabled)
+    db = _MockAsyncSession([_MockSQLAlchemyResult(configs)])
+    items = [
+        AvailableModelItem(model="gpt-5", provider="filigran_gateway", provider_id=str(gateway)),
+        AvailableModelItem(model="gpt-6", provider="filigran_gateway", provider_id=str(gateway)),
+        AvailableModelItem(model="gpt-5", provider="filigran_gateway", provider_id=str(failing)),
+        AvailableModelItem(model="gpt-5", provider="openai", provider_id=str(uuid.uuid4())),
+    ]
+
+    marked = await settings_api._mark_retirements(db, items)
+
+    assert [(m.deprecated, m.retires_at, m.replacement) for m in marked] == [
+        (True, "2027-01-15T00:00:00Z", "gpt-6"),
+        (False, None, None),
+        (False, None, None),
+        (False, None, None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_slow_gateway_marks_nothing(monkeypatch):
+    from app.api.v1 import settings as settings_api
+    from app.api.v1.schemas.settings import AvailableModelItem
+
+    class _Slow:
+        async def model_retirements(self):
+            await asyncio.sleep(5)
+
+    async def _provider_for_config(_cfg):
+        return _Slow()
+
+    gateway = uuid.uuid4()
+    monkeypatch.setattr(settings_api, "RETIREMENTS_READ_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr("app.api.v1.settings.provider_for_config", _provider_for_config)
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai_enabled)
+    db = _MockAsyncSession([_MockSQLAlchemyResult([SimpleNamespace(id=gateway, provider="filigran_gateway")])])
+    items = [AvailableModelItem(model="gpt-5", provider="filigran_gateway", provider_id=str(gateway))]
+    assert await settings_api._mark_retirements(db, items) == items
+
+
+@pytest.mark.asyncio
+async def test_no_gateway_offering_reads_nothing():
+    from app.api.v1 import settings as settings_api
+    from app.api.v1.schemas.settings import AvailableModelItem
+
+    items = [AvailableModelItem(model="gpt-5", provider="openai", provider_id=str(uuid.uuid4()))]
+    assert await settings_api._mark_retirements(_MockAsyncSession([]), items) == items
+
+
+@pytest.mark.asyncio
+async def test_no_retirement_is_read_while_ai_is_off(monkeypatch):
+    from app.api.v1 import settings as settings_api
+    from app.api.v1.schemas.settings import AvailableModelItem
+
+    async def _off(_db):
+        return False
+
+    async def _never(_cfg):
+        raise AssertionError("asked a provider while AI is off")
+
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _off)
+    monkeypatch.setattr("app.api.v1.settings.provider_for_config", _never)
+    items = [AvailableModelItem(model="gpt-5", provider="filigran_gateway", provider_id=str(uuid.uuid4()))]
+    assert await settings_api._mark_retirements(_MockAsyncSession([]), items) == items

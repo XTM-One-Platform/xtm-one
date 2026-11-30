@@ -22613,5 +22613,11 @@
   "Run resumed": "Run resumed",
   "Failed to resume runs": "Failed to resume runs",
   "Unable to resume runs": "Unable to resume runs",
-  "Resuming...": "Resuming..."
+  "Resuming...": "Resuming...",
+  "Retires on {date}, replaced by {replacement}": "Retires on {date}, replaced by {replacement}",
+  "Retires on {date}": "Retires on {date}",
+  "Being retired, replaced by {replacement}": "Being retired, replaced by {replacement}",
+  "Being retired by its provider": "Being retired by its provider",
+  "{model}, retires on {date}": "{model}, retires on {date}",
+  "{model}, being retired": "{model}, being retired"
 }

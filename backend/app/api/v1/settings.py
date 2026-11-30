@@ -569,10 +569,59 @@ async def _models_for_capability(
     from app.services.ai_state import is_ai_enabled
 
     if await is_ai_enabled(db):
-        return await _list_models_by_capability(
-            db, capability, user, usable_only=usable_only, listings=listings
+        return await _mark_retirements(
+            db,
+            await _list_models_by_capability(db, capability, user, usable_only=usable_only, listings=listings),
         )
     return []
+
+
+#: A picker answers without the retirements rather than wait on a slow gateway listing.
+RETIREMENTS_READ_TIMEOUT_SECONDS = 3.0
+
+
+async def _mark_retirements(db: AsyncSession, items: list[AvailableModelItem]) -> list[AvailableModelItem]:
+    """Mark the offerings their provider is retiring, so a picker warns before calls fail (#3218).
+
+    Only providers that report retirements are asked, from their cached listing; one that
+    fails marks nothing. Nothing is asked while AI is off (FR-007).
+    """
+    from app.core.utils import is_valid_uuid
+    from app.services.ai_state import is_ai_enabled
+
+    ids = {
+        item.provider_id
+        for item in items
+        if item.provider_id
+        and is_valid_uuid(item.provider_id)
+        and getattr(PROVIDER_MAP.get(item.provider), "reports_retirements", False)
+    }
+    if not ids or not await is_ai_enabled(db):
+        return items
+    configs = (
+        (await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id.in_([uuid.UUID(i) for i in ids]))))
+        .scalars()
+        .all()
+    )
+
+    async def _retirements(cfg: LLMProviderConfig) -> tuple[str, dict]:
+        try:
+            async with asyncio.timeout(RETIREMENTS_READ_TIMEOUT_SECONDS):
+                return str(cfg.id), await (await provider_for_config(cfg)).model_retirements()
+        except Exception as exc:
+            logger.warning("Model retirements of provider %s not read: %s", cfg.id, format_exception_message(exc))
+            return str(cfg.id), {}
+
+    by_config = dict(await asyncio.gather(*(_retirements(cfg) for cfg in configs)))
+    marked: list[AvailableModelItem] = []
+    for item in items:
+        retirement = by_config.get(item.provider_id, {}).get(item.model)
+        if retirement is not None:
+            item = item.model_copy(
+                update={"deprecated": True, "retires_at": retirement.retires_at, "replacement": retirement.replacement}
+            )
+        marked.append(item)
+    return marked
 
 
 async def _list_models_by_capability(
@@ -2865,11 +2914,11 @@ async def list_available_models(
         user_id=str(user.id),
         every_provider=list_scope_admin_bypass(scope, user),
     )
-    return [
-        AvailableModelItem(**m)
-        for m in models
-        if is_chat_capable_model(m.get("model"))
-    ]
+    # The gateway signs its listing as the caller, as for every other model read.
+    set_llm_caller(user.id, user.email)
+    return await _mark_retirements(
+        db, [AvailableModelItem(**m) for m in models if is_chat_capable_model(m.get("model"))]
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -608,6 +608,10 @@ export interface AvailableModel {
   provider_id?: string;
   /** Its provider is restricted to some groups and users. */
   access_restricted?: boolean;
+  /** Its provider is retiring it: still served until `retires_at` (RFC 3339), when known. */
+  deprecated?: boolean;
+  retires_at?: string | null;
+  replacement?: string | null;
 }
 
 /** The image and speech models generation runs on for the caller; `null` when none can. */

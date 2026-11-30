@@ -22613,5 +22613,11 @@
   "Run resumed": "Ejecución reanudada",
   "Failed to resume runs": "No se pudieron reanudar las ejecuciones",
   "Unable to resume runs": "No se pueden reanudar las ejecuciones",
-  "Resuming...": "Reanudando..."
+  "Resuming...": "Reanudando...",
+  "Retires on {date}, replaced by {replacement}": "Se retira el {date}, reemplazado por {replacement}",
+  "Retires on {date}": "Se retira el {date}",
+  "Being retired, replaced by {replacement}": "En retirada, reemplazado por {replacement}",
+  "Being retired by its provider": "Su proveedor lo está retirando",
+  "{model}, retires on {date}": "{model}, se retira el {date}",
+  "{model}, being retired": "{model}, en retirada"
 }
