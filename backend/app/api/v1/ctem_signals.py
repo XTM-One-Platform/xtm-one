@@ -741,6 +741,35 @@ async def resume_ctem_signal_resync(
     return {"job": job}
 
 
+class SignalPurgeLockClear(BaseModel):
+    """Clear the lock a dead purge job left behind (#3140): the typed confirmation word."""
+
+    confirm: str = Field(max_length=40)
+
+
+@router.post("/purge/clear-lock")
+async def clear_ctem_signal_purge_lock(
+    body: SignalPurgeLockClear,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Remove the job lock and intake pause of a dead purge job, administrators only (#3140).
+
+    422 without the confirmation word, 409 while a live job holds the lock (a liveness key, or an
+    older build's job whose status still moves). Answers ``{lock, pause, job}``; the job reads
+    interrupted and, when its resync was cut, resumable.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+
+    if body.confirm.strip() != purge.CLEAR_LOCK_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.CLEAR_LOCK_CONFIRM_WORD} to clear the lock")
+    try:
+        answer = await purge.clear_dead_lock(admin)
+    except purge.ClearLockRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {**answer, "resume": purge.resume_view(answer.get("job"))}
+
+
 @router.get("/attack-surface/passes")
 async def list_attack_surface_passes(
     limit: int = Query(default=10, ge=1, le=50),
