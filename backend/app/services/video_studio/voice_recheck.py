@@ -368,6 +368,11 @@ async def played(
             "reframed": list(take.reframed),
             "mechanism": take.mechanism,
         }
+        if take.words and take.heard_digest:
+            # The words heard in it, with the digest of the very sound (#3205): a splice that places it again keeps
+            # its trim on the last word's time even once its check record places another take.
+            takes[sid]["words"] = [list(word) for word in take.words]
+            takes[sid]["words_digest"] = take.heard_digest
         summary = segment.summary()
         if voice_check.fallback_kind(summary) is None:
             continue
