@@ -238,8 +238,18 @@ An upgrade proposal never asserts the hosts are vulnerable without a version
 compared. `ctem_version_match.version_match` states three facts: the running
 versions (from `running_versions` below, or `unknown: no asset reports
 <product>`), the affected range (`unknown: OpenCTI holds no affected versions`
-until a source gives one) and the fixed version (the case's, or `unknown`);
-`blind` is true when the running version or the affected range is unknown.
+until a source gives one) and the fixed version (the case's, or `unknown`).
+`blind` is true when the running version is unknown, or when the affected range
+is unknown and the running versions do not decide against the fixed version
+(#3245): an asset below the fixed release is vulnerable to the advisory it
+fixes (`fixed_comparison` `below`, the card line "Vulnerable by version: N
+asset(s) below the fixed version ..."), and every asset compared at or above it,
+none uncompared, clears it (`none_below`, "Not below the fixed version"). A
+conclusive exposure validation of the case is served as `exposure_proofs` and
+named on the card ("Exposure proven: ..."); a card that carries one never says
+the hosts are not known to be vulnerable, blind or not. The platform completion
+(`match_for_case`) completes the inventory with the validated running versions
+(#2980) and passes the case's validations.
 `get_ctem_case` answers it as `version_match` on an upgrade case (`null`
 otherwise), and the Remediation Coordinator's `actions` carry it.
 
