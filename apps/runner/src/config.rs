@@ -53,9 +53,9 @@ pub struct RunnerConfig {
     /// `attach_browser` is on (feature = "browser").
     #[serde(default = "default_cdp_url")]
     pub cdp_url: String,
-    /// Drive the browser the person started at `cdp_url` instead of the one
-    /// the runner launches on a profile of its own
-    /// (`capabilities::managed_browser`). Read it through
+    /// For a command nobody is there for, drive the browser the person started
+    /// at `cdp_url` instead of the one the runner launches on a profile of its
+    /// own (`capabilities::managed_browser`). Read it through
     /// [`RunnerConfig::attaches_browser`]: `None` is a config written before
     /// this field, which attached to `cdp_url` whatever it held.
     #[serde(default)]
@@ -82,14 +82,17 @@ pub struct RunnerConfig {
     pub launch_at_login: Option<bool>,
 }
 
-/// Which browser `browser_control` drives ([`RunnerConfig::browser_target`]).
+/// The browsers `browser_control` may drive ([`RunnerConfig::browser_target`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BrowserTarget {
-    /// A browser the runner launches and owns, each on a new profile created
-    /// under `profiles_dir` and deleted with it.
-    Managed { profiles_dir: PathBuf },
-    /// A browser the person started, reached at its DevTools URL.
-    Attach { cdp_url: String },
+pub struct BrowserTarget {
+    /// Where the runner's own browser keeps its profiles: each launch gets a
+    /// new one, deleted with it.
+    pub profiles_dir: PathBuf,
+    /// The DevTools URL of a browser the person started, driven for a command
+    /// nobody is there for (a scheduled run, a flow); `None`: the runner's own
+    /// browser for every command. A command a person is there for (a chat)
+    /// always gets the runner's own browser.
+    pub attach_url: Option<String>,
 }
 
 fn default_heartbeat() -> u64 {
@@ -124,24 +127,21 @@ impl RunnerConfig {
     /// profile under the per-user local data directory (`%LOCALAPPDATA%` on
     /// Windows), or the one the person started at `cdp_url`.
     pub fn browser_target(&self) -> Result<BrowserTarget> {
-        if self.attaches_browser() {
-            return Ok(BrowserTarget::Attach {
-                cdp_url: self.cdp_url.clone(),
-            });
-        }
-        Ok(BrowserTarget::Managed {
+        Ok(BrowserTarget {
             profiles_dir: Self::browser_profiles_dir()?,
+            attach_url: self.attaches_browser().then(|| self.cdp_url.clone()),
         })
     }
 
-    /// Whether `browser_control` attaches to the browser at `cdp_url`. A config
-    /// written before the choice existed keeps attaching when its CDP URL was
-    /// set to something else than the default (a browser the operator runs
-    /// elsewhere, a sidecar container); with the default one it moves to the
-    /// runner's own browser.
+    /// Whether a `browser_control` command nobody is there for attaches to the
+    /// browser at `cdp_url`. A config written before the choice existed keeps
+    /// attaching, as it always did: an upgrade never takes away the signed-in
+    /// browser a scheduled assignment relies on. A new enrollment writes the
+    /// choice (the runner's own browser unless `--cdp-url` is given), and the
+    /// setting changes it. A command a person is there for (a chat) gets the
+    /// runner's own browser whatever this says.
     pub fn attaches_browser(&self) -> bool {
-        self.attach_browser
-            .unwrap_or_else(|| self.cdp_url.trim() != default_cdp_url())
+        self.attach_browser.unwrap_or(true)
     }
 
     /// Where the runner's own browser keeps its profiles: `browser-profiles`
@@ -268,14 +268,11 @@ mod tests {
     }
 
     #[test]
-    fn an_old_config_keeps_attaching_to_a_browser_it_was_pointed_at() {
-        // Written before the choice existed, with the default URL: the
-        // runner's own browser.
-        assert!(!config(serde_json::json!({})).attaches_browser());
-        assert!(
-            !config(serde_json::json!({"cdp_url": "http://127.0.0.1:9222"})).attaches_browser()
-        );
-        // Pointed at a browser elsewhere (a sidecar): it keeps attaching.
+    fn a_config_written_before_the_choice_keeps_attaching() {
+        // An upgrade keeps the browser the install drove: the default URL or
+        // one elsewhere (a sidecar).
+        assert!(config(serde_json::json!({})).attaches_browser());
+        assert!(config(serde_json::json!({"cdp_url": "http://127.0.0.1:9222"})).attaches_browser());
         assert!(config(serde_json::json!({"cdp_url": "http://chrome:9222"})).attaches_browser());
     }
 

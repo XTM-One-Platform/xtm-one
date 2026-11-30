@@ -369,6 +369,15 @@ fn remove_profile(path: &Path, budget: Duration) -> bool {
     }
 }
 
+/// Whether this machine has a browser the runner can launch: the `CHROME`
+/// environment variable's executable, or an installed Chrome, Edge or
+/// Chromium. A server that only reaches a browser elsewhere (a sidecar
+/// container) has none.
+pub(crate) fn can_launch() -> bool {
+    std::env::var_os("CHROME").is_some_and(|path| PathBuf::from(path).is_file())
+        || !crate::host_facts::launchable_browsers().is_empty()
+}
+
 /// The browser to launch: the `CHROME` environment variable's executable,
 /// else the first installed Chrome, Edge or Chromium (the host facts' list)
 /// whose remote debugging no policy turns off.

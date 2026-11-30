@@ -816,8 +816,9 @@ mod tests {
         .unwrap();
         let api = ApiClient::new(&config, "run-test".into()).unwrap();
         let executor = Arc::new(Executor::new(
-            crate::config::BrowserTarget::Attach {
-                cdp_url: String::new(),
+            crate::config::BrowserTarget {
+                profiles_dir: std::env::temp_dir().join("xtm-runner-transport-tests"),
+                attach_url: Some(String::new()),
             },
             120,
         ));

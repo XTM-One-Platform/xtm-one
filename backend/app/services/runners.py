@@ -116,7 +116,8 @@ SHELL_JOBS_MIN_RUNNER_VERSION = "1.261103.10467"
 # its host facts (``runner_features``). A build older than a feature does not
 # list it, so the platform never offers that feature to it.
 #: The runner opens its own browser for ``browser_control``, ends it on the
-#: ``close`` action and when a command of another task comes (``task``).
+#: ``close`` action and when a command of another task comes (``task``), and
+#: always uses it for a command a person is there for (``attended``).
 RUNNER_FEATURE_BROWSER_CLOSE = "browser_close"
 
 
@@ -129,6 +130,9 @@ def runner_has_feature(runner: Runner, feature: str) -> bool:
 
 #: The payload key naming the task a ``browser_control`` command belongs to.
 BROWSER_TASK_KEY = "task"
+#: The payload key saying whether a person is there for a ``browser_control``
+#: command (a chat) or not (an assignment run, a flow, a sub-agent of a run).
+BROWSER_ATTENDED_KEY = "attended"
 
 
 def with_browser_task(
@@ -138,17 +142,25 @@ def with_browser_task(
     flow_run_id: Any = None,
     conversation_id: Any = None,
 ) -> dict:
-    """A ``browser_control`` payload with the task it belongs to, for delivery.
+    """A ``browser_control`` payload with its task and whether a person is there, for delivery.
 
-    The task is the assignment run, the flow run or the conversation the
-    command came from, as an opaque digest. A runner that opened its own
-    browser ends it, and deletes its profile, when a command of another task
-    comes, so a task never drives a browser another one signed in to. A value
-    already in the payload is replaced, never trusted; a command of no task
-    carries none.
+    * ``task``: the assignment run, the flow run or the conversation the
+      command came from, as an opaque digest. A runner that opened its own
+      browser ends it, and deletes its profile, when a command of another task
+      comes, so a task never drives a browser another one signed in to. A
+      command of no task carries none.
+    * ``attended``: a command of a conversation that no run or flow drives (a
+      chat: the web app, XTM One Desktop, a channel) has a person there, who
+      can sign in to the runner's own browser: the runner always uses that
+      one. A run, a flow (their sub-agents carry the run) or a command of no
+      context has nobody there: a runner set to attach drives the browser its
+      user started and keeps signed in, so a scheduled run keeps working.
+
+    Values already in the payload are replaced, never trusted.
     """
     out = dict(payload)
     out.pop(BROWSER_TASK_KEY, None)
+    out[BROWSER_ATTENDED_KEY] = bool(conversation_id) and not assignment_run_id and not flow_run_id
     for scope, value in (
         ("run", assignment_run_id),
         ("flow", flow_run_id),

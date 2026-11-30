@@ -345,7 +345,8 @@ there.
 ## Real-browser control
 
 The `browser_control` capability drives a real browser over the Chrome DevTools
-Protocol. By default the runner launches that browser itself
+Protocol. For a command a person is there for (a chat), and for every command
+of a runner not set to attach, the runner launches that browser itself
 (`capabilities/managed_browser.rs`):
 
 - **Its own profile**: Chrome or Edge (found as chromiumoxide's detection finds
@@ -389,13 +390,23 @@ Protocol. By default the runner launches that browser itself
   `runner_features`; the platform answers `close` itself, sending nothing, to
   a runner that does not list it (an older build, which attaches).
 
-To drive a browser you started instead (a session you keep signed in), turn
-on **Use a browser I started** in the app's Settings (`attach_browser` in
-`config.json`; `enroll --cdp-url` sets it) and set its CDP URL (defaults to
-`http://127.0.0.1:9222`). A `config.json` written before the choice existed
-keeps attaching when its CDP URL is not the default one (a browser run
-elsewhere, a sidecar container), and moves to the runner's own browser
-otherwise. Start that browser with a DevTools endpoint and a
+**Which browser a command drives** (`BrowserController::target_for`): the
+platform says at delivery whether a person is there for the command
+(`attended`: a conversation that no run or flow drives; `with_browser_task`).
+
+| Runner | A chat (`attended: true`) | A run, a flow (`attended: false`), or a platform that does not say |
+|---|---|---|
+| Set to attach (**Use a browser I started**, `attach_browser`) | the runner's own browser | the browser started at the CDP URL |
+| Not set to attach | the runner's own browser | the runner's own browser |
+
+So a scheduled assignment keeps the signed-in browser it relies on, and every
+chat gets a browser of its own. A machine with no browser to launch
+(`managed_browser::can_launch`: a server reaching one in a sidecar container)
+drives the attached one for a chat too. A command that needs the other browser
+than the session's ends the session first (the runner's own with its
+profile). A `config.json` written before the setting existed is set to attach,
+whatever its CDP URL, as it always attached; a new enrollment is not, unless
+`--cdp-url` is given. Start that browser with a DevTools endpoint and a
 profile of its own (`--user-data-dir`): recent Chrome and Edge ignore the port
 on the default profile. That endpoint has no authentication: any process on
 the machine can drive the browser while it runs. `close` never closes a

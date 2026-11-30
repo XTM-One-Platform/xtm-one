@@ -220,10 +220,11 @@ mod tests {
         }
     }
 
-    /// A browser target that launches nothing and touches no profile folder.
+    /// A browser target these tests never drive.
     fn attach_nowhere() -> crate::config::BrowserTarget {
-        crate::config::BrowserTarget::Attach {
-            cdp_url: String::new(),
+        crate::config::BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-executor-tests"),
+            attach_url: Some(String::new()),
         }
     }
 

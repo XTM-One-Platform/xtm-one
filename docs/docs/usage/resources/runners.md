@@ -405,9 +405,9 @@ runners is online, it can:
 - **read, write, and list files**
 - **control a browser**: a Chrome or Edge window the runner opens, or one you started
 
-By default the runner opens its own browser window, Chrome or Edge, on a new,
-empty profile kept in its own folder and readable by you only, never your
-everyday profile. Sign in there when the agent needs a session. The window
+When you chat with an agent, the runner opens its own browser window, Chrome or
+Edge, on a new, empty profile kept in its own folder and readable by you only,
+never your everyday profile. Sign in there when the agent needs a session. The window
 says it is controlled by automated software. Other accounts on the machine
 cannot reach it: the runner talks to it over a private channel, and the
 browser opens no debugging port. The browser closes, and its profile is deleted with everything you
@@ -417,15 +417,18 @@ of another task or conversation comes (a browser serves one task only), after
 stops. Closing the window yourself ends it too: the agent is told, and its
 next page opens a new browser.
 
-To have the agent work in a browser you keep signed in instead, turn on **Use
-a browser I started** in the app's settings and set its browser CDP URL
-(`http://127.0.0.1:9222` by default). Start that browser with
+Scheduled tasks (assignments, flows) run with nobody at the machine to sign
+in. For them to work in a browser you keep signed in, turn on **Use a browser
+I started** in the app's settings and set its browser CDP URL
+(`http://127.0.0.1:9222` by default): scheduled tasks then drive that browser,
+while chats keep getting the runner's own. Start that browser with
 `--remote-debugging-port=9222` and a profile of its own
 (`--user-data-dir=...`; recent versions ignore the port on your everyday
 profile). Any program on the machine can drive a browser started that way
-while it runs, so close it when the task is done. A runner set up before this
-choice existed keeps attaching when its browser CDP URL was changed from the
-default.
+while it runs, so close it when you no longer need it. A machine connected
+before this setting existed has it on, as it always used the browser you
+started; turn it off to have scheduled tasks use the runner's own browser
+too. With the setting off, every task gets the runner's own browser.
 
 The agent acts on one tab and
 keeps it from one command to the next: `list_tabs` shows the open tabs, the one

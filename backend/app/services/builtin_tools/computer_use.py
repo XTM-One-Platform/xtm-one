@@ -1590,8 +1590,9 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
             description=(
                 "Drive a REAL browser window on a runner (not a headless render): navigate, click, "
                 "type and screenshot the actual browser, browser chrome visible. It is a browser the "
-                "runner opens on a profile of its own (the user signs in there when a site needs it), "
-                "or the one the user started on a runner set to attach. Use for audit evidence that "
+                "runner opens on a profile of its own (the user signs in there when a site needs it); "
+                "a scheduled run on a runner set to attach drives the one the user started. "
+                "Use for audit evidence that "
                 "must show the signed-in account. Requires the 'browser_control' capability. "
                 "screenshot returns an inline image plus its source_file_id, SHA-256, live page "
                 "URL/title and an integrity-sidecar JSON for evidence filing. Actions act on one tab, "
