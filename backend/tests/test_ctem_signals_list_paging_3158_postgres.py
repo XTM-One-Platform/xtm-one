@@ -83,6 +83,12 @@ async def test_facets_equal_the_server_totals_per_path_and_per_source() -> None:
         shodan_watch = await signals.signal_facets(
             session, organization_id=org, recorded_by=None, state="watchlist", source_provider=["shodan"]
         )
+        exposure_watch = await signals.signal_facets(
+            session, organization_id=org, recorded_by=None, state="watchlist", trigger_path=["new_exposure"]
+        )
+        searched = await signals.signal_facets(
+            session, organization_id=org, recorded_by=None, state="to_validate", q="Subject 008"
+        )
         rows = (await session.execute(select(CtemSignal))).scalars().all()
     by_path: dict[str, int] = {}
     by_source: dict[str, int] = {}
@@ -92,9 +98,13 @@ async def test_facets_equal_the_server_totals_per_path_and_per_source() -> None:
     # Every path and every source counted, whatever a page would hold.
     assert whole["trigger_path"] == by_path
     assert whole["source"] == by_source == {"opencti": 7, "tenable": 3, "shodan": 7}
-    # The source facet is counted under the path filter, the path facet never under its own filter.
-    assert drift["source"] == {"shodan": 5}
+    # The source facet is counted under the path filter, the path facet never under its own filter;
+    # a source the path filter keeps none of stays listed at 0 (UX round 1 of #3165).
+    assert drift["source"] == {"shodan": 5, "opencti": 0, "tenable": 0}
     assert drift["trigger_path"] == by_path
+    # Only the sources of the state are listed, each at 0 when the path filter or the search keeps none.
+    assert exposure_watch["source"] == {"shodan": 2, "opencti": 0}
+    assert searched["source"] == {"tenable": 1, "shodan": 0}
     # The path facet under the state and the source; the state counts ignore the table's filters.
     assert shodan_watch["trigger_path"] == {"new_exposure": 2}
     assert shodan_watch["state"]["watchlist"] == 9 and shodan_watch["state"]["to_validate"] == 8

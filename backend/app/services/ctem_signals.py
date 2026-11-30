@@ -757,7 +757,14 @@ async def signal_facets(
     providers = _values(source_provider)
     _check_filters(state, paths, lens)
 
-    def grouped(column: Any, *, with_paths: bool, with_providers: bool, with_table: bool = True) -> Any:
+    def grouped(
+        column: Any,
+        *,
+        with_paths: bool,
+        with_providers: bool,
+        with_table: bool = True,
+        with_search: bool = True,
+    ) -> Any:
         statement = _filtered(
             _visible(select(column, func.count()), organization_id=organization_id, recorded_by=recorded_by),
             trigger_paths=paths if with_paths else [],
@@ -767,13 +774,22 @@ async def signal_facets(
             since=since,
             reason_code=None,
             cve=None,
-            q=q if with_table else None,
+            q=q if with_table and with_search else None,
         )
         if state and with_table:
             statement = statement.where(CtemSignal.state == state)
         return statement.group_by(column)
 
     out: dict[str, dict[str, int]] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+    # Every source of the state is listed, at 0 when the path filter or the search keeps none of
+    # it, so the Filters panel dims it instead of dropping it (#2578, UX round 1 of #3165).
+    if paths or q:
+        for value, _number in (
+            await db.execute(
+                grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
+            )
+        ).all():
+            out["source"][str(value)] = 0
     for value, number in (
         await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
     ).all():
