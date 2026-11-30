@@ -4936,7 +4936,13 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   even mix of a sparse and a dense picture passes) is one sharp picture, excused as
   `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
   0.75 and under. A hit whose frames cannot be read again stays a finding
-  (`QUALITY_REPORT_VERSION` 68).
+  (`QUALITY_REPORT_VERSION` 68). A hit restored from a checkpoint with no
+  `doubles_around` (kept by an older release) is read between the watch
+  frames on either side of it, never skipped; and a render's watch checkpoint
+  is keyed by the checks' version (`frame_freeze.checkpoint_key`, ending
+  `|v<QUALITY_REPORT_VERSION>`), so a render relaunched across a deploy that
+  changed the checks watches its MP4 again from the start rather than
+  resuming what the older checks judged (`QUALITY_REPORT_VERSION` 69, #3204).
 - **A watch that never holds the render.** The watch judges the MP4
   one `WINDOW_SECONDS` (10 s) window at a time, each within a wall-clock
   budget (`frame_freeze.window_budget`: `WINDOW_BUDGET_SECONDS`, 60 s, never

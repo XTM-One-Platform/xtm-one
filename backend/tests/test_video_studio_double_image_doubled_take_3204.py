@@ -197,7 +197,7 @@ def test_a_slow_steady_drift_raises_no_double_image() -> None:
 
 
 def test_the_quality_report_version_is_bumped() -> None:
-    assert quality.QUALITY_REPORT_VERSION >= 68
+    assert quality.QUALITY_REPORT_VERSION >= 69
 
 
 # Reopened again: on the watch's 192 px grey copy a move of a fraction of its pixel and a small mix are one signal, so
@@ -310,3 +310,55 @@ def test_the_neighbours_of_a_hit_survive_a_checkpoint() -> None:
     other = double_frames.DoubleWatch()
     other.restore_around(watch.kept_around(10))
     assert other.around == {5: (4, 7)}
+
+
+# Reopened a third time: a fresh 60 fps render relaunched across a deploy resumed its frame watch from a checkpoint an
+# earlier release kept, its double images with no neighbours, so they were never read again at full size.
+
+
+def _resumed(take: list[np.ndarray], repeat: int) -> double_frames.DoubleWatch:
+    """*take* watched as :func:`_confirmed` does, its hits then kept by a release that kept no neighbours and
+    restored into a new watch, which reads them again at full size."""
+    rng = np.random.default_rng(32043)
+    render = [
+        np.clip(p + rng.normal(0.0, 0.8, p.shape), 0, 255).astype(np.float32) for p in take for _ in range(repeat)
+    ]
+    first = double_frames.DoubleWatch()
+    for count, frame in enumerate(render[::repeat]):
+        first.feed(_small(frame), count, SCENE)
+    resumed = double_frames.DoubleWatch()
+    resumed.restore(first.kept(len(take)))
+    resumed.restore_around(None)
+
+    async def read(numbers: list[int]) -> dict[int, np.ndarray]:
+        return {n: render[n] for n in numbers if 0 <= n < len(render)}
+
+    asyncio.run(double_frames.confirm(resumed, read, rate=30.0, fps=30.0 * repeat))
+    return resumed
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_scroll_onset_restored_with_no_neighbours_is_still_read_at_full_size(repeat: int) -> None:
+    watch = _resumed(_onset_full(), repeat)
+    assert watch.hits == []
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_true_blend_restored_with_no_neighbours_stays_a_double_image(repeat: int) -> None:
+    take = [_big(0.0)] * 4 + [_big(12.0 * k) for k in range(1, 8)]
+    at = 7
+    take[at] = 0.5 * take[at - 1] + 0.5 * take[at + 1]
+    watch = _resumed(take, repeat)
+    assert [int(hit[0]) for hit in watch.hits] == [at]
+
+
+def test_a_watch_kept_by_another_version_of_the_checks_is_never_resumed(tmp_path, monkeypatch) -> None:
+    from app.services.video_studio import frame_freeze
+
+    key = frame_freeze.checkpoint_key("the drawing", fps=60, size=(1920, 1080), offset=0.0)
+    assert key.endswith(f"|v{quality.QUALITY_REPORT_VERSION}")
+    frame_freeze.Checkpoint(tmp_path / "frame-watch.json", key).save({"frame": 300})
+    assert frame_freeze.Checkpoint(tmp_path / "frame-watch.json", key).load() == {"key": key, "frame": 300}
+    monkeypatch.setattr(quality, "QUALITY_REPORT_VERSION", quality.QUALITY_REPORT_VERSION + 1)
+    newer = frame_freeze.checkpoint_key("the drawing", fps=60, size=(1920, 1080), offset=0.0)
+    assert frame_freeze.Checkpoint(tmp_path / "frame-watch.json", newer).load() is None
