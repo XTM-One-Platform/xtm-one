@@ -153,7 +153,27 @@ ASSET_EVIDENCE_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "urls", 
 EVIDENCE_ASSETS_SCOPE = "evidence_assets"
 #: #2890: the most unmatched evidence assets a decision record keeps.
 UNMATCHED_ASSETS_CAP = 50
+#: #3162: the related signal ids a decision record keeps, ``related_signals_total`` counting them all.
+RELATED_SIGNALS_KEPT = 10
+#: #3162: the primary asset hops a decision record keeps; ``primary_assets_total`` and
+#: ``primary_asset_totals`` count them all (a decision stays under 5 KB, never one hop per device: a hop is
+#: about 300 bytes, so ten of them, the first of each primary asset among them).
+PRIMARY_ASSET_HOPS_KEPT = 10
 SOFTWARE_EVIDENCE_KEYS: tuple[str, ...] = ("software", "products", "cpe")
+
+
+def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hops a decision record keeps (#3162): the first of each primary asset, then the next ones, in order."""
+    first: dict[str, int] = {}
+    for n, hop in enumerate(hops):
+        first.setdefault(str(hop.get("primary_asset_key")), n)
+    picked = sorted(first.values())[:PRIMARY_ASSET_HOPS_KEPT]
+    taken = set(picked)
+    rest = [n for n in range(len(hops)) if n not in taken]
+    picked = sorted([*picked, *rest[: max(0, PRIMARY_ASSET_HOPS_KEPT - len(picked))]])
+    return [hops[n] for n in picked]
+
+
 READ_EVIDENCE_KEYS: tuple[str, ...] = (
     *ASSET_EVIDENCE_KEYS,
     *SOFTWARE_EVIDENCE_KEYS,
@@ -1114,10 +1134,9 @@ def decide(
             "source_provider": facts.source_provider,
             "verdict": _verdict(facts.evidence) or None,
             "cves": _cve_ids(facts),
-            "related_signals": [
-                {"id": r.id, "lens": r.lens, "provider": r.source_provider, "verdict": r.verdict or None}
-                for r in related
-            ],
+            # #3162: ids only, the first ones, and how many there are (contradicted_by names the dissenters).
+            "related_signals": [r.id for r in related[:RELATED_SIGNALS_KEPT]],
+            "related_signals_total": len(related),
         },
         "reconcile": {
             "keys": resolution.keys,
@@ -1151,7 +1170,8 @@ def decide(
             "fixed_version_source": fix_source,
             "fix_lookup": facts.fix_lookup or None,
             "hosted_under": resolution.hosted_domains,
-            "primary_assets": resolution.primary_assets,
+            "primary_assets": _kept_hops(resolution.primary_assets),
+            "primary_assets_total": len(resolution.primary_assets),
             "inventory_links_read": bool(primary_assets is not None and primary_assets.loaded),
             # #1979: the real counts behind the chains, and whether the inventory read was cut.
             "primary_asset_totals": resolution.primary_asset_totals,

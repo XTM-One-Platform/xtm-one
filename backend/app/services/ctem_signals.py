@@ -253,6 +253,11 @@ SOURCES_EVIDENCE = "xtm_sources"
 #: the signal is kept in ``xtm_integrations``, so two integrations covering one organization stay one signal.
 INTEGRATION_EVIDENCE = "xtm_integration_id"
 INTEGRATIONS_EVIDENCE = "xtm_integrations"
+#: #3162: the software versions OpenCTI related to the signal's CVE (one ``has`` relationship each), merged
+#: across sightings: the first :data:`SOFTWARE_VERSIONS_KEPT` kept, ``software_versions_total`` counting all.
+SOFTWARE_VERSIONS_EVIDENCE = "software_versions"
+SOFTWARE_VERSIONS_TOTAL_EVIDENCE = "software_versions_total"
+SOFTWARE_VERSIONS_KEPT = 50
 
 
 def _pir_score(entry: Any) -> float:
@@ -283,6 +288,26 @@ def _seen_values(before: dict[str, Any], incoming: dict[str, Any], many: str, on
         if isinstance(value, str) and value and value not in out:
             out.append(value)
     return out
+
+
+def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: dict[str, Any]) -> None:
+    """#3162: the software versions of both sightings into *merged*, capped, with their running total.
+
+    The total counts the distinct versions the kept list saw plus every version past the cap a sighting
+    brought (a version past the cap seen twice counts twice: the total is a floor of the deliveries).
+    """
+    kept: list[str] = []
+    for value in (*(before.get(SOFTWARE_VERSIONS_EVIDENCE) or []), *(incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [])):
+        if isinstance(value, str) and value and value not in kept:
+            kept.append(value)
+    stored_total = before.get(SOFTWARE_VERSIONS_TOTAL_EVIDENCE)
+    stored_total = stored_total if isinstance(stored_total, int) and not isinstance(stored_total, bool) else 0
+    stored_kept = [v for v in before.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    added = [
+        v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v and v not in stored_kept
+    ]
+    merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
+    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
 
 
 def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
@@ -316,6 +341,8 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[SOURCES_EVIDENCE] = sources
     else:
         merged.pop(SOURCES_EVIDENCE, None)
+    if SOFTWARE_VERSIONS_EVIDENCE in before or SOFTWARE_VERSIONS_EVIDENCE in incoming:
+        _merge_versions(before, incoming, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations

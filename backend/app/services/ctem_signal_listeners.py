@@ -318,6 +318,22 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         source = source_name(payload)
         if source:
             evidence["software"] = [source]
+            # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
+            # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
+            # the versions merged into its evidence and counted, never one signal per relationship.
+            from app.services.ctem_primary_assets import software_family
+            from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+
+            family = software_family(source)
+            if family and cve and family != source.strip().lower():
+                evidence["software"] = [family]
+                evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
+            if family and cve:
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{cve.upper()}|{family}", "", "")
+                pirs = _pir_matches(data, payload)
+                if pirs:
+                    evidence["pir"] = pirs
+                return _relationship_fields(external_id, ref, label, evidence, data, payload, dedupe)
     pirs = _pir_matches(data, payload)
     if pirs:
         evidence["pir"] = pirs
@@ -326,6 +342,29 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["message"] = _text(meta.get("message"))[:500]
     _stix_ids(data, evidence)
     return {"external_id": external_id or None, "ref": ref, "label": label, "evidence": evidence}
+
+
+def _relationship_fields(
+    external_id: str,
+    ref: str,
+    label: str | None,
+    evidence: dict[str, Any],
+    data: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    dedupe_key: str,
+) -> dict[str, Any]:
+    """#3162: the fields of a software ``has`` relationship to a CVE, keyed on (CVE, product family)."""
+    meta = payload.get("_opencti_event")
+    if isinstance(meta, dict) and _text(meta.get("message")):
+        evidence["message"] = _text(meta.get("message"))[:500]
+    _stix_ids(data, evidence)
+    return {
+        "external_id": external_id or None,
+        "ref": ref,
+        "label": label,
+        "evidence": evidence,
+        "dedupe_key": dedupe_key,
+    }
 
 
 def _indicator_sighting_signal(
@@ -885,6 +924,8 @@ async def note_event(
                     subject_ref=fields["ref"],
                     subject_label=fields["label"],
                     evidence=fields["evidence"],
+                    # #3162: a software relationship to a CVE is keyed on (CVE, product family).
+                    dedupe_key=fields.get("dedupe_key"),
                 ),
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,

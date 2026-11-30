@@ -347,6 +347,28 @@ def _name_part(value: str) -> str:
     return text[: match.start()].rstrip(" ,;") if match else text
 
 
+def software_family(ref: str) -> str:
+    """The product family a software reference names, its version left out, case-folded (#3162).
+
+    ``google chrome 4.0.249.14`` and ``Google Chrome 107.0.5261.0`` are ``google chrome``; a CPE is its
+    ``vendor product`` pair. ``""`` when *ref* names nothing. A bare release number stays part of the
+    family (``sharepoint server 2019``, ``windows 11``): it names another product, not a version of one,
+    and the reference keeps it so :func:`version_basis` still reads it as ``release_named``.
+    """
+    text = str(ref or "").strip()
+    if text.lower().startswith("cpe:"):
+        parts = text.lower().split(":")
+        start = 3 if text.lower().startswith("cpe:2.3:") else 2
+        return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
+    tokens = _name_part(text).strip().lower().split()
+    while len(tokens) > 1:
+        last = tokens[-1].rstrip(",")
+        if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
+            break
+        tokens.pop()
+    return " ".join(tokens)
+
+
 @lru_cache(maxsize=65536)
 def _name_tokens(value: str) -> tuple[str, ...]:
     """The name tokens of a software name: its version range and closing version tokens left out (#2711)."""
@@ -841,14 +863,16 @@ class PrimaryAssetIndex:
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only):
-            verified = matched not in generic and runs_versioned(reacher, matched, fixed_version=fixed_version)
+            basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
+            verified = bool(basis)
             family_only = bool(matched) and is_family_word(matched)
             label = self._label(reacher, matched) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 if key in found:
-                    if not found[key]["version_verified"] and verified:
+                    if verified and _BASIS_RANK.get(basis, 9) < _BASIS_RANK.get(found[key]["version_basis"], 10):
                         found[key]["version_verified"] = True
+                        found[key]["version_basis"] = basis
                     if found[key]["family_only"] and not family_only:
                         found[key]["family_only"] = False
                         found[key]["software"], found[key]["reference"] = label, matched
@@ -862,6 +886,8 @@ class PrimaryAssetIndex:
                     "software": label,
                     "reference": matched,
                     "version_verified": verified,
+                    # #3162: what verified it; ``below_fix`` means the CVE's fix, not the reference's version.
+                    "version_basis": basis or None,
                     "family_only": family_only,
                     # #2780: how the reference named the label (cpe, vendor_product, name).
                     "match": match_kind(matched, label) if matched else "",
@@ -982,13 +1008,24 @@ def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[
     nor is a bare generic word (``Client``, #2685). A reference with no version is compared
     with *fixed_version* (#2747).
     """
+    return bool(running_version_basis(reacher, ref, fixed_version=fixed_version))
+
+
+#: #3162: the strongest basis first, so a device verified two ways reports the reference's own version.
+_BASIS_RANK = {basis: n for n, basis in enumerate(("exact", "range", "release_named", "below_fix", "unread"))}
+
+
+def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162)."""
     if not ref or is_family_word(ref) or is_generic_word(ref):
-        return False
-    return any(
-        (product_matches(label, ref) or product_matches(ref, label, ref_exact=False))
-        and version_in_reference(label, reacher.versions.get(label), ref, fixed_version=fixed_version)
+        return ""
+    bases = [
+        basis
         for label in reacher.versioned
-    )
+        if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
+        if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
+    ]
+    return min(bases, key=lambda b: _BASIS_RANK.get(b, 9)) if bases else ""
 
 
 def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
@@ -1050,7 +1087,22 @@ def _satisfies(installed: str, op: str, version: str) -> bool:
 def version_in_reference(
     label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: str | Sequence[str] | None = None
 ) -> bool:
-    """Whether one *installed* version of *label* is the version or in the range *ref* names (#2711 reopened).
+    """Whether :func:`version_basis` verifies one *installed* version of *label* against *ref*."""
+    return bool(version_basis(label, installed, ref, fixed_version=fixed_version))
+
+
+#: #3162: what verified a hop's version: the reference's own version, its range, the CVE's fix
+#: (an installed version below it, for a reference naming no version or an exact one nothing runs),
+#: the release the label names, or no version read for the label.
+VERSION_BASES: tuple[str, ...] = ("exact", "range", "below_fix", "release_named", "unread")
+
+
+def version_basis(
+    label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: str | Sequence[str] | None = None
+) -> str:
+    """How one *installed* version of *label* is the version or in the range *ref* names (#2711 reopened, #3162).
+
+    One of :data:`VERSION_BASES`, ``""`` when none is.
 
     #2747: a reference that names no version (``Firefox``, ``nginx_plus``) is verified only against
     the CVE's *fixed_version*: an installed version below it. With no fixed version known, nothing
@@ -1059,27 +1111,32 @@ def version_in_reference(
     ``SharePoint Server 2019``) is the release named. *installed* ``None``: no version read for the label.
     """
     bounds = reference_versions(ref)
+    from_fix = bounds is None
     if bounds is None:
         fixes = _fix_list(fixed_version)
         if not fixes:
-            return False
+            return ""
         if len(fixes) > 1:
             # #2777: one fix per release branch (``2.43.7 ... 2.50.1``): each installed version is
             # compared with the fix of its own branch, never with the smallest fix of all.
-            return installed is None or any(below_branch_fix(str(v), fixes) for v in installed)
+            if installed is None:
+                return "unread"
+            return "below_fix" if any(below_branch_fix(str(v), fixes) for v in installed) else ""
         bounds = (("<", fixes[0]),)
     if installed is None:
-        return True
+        return "unread"
+    exact = all(op in {"=", "=="} for op, _ in bounds)
     if len(bounds) == 1 and bounds[0][0] == "=" and contains_word(bounds[0][1].lower(), str(label or "").lower()):
-        return True
+        return "release_named"
     if any(all(_satisfies(str(v), op, version) for op, version in bounds) for v in installed):
-        return True
+        return "below_fix" if from_fix else ("exact" if exact else "range")
     # #3044: a reference naming exact versions only (an old affected-version CPE such as
     # ``google chrome 6.0.425.0``) that no installed version matches says nothing of the running
     # one: with the CVE's fix known, an installed version below it is the affected version.
-    if all(op in {"=", "=="} for op, _ in bounds):
-        return below_fix(installed, fixed_version)
-    return False
+    # #3162: the hop says so (``below_fix``), never as a match of the old reference's version.
+    if exact and below_fix(installed, fixed_version):
+        return "below_fix"
+    return ""
 
 
 def below_fix(installed: Iterable[str], fixed_version: str | Sequence[str] | None) -> bool:
