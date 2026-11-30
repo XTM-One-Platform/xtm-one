@@ -18,7 +18,7 @@ import pytest
 from app.api.v1 import integration_testing
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import pennylane
-from app.integrations.providers.pennylane import _common, catalog
+from app.integrations.providers.pennylane import _common, banking, catalog
 from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
 from app.services.tool_classification import definition_tool_type
 from tests.integration_file_fakes import RecordingPersist, call, fake_api, file_context_with
@@ -454,6 +454,115 @@ async def test_unmatched_transactions_only():
     with fake_api(api):
         result = await call(executor, "list_pennylane_transactions", unmatched_only=True)
     assert "Card" in result.content and "SEPA" not in result.content
+
+
+def _linked_row(row_id, amount, outstanding, label):
+    # GET /transactions answers matched_invoices as a link to its sub-resource (#3142).
+    return {
+        "id": row_id,
+        "date": f"2026-11-0{row_id % 9 + 1}",
+        "amount": amount,
+        "currency": "EUR",
+        "label": label,
+        "outstanding_balance": outstanding,
+        "matched_invoices": {
+            "url": f"https://app.pennylane.com/api/external/v2/transactions/{row_id}/matched_invoices"
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_matched_state_is_read_from_the_outstanding_balance_when_matches_are_a_link():
+    api = FakePennylane(
+        {
+            "GET transactions": listing(
+                [
+                    _linked_row(1, "-1200.00", "0.00", "Matched"),
+                    _linked_row(2, "-50.00", "-50.00", "Unmatched"),
+                    _linked_row(3, "-300.00", "-100.00", "Partly"),
+                ]
+            )
+        }
+    )
+    executor, _ = _executor()
+    with fake_api(api):
+        result = await call(executor, "list_pennylane_transactions")
+    rows = {r.split("label: ")[1].split(" ")[0]: r for r in result.content.splitlines() if "label: " in r}
+    assert "matched: yes" in rows["Matched"]
+    assert "matched: no" in rows["Unmatched"] and "outstanding" in rows["Unmatched"]
+    assert "matched: partial" in rows["Partly"] and "outstanding" in rows["Partly"]
+    assert "url" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_unmatched_only_reads_past_a_page_of_matched_rows():
+    first = listing([_linked_row(9, "-10.00", "0.00", "Matched9"), _linked_row(8, "-20.00", "0", "Matched8")], "c2")
+    second = listing([_linked_row(7, "-30.00", "-30.00", "Open7"), _linked_row(6, "-40.00", "-15.00", "Part6")], "c3")
+    api = FakePennylane({"GET transactions": lambda r: second if "cursor=c2" in str(r.url) else first})
+    executor, _ = _executor()
+    with fake_api(api):
+        result = await call(executor, "list_pennylane_transactions", unmatched_only=True, limit=2)
+    assert "Open7" in result.content and "Part6" in result.content
+    assert "Matched9" not in result.content and "Matched8" not in result.content
+    assert "2 API pages scanned" in result.content
+    assert "c3" in result.content
+    assert len(api.query("transactions")) == 2
+
+
+@pytest.mark.asyncio
+async def test_unmatched_only_stops_at_the_page_bound_and_answers_the_cursor():
+    api = FakePennylane({"GET transactions": lambda r: listing([_linked_row(5, "-10.00", "0.00", "Matched")], "more")})
+    executor, _ = _executor()
+    with fake_api(api):
+        result = await call(executor, "list_pennylane_transactions", unmatched_only=True)
+    assert len(api.query("transactions")) == banking.MAX_FILTER_PAGES
+    assert "No transaction matches" in result.content and "more" in result.content
+
+
+# The sort fields each list endpoint of the company API v2 accepts (its reference, "Available
+# fields"); a field outside the list answers 400, as GET transactions did with -date (#2612).
+ALLOWED_SORT_FIELDS = {
+    "transactions": {"id"},
+    "ledger_entries": {"id", "date"},
+    "ledger_entry_lines": {"id", "date"},
+    "supplier_invoices": {"id", "date"},
+    "customer_invoices": {"id", "date"},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "path", "arguments"),
+    [
+        ("list_pennylane_transactions", "transactions", {"date_from": "2026-11-16", "date_to": "2026-11-22"}),
+        ("list_pennylane_transactions", "transactions", {}),
+        ("list_pennylane_ledger_entries", "ledger_entries", {}),
+        ("search_pennylane_ledger_entry_lines", "ledger_entry_lines", {}),
+        ("list_pennylane_supplier_invoices", "supplier_invoices", {}),
+        ("list_pennylane_customer_invoices", "customer_invoices", {}),
+    ],
+)
+async def test_every_list_sorts_on_a_field_the_endpoint_allows(tool, path, arguments):
+    api = FakePennylane(
+        {
+            f"GET {path}": listing([]),
+            "GET ledger_accounts": listing([]),
+            "GET journals": listing([]),
+        }
+    )
+    executor, _ = _executor()
+    with fake_api(api):
+        await call(executor, tool, **arguments)
+    sent = api.query(path)
+    assert sent, f"{tool} never called GET {path}"
+    sort = sent[0]["sort"]
+    assert sort.removeprefix("-") in ALLOWED_SORT_FIELDS[path]
+    if path == "transactions":
+        assert sort == "-id"
+        flt = json.loads(sent[0].get("filter", "[]"))
+        if arguments:
+            assert {"field": "date", "operator": "gteq", "value": "2026-11-16"} in flt
+            assert {"field": "date", "operator": "lteq", "value": "2026-11-22"} in flt
 
 
 @pytest.mark.asyncio

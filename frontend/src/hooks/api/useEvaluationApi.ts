@@ -24,6 +24,7 @@ import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { withDerivedMetrics } from "@/lib/evaluation-compare";
 import type {
   AgentTagsResponse,
+  AnswerSheetEntry,
   AvailableModel,
   BundleReview,
   CreateEvaluationRequest,
@@ -237,6 +238,79 @@ export function useRemoveEvaluationAgent() {
       evaluationId: string;
       agentId: string;
     }) => api.delete(`/evaluations/${evaluationId}/agents/${agentId}`),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
+/** What a new external subject (#2508) is: fixed once created, but for its name. */
+export interface NewBareModel {
+  /** `imported_answers` takes no system prompt or temperature: nothing runs it. */
+  kind?: "bare_model" | "imported_answers";
+  name: string;
+  /** Blank: no system message, as a person typing in a chat. */
+  systemPrompt?: string;
+  /** Absent: the vendors' default, 1.0. */
+  temperature?: number | null;
+}
+
+/** Add a bare model to the evaluation: it runs once per model, beside the agents. */
+export function useAddBareModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ evaluationId, subject }: { evaluationId: string; subject: NewBareModel }) =>
+      api.post(`/evaluations/${evaluationId}/external-subjects`, {
+        kind: subject.kind ?? "bare_model",
+        name: subject.name,
+        system_prompt: subject.systemPrompt?.trim() ? subject.systemPrompt : null,
+        temperature: subject.temperature ?? null,
+      }),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
+/** The entries an import of answers can answer (#2508): each prompt and its files' names. */
+export function useAnswerSheet(evaluationId: string, subjectId: string, enabled: boolean) {
+  return useQuery<AnswerSheetEntry[]>({
+    queryKey: ["evaluation-answer-sheet", evaluationId, subjectId],
+    queryFn: () => api.get(`/evaluations/${evaluationId}/external-subjects/${subjectId}/answer-sheet`),
+    enabled,
+  });
+}
+
+/** Import answers collected outside the platform as one run; its scoring starts in the background. */
+export function useImportAnswers() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      evaluationId,
+      subjectId,
+      label,
+      answers,
+    }: {
+      evaluationId: string;
+      subjectId: string;
+      label: string;
+      answers: { dataset_id: string; position: number; answer: string }[];
+    }) => api.post(`/evaluations/${evaluationId}/external-subjects/${subjectId}/answers`, { label, answers }),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation-runs", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+    },
+  });
+}
+
+/** Remove a bare model from the evaluation; its runs stay, as an agent's do. */
+export function useRemoveBareModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ evaluationId, subjectId }: { evaluationId: string; subjectId: string }) =>
+      api.delete(`/evaluations/${evaluationId}/external-subjects/${subjectId}`),
     onSuccess: (_d, { evaluationId }) => {
       qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
@@ -574,6 +648,23 @@ export function useSetAgentBaseline() {
   >({
     mutationFn: ({ evaluationId, agentId }) =>
       api.put(`/evaluations/${evaluationId}/baseline`, { agent_id: agentId }),
+    onSuccess: (_data, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluation-run-search"] });
+    },
+  });
+}
+
+/** Designate a bare model (#2508) as the evaluation's baseline; `subjectId=null` clears it. */
+export function useSetBareModelBaseline() {
+  const qc = useQueryClient();
+  return useMutation<
+    { evaluation_id: string; baseline_external_subject_id: string | null },
+    Error,
+    { evaluationId: string; subjectId: string | null }
+  >({
+    mutationFn: ({ evaluationId, subjectId }) =>
+      api.put(`/evaluations/${evaluationId}/baseline`, { external_subject_id: subjectId }),
     onSuccess: (_data, { evaluationId }) => {
       qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
       qc.invalidateQueries({ queryKey: ["evaluation-run-search"] });

@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.api.deps import get_current_user, get_db, require_admin, require_ai_enabled
 from app.api.v1.helpers import get_user_group_ids, user_visible_filter
@@ -573,7 +575,23 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     """
     from app.services.ctem_posture_inputs import posture_inputs_stamp
 
-    return await posture_inputs_stamp(db)
+    if db is None:
+        return await posture_inputs_stamp(db)
+    # Memoized for _PROFILE_STAMP_TTL seconds per worker (#3164): the stamp reads every asset
+    # record and software of the store, seconds on a large estate, and every posture read
+    # asked for it. A change to the inputs still rebuilds the posture, within that window.
+    now = time.monotonic()
+    held = _profile_stamp_memo.get("stamp")
+    if held is not None and now - held[0] < _PROFILE_STAMP_TTL:
+        return held[1]
+    stamp = await posture_inputs_stamp(db)
+    _profile_stamp_memo["stamp"] = (now, stamp)
+    return stamp
+
+
+#: How long a worker reuses the posture inputs stamp (#3164).
+_PROFILE_STAMP_TTL = 60.0
+_profile_stamp_memo: dict[str, tuple[float, str | None]] = {}
 
 
 def _cached_is_fresh(payload: Any, *, profile_stamp: str | None) -> bool:
@@ -800,18 +818,18 @@ async def _with_context(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     Applied on every read, never cached: a context saved in Settings shows on
     the next load without a posture rebuild. The organization context of
     Settings is the only company context read (#11464). Its software is the
-    Software entities' (#1495, ``software_profile``): a synced inventory fills
-    the field with no profile row typed.
+    Software entities' (#1495): a synced inventory fills the field with no
+    profile row typed. Read without building the profile (#3164,
+    ``context_missing_fields``): the asset records and the software matcher
+    rebuilt on every load were most of the posture's response time.
     """
     from app.services import organization_context as org_context
 
     has_profile = False
     missing: list[str] = []
     try:
-        row, profile = await org_context.software_profile(db)
-        if row is not None:
-            has_profile = True
-            missing = org_context.missing_fields(profile)
+        row, missing = await org_context.context_missing_fields(db)
+        has_profile = row is not None
     except Exception as exc:  # an unreadable profile reads as missing, never a 500
         logger.info("CTEM organization context unreadable: %s", format_exception_message(exc))
         has_profile = False
@@ -1286,13 +1304,20 @@ def _requested_override_ids(overrides: dict[str, str | None]) -> set[str]:
     }
 
 
-async def _build_agent_row(
-    db: AsyncSession,
+def _agent_key(agent_id: Any) -> str | None:
+    """Canonical id of an override value (any UUID spelling), None when it is not one."""
+    if not agent_id or not is_valid_uuid(str(agent_id)):
+        return None
+    return str(uuid.UUID(str(agent_id)))
+
+
+def _build_agent_row(
     key: str,
     label: str,
     default_agent: Agent | None,
     override_id: str | None,
     default_slug: str | None,
+    agents_by_id: dict[str, Agent],
 ) -> dict:
     """One row for the stage-agents config UI: the baseline default, the stored
     override and the effective agent.
@@ -1301,17 +1326,11 @@ async def _build_agent_row(
     agent is kept so the user can re-enable / change it); a stale id whose agent
     was deleted is dropped so the control reverts to "Default" - matching the
     delete-time cleanup so a deleted analyst never leaves a dangling selection.
+    *agents_by_id* holds every override candidate, read in one query.
     """
-    override_agent = None
-    override_exists = False
-    if override_id and is_valid_uuid(str(override_id)):
-        existing = (
-            await db.execute(select(Agent).where(Agent.id == override_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            override_exists = True
-            if existing.enabled:
-                override_agent = existing
+    existing = agents_by_id.get(_agent_key(override_id))
+    override_exists = existing is not None
+    override_agent = existing if (existing is not None and existing.enabled) else None
     effective = override_agent or default_agent
     return {
         "stage": key,
@@ -1324,60 +1343,91 @@ async def _build_agent_row(
     }
 
 
-async def _stage_agents_response(
-    db: AsyncSession, vertical: str, *, user: User | None
-) -> dict:
+async def _stage_agents_response(db: AsyncSession, vertical: str, *, user: User | None) -> dict:
     """Build the ``{vertical, stages, briefing}`` config payload.
 
     Platform scope (``user is None``): default = seeded analyst, override =
     platform default. User scope: default = the EFFECTIVE platform/seeded agent
     (what the user gets without overriding), override = the user's own pick.
+
+    Two agent reads in all (#3164): the seeded analysts by slug, then every
+    override candidate (platform and user) by id; the rows are resolved from
+    those maps instead of one query per stage and per tier.
     """
     ps = await get_platform_settings(db)
     platform_stage_map = getattr(ps, "ctem_stage_agent_ids", None)
     platform_brief_map = getattr(ps, "ctem_briefing_agent_ids", None)
     user_scope = user is not None
     user_stage_map = getattr(user, "ctem_stage_agent_ids", None) if user_scope else None
-    user_brief_map = (
-        getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+    user_brief_map = getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+
+    platform_ids = {stage: _vertical_stage_override_id(platform_stage_map, vertical, stage) for stage in STAGE_KEYS}
+    user_ids = (
+        {stage: _vertical_stage_override_id(user_stage_map, vertical, stage) for stage in STAGE_KEYS}
+        if user_scope
+        else {}
     )
+    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    brief_override_user_id = _vertical_briefing_override_id(user_brief_map, vertical) if user_scope else None
+
+    seeded_slugs = [s for s in CTEM_STAGE_AGENT_SLUGS.values() if s] + [_BRIEFING_AGENT_SLUG]
+    seeded_by_slug = {
+        a.slug: a for a in (await db.execute(select(Agent).where(Agent.slug.in_(seeded_slugs)))).scalars()
+    }
+    candidate_ids = {
+        key
+        for cid in (*platform_ids.values(), *user_ids.values(), platform_brief_id, brief_override_user_id)
+        if (key := _agent_key(cid))
+    }
+    agents_by_id: dict[str, Agent] = {}
+    if candidate_ids:
+        agents_by_id = {
+            str(a.id): a
+            for a in (
+                await db.execute(select(Agent).where(Agent.id.in_([uuid.UUID(k) for k in candidate_ids])))
+            ).scalars()
+        }
+
+    def _enabled(agent_id: str | None) -> Agent | None:
+        agent = agents_by_id.get(_agent_key(agent_id))
+        return agent if (agent is not None and agent.enabled) else None
 
     stages: list[dict] = []
     for stage in STAGE_KEYS:
-        seeded = await _seeded_stage_agent(db, stage)
-        platform_id = _vertical_stage_override_id(platform_stage_map, vertical, stage)
+        slug = CTEM_STAGE_AGENT_SLUGS.get(stage)
+        seeded = seeded_by_slug.get(slug) if slug else None
+        platform_id = platform_ids[stage]
         if user_scope:
-            default_agent = await _load_enabled_agent(db, platform_id) or seeded
-            override_id = _vertical_stage_override_id(user_stage_map, vertical, stage)
+            default_agent = _enabled(platform_id) or seeded
+            override_id = user_ids[stage]
         else:
             default_agent = seeded
             override_id = platform_id
         stages.append(
-            await _build_agent_row(
-                db,
+            _build_agent_row(
                 stage,
                 stage_label(stage, vertical),
                 default_agent,
                 override_id,
-                CTEM_STAGE_AGENT_SLUGS.get(stage),
+                slug,
+                agents_by_id,
             )
         )
 
-    seeded_brief = await _briefing_agent(db)
-    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    seeded_brief = seeded_by_slug.get(_BRIEFING_AGENT_SLUG)
     if user_scope:
-        default_brief = await _load_enabled_agent(db, platform_brief_id) or seeded_brief
-        brief_override_id = _vertical_briefing_override_id(user_brief_map, vertical)
+        default_brief = _enabled(platform_brief_id) or seeded_brief
+        brief_override_id = brief_override_user_id
     else:
         default_brief = seeded_brief
         brief_override_id = platform_brief_id
-    briefing = await _build_agent_row(
-        db,
+    briefing = _build_agent_row(
         CTEM_BRIEFING_KEY,
         _BRIEFING_LABEL,
         default_brief,
         brief_override_id,
         _BRIEFING_AGENT_SLUG,
+        agents_by_id,
     )
 
     return {"vertical": vertical, "stages": stages, "briefing": briefing}
@@ -1450,6 +1500,24 @@ async def _is_first_vertical_run(
 _VERTICAL_RUN_SCAN = 40
 
 
+def _artifact_columns() -> Any:
+    """The run columns the artifact reads use (#3164): never ``messages``, ``actions_taken``
+    or ``trigger_payload``, the conversation JSON a run carries (hundreds of KB a row), which
+    the briefing and assessment reads loaded 40 rows of on every page load."""
+    return load_only(
+        AssignmentRun.id,
+        AssignmentRun.agent_id,
+        AssignmentRun.user_id,
+        AssignmentRun.status,
+        AssignmentRun.created_at,
+        AssignmentRun.result_summary,
+        AssignmentRun.stop_reason,
+        AssignmentRun.error,
+        AssignmentRun.trigger_context,
+        AssignmentRun.integration_auth_failures,
+    )
+
+
 def _run_unreadable(run: Any) -> bool:
     """Whether *run* completed with none of its called integrations readable (#1589)."""
     from app.services.integration_auth_guard import UNREADABLE_STOP_REASON
@@ -1476,6 +1544,7 @@ async def _latest_run_not_assessable(
                 AssignmentRun.trigger_context["ctem_vertical"].astext == vertical,
                 AssignmentRun.status == "completed",
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(1)
         )
@@ -1506,6 +1575,7 @@ async def _latest_run_no_module_account(
                 AssignmentRun.trigger_context["ctem_vertical"].astext == vertical,
                 AssignmentRun.status.in_(("completed", "skipped")),
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(1)
         )
@@ -1567,19 +1637,20 @@ def _artifact_stale(
     return is_stale(generated_at)
 
 
-async def _latest_vertical_artifact(
-    db: AsyncSession, agent_id, user_id, vertical: str
-) -> tuple[Any | None, dict | None]:
-    """The user's most recent completed run for *agent_id* whose AUTHORED vertical
-    matches *vertical*, returned as ``(run, parsed)``.
+async def _recent_vertical_artifacts(
+    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str, limit: int = 1
+) -> list[tuple[Any, dict[str, Any]]]:
+    """The user's *limit* most recent completed runs for *agent_id* whose AUTHORED
+    vertical matches *vertical*, newest first, each as ``(run, parsed)``.
 
     Multi-vertical platforms switch verticals constantly, so we must NOT discard a
     vertical's artifact just because a different vertical was generated more
     recently. Instead of taking the single latest run, scan the recent runs (newest
-    first) and return the latest one tagged for this vertical - so each vertical
-    keeps its own last-generated briefing / assessment and switching back is instant
-    (no forced regeneration). A legacy run with no ``vertical`` tag is used only as a
-    fallback when nothing matches.
+    first) and keep the ones tagged for this vertical - so each vertical keeps its
+    own last-generated briefing / assessment and switching back is instant (no
+    forced regeneration). Legacy runs with no ``vertical`` tag are used only as a
+    fallback when nothing matches. The history read of the agents' stage
+    assessment tool asks for more than one (#2936).
     """
     rows = (
         await db.execute(
@@ -1590,11 +1661,14 @@ async def _latest_vertical_artifact(
                 AssignmentRun.status == "completed",
                 AssignmentRun.result_summary.isnot(None),
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(_VERTICAL_RUN_SCAN)
         )
     ).scalars().all()
-    legacy: tuple[Any, dict] | None = None
+    wanted = max(1, int(limit))
+    matched: list[tuple[Any, dict[str, Any]]] = []
+    legacy: list[tuple[Any, dict[str, Any]]] = []
     for r in rows:
         # A run that could read none of its integrations is never an
         # artifact: its headline and score were written blind (#1589).
@@ -1606,10 +1680,23 @@ async def _latest_vertical_artifact(
         rv = parsed.get("vertical")
         if rv:
             if normalize_vertical(rv) == vertical:
-                return r, parsed
-        elif legacy is None:
-            legacy = (r, parsed)
-    return legacy if legacy else (None, None)
+                matched.append((r, parsed))
+                if len(matched) >= wanted:
+                    break
+        elif len(legacy) < wanted:
+            legacy.append((r, parsed))
+    return matched or legacy
+
+
+async def _latest_vertical_artifact(
+    db: AsyncSession, agent_id: Any, user_id: Any, vertical: str
+) -> tuple[Any | None, dict[str, Any] | None]:
+    """The user's most recent completed run for *agent_id* authored for *vertical*,
+    as ``(run, parsed)``; ``(None, None)`` when there is none
+    (:func:`_recent_vertical_artifacts`).
+    """
+    found = await _recent_vertical_artifacts(db, agent_id, user_id, vertical, 1)
+    return found[0] if found else (None, None)
 
 
 async def _ai_lock_status(db: AsyncSession, agent: Agent) -> str | None:

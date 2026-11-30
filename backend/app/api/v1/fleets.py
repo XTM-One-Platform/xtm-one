@@ -201,7 +201,7 @@ from app.services.fleet_doc_on_create import (
     schedule_pending_sections,
 )
 from app.services.fleet_flow import build_fleet_flow
-from app.services.fleet_reset import reset_builtin_fleet
+from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, reset_builtin_fleet
 from app.services.fleet_runs import fleet_cost
 from app.services.fleet_views import (
     HealthFleetStarts,
@@ -3213,9 +3213,6 @@ async def unset_fleet_automations(
     return await _control_response(db, fleet, outcome.changed)
 
 
-RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
-
-
 @router.post("/{fleet_id}/reset", response_model=FleetResetResponse)
 async def reset_fleet_to_factory(
     fleet_id: str,
@@ -3301,10 +3298,11 @@ ENABLE_RUN_AS_ADMIN_ONLY = "Only an administrator can pick another user for the 
 ENABLE_RUN_AS_UNKNOWN = "run_as_user_id does not reference an active user"
 
 
-async def _enable_run_as(db: AsyncSession, user: User, raw: str | None) -> uuid.UUID:
-    """The run-as of Enable fleet: the caller by default; another active user, an administrator's choice."""
+async def _enable_run_as(db: AsyncSession, user: User, raw: str | None) -> uuid.UUID | None:
+    """A run-as of Enable fleet, checked: None when not given (never the caller by default, #2650);
+    the caller, or another active user as an administrator's choice."""
     if not raw:
-        return user.id
+        return None
     run_as = parse_uuid(raw, label="run_as_user_id")
     if run_as == user.id:
         return run_as
@@ -3334,14 +3332,27 @@ async def enable_fleet_automations(
     off (422), when nothing is off or during an emergency stop (409). ``dry_run`` answers
     the plan, writes nothing."""
     fleet = await _controllable_fleet(db, user, fleet_id, "enable the automations of")
+    from app.services.module_run_as import MODULES
+
     run_as = await _enable_run_as(db, user, body.run_as_user_id)
+    by_module: dict[str, uuid.UUID] = {}
+    for module, raw in (body.run_as_by_module or {}).items():
+        if module not in MODULES:
+            raise HTTPException(
+                status_code=422, detail=f"run_as_by_module: {module} is not opencti, openaev or opencrq"
+            )
+        chosen = await _enable_run_as(db, user, raw)
+        if chosen is not None:
+            by_module[module] = chosen
     picked = (
         None
         if body.assignment_ids is None
         else [parse_uuid(raw, label="assignment_ids") for raw in dict.fromkeys(body.assignment_ids)]
     )
     try:
-        plan = await plan_fleet_enable(db, fleet, run_as_user_id=run_as, assignment_ids=picked)
+        plan = await plan_fleet_enable(
+            db, fleet, run_as_user_id=run_as, assignment_ids=picked, run_as_by_module=by_module
+        )
     except FleetActionRefusedError as exc:
         raise _refused(exc) from None
     changed = plan.changed
@@ -3359,7 +3370,13 @@ async def enable_fleet_automations(
     if not body.dry_run:
         try:
             outcome = await enable_fleet(
-                db, fleet, actor=user, run_as_user_id=run_as, assignment_ids=picked, request=request
+                db,
+                fleet,
+                actor=user,
+                run_as_user_id=run_as,
+                assignment_ids=picked,
+                request=request,
+                run_as_by_module=by_module,
             )
         except FleetActionRefusedError as exc:
             raise _refused(exc) from None
@@ -3374,7 +3391,8 @@ async def enable_fleet_automations(
             summary=f"Enabled {outcome.changed} automation(s) of fleet '{fleet.name}'",
             details={
                 **fleet_control_audit_details(outcome, fleet.id),
-                "run_as_user_id": str(run_as),
+                "run_as_user_id": str(run_as) if run_as else None,
+                "run_as_by_module": {m: str(u) for m, u in by_module.items()},
                 "partial": picked is not None and outcome.changed < len(plan.items),
             },
             request=request,
@@ -3388,7 +3406,10 @@ async def enable_fleet_automations(
     return FleetEnableResponse(
         fleet_id=str(fleet.id),
         dry_run=body.dry_run,
-        run_as_user_id=str(run_as),
+        run_as_user_id=str(run_as) if run_as else None,
+        run_as_by_module={m: str(u) for m, u in by_module.items()},
+        modules=plan.modules,
+        unchosen=plan.unchosen,
         changed=changed,
         ready=plan.ready,
         missing=plan.missing,
@@ -3756,7 +3777,7 @@ async def get_ctem_loop_setup_status(
     from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
-    from app.services.organization_context import current_version, parse_profile, software_profile
+    from app.services.organization_context import current_version, parse_profile, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
@@ -3764,11 +3785,12 @@ async def get_ctem_loop_setup_status(
     saved = await current_version(db)
     profile = parse_profile(saved.profile) if saved is not None else None
     # #1495: the software count is the Software entities' (synced or typed), the profile rows before any.
-    software = (await software_profile(db))[1].software if saved is not None else []
+    # Counted without hydrating the asset records (#3164): they never change the software.
+    software = await software_count(db, saved)
     profile_facts = status_mod.ProfileFacts(
         saved=saved is not None,
         primary_assets=len(profile.primary_assets) if profile else 0,
-        software=len(software),
+        software=software,
         ticketing_target=bool(profile and profile.ticketing.integration),
         scope_min_criticality=profile.prioritization_policy.scope_min_criticality if profile else "",
     )

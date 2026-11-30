@@ -347,6 +347,14 @@ def _health_findings_open_on_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _ctem_exclusions_read_fresh() -> None:
+    """Every test reads the CTEM source exclusions afresh: the recorders' cache (#2583 point 7) never leaks between tests."""
+    from app.services.ctem_signal_sources import forget_exclusions
+
+    forget_exclusions()
+
+
+@pytest.fixture(autouse=True)
 def _agents_in_no_fleet(monkeypatch):
     """Keep the coordination scope's fleet read out of the unit suite.
 
@@ -832,6 +840,24 @@ def _reset_attachment_cache():
     _forget_attachment_memos()
     yield
     _forget_attachment_memos()
+
+
+@pytest.fixture(autouse=True)
+def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the inventory read behind an OpenAEV asset-group id out of the unit suite (#2714).
+
+    ``get_openaev_asset_group`` first asks the organization inventory whether the id
+    is an inventory row synced from OpenAEV (``group_source_id``), through the database.
+    A unit test has none: the read could only wait on a refused connection. It answers
+    "not an inventory id" here; the tests OF the mapping call the real one on a scratch
+    database or patch their own.
+    """
+    from app.services import organization_inventory_query
+
+    async def not_an_inventory_id(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(organization_inventory_query, "group_source_id", not_an_inventory_id)
 
 
 @pytest.fixture(autouse=True)

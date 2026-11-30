@@ -37,11 +37,12 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_case_audit as audit
@@ -223,6 +224,8 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["assets"] = list(issue.assets)
     out["primary_assets"] = list(issue.primary_assets)
     out["inferred_primary_assets"] = list(issue.inferred_primary_assets)
+    out["scope_kinds"] = list(issue.scope_kinds)
+    out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -232,6 +235,9 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["assets"] = tuple(data.get("assets") or ())
     data["primary_assets"] = tuple(data.get("primary_assets") or ())
     data["inferred_primary_assets"] = tuple(data.get("inferred_primary_assets") or ())
+    data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
+    data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
+    data["assets_not_in_inventory_more"] = int(data.get("assets_not_in_inventory_more") or 0)
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
@@ -389,11 +395,35 @@ async def viewer_view(
     """
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
+    if members:
+        view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
     async with timed("signals"):
         signals = await signal_members(db, user_id) | await source_signal_members(db, seen)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
+
+
+async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: list[str]) -> ViewerView:
+    """*view* with the facts of the signal members of *members* it lacks, read now (#2839).
+
+    A signal's facts (CVE, scores, assets, first seen) live in ``view.issues``, filled when the view
+    was built: a signal that joined the case after that (a cached or an older generation's view)
+    would render empty. The missing ones are read fresh into a copy; the cached view is never
+    changed, and nothing is read when no signal member is missing.
+    """
+    prefix = f"{SIGNAL_SOURCE}:"
+    missing = [m for m in members if m.startswith(prefix) and m not in view.issues]
+    if not missing:
+        return view
+    from app.services import ctem_cases_source as source
+
+    async with timed("signal-facts"):
+        fresh = await source.signal_member_issues(db, user_id, [m[len(prefix) :] for m in missing])
+    if not fresh:
+        return view
+    read = {issue.member_id: issue for issue in fresh}
+    return replace(view, issues={**view.issues, **read}, open_ids=view.open_ids | set(read))
 
 
 def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
@@ -403,10 +433,13 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     source reader recorded it from an OpenAEV issue (``evidence.source_issue``): a listener delivery
     names a scenario or a run, which carries its own ``platform_url`` instead.
     """
+    from app.services.ctem_signals import module_entity_id
+
     external_id = (signal.source_external_id or "").strip() or None
     provider = (signal.source_provider or "").lower()
     if provider == "opencti":
-        return external_id
+        # A composite dedupe key (path 11: <OpenCTI id>:<organization id>) pivots to the OpenCTI id alone.
+        return module_entity_id(provider, external_id, evidence)
     if provider in ("openaev", "openbas") and evidence.get("source_issue"):
         return external_id
     return None
@@ -459,13 +492,27 @@ async def signal_details(db: Any, members: set[str]) -> dict[str, dict[str, Any]
     try:
         # The columns a row names, never whole ORM objects (#2232): every case-bound signal is read
         # on each list read, and building thousands of tracked instances blocked the event loop.
-        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS)).where(CtemSignal.id.in_(ids))
+        # The evidence keys a row reads, never the whole evidence JSON (#3164): every case-bound
+        # signal is read on each list read, and the evidence of a signal runs to kilobytes.
+        evidence = [CtemSignal.evidence[key].as_string().label(f"evidence_{key}") for key in _DETAIL_EVIDENCE_KEYS]
+        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS), *evidence).where(
+            CtemSignal.id.in_(ids)
+        )
         rows = (await db.execute(query)).all()
     except Exception:
         logger.info("CTEM cases: signal details unreadable", exc_info=True)
         return {}
     with timed_sync("signal-details"):
-        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(s) for s in rows}
+        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(_with_read_evidence(s)) for s in rows}
+
+
+def _with_read_evidence(row: Any) -> Any:
+    """*row* with ``evidence`` rebuilt from the keys :func:`signal_details` selected (a whole row as it is)."""
+    if getattr(row, "evidence", None) is not None or not hasattr(row, "_mapping"):
+        return row
+    read = {key: value for key in _DETAIL_EVIDENCE_KEYS if (value := getattr(row, f"evidence_{key}", None))}
+    fields = {name: getattr(row, name) for name in _DETAIL_COLUMNS}
+    return SimpleNamespace(**fields, evidence=read)
 
 
 #: The ``CtemSignal`` columns :func:`signal_detail` reads.
@@ -478,9 +525,11 @@ _DETAIL_COLUMNS = (
     "lens",
     "source_provider",
     "source_external_id",
-    "evidence",
     "first_seen_at",
 )
+
+#: The ``CtemSignal.evidence`` keys :func:`signal_detail` reads (the pivot link and the module id).
+_DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 
 
 #: Issue ids per ``IN`` list of the source signal read (#1986): far under every engine's parameter cap.
@@ -626,6 +675,8 @@ async def _stale_view(
     view = await _older_view(client, user_id, vertical, generation)
     if view is None or _age_seconds(view) > VIEW_TTL_SECONDS:
         return None
+    # A signal member is not judged by the older view (#2839): it may have joined the case after it,
+    # so its facts are absent there; :func:`viewer_view` reads the missing ones fresh.
     product = [m for m in members if not m.startswith(f"{SIGNAL_SOURCE}:")]
     if not all(m in view.issues or m in view.unavailable for m in product):
         return None
@@ -976,6 +1027,25 @@ def _visible_issue(
         if issue is not None:  # #2396: the primary assets its gate decision reached, which the case counts
             out["primary_assets"] = list(issue.primary_assets)
             out["primary_asset_links"] = primary_asset_links(issue)
+            # #2635: the inventory assets its gate decision matched, so the case lists and counts them.
+            if issue.assets:
+                out["assets"] = list(issue.assets)
+            # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
+            if issue.assets_not_in_inventory:
+                out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
+            if issue.assets_not_in_inventory_more:
+                out["assets_not_in_inventory_more"] = issue.assets_not_in_inventory_more
+            # #2755: the CVE facts its enrichment read, so the case's CVE rollups agree with its aggregates.
+            if issue.cve:
+                out.update(
+                    {
+                        "cve": issue.cve,
+                        "kev": issue.kev,
+                        "kev_cves": list(issue.kev_cves),
+                        "cvss": issue.cvss,
+                        "epss": issue.epss,
+                    }
+                )
         return out
     if issue is None:  # seen before, its product does not answer now
         return {"source": row.source, "external_id": row.external_id, "open": row.open, "details_unavailable": True}
@@ -1157,7 +1227,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
-    unverified = version_match.unverified_reason(details)
+    # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
+    unverified = version_match.unverified_reason(details, case.validations)
     return {
         "id": str(case.id),
         "title": case.title,
@@ -1181,7 +1252,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
             "loop severity" if case.severity in SEVERITY_PRIORITY else "default policy, on the issues you can see"
         ),
         "issue_count": len(rows),
-        "open_issue_count": sum(1 for r in rows if r.open),
+        # A closed case works none of its members (#2675): those the source still reports open are
+        # counted apart, open at source under a case closed by decision, never as open issues.
+        "open_issue_count": 0 if case.state in CLOSED_STATES else sum(1 for r in rows if r.open),
+        "open_at_source_count": sum(1 for r in rows if r.open) if case.state in CLOSED_STATES else 0,
         "restricted_count": len(rows) - len(visible),
         # The open members read without their details, and whether the detail aggregates are
         # therefore unknown for this viewer (null, never 0).
@@ -1196,6 +1270,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "primary_asset_count": agg["primary_asset_count"],
         "inferred_primary_asset_count": agg["inferred_primary_asset_count"],
         "primary_asset_basis": PRIMARY_ASSET_BASIS,
+        # #2635: no asset and no primary asset matched: what put the case in scope (scope source kinds).
+        "opened_on": agg["opened_on"],
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
         "max_epss": agg["max_epss"],
@@ -1243,7 +1319,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     # A threat package's Grouping and coverage go to a viewer who reads OpenCTI only (#1115).
     # A validation scenario's name and OpenAEV link go to a viewer who reads OpenAEV only (#2468).
     hidden = (
-        (row.kind == "treatment_plan" and not view.opencrq)
+        (row.kind in ("treatment_plan", "risk") and not view.opencrq)
         or (row.kind == "threat_package" and not view.opencti)
         or (row.kind == "scenario" and not view.openaev)
     )
@@ -1355,6 +1431,65 @@ def treatment_plan_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[st
     if not view.opencrq:
         return {"restricted": True, "at": plan["at"]}
     return {**plan, "restricted": False}
+
+
+def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """The case's expected loss as risk quantification read it (#3068), from its ``risk`` events.
+
+    ``before`` is the first figure recorded before any treatment (the oldest ``priced`` or ``planned``
+    record), ``planned`` the newest plan's simulated after, ``after`` the newest re-priced figure once
+    the re-test passed; ``avoided`` is ``before - after`` when both are known in one currency. A
+    record in another currency than the first is left out, never added across currencies.
+    """
+    rows = sorted(
+        (e for e in events if e.kind == "risk" and e.at is not None and e.evidence),
+        key=lambda e: e.at,
+    )
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            record = json.loads(row.evidence or "{}")
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append({**record, "at": row.at.isoformat()})
+    if not records:
+        return None
+    currency = records[0].get("currency")
+    same = [r for r in records if r.get("currency") == currency]
+    before = next((r["expected_loss_before"] for r in same if r.get("expected_loss_before") is not None), None)
+    planned = next(
+        (r for r in reversed(same) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    repriced = next(
+        (r for r in reversed(same) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    after = repriced["expected_loss_after"] if repriced else None
+    newest = same[-1]
+    return {
+        "currency": currency,
+        "scenario_id": newest.get("scenario_id"),
+        "scenario_url": next((r["scenario_url"] for r in reversed(same) if r.get("scenario_url")), None),
+        "plan_id": next((r["plan_id"] for r in reversed(same) if r.get("plan_id")), None),
+        "expected_loss_before": before,
+        "expected_loss_planned": planned["expected_loss_after"] if planned else None,
+        "expected_loss_after": after,
+        "loss_avoided": before - after if before is not None and after is not None else None,
+        "repriced_at": repriced["at"] if repriced else None,
+        "history": same,
+    }
+
+
+def risk_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[str, Any] | None:
+    """The case's risk figures as this viewer may read them (#3068): to a viewer who reads OpenCRQ only."""
+    risk = risk_of(events)
+    if risk is None:
+        return None
+    if not view.opencrq:
+        return {"restricted": True}
+    return {**risk, "restricted": False}
 
 
 def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
@@ -1568,11 +1703,17 @@ def hydrate(
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
+        # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
+        "assets_not_in_inventory": case_assets.not_in_inventory(issues),
+        # ...and how many more past the caps, so the list's total stays true (#2890).
+        "more_assets_not_in_inventory": case_assets.more_not_in_inventory(issues),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
         "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),
         "attack_path": attack_path_for(case, view),
         "treatment_plan": treatment_plan_for(events, view),
+        # Expected loss before, planned, after and avoided, in the currency read (#3068).
+        "risk": risk_for(events, view),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         "scenario": case_scenario.scenario_for(events, view),
     }

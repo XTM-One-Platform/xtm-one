@@ -18,7 +18,7 @@ import { Icon } from "@filigran/design-system";
 import { useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { SourceBadge } from "@/components/ui/source-badge";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
@@ -59,6 +59,12 @@ const STATUS_LABEL: Record<LoopStageView["status"], string> = {
  * the scenario that regressed or the run that proved a path).
  */
 const SOURCE_LINK_KEYS = ["link", "platform_url"] as const;
+
+/** Evidence keys that are the source object's id for the pivot (path 11 `opencti_id`), not a fact. */
+const SOURCE_ID_KEYS = ["opencti_id"] as const;
+
+/** Machine provenance of a signal raised again from the stored baseline (#2815): kept for the audit, never a fact on screen. */
+const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at"] as const;
 
 /** The link to the source object a signal's evidence carries, if any. */
 export function signalSourceLink(evidence: Record<string, unknown> | null | undefined): string | undefined {
@@ -113,9 +119,30 @@ export function signalRuleFacts(
   return facts;
 }
 
-/** The name of a signal's source: a CTEM product, else the integration's own name (Aikido Security), else its key. */
-export function signalProviderName(provider: string): string {
+/**
+ * The name of a signal's source: a built-in source translated (Manual), a CTEM product, else the
+ * integration's own name (Aikido Security), else the free text the source was recorded with.
+ */
+export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
+  const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
+  if (builtIn) return t_i18n(builtIn);
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
+}
+
+/**
+ * The chip phrase of a built-in source on the case page (#2972, UX round 1 B1): "Manual" is a
+ * common word, so it never fills "From {source}" (which would read "From Manual"). @i18n-keys
+ */
+const BUILT_IN_SIGNAL_SOURCE_PHRASE = { manual: "Recorded manually", api: "From the API" } as const;
+
+/**
+ * Where a signal came from, as a chip phrase: the built-in phrase (Recorded manually), else
+ * "From {source}" with the source's name (From OpenCTI, From red team notes).
+ */
+export function signalSourcePhrase(provider: string, t_i18n: (s: string, values?: Record<string, string>) => string): string {
+  const builtIn = (BUILT_IN_SIGNAL_SOURCE_PHRASE as Record<string, string>)[provider];
+  if (builtIn) return t_i18n(builtIn);
+  return t_i18n("From {source}", { source: signalProviderName(provider, t_i18n) });
 }
 
 /** The Aikido finding types in words (CTEM-25-UI). @i18n-keys */
@@ -318,11 +345,11 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
       label: t_i18n("Connector sync"),
       value: fact.sync.latest !== null && fact.sync.previous !== null
         ? t_i18n("{kind}: {latest, plural, one {# row} other {# rows}} after {previous}; its findings stay open", {
-          kind: signalProviderName(fact.sync.kind),
+          kind: signalProviderName(fact.sync.kind, t_i18n),
           latest: fact.sync.latest,
           previous: fact.sync.previous,
         })
-        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind) }),
+        : t_i18n("{kind}: emptied; its findings stay open", { kind: signalProviderName(fact.sync.kind, t_i18n) }),
     });
     if (fact.lastEvidence) rows.push({ label: t_i18n("Last sync"), value: day(fact.lastEvidence) });
     return rows;
@@ -336,7 +363,7 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
     value: fact.sources.length > 0
       ? fact.sources
         .map((s) => {
-          const origin = signalProviderName(s.origin);
+          const origin = signalProviderName(s.origin, t_i18n);
           return s.lastSeen ? t_i18n("{origin}, last reported {date}", { origin, date: day(s.lastSeen) }) : origin;
         })
         .join("; ")
@@ -555,7 +582,7 @@ function FactBlock({ title, rows, testId }: { title: string; rows: FactRow[]; te
 function useSignalFacts(signal: CtemSignal) {
   const { t_i18n, intl } = useFormatter();
   const link = safeExternalUrl(signalSourceLink(signal.evidence));
-  const provider = signalProviderName(signal.source.provider);
+  const provider = signalProviderName(signal.source.provider, t_i18n);
   const moduleUrls = useModuleBaseUrls();
   // No link in the evidence: the OpenCTI entity the signal names, by its id (#1357); an OpenAEV
   // delivery carries its own platform_url, any other source has no module page.
@@ -576,6 +603,8 @@ function useSignalFacts(signal: CtemSignal) {
   ];
   const evidence = Object.entries(signal.evidence ?? {})
     .filter(([key]) => !(SOURCE_LINK_KEYS as readonly string[]).includes(key))
+    .filter(([key]) => !(SOURCE_ID_KEYS as readonly string[]).includes(key))
+    .filter(([key]) => !(INTERNAL_EVIDENCE_KEYS as readonly string[]).includes(key))
     .filter(([key]) => !shownKeys.includes(key))
     .map(([key, value]) => ({ key, value: evidenceText(value) }))
     .filter((row) => row.value);
@@ -583,7 +612,7 @@ function useSignalFacts(signal: CtemSignal) {
   const day = (iso: string) => formatDayIntl(intl, iso);
   const source: ReactNode = link ? (
     <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 align-top text-accent hover:underline">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <Icon name="external-link" size={16} className="shrink-0" />
       <span className="sr-only">{t_i18n("Open the source")}</span>
     </a>
@@ -591,12 +620,12 @@ function useSignalFacts(signal: CtemSignal) {
     // On the top of the line box, the 24 px pivot pulled into the 16 px line: the value stays on its
     // label's line and the row keeps its height (UX r1 B2 on #1358).
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 align-top">
-      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" />
+      <SourceBadge source={signal.source.provider} label={provider} testId="ctem-signal-source" markUnknown />
       <ModulePivotLink
         className="-my-1"
         module={pivotModule}
         baseUrl={pivotModule ? moduleUrls[pivotModule] : null}
-        id={signal.source.external_id}
+        id={signal.source.entity_id ?? signal.source.external_id}
         iconOnly
         testId="ctem-signal-source-pivot"
       />
@@ -740,13 +769,13 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
   const stages = signalLoop(signal);
   const caseLink = signalCaseLink(signal.case_id, currentCaseId);
   const formatDay = (iso: string) => formatDayIntl(intl, iso);
-  const next = nextStepSentence(signal.decision, t_i18n, formatDay);
+  const next = nextStepSentence(signal.decision, t_i18n, formatDay, signal.unmatched_retention_days);
   return (
     <ol className="flex min-w-0 flex-col" aria-label={t_i18n("Loop stages")} data-testid="ctem-loop-stages">
       {stages.map((stage, index) => {
         const here = stage.status === "current" || stage.status === "stopped" || stage.status === "parked";
         // #874 S2: the reconcile and scope gates are drawn as steps with their decision, reason and next step.
-        const gate = gateStep(stage.key, stage.status, signal.state, signal.decision, t_i18n, formatDay);
+        const gate = gateStep(stage.key, stage.status, signal.state, signal.decision, t_i18n, formatDay, signal.unmatched_retention_days);
         return (
           <li
             key={stage.key}

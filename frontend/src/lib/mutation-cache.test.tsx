@@ -6,14 +6,14 @@ import { useMutation } from "@tanstack/react-query";
 
 import { testQueryClient, withProviders } from "@/testing/providers";
 
-function settle(meta: Record<string, unknown> | undefined, outcome: "succeeds" | "fails") {
+function settle(meta: Record<string, unknown> | undefined, outcome: "succeeds" | "fails", detail?: unknown) {
   const client = testQueryClient({ appMutationCache: true });
   client.setQueryData(["exposure", "agent-1"], { shared: 0 });
   const { result } = renderHook(
     () =>
       useMutation({
         meta,
-        mutationFn: () => (outcome === "succeeds" ? Promise.resolve("ok") : Promise.reject(new Error("Refused by the server"))),
+        mutationFn: () => (outcome === "succeeds" ? Promise.resolve("ok") : Promise.reject(Object.assign(new Error("Refused by the server"), { status: 422, detail }))),
       }),
     { wrapper: withProviders(client) },
   );
@@ -44,6 +44,12 @@ describe("createAppMutationCache", () => {
 
   it("stays quiet for a mutation whose callers toast the failure themselves", async () => {
     const { run } = settle({ suppressGlobalErrorToast: true }, "fails");
+    await run();
+    expect(screen.queryByText("Refused by the server")).toBeNull();
+  });
+
+  it("stays quiet for a refused media fallback, said under its Settings field (#3020)", async () => {
+    const { run } = settle(undefined, "fails", { code: "fallback_is_default", kind: "speech", model: "tts-1" });
     await run();
     expect(screen.queryByText("Refused by the server")).toBeNull();
   });

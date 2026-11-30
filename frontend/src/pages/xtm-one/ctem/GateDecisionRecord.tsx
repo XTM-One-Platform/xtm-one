@@ -18,6 +18,7 @@ import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Link, type IconName } from "@filigran/design-system";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
+import type { GateApplyingPhase } from "./gate-applying";
 import type {
   CtemCaseEvent,
   CtemCaseGateRecipient,
@@ -26,7 +27,9 @@ import type {
   CtemCaseState,
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
+import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CASE_EVENT_LABEL } from "./case-events";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
@@ -251,7 +254,7 @@ function Field({
 }) {
   return (
     <div className={wide ? "flex min-w-0 flex-col gap-1 sm:col-span-2" : "flex min-w-0 flex-col gap-1"} data-testid={testId}>
-      <dt className="flex items-center gap-1.5 content-compact text-default-secondary">
+      <dt className="flex items-center gap-1.5 content-compact text-default-secondary" data-icon={icon}>
         <CaseIcon name={icon} />
         {label}
       </dt>
@@ -277,9 +280,15 @@ export function GateDecisionRecord({
   record,
   title,
   byLabel,
+  applying = null,
   testId = "ctem-gate-record",
 }: {
   record: CtemCaseGateRecord;
+  /**
+   * Answered on this page and not yet applied by the loop (#2746): its phase. No wait, deadline or waiting
+   * sentence; the chip reads "Being applied" (applying, timeout) or "Not applied" (failed run).
+   */
+  applying?: GateApplyingPhase | null;
   /** The gate's own title when the record stands alone (the History dialog); a card already titles it. */
   title?: string;
   /** Who answered when the record does not name them (gateAnswererName, or the analyst's mark in OpenCTI). */
@@ -287,6 +296,7 @@ export function GateDecisionRecord({
   testId?: string;
 }) {
   const { t_i18n, t_text, intl } = useFormatter();
+  const openDecision = useOpenCaseDecision();
   const when = (at: string | null) => (at ? intl.formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : null);
   const status = record.status;
   const chip = gateChipOf(record);
@@ -313,12 +323,24 @@ export function GateDecisionRecord({
   const nextGate = next?.kind === "gate" && next.from ? next.from : null;
   const nextState = next?.kind === "state" && next.to && next.to in CASE_STATE_LABEL ? (next.to as CtemCaseState) : null;
   const waiting = status === "waiting";
-  // A waiting gate opens its decision from the Asked step: nobody has decided it yet (UX round 4 on #1708, B8).
-  const showAsked = !passed && (!!record.asked_by_agent || !!askedOf || !!record.asked_at || (waiting && !!record.work_item_id));
-  const decisionLink = record.work_item_id ? (
-    <Field label={t_i18n("Decision")} icon={CASE_FACT_ICON.decision} testId={`${testId}-decision`}>
-      <Link asChild>
-        <RouterLink to={workItemPath(record.work_item_id)}>{t_i18n("Open the decision")}</RouterLink>
+  const stillWaits = waiting && !applying;
+  // A waiting gate is answered on its card in the page, never from a link in the Asked step: the page's
+  // "Waits for a decision" line holds the single way out when the card cannot render in place.
+  const showAsked = !passed && (!!record.asked_by_agent || !!askedOf || !!record.asked_at);
+  // On the case page the decision opens in a dialog over the case (#3021); elsewhere it links to the Work items screen.
+  // Either way it keeps the brand colour once visited.
+  const workItemId = record.work_item_id;
+  const decisionLink = workItemId ? (
+    // The label icon names the destination (UX round 1 on #3025, B1): a dialog over the case on the case page, a page away elsewhere.
+    <Field label={t_i18n("Decision")} icon={openDecision ? CASE_FACT_ICON.decisionInPlace : CASE_FACT_ICON.decision} testId={`${testId}-decision`}>
+      <Link asChild className={IN_APP_LINK_CLASS}>
+        {openDecision ? (
+          <button type="button" className="cursor-pointer text-left" onClick={() => openDecision(workItemId)}>
+            {t_i18n("Open the decision")}
+          </button>
+        ) : (
+          <RouterLink to={workItemPath(workItemId)}>{t_i18n("Open the decision")}</RouterLink>
+        )}
       </Link>
     </Field>
   ) : null;
@@ -339,9 +361,23 @@ export function GateDecisionRecord({
     <div className="flex min-w-0 flex-col gap-3" data-testid={testId} data-status={status} data-chip={chip}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {title && <span className="font-medium">{title}</span>}
-        <ToneBadge tone={GATE_CHIP_TONE[chip]} icon={<CaseIcon name={GATE_CHIP_ICON[chip]} />} data-testid={`${testId}-status`}>
-          {t_i18n(GATE_CHIP_LABEL[chip])}
-        </ToneBadge>
+        {applying && waiting ? (
+          // The same phase as the notice under it (UX round 1 on #2757, B1); an in-progress glyph, static, in the
+          // tone no final gate chip uses (B3): yellow is the waiting chip's alone.
+          applying === "failed" ? (
+            <ToneBadge tone="red" icon={<CaseIcon name="circle-alert" />} data-testid={`${testId}-status`} data-phase="failed">
+              {t_i18n("Not applied")}
+            </ToneBadge>
+          ) : (
+            <ToneBadge tone="yellow" icon={<CaseIcon name="loader-circle" />} data-testid={`${testId}-status`} data-phase={applying}>
+              {t_i18n("Being applied")}
+            </ToneBadge>
+          )
+        ) : (
+          <ToneBadge tone={GATE_CHIP_TONE[chip]} icon={<CaseIcon name={GATE_CHIP_ICON[chip]} />} data-testid={`${testId}-status`}>
+            {t_i18n(GATE_CHIP_LABEL[chip])}
+          </ToneBadge>
+        )}
         {statusAt && <span className="ml-auto whitespace-nowrap text-default-secondary">{when(statusAt)}</span>}
       </div>
       {showAsked && (
@@ -363,17 +399,16 @@ export function GateDecisionRecord({
               {when(record.asked_at)}
             </Field>
           )}
-          {status === "waiting" && wait && (
+          {stillWaits && wait && (
             <Field label={t_i18n("Waiting for")} icon={CASE_FACT_ICON.wait} testId={`${testId}-wait`}>
               <CaseFactChip icon={CASE_FACT_ICON.wait} tone="yellow">{wait}</CaseFactChip>
             </Field>
           )}
-          {status === "waiting" && record.deadline && (
+          {stillWaits && record.deadline && (
             <Field label={t_i18n("Deadline")} icon={CASE_FACT_ICON.deadline} testId={`${testId}-deadline`}>
               {when(record.deadline)}
             </Field>
           )}
-          {waiting && decisionLink}
         </Step>
       )}
       {!waiting && (answered || reason || wait || record.work_item_id) && (
@@ -438,6 +473,8 @@ export function GateDecisionRecord({
         </Step>
       )}
       {/* Two columns only for two facts: one fact alone spans the body (UX round 1 on #1708, B2). */}
+      {/* Being applied, the waiting sentences are no longer true (#2746): the notice under the record says what happens. */}
+      {!(applying && waiting) && (
       <dl className={nextSentence ? "grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2" : "grid grid-cols-1 gap-y-2"} data-testid={`${testId}-explain`}>
         <Field label={t_i18n("What it means")} icon={CASE_FACT_ICON.meaning} testId={`${testId}-meaning`}>
           {t_i18n(GATE_CHIP_MEANING[chip])}
@@ -448,6 +485,7 @@ export function GateDecisionRecord({
           </Field>
         )}
       </dl>
+      )}
       {answered && !record.recorded_on_case && (
         <p className="content-compact text-default-secondary" data-testid={`${testId}-pending`}>
           {t_i18n("Recorded on the case: pending")}

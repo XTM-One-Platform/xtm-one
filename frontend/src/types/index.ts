@@ -614,6 +614,8 @@ export interface AvailableModel {
 export interface MediaModelsInUse {
   image: AvailableModel | null;
   speech: AvailableModel | null;
+  /** The chat model failover tries first: the saved one, else the AI Gateway's marked one. */
+  fallback: AvailableModel | null;
 }
 
 /** Why a provider that lists its decision models offered what it did. */
@@ -779,6 +781,17 @@ export interface GeneralAssistantConfig {
   music_provider?: string | null;
   music_provider_id?: string | null;
   music_model?: string | null;
+  /** The fallback of each media kind: serves a generation once when its model fails; unset = the error. */
+  image_fallback_provider_id?: string | null;
+  image_fallback_model?: string | null;
+  /** Video's fallbacks, in order; Settings edits the first, a longer stored list is kept. */
+  video_fallback_models?: string[];
+  speech_fallback_provider_id?: string | null;
+  speech_fallback_model?: string | null;
+  /** A voice of the speech fallback; unset, its counterpart of the default voice, else its first voice. */
+  speech_fallback_voice?: string | null;
+  music_fallback_provider_id?: string | null;
+  music_fallback_model?: string | null;
   /** Lightweight LLM for evaluating mandatory transfer routing conditions. */
   routing_model: string | null;
   routing_provider_id: string | null;
@@ -1534,6 +1547,12 @@ export interface ManagedWebhook {
   assignment_id: string | null;
   webhook_url: string;
   created_at: string;
+  /** An organization webhook: `repo` is the organization login (#2822). */
+  org?: boolean;
+  /** With `with_status` (#2962): GitHub's newest delivery of the hook, its HTTP status, and whether GitHub answered. */
+  last_delivery_at?: string | null;
+  last_delivery_code?: number | null;
+  github_state?: "ok" | "missing" | "unreadable" | null;
 }
 
 interface ExtraFieldOption {
@@ -5443,6 +5462,10 @@ export interface ObservabilityConfig {
     workset_resolved_days: number;
     /** Finished assignment runs (Operations > Executions), from their completion. */
     assignment_run_days?: number;
+    /** CTEM signals discarded / on the watchlist / unmatched, from their last sighting (#2581, #2726). */
+    ctem_signal_discarded_days?: number;
+    ctem_signal_watchlist_days?: number;
+    ctem_signal_unmatched_days?: number;
   } | null;
   trace_store_payloads: boolean;
   last_aggregation_at: string | null;
@@ -5827,6 +5850,8 @@ export interface CtemFunnelLayer {
   reason?: string | null;
   /** The reachability split of the profile assets, on the Exposed layer (`services/asset_reachability.py`). */
   reachability?: CtemFunnelReachability | null;
+  /** Exposed (#2877): the count each evidence source finds alone (OpenAEV findings, the device inventory); they overlap, the count is their union. */
+  sources?: { findings?: number | null; inventory?: number | null } | null;
   /** Business impact (#1980): the primary assets reached and the inventory assets supporting them. */
   primary_assets?: number;
   supporting_assets?: number;
@@ -6022,7 +6047,7 @@ interface CtemBriefingFinding {
   detail?: string;
   recommendation?: string;
   severity: "critical" | "high" | "medium" | "low" | "info";
-  source: "opencti" | "openaev" | "both";
+  source: "opencti" | "openaev" | "both" | "ctem_case";
   /** Optional concrete source the agent cited: the specific OpenCTI/OpenAEV
    *  entity, with a deep link. May be absent (no single linkable source). */
   source_ref?: { label?: string; url?: string };
@@ -6527,6 +6552,8 @@ export interface WorkItemAsk {
   question: string;
   /** 2 to 4 plain lines for the reader, separated by line breaks (#776). */
   context?: string | null;
+  /** The whole context when the card's cap cut `context` (#2800): written by the platform, shown under "Full context". */
+  context_full?: string | null;
   options?: WorkItemAskOption[];
   /** The key of the option the agent recommends. */
   recommendation?: string | null;
@@ -6556,6 +6583,12 @@ export interface WorkItemCtemCase {
   id: string;
   title: string;
   state: string | null;
+  /** The case's priority as the case page shows it (#2876): critical, high, medium or low. */
+  priority?: string | null;
+  /** The loop severity, when the case has one (#2876). */
+  severity?: string | null;
+  /** The SLA due date, ISO 8601, when the case has one (#2876). */
+  sla_due_at?: string | null;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }
@@ -8316,6 +8349,8 @@ export interface Evaluation {
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
+  /** Bare models (#2508): the entry's prompt and files handed to a model, nothing else; never in `agent_ids`. */
+  external_subjects?: EvaluationExternalSubject[];
   /** Per-agent prediction extractors (#3290). Absent = score the raw output. */
   agent_extractors?: Record<string, ExtractorSpec> | null;
   agents: {
@@ -8418,16 +8453,46 @@ export interface MetricExclusion {
 }
 
 /** The mode an evaluation run executed in, as the run recorded it. */
-type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm";
+type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_model" | "imported";
+
+/** One entry an import of answers can answer (#2508), named by its dataset and position. */
+export interface AnswerSheetEntry {
+  dataset_id: string;
+  dataset_name: string;
+  position: number;
+  description: string | null;
+  input_prompt: string;
+  files: { id: string; filename: string }[];
+}
+
+/**
+ * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
+ * model of the evaluation: each entry's prompt and files, its own system prompt
+ * when set, no persona, tool, knowledge base or memory. Its system prompt and
+ * temperature are fixed at creation.
+ */
+export interface EvaluationExternalSubject {
+  id: string;
+  /** `imported_answers`: answers collected outside the platform, imported by hand; never run. */
+  kind: "bare_model" | "imported_answers";
+  name: string;
+  system_prompt: string | null;
+  /** `null`: the vendors' default, 1.0. */
+  temperature: number | null;
+  tags?: Record<string, string> | null;
+  is_baseline?: boolean;
+}
 
 export interface EvaluationRun {
   id: string;
   evaluation_id: string;
   evaluation_name: string;
-  /** The subject (#8257): an agent, or a flow (`flow_id`); `agent_name` names either. */
+  /** The subject (#8257, #2508): an agent, a flow (`flow_id`) or a bare model
+   *  (`external_subject_id`); `agent_name` names any of them. */
   agent_id: string | null;
   flow_id?: string | null;
-  subject_kind?: "agent" | "flow";
+  external_subject_id?: string | null;
+  subject_kind?: "agent" | "flow" | "external";
   agent_name: string;
   agent_slug: string;
   agent_user_name: string | null;
@@ -16846,6 +16911,8 @@ export interface HealthFinding {
 export interface HealthFindingList {
   items: HealthFinding[];
   total: number;
+  /** The tenant names the list's findings name (#2992): the Tenant filter's options; absent on an older backend. */
+  tenants?: string[];
 }
 
 /** What a Dismiss all or a Restore all changed, and the ids it left as they were. */

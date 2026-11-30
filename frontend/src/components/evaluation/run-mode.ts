@@ -29,6 +29,10 @@ export interface RecordedRunMode {
 export interface RunModeBadges {
   /** The run ran in LLM Only: only the persona and the entry reached the model. */
   llmOnly: boolean;
+  /** The run was a bare model's (#2508): only the entry reached the model. */
+  bareModel: boolean;
+  /** The run holds answers imported by hand (#2508): nothing ran on the platform. */
+  imported: boolean;
   /** Entries answered in LLM Only after their Full Loop run failed; only runs recorded while that fallback existed have any. */
   fallbackEntries: number;
 }
@@ -37,6 +41,8 @@ export function runModeBadges(run: RecordedRunMode): RunModeBadges {
   const fallbackEntries = run.fallback_entries ?? 0;
   return {
     llmOnly: run.execution_mode === "llm_only",
+    bareModel: run.execution_mode === "bare_model",
+    imported: run.execution_mode === "imported",
     fallbackEntries: Number.isFinite(fallbackEntries) && fallbackEntries > 0 ? fallbackEntries : 0,
   };
 }

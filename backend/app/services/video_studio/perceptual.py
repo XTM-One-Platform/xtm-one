@@ -126,6 +126,104 @@ def synthetic_voice(measured: Timbre, reference: Timbre | None = None) -> str | 
     return None
 
 
+# ── Accent ────────────────────────────────────────────────────────────────
+
+#: The bands a narration's voiceprint is read in: log-spaced from :data:`_PRINT_LOW_HZ` to :data:`_PRINT_HIGH_HZ`,
+#: where the vowels and consonants of an accent sit (formants, fricatives).
+_PRINT_BANDS = 24
+_PRINT_LOW_HZ = 100.0
+_PRINT_HIGH_HZ = 7000.0
+#: A narration's voiceprint this far (cosine distance) from the video's median one is another voice, whatever the
+#: spread. The print is a long-term spectrum, so it moves with the words said: fresh takes of one voice, one model,
+#: speed 1 and no style sit up to about 0.24 from their median, and the two halves of one take up to 0.28 apart
+#: (issue #3107); another pitch and vocal tract sits far past it (over 0.7 on the synthetic voices of the tests).
+MAX_PRINT_DISTANCE = 0.35
+#: Under this distance a narration is never a drift: a voice reading other words moves this much (median 0.14 over
+#: thirteen fresh takes of one voice, issue #3107).
+MIN_PRINT_DISTANCE = 0.12
+#: Past the median distance of the video's narrations by this many median absolute deviations, a drift.
+PRINT_SPREAD = 4.0
+#: A video needs this many narrations with a voiceprint to have a median to drift from.
+MIN_PRINTED = 3
+#: Under this many seconds of speech a voiceprint is read on too few frames for the spread rule: a short narration
+#: ("Meet Marguerite.") is judged by :data:`MAX_PRINT_DISTANCE` alone (issue #3087, reopened).
+MIN_SPREAD_SECONDS = 4.0
+
+
+def voiceprint(samples: Any, rate: int) -> tuple[float, ...] | None:
+    """A narration's voiceprint: the mean log energy of its voiced frames in :data:`_PRINT_BANDS` log-spaced bands,
+    centred (its loudness taken out) - the long-term spectrum a voice keeps across sentences and an accent moves.
+    ``None`` when nothing is voiced or the rate cannot carry :data:`_PRINT_HIGH_HZ`."""
+    from itertools import pairwise
+
+    import numpy as np
+
+    data = np.asarray(samples, dtype=np.float64).reshape(-1)
+    if rate <= 2 * _PRINT_HIGH_HZ or data.size < _FRAME:
+        return None
+    count = data.size // _FRAME
+    frames = data[: count * _FRAME].reshape(count, _FRAME) * np.hanning(_FRAME)
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+    energy = power.sum(axis=1)
+    voiced = (energy > energy.max() * _SILENCE) & (energy > _FRAME * _SILENCE)
+    if not voiced.any():
+        return None
+    freqs = np.fft.rfftfreq(_FRAME, 1.0 / rate)
+    edges = np.geomspace(_PRINT_LOW_HZ, _PRINT_HIGH_HZ, _PRINT_BANDS + 1)
+    mean = power[voiced].mean(axis=0)
+    bands = np.array([mean[(freqs >= lo) & (freqs < hi)].sum() for lo, hi in pairwise(edges)])
+    logged = np.log10(bands + 1e-12)
+    return tuple(round(float(v), 4) for v in logged - logged.mean())
+
+
+def _distance(a: Any, b: Any) -> float:
+    import numpy as np
+
+    x, y = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
+    norm = float(np.linalg.norm(x) * np.linalg.norm(y))
+    return 1.0 - float(x @ y) / norm if norm > 0 else 0.0
+
+
+def print_distances(prints: dict[str, Any]) -> dict[str, float]:
+    """``scene id -> cosine distance`` of each narration's voiceprint to the video's median voiceprint, the reference
+    :func:`accent_drift` judges against. Empty under :data:`MIN_PRINTED` voiceprints of one length."""
+    import numpy as np
+
+    kept = {sid: p for sid, p in prints.items() if p and len(p) == _PRINT_BANDS}
+    if len(kept) < MIN_PRINTED:
+        return {}
+    median = np.median(np.asarray(list(kept.values()), dtype=np.float64), axis=0)
+    return {sid: round(_distance(p, median), 4) for sid, p in kept.items()}
+
+
+def accent_drift(prints: dict[str, Any], durations: dict[str, float] | None = None) -> dict[str, float]:
+    """``scene id -> distance`` of each narration whose voiceprint drifts from the video's median voiceprint: past
+    :data:`MAX_PRINT_DISTANCE` (another voice), or past :data:`MIN_PRINT_DISTANCE` and :data:`PRINT_SPREAD` median
+    absolute deviations over the median distance (an outlier among takes of one voice reading other words). Empty
+    under :data:`MIN_PRINTED` voiceprints of one length. *durations* (seconds by scene id): a narration shorter than
+    :data:`MIN_SPREAD_SECONDS` is judged by the absolute ceiling alone."""
+    import numpy as np
+
+    distances = print_distances(prints)
+    if not distances:
+        return {}
+    values = np.asarray(list(distances.values()))
+    centre = float(np.median(values))
+    spread = float(np.median(np.abs(values - centre)))
+    lengths = durations or {}
+
+    def spread_judged(sid: str) -> bool:
+        seconds = lengths.get(sid)
+        return seconds is None or seconds >= MIN_SPREAD_SECONDS
+
+    return {
+        sid: round(d, 4)
+        for sid, d in distances.items()
+        if d > MAX_PRINT_DISTANCE
+        or (spread_judged(sid) and d > MIN_PRINT_DISTANCE and d > centre + PRINT_SPREAD * max(spread, 0.005))
+    }
+
+
 def stretched_speed(model: str | None, speed: float) -> str | None:
     """The advisory of a narration said at *speed* on a speech *model* that time-stretches; ``None`` otherwise."""
     if not model or model.strip().lower() not in TIME_STRETCHING_MODELS or speed >= MIN_STRETCH_SPEED:

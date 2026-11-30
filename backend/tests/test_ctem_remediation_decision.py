@@ -14,6 +14,13 @@ import pytest
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services import ctem_remediation_decision as rd
 
+#: Where each figure of the options below was read (#2935): a scenario run and two what-ifs.
+SOURCES = {
+    "cost": "treatment plan disable HTTP/2",
+    "expected_loss_before": "scenario run ingress outage",
+    "expected_loss_after": "what-if HTTP/2 off",
+}
+
 OPTIONS = [
     {
         "key": "A",
@@ -24,6 +31,7 @@ OPTIONS = [
         "time_to_apply": "2 h per cluster",
         "runbook": "disable-http2",
         "preapproved": True,
+        "sources": SOURCES,
     },
     {
         "key": "C",
@@ -32,6 +40,7 @@ OPTIONS = [
         "expected_loss_before": 19_600_000,
         "expected_loss_after": 150_000,
         "time_to_apply": "8 weeks",
+        "sources": SOURCES,
     },
 ]
 
@@ -111,7 +120,8 @@ def test_the_waiting_ask_is_a_unified_decision_with_figures() -> None:
         [],
         [{"key": "A"}],
         [{"key": "A", "label": "x"}, {"key": "a", "label": "y"}],
-        [{"key": "A", "label": "x", "cost": -1}],
+        [{"key": "A", "label": "x", "cost": -1, "sources": SOURCES}],
+        [{"key": "A", "label": "x", "cost": 1, "sources": "a scenario"}],
     ],
 )
 def test_bad_options_are_refused(options: list[dict[str, object]]) -> None:
@@ -127,3 +137,35 @@ def test_an_unknown_recommendation_is_refused() -> None:
 def test_preapproved_needs_a_runbook() -> None:
     (option,) = rd.parse_options([{"key": "A", "label": "x", "preapproved": True}])
     assert option.preapproved is False
+
+
+@pytest.mark.parametrize(
+    ("option", "reason"),
+    [
+        ({"key": "A", "label": "Revert to 0a1b2c3d4e5f"}, "hexadecimal id or SHA"),
+        ({"key": "A", "label": "Restore control 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e"}, "UUID"),
+        ({"key": "A", "label": "Patch", "time_to_apply": "by 2026-11-28T22:00Z"}, "machine timestamp"),
+        (
+            {"key": "A", "label": "Patch", "runbook": "rollback-0a1b2c3d4e5f", "preapproved": True},
+            "hexadecimal id or SHA",
+        ),
+    ],
+)
+def test_an_option_a_person_cannot_read_is_refused_with_its_reason(option: dict[str, object], reason: str) -> None:
+    """The card guard's reason reaches the agent before the case lock, on every path (#2899)."""
+    with pytest.raises(rd.DecisionInputError, match=reason):
+        rd.parse_options([option])
+
+
+def test_the_same_option_in_plain_words_is_accepted_and_builds_its_card() -> None:
+    parsed = rd.parse_options([{"key": "A", "label": "Revert to the last signed release"}])
+    ask = rd.decision_ask("Disable HTTP/2", parsed, "A", figures=True, reason="the gate waits (pin wait)")
+    assert ask["options"][0]["label"] == "Revert to the last signed release"
+
+
+def test_a_card_the_guard_refuses_is_a_decision_input_error() -> None:
+    """A case title holding an id makes the card unreadable: a refusal with the reason, not a plain ValueError (#2899)."""
+    with pytest.raises(rd.DecisionInputError, match="UUID"):
+        rd.decision_ask(
+            "Case 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e", _parsed(), "A", figures=True, reason="the gate waits"
+        )

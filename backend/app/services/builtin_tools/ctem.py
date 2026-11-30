@@ -27,7 +27,10 @@ keeps its own, so the group never offers the same function twice.
 One CTEM group (#2443): the former ``ctem_read`` (#1337) and ``ctem_repair``
 (#1778) groups are renamed into this one (``RENAMED_BUILTIN_GROUPS``). It serves
 the enriched ``get_ctem_case`` read (who opened it, why each empty section is
-empty) and the administrator read ``list_ctem_attack_surface_passes``. The
+empty), the administrator read ``list_ctem_attack_surface_passes`` and the
+administrator functions of ``ctem_admin.py`` (purge, passes now, evaluate,
+counts; #2830), and ``get_ctem_stage_assessment``, the acting person's stage
+assessments with their history (#2936). The
 inventory is read with the organization inventory functions (``search_assets``),
 not here.
 """
@@ -49,11 +52,20 @@ _SOURCE = f"builtin:{CTEM_GROUP}"
 
 
 def _names() -> tuple[str, ...]:
+    from .ctem_admin import CTEM_ADMIN_TOOL_NAMES
     from .ctem_cases import CTEM_CASE_TOOL_NAMES
     from .ctem_repair import PASSES_TOOL
     from .ctem_signals import CTEM_SIGNAL_TOOL_NAMES
+    from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 
-    return (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL)
+    return (
+        *CTEM_SIGNAL_TOOL_NAMES,
+        TRIAGE_TOOL,
+        *CTEM_CASE_TOOL_NAMES,
+        PASSES_TOOL,
+        *CTEM_ADMIN_TOOL_NAMES,
+        STAGE_ASSESSMENT_TOOL,
+    )
 
 
 def offers_ctem_tools(builtin_tool_ids: Any) -> bool:
@@ -94,6 +106,31 @@ def ctem_tools_for(
     return [d for d in defs if d.name not in carried], executor
 
 
+#: The CTEM reads the platform tools MCP server offers (#2911): no write, no administrator function.
+CTEM_MCP_READ_TOOLS: tuple[str, ...] = ("list_ctem_cases", "get_ctem_case", "list_ctem_signals")
+
+
+async def ctem_mcp_read_tools(db: Any, user: Any) -> tuple[list[ToolDefinition], CallableToolExecutor] | None:
+    """The CTEM reads of ``/mcp/xtm`` for *user* (#2911), ``None`` when they get none.
+
+    An agent of another instance reads a case or its signals through this
+    server instead of asking a CTEM agent over A2A. Offered in XTM One mode to
+    a caller with a CTEM right (administrator, ``view`` or ``decide``), the
+    check of the CTEM pages; each call renders through the caller's own source
+    read, as the case API does. Reads only: every other function of the group
+    is left out of the definitions and the executor.
+    """
+    from app.core.config import settings
+    from app.services import ctem_access
+
+    if settings.is_copilot_like or await ctem_access.level(db, user) is None:
+        return None
+    defs, executor = build_ctem_tools(user_id=str(user.id), agent_id="")
+    for name in {d.name for d in defs} - set(CTEM_MCP_READ_TOOLS):
+        executor.unregister(name)
+    return [d for d in defs if d.name in CTEM_MCP_READ_TOOLS], executor
+
+
 def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
@@ -111,13 +148,22 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         scope = None
 
     async def _triage(
-        action: str = "", ids: list[str] | None = None, state: str = "", trigger_path: str = "", dry_run: bool = False
+        action: str = "",
+        ids: list[str] | None = None,
+        state: str = "",
+        trigger_path: str = "",
+        dry_run: bool = False,
+        limit: int = 0,
+        cursor: str = "",
     ) -> str:
-        """Dismiss, restore or re-check signals, as ``POST /ctem-signals/triage`` (#1505), for the acting person."""
+        """Dismiss, restore or re-check signals, as ``POST /ctem-signals/triage`` (#1505), for the acting person.
+
+        One page per call (#2838): *limit* rows after *cursor*, decided within the call's deadline; the
+        answer's ``next_cursor`` continues the selection and ``truncated`` says rows are left.
+        """
         from app.core.database import async_session
         from app.services import ctem_access
         from app.services import ctem_scope_gate_store as scope_gate
-        from app.services import ctem_signals as signals
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -134,6 +180,11 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
             return "Give either ids or a filter (state, trigger_path)."
         if len(wanted) > scope_gate.MAX_BULK:
             return f"At most {scope_gate.MAX_BULK} signals at once."
+        if cursor:
+            try:
+                uuid.UUID(str(cursor))
+            except ValueError:
+                return "cursor must be the next_cursor a previous triage answered."
         try:
             async with async_session() as db:
                 primary = await get_primary(db)
@@ -153,27 +204,27 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
                 from .ctem_signals import reader_scope
 
                 whole, _block = await reader_scope(db, scope, agent_reach=True)
-                rows = await signals.select_signals(
+                actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
+                answer = await scope_gate.triage_page(
                     db,
                     organization_id=primary.id,
                     recorded_by=None if whole else str(user.id),
+                    action=action,
+                    actor=actor,
+                    evaluator_id=user.id,
                     ids=wanted or None,
                     state=state or None,
                     trigger_path=trigger_path or None,
-                    limit=scope_gate.MAX_BULK,
+                    limit=limit or scope_gate.TRIAGE_PAGE,
+                    cursor=cursor or None,
+                    dry_run=dry_run,
                 )
-                actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
                 if dry_run:
                     # Same selection and decisions, nothing written (#2341).
-                    outcomes: list[dict[str, Any]] = []
-                    counts = await scope_gate.triage(
-                        db, rows, action=action, actor=actor, evaluator_id=user.id, outcomes=outcomes
-                    )
                     await db.rollback()
-                    return _dump({"dry_run": True, "matched": len(rows), "counts": counts, "signals": outcomes})
-                counts = await scope_gate.triage(db, rows, action=action, actor=actor, evaluator_id=user.id)
-                await db.commit()
-                return _dump({"matched": len(rows), "counts": counts})
+                else:
+                    await db.commit()
+                return _dump(answer)
         except Exception:
             logger.warning("CTEM signal triage failed", exc_info=True)
             return "Error: the signals could not be triaged right now. Say so; do not guess the outcome."
@@ -195,6 +246,17 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     repair_defs, repair_exec = build_ctem_repair_tools(user_id=user_id)
     passes = next(d for d in repair_defs if d.name == PASSES_TOOL)
     executor.register(PASSES_TOOL, repair_exec.handler(PASSES_TOOL))  # type: ignore[arg-type]
+    # The administrator functions that run the loop end to end (#2830): purge, passes, evaluate, counts.
+    from .ctem_admin import build_ctem_admin_tools
+
+    admin_defs, admin_exec = build_ctem_admin_tools(user_id=user_id)
+    for name in (d.name for d in admin_defs):
+        executor.register(name, admin_exec.handler(name))  # type: ignore[arg-type]
+    # The stage assessments with their history, for a trend (#2936).
+    from .ctem_stage_assessment import STAGE_ASSESSMENT_TOOL, build_ctem_stage_assessment_tools
+
+    stage_defs, stage_exec = build_ctem_stage_assessment_tools(user_id=user_id)
+    executor.register(STAGE_ASSESSMENT_TOOL, stage_exec.handler(STAGE_ASSESSMENT_TOOL))  # type: ignore[arg-type]
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_scope_gate_store import TRIAGE_ACTIONS
@@ -202,8 +264,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
     triage = ToolDefinition(
         name=TRIAGE_TOOL,
         description=(
-            "Dismiss, restore or re-check CTEM signals by ids or filter; case-opening signals "
-            "are skipped. dry_run: preview only."
+            "Dismiss, restore or re-check CTEM signals by ids or filter (case-opening ones skipped); "
+            "dry_run previews. Paged by next_cursor."
         ),
         input_schema={
             "type": "object",
@@ -213,6 +275,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
                 "state": {"type": "string", "enum": list(SIGNAL_STATES)},
                 "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
                 "dry_run": {"type": "boolean"},
+                "limit": {"type": "integer", "maximum": 2000},
+                "cursor": {"type": "string"},
             },
             "required": ["action"],
         },
@@ -223,14 +287,18 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         triage,
         *(dataclasses.replace(d, source=_SOURCE) for d in case_defs),
         dataclasses.replace(passes, source=_SOURCE),
+        *admin_defs,
+        *stage_defs,
     ]
     return definitions, executor
 
 
 __all__ = [
     "CTEM_GROUP",
+    "CTEM_MCP_READ_TOOLS",
     "TRIAGE_TOOL",
     "build_ctem_tools",
+    "ctem_mcp_read_tools",
     "ctem_tools_for",
     "offers_ctem_tools",
 ]

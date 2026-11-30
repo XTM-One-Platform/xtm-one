@@ -21,7 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * the server validates every bound (422).
  */
 import { useId } from "react";
-import { CalendarClock, FlaskConical, Hourglass, Radio } from "lucide-react";
+import { CalendarClock, Hourglass, Radio } from "lucide-react";
 
 import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
@@ -414,28 +414,6 @@ export function DurationsBlock({ draft, editing, onChange }: BlockProps) {
         <NumberField label={t_i18n("Watch a switched-over flow")} info={t_i18n("How many days a flow is watched for a regression after it replaced its assignment, e.g. 14.")} unit={t_i18n("days")} value={draft.flow_watch_days} min={1} max={90} editing={editing} onChange={set("flow_watch_days")} />
         <NumberField label={t_i18n("Shadow pairs needed")} info={t_i18n("How many runs of the flow and its assignment side by side are needed before the switch is proposed, e.g. 10.")} unit={t_i18n("runs")} value={draft.flow_shadow_min_pairs} min={1} max={1000} editing={editing} onChange={set("flow_shadow_min_pairs")} />
       </div>
-    </div>
-  );
-}
-
-/** Level 2's switch (#8255). */
-export function DryRunBlock({ draft, editing, onChange }: BlockProps) {
-  const { t_i18n } = useFormatter();
-  return (
-    <div>
-      <BlockTitle
-        icon={FlaskConical}
-        title={t_i18n("Dry-run")}
-        hint={t_i18n("Every write of every Platform Health agent - memory, proposals, sandbox copies - is logged, not executed. Digests count what was logged.")}
-      />
-      <SwitchRow
-        title={t_i18n("Log every write instead of executing it")}
-        description={t_i18n("Use it to see what Platform Health would do before letting it act.")}
-        info={t_i18n("On: every write of every Platform Health agent is logged and not executed; digests count them. Off: Platform Health acts within its scope and budget.")}
-        checked={draft.dry_run}
-        editing={editing}
-        onToggle={(on) => onChange({ ...draft, dry_run: on })}
-      />
     </div>
   );
 }

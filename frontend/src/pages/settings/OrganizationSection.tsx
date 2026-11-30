@@ -53,6 +53,7 @@ import { OrganizationAiDraftDialog } from "./OrganizationAiDraftDialog";
 import { OrganizationAssetsImportDialog } from "./OrganizationAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
+import { type TicketingRefusal, ticketingRefusalOf, ticketingRefusalText } from "./organization-ticketing-refusal";
 import { primeOrganizationOnboarding } from "@/lib/organization-onboarding";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -215,7 +216,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const { data, isLoading } = useOrganizationContext();
   // In the reader's locale, as every date next to a DataTable (data-table-locale-dates gate).
   const savedAt = data?.created_at ? intl.formatDate(new Date(data.created_at), { dateStyle: "medium", timeStyle: "short" }) : "";
-  const save = useSaveOrganizationContext();
+  // Every refusal of the form's Save is said by the page (inline on its field or its own toast): no global toast (#2887 UX A1).
+  const save = useSaveOrganizationContext({ quietErrors: true });
   // #1752: a card saves its own fields alone (PATCH); the asset rows never travel with them.
   const patch = usePatchOrganizationContext();
   // The names a primary asset links to, read on the row APIs (#1752 slice 3b), never from the profile.
@@ -233,6 +235,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   // The exposure rows are checked live once a Save was refused for them (UX B3), and the API's refusal is drawn on its row.
   const [checkExposure, setCheckExposure] = useState(false);
   const [refusedIssue, setRefusedIssue] = useState<ExposureIssue | null>(null);
+  // The ticketing project the API refused (#2887 UX B1): drawn on the field in the reader's words until edited.
+  const [ticketingRefusal, setTicketingRefusal] = useState<TicketingRefusal | null>(null);
   // A score typed out of range blocks Save until fixed (UX B4).
   const [scoreInvalid, setScoreInvalid] = useState(false);
   // The element a missing-field chip asked for, focused once the form has rendered it enabled.
@@ -497,6 +501,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setListEdits({});
     setExposureEdit(null);
     setInvalidField(null);
+    setTicketingRefusal(null);
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
@@ -618,6 +623,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       return;
     }
     setInvalidField(null);
+    setTicketingRefusal(null);
     if (scoreInvalid) return;
     if (refuseBadRepositories()) return;
     // A ServiceNow table the CTEM case sync cannot write to is shown inline on the Record type
@@ -640,6 +646,13 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
       },
       onError: (err) => {
         // A refusal naming an exposure row or field is drawn on it, in the catalog's words; any other stays a toast.
+        const ticketing = ticketingRefusalOf(err);
+        if (ticketing) {
+          setTicketingRefusal(ticketing);
+          goToTab(tabOfField("ticketing"));
+          setFocusTarget(`${fieldId}-ticketing-project`);
+          return;
+        }
         const issue = exposureIssueFromRefusal(form, err.message);
         if (issue) {
           setRefusedIssue(issue);
@@ -1685,10 +1698,18 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                     ...ticketingIntegrations.map((integration) => ({ value: integration.id, label: integration.name })),
                   ]}
                   value={current.ticketing.integration || NO_VALUE}
-                  onValueChange={(value) => update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "" } })}
+                  onValueChange={(value) => {
+                    setTicketingRefusal(null);
+                    update({ ticketing: { integration: value === NO_VALUE ? "" : value, project: "" } });
+                  }}
                 />
               </SettingsField>
-              <SettingsField id={`${fieldId}-ticketing-project`} label={t_i18n("Ticketing project")} {...help("ticketing_project")}>
+              <SettingsField
+                id={`${fieldId}-ticketing-project`}
+                label={t_i18n("Ticketing project")}
+                {...help("ticketing_project")}
+                error={ticketingRefusal ? ticketingRefusalText(ticketingRefusal, t_i18n) : undefined}
+              >
                 {projectOptions.length > 0 ? (
                   <SearchableSelect
                     id={`${fieldId}-ticketing-project`}
@@ -1702,8 +1723,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                         : []),
                       ...projectOptions.map((project) => ({ value: project.id, label: project.name })),
                     ]}
+                    aria-invalid={ticketingRefusal ? true : undefined}
                     value={current.ticketing.project || NO_VALUE}
-                    onValueChange={(value) => update({ ticketing: { ...current.ticketing, project: value === NO_VALUE ? "" : value } })}
+                    onValueChange={(value) => {
+                      setTicketingRefusal(null);
+                      update({ ticketing: { ...current.ticketing, project: value === NO_VALUE ? "" : value } });
+                    }}
                   />
                 ) : (
                   <Input
@@ -1711,8 +1736,12 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                     aria-labelledby={settingsFieldLabelId(`${fieldId}-ticketing-project`)}
                     aria-describedby={settingsFieldHintId(`${fieldId}-ticketing-project`)}
                     placeholder="SEC"
+                    aria-invalid={ticketingRefusal ? true : undefined}
                     value={current.ticketing.project}
-                    onChange={(e) => update({ ticketing: { ...current.ticketing, project: e.target.value } })}
+                    onChange={(e) => {
+                      setTicketingRefusal(null);
+                      update({ ticketing: { ...current.ticketing, project: e.target.value } });
+                    }}
                   />
                 )}
               </SettingsField>

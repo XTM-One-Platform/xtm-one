@@ -40,10 +40,22 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   gate: "Gate",
   // The OpenCRQ treatment plan of the remediation decision (CTEM-18-UI, #1068).
   treatment_plan: "Attached the treatment plan",
+  // The expected loss priced, planned or re-priced in OpenCRQ (#3068).
+  risk: "Recorded the expected loss",
   // The OpenCTI Grouping and coverage of the review step (CTEM-16-UI, #1115).
   threat_package: "Drafted the threat package",
   // The OpenAEV scenario of the validation and its playability (#2468).
   scenario: "Recorded the validation scenario",
   // A fix applied through a bound integration under ctem.production_change (#2061).
   applied_change: "Applied a change through an integration",
+  // A fact scoping could not read, asked instead of a close (#2798).
+  evidence_request: "Asked for evidence",
 };
+
+/** The words of an evidence request's status (#2798). @i18n-keys */
+const EVIDENCE_REQUEST_STATUS_LABELS = {
+  open: "Evidence requested",
+  answered: "Evidence received",
+} as const;
+
+export const EVIDENCE_REQUEST_STATUS_LABEL: Readonly<Record<string, string>> = EVIDENCE_REQUEST_STATUS_LABELS;

@@ -28,6 +28,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/agents` (memory) | `v1/agent_memory.py` | Agent memory list + semantic search | Authenticated |
 | `/api/v1/agents/{agent_id}/a2a` | `v1/a2a_admin.py` | An agent's A2A exposure status (read-only) | Authenticated |
 | `/api/v1/agents/{agent_id}/a2a/partner-fleet-reads` | `v1/a2a_admin.py` | PUT: the partner fleet reads opt-in of the live exposure (#2202) | Authenticated |
+| `/api/v1/agents/{agent_id}/a2a/partner-owner-reads` | `v1/a2a_admin.py` | PUT: the partner owner reads opt-in of the live exposure (#2638), audited | Authenticated |
 | `/api/v1/skills`         | `v1/agent_skills.py`   | Agent skill CRUD, versions, packages (validate, import, export), refresh from URL, company-managed toggle | Authenticated (toggle: **Admin**) |
 | `/api/v1/prompts`        | `v1/prompts.py`        | Prompt CRUD, versions, export/import, company-managed toggle | Authenticated (toggle: **Admin**) |
 | `/api/v1/assignments`      | `v1/assignments.py`      | Assignment CRUD, manual trigger, runs, HITL respond/dismiss, follow-up, purge | Authenticated (`DELETE /runs/purge`, `POST /runs/cleanup-stale`: **Admin**) |
@@ -233,7 +234,7 @@ the call site.
 - `GET /settings/available-decision-models` — list the decision models (CLMs) the providers report, for the platform decision model picker; `listings` gives each listing provider's status (listed / empty / incomplete / failed / unavailable) so Settings says why one offered none
 - `GET /settings/available-video-models` — list all available video models: the Video Studio's listing (`router.list_video_models_for`), so a model its provider no longer serves is left out
 - `GET /settings/video-model-status` — why the video model chosen in Settings can no longer make a video (a retired model), if it cannot
-- `GET /settings/available-speech-models`, `GET /settings/speech-voices` — speech models and their voices
+- `GET /settings/available-speech-models`, `GET /settings/speech-voices` — speech models and their voices; `?usable_only=true` lists only the providers the caller may use (the video editor's picker, #3014)
 - `GET /settings/available-music-models` — the music generation models across providers (Eleven Music on ElevenLabs, Lyria on Gemini)
 - `GET /settings/general-assistant` — get general assistant config (model + system prompt)
 - `PUT /settings/general-assistant` — update general assistant config (**Admin**). `skill_ids`: enabled company-managed skills only (422 otherwise); null = the built-in General Assistant skills (`services/general_assistant_skills.py`)

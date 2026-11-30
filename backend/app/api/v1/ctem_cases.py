@@ -48,6 +48,7 @@ from app.services import ctem_cases_view as view_of
 from app.services import ctem_loop_measures as measures
 from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
+from app.services import ctem_version_match as version_match
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
 
@@ -105,6 +106,8 @@ class CaseSplit(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     issue_ids: list[str] = Field(min_length=1, max_length=500)
     reason: str | None = Field(default=None, max_length=1000)
+    #: Copy the loop context the source cases agree on to the new case (#3111).
+    inherit: bool = True
 
 
 class CaseMerge(BaseModel):
@@ -307,6 +310,9 @@ async def list_ctem_cases(
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
             version_history.with_asset_count(row, events)
+    # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
+    async with view_of.timed("catch-up"):
+        await case_routing.with_catch_up(db, rows)
     with view_of.timed_sync("visibility"):
         visibility = view_of.list_visibility(cases, view)
     async with view_of.timed("extras"):
@@ -440,6 +446,7 @@ async def split_ctem_case(
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
             events=pending,
+            inherit=body.inherit,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -478,6 +485,7 @@ async def merge_ctem_cases(
             source_ids=body.case_ids,
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
+            audit_user=user,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -770,6 +778,13 @@ async def get_ctem_case(
             _settings_of(case),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    from app.services import ctem_validation_scopes
+
+    # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
+    body["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
+    # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
+    async with view_of.timed("catch-up"):
+        await case_routing.with_catch_up(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
@@ -787,7 +802,9 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         # One resolved decision record per gate (#1518): the decision row joined with the gate events;
         # the waiting gate events of the history carry the same record in ``answer``.
         gate_records = await case_gates_view.gate_records(db, str(case.id), audit["history"], viewer_id=viewer_id)
-    return {**audit, "gates": gate_records}
+        # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
+        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id)
+    return {**audit, "gates": gate_records, "other_decisions": others}
 
 
 async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) -> dict[str, Any]:
@@ -820,7 +837,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         return {
             "assets": assets,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
-            "running_versions": _with_history(running, events),
+            # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
+            "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
             "affected_assets": affected,
         }
 

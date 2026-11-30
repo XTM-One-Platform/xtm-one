@@ -243,6 +243,8 @@ async def _image_call(monkeypatch, generate) -> Any:
     monkeypatch.setattr("app.services.file_storage.file_storage.upload", AsyncMock(return_value="generated/key"))
     monkeypatch.setattr("app.services.builtin_tools.media._own_session", lambda: _FakeOwnSession([]))
     monkeypatch.setattr("app.llm.images.asyncio.sleep", no_wait)
+    # No image fallback set (#3020): the provider's failure stands as it is said.
+    monkeypatch.setattr("app.llm.media_fallback.choice_for", AsyncMock(return_value=None))
     _, executor = await build_image_generation_tool(_ImageToolDB(), str(uuid.uuid4()), str(uuid.uuid4()))
     return await executor.execute_tool(
         ToolCall(id=str(uuid.uuid4()), name="generate_image", arguments={"prompt": "a desk, its screen solid green"})

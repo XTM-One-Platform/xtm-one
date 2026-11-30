@@ -45,7 +45,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import gate_answered_assignment
+from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
 
 ORCHESTRATOR = "opencti-pir-desk-orchestrator"
 TRIAGE_ANALYST = "opencti-pir-triage-analyst"
@@ -57,6 +57,11 @@ FLEET_NAME = "PIR intelligence desk"
 STATE_KEY = "opencti:pir-desk:state"
 #: Work-item key prefix of the approval items (indicator revocations).
 APPROVAL_PREFIX = "opencti:pir-desk:approval:"
+#: Work-item key prefix of an unfinished hunt package or detection set the orchestrator
+#: resumes itself (#2659): owned by it and taken by its "Follow-up due" inbox.
+FOLLOWUP_PREFIX = "opencti:pir-desk:followup:"
+#: The assignment that drains the follow-up items.
+FOLLOWUP_DUE = "Follow-up due"
 
 #: Existing OpenCTI agents the fleet works with; connected, never members.
 SHARED_AGENTS: tuple[str, ...] = (
@@ -73,6 +78,8 @@ SHARED_AGENTS: tuple[str, ...] = (
 #: Campaign) flagged in a PIR is the CTEM loop's one trigger, "Threat activity flagged in a PIR"
 #: (#1832): one owner per entity type, so one entity is never triaged twice.
 TRIGGER_ENTITY_TYPES: tuple[str, ...] = ("Report", "Vulnerability")
+#: #2583 point 3: a report containing (``object_refs``) an entity flagged in a PIR.
+REPORT_CONTAINED = "Report containing a PIR entity"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -224,6 +231,18 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
     },
 ]
 
+#: #2659: the step both triage prompts end with, so an unfinished package never becomes an
+#: item nobody owns.
+_UNFINISHED = (
+    "\nWhen the hunt package or the detections of a top threat cannot be finished in this run, "
+    "delegate the rest again now until it is done, at most 2 more times; when it still cannot be "
+    "finished, create one "
+    f"work item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, owner_agent_id "
+    "yourself, naming the staged draft, what is done and what remains (your Follow-up due "
+    "automation resumes it); when a person must act, create it with needs_human true and a "
+    "complete ask card instead. Never create a work item with no owner and no ask."
+)
+
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
@@ -239,9 +258,9 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         **_COMMON,
         "name": "PIR match created",
         "description": (
-            "An OpenCTI report or vulnerability flagged in one of the organization's PIRs is "
-            "created: triage it and file what matters in the PIR case. Threat activity flagged in a "
-            "PIR is the CTEM loop's trigger."
+            "An OpenCTI report or vulnerability is linked to an entity flagged in one of the "
+            "organization's PIRs: triage it and file what matters in the PIR case. Threat activity "
+            "flagged in a PIR is the CTEM loop's trigger."
         ),
         "trigger_type": "integration_event",
         "trigger_config": {
@@ -250,20 +269,75 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "provision": {
                 "fleet": FLEET_NAME,
                 "purpose": "PIR matches",
+                # A report or a vulnerability is never flagged in a PIR itself (#2583 point 3): the
+                # PIR playbook delivers it when a new relationship links it to a flagged entity.
+                "mode": "pir_playbook",
+                "pir_relation": "linked",
                 "entity_types": list(TRIGGER_ENTITY_TYPES),
-                "event_types": ["create"],
                 "organization_context": ["pir_ids"],
-                "pir_min_score": 1,
             },
         },
         "prompt": (
             "An OpenCTI {{trigger.entity_type}} was created: {{trigger.entity_name}} ({{trigger.entity_id}}). "
-            "It is flagged in at least one of the organization's PIRs.\n"
+            "A new relationship links it to an entity flagged in at least one of the organization's PIRs.\n"
             "Triage each STIX id once: when the standing case of its PIR already holds this entity, "
             "add nothing and answer that it was filed before.\n"
             "Run one triage of the PIR desk loop: delegate the scoring to the PIR Triage Analyst, "
             "file each match worth it in the standing case of its PIR, and when it is a top threat "
-            "have the hunt package and the detections built. Answer with the run JSON."
+            "have the hunt package and the detections built." + _UNFINISHED + " Answer with the run JSON."
+        ),
+    },
+    {
+        **_COMMON,
+        "name": REPORT_CONTAINED,
+        "description": (
+            "An OpenCTI report contains an entity flagged in one of the organization's PIRs: triage it "
+            "and file what matters in the PIR case."
+        ),
+        "trigger_type": "integration_event",
+        "trigger_config": {
+            "provider": "opencti",
+            "event": "create",
+            "provision": {
+                "fleet": FLEET_NAME,
+                "purpose": "Reports containing a PIR entity",
+                # #2583 point 3: OpenCTI's PIR playbook never reads a container's object_refs, so a
+                # live trigger scoped to the entities flagged in the PIRs (read at every recheck).
+                "pir_relation": "contained",
+                "entity_types": ["Report"],
+                "event_types": ["create", "update"],
+                "organization_context": ["pir_ids"],
+            },
+        },
+        "prompt": (
+            "An OpenCTI report was created or updated: {{trigger.entity_name}} ({{trigger.entity_id}}). "
+            "It contains at least one entity flagged in the organization's PIRs.\n"
+            "Triage each STIX id once: when the standing case of its PIR already holds this report, "
+            "add nothing and answer that it was filed before.\n"
+            "Run one triage of the PIR desk loop: delegate the scoring to the PIR Triage Analyst, "
+            "file each match worth it in the standing case of its PIR, and when it is a top threat "
+            "have the hunt package and the detections built." + _UNFINISHED + " Answer with the run JSON."
+        ),
+    },
+    {
+        **_COMMON,
+        "name": FOLLOWUP_DUE,
+        "description": (
+            "A hunt package or a detection set a triage run could not finish: resume it from the staged "
+            "draft, finish it and file it in the PIR case."
+        ),
+        "trigger_type": "work_item",
+        "trigger_config": {"correlation_prefix": FOLLOWUP_PREFIX},
+        # A fleet already switched on gets the inbox on upgrade (seed.seed_builtin_assignments).
+        INHERIT_SWITCH_FROM_KEY: "PIR match created",
+        "prompt": (
+            "A hunt package or a detection set of the PIR desk was left unfinished: the work item below "
+            "names the entity, the staged draft, what is done and what remains. Resume from the draft, "
+            "never from scratch: have the Threat Hunt Creator finish the package and the Detection Rule "
+            "Converter the detections, then file the result in the standing case of its PIR. Complete "
+            "the item with what was filed. When it still cannot be finished, write a note on it naming "
+            "what remains and leave it to the next pick-up; when a person must act, park it with "
+            "needs_human true and a complete ask card. Answer with the run JSON."
         ),
     },
     {

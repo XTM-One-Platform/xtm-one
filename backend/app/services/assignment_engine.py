@@ -4730,8 +4730,18 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
+            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
+            from app.services.code_interpreter import code_interpreter_callable
 
-            _run_replay = await assignment_run_resume.load_replay(run.id, user_id=getattr(run, "user_id", None))
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            _run_replay = await assignment_run_resume.load_replay(
+                run.id,
+                user_id=getattr(run, "user_id", None),
+                code_interpreter=code_interpreter_callable(
+                    _resume_builtin_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
+                    agent.tool_deny_list,
+                ),
+            )
             # The timeout bounds the run's wall time across its resumes, from
             # its first ``started_at``; a run a fire of its schedule
             # waits behind gets a shorter graceful streak. A run that never
@@ -6068,6 +6078,10 @@ async def execute_assignment_run(
             # The integration build of this run, replayed when a tool of the run
             # changes an integration it is bound to (#1874); None: no refresh.
             _rebuild_integration_tools: Any = None
+            # The run's scope: a provider writes into it the context the runs
+            # this one delegates to inherit (the OpenCTI draft the run works in,
+            # #2688); its consults, transfers and background tasks forward it.
+            _run_scope_headers: dict[str, str] = {}
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
@@ -6109,6 +6123,7 @@ async def execute_assignment_run(
                         # boundary on the providers that enforce one,
                         # not only the prompt hint above.
                         "element_scope": enforced_scope,
+                        "scope_headers": _run_scope_headers,
                     }
                     # The work item the inbox dispatched this run for: a commit
                     # the run pushes to an open pull request names it there
@@ -6705,6 +6720,14 @@ async def execute_assignment_run(
                     run_person_chosen=_run_person_chosen(run, assignment),
                 )
                 composite.add_tools(wi_defs, wi_exec)
+                # An administrator's decision delegation offers its answer tool (#2878).
+                from app.services.builtin_tools.decision_delegate import (
+                    build_decision_delegate_tools,
+                    holds_delegation,
+                )
+
+                if await holds_delegation(db, agent.id):
+                    composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
 
             # --- Scheduling (core: every agent, whatever its built-in tools) ---
             # For the person the run acts for; a run acting for nobody has
@@ -7362,6 +7385,8 @@ async def execute_assignment_run(
                                                 },
                                                 parent_run_id=str(run.id),
                                                 file_context=file_context,
+                                                # The run's draft context (#2688).
+                                                scope_headers=_run_scope_headers,
                                                 # The parent run was already
                                                 # metered — do not double-count
                                                 # the nested consult (OBS-3).
@@ -7587,6 +7612,8 @@ async def execute_assignment_run(
                                             },
                                             parent_run_id=str(run.id),
                                             file_context=file_context,
+                                            # The run's draft context (#2688).
+                                            scope_headers=_run_scope_headers,
                                             # The parent run was already
                                             # metered — do not double-count
                                             # the nested transfer (OBS-3).
@@ -7887,6 +7914,8 @@ async def execute_assignment_run(
                         # The run's per-user picks: its tasks act as the same
                         # accounts (#1792).
                         inherited_template_picks=_run_template_picks,
+                        # The run's draft context, read at each spawn (#2688).
+                        scope_headers=_run_scope_headers,
                     )
                     if _sa_result:
                         composite.add_tools(*_sa_result)

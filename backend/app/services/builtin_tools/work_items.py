@@ -56,6 +56,7 @@ from app.services.company_managed_writes import (
     agent_writer,
 )
 from app.services.coordination_scope import SCOPE_SCHEMA
+from app.services.decision_ask import MAX_CONTEXT_CHARS, MAX_EFFECT_CHARS, MAX_LABEL_CHARS, MAX_QUESTION_CHARS
 from app.services.work_item_fleet_impact import FLEET_IMPACT_KINDS
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, WriteReadBack
 
@@ -204,6 +205,17 @@ def _not_before_text(item: dict, now: datetime | None = None) -> str:
             if at > (now or datetime.now(UTC)):
                 return f"deferred until {raw}"
     return f"not_before {raw}"
+
+
+#: The create_work_item answer for an item with no owner and no needs_human from an
+#: agent no work-item inbox drains (#2659): nothing will ever take it.
+_NO_OWNER_NO_INBOX_WARNING = (
+    "  - Warning: nothing will ever take this item. It has no owner and no needs_human, and "
+    "you have no work-item inbox (no work_item automation or flow drains your queue). Fix it "
+    "now with update_work_item: set owner_agent_id to an agent whose work-item inbox takes "
+    "this correlation_key, or set needs_human true with an ask card for the person who must "
+    "act; or finish the work in this run and cancel the item."
+)
 
 
 def _owner_pickup_line(owner: str, state: str | None, not_before: str | None) -> str:
@@ -622,10 +634,11 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
         "type": "object",
         "description": (
             "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?}], recommendation: option key, deadline, "
-            "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. Plain words; "
-            "no timestamp, id, key or 'card sent' (use blocked_reason). "
-            "Good: 'Post Legal's comment asking for the 4 missing documents?'. "
-            "Bad: 'CARD SENT 2026-11-20T11:43Z: waiting for GO'"
+            "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
+            f"Max chars, cut past: question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
+            f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "
+            "Plain words, no timestamp, id, key or 'card sent'. "
+            "Good: 'Post Legal's comment?'. Bad: 'CARD SENT 11:43Z'"
         ),
     },
 }
@@ -977,6 +990,9 @@ def build_work_item_tools(
             return None, None
         if not peers:
             return o, None
+        if agent_id and o.lower() == str(agent_id).lower():
+            # Its own backlog: the acting agent is always a valid owner (#2659).
+            return str(agent_id), None
         match = _peer_by_key.get(o.lower())
         if match is not None:
             return match, None
@@ -987,7 +1003,7 @@ def build_work_item_tools(
         return None, (
             f"Error: '{owner}' is not one of this agent's work-item peers. "
             f"You can assign work items to: {names}. Use the agent id or slug, "
-            "or leave owner_agent_id empty to keep the item in your own backlog."
+            "or your own id to keep the item in your own backlog."
         )
 
     # Roster line appended to the create_work_item description so the model
@@ -1000,15 +1016,15 @@ def build_work_item_tools(
         )
         _owner_help = (
             " Assign this item to one of your peer agents via owner_agent_id "
-            f"(use the id or slug): {_roster}. Leave owner_agent_id empty to "
-            "keep it in your own backlog."
+            f"(use the id or slug): {_roster}. To keep it in your own backlog, "
+            "set owner_agent_id to your own id."
         )
     else:
         _owner_help = (
-            " No peer roster is configured, so owner_agent_id is optional and "
-            "not validated - leave it empty to keep the item in your own backlog "
-            "unless you have a specific agent id to route it to."
+            " No peer roster: owner_agent_id is not validated; your own id "
+            "keeps the item in your own backlog."
         )
+    _owner_help += " With no owner and no needs_human, nobody takes it."
 
     async def _create_work_item(
         title: str,
@@ -1233,6 +1249,14 @@ def build_work_item_tools(
                 "actually gets picked up. Leave it unowned only if another agent "
                 "is expected to drain the unassigned queue."
             )
+            # #2659: an assignment-driven agent with no inbox read "keep it in your
+            # own backlog" as "no owner" and filed items nobody ever took. A warning,
+            # not a refusal: an unowned item stays a valid, if rare, choice.
+            if agent_id:
+                from app.services import work_item_context
+
+                if await work_item_context.agent_has_work_item_inbox(agent_id) is False:
+                    lines.append(_NO_OWNER_NO_INBOX_WARNING)
         return "\n".join(lines)
 
     async def _finish_created(item: dict, status: str, result: str) -> tuple[dict, str | None]:
@@ -2217,10 +2241,17 @@ def build_work_item_tools(
 
     executor.register(_CARD_TOOL, build_send_decision_card(agent_id, acting_user_id, _read_for_card))
 
+    from app.services.notification_feed_tool import DISMISS_TOOL_NAME as _BELL_DISMISS_TOOL
     from app.services.notification_feed_tool import TOOL_NAME as _BELL_TOOL
-    from app.services.notification_feed_tool import build_list_my_notifications, notifications_definition
+    from app.services.notification_feed_tool import (
+        build_dismiss_my_notifications,
+        build_list_my_notifications,
+        dismiss_definition,
+        notifications_definition,
+    )
 
     executor.register(_BELL_TOOL, build_list_my_notifications(acting_user_id))
+    executor.register(_BELL_DISMISS_TOOL, build_dismiss_my_notifications(acting_user_id, agent_id))
 
     definitions = [
         ToolDefinition(
@@ -2489,12 +2520,10 @@ def build_work_item_tools(
         ToolDefinition(
             name="claim_work_item",
             description=(
-                "Atomically CLAIM an open work item before working on it. Only one "
-                "agent can win the claim, so this prevents two agents from "
-                "double-processing the same item. If the claim fails, the item is "
-                "already taken - pick another. On an item already done or cancelled "
-                "it answers when and by whom, with the stored result: report it and "
-                "stop."
+                "Atomically CLAIM an open work item before working on it: one agent "
+                "wins. A failed claim means it is taken - pick another. On an item "
+                "already done or cancelled it answers when and by whom, with the "
+                "stored result: report it and stop."
             ),
             input_schema={
                 "type": "object",
@@ -2508,12 +2537,9 @@ def build_work_item_tools(
         ToolDefinition(
             name="complete_work_item",
             description=(
-                "Complete a work item (terminal). This - or update_work_item's "
-                "status field - is the ONLY correct way to mark a work item "
-                "finished; never rename the title to 'COMPLETED'/'DONE'. Record "
-                "what was done in the result so the trail is auditable. Use "
-                "status='cancelled' instead of 'done' when the item is no longer "
-                "needed."
+                "Complete a work item (terminal): this or update_work_item's status "
+                "is the ONLY way to finish one, never a title rename. Record what "
+                "was done in the result. status='cancelled' when no longer needed."
             ),
             input_schema={
                 "type": "object",
@@ -2599,6 +2625,7 @@ def build_work_item_tools(
         ),
         decision_card_definition(),
         notifications_definition(),
+        dismiss_definition(),
     ]
 
     return definitions, executor

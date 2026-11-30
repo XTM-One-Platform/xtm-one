@@ -38,6 +38,7 @@ import {
 } from "@/lib/ctem-signal-trigger";
 import { TRIGGER_ICONS } from "@/lib/constants";
 import type { TriggerConfig } from "@/types";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL } from "@/components/ui/source-badge";
 import { signalProviderName } from "@/pages/xtm-one/ctem/loop/SignalLoopTrace";
 import { SIGNAL_STATE_LABEL } from "@/pages/xtm-one/ctem/loop/DecisionReason";
 
@@ -69,17 +70,8 @@ const SUBJECT_KIND_LABEL = {
   threat: "Threat",
   code: "Code",
 } as const;
-/** Sources a signal is recorded through without a provider integration. */
-const BUILT_IN_SOURCES = ["manual", "api"] as const;
-/** @i18n-keys */
-const BUILT_IN_SOURCE_LABEL = { manual: "Recorded by hand", api: "API" } as const;
-
-/** The readable name of a signal source: a built-in one translated, a provider by its product name. */
-function sourceLabel(provider: string, t_i18n: (s: string) => string): string {
-  return provider in BUILT_IN_SOURCE_LABEL
-    ? t_i18n(BUILT_IN_SOURCE_LABEL[provider as keyof typeof BUILT_IN_SOURCE_LABEL])
-    : signalProviderName(provider);
-}
+/** Sources a signal is recorded through without a provider integration, named as the Signals page names them (#2972). */
+const BUILT_IN_SOURCES = Object.keys(BUILT_IN_SIGNAL_SOURCE_LABEL);
 
 interface FilterField {
   key: CtemSignalFilterKey;
@@ -117,7 +109,7 @@ export function CtemSignalTriggerFields({ draft, onChange }: { draft: CtemSignal
     const providers = new Set<string>(BUILT_IN_SOURCES);
     for (const path of pathData?.paths ?? []) for (const s of path.sources ?? []) providers.add(s.provider);
     for (const value of draft.filters.source_provider) providers.add(value);
-    return [...providers].map((p) => ({ value: p, label: sourceLabel(p, t_i18n) }));
+    return [...providers].map((p) => ({ value: p, label: signalProviderName(p, t_i18n) }));
   }, [pathData, draft.filters.source_provider, t_i18n]);
 
   const toggle = (key: CtemSignalFilterKey) => (value: string) => {
@@ -187,7 +179,7 @@ export function CtemSignalSummary({ config }: { config: TriggerConfig }) {
   const draft = ctemSignalDraft("platform_event", config);
   const pathLabels = new Map((pathData?.paths ?? []).map((p) => [p.id, t_i18n(p.label)]));
   const pathOptions = draft.filters.trigger_path.map((v) => ({ value: v, label: pathLabels.get(v) ?? v }));
-  const sourceOptions = draft.filters.source_provider.map((v) => ({ value: v, label: sourceLabel(v, t_i18n) }));
+  const sourceOptions = draft.filters.source_provider.map((v) => ({ value: v, label: signalProviderName(v, t_i18n) }));
   const filled = filterFields(t_i18n, pathOptions, sourceOptions).filter((f) => draft.filters[f.key].length > 0);
   const Icon = TRIGGER_ICONS[CTEM_SIGNAL_TILE];
   return (

@@ -52,6 +52,8 @@ const FIX_LABELS = {
   choose_servicenow_table: "Choose a supported ServiceNow table in the ticketing settings.",
   check_servicenow_credentials: "Check the ServiceNow credentials.",
   relink_case: "Relink the case to an existing ServiceNow record.",
+  fix_ticketing_project: "Fix the ticketing project in the settings: it does not exist or cannot be read.",
+  grant_jira_create_permission: "Grant the Jira integration's account the permission to create issues in the ticketing project.",
 } as const;
 
 type FixCode = keyof typeof FIX_LABELS;
@@ -102,7 +104,12 @@ export function ticketSyncSentence(ticket: CtemCaseTicket, t_i18n: Translate, fo
   const external = ticket.sync?.external_status;
   if (state === "out_of_date" || state === "error") {
     let head: string;
-    if (state === "error") head = t_i18n("The last sync failed.");
+    const retry = ticket.sync?.pending_create && ticket.sync.next_retry_at ? formatDate(ticket.sync.next_retry_at) : null;
+    if (ticket.sync?.pending_create) {
+      head = retry
+        ? t_i18n("The ticket could not be created. Next attempt on {date}.", { date: retry })
+        : t_i18n("The ticket could not be created.");
+    } else if (state === "error") head = t_i18n("The last sync failed.");
     else head = since ? t_i18n("The ticket has not been read since {date}.", { date: since }) : t_i18n("The ticket could not be read.");
     const fix = fixSentence(ticket.sync, t_i18n);
     return fix ? `${head} ${fix}` : head;
@@ -149,14 +156,18 @@ export function CaseTicketChip({
   }
   const state = ticketSyncState(ticket);
   const system = systemName(ticket);
-  const label = system ? `${system} ${ticket.key}` : ticket.key;
+  // A creation that failed after the Mobilize decision has no key yet (#2888): say so, never an empty key.
+  const pending = Boolean(ticket.sync?.pending_create);
+  // One catalog sentence with the system as a value, never a join of a translated phrase (UX round 1, B1).
+  const pendingLabel = system ? t_i18n("{system} ticket not created yet", { system }) : t_i18n("Ticket not created yet");
+  const label = pending ? pendingLabel : system ? `${system} ${ticket.key}` : ticket.key;
   const sentence = ticketSyncSentence(ticket, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" }));
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 content-caption" data-testid="ctem-case-ticket" data-sync-state={state}>
       <span className="flex min-w-0 items-center gap-1 text-default-primary">
         <Icon name="clipboard-list" size={16} aria-hidden />
         {/* Compact sits inside a card link (the board): no nested anchor, the key is text. */}
-        {ticket.url && !compact ? (
+        {ticket.url && !compact && !pending ? (
           <a
             href={ticket.url}
             target="_blank"
@@ -171,7 +182,13 @@ export function CaseTicketChip({
           <span className="truncate">{label}</span>
         )}
       </span>
-      {!compact && <span className="whitespace-nowrap text-default-secondary">{t_i18n(TICKET_STATUS_LABELS[ticket.status])}</span>}
+      {!compact && !pending && <span className="whitespace-nowrap text-default-secondary">{t_i18n(TICKET_STATUS_LABELS[ticket.status])}</span>}
+      {/* #3079: the priority the ticketing system holds, as it names it. */}
+      {!compact && !pending && ticket.sync?.priority && (
+        <span className="whitespace-nowrap text-default-secondary" data-testid="ctem-case-ticket-priority">
+          {t_i18n("Priority: {priority}", { priority: ticket.sync.priority })}
+        </span>
+      )}
       <Tip content={sentence}>
         <span tabIndex={tabIndex} className={cn("inline-flex", TIP_WRAP_FOCUS_RING)} data-testid="ctem-case-ticket-sync">
           <Chip label={t_i18n(SYNC_LABELS[state])} severity={SYNC_TONE[state]} className="shrink-0" />

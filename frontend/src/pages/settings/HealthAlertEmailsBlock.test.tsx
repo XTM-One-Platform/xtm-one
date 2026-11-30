@@ -19,7 +19,7 @@ describe("AlertEmailsBlock", () => {
     renderWithProviders(<AlertEmailsBlock draft={withAlerts(off)} editing={false} onChange={() => {}} />);
     const block = screen.getByTestId("settings.health.alert-emails");
     expect(block).toHaveTextContent("Send alert emails");
-    expect(block).toHaveTextContent("Off");
+    expect(block).toHaveTextContent("Off: turn it on in Status, at the top.");
     expect(screen.queryByTestId("health.read.alert-recipients")).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
   });
@@ -31,11 +31,10 @@ describe("AlertEmailsBlock", () => {
     expect(screen.getByTestId("settings.health.alert-emails")).toHaveTextContent("Critical only");
   });
 
-  it("turns the alert emails on in the draft", () => {
-    const onChange = vi.fn();
-    renderWithProviders(<AlertEmailsBlock draft={withAlerts(off)} editing onChange={onChange} />);
-    fireEvent.click(screen.getByRole("switch", { name: "Send alert emails" }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ alert_emails: expect.objectContaining({ enabled: true }) }));
+  it("has no on/off switch of its own: it is in the Status group (#2961)", () => {
+    renderWithProviders(<AlertEmailsBlock draft={withAlerts(off)} editing onChange={() => {}} />);
+    expect(screen.queryByRole("switch", { name: "Send alert emails" })).toBeNull();
+    expect(screen.getByTestId("settings.health.alert-emails")).toHaveTextContent("Off: turn it on in Status, at the top.");
   });
 
   it("marks the recipients field invalid when on with no recipient", () => {
@@ -45,9 +44,8 @@ describe("AlertEmailsBlock", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Add at least one recipient, or turn the alert emails off.");
   });
 
-  it("describes the switch and the selected severity under each field", () => {
+  it("describes the selected severity under its field", () => {
     renderWithProviders(<AlertEmailsBlock draft={withAlerts({ ...off, enabled: true, recipients: ["soc@example.com"] })} editing onChange={() => {}} />);
-    expect(screen.getByRole("switch", { name: "Send alert emails" })).toHaveAccessibleDescription("Emails the recipients below about health findings.");
     expect(screen.getByTestId("settings.health.alert-emails")).toHaveTextContent("The digest lists warning and critical findings.");
   });
 

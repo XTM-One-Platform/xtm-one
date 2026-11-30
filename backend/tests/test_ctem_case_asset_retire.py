@@ -150,6 +150,38 @@ async def test_an_archived_repository_resolves_its_case_and_cancels_its_gate():
 
 
 @pytest.mark.integration
+async def test_an_archive_chosen_on_an_option_with_preconditions_keeps_the_case_open():
+    """#2947: the archive state alone never closes a case whose chosen option names owner preconditions."""
+    from app.services import ctem_remediation_decision as rd
+
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+            session.add(org)
+            await session.flush()
+            session.add(_record(org.id, "FiligranHQ/old-ci", "inactive", "789"))
+            case, _ = await _case_on(session, org.id, "FiligranHQ/old-ci")
+            options = rd.parse_options(
+                [
+                    {
+                        "key": "A",
+                        "label": "Archive the repository",
+                        "irreversible": True,
+                        "preconditions": ["check no secrets are left"],
+                    }
+                ]
+            )
+            note = rd.outcome_note(rd.Decision(False, "answered by a person", chosen="A"), options)
+            session.add(loop._event(case.id, "system", "note", NOW, reason=note))
+            await session.commit()
+            case_id = case.id
+        async with sessions() as session:
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
+            await session.commit()
+            assert (await session.get(CtemCase, case_id)).state == "waiting_decision"
+
+
+@pytest.mark.integration
 async def test_a_removed_asset_resolves_and_a_subject_never_held_stays_open():
     async with _database() as sessions:
         async with sessions() as session:

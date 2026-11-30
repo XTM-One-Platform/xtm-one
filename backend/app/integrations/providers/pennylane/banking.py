@@ -5,6 +5,7 @@ changes bank details; bank accounts form :data:`BANK_ACCOUNT_TOOLS`."""
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.integrations.file_delivery import read_pipe_file, uploaded_file_answer
@@ -57,6 +58,54 @@ CATEGORISABLE = {
 }
 
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+#: API pages a filtered transaction list reads at most before it answers the cursor.
+MAX_FILTER_PAGES = 10
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def match_state(transaction: dict[str, Any]) -> str:
+    """``yes``, ``partial``, ``no`` or ``unknown`` for a bank transaction row.
+
+    ``GET /transactions`` answers ``matched_invoices`` as a link to its sub-resource
+    (``{"url": ...}``), not a list, so the state is read from ``outstanding_balance``
+    (0: fully matched, the whole amount: unmatched, between: partial); an inline
+    list is used only when the row carries no outstanding balance.
+    """
+    outstanding = _decimal(transaction.get("outstanding_balance"))
+    if outstanding is not None:
+        if outstanding == 0:
+            return "yes"
+        amount = _decimal(transaction.get("amount"))
+        if amount is None or abs(outstanding) >= abs(amount):
+            return "no"
+        return "partial"
+    matched = transaction.get("matched_invoices")
+    if isinstance(matched, list):
+        return "yes" if matched else "no"
+    return "unknown"
+
+
+def _match_label(transaction: dict[str, Any]) -> str:
+    state = match_state(transaction)
+    matched = transaction.get("matched_invoices")
+    invoices = (
+        ", ".join(f"{m.get('type')} #{m.get('id')}" for m in matched if isinstance(m, dict))
+        if isinstance(matched, list)
+        else ""
+    )
+    label = state
+    if state in ("partial", "no") and transaction.get("outstanding_balance") not in (None, ""):
+        label += f" (outstanding {money(transaction.get('outstanding_balance'), transaction.get('currency'))})"
+    return f"{label}: {invoices}" if invoices else label
 
 
 def _weights(categories: Any) -> tuple[list[dict[str, Any]] | None, str | None]:
@@ -123,22 +172,35 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
         flt = filters(
             ("date", "gteq", start), ("date", "lteq", end), ("bank_account_id", "in", id_list(bank_account_ids))
         )
+        size = clamp(limit)
+        filtered = unmatched_only or min_amount is not None
+
+        def keep(t: dict[str, Any]) -> bool:
+            if unmatched_only and match_state(t) == "yes":
+                return False
+            return min_amount is None or abs(float(t.get("amount") or 0)) >= float(min_amount)
+
+        items: list[dict[str, Any]] = []
+        scanned = 0
         async with ctx.client() as client:
-            page, err = await ctx.page(
-                client, "transactions", params={"filter": flt, "sort": "-date"}, limit=clamp(limit), cursor=cursor
-            )
-        if err:
-            return err
-        items = page.items
-        if unmatched_only:
-            items = [t for t in items if not t.get("matched_invoices")]
-        if min_amount is not None:
-            items = [t for t in items if abs(float(t.get("amount") or 0)) >= float(min_amount)]
+            while True:
+                # GET /transactions sorts on id alone (a date sort answers 400); newest first.
+                page, err = await ctx.page(
+                    client, "transactions", params={"filter": flt, "sort": "-id"}, limit=size, cursor=cursor
+                )
+                if err:
+                    return err
+                scanned += 1
+                items.extend(t for t in page.items if keep(t))
+                # A filter reads further pages (bounded) until it has rows or the window ends.
+                if not filtered or len(items) >= size or not page.next_cursor or scanned >= MAX_FILTER_PAGES:
+                    break
+                cursor = page.next_cursor
+        scan_note = f" ({scanned} API page{'s' if scanned > 1 else ''} scanned)" if filtered else ""
         if not items:
-            return "No transaction matches on this page." + page_footer(page)
+            return "No transaction matches" + scan_note + "." + page_footer(page)
         rows = []
         for t in items:
-            matched = t.get("matched_invoices") or []
             rows.append(
                 "- "
                 + line(
@@ -154,17 +216,12 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
                             if (t.get("supplier") or t.get("customer"))
                             else None,
                         ),
-                        (
-                            "matched",
-                            ", ".join(f"{m.get('type')} #{m.get('id')}" for m in matched if isinstance(m, dict))
-                            or "no",
-                        ),
+                        ("matched", _match_label(t)),
                         ("analytics", categories_label(t.get("categories"))),
                     ]
                 )
             )
-        note = " (filtered on this page)" if unmatched_only or min_amount is not None else ""
-        return f"{len(items)} bank transactions{note}:\n" + "\n".join(rows) + page_footer(page)
+        return f"{len(items)} bank transactions{scan_note}:\n" + "\n".join(rows) + page_footer(page)
 
     async def list_pennylane_categories(category_group_id: int = 0, label_prefix: str = "") -> str:
         flt = filters(
@@ -293,7 +350,7 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
         ),
         definition(
             "list_pennylane_transactions",
-            "Bank transactions by date and bank account, newest first, with the invoices each is matched to; unmatched_only and min_amount narrow the page.",
+            "Bank transactions by date and bank account, newest first, with matched state yes/partial/no; unmatched_only and min_amount filter, reading further pages.",
             {
                 "date_from": DATE_FROM,
                 "date_to": DATE_TO,

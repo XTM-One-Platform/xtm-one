@@ -57,8 +57,16 @@ def _api(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
+                "sub": "user-guid-1",
+                "name": "Lea Martin",
+                "email": "lea@example.com",
                 "accounts": [
-                    {"account_id": "other", "is_default": False, "base_uri": "https://eu.docusign.net"},
+                    {
+                        "account_id": "other",
+                        "account_name": "Acme EU",
+                        "is_default": False,
+                        "base_uri": "https://eu.docusign.net",
+                    },
                     {
                         "account_id": _ACCOUNT,
                         "account_name": "Acme",
@@ -263,6 +271,7 @@ async def test_validate_connection_reads_userinfo_then_the_account():
     with fake_api(_api) as sent:
         ok, message = await docusign.validate_connection(_OAUTH_TOKEN)
     assert ok and "Acme" in message and "demo" in message
+    assert message.startswith("DocuSign is connected as Lea Martin (lea@example.com): account 'Acme'")
     assert [str(r.url) for r in sent] == ["https://account-d.docusign.com/oauth/userinfo", _BASE]
     assert all(r.headers["authorization"] == "Bearer access-tok" for r in sent)
     with fake_api(_api):
@@ -511,6 +520,28 @@ async def test_templates_are_listed_and_filled():
     }
 
 
+@pytest.mark.asyncio
+async def test_the_signed_in_user_and_account_are_read_from_userinfo():
+    executor = _executor()
+    with fake_api(_api) as sent:
+        result = await call(executor, "get_docusign_user")
+    assert result.content.splitlines() == [
+        "Signed in as: Lea Martin (lea@example.com), user id user-guid-1",
+        f"Account: Acme ({_ACCOUNT}), demo, base URI https://demo.docusign.net",
+        "Auth: OAuth",
+        "Other accounts of this user: Acme EU (other)",
+    ]
+    assert [str(r.url) for r in sent] == ["https://account-d.docusign.com/oauth/userinfo"]
+    with fake_api(_api):
+        refused = await call(_executor("demo||nope||oauth||access-tok"), "get_docusign_user")
+    assert "is not one of the token's accounts" in refused.content
+
+
+def test_a_userinfo_without_name_or_email_names_no_user():
+    assert docusign.signed_in_user({"user_name": "", "user_email": ""}) == ""
+    assert docusign.signed_in_user({"user_email": "a@example.com"}) == "a@example.com"
+
+
 def test_the_tools_are_declared_with_their_read_write_split():
     from app.services.tool_classification import infer_tool_type
 
@@ -526,9 +557,11 @@ def test_the_tools_are_declared_with_their_read_write_split():
         "resend_docusign_envelope",
         "list_docusign_templates",
         "create_docusign_envelope_from_template",
+        "get_docusign_user",
     }
     reads = {n for n in names if infer_tool_type(n) == "read"}
     assert reads == {
+        "get_docusign_user",
         "get_docusign_envelope",
         "list_docusign_envelopes",
         "list_docusign_templates",

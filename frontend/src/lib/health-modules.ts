@@ -14,6 +14,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /** Platform Health modules on the Health page (#101 S8): names and card copy. */
+import type { IntlShape } from "react-intl";
+
+import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import type { HealthModule, HealthModuleCard, HealthOverview } from "@/types";
 
 /** Display names of the modules (catalog keys). */
@@ -73,6 +76,7 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.quota_near_ceiling": "Quota near its ceiling",
   "xtm_one.registration_token": "Registration token not valid",
   "xtm_one.smtp": "Email server unreachable",
+  "xtm_one.ticketing_target": "Ticketing project not usable",
   "xtm_one.trace_backlog": "Trace backlog",
   "xtm_one.version_behind": "Version behind",
   "xtm_one.worker_absent": "Worker absent",
@@ -113,6 +117,7 @@ const HEALTH_EVIDENCE_LABELS = {
   last_heartbeat_at: "Last heartbeat",
   last_triggered_at: "Last triggered",
   limit: "Run limit",
+  missed_slots: "Missed slots",
   model: "Model",
   name: "Name",
   new_models: "New models",
@@ -128,15 +133,19 @@ const HEALTH_EVIDENCE_LABELS = {
   previous_runs: "Previous runs",
   previous_score: "Previous score",
   probe: "Probe",
+  project: "Project",
   provider: "Provider",
   queue_messages: "Queued messages",
   rate: "Rate",
   ratings: "Ratings",
   running: "Running",
   runs: "Runs",
+  schedule_resumed_at: "Last re-enabled",
   score: "Score",
   state: "State",
   status: "Status",
+  // The tenant name of a per-tenant OpenAEV or OpenCRQ finding (#2992); its id is never shown.
+  tenant: "Tenant",
   threshold: "Threshold",
   tokens_last_day: "Tokens in the last day",
   tokens_previous_7_days: "Tokens in the previous week",
@@ -182,7 +191,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "agents.model_change": "Compare the agent's runs before and after the change; pin the model if the change was not intended.",
   "agents.orphaned_claims": "Released by the platform's claim sweep; if it persists, read the item's last run.",
   "agents.owner_disabled": "Hand the agent to an active owner or disable it.",
-  "agents.schedule_silent": "Check the schedule and its gate; delete the assignment if its work is over.",
+  "agents.schedule_silent": "A due slot did not fire: check the scheduler and the activation gate.",
   "openaev.agents_offline": "Check the endpoints and the agent service: simulations cannot run on offline agents.",
   "openaev.healthcheck": "Open the scenarios and simulations OpenAEV flags for this check and fix the service, agent, collector or content it names.",
   "openaev.heartbeat": "Check that OpenAEV is running and reaches XTM One (the XTM One URL and token on the OpenAEV side, PLATFORM_REGISTRATION_TOKEN here).",
@@ -213,6 +222,7 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.quota_near_ceiling": "Agentic runs stop for everyone once the ceiling is reached: raise it with Filigran or reduce the scheduled and event-driven runs.",
   "xtm_one.registration_token": "Set PLATFORM_REGISTRATION_TOKEN to a random secret here and on every connected OpenCTI, OpenAEV or OpenCRQ platform, then restart them.",
   "xtm_one.smtp": "Set SMTP_HOSTNAME and its credentials so the platform can send email.",
+  "xtm_one.ticketing_target": "Fix the ticketing project in Settings > Organization, or grant the integration's account the permission to create issues in it.",
   "xtm_one.trace_backlog": "Check the trace store: traces are queued until it accepts them again.",
   "xtm_one.version_behind": "Upgrade XTM One to the latest release; its release notes list what changed.",
   "xtm_one.worker_absent": "Start the worker deployment, or read its logs for why it stopped.",
@@ -251,6 +261,12 @@ function labelOf(table: Record<string, string>, key: string, t: (key: string) =>
 export const checkTitle = (checkId: string, t: (key: string) => string) => labelOf(HEALTH_CHECK_TITLES, checkId, t);
 /** The translated label of an evidence value. */
 export const evidenceLabel = (key: string, t: (key: string) => string) => labelOf(HEALTH_EVIDENCE_LABELS, key, t);
+/** The tenant name a per-tenant OpenAEV or OpenCRQ finding names (#2992), null for a platform-wide one. */
+export function findingTenant(finding: { evidence?: Record<string, unknown> | null }): string | null {
+  const values = finding.evidence?.values;
+  const name = values && typeof values === "object" ? (values as Record<string, unknown>).tenant : undefined;
+  return typeof name === "string" && name ? name : null;
+}
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>
   Object.prototype.hasOwnProperty.call(HEALTH_PERIOD_LABELS, period) ? t(HEALTH_PERIOD_LABELS[period as keyof typeof HEALTH_PERIOD_LABELS]) : period;
@@ -259,6 +275,14 @@ export const checkRecommendation = (checkId: string, fallback: string, t: (key: 
   Object.prototype.hasOwnProperty.call(HEALTH_CHECK_RECOMMENDATIONS, checkId)
     ? t(HEALTH_CHECK_RECOMMENDATIONS[checkId as keyof typeof HEALTH_CHECK_RECOMMENDATIONS])
     : fallback;
+/**
+ * A time of the evidence (a key ending in _at) in the app language, as the Last seen column draws it;
+ * a missing one "Never" (UX round 1 B2 and round 2 B1 on #2724).
+ */
+export function evidenceTime(value: unknown, intl: Pick<IntlShape, "formatDate">, t: (key: string) => string): string {
+  if (value === null || value === undefined || value === "") return t("Never");
+  return typeof value === "string" ? formatShortDateTimeIntl(intl, value) : String(value);
+}
 /** The translated label of a category. */
 export const categoryLabel = (category: string, t: (key: string) => string) => labelOf(HEALTH_CATEGORY_LABELS, category, t);
 

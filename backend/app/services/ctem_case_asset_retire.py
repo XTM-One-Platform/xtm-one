@@ -16,6 +16,8 @@ closes them on that deterministic read of the inventory, rules only:
   hostname with no record stays open: doubt moves forward);
 - a case is resolved only when every open member is such a signal; a case with a
   source issue still open, or one live asset among its signals, keeps its state;
+  a case whose chosen remediation option names owner preconditions keeps its
+  state too (#2947): the archive is the fix being applied, a person closes it;
 - the case is resolved ``not_exposed`` with the evidence ``asset archived`` or
   ``asset removed`` and raises ``ctem_case.resolved``; each open decision item
   of the case (``ctem:<gate>:<case id>``) is cancelled with that reason, so no
@@ -148,6 +150,13 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
     return len(items)
 
 
+async def _preconditions_owed(db: AsyncSession, case_id: uuid.UUID) -> bool:
+    """Whether the remediation option chosen on the case names owner preconditions (#2947)."""
+    from app.services.ctem_ticketing import remediation_preconditions
+
+    return bool(await remediation_preconditions(db, case_id))
+
+
 async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
@@ -200,6 +209,11 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
             continue
         case = await loop.locked_case(db, case_id)
         if case is None or case.state not in OPEN_STATES:
+            continue
+        if await _preconditions_owed(db, case.id):
+            # #2947: an archive chosen on an option with owner preconditions (no secrets left, ...) is
+            # not proof of resolution: the archive state alone never closes it, a person does.
+            logger.info("CTEM case %s kept open: its remediation option has preconditions", case.id)
             continue
         found = [retired_signal[m.external_id] for m in members]
         evidence = REMOVED if all(e == REMOVED for e, _ in found) else ARCHIVED

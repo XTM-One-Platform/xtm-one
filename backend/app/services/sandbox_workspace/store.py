@@ -32,7 +32,8 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -90,6 +91,35 @@ def _released(current: dict[str, ManifestEntry], reused: Iterable[str]) -> froze
     return frozenset(wanted - {entry.sha256 for entry in current.values()})
 
 
+#: The conversation whose workspace the current run works in when the run has
+#: none of its own: the source conversation of a scheduled one-off (#3126), set
+#: by the scheduled runner around its turn and copied into every task it starts.
+_INHERITED_CONVERSATION: ContextVar[uuid.UUID | None] = ContextVar(
+    "sandbox_workspace_inherited_conversation", default=None
+)
+
+
+@contextlib.contextmanager
+def inherited_conversation(conversation_id: object) -> Iterator[None]:
+    """Run the block in *conversation_id*'s workspace when a scope names no conversation.
+
+    The caller checks the conversation belongs to the person the run acts for;
+    the store's owner check still refuses another person's workspace.
+    """
+    from app.core.utils import safe_uuid
+
+    token = _INHERITED_CONVERSATION.set(safe_uuid(conversation_id) if conversation_id else None)
+    try:
+        yield
+    finally:
+        _INHERITED_CONVERSATION.reset(token)
+
+
+def inherited_conversation_id() -> uuid.UUID | None:
+    """The conversation :func:`inherited_conversation` set for the current run, or ``None``."""
+    return _INHERITED_CONVERSATION.get()
+
+
 @dataclass(frozen=True)
 class WorkspaceScope:
     """Whose workspace: a conversation's, else an assignment run's, and the person it is for."""
@@ -109,12 +139,15 @@ class WorkspaceScope:
         """The scope of a turn or a run, ``None`` when it has neither a conversation nor a run.
 
         A conversation wins over a run: a chat turn delegated inside a run
-        (a consult) works in the conversation the person sees.
+        (a consult) works in the conversation the person sees, and the run of a
+        one-off scheduled from a chat works in that chat's workspace (#3126).
         """
         from app.core.utils import safe_uuid
 
         user = safe_uuid(user_id) if user_id else None
         conversation = safe_uuid(conversation_id) if conversation_id else None
+        if conversation is None:
+            conversation = _INHERITED_CONVERSATION.get()
         if conversation is not None:
             return cls(user_id=user, conversation_id=conversation)
         run = safe_uuid(assignment_run_id) if assignment_run_id else None

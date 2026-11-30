@@ -170,11 +170,24 @@ With it:
   answers `version_unverified` true and `version_unverified_reason`
   (`ctem_version_match.unverified_reason`: the versions OpenCTI does not know,
   or "no running version reported"), shown as one neutral "To validate" chip
-  on the Cases list and the case page; the marker clears on the next read once
-  OpenCTI places every running version. Validating comes first through the
+  on the Cases list and the case page while the case is open (never on a
+  closed case: mitigated and watching, resolved, accepted risk, #2731, while
+  the API flag stays the fact about the version); the marker clears on the
+  next read once OpenCTI places every running version. Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
   then upgrade") and the existing validation record; nothing is discarded or
-  derived from versions;
+  derived from versions. A conclusive validation (`evidence_type` exposure or
+  remediation, `conclusive` true) that passes `running_versions`
+  (`[{asset, product, version}]`, at most 20, kept on the entry and named in
+  its history event) clears "no running version reported" (#2980,
+  `ctem_version_match.validated_versions`); the case read serves those rows
+  under `running_versions.validated`, and as `running_versions.versions`
+  (`source` validation) when the inventory knows no version, so the upgrade
+  `version_match` is no longer blind on the running side. A version OpenCTI
+  cannot place stays to validate (OpenCTI's live outcome is the newer fact),
+  and the `note` is never parsed: a version-looking note with no
+  `running_versions` gets `note_not_parsed` in the answer, which names
+  `running_versions_recorded` otherwise;
 - platform applicability (#2152): a vulnerability whose every vulnerable
   Software (its `has` holders) is built for one operating system
   (`ctem_fixed_version.platform_of_software`: CPE `target_sw` / `target_hw`,
@@ -193,7 +206,14 @@ With it:
   With no version outcome it marks the case "to validate" ("no running version
   reported") unless an OpenCTI issue of the same CVE is in the case, whose
   outcomes judge it; the KEV count counts such a CVE once, from the OpenCTI
-  member;
+  member. The signal reports its own versions as evidence facts (#2755,
+  #2883): `running_version` or `installed_version` (a string or a list), and
+  `fixes`, a list of `{product, fixed_version, running_versions}`
+  (`ctem_case_loop.signal_fixes_of`). `fixes` sets the CVE case's
+  `fixed_versions` (`{product: version}`, and `fixed_version` when every
+  product shares one); its running versions clear "to validate" only when every
+  product it names carries them. Versions written in any other key stay text,
+  never parsed; `record_ctem_signal` answers `facts_read`, the keys it read;
 - the upgrade members of one product fold onto ONE key, the smallest version
   that fixes every member (the greatest of their fixed versions), titled
   "Upgrade <vendor product> to <version>";
@@ -422,6 +442,19 @@ is unknown never leaves the scope on the inventory; an asset that falls back
 below the fix (or a new one running an old version) brings the case back
 through the usual reopen rule.
 
+**Every resolved case says how it was closed (#2675).** `update_case` never
+leaves `resolution_kind` null on a move to `resolved`: the kind given is kept;
+with none, it is derived from the newest validation reference when that one
+passed (`not_exposed` or `fixed`, `ctem_cases.derived_resolution_kind`), else
+`closed_by_decision`, never `not_exposed` by default. An agent that closes a
+case as out of scope passes `not_relevant` (`dismissed` stays a person's
+decision, #2252). Members keep the state the source reports (above): on a
+closed case (`mitigated_watching`, `resolved`, `accepted_risk`) the read
+answers `open_issue_count` 0 and counts the members still open at source in
+`open_at_source_count`, shown on the case page as "Open at source" under a
+case closed by decision. Rows closed before #2675 keep a null kind (no
+back-fill: the history event says how they were closed).
+
 **Issues fixed below every running version (#2047).** The same inventory read
 hands the recompute every version the product runs (`ctem_case_versions.every_running_version`;
 an asset with no version counts as `unknown`). A member whose own fixed version is
@@ -593,6 +626,20 @@ explained. A single-platform answer draws the card as before.
   of them to it. Manual split: the user picks member issues; the new case
   carries a pinned key `split:<uuid>` that owns those issue ids; recompute
   keeps them there while they stay open.
+- Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
+  caller passes `inherit=false` (`create_ctem_case`, `POST /ctem-cases/split`),
+  the new case inherits the loop context of the cases its issues leave, read as
+  the case page reads it: the threat package (its newest `threat_package` event
+  with the newest `ctem.analyst_review` gate, so an approved package stays
+  approved and `verify_package` accepts its live Grouping page on the new case),
+  the validation scenario, the treatment plan, the `risk` history, the `tickets`
+  (the ticket sync finds them) and the `validations` with `validation_plan`. One
+  source case: every part it holds is copied. Several: a part is copied only
+  when every source holds the same value, else it is listed under
+  `not_inherited`. The copies are new events of the new case written by the
+  splitter in the order of the originals, then one `note` naming the source
+  cases and the parts; the source cases are left unchanged. The tool answer
+  carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
 
 ## 5. Model (additive, reversible migration)
 
@@ -1083,14 +1130,23 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   agentic AI or on a read error nothing is claimed and the card is hidden.
   Calls to action are design system buttons; no inline link in the secondary
   colour.
-- Loop sections, not started (#1266): How it would be exploited, Analyst
-  review, Validation, Remediation decision and Treatment plan each say what
-  they will hold and the product they are written from (OpenCRQ for the
-  exploitation reading and the treatment plan, OpenCTI for the analyst
-  review, OpenAEV for validation) with its logo and connection state, and a
-  "Connect <product>" button when it is not registered (`CaseSectionReason`).
-  No section repeats who works the case. A case is opened only by a signal
-  or split into its own case by a person or an agent (#1529): "Opened by"
+- Loop sections, not started (#1266, #2786): How it would be exploited,
+  Attack path and blast radius, Analyst review, Validation, Remediation
+  decision, Treatment plan and Mobilization are left out of the page while
+  they hold nothing processed or filled (Sam, 28 Nov 2026: the page shows
+  what was done, never a list of what will come). Each section computes its
+  own "empty" from the data it reads and `useHideEmptySection` applies one
+  rule: a section shows as soon as it holds a gate event or record, an open
+  decision, a package, a scenario, a validation, an option line, a reading
+  (a reading with no hop included), a plan, a ticket or an applied change.
+  The one exception is a section whose product is not registered (OpenCRQ
+  for the exploitation reading, the attack path and the treatment plan,
+  OpenCTI for the analyst review, OpenAEV for validation): it stays with its
+  sentence, the "<product> is not connected" line and a "Connect <product>"
+  button (`CaseSectionReason`), since that is an action a person takes.
+  Order and card design are unchanged; the page's vertical gap closes over a
+  section left out. No section repeats who works the case. A case is
+  opened only by a signal or split into its own case by a person or an agent (#1529): "Opened by"
   lists the signals, and on a case with none says "Split into its own case
   by a person or an agent" (a `created` event to `manual`) or, for a case a
   source read built before the readers recorded signals, "Opened by a source
@@ -1168,7 +1224,7 @@ context: every figure 0.
 |---|---|
 | `list_ctem_cases` | filters (state, owner, priority), paging (max 50); returns the API's case rows and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092) |
-| `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave) |
+| `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `update_ctem_case` | owner, due date, note, state with `reason`; `resolved` needs `evidence`; `accepted_risk` refused for an agent (a person accepts risk). Answers a compact result (#2092): id, title, state, owner, due date, `changed`, `unchanged` and `history_written`, never the whole case; a gate decision identical to the newest one of its key is not recorded again (`unchanged: ["gate"]`); a committed write never answers an error; a move from an open state into `accepted_risk`, `resolved` or `mitigated_watching` (this tool, the single PATCH or the bulk endpoint) cancels every open work item and armed timer of the case, `needs_human` cleared, the result naming the transition and who made it, through `ctem_case_delete.cancel_case_work`, the helper a delete and a retired-asset resolve use (an agent's close keeps the item its run holds); a gate `answered` on a closed case is refused, nothing written (#2494) |
 | `record_ctem_case_validation` | a validation or re-test reference (provider, ref, result, kind, mitigation_only) through `ctem_case_loop.record_validation`: passed or not_exposed resolves (mitigated, watching when mitigation only), failed reopens, the events raised after the commit; answers compactly (#2473): id, title, state after the write, `state_changed` (with `previous_state` and `resolution_kind` when it moved), the `validation` entry recorded with its index and the `history_written` events, never the case re-read |
 | `record_ctem_case_ticket` | a ticket reference (integration, key, url, status) through `ctem_case_loop.record_ticket`: one entry per `(integration, key)` updated in place, a `ticket` event on change, never a state move; answers compactly (#2473): id, title, state, `state_changed`, the `ticket` recorded and the `history_written` events |
@@ -1177,11 +1233,23 @@ context: every figure 0.
 
 Product spelling (#2037): an upgrade key of the same version whose product matches an open case's key once the vendor is set apart (`upgrade:-/minio@latest` and `upgrade:minio/minio@latest`, `upgrade:-/microsoft windows@latest` and `upgrade:microsoft/windows@latest`) joins that open case and adds its key there, in the recompute (`ctem_cases.same_product_key`, `_alias_owner`) and when a signal looks for its case (`ctem_case_loop._open_case_for_key`). Two known vendors that differ, two vendor-less names that differ, or another version never match; a closed case never takes an alias.
 
+Manual exposure (#2700): a `relevant_threat` signal (remediation `manual`) on a CVE keys on its exposure, `manual:vulnerability/<cve>:<products>:<assets>` from `evidence.cve`, `evidence.products` / `software` and `evidence.assets` (and the other asset keys), so two subject spellings of one exposure meet; its former subject key stays an alias. Before it opens a case, `ctem_case_loop._exposure_case` joins the open patch case of the CVE (`patch:vulnerability/<cve>`), else an open upgrade case of one of its products (label or upgrade key, version and publisher set aside) whose running assets include every asset the signal names, and adds its key there; the usual join rule then keeps the most urgent severity and the earliest SLA. An asset or a product no open case holds still opens a manual case.
+
 ### 9ter. Remediation decision (CTEM-17)
 
 No decision structure is stored on the case: the decision is the gate `ctem.remediation.decision` of the fleet catalog (CTEM-34), its outcome a `gate` event plus one `note` event listing every option. Rule, no model call: a level or pin of the agent's home fleet that makes the gate wait always wins (no home fleet, or a fleet that does not declare the gate: it waits); otherwise, only when `risk_appetite.approval_threshold` is set, an expected loss above it (or unknown to the deciding user) waits unless the recommended option is a pre-approved runbook; with no threshold the recommendation is applied and recorded "decided by policy". A wait opens one `needs_human` work item keyed `ctem:remediation:<case id>` whose `ask` is the unified decision (`services/decision_ask.py`): question, options with their effect, recommendation; the answer is recorded with `answered_option`. Option figures come from OpenCRQ read with the acting user's identity; a user with no OpenCRQ access (`organization_context_opencrq._opencrq_connection` refuses) gets the options without cost or expected loss in the ask. The case trail (the `gate` event reason and the `note`) never carries a figure, whoever decides: every viewer of the case reads its history whatever their own OpenCRQ access, so the figures stay in the ask and the tool answer (`Decision.case_reason`, `outcome_note`). Tests: `tests/test_ctem_remediation_decision.py`, `tests/test_ctem_case_tools.py`.
 
-The card the decision opens (#2174): an option's label (120 characters), residual risk (160), time to apply (60), runbook (120) and `not_priced_reason` (120) are refused when longer, naming the field, its length and its room, never cut. An option whose effect line, once its figures (or `not priced: <reason>`), residual risk, time to apply and pre-approved runbook are joined, would pass the card's 400-character effect room (`decision_ask.MAX_EFFECT_CHARS`, measured with figures shown in a three-letter currency) is refused the same way at `parse_options`, naming the option and the composed length, so the effect is never cut (#2179). An option with no figure reads `not priced: <not_priced_reason>` (`no risk figures given` when the agent gave none) instead of `cost unknown`. The context opens with the case severity and the case's `sla_due_at` is the ask's `deadline`. The `work_item.needs_human` payload names `waits_for_user_id` and `waits_for_group_ids`, so a listener reads who the decision waits for.
+The card the decision opens (#2174): an option's label (120 characters), residual risk (160), time to apply (60), runbook (120) and `not_priced_reason` (120) are refused when longer, naming the field, its length and its room, never cut. An option whose effect line, once its figures (or `not priced: <reason>`), residual risk, time to apply and pre-approved runbook are joined, would pass the card's 400-character effect room (`decision_ask.MAX_EFFECT_CHARS`, measured with figures shown in a three-letter currency) is refused the same way at `parse_options`, naming the option and the composed length, so the effect is never cut (#2179). An option whose label or effect line holds what a person never reads on a card (a UUID, a hexadecimal id or SHA, a machine timestamp: `decision_ask.unreadable_reasons`) is refused at `parse_options` too, naming the option and the reason, before the case is locked and whether the decision waits or not; a card `normalize_ask` still refuses (a case title holding an id) is a `DecisionInputError`, so the tool answers `Refused: <reason>` and keeps "an unexpected error" for true failures (#2899). An option with no figure reads `not priced: <not_priced_reason>` (`no risk figures given` when the agent gave none) instead of `cost unknown`.
+
+Sourced figures only (#2935): each `cost`, `expected_loss_before` and `expected_loss_after` an option gives names in `sources` (an object keyed by figure name, each value at most 200 characters) the risk quantification scenario, what-if or treatment plan it was read from. A figure with no source, or a blank one, is refused at `parse_options` with the option and the figures named and a pointer to `not_priced_reason`, before the case is locked and before the gate or the approval threshold is read: an estimate never decides a case by policy, moves it to remediating or leads to a ticket. A partly priced option prints each figure left out as `not priced` (`cost not priced; expected loss 1,702 before, not priced after`), followed by `not priced: <not_priced_reason>` when the agent gave one. The seeded Loop Orchestrator and vulnerability prioritization orchestrator personas say so. Tests: `tests/test_ctem_remediation_unsourced_figures_2935.py`. The context opens with the case severity and the case's `sla_due_at` is the ask's `deadline`. The `work_item.needs_human` payload names `waits_for_user_id` and `waits_for_group_ids`, so a listener reads who the decision waits for.
+
+The version guard (`unverified_versions`): on an `upgrade` or `patch` case (`VERSIONED_KINDS`) an option whose label, residual risk or runbook cites a dotted version the case's fixed versions do not carry, without a `version_source`, is refused. Any other remediation kind (`restore_control`, `config`, ...) has no fixed version to compare with and skips the guard, and an IPv4 address, a CIDR, a host:port or a dd.mm.yyyy date is never read as a version (#2898). Tests: `tests/test_ctem_remediation_option_versions.py`.
+
+Card quality barriers (#3024): an agent's write of a CTEM gate card (`require_person_ask`, next to `ctem_gate_order.refuse_run_pointer`) goes through `ctem_card_quality.refuse_low_quality`, which refuses, naming the field and the fix: an option label made of ids or keys; an internal field, tool or key name (`snake_case`, a code span) in the context, labels or effects (a name the question carries, a package for example, is the matter and passes); an option with no effect or an effect repeating its label; duplicate or near-identical options; options without a recommendation; a context repeating the question; filler and plumbing text; an acronym outside `KNOWN_ACRONYMS` the card never spells out. The run pointer also covers logs, conversations and outputs. No barrier reads what an option does: reject and clean up, skip the validation, a ticket instead and do not run stay allowed (#3015). Remediation option labels made of ids are refused at `parse_options`. Tests: `tests/test_ctem_card_quality_3024.py`.
+
+Irreversible options and owner preconditions (#2947): an option is `irreversible` when the agent declares it; a label that names an archive, a decommission or a deletion without the flag is refused with its fix (`_check_declared_reach`, #3024: declare the flag or reword the label), never flagged in the agent's place and never forbidden; the same holds for `tenant_wide` on a label that records or rates a control in OpenCRQ outside the case's scope (`names_capability_write`); `preconditions` (at most 3, 120 characters each, plain words) name what the organization requires before it is applied. A recommended option that is either waits for a person whatever the approval threshold, a `run` pin or a pre-approved runbook (`RemediationOption.needs_person`); only the Full autonomous level decides it by policy, and an unknown level fails closed. The card's option effect ends with `irreversible` and `before applying: ...`; the outcome note writes `Before applying option <key>: ...` whoever decided, `ctem_ticketing.remediation_preconditions` reads it back so the ticket the Mobilize step opens starts with the preconditions, and the archived-asset sweep (`ctem_case_asset_retire`) never resolves a case whose chosen option names preconditions: the archive is the fix being applied, a person closes the case.
+
+A decision that fails after its case is read (#2930): the transaction is rolled back, so no gate event and no decision item are written. Unless the failure is a lock wait or a pool timeout (busy, retryable), `decide_ctem_case_remediation` then writes one `note` event on the case in its own session, naming the gate and the reason (the readable refusal text of a `ValueError`, else the class of failure, never an internal message), so the case history says the decision is still owed; the answer says the note was written and that a decision filed by hand instead must be keyed `ctem:remediation:<case id>`, the key the case page reads for this gate (`ctem_case_gate_records.GATE_ITEM_PREFIXES`). A note that cannot be written leaves the answer at "nothing was changed".
 
 ### 9quater. Treatment plan in OpenCRQ (CTEM-18)
 
@@ -1251,6 +1319,19 @@ none (section on scope-limited aggregates above).
 `GET /ctem-signals/attack-surface/passes` for an administrator (anyone else
 gets that fact and nothing runs). The built-in CTEM case agents (section 8)
 carry it by their slug when they are not bound to `ctem`.
+
+`get_ctem_stage_assessment` (`ctem_stage_assessment.py`, #2936) serves
+`GET /ctem/stages/{stage}/assessment` to an agent, plus `history` (1 to 10)
+earlier assessments newest first, each with `generated_at` and `stale`, read
+with `ctem_metrics._recent_vertical_artifacts` (an unreadable run skipped, as
+the route does). It reads the acting person's own stage analyst runs only
+(`hide_runs`), and answers `status` `ready`, `generating`, `pending`,
+`not_assessable`, `no_module_account`, `ee_locked` or `unavailable`, never an
+invented score. The Posture Orchestrator holds the whole group; the Loop
+Orchestrator and the five stage analysts hold it scoped by
+`builtin_allowed_tools` (the analysts read their previous assessment for the
+trend). `tests/test_ctem_stage_assessment_tool_2936.py` pins that every seeded
+agent whose persona names stage assessments holds it.
 Tests: `tests/test_ctem_group_tools.py`, `tests/test_ctem_read_tools.py`,
 `tests/test_ctem_repair_tools.py`.
 
@@ -1295,6 +1376,10 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 **No inject classification (#1810).** The platform never classifies an inject, never writes a gate's title or recommendation, and never derives `conclusive` from what an inject is. The agent reads the inject like an analyst (template, payload, targets), says in the gate what it will do to which targets and what its result will and will not prove, recommends, and sets `conclusive` itself on `record_ctem_case_validation`; the only control is the fleet's gate `ctem.validation.non_readonly` at its autonomy level (the key is kept: stored decisions, decision-item keys `ctem:validation:` and `ctem:f2:validate:`, autonomy pins and the case page read it). The former tool `assess_ctem_validation_inject` and the fields `safe_mode` and `inject_class` are gone; old validation entries that carry them stay stored as written and are no longer rendered.
 
+**Validation scope (#3023).** A case whose assets are a bounded set (at most 50) is validated on exactly those assets: the orchestrator launches its scenario with their OpenAEV `asset_ids` (a copy of the scenario, the original unchanged) and files no scope decision. A broad case (no asset list, or more than 50) offers three scopes, each with its asset count: the whole group(s), recommended; the organization's sample group of each platform present, read from the profile's `validation_sample_groups` (one OpenAEV asset group per platform, set in CTEM > Inventory, Sources, read by category and never in the always-on block), else three assets the agent picks; a custom set the person names. A gate that runs without a decision launches the default: the case's assets on a bounded case, the whole group otherwise. `record_ctem_case_validation` takes `scope` `{kind, assets, label}` (kind `case_assets`, `default`, `sample` or `custom`; `assets` a count or the list run on) and keeps `scope`, `asset_count` and `scope_label` on the entry, which the case page reads as "Validated on 1 asset (sample: Windows sample)". A host the validation proves exposed outside the case's assets is named in `run_order` and the case note, never dropped.
+
+**Validation scopes read without a gate (#3052).** `get_ctem_case` (both handlers, through `case_read_extra`) and `GET /ctem-cases/{id}` answer `validation_scopes` (`services/ctem_validation_scopes.py`): `{bounded, case_asset_count, scopes}`. A bounded case lists `case_assets` alone with its count; a broad case lists `default` (recommended, no count: the scenario's target groups are counted from OpenAEV when the gate is filed), `sample` (each `validation_sample_groups` entry with its inventory member count, `in_inventory` false and no count for a group the inventory does not hold; `agent_pick` 3 when none is set) and `custom`. Read-only; `null` when the profile or the inventory cannot be read, never a failed case read.
+
 **Schedule.** The autonomous tick runs `ctem_case_loop.sweep` once per `CTEM_CASE_SWEEP_SECONDS` (default 3600, minimum 60, a Redis slot): opens the cases of confirmed signals still waiting (a failed opening is retried here; each signal opens in its own savepoint, so one that fails is logged, counted `skipped` and left `confirmed` without stopping the pass) and escalates every open case past its SLA once. A case key or title longer than its 300-character column is bounded: the title is cut, the key keeps its head and a digest of the whole so two long subjects never share a case.
 
 **Storm bounds (#2570).** Case opening is rate-limited per vertical: at most `CTEM_CASE_OPEN_PER_MINUTE` new cases a minute (default 10, 0 or less: no limit; a Redis budget per minute, a process-local one when Redis is unreachable), taken in `ctem_case_loop.open_from_signal` before a case is created, so every automatic path (scope gate confirmation, source read, sweep, drain) is bounded; a signal that joins an open case takes nothing. What the budget leaves waits `confirmed` and is opened by the paced pass of the autonomous tick (`ctem_case_opening.paced_pass`, once a minute, a Redis slot), so a platform restarted in a storm opens its backlog by itself, a budget at a time, one supervising run per case. A delivery of `ctem_case.opened` or `ctem_case.stalled` (`platform_events.RE_RAISED_EVENTS`) past its assignment's queue limit (`ASSIGNMENT_QUEUE_MAX_DEPTH`) is dropped and counted once on the assignment as `skipped: queue full` (its source raises it again: the routing catch-up, the stall sweep); a backlog of them queued past the limit before this bound is trimmed at the first reconciler cycle (`assignment_engine.trim_platform_event_queues`), the oldest kept. The once-only CTEM events (`ctem_case.sla_breached`, `resolved`, `reopened`, `opening_changed`, `ctem_signal.*`) and every other platform event keep their persisted overflow: nothing raises them again.
@@ -1305,7 +1390,7 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 **OpenAEV results move the case (CTEM-15, #918).** The seeded assignment "OpenAEV results into cases" of the vulnerability fleet provisions the OpenAEV triggers `simulation_finished`, `finding_updated`, `finding_deleted`, `scenario_score_degraded` and `critical_asset_reached` (optional: an OpenAEV that refuses it keeps the others, its state lists it under `unsupported_events` and the next check retries); its filter drops every delivery, so it never runs. On a verified delivery, the webhook route (`services/ctem_openaev_events.py`) finds the cases that wait on the delivered object (an `openaev` validation reference whose `ref` names it, or an `openaev` member with that id; states `needs_attention`, `in_progress`, `mitigated_watching`, `resolved`), writes one `source_event` history entry per case and raises `ctem_case.validation_finished` once per case and occurrence, with `openaev {event, resource_type, resource_id, platform_url}` on top of the case routing; like the other case events it is in `VIEWER_CHECKED_EVENTS`, so only a run whose user reads the case hears it (#933). Both loop fleets hear it (routed by `trigger_path`), read the result in OpenAEV and write it with `record_ctem_case_validation`, which resolves or reopens the case. No poll, no model call before the run. A `scenario_score_degraded` delivery records a path 8 (`mitigation_regression`) signal through the signal table; an `asset_stale` delivery (an `ASSET` update trigger filtered on `asset_status` = `STALE`, raised once by OpenAEV's freshness job when an asset stays unseen past the tenant's `asset_stale_after_days`, CTEM-27) records a path 6 (`stale_asset`) signal, outside lens, the asset as subject. OpenAEV sends it only to readers of the asset in the trigger's tenant; XTM One records it as a `system` signal, which only administrators read. A `critical_asset_reached` delivery (CTEM-13: a finished simulation's attack path reached a high or very high criticality asset) records a path 4 (`proven_exploitable`) signal with the simulation as subject and its OpenAEV link, and moves the cases waiting on that simulation like `simulation_finished`; the case history names it "Critical asset reached". OpenAEV names no asset in it: the reached assets are read in its attack path with the reader's own rights.
 
-**Gate order (#1606, #1675).** A case moves scoping -> validation -> mobilization, one person decision at a time; the order is the orchestrator's judgement, stated in its persona. `services/ctem_gate_order.py` acts at the agent's work item write (`require_person_ask`, the `create_work_item` / `update_work_item` tools): (1) a `ctem.mobilize` item (`ctem:f1:case-mobilize:`, `ctem:f2:mobilize:` + case id) parked for a person while a `ctem.analyst_review` or `ctem.validation.non_readonly` item of the same case (`ctem:review:`, `ctem:validation:`, `ctem:f2:validate:`) still waits is written with a warning in the tool answer (`mobilize_before_review_warning`), never refused (#1675: ordering by code removed); two card-hygiene rules still refuse, because they protect what a person reads: (2) the question of a waiting gate item is never changed in place: the item is cancelled with a note naming its replacement and a new item is filed, so the stored decision and the cards sent keep their question; (3) a gate card never points to a run, a trace or a transcript: the evidence is in its context. Autonomous mode files no gate item, so nothing holds it. A person's own write and a system write are not checked. Every gate of the catalog has its own decision key (`ctem_case_gate_records.GATE_ITEM_PREFIXES`, #2464): `ctem:production-change:`, `ctem:accept-risk:` and `ctem:close-without-retest:` + case id beside the four above, so the case page's record names the item (`work_item_id`) and its `decision_filed` is per gate, never set by another gate's open item. The doctrine the orchestrators apply (doubt moves forward, mobilize on unproven validation, deterministic closure of stale items with the reason, a stated outcome per phase) is in their personas.
+**Gate order (#1606, #1675).** A case moves scoping -> validation -> mobilization, one person decision at a time; the order is the orchestrator's judgement, stated in its persona. `services/ctem_gate_order.py` acts at the agent's work item write (`require_person_ask`, the `create_work_item` / `update_work_item` tools): (1) a `ctem.mobilize` item (`ctem:f1:case-mobilize:`, `ctem:f2:mobilize:` + case id) parked for a person while a `ctem.analyst_review` or `ctem.validation.non_readonly` item of the same case (`ctem:review:`, `ctem:validation:`, `ctem:f2:validate:`) still waits is written with a warning in the tool answer (`mobilize_before_review_warning`), never refused (#1675: ordering by code removed); two card-hygiene rules still refuse, because they protect what a person reads: (2) the question of a waiting gate item is never changed in place: the item is cancelled with a note naming its replacement and a new item is filed, so the stored decision and the cards sent keep their question; (3) a gate card never points to a run, a trace or a transcript: the evidence is in its context. Two more warnings, never refusals (#2778): `case_reference_warnings` answers when the gate key names a case that does not exist, or when the card says another case tracks part of the exposure without citing an existing case id in `blocked_reason` (a refused or unrecorded `record_ctem_signal` is pending with its retry item, never a case); and on every ask write `decision_ask.cut_warnings` names each question, context or option text its cap cut (context 800 characters), so the writer shortens on purpose. Autonomous mode files no gate item, so nothing holds it. A person's own write and a system write are not checked. Every gate of the catalog has its own decision key (`ctem_case_gate_records.GATE_ITEM_PREFIXES`, #2464): `ctem:production-change:`, `ctem:accept-risk:` and `ctem:close-without-retest:` + case id beside the four above, so the case page's record names the item (`work_item_id`) and its `decision_filed` is per gate, never set by another gate's open item. The doctrine the orchestrators apply (doubt moves forward, mobilize on unproven validation, deterministic closure of stale items with the reason, a stated outcome per phase) is in their personas.
 
 **A person's answer resumes the case, whatever its key.** The seeded "Gate answered" listener of each CTEM loop (`agents/gate_answered.py`, `builtin_agents._gate_answered_assignment`) hears `work_item.status_changed` from blocked to open on every own item keyed `ctem:` whose event carries `answered: true`. Only `work_item.answer_work_item` sets that flag (`publish_transition(answered=True)`), so a decision the loop keyed outside its gate catalog (an evidence request such as `ctem:f1:version-read:`, an operational blocker such as `ctem:f1:jira-reauth:`) resumes the case, and a dependency release of a case or re-test item wakes nothing. The catalog `CTEM_F*_GATE_PREFIXES` still names the gates the case page draws and the personas file. Answers of different decisions run side by side: every seeded "Gate answered" listener names `max_concurrent_runs` (`GATE_ANSWERED_CONCURRENCY`, 5) over the one-run default of seeded event triggers, and `ordering_key: correlation_key`, so two answers on one decision key run one at a time in arrival order; the seed rewrites the trigger of an existing install at boot. The "Case opened or reopened" listeners of every case fleet and the loop's "Loop reminder due" do the same (#1923, `CTEM_CASE_LISTENER_CONCURRENCY`, 5): case events ordered by `case_id`, reminders by their timer key `ctem-loop-reminder:CASE_ID`, so one case's events run in order and another case's never wait behind them.
 
@@ -1329,12 +1414,23 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 A reconcile burst opens hundreds of cases at once; one card per case for one person cannot be answered. `services/ctem_decision_groups.py` folds them:
 
-- **Groupable.** The validation gate (`ctem:validation:<case>`, `ctem:f2:validate:<case>`) of a `control_decay` case whose title says "for the first time" (kind `first_measure`, an asset with no test evidence yet). Every other gate keeps its own card.
+- **Groupable.** The validation gate (`ctem:validation:<case>`, `ctem:f2:validate:<case>`) of a `control_decay` case whose title says "for the first time" (kind `first_measure`, an asset with no test evidence yet), when its ask offers two or more options and recommends one (`member_choice`). Every other gate keeps its own card.
+- **Same options only (#2801).** Gates whose option keys differ never share a group: the group key ends with a digest of the sorted option set (`ctem:group:<kind>:<recipient>:<digest>`), and the set is stored as `payload.group.option_keys`. Each member records its `recommended` key and label, and keeps its own ask.
 - **Stays individual.** A P1 case whose SLA ends within 72 hours (`NEAR_SLA`), so an urgent decision is never buried in a list.
-- **On write.** `work_item.create_work_item` of a groupable `needs_human` item joins the open group of its recipient and kind, `ctem:group:<kind>:<recipient>` (created on first use, owned by the same agent): the case's item is written blocked on the group (`blocked_reason` "Grouped into <id>"), with no card of its own. The group's card states the count, the priority mix and the numbered list of cases, links to the cases list, and offers approve all, approve selected (the numbers named in the answer, ranges allowed), decline all and later (keeps waiting). Its due date is the earliest due of its members, its priority the highest.
-- **On answer.** `work_item.answer_work_item` on a group fans out: each answered case's item reopens with `payload.answer` (`approve` or `decline`, the person's text, `via_group`) and raises its own answered `work_item.status_changed`, so the fleet's "Gate answered" listener applies it on the case as for an individual card. A whole answer completes the group; approve selected rewrites it with the rest.
+- **On write.** `work_item.create_work_item` of a groupable `needs_human` item joins the open group of its recipient and kind, `ctem:group:<kind>:<recipient>` (created on first use, owned by the same agent): the case's item is written blocked on the group (`blocked_reason` "Grouped into <id>"), with no card of its own. The group's card states the count, the priority mix and the numbered list of cases, each followed by the label of its recommended option, links to the cases list, and offers approve all, approve selected (the numbers named in the answer, ranges allowed), decline all (only when the option set has one of `decline`, `do_not_run`, `reject`, `park`) and later (keeps waiting). Its text never says a run is launched: what each case gets is the option shown after its title. Its due date is the earliest due of its members, its priority the highest.
+- **On answer.** `work_item.answer_work_item` on a group fans out: each answered case's item reopens with `payload.answer` holding an option of its own gate (approve: its recommended option; decline: its decline option; the person's text, `via_group`); a member whose gate offers no option for the answer gets its own card back instead; a group opened before #2801 reads each member's ask back from its closed decision, and a member with no readable ask keeps the binary `approve` / `decline` and raises its own answered `work_item.status_changed`, so the fleet's "Gate answered" listener applies it on the case as for an individual card. A whole answer completes the group; approve selected rewrites it with the rest.
 - **Consolidation.** The scheduled case sweep folds the open per-case items of a groupable kind into their groups (`consolidate`, 500 per pass): their cards are closed without a notification. A re-run finds none left and changes nothing.
+- **Cases closed or deleted (#2816).** `ctem_case_delete.cancel_case_work` (a delete, a signal purge, a retired-asset resolve, a close) prunes the groups its cancelled items waited on (`prune_groups`, under the group lock): the card is rewritten with its live members (title count, list, ask, due date, priority), and a group left with no live member is cancelled with `needs_human` cleared and the result "No decision left". The case sweep runs `prune_open_groups` (200 open groups per pass) after `consolidate`, so a card left stale before #2816 heals; a group whose members are all live is left as it is.
 - **Waits on someone.** The stall sweep and the case page's "decision filed" count a grouped item as a filed decision.
+
+### 9bis.3 The CTEM passes run off the scheduler tick (#2774)
+
+The scheduled CTEM passes never run on the assignment scheduler's tick: a signal backlog there held every schedule and made `*/15` fires miss their slots. `services/ctem_background_passes.py` runs them in their own background task, started by `main.py`:
+
+- **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (profile recheck, sweep, catch-up, decision groups), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
+- **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).
+- **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
+- **Visibility.** A cycle longer than `CYCLE_WARNING_SECONDS` logs one warning naming its slowest pass; the scheduler tick marks each of its remaining steps (`3a-quater ...`), so its overrun warning names the step that ran long.
 
 ## 10. Slices
 

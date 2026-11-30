@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The sources of one trigger path, managed in place (#1445, dev-docs/ctem-signals.md section 2bis).
+ * The sources of one trigger path, managed in place (#1445, dev-docs/ctem-signals.md section 2bis). A row's
+ * opened configuration is `SourceConfig` (SourceConfigPanel.tsx, #2740): one sectioned skeleton per source kind.
  *
  * Opened from a row of the signal sources page, as a wide panel holding one paginated table (#2506): every
  * source of the path, connected or not, with its kind, integration, run-as, status (the path list's word, A4 of
@@ -51,198 +52,32 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
-import {
-  DEFAULT_ATTACK_SURFACE,
-  DEFAULT_EVIDENCE_HEALTH,
-  type EvidenceHealthPass,
-  evidenceHealthRuns,
-  evidenceHealthSavedIntegration,
-  passIntegrationIds,
-} from "@/lib/organization-profile";
 import { cn } from "@/lib/utils";
-import { PlatformSourceControls, PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
-import { isProvisioned, platformSourceReason } from "./platform-sources";
-import { PirSelection } from "./PirSelection";
+import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
+import { sourceErrorLines, sourceReasonLine } from "./platform-sources";
+import { SourceConfig } from "./SourceConfigPanel";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import {
   PATH_ICON,
   PATH_STATUS_TONE,
   SOURCE_KIND_LABEL,
   sourceKindText,
-  canExclude,
-  connectHref,
-  connectNeedsAdmin,
   pathStatus,
   pathStatusLabel,
-  profilePassField,
   type SourceState,
-  sourceDisplayName,
+  sourceShortName,
+  sourceIntegrationList,
   sourceDisplayState,
+  sourceIntegrationNames,
   sourceKey,
-  sourceState,
   sourceStateIcon,
-  withExclusion,
+  noDeliveryYet,
+  connectHref,
+  connectNeedsAdmin,
 } from "./signal-sources";
 
 function providerName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
-}
-
-/** The configuration of one source, drawn in its opened row of the path table. */
-function SourceConfig({
-  path,
-  source,
-  connected,
-  labels,
-  profile,
-  isAdmin,
-  saving,
-  onSave,
-  platformSources,
-  onEnable,
-}: {
-  path: CtemSignalPath;
-  source: CtemSignalPathSource;
-  connected: ReadonlySet<string>;
-  labels: Record<string, string>;
-  profile: OrganizationProfile | undefined;
-  isAdmin: boolean;
-  saving: boolean;
-  onSave: (next: Partial<OrganizationProfile>, done: string) => void;
-  platformSources: readonly CtemPlatformSource[];
-  onEnable: (source: CtemPlatformSource) => void;
-}) {
-  const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
-  const { data: integrations = [] } = useIntegrations();
-  const state = sourceState(source, connected);
-  const passField = profilePassField(source);
-  const key = sourceKey(source);
-  const shared = (source.also_feeds ?? []).map((id) => labels[id] ?? id);
-  const provisioned = isProvisioned(source);
-  // "Set up" opens the enable dialog of the first integration of the provider still off (#2434).
-  const firstOff = platformSources.find((s) => s.provider === source.provider && s.kind === source.kind && !s.enabled && s.integration_connected);
-
-  const attackSurface = { ...DEFAULT_ATTACK_SURFACE, ...(profile?.attack_surface ?? {}) };
-  const evidenceHealth: EvidenceHealthPass = { ...DEFAULT_EVIDENCE_HEALTH, ...((profile?.evidence_health ?? {}) as Partial<EvidenceHealthPass>) };
-  const opencrqIds = integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.id);
-  // The integration the evidence health pass reads, as `resolve_pass` picks it: the declared one, else the single connected one (#1937).
-  const evidenceRuns = evidenceHealthRuns(evidenceHealth, opencrqIds).integration || evidenceHealth.integration.trim();
-  const evidenceIds = evidenceRuns ? [evidenceRuns] : [];
-  // The attack surface switch is the stored flag; the evidence health pass may run unset (#1344): the API's truth.
-  const passOn = passField === "attack_surface" ? attackSurface.enabled : Boolean(source.available);
-  const passIds = passField === "attack_surface" ? passIntegrationIds(attackSurface) : passField === "evidence_health" ? evidenceIds : [];
-  const runsOn = passIds
-    .map((id) => integrations.find((i) => i.id === id))
-    .filter((i): i is NonNullable<typeof i> => Boolean(i) && i?.provider === source.provider)
-    .map((i) => i.name);
-  const noScope = passField === "attack_surface" && !(profile?.owned_domains?.length || profile?.address_ranges?.length);
-  // A pass switch needs the integration it runs on: chosen on its card, or the single connected one; without one it points there.
-  const switchable = (passField === "evidence_health" || passField === "attack_surface") && passIds.length > 0;
-
-  const togglePass = (enabled: boolean) => {
-    if (passField === "attack_surface") onSave({ attack_surface: { ...attackSurface, enabled } }, t_i18n("Scheduled pass saved"));
-    // An off names the integration it ran on, as the Settings card does: `enabled: false` with none declared is the
-    // legacy stored default, which `resolve_pass` reads as on, so the off would not hold (#1937).
-    else if (passField === "evidence_health")
-      onSave(
-        { evidence_health: { ...evidenceHealth, enabled, integration: evidenceHealthSavedIntegration(evidenceHealth.integration.trim(), enabled, opencrqIds) } },
-        t_i18n("Scheduled pass saved"),
-      );
-  };
-  const toggleUse = (use: boolean) =>
-    onSave(
-      { signal_sources: withExclusion(profile?.signal_sources, path.id, key, !use, source.default_on !== false) },
-      use ? t_i18n("Source used on this path") : t_i18n("Source taken off this path"),
-    );
-
-  // The row's header (name, kind, state, counts) is the table's: this is the source's configuration, its opened row.
-  return (
-    <div
-      className="flex flex-col gap-2"
-      data-testid="ctem-path-source"
-      data-provider={source.provider}
-      data-kind={source.kind}
-      data-state={state}
-    >
-      {source.event && <p className="content-compact text-default-secondary">{t_i18n(source.event)}</p>}
-      {source.kind === "pir_playbook" && state !== "not_connected" && (
-        <PirSelection path={path} profile={profile} isAdmin={isAdmin} saving={saving} onSave={onSave} />
-      )}
-
-      {passField && state !== "not_connected" && (
-        <div className="flex flex-col gap-1.5 content-compact">
-          <label className="flex items-center justify-between gap-3">
-            <span>{t_i18n("Scheduled pass on")}</span>
-            <Switch
-              checked={passOn}
-              disabled={!isAdmin || !switchable || saving}
-              onCheckedChange={togglePass}
-              aria-label={t_i18n("Scheduled pass on")}
-              data-testid="ctem-path-source-pass"
-            />
-          </label>
-          <span className="text-default-secondary" data-testid="ctem-path-source-runs-on">
-            {t_i18n("Runs on: {names}", { names: runsOn.length ? runsOn.join(", ") : t_i18n("None") })}
-          </span>
-          {(!switchable || noScope) && (
-            <span className="flex items-center gap-1.5 text-default-secondary" data-testid="ctem-path-source-missing">
-              <Icon name="info" size={16} aria-hidden />
-              {!switchable ? t_i18n("Choose the integration it runs on in its settings card.") : t_i18n("No owned domain or address range is set: the pass has nothing to look up.")}
-            </span>
-          )}
-          {shared.length > 0 && (
-            <span className="text-default-secondary" data-testid="ctem-path-source-shared">
-              {t_i18n("The switch is organization-wide. Also feeds: {paths}", { paths: shared.join(", ") })}
-            </span>
-          )}
-          {isAdmin && (
-            <span>
-              <Button variant="ghost" size="sm" onClick={() => navigate(connectHref(source))} data-testid="ctem-path-source-settings">
-                {t_i18n("Open its settings")}
-              </Button>
-            </span>
-          )}
-        </div>
-      )}
-
-      {source.kind === "listener" && !provisioned && state !== "not_connected" && (
-        <p className="content-compact text-default-secondary">{t_i18n("A live listener runs while its integration is connected.")}</p>
-      )}
-      {provisioned && state !== "not_connected" && (
-        <PlatformSourceControls source={source} platformSources={platformSources} isAdmin={isAdmin} onEnable={onEnable} />
-      )}
-      {provisioned && (state === "not_set_up" || state === "error") && isAdmin && firstOff && (
-        <span>
-          <Button variant="secondary" size="sm" onClick={() => onEnable(firstOff)} data-testid="ctem-path-source-set-up">
-            {t_i18n("Set up")}
-          </Button>
-        </span>
-      )}
-
-      {canExclude(source) && (
-        <label className="flex items-center justify-between gap-3 content-compact">
-          <span>{t_i18n("Use on this path")}</span>
-          <Switch
-            checked={!source.excluded}
-            disabled={!isAdmin || saving}
-            onCheckedChange={toggleUse}
-            aria-label={t_i18n("Use on this path")}
-            data-testid="ctem-path-source-use"
-          />
-        </label>
-      )}
-
-      {/* A profile pass or the PIR playbook is connected from the organization profile: no Connect for a reader (UX r1 #1461 B1). */}
-      {state === "not_connected" && (isAdmin || !connectNeedsAdmin(source)) && (
-        <span>
-          <Button variant="secondary" size="sm" onClick={() => navigate(connectHref(source))} data-testid="ctem-path-source-connect">
-            {t_i18n("Connect")}
-          </Button>
-        </span>
-      )}
-    </div>
-  );
 }
 
 interface SourceTableRow {
@@ -252,15 +87,24 @@ interface SourceTableRow {
   name: string;
   /** The integrations it runs on, by name (a source XTM One provisions), joined. */
   integration: string;
+  /** The same integrations, one name each: the cell shows the first and +N (UX round 1 on #2741, B4). */
+  integrations: string[];
   /** The run-as user ids of its enabled platform lines, joined (a source XTM One provisions). */
   runAs: string;
 }
 
 /** The sort order of the states: what needs a look first. */
-const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, off: 2, not_set_up: 3, excluded: 4, not_connected: 5 };
+const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, waiting: 2, off: 3, not_configured: 4, not_set_up: 4, excluded: 5, not_connected: 6 };
 
 function stateLabel(state: SourceState): string {
   return sourceStateIcon(state)?.label ?? "Not connected";
+}
+
+/** A webhook listener that reads On with no verified delivery yet says so (#2736): "On, no delivery yet". @i18n-keys */
+const DELIVERY_LABEL = { none_yet: "On, no delivery yet" } as const;
+
+function rowStateLabel(row: { state: SourceState; source: CtemSignalPathSource }): string {
+  return row.state === "bound" && noDeliveryYet(row.source) ? DELIVERY_LABEL.none_yet : stateLabel(row.state);
 }
 
 function toggleSet(prev: ReadonlySet<string>, key: string): ReadonlySet<string> {
@@ -274,30 +118,47 @@ function ownLines(source: CtemSignalPathSource, platform: readonly CtemPlatformS
   return platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
 }
 
-function integrationNames(source: CtemSignalPathSource, platform: readonly CtemPlatformSource[]): string {
-  if (source.kind === "webhook") return "";
-  return [...new Set(ownLines(source, platform).map((s) => s.integration_name).filter(Boolean))].join(", ");
-}
-
 function runAsUsers(source: CtemSignalPathSource, platform: readonly CtemPlatformSource[]): string {
   return [...new Set(ownLines(source, platform).filter((s) => s.enabled && s.run_as_user_id).map((s) => s.run_as_user_id as string))].join(",");
 }
 
-/** The status of a row: the one state word of the path list (A4), with the reason of an error in its tooltip. */
+/**
+ * The reason lines of a row, one per integration and named (UX round 1 on #2653, B1): each reason ends with its
+ * full stop, then its fix in the reader's language and the last attempt (B2). An error reads the path answer
+ * (#2637), so a reader without the platform list reads why too; a Not configured row its platform lines.
+ */
+function useReasonLines(row: SourceTableRow, platformSources: readonly CtemPlatformSource[]): string[] {
+  const { t_i18n, intl } = useFormatter();
+  const formatTime = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
+  const own = ownLines(row.source, platformSources);
+  const names = new Map(own.map((s) => [s.integration_id, s.integration_name]));
+  if (row.source.last_error) return [row.source.last_error];
+  const fromPath = row.state === "error" ? sourceErrorLines(row.source, names, t_i18n, formatTime) : [];
+  if (fromPath.length > 0) return fromPath;
+  return own.map((s) => sourceReasonLine(s, s.integration_name, t_i18n)).filter(Boolean);
+}
+
+/** The status of a row: the one state word of the path list (A4), with its reasons in its tooltip, one line each. */
 function SourceStatus({ row, platformSources }: { row: SourceTableRow; platformSources: readonly CtemPlatformSource[] }) {
   const { t_i18n } = useFormatter();
   const icon = sourceStateIcon(row.state);
-  const reasons = ownLines(row.source, platformSources)
-    .map((s) => platformSourceReason(s, t_i18n))
-    .filter(Boolean);
-  const reason = row.source.last_error ?? (reasons.length > 0 ? reasons.join(" ") : null);
+  const lines = useReasonLines(row, platformSources);
+  // A one-word status wraps rather than being cut (UX round 1 on #2653, B3).
   const word = (
     <span className="flex min-w-0 items-center gap-1" data-testid="ctem-path-source-state">
       {icon && <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden />}
-      <span className="truncate">{t_i18n(stateLabel(row.state))}</span>
+      <span className="min-w-0 break-words">{t_i18n(rowStateLabel(row))}</span>
     </span>
   );
-  return reason ? <Tip content={reason}>{word}</Tip> : word;
+  if (lines.length === 0) return word;
+  const content = (
+    <span className="flex flex-col gap-1" data-testid="ctem-path-source-reasons">
+      {lines.map((line) => (
+        <span key={line}>{line}</span>
+      ))}
+    </span>
+  );
+  return <Tip content={content}>{word}</Tip>;
 }
 
 /** The side panel of one trigger path's sources; `path` null closes it. */
@@ -306,11 +167,17 @@ export function SignalPathSourcesSheet({
   paths,
   connected,
   onClose,
+  onOpenPath,
+  initialSource,
 }: {
   path: CtemSignalPath | null;
   paths: readonly CtemSignalPath[];
   connected: ReadonlySet<string>;
   onClose: () => void;
+  /** The key of the source whose row opens with the panel (UX round 1 on #3041, B1): read from the page's URL. */
+  initialSource?: string | null;
+  /** Shows another path in this panel: a path chip of an opened source (#2784). */
+  onOpenPath?: (pathId: string) => void;
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
@@ -329,9 +196,11 @@ export function SignalPathSourcesSheet({
   const webhookById = new Map((hooks?.sources ?? []).map((w) => [w.id, w]));
   const updateHook = useUpdateCtemWebhookSource();
   const [hookDialog, setHookDialog] = useState<{ source: CtemWebhookSource | null } | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(initialSource ? [initialSource] : []));
   const { count: formatCount } = useNumberFormat();
   const { intl } = useFormatter();
+  // The integrations a listener XTM One does not provision runs on (GitHub, Aikido), named on its row (#2736).
+  const { data: integrations = [] } = useIntegrations();
 
   const onSave = (next: Partial<OrganizationProfile>, done: string) => {
     if (!profile || !isAdmin) return;
@@ -359,30 +228,59 @@ export function SignalPathSourcesSheet({
     );
 
   const status = path ? pathStatus(path) : null;
+  const navigate = useNavigate();
   // Every source of the path, a provider with no integration here included: the detail is where it is found (#2506).
   const rows: SourceTableRow[] = (path?.sources ?? []).map((source) => ({
     key: sourceKey(source),
     source,
     state: sourceDisplayState(source, connected, platformSources),
-    name: sourceDisplayName(source, providerName),
-    integration: integrationNames(source, platformSources),
+    // The name the list chip shows, so both say the same (UX advisory A1 on #2741); the kind word is its own column.
+    name: sourceShortName(source, path?.id ?? "", providerName, t_i18n),
+    integration: sourceIntegrationNames(source, platformSources, integrations),
+    integrations: sourceIntegrationList(source, platformSources, integrations),
     runAs: runAsUsers(source, platformSources),
   }));
+  // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
+  const waitingCount = rows.filter((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source))).length;
+  // #3040: counted per integration: a source with no integration counts one, and every integration of a source that is
+  // not connected counts one more (a source fed by four integrations, one of them disconnected, reads "1 not connected").
+  const notConnectedCount =
+    rows.filter((r) => r.state === "not_connected").length +
+    new Set(
+      rows.flatMap((r) => (r.state === "not_connected" ? [] : (r.source.integrations ?? []).filter((i) => i.status !== "connected").map((i) => i.id))),
+    ).size;
+  const missing = [
+    ...(waitingCount
+      ? [t_i18n("{count, plural, one {# source waiting for its webhook} other {# sources waiting for their webhook}}", { count: waitingCount })]
+      : []),
+    ...(notConnectedCount ? [t_i18n("{count, plural, one {# not connected} other {# not connected}}", { count: notConnectedCount })] : []),
+  ];
+  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source)));
   const columns: DataTableColumn<SourceTableRow>[] = [
     {
       key: "name",
       header: "Source",
       sortValue: (row) => row.name,
       csv: (row) => row.name,
+      // Line 2: the event it listens to (#2736), so the row says what the source is without opening it.
       cell: (row) => (
         <span className="flex min-w-0 items-center gap-2">
           <ProviderLogo provider={row.source.provider} className="size-4 shrink-0" decorative />
-          {/* The full name in the DS tooltip when the cell cuts it (UX round 1 on #2509, B2). */}
-          <Tip content={row.name}>
-            <span className="min-w-0 truncate font-medium" data-testid="ctem-path-source-name">
-              {row.name}
-            </span>
-          </Tip>
+          <span className="flex min-w-0 flex-col">
+            {/* The full name in the DS tooltip when the cell cuts it (UX round 1 on #2509, B2). */}
+            <Tip content={row.name}>
+              <span className="min-w-0 truncate font-medium" data-testid="ctem-path-source-name">
+                {row.name}
+              </span>
+            </Tip>
+            {row.source.event && (
+              <Tip content={t_i18n(row.source.event)}>
+                <span className="min-w-0 truncate content-caption text-default-secondary" data-testid="ctem-path-source-event">
+                  {t_i18n(row.source.event)}
+                </span>
+              </Tip>
+            )}
+          </span>
         </span>
       ),
     },
@@ -390,21 +288,49 @@ export function SignalPathSourcesSheet({
       key: "kind",
       header: "Kind",
       hideable: true,
-      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2).
-      width: 128,
-      sortValue: (row) => sourceKindText(t_i18n, row.source),
+      // One word repeated on most rows (#2822): one click away in Columns, never drawn by default.
+      defaultHidden: true,
+      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). The kind word
+      // alone fits 96 px and wraps whole when longer; its spare width went to Integrations (UX advisory A5 on #2741).
+      width: 96,
+      // The kind word alone, whole (UX round 1 on #2741, B4): what tells two rows apart is in the Source name.
+      sortValue: (row) => t_i18n(SOURCE_KIND_LABEL[row.source.kind]),
       csv: (row) => sourceKindText(t_i18n, row.source),
-      cell: (row) => <span className="truncate text-default-secondary">{sourceKindText(t_i18n, row.source)}</span>,
+      cell: (row) => (
+        <span className="break-words text-default-secondary" data-testid="ctem-path-source-kind">
+          {t_i18n(SOURCE_KIND_LABEL[row.source.kind])}
+        </span>
+      ),
     },
     {
       key: "integration",
-      header: "Integration",
+      header: "Integrations",
       hideable: true,
       hideBelow: "4xl",
-      width: 144,
+      // 40 px from Kind so the first integration name reads whole (UX advisory A5 on #2741).
+      width: 184,
       sortValue: (row) => row.integration,
       csv: (row) => row.integration,
-      cell: (row) => <span className="truncate">{row.integration || t_i18n("None")}</span>,
+      // "No integration" in words, never "None" beside a status (#2736).
+      // A list in a narrow cell: the first name and +N, the whole list in the DS tooltip, never a comma run cut
+      // (UX round 1 on #2741, B4).
+      cell: (row) =>
+        row.integrations.length > 0 ? (
+          <Tip content={row.integration}>
+            <span className="flex min-w-0 items-center gap-1" data-testid="ctem-path-source-integration">
+              <span className="min-w-0 truncate" data-testid="ctem-path-source-integration-first">{row.integrations[0]}</span>
+              {row.integrations.length > 1 && (
+                <span className="shrink-0 tabular-nums text-default-secondary" data-testid="ctem-path-source-integration-more">
+                  {t_i18n("+{count}", { count: row.integrations.length - 1 })}
+                </span>
+              )}
+            </span>
+          </Tip>
+        ) : (
+          <span className="truncate text-default-secondary" data-testid="ctem-path-source-integration">
+            {row.source.kind === "webhook" ? t_i18n("Its own receiver") : t_i18n("No integration")}
+          </span>
+        ),
     },
     {
       key: "run_as",
@@ -419,10 +345,27 @@ export function SignalPathSourcesSheet({
     {
       key: "status",
       header: "Status",
-      width: 120,
+      // Room for the longest state word in en/fr/es/ja; a longer one wraps, never cut (UX round 1 on #2653, B3).
+      width: 160,
       sortValue: (row) => STATE_RANK[row.state],
-      csv: (row) => t_i18n(stateLabel(row.state)),
-      cell: (row) => <SourceStatus row={row} platformSources={platformSources} />,
+      csv: (row) => t_i18n(rowStateLabel(row)),
+      // A source not connected shows its next step on its row (#2822): Connect, never a passive word.
+      cell: (row) =>
+        row.state === "not_connected" && (isAdmin || !connectNeedsAdmin(row.source)) ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(connectHref(row.source));
+            }}
+            data-testid="ctem-path-source-row-connect"
+          >
+            {t_i18n("Connect")}
+          </Button>
+        ) : (
+          <SourceStatus row={row} platformSources={platformSources} />
+        ),
     },
     {
       key: "count_30d",
@@ -482,12 +425,13 @@ export function SignalPathSourcesSheet({
         {hook && isAdmin && (
           <Tip content={t_i18n("Configure and test")}>
             <Button variant="ghost" size="sm" onClick={() => setHookDialog({ source: hook })} data-testid="ctem-path-source-webhook-configure">
-              <Icon name="settings" size={16} aria-hidden />
+              <Icon name="chevron-right" size={16} aria-hidden />
               <span className="sr-only">{t_i18n("Configure and test")}</span>
             </Button>
           </Tip>
         )}
-        {!hook && (
+        {!(hook && isAdmin) && (
+          // A chevron says the row expands (#2736, Sam 28 Nov 2026): never a gear; the whole row toggles it too.
           <Tip content={opened.has(row.key) ? t_i18n("Close its settings") : t_i18n("Configure")}>
             <Button
               variant="ghost"
@@ -496,7 +440,7 @@ export function SignalPathSourcesSheet({
               onClick={() => setOpened((prev) => toggleSet(prev, row.key))}
               data-testid="ctem-path-source-configure"
             >
-              <Icon name={opened.has(row.key) ? "chevron-up" : "settings"} size={16} aria-hidden />
+              <Icon name="chevron-down" size={16} className={cn("transition-transform", opened.has(row.key) && "rotate-180")} aria-hidden />
               <span className="sr-only">{t_i18n("Configure")}</span>
             </Button>
           </Tip>
@@ -517,18 +461,31 @@ export function SignalPathSourcesSheet({
               <div className="flex min-w-0 flex-col gap-1">
                 <h2 className="title-sm">{t_i18n(path.label)}</h2>
                 {path.description && <p className="content-compact text-default-secondary">{t_i18n(path.description)}</p>}
-                <span>
+                <span className="flex flex-wrap items-center gap-2">
                   <Chip label={pathStatusLabel(path, t_i18n)} severity={PATH_STATUS_TONE[status]} data-testid="ctem-path-sources-status" />
+                  {/* What is missing, in a few words, and where to start (#2822). */}
+                  {missing.length > 0 && (
+                    <span className="content-compact text-default-secondary" data-testid="ctem-path-sources-missing">
+                      {missing.join(", ")}
+                    </span>
+                  )}
+                  {firstToFix && isAdmin && (
+                    <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
+                      {t_i18n("Start with {source}", { source: firstToFix.name })}
+                    </Button>
+                  )}
                 </span>
               </div>
             </div>
             {/* The panel's own action sits in its header beside Close, out of the table toolbar (UX round 1 on #2509, B4). */}
             <span className="flex shrink-0 items-center gap-2">
               {isAdmin && (
-                <Button variant="secondary" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
-                  <Icon name="plus" size={16} aria-hidden />
-                  {t_i18n("Add a signed webhook")}
-                </Button>
+                <Tip content={t_i18n("A source of your own: any tool posts signed JSON to its own URL, mapped to this path.")}>
+                  <Button variant="ghost" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
+                    <Icon name="plus" size={16} aria-hidden />
+                    {t_i18n("Add a custom webhook source")}
+                  </Button>
+                </Tip>
               )}
               <Button variant="ghost" size="sm" onClick={onClose} data-testid="ctem-path-sources-close">
                 <Icon name="x" size={16} aria-hidden />
@@ -558,8 +515,12 @@ export function SignalPathSourcesSheet({
                 rowDataAttributes={(row) => ({ "data-state": row.state, "data-provider": row.source.provider, "data-kind": row.source.kind })}
                 rowActions={rowActions}
                 rowActionsWidth={isAdmin ? 104 : 56}
-                onRowClick={(row) => !row.source.webhook_id && setOpened((prev) => toggleSet(prev, row.key))}
-                rowOpens={(row) => !row.source.webhook_id}
+                // Every row opens on a click anywhere (#2736): a webhook row its configure view, any other its settings in place.
+                onRowClick={(row) => {
+                  const hook = row.source.webhook_id ? webhookById.get(row.source.webhook_id) : undefined;
+                  if (hook && isAdmin) setHookDialog({ source: hook });
+                  else setOpened((prev) => toggleSet(prev, row.key));
+                }}
                 toggleInCell
                 expandedRow={(row) =>
                   opened.has(row.key) ? (
@@ -574,6 +535,15 @@ export function SignalPathSourcesSheet({
                       onSave={onSave}
                       platformSources={platformSources}
                       onEnable={setEnabling}
+                      // A path chip opens that path with the same source's row opened (#2784).
+                      onOpenPath={
+                        onOpenPath
+                          ? (next) => {
+                              setOpened(new Set([row.key]));
+                              onOpenPath(next);
+                            }
+                          : undefined
+                      }
                     />
                   ) : null
                 }

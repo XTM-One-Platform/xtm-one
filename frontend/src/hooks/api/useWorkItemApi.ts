@@ -16,7 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /** Work-item queue API hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, notFoundIsOrdinary } from "@/lib/api";
+import { api, isForbiddenError, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
 import type { Visibility } from "@/lib/visibility";
 import type {
@@ -213,16 +213,20 @@ export function useCompleteWorkItem() {
   });
 }
 
+/** The answered item; `answer_warning` names why the answer is not applied yet (#3127). */
+export type AnsweredWorkItem = WorkItem & { answer_warning?: "no_enabled_consumer" };
+
 /**
  * Answer the decision an item waits for (`POST /work-items/{id}/answer`):
  * an option key, a free text, or both. The item goes back to its owner
  * agent's queue with the answer on it. The decision card toasts a failure
  * itself with a translated hint, so the global error toast (raw backend
- * detail) stays quiet.
+ * detail) stays quiet. `answer_warning` is set when nothing enabled will
+ * apply the answer yet (#3127): the card says so instead of "sent".
  */
 export function useAnswerWorkItem() {
   const qc = useQueryClient();
-  return useMutation<WorkItem, Error, { id: string; option?: string; text?: string }>({
+  return useMutation<AnsweredWorkItem, Error, { id: string; option?: string; text?: string }>({
     mutationFn: ({ id, ...body }) => api.post(`/work-items/${id}/answer`, body),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
@@ -280,8 +284,9 @@ interface BulkDeleteWorkItemsRequest {
 
 /**
  * One work item by id (the chat card, a run's "Scheduled" link). A deleted or
- * invisible item answers 404, which its callers show as gone: thrown, it
- * replaced the whole conversation (or the video editor around its rail).
+ * invisible item answers 404, a refused read 403, which its callers show as
+ * gone with the reason (#2879): thrown, it replaced the whole conversation
+ * (or the video editor around its rail).
  */
 export function useWorkItem(id: string | null | undefined) {
   return useQuery<WorkItem>({
@@ -289,6 +294,7 @@ export function useWorkItem(id: string | null | undefined) {
     queryFn: () => api.get(`/work-items/${id}`),
     enabled: !!id,
     ...notFoundIsOrdinary,
+    throwOnError: (error, query) => !isForbiddenError(error) && notFoundIsOrdinary.throwOnError(error, query),
   });
 }
 

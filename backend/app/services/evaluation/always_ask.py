@@ -63,6 +63,7 @@ _HANDOVER_TOOLS = (
     "list_background_tasks",
     "cancel_background_task",
     "collect_task_results",
+    "read_collected",
     "clear_collected",
 )
 _SKILL_TOOLS = ("load_skill", "read_skill_resource")

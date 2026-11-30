@@ -56,7 +56,9 @@ const item = (scheduled: Partial<WorkItemScheduled> = {}, overrides: Partial<Wor
     },
   }) as WorkItem & { scheduled: WorkItemScheduled };
 
-const workItemQuery = vi.hoisted(() => ({ current: { data: undefined as unknown, isLoading: false, isError: false } }));
+const workItemQuery = vi.hoisted(() => ({
+  current: { data: undefined, isLoading: false, isError: false } as { data: unknown; isLoading: boolean; isError: boolean; error?: unknown },
+}));
 vi.mock("@/hooks/api/useWorkItemApi", () => ({
   useWorkItem: () => workItemQuery.current,
   useCancelScheduledWorkItem: () => ({ mutate: vi.fn(), isPending: false }),
@@ -238,10 +240,53 @@ describe("the chat card", () => {
     expect(screen.getByRole("button", { name: "Cancel schedule" })).toBeTruthy();
   });
 
-  it("says so when the item is gone", () => {
-    workItemQuery.current = { data: undefined, isLoading: false, isError: true };
+  it("says the item was deleted on a 404", () => {
+    workItemQuery.current = { data: undefined, isLoading: false, isError: true, error: { status: 404 } };
     inRouter(<ScheduledWorkItemCard workItemId={item().id} />);
-    expect(screen.getByText("This scheduled work item is no longer available.")).toBeTruthy();
+    expect(screen.getByTestId("chat-card.unavailable").textContent).toBe("This work item was deleted.");
+  });
+
+  it("says the reader has no access on a 403", () => {
+    workItemQuery.current = { data: undefined, isLoading: false, isError: true, error: { status: 403 } };
+    inRouter(<ScheduledWorkItemCard workItemId={item().id} />);
+    expect(screen.getByTestId("chat-card.unavailable").textContent).toBe("You don't have access to this work item.");
+  });
+
+  it("renders a work item that is not a scheduled one-off as its compact card, never unavailable (#2879)", () => {
+    const desk = {
+      ...item(),
+      scheduled: null,
+      title: "Fix the chat marker",
+      status: "in_progress",
+      priority: "high",
+      correlation_key: "dev:xtm-one-2879",
+      description: "2026-11-28 21:13Z (run 7a678ff6-cc32-42ea-ab03-aec0e234854c): started\n\nThe brief.",
+      context: { owner_agent: { id: "agent-9", name: "Developer", icon: null, accessible: true } },
+    } as unknown as WorkItem;
+    workItemQuery.current = { data: desk, isLoading: false, isError: false, error: null };
+    inRouter(<ScheduledWorkItemCard workItemId={desk.id} />);
+    expect(screen.queryByTestId("chat-card.unavailable")).toBeNull();
+    expect(screen.queryByTestId("scheduled-work-item-card")).toBeNull();
+    const card = screen.getByTestId("work-item-compact-card");
+    expect(card.textContent).toContain("Fix the chat marker");
+    expect(screen.getByTestId("work-item-compact-status").textContent).toBe(STATUS_LABELS.in_progress);
+    expect(screen.getByTestId("work-item-compact-owner").textContent).toContain("Developer");
+    expect(card.textContent).toContain("dev:xtm-one-2879");
+    expect(screen.getByTestId("work-item-compact-note").textContent).toBe("started");
+    expect(screen.getByTestId("work-item-compact-link").getAttribute("href")).toBe(`/tasks/work-items/${desk.id}`);
+  });
+
+  it("keeps a finished one-off on its scheduled card with its state and outcome", () => {
+    workItemQuery.current = {
+      data: item({ state: "done", run_id: null }, { status: "done", result: "Posted" }),
+      isLoading: false,
+      isError: false,
+      error: null,
+    };
+    inRouter(<ScheduledWorkItemCard workItemId={item().id} />);
+    expect(screen.getByTestId("scheduled-work-item-card")).toBeTruthy();
+    expect(screen.queryByTestId("chat-card.unavailable")).toBeNull();
+    expect(screen.getByText("Posted")).toBeTruthy();
   });
 });
 

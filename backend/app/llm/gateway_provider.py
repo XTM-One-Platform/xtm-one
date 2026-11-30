@@ -88,8 +88,10 @@ _OWNER_LISTING_TIMEOUT = httpx.Timeout(5.0)
 _VOICES_TIMEOUT = httpx.Timeout(15.0)
 # The listing's default models are read again after this.
 _DEFAULTS_TTL_SECONDS = 300.0
-# The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391).
-_DEFAULT_TYPES = ("image", "speech", "chat", "embedding")
+# The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391),
+# and ``fallback``: a slot, not a type, so its entry must declare ``chat`` (XTM-One-Platform/ai-gateway#413).
+_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback")
+_SLOT_TYPES = {"fallback": "chat"}
 
 # One composition is one request. The read outlasts the gateway's own 10 minute
 # upstream wait, so its answer (a refusal included) arrives before the client
@@ -388,7 +390,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             if isinstance(default_for, list):
                 declared = declared_model_types(getattr(m, "types", None), getattr(m, "type", None))
                 for t in _DEFAULT_TYPES:
-                    if t in default_for and t in declared:
+                    if t in default_for and _SLOT_TYPES.get(t, t) in declared:
                         defaults.setdefault(t, m.id)
             out.append(GatewayModel(m.id, owner, _types_of(m)))
         self._listed_defaults = defaults
@@ -397,7 +399,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         return out
 
     async def marked_default_model(self, kind: str) -> str | None:
-        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``).
+        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``, ``fallback``).
 
         Read from a listing at most :data:`_DEFAULTS_TTL_SECONDS` old. While one is read, or after one
         failed, the last defaults read answer: one listing at a time, retried after the miss TTL.

@@ -6,7 +6,8 @@ collector's ``github_state`` / ``github_end_date``), omit a null
 ``asset_internet_facing`` and print tags as ids. These tests pin:
 
 * the metadata block (sorted keys, bounded values and key count), absent when empty;
-* ``Internet-facing: unset`` for a null flag, ``False`` kept as a value;
+* ``Internet-facing: unset`` for a null or absent flag (OpenAEV sends NON_NULL,
+  #2909), ``True`` and ``False`` kept as values, ``End of life`` when sent;
 * tag names resolved from ONE ``/api/tags`` read per tool call, an unknown id
   printed alone, the ids kept when the tag read fails;
 * no tag read when no asset carries a tag.
@@ -54,12 +55,28 @@ def test_fmt_asset_prints_metadata_unset_flag_and_tag_names() -> None:
     assert f"Tags: github-state:deleted ({TAG_A}), {TAG_B}" in out
 
 
-def test_fmt_asset_without_metadata_or_flag_prints_neither() -> None:
+def test_fmt_asset_without_metadata_prints_no_block_and_an_absent_flag_as_unset() -> None:
+    # OpenAEV serialises assets NON_NULL: an unset flag arrives absent (#2909).
     out = _fmt_asset({"asset_id": "a1", "asset_name": "n", "asset_metadata": {}, "asset_tags": [TAG_A]})
 
     assert "Metadata" not in out
-    assert "Internet-facing" not in out
+    assert "Internet-facing: unset" in out
+    assert "End of life" not in out
     assert f"Tags: {TAG_A}" in out
+
+
+@pytest.mark.parametrize(("eol", "line"), [(True, "End of life: yes"), (False, "End of life: no")])
+def test_fmt_asset_prints_the_end_of_life_flag(eol: bool, line: str) -> None:
+    out = _fmt_asset({"asset_id": "a1", "endpoint_is_eol": eol})
+
+    assert line in out
+
+
+def test_fmt_asset_keeps_a_true_flag_as_a_value() -> None:
+    out = _fmt_asset({"asset_id": "a1", "asset_internet_facing": True})
+
+    assert "Internet-facing: True" in out
+    assert "unset" not in out
 
 
 def test_fmt_asset_keeps_a_false_flag_as_a_value() -> None:

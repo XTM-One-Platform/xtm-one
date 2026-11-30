@@ -528,7 +528,13 @@ class Shown:
         cls, document: dict, fps: float, rate: float, *, offset: float = 0.0, owners: FrameOwners | None = None
     ) -> Shown:
         """For a video of *fps* read at *rate*, starting *offset* seconds into *document*."""
-        owners = owners if owners is not None else FrameOwners.of({**document, "fps": fps})
+        if owners is None:
+            timed = {**document, "fps": fps}
+            if float(document.get("fps") or 0.0) != float(fps):
+                # The document's frame count is at its own rate: at *fps* it is counted again from its length, else
+                # every frame past it would read as the scene at its count's time (issue #3108).
+                timed.pop("frames", None)
+            owners = FrameOwners.of(timed)
         scenes = tuple(scene for scene in document.get("scenes") or [] if isinstance(scene, dict))
         return cls(owners, scenes, round(offset * owners.fps), max(1, round(owners.fps / rate)))
 
@@ -761,6 +767,9 @@ def _restore(
     if doubles is not None:
         # A watch kept by an older release kept none: its frames are not judged again for a double image.
         doubles.restore([hit for hit in kept.get("doubles") or [] if isinstance(hit, list) and hit and hit[0] < at])
+        doubles.restore_excused(
+            [e for e in kept.get("doubles_excused") or [] if isinstance(e, list) and e and e[0] < at]
+        )
     if empties is not None:
         # A watch kept by an older release kept none: its frames are not judged again for an empty canvas.
         empties.restore([hit for hit in kept.get("empties") or [] if isinstance(hit, list) and hit and hit[0] < at])
@@ -792,6 +801,7 @@ def _kept_state(
         kept["lumas"] = [None if math.isnan(value) else round(value, 2) for value in lumas[:at]]
     if doubles is not None:
         kept["doubles"] = doubles.kept(at)
+        kept["doubles_excused"] = doubles.kept_excused(at)
     if empties is not None:
         kept["empties"] = empties.kept(at)
     if chrome is not None:
@@ -950,8 +960,10 @@ async def check_frames(
     # A recording frame drawn as two pictures at once: read on the same frames.
     from app.services.video_studio import double_frames
 
-    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes)
+    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes, excused=doubles.excused)
     findings.extend(doubled)
+    # The frames read as a mix that are one picture (an overlay's fade, a drifting hold): said, never a finding.
+    double_excused = double_frames.excused(doubles.excused, rate, document, offset=offset, shown=scenes)
     # A recording's canvas left near empty past a beat, the cursor alone moving: read on the same frames.
     from app.services.video_studio import near_empty
 
@@ -967,6 +979,8 @@ async def check_frames(
         summary["brightness_dips"] = len(dipped)
     if doubled:
         summary["double_images"] = len(doubled)
+    if double_excused:
+        summary["double_images_excused"] = double_excused
     if emptied:
         summary["near_empty"] = len(emptied)
     if flickered:

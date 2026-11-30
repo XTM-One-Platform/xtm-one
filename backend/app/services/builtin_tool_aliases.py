@@ -86,8 +86,9 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_program_status",
             # An agent DMs a waiting item's decision card (#1156).
             "send_decision_card",
-            # The person's notification bell, read (#2198).
+            # The person's notification bell, read (#2198) and marked read (#2994).
             "list_my_notifications",
+            "dismiss_my_notifications",
         ),
     ),
     "shared_state": (
@@ -134,6 +135,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "query_file_json",
             "edit_file_content",
             "annotate_file",
+            "delete_conversation_file",
             "render_html_to_image",
         ),
     ),
@@ -257,6 +259,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "create_fleet",
             "update_fleet",
             "set_fleet_automations",
+            "reset_fleet",
             "delete_fleet",
             "set_fleet_members",
             "set_fleet_exposure",

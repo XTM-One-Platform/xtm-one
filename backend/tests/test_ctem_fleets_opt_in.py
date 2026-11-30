@@ -37,6 +37,8 @@ _FLEET_ASSIGNMENTS = {
     ("ctem-threat-response-orchestrator", "Loop reminder due"),
     # The loop hears its members' failed and orphaned runs (#1837): seeded off, the case listener's switch.
     ("ctem-threat-response-orchestrator", "Fleet run failed or orphaned"),
+    # The loop routes its members' harness frictions (#3093): seeded off, the case listener's switch.
+    ("ctem-threat-response-orchestrator", "Fleet run left frictions undisposed"),
     # CTEM-08 (#919): the trigger rule on software we run, seeded off, after migration c9160fleetoptin1.
     ("ctem-vuln-prioritization-orchestrator", "Vulnerability on software we run"),
     # CTEM-08 (#919): the PIR score thresholds of the policy, seeded off, after migration c9160fleetoptin1.
@@ -58,6 +60,8 @@ _FLEET_ASSIGNMENTS = {
         ("opencti-pir-desk-orchestrator", name)
         for name in (
             "PIR match created",
+            "Report containing a PIR entity",
+            "Follow-up due",
             "Weekly PIR answer",
             "Half-year threat landscape",
             "Stale indicator clean-up",
@@ -99,6 +103,7 @@ _SEEDED_AFTER_C9160 = {
     ("ctem-vuln-prioritization-orchestrator", "Gate answered"),
     ("ctem-threat-response-orchestrator", "Loop reminder due"),
     ("ctem-threat-response-orchestrator", "Fleet run failed or orphaned"),
+    ("ctem-threat-response-orchestrator", "Fleet run left frictions undisposed"),
     ("ctem-vuln-prioritization-orchestrator", "OpenAEV results into cases"),
     ("ctem-vuln-prioritization-orchestrator", "Analyst review mark"),
     ("ctem-vuln-prioritization-orchestrator", "Vulnerability on software we run"),

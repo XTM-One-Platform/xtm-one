@@ -31,6 +31,7 @@ from ._common import (
     stored_targets_line,
 )
 from .read_scope import area_scope, count_text, with_scope
+from .threat_arsenal import _normalize_carried_output_parsers
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,215 @@ def stored_atomic_input(stored: Any, changes: dict[str, Any]) -> tuple[dict[str,
             + ", so the update would wipe it. Nothing was written."
         )
     return body, ""
+
+
+#: Keys of the stored payload (GET /api/payloads/{id}) that ``PayloadUpdateInput``
+#: binds under the same name and shape, carried forward as they are.
+_PAYLOAD_CARRY_KEYS: tuple[str, ...] = (
+    "payload_name",
+    "payload_description",
+    "payload_platforms",
+    "command_executor",
+    "command_content",
+    "payload_execution_arch",
+    "payload_expectations",
+    "payload_expected_security_platforms",
+    "dns_resolution_hostname",
+    "payload_arguments",
+    "payload_prerequisites",
+    "payload_cleanup_executor",
+    "payload_cleanup_command",
+)
+
+#: Association lists the update binds as id lists: (key, id key of an object entry).
+_PAYLOAD_ID_LISTS: tuple[tuple[str, str], ...] = (
+    ("payload_tags", "tag_id"),
+    ("payload_attack_patterns", "attack_pattern_id"),
+    ("payload_domains", "domain_id"),
+)
+
+
+def _first_id(raw: Any, *keys: str) -> Any:
+    """An id serialised as a string, or the id of the object OpenAEV answered instead."""
+    if isinstance(raw, dict):
+        return next((raw[k] for k in keys if raw.get(k)), None)
+    return raw
+
+
+def _stored_remediations(raw: Any) -> list[dict[str, Any]]:
+    """Stored detection remediations in the ``DetectionRemediationInput`` shape."""
+    out: list[dict[str, Any]] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        item: dict[str, Any] = {
+            "detection_remediation_security_platform": _first_id(
+                entry.get("detection_remediation_security_platform"),
+                "asset_id",
+                "security_platform_id",
+            ),
+            "detection_remediation_values": entry.get("detection_remediation_values"),
+        }
+        if entry.get("detection_remediation_id"):
+            item["detection_remediation_id"] = entry["detection_remediation_id"]
+        if entry.get("author_rule"):
+            item["author_rule"] = entry["author_rule"]
+        out.append(item)
+    return out
+
+
+def payload_update_body(stored: Any, changes: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The full ``PayloadUpdateInput`` of an update: the stored payload, ``changes`` laid over it.
+
+    OpenAEV's ``PUT /api/payloads/{id}`` replaces every field (xtm-one #3092): a
+    name left out is refused, platforms left out are refused, and every other
+    field left out is reset (command, architecture, expectations, parsers,
+    remediations, arguments, prerequisites, cleanup, tags, attack patterns,
+    domains). Every field the caller did not change is therefore read back from
+    the stored payload, the way ``manage_openaev_threat_arsenal`` builds its
+    update (``_merge_update_body``). The carried output parsers are OpenAEV's own
+    stored ones: they are reshaped (tag ids kept), never re-validated, so a
+    description change is not refused over a parser OpenAEV already holds; the
+    caller's own parsers are validated before this call. Returns
+    ``(body, refusal)``; nothing is written when the refusal is not empty.
+    """
+    if not isinstance(stored, dict):
+        return {}, (
+            "Refused: the stored payload could not be read as an object, so an "
+            "update would wipe its fields. Nothing was written."
+        )
+    body: dict[str, Any] = {}
+    for key in _PAYLOAD_CARRY_KEYS:
+        value = stored.get(key)
+        if value is not None:
+            body[key] = value
+    # Document references: an id string, or the document object on an older answer.
+    for key in ("executable_file", "file_drop_file"):
+        document = _first_id(stored.get(key), "document_id")
+        if document:
+            body[key] = document
+    for key, id_key in _PAYLOAD_ID_LISTS:
+        body[key] = _relation_ids(stored.get(key), id_key)
+    body["payload_detection_remediations"] = _stored_remediations(stored.get("payload_detection_remediations"))
+    parsers = stored.get("payload_output_parsers")
+    body["payload_output_parsers"] = _normalize_carried_output_parsers(parsers) if isinstance(parsers, list) else []
+    body.update(changes)
+    # A stored null means none: the update DTO refuses a null list and defaults
+    # an absent one to PREVENTION + DETECTION, so it is sent as an empty list.
+    if body.get("payload_expectations") is None:
+        body["payload_expectations"] = []
+    if not body.get("payload_execution_arch"):
+        body["payload_execution_arch"] = "ALL_ARCHITECTURES"
+    for key, _ in _PAYLOAD_ID_LISTS:
+        if body.get(key) is None:
+            body[key] = []
+    missing: list[str] = []
+    if not str(body.get("payload_name") or "").strip():
+        missing.append("payload_name (pass name)")
+    if not body.get("payload_platforms"):
+        missing.append("payload_platforms (pass them in config)")
+    if missing:
+        return {}, (
+            "Refused: OpenAEV replaces every field of a payload on update and "
+            "refuses a blank " + " and ".join(missing) + "; the stored payload as "
+            "read has none. Nothing was written."
+        )
+    return body, ""
+
+
+def _json_object(resp: Any) -> dict[str, Any]:
+    """The JSON object an OpenAEV answer carries; an empty dict when it carries none."""
+    try:
+        data = resp.json()
+    except (ValueError, AttributeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def payload_update_outcome(
+    payload_id: str,
+    requested: dict[str, Any],
+    answered: dict[str, Any],
+    *,
+    contracts: dict[str, str] | None = None,
+) -> str:
+    """What a payload PUT did, read from the payload OpenAEV answered (xtm-one #3092, #3118).
+
+    With its catalogue preview on, OpenAEV saves a content change of a local
+    payload as a NEW version: a new payload id with its OWN injector contract,
+    while the requested payload, its contract and the injects using it stay as
+    they were (immutable versions), still answering 200. The answered id is
+    therefore the payload to use from now on, and *contracts* (payload id to
+    injector contract id, looked up after the PUT) names the contract of each
+    version. A field the caller sent that the answered payload does not hold
+    means nothing was applied: the answer is an error quoting both values,
+    never a success.
+    """
+    saved_id = str(answered.get("payload_id") or "")
+    unchanged = [
+        f"{key}: sent {value!r}, OpenAEV holds {answered.get(key)!r}"
+        for key, value in requested.items()
+        if isinstance(value, (str, int, float, bool)) and key in answered and answered.get(key) != value
+    ]
+    if unchanged:
+        target = saved_id or payload_id
+        return (
+            f"Error: OpenAEV answered the update of payload {payload_id} without "
+            f"applying it (payload {target} read after the call): " + "; ".join(unchanged)
+        )
+    if saved_id and saved_id != payload_id:
+        version = answered.get("payload_version")
+        label = f" (version {version})" if version else ""
+        found = contracts or {}
+        new_contract, old_contract = found.get(saved_id, ""), found.get(payload_id, "")
+        old_label = f"its injector contract {old_contract}" if old_contract else "its injector contract"
+        if new_contract:
+            head = f"Saved as a new version: payload {saved_id}{label} runs on injector contract {new_contract}."
+            use = f"Use payload {saved_id} and injector contract {new_contract} from now on"
+        else:
+            head = (
+                f"Saved as a new version: payload {saved_id}{label}. OpenAEV gives it its "
+                "own injector contract, which could not be found right after the update: "
+                f"search the injector contracts for payload {saved_id} before a launch."
+            )
+            use = f"Use payload {saved_id} from now on"
+        return (
+            f"{head} Payload {payload_id} and {old_label} are kept unchanged, as "
+            f"are the injects already using it, so launching that contract still runs "
+            f"the old content. {use}; another update of {payload_id} adds one more "
+            f"version. To clean up, delete both payloads ({payload_id} and {saved_id})."
+        )
+    return f"Updated payload {payload_id}."
+
+
+async def payload_version_contracts(
+    base_url: str, headers: dict[str, str], name: str, payload_ids: tuple[str, ...]
+) -> dict[str, str]:
+    """The injector contract of each payload id, from one contract search (xtm-one #3118).
+
+    The payload PUT answers the new version without its contract, so the
+    contracts are searched by the payload name and matched on the payload id
+    they hold. A payload whose contract is not found is left out.
+    """
+    resp, err = await _api(
+        base_url,
+        headers,
+        "post",
+        "/api/injector_contracts/search",
+        "find the injector contracts of a payload",
+        json=_search_body(size=50, text_search=name),
+        retry_transient=True,
+    )
+    data = resp.json() if not err and resp is not None else None
+    content = data.get("content") if isinstance(data, dict) else None
+    found: dict[str, str] = {}
+    for item in content if isinstance(content, list) else []:
+        payload = item.get("injector_contract_payload") if isinstance(item, dict) else None
+        pid = str(payload.get("payload_id") or "") if isinstance(payload, dict) else ""
+        contract_id = str(item.get("injector_contract_id") or "") if pid else ""
+        if pid in payload_ids and contract_id:
+            found.setdefault(pid, contract_id)
+    return found
 
 
 def readiness_line(answer: Any) -> str:
@@ -615,27 +825,58 @@ def register(
             parser_err = _normalize_output_parsers(body)
             if parser_err:
                 return parser_err
-            # The payload PUT is a full replace: any field the caller omits is nulled. Platforms
-            # are mandatory (a payload with no platform cannot run), and omitting them used to null
-            # them and break contract rebuilding, so carry the payload's current platforms forward
-            # whenever the update did not set them explicitly.
+            # The payload PUT is a full replace (#3092): the body is the stored
+            # payload with the caller's fields laid over it, so a description
+            # change keeps the command, parsers, tags (the ai-fork-src marker,
+            # #3074) and every other field. A blank platform list from the caller
+            # keeps the stored one (a payload with no platform cannot run).
             if not body.get("payload_platforms"):
-                current, cur_err = await _api(
-                    base_url, headers, "get", f"/api/payloads/{payload_id}",
-                    "get payload",
-                )
-                if cur_err:
-                    return cur_err
-                existing = current.json().get("payload_platforms") or []
-                if existing:
-                    body["payload_platforms"] = existing
+                body.pop("payload_platforms", None)
+            current, cur_err = await _api(
+                base_url,
+                headers,
+                "get",
+                f"/api/payloads/{payload_id}",
+                "get payload",
+            )
+            if cur_err or current is None:
+                return cur_err or "Could not read the payload before the update."
+            requested = dict(body)
+            body, refusal = payload_update_body(current.json(), body)
+            if refusal:
+                return refusal
             resp, err = await _api(
                 base_url, headers, "put", f"/api/payloads/{payload_id}",
-                "update payload", json=body,
+                "update payload", json=body, quote_server_error=True,
             )
             if err:
                 return err
-            return f"Updated payload {payload_id}."
+            answered = _json_object(resp)
+            if not answered.get("payload_id"):
+                reread, reread_err = await _api(
+                    base_url,
+                    headers,
+                    "get",
+                    f"/api/payloads/{payload_id}",
+                    "get payload",
+                )
+                if reread_err or reread is None:
+                    return (
+                        f"OpenAEV accepted the update of payload {payload_id} but "
+                        "the payload could not be read back, so the change is not "
+                        f"confirmed: {reread_err or 'no answer'}"
+                    )
+                answered = _json_object(reread)
+            saved_id = str(answered.get("payload_id") or "")
+            contracts: dict[str, str] = {}
+            if saved_id and saved_id != payload_id:
+                contracts = await payload_version_contracts(
+                    base_url,
+                    headers,
+                    str(answered.get("payload_name") or body.get("payload_name") or ""),
+                    (payload_id, saved_id),
+                )
+            return payload_update_outcome(payload_id, requested, answered, contracts=contracts)
 
         if action == "delete":
             if not payload_id:

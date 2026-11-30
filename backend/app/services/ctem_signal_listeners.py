@@ -318,6 +318,22 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         source = source_name(payload)
         if source:
             evidence["software"] = [source]
+            # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
+            # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
+            # the versions merged into its evidence and counted, never one signal per relationship.
+            from app.services.ctem_primary_assets import software_family
+            from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+
+            family = software_family(source)
+            if family and cve and family != source.strip().lower():
+                evidence["software"] = [family]
+                evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
+            if family and cve:
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{cve.upper()}|{family}", "", "")
+                pirs = _pir_matches(data, payload)
+                if pirs:
+                    evidence["pir"] = pirs
+                return _relationship_fields(external_id, ref, label, evidence, data, payload, dedupe)
     pirs = _pir_matches(data, payload)
     if pirs:
         evidence["pir"] = pirs
@@ -326,6 +342,29 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["message"] = _text(meta.get("message"))[:500]
     _stix_ids(data, evidence)
     return {"external_id": external_id or None, "ref": ref, "label": label, "evidence": evidence}
+
+
+def _relationship_fields(
+    external_id: str,
+    ref: str,
+    label: str | None,
+    evidence: dict[str, Any],
+    data: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    dedupe_key: str,
+) -> dict[str, Any]:
+    """#3162: the fields of a software ``has`` relationship to a CVE, keyed on (CVE, product family)."""
+    meta = payload.get("_opencti_event")
+    if isinstance(meta, dict) and _text(meta.get("message")):
+        evidence["message"] = _text(meta.get("message"))[:500]
+    _stix_ids(data, evidence)
+    return {
+        "external_id": external_id or None,
+        "ref": ref,
+        "label": label,
+        "evidence": evidence,
+        "dedupe_key": dedupe_key,
+    }
 
 
 def _indicator_sighting_signal(
@@ -769,18 +808,35 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     return None
 
 
-async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], *, verified: bool) -> bool:
+async def note_event(
+    provider: str,
+    event_key: str,
+    payload: Mapping[str, Any],
+    *,
+    verified: bool,
+    session_factory: Any = None,
+    integration_id: str | None = None,
+) -> bool:
     """Record the signal a webhook delivery carries, if any; never raises. ``True`` when one was recorded.
 
     XTM One mode only, once an organization is set up, and only for a delivery
     *verified* against a configured webhook secret: the route accepts an
     unsigned delivery when no secret is set, and such a delivery is never
-    trusted with a signal.
+    trusted with a signal. *session_factory* opens the session (the queued
+    intake passes its own engine's, #2584); the web pool's by default.
+    *integration_id* names the integration the delivery came on (``oauth_default`` for the
+    provider-level route): an integration an administrator took off the source records
+    nothing for it (#2736). ``None``: no integration filter, as before. Every verified delivery
+    of a named integration stamps its last delivery time, whatever it records (#2736).
     """
     from app.core.config import settings
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
+    if integration_id:
+        from app.services.ctem_signal_sources import note_delivery
+
+        await note_delivery(provider, integration_id, session_factory=session_factory)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
@@ -800,17 +856,45 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
     from app.services.ctem_loop_stream import publish_signal_update
     from app.services.organizations import get_primary
 
+    open_session = session_factory or async_session
+    from app.services.ctem_signal_sources import (
+        cached_exclusions,
+        cached_integration_exclusions,
+        excluded_integrations,
+        excluded_sources,
+        integration_excluded,
+        is_excluded,
+        remember_exclusions,
+        remember_integration_exclusions,
+    )
+
+    # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
+    kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
+    # #2583 point 7: a delivery of a source excluded from its path is dropped from the cached map,
+    # before any database session, so an excluded catch-up never takes a connection.
+    cached = cached_exclusions()
+    if cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source):
+        return False
+    cached_ids = cached_integration_exclusions() if integration_id else None
+    if cached_ids is not None and integration_excluded(cached_ids[1], provider, kind, row.source, integration_id):
+        return False
+
     try:
-        async with async_session() as db:
+        async with open_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return False
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
-
-            # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
-            kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
-            if is_excluded(await excluded_sources(db, primary.id), row.trigger_path, provider, kind, row.source):
-                return False
+            if cached is None or cached[0] != primary.id:
+                excluded = await excluded_sources(db, primary.id)
+                remember_exclusions(primary.id, excluded)
+                if is_excluded(excluded, row.trigger_path, provider, kind, row.source):
+                    return False
+            if integration_id and (cached_ids is None or cached_ids[0] != primary.id):
+                # #2736: a delivery of an integration taken off this source records nothing for it.
+                by_integration = await excluded_integrations(db, primary.id)
+                remember_integration_exclusions(primary.id, by_integration)
+                if integration_excluded(by_integration, provider, kind, row.source, integration_id):
+                    return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
                 from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
 
@@ -824,6 +908,10 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
 
             # #2436: the source that recorded it, so the signal sources view counts each source apart.
             fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(provider, kind, row.source)
+            # #3040: the integration the delivery came on, so a source fed by several integrations of one
+            # provider says which one produced the signal (every one that saw it is merged, never doubled).
+            if integration_id:
+                fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=primary.id,
@@ -836,6 +924,8 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
                     subject_ref=fields["ref"],
                     subject_label=fields["label"],
                     evidence=fields["evidence"],
+                    # #3162: a software relationship to a CVE is keyed on (CVE, product family).
+                    dedupe_key=fields.get("dedupe_key"),
                 ),
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,
@@ -874,14 +964,21 @@ async def _pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str =
     return pir_floor_met(pirs, threshold_for(policy, kind), getattr(profile, "pir_min_scores", None) or {})
 
 
-async def note_tracked_organizations(payload: Mapping[str, Any], organization_ids: list[str], *, verified: bool) -> int:
+async def note_tracked_organizations(
+    payload: Mapping[str, Any],
+    organization_ids: list[str],
+    *,
+    verified: bool,
+    session_factory: Any = None,
+) -> int:
     """CTEM-29: one path 11 signal per tracked organization an OpenCTI report or incident names.
 
     *organization_ids* are the XTM One organizations ``organization_events.annotate_payload``
     found in the delivery. The subject is the organization's name, so the scope gate
     resolves it to the asset row that names it and, through a primary asset's asset names,
     to the primary asset its services support; no dependency sends it to the watchlist.
-    No model call; never raises. How many signals were recorded.
+    No model call; never raises. How many signals were recorded. *session_factory* opens the
+    session (the signal inbox drain passes the intake engine's, #2583 point 5); the web pool's by default.
     """
     from app.core.config import settings
 
@@ -898,7 +995,7 @@ async def note_tracked_organizations(payload: Mapping[str, Any], organization_id
     recorded = 0
     internal_id = opencti_internal_id(data)
     try:
-        async with async_session() as db:
+        async with (session_factory or async_session)() as db:
             primary = await get_primary(db)
             if primary is None:
                 return 0
@@ -922,6 +1019,9 @@ async def note_tracked_organizations(payload: Mapping[str, Any], organization_id
                     "organization_criticality": tracked.criticality,
                     ctem_signals.SOURCE_KEY_EVIDENCE: "opencti:listener",
                 }
+                # The dedupe key below is per organization; the OpenCTI object the link opens is this id.
+                if internal_id:
+                    evidence[ctem_signals.OPENCTI_ID_EVIDENCE] = internal_id
                 signal, created = await ctem_signals.record_signal(
                     db,
                     organization_id=primary.id,

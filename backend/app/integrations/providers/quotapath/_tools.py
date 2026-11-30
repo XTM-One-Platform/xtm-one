@@ -36,6 +36,7 @@ from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 
 from ._client import PROVIDER, SOURCE, QuotaPathClient, seg
+from ._payouts import describe_left_out, unresolved_payouts
 
 #: The longest text a tool answers; the rest is cut with a note.
 MAX_ANSWER_CHARS = 60_000
@@ -430,7 +431,11 @@ def summarize_payouts(
     team_of: dict[str, str],
     team: str = "",
 ) -> dict[str, Any]:
-    """Totals of payout ``value`` (and ``owed`` when present) per group, filtered."""
+    """Totals of payout ``value`` (and ``owed`` and ``earned`` when present) per group, filtered.
+
+    On the unresolved list ``value`` is the part already paid: ``unresolved_payouts``
+    adds ``earned`` so a group reads earned = value + owed.
+    """
     totals: dict[str, dict[str, Any]] = {}
     kept = 0
     for row in rows:
@@ -455,9 +460,10 @@ def summarize_payouts(
             key = f"{day.year}-Q{(day.month - 1) // 3 + 1}" if day else "(no date)"
         else:
             key = day.strftime("%Y-%m") if day else "(no date)"
-        bucket = totals.setdefault(key, {"value": 0.0, "owed": 0.0, "payouts": 0, "deals": set()})
+        bucket = totals.setdefault(key, {"value": 0.0, "owed": 0.0, "earned": 0.0, "payouts": 0, "deals": set()})
         bucket["value"] += float(row.get("value") or 0)
         bucket["owed"] += float(row.get("owed") or 0)
+        bucket["earned"] += float(row.get("earned") or 0)
         bucket["payouts"] += 1
         if row.get("deal_uuid"):
             bucket["deals"].add(str(row["deal_uuid"]))
@@ -467,6 +473,7 @@ def summarize_payouts(
             group_by: key,
             "value": round(b["value"], 2),
             **({"owed": round(b["owed"], 2)} if b["owed"] else {}),
+            **({"earned": round(b["earned"], 2)} if b["earned"] else {}),
             "payouts": b["payouts"],
             "deals": len(b["deals"]),
         }
@@ -506,6 +513,9 @@ def _derived_tools(
         rows, truncated, err = await client.list_all(source, "list payouts")
         if err and not rows:
             return err
+        left_out: dict[str, int] = {}
+        if status == "unresolved":
+            rows, left_out = unresolved_payouts(rows)
         team_of: dict[str, str] = {}
         if group_by == "team" or team:
             teams, _, terr = await client.list_all("/team/", "list teams")
@@ -522,6 +532,11 @@ def _derived_tools(
             team=team.strip(),
         )
         summary["status"] = status
+        if status == "unresolved":
+            summary["total_owed"] = round(sum(g.get("owed", 0.0) for g in summary["groups"]), 2)
+            summary["value_is"] = "the part already paid; earned = value + owed"
+            if left_out:
+                summary["left_out"] = left_out
         if truncated:
             summary["note"] = "only the first 5,000 payouts were read"
         if err:
@@ -538,7 +553,11 @@ def _derived_tools(
         rows, truncated, err = await client.list_all(source, f"export {kind}", max_rows=50_000)
         if err and not rows:
             return err
-        flat = [r for r in rows if isinstance(r, dict)]
+        left_out: dict[str, int] = {}
+        if kind == "payouts" and status == "unresolved":
+            flat, left_out = unresolved_payouts(rows)
+        else:
+            flat = [r for r in rows if isinstance(r, dict)]
         columns: list[str] = []
         for row in flat:
             for key in row:
@@ -554,6 +573,10 @@ def _derived_tools(
         stamp = datetime.now(UTC).strftime("%Y%m%d")
         label = f"{status}-payouts" if kind == "payouts" else "deals"
         details = [f"{len(flat)} {label} from QuotaPath."]
+        if kind == "payouts" and status == "unresolved":
+            details.append("value is the part already paid, owed what is left, earned = paid + owed.")
+            if left_out:
+                details.append(describe_left_out(left_out))
         if truncated:
             details.append("Only the first 50,000 rows were exported.")
         if err:
@@ -579,7 +602,7 @@ def _derived_tools(
     status_schema = {
         "type": "string",
         "enum": list(_PAYOUT_SOURCES),
-        "description": "all payouts, resolved (paid) or unresolved (still owed: the accrual).",
+        "description": "all payouts, resolved (paid) or unresolved (still owed, owed > 0: the accrual).",
     }
     return [
         ToolDefinition(

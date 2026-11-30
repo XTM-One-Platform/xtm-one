@@ -63,6 +63,10 @@ class _OpenAEV:
             return _Resp({"simulation_id": f"sim-of-{parts[2]}"}), None
         if method == "get" and path.startswith("/api/exercises/"):
             return _Resp({"exercise_name": "Run", "exercise_status": "RUNNING"}), None
+        if method == "get" and path.startswith("/api/endpoints/"):
+            return _Resp({"asset_id": parts[2], "endpoint_platform": "Linux"}), None
+        if method == "get" and path.startswith("/api/injector_contracts/"):
+            return _Resp({"injector_contract_id": parts[2], "injector_contract_platforms": []}), None
         if method == "post" and len(parts) == 3:  # duplicate
             self.scenarios["copy"] = copy.deepcopy(self.scenarios[parts[2]])
             return _Resp({"scenario_id": "copy"}), None

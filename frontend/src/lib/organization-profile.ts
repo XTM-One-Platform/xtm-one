@@ -69,6 +69,18 @@ export interface ProfileLike {
   signal_sources?: SignalSourcesSettings;
   /** How one asset is matched across sources and which source a field shows (#1178), set in CTEM > Inventory; kept whole through the form. */
   asset_identity?: AssetIdentitySettings;
+  /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory, Sources; kept whole. */
+  validation_sample_groups?: ValidationSampleGroup[];
+}
+
+/** The platforms a validation sample group is named for (#3023), as OpenAEV writes them. */
+export const VALIDATION_SAMPLE_PLATFORMS = ["Windows", "Linux", "MacOS", "Generic"] as const;
+
+/** One platform's validation sample (#3023): an OpenAEV asset group, its name kept for when OpenAEV cannot be read. */
+export interface ValidationSampleGroup {
+  platform: (typeof VALIDATION_SAMPLE_PLATFORMS)[number];
+  asset_group_id: string;
+  name?: string;
 }
 
 /**
@@ -80,6 +92,8 @@ export interface SignalSourcesSettings {
   excluded?: Record<string, string[]>;
   included?: Record<string, string[]>;
   pirs?: Record<string, string[]>;
+  /** Per source key, the integration ids taken off that source (#2736); `oauth_default` is the provider's OAuth default app. */
+  excluded_integrations?: Record<string, string[]>;
 }
 
 /** The saved asset identity settings; empty lists and maps keep the engine's defaults. */
@@ -152,11 +166,39 @@ export interface EvidenceHealthPass {
   enabled: boolean | null;
   /** The id of the OpenCRQ integration the pass reads; empty: the single connected one. */
   integration: string;
+  /** The user the pass reads OpenCRQ as (#2739); null: the integration's owner. */
+  run_as_user_id: string | null;
   max_age_days: number;
   cadence_hours: number;
 }
 
-export const DEFAULT_EVIDENCE_HEALTH: EvidenceHealthPass = { enabled: null, integration: "", max_age_days: 30, cadence_hours: 24 };
+export const DEFAULT_EVIDENCE_HEALTH: EvidenceHealthPass = {
+  enabled: null,
+  integration: "",
+  run_as_user_id: null,
+  max_age_days: 30,
+  cadence_hours: 24,
+};
+
+/**
+ * Who the pass reads OpenCRQ as (#2739): the picked user, else the owner of the integration it reads; `owner`
+ * says the second, so the card and the drawer can write "(integration owner)". Null id: no integration to read.
+ */
+export function evidenceHealthRunAs(
+  pass: Pick<EvidenceHealthPass, "run_as_user_id">,
+  integration: { user_id: string | null } | undefined,
+): { userId: string | null; owner: boolean } {
+  const picked = (pass.run_as_user_id ?? "").trim();
+  if (picked) return { userId: picked, owner: false };
+  return { userId: integration?.user_id ?? null, owner: true };
+}
+
+/** The run-as a save writes: null when the pick is the integration's owner and none was stored, so nothing changes. */
+export function evidenceHealthSavedRunAs(picked: string, stored: string | null, ownerId: string | null): string | null {
+  const value = picked.trim();
+  if (!value) return null;
+  return !stored && value === ownerId ? null : value;
+}
 /** The bounds the backend's `EvidenceHealthPass` enforces. */
 export const EVIDENCE_HEALTH_BOUNDS = { max_age_days: { min: 1, max: 3650 }, cadence_hours: { min: 1, max: 24 * 30 } } as const;
 
@@ -387,6 +429,8 @@ export interface PrioritizationPolicy {
   cvss_min: number | null;
   epss_min: number | null;
   kev_always_in: boolean;
+  /** #2631: a set minimum with no score read anywhere: "hold" (backend default) keeps the signal on the watchlist, "pass" lets it through. */
+  missing_score?: "hold" | "pass";
   internet_exposure_required: boolean;
   min_primary_asset_criticality: string;
   exclusions: { kind: string; value: string; reason: string }[];
@@ -395,6 +439,8 @@ export interface PrioritizationPolicy {
   pir_min_score_vulnerability?: number;
   /** CTEM-08: the same for threat activity (intrusion set, campaign, malware...). Backend default 75. */
   pir_min_score_threat?: number;
+  /** #2798: the relevance score (0 to 100) from which a threat is relevant; below it the case closes at scoping. Backend default 50. */
+  relevance_min_score_threat?: number;
 }
 
 /** A case ticket status, as the backend stores it on `case.tickets` (ctem_case_loop.TICKET_STATUSES). */
@@ -692,6 +738,7 @@ export function toForm(profile: ProfileLike): ProfileForm {
     ...(profile.address_ranges ? { address_ranges: [...profile.address_ranges] } : {}),
     ...(profile.attack_surface ? { attack_surface: { ...profile.attack_surface } } : {}),
     ...(profile.case_attention ? { case_attention: { ...profile.case_attention } } : {}),
+    ...(profile.validation_sample_groups ? { validation_sample_groups: profile.validation_sample_groups.map((g) => ({ ...g })) } : {}),
     ...(profile.evidence_health ? { evidence_health: profile.evidence_health } : {}),
     ...(profile.cases_recompute ? { cases_recompute: profile.cases_recompute } : {}),
     ...(profile.signal_sources
@@ -804,6 +851,7 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         ...(form.address_ranges ? { address_ranges: form.address_ranges } : {}),
         ...(form.attack_surface ? { attack_surface: form.attack_surface } : {}),
         ...(form.case_attention ? { case_attention: form.case_attention } : {}),
+        ...(form.validation_sample_groups ? { validation_sample_groups: form.validation_sample_groups } : {}),
         ...(form.evidence_health ? { evidence_health: form.evidence_health } : {}),
         ...(form.cases_recompute ? { cases_recompute: form.cases_recompute } : {}),
         ...(form.signal_sources ? { signal_sources: form.signal_sources } : {}),

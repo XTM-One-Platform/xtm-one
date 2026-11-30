@@ -135,6 +135,9 @@ class SpeechRequest:
     #: ``(written form, IPA)`` of each term *text* writes that the model is told to say as its IPA, in its delivery
     #: instruction (``PronunciationSupport.instruction``).
     pronunciations: tuple[tuple[str, str], ...] = ()
+    #: The language the text is spoken in (ISO 639-1, ``en``), for the models that take one
+    #: (``speech_takes_language``): a foreign name then keeps the voice's phonetics instead of switching language.
+    language: str | None = None
 
 
 @dataclass

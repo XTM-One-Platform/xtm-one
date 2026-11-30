@@ -181,6 +181,14 @@ ROUTES = {
     "evaluation-agent-remove": (
         evaluations_api.router, "DELETE", f"/{UNKNOWN_ID}/agents/{{id}}", True, (_evaluation_row(),), (204, None),
     ),
+    "evaluation-external-subject-remove": (
+        evaluations_api.router,
+        "DELETE",
+        f"/{UNKNOWN_ID}/external-subjects/{{id}}",
+        True,
+        (_evaluation_row(),),
+        (204, None),
+    ),
     "assignment-run": (assignments_api.router, "GET", "/runs/{id}", False, (), (404, {"detail": "Run not found"})),
     "flow-run": (flow_runs_api.router, "GET", "/runs/{id}", False, (), (404, {"detail": "Run not found"})),
     "file-delete": (files_api.router, "DELETE", "/{id}", False, (), (404, {"detail": "File not found"})),
@@ -480,6 +488,7 @@ _OWN_ANSWERS = {
     "api/v1/datasets.py:list_evaluation_datasets": "evaluation-datasets",
     "api/v1/datasets.py:remove_entry_file": "test_dataset_entry_file_delete_answers_a_malformed_file_id_like_an_unknown_one",
     "api/v1/evaluations.py:remove_agent": "evaluation-agent-remove",
+    "api/v1/evaluations.py:remove_external_subject": "evaluation-external-subject-remove",
     "api/v1/presentations.py:render_asset": "test_a_render_token_for_another_deck_and_a_malformed_deck_id_get_the_same_refusal",
     "api/v1/presentations.py:render_polls": "test_a_render_token_for_another_deck_and_a_malformed_deck_id_get_the_same_refusal",
     "api/v1/presentations.py:render_spec": "test_a_render_token_for_another_deck_and_a_malformed_deck_id_get_the_same_refusal",

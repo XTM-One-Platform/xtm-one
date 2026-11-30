@@ -122,6 +122,41 @@ describe("CaseTicketChip", () => {
     expect(screen.queryByTestId("ctem-case-ticket-none")).toBeNull();
   });
 
+  it("says a failed creation is not created yet, with its fix and next attempt, never an empty key (#2888)", () => {
+    const pending: CtemCaseTicket = {
+      integration: "i-1",
+      key: "",
+      url: null,
+      status: "open",
+      at: "2026-11-21T10:00:00+00:00",
+      sync: {
+        state: "error",
+        provider: "jira",
+        error: "Jira refused create: project",
+        fix: "fix the project",
+        fix_code: "fix_ticketing_project",
+        pending_create: true,
+        attempts: 1,
+        next_retry_at: "2026-11-21T10:05:00+00:00",
+      },
+    };
+    expect(caseTicket([pending])?.sync?.pending_create).toBe(true);
+    expect(ticketSyncSentence(pending, t, date)).toMatch(/^The ticket could not be created\. Next attempt on 2026-11-21\. /);
+    renderWithProviders(<CaseTicketChip tickets={[pending]} />);
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "error");
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveTextContent("Jira ticket not created yet");
+    expect(screen.queryByTestId("ctem-case-ticket-link")).toBeNull();
+  });
+
+  it("shows the priority the ticketing system holds, and nothing when it names none (#3079)", () => {
+    const prioritized: CtemCaseTicket = { ...synced, sync: { ...synced.sync!, priority: "Highest" } };
+    const { unmount } = renderWithProviders(<CaseTicketChip tickets={[prioritized]} />);
+    expect(screen.getByTestId("ctem-case-ticket-priority")).toHaveTextContent("Priority: Highest");
+    unmount();
+    renderWithProviders(<CaseTicketChip tickets={[synced]} />);
+    expect(screen.queryByTestId("ctem-case-ticket-priority")).toBeNull();
+  });
+
   it("draws nothing for a case with no ticket when ticketing is connected", () => {
     renderWithProviders(<CaseTicketChip tickets={[]} ticketing={{ connected: true, settings: "/s" }} showNotConnected />);
     expect(screen.queryByTestId("ctem-case-ticket")).toBeNull();

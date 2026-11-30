@@ -30,7 +30,7 @@ describe("CtemSignalSummary", () => {
     );
     expect(screen.getByText("Recorded or triaged")).toBeTruthy();
     expect(screen.getByText("Credential or secret leak")).toBeTruthy();
-    expect(screen.getByText("Recorded by hand")).toBeTruthy();
+    expect(screen.getByText("Manual")).toBeTruthy();
     expect(screen.getByText("Trigger path")).toBeTruthy();
     expect(screen.getByText("Verdict")).toBeTruthy();
     const text = container.textContent ?? "";

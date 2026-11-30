@@ -35,6 +35,7 @@ from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_case_split_inherit import Inheritance
 
 #: Most cases one list page returns.
 MAX_PAGE = 200
@@ -449,6 +450,15 @@ async def _source_signal(
     inp = ctem_source_signals.signal_of(issue, fix)
     if inp is None:
         return None, False
+    from app.services.ctem_signal_sources import excluded_sources, reader_excluded, source_key
+
+    # #2583 note of 27 Nov 2026: the reader honours the source switches, read once per session.
+    cache = db.info.setdefault("ctem_excluded_sources", {})
+    if organization_id not in cache:
+        cache[organization_id] = await excluded_sources(db, organization_id)
+    if reader_excluded(cache[organization_id], inp.trigger_path, inp.source_provider):
+        return None, False
+    inp.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(inp.source_provider, "cases_reader")
     async with db.begin_nested():
         row, created = await ctem_signals.record_signal(
             db,
@@ -592,10 +602,15 @@ async def update_case(
         answered = False
         if resolution_kind == rules.DISMISSED and actor_kind != "user":
             dismissal = await dismissal_answer(db, case.id)
+        trigger_path = getattr(case, "trigger_path", None)
         if (
             state in ("resolved", "mitigated_watching")
             and actor_kind != "user"
-            and (state == "mitigated_watching" or getattr(case, "validation_plan", False))
+            and (
+                state == "mitigated_watching"
+                or getattr(case, "validation_plan", False)
+                or trigger_path == rules.CONTROL_DECAY_PATH
+            )
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = await close_without_retest_answered(db, case.id)
@@ -613,6 +628,7 @@ async def update_case(
             close_without_retest_answered=answered,
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
+            trigger_path=trigger_path,
         )
     if new_owner != case.owner_user_id:
         db.add(
@@ -667,6 +683,9 @@ async def update_case(
         case.state_since = now
         if resolution_kind is not None:
             case.resolution_kind = resolution_kind
+        elif state == "resolved":
+            # A resolved case always says how it was closed (#2675).
+            case.resolution_kind = rules.derived_resolution_kind(getattr(case, "validations", None))
         elif state in OPEN_STATES:
             # Reopened: how it was closed no longer applies (as the loop's own reopen does).
             case.resolution_kind = None
@@ -725,8 +744,16 @@ async def create_manual_case(
     reason: str | None = None,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    inherit: bool = True,
+    report: Inheritance | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
+
+    *inherit* (default true) copies the loop context the source cases agree on to
+    the new case (#3111, ``ctem_case_split_inherit``): threat package with its
+    analyst review, validation scenario, treatment plan, risk, tickets and
+    validation results. *report*, when given, is filled with what was inherited
+    and what the source cases differ on.
 
     *events* collects ``ctem_case.opened`` for the new case, published by the
     caller after its commit; without it the scheduled backfill announces it.
@@ -752,6 +779,8 @@ async def create_manual_case(
     if unknown:
         raise rules.CaseRuleError(f"not an open issue of a case: {', '.join(unknown[:5])}")
     moved = [by_member[m] for m in wanted]
+    origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
+    history = await events_of(db, [c.id for c in origins]) if inherit else {}
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -771,6 +800,14 @@ async def create_manual_case(
         db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=True))
         await db.delete(row)
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    if inherit:
+        from app.services import ctem_case_split_inherit as split_inherit
+
+        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now)
+        if report is not None:
+            report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
+    elif report is not None:
+        report.enabled = False
     announce(db, case, events, now, reason="manual split")
     for source_id, ids in left.items():
         source = cases[source_id]
@@ -790,8 +827,12 @@ async def merge_cases(
     actor: str,
     reason: str | None = None,
     now: datetime | None = None,
+    audit_user: Any = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
+
+    *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
+    merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -816,11 +857,19 @@ async def merge_cases(
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
     pinned = list(target.pinned_issues or [])
+    tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
     for source_id in wanted:
         source = cases[source_id]
         for key in source.keys or []:
             if key not in keys:
                 keys.append(key)
+        # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
+        held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
+        for ticket in source.tickets or []:
+            if not isinstance(ticket, dict) or not ticket.get("key"):
+                continue
+            if (ticket.get("integration"), ticket.get("key")) not in held_tickets:
+                tickets.append(dict(ticket))
         for member_id in source.pinned_issues or []:
             if member_id not in pinned:
                 pinned.append(member_id)
@@ -847,9 +896,29 @@ async def merge_cases(
                 at=now,
             )
         )
+        if audit_user is not None:
+            from app.services.audit import log_audit
+
+            await log_audit(
+                db,
+                user=audit_user,
+                action="merge",
+                entity_type="ctem_case",
+                entity_id=source_id,
+                entity_name=source.title[:255] if source.title else None,
+                summary=f"Merged CTEM case {source.title!r} into {target_id}",
+                details={
+                    "into": str(target_id),
+                    "actor": actor,
+                    "reason": reason,
+                    "trigger_path": source.trigger_path,
+                    "merged_at": now.isoformat(),
+                },
+            )
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
+    target.tickets = tickets[-20:]
     return target
 
 

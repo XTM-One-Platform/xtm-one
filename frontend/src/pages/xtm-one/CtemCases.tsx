@@ -43,6 +43,8 @@ import { CasesViewsPill } from "./ctem/CasesViewsPill";
 import { QuickFilterChips } from "@/components/ui/quick-filter-chips";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
+import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
+import { CatchUpCell } from "./ctem/CatchUpCell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -54,6 +56,7 @@ import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningS
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
+import { primaryAssetsCell } from "./ctem/case-primary-assets";
 import {
   CASE_PRIORITY_LABEL,
   CASE_PRIORITY_RANK,
@@ -161,11 +164,11 @@ export default function CtemCases() {
       // The default sort (#1503): priority, critical first; the attention score and its band are gone.
       key: "priority",
       header: "Priority",
-      // A version-blind case keeps its priority and says the version is to validate (#2004).
+      // A version-blind open case keeps its priority and says the version is to validate (#2004, #2731).
       cell: (c) => (
         <span className="inline-flex items-center gap-1">
           <CasePriorityChip priority={c.priority} />
-          <CaseToValidateChip unverified={c.version_unverified} />
+          <CaseToValidateChip unverified={c.version_unverified} state={c.state} />
         </span>
       ),
       sortValue: (c) => CASE_PRIORITY_RANK[c.priority],
@@ -212,7 +215,8 @@ export default function CtemCases() {
       key: "primary_assets",
       header: "Primary assets",
       align: "right",
-      cell: (c) => formatCount(intl.locale, c.primary_asset_count),
+      // #2635: inferred primary assets are said as inferred, never a bare 0.
+      cell: (c) => primaryAssetsCell(c, t_i18n, (n) => formatCount(intl.locale, n)),
       sortValue: (c) => c.primary_asset_count,
       csv: (c) => c.primary_asset_count,
       firstSort: "desc",
@@ -337,6 +341,12 @@ export default function CtemCases() {
             </span>
           );
         }
+        // A New case waiting in the catch-up backlog says its place, or that its asks are spent (#2811).
+        const catchUp = wait ? null : caseCatchUp(c);
+        const catchUpLabel = catchUp ? caseCatchUpLabel(catchUp, t_i18n) : null;
+        if (catchUp && catchUpLabel) {
+          return <CatchUpCell reading={catchUp} label={catchUpLabel} hint={caseCatchUpHint(catchUp, t_i18n)} />;
+        }
         if (!wait) return <span className="text-default-secondary">-</span>;
         // Never the raw `by`: a person by name, a role or policy in words, else "a person" (UX r1 B3 on #1515).
         const who = caseWaitWhoLabel(caseWaitWho(wait.by, ownerName), t_i18n);
@@ -348,13 +358,14 @@ export default function CtemCases() {
           </span>
         );
       },
-      sortValue: (c) => (c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : ""),
+      sortValue: (c) =>
+        c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : caseCatchUpSort(caseCatchUp(c)),
       csv: (c) =>
         c.state === "waiting_decision" && c.waiting_on
           ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
           : isStalledCase(c)
             ? "nobody"
-            : "",
+            : caseCatchUpCsv(caseCatchUp(c)),
       hideBelow: "6xl",
       hideable: true,
     },

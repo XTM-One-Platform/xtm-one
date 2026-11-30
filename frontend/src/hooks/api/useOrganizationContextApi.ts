@@ -12,6 +12,7 @@ import type {
   PrioritizationPolicy,
   SignalSourcesSettings,
   TicketingSync,
+  ValidationSampleGroup,
 } from "@/lib/organization-profile";
 
 interface PrimaryAsset {
@@ -71,6 +72,8 @@ export interface OrganizationProfile {
   attack_surface?: AttackSurfacePass;
   /** The points of the Cases attention score (#1176); absent on an older backend: the defaults. */
   case_attention?: CaseAttentionProfile;
+  /** The OpenAEV asset group of each platform's validation sample (#3023); absent or empty: the agent samples 3 assets. */
+  validation_sample_groups?: ValidationSampleGroup[];
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;
@@ -149,11 +152,12 @@ export function useSaveOrganizationContextInjection() {
 export type SetupStepKey = "organization" | "modules" | "ecosystem" | "gates" | "preview" | "enable";
 
 /**
- * The first-connection setup proposal (#9173 S3, versioned by #1087): proposed
- * at install and once after an upgrade that carries a new setup version.
+ * The guided CTEM loop setup state (#9173 S3, versioned by #1087). Nothing
+ * opens it by itself since #2977: the command center and the CTEM loop fleet
+ * page open the guided setup.
  */
 export interface OrganizationSetupPrompt {
-  /** True when the caller must be shown the proposal now. */
+  /** True while the current version is unanswered (kept by the API; the frontend no longer reads it). */
   propose: boolean;
   /** The instance's recorded answer to the current version, null while unanswered. */
   outcome: OrganizationSetupAnswer | null;
@@ -165,24 +169,6 @@ export interface OrganizationSetupPrompt {
 }
 
 export type OrganizationSetupAnswer = "started" | "later" | "dismissed";
-
-/** Asked only for an administrator in XTM One mode: the server decides, the client never shows it twice. */
-export function useOrganizationSetupPrompt(enabled: boolean) {
-  return useQuery<OrganizationSetupPrompt>({
-    queryKey: [...KEY, "setup-prompt"],
-    queryFn: () => api.get("/organization-context/setup-prompt"),
-    enabled,
-    staleTime: Infinity,
-  });
-}
-
-export function useAnswerOrganizationSetupPrompt() {
-  const qc = useQueryClient();
-  return useMutation<OrganizationSetupPrompt, Error, OrganizationSetupAnswer>({
-    mutationFn: (outcome) => api.post("/organization-context/setup-prompt", { outcome }),
-    onSuccess: (state) => qc.setQueryData([...KEY, "setup-prompt"], state),
-  });
-}
 
 /**
  * Record one step of the guided setup as done or skipped (`PUT
@@ -201,29 +187,10 @@ export function useRecordSetupStep() {
 }
 
 /**
- * How many times Reset onboarding succeeded in this page session: a client-only
- * counter, never fetched. The setup proposal reopens on a new value only, not on
- * a refetch of the setup-prompt query (which any `organization-context`
- * invalidation triggers with identical data).
- */
-const SETUP_PROMPT_RESETS_KEY = [...KEY, "setup-prompt-resets"] as const;
-
-export function useOrganizationSetupPromptResets(): number {
-  const { data } = useQuery<number>({
-    queryKey: SETUP_PROMPT_RESETS_KEY,
-    queryFn: () => 0,
-    enabled: false,
-    initialData: 0,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  return data;
-}
-
-/**
  * Reset onboarding (`DELETE /organization-context/setup-prompt`, administrators,
- * XTM One mode): the answer and step progress are forgotten, so the guided setup
- * is proposed again as after a fresh install. Nothing else is changed.
+ * XTM One mode): the recorded answer and step progress are forgotten, so the
+ * guided setup starts again from its first step. Nothing opens by itself
+ * (#2977) and nothing else is changed.
  */
 export function useResetOrganizationSetupPrompt() {
   const qc = useQueryClient();
@@ -231,8 +198,6 @@ export function useResetOrganizationSetupPrompt() {
     mutationFn: () => api.delete("/organization-context/setup-prompt"),
     onSuccess: (state) => {
       qc.setQueryData([...KEY, "setup-prompt"], state);
-      qc.setQueryData<number>(SETUP_PROMPT_RESETS_KEY, (count) => (count ?? 0) + 1);
-      qc.invalidateQueries({ queryKey: [...KEY, "setup-prompt"] });
       qc.invalidateQueries({ queryKey: ["fleets", "setup", "ctem-loop"] });
     },
   });
@@ -259,10 +224,15 @@ interface SaveOrganizationContextBody {
   sources?: Record<string, { source: string; basis: string }>;
 }
 
-export function useSaveOrganizationContext() {
+/**
+ * The whole-profile save. `quietErrors`: the caller says every refusal itself (inline on the field or its own
+ * toast), so the global error toast would repeat the backend text (#2887 UX A1).
+ */
+export function useSaveOrganizationContext({ quietErrors = false }: { quietErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<OrganizationContextResponse, Error, SaveOrganizationContextBody>({
     mutationFn: (body) => api.put("/organization-context", body),
+    ...(quietErrors ? { meta: { suppressGlobalErrorToast: true } } : {}),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
       // The Inventory Assets tab and the asset page read the canonical assets (useOrganizationAssetsApi):
@@ -610,6 +580,16 @@ export function useApplyOrganizationImport() {
   });
 }
 
+/** The OpenAEV asset group import, run now (#3051): no filter, nothing removed. Cards that only patch their own fields call this, never the import body. */
+export function useRefreshOpenAevAssetGroups() {
+  const apply = useApplyOrganizationImport();
+  return {
+    isPending: apply.isPending,
+    refresh: (options?: Parameters<typeof apply.mutate>[1]) =>
+      apply.mutate({ section: "asset_groups", source: "openaev", filters: {}, batch_type: "" }, options),
+  };
+}
+
 export type SyncFrequency = "hourly" | "daily" | "weekly";
 
 export type SyncDirection = "inbound" | "outbound";
@@ -650,14 +630,25 @@ export interface OrganizationSync {
   /** Why the sync stopped by itself (a missing or revoked token); empty while it runs. */
   paused_reason: string;
   owner_email: string | null;
+  /** "Runs as" (#2650): the user the sync acts as in its module; null when nobody is chosen. */
+  run_as_user_id?: string | null;
+  run_as_name?: string | null;
   next_run_at: string | null;
   last_run_at: string | null;
-  last_result: { added?: number; updated?: number; removed?: number; version?: number | null; error?: string | null } | null;
+  last_result: {
+    added?: number;
+    updated?: number;
+    removed?: number;
+    version?: number | null;
+    error?: string | null;
+    /** #2781: the sync landed but a post-step (the held-signal recheck) failed. */
+    warning?: string | null;
+  } | null;
 }
 
 export type OrganizationSyncBody = Pick<
   OrganizationSync,
-  "section" | "source" | "filters" | "batch_type" | "remove_gone" | "excluded_external_ids" | "direction" | "frequency" | "hour" | "minute" | "weekday" | "timezone" | "enabled"
+  "section" | "source" | "filters" | "batch_type" | "remove_gone" | "excluded_external_ids" | "direction" | "frequency" | "hour" | "minute" | "weekday" | "timezone" | "enabled" | "run_as_user_id"
 >;
 
 const SYNCS = [...KEY, "syncs"] as const;
@@ -850,9 +841,13 @@ export function useRunOrganizationSync() {
   });
 }
 
-/** What Run all syncs did: the syncs that ran and those whose run was refused or failed (#1548). */
+/**
+ * What Run all syncs did: the syncs that ran, those whose run was refused or failed (#1548), and those that ran with a
+ * warning (`last_result.warning`, #2795), counted apart from both.
+ */
 export interface RunAllSyncsResult {
   ran: number;
+  warned: number;
   failed: number;
 }
 
@@ -866,18 +861,20 @@ export function useRunOrganizationSyncs() {
   return useMutation<RunAllSyncsResult, Error, string[]>({
     mutationFn: async (ids) => {
       let ran = 0;
+      let warned = 0;
       let failed = 0;
       for (const id of ids) {
         try {
           const done: OrganizationSync = await api.post(`/organization-context/syncs/${id}/run`, {});
           if (done?.last_result?.error) failed += 1;
+          else if (done?.last_result?.warning) warned += 1;
           else ran += 1;
         } catch {
           failed += 1;
         }
         await qc.invalidateQueries({ queryKey: KEY });
       }
-      return { ran, failed };
+      return { ran, warned, failed };
     },
     meta: { suppressGlobalErrorToast: true },
   });
