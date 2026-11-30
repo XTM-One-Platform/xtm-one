@@ -94,12 +94,32 @@ _TITLES: dict[str, str] = {
 #: The action a ``control_decay`` signal asks for, by its evidence state (#2069): a control never
 #: measured has nothing to restore. Titled on the asset name; the reason stays on the signal.
 #: ``never_measured`` says nothing about a missing control, only that no test evidence exists yet:
-#: the action is a first measurement of the asset (#2352).
+#: the action is a first measurement (#2352), rolled up per group (#3202, :func:`first_measurement_fix`).
 _CONTROL_DECAY_TITLES: dict[str, str] = {
-    "never_measured": "Measure {asset} for the first time (no test evidence yet)",
     "attested_only": "Measure the control on {asset} (attested only)",
     "expired": "Re-test the control on {asset}",
 }
+#: The evidence state of an asset OpenCRQ never measured (#2352, #3202).
+NEVER_MEASURED = "never_measured"
+#: The key of a first-measurement roll-up case (#3202): one case per group, every never-measured asset a member.
+FIRST_MEASUREMENT_PREFIX = "restore_control:first_measurement/"
+#: The key of a per-asset ``control_decay`` case (``expired``, ``attested_only``, the per-asset cases before #3202).
+PER_ASSET_CONTROL_PREFIX = "restore_control:asset/"
+#: The group of a never-measured signal whose scope names no primary asset and no risk scenario.
+UNSCOPED_GROUP = "unscoped"
+#: Longest group name a roll-up title carries: the title keeps its never_measured tail.
+_GROUP_MAX = 150
+#: The tail every first-measurement title ends with (``ctem_control_measurement.NEVER_MEASURED_TITLE_TAIL``).
+_FIRST_MEASUREMENT_TAIL = "for the first time (no test evidence yet)"
+_FIRST_MEASUREMENT_TITLE = re.compile(
+    r"^Measure \d+ assets? of (?P<group>.+) for the first time \(no test evidence yet\)$", re.DOTALL
+)
+#: Why the sweep folded a per-asset first-measurement case into its group case (#3202).
+FIRST_MEASUREMENT_MERGE_REASON = "first measurements rolled up per group (#3202)"
+#: The validation kind written when every asset of a first-measurement case was measured (#3202).
+FIRST_MEASUREMENT_KIND = "first_measurement"
+#: Most per-asset first-measurement cases one sweep folds (#3202): the rest waits for the next sweep.
+FIRST_MEASUREMENT_MERGE_BATCH = 500
 
 #: Most signals the sweep opens cases for in one pass.
 SWEEP_BATCH = 500
@@ -254,12 +274,94 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return _with_product_fixes(
             CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
         )
-    decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     asset = (signal.subject_ref or "").strip()
+    if path == "control_decay" and str(evidence.get("state") or "") == NEVER_MEASURED and asset:
+        # #3202: a first measurement is one action for every never-measured asset of a group.
+        return first_measurement_fix(signal)
+    decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     if decay and asset:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+def first_measurement_group(signal: Any) -> str:
+    """The group a never-measured signal rolls up into (#3202, pure).
+
+    The first primary asset its scope reaches, else the OpenCRQ risk scenario its evidence
+    names, else the first risk scenario of its scope, else :data:`UNSCOPED_GROUP`.
+    """
+    decision = getattr(signal, "decision", None)
+    scope = decision.get("scope") if isinstance(decision, dict) else None
+    scope = scope if isinstance(scope, dict) else {}
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    names: list[object] = [
+        s.get("name") for s in scope.get("sources") or () if isinstance(s, dict) and s.get("from") == "primary_asset"
+    ]
+    names.append(evidence.get("risk_scenario"))
+    names.extend(s.get("name") or s.get("id") for s in scope.get("risk_scenarios") or () if isinstance(s, dict))
+    for name in names:
+        text = " ".join(str(name or "").split()) if isinstance(name, str) else ""
+        if text:
+            return text[:_GROUP_MAX]
+    return UNSCOPED_GROUP
+
+
+def first_measurement_title(group: str, assets: int) -> str:
+    """``Measure <N> asset(s) of <group> for the first time (no test evidence yet)`` (#3202, pure)."""
+    count = max(int(assets), 1)
+    noun = "asset" if count == 1 else "assets"
+    return f"Measure {count} {noun} of {group[:_GROUP_MAX]} {_FIRST_MEASUREMENT_TAIL}"
+
+
+def first_measurement_key(group: str) -> str:
+    """The key of the first-measurement case of *group* (#3202, pure)."""
+    return _bounded_key(f"{FIRST_MEASUREMENT_PREFIX}{_norm(group)}")
+
+
+def first_measurement_fix(signal: Any) -> CaseFix:
+    """The roll-up fix of a never-measured ``control_decay`` signal (#3202, pure).
+
+    One case per group (:func:`first_measurement_group`), each never-measured asset a
+    signal member; the title counts the assets still waiting and is kept current as
+    signals join or are measured (:func:`retitle_first_measurement`).
+    """
+    group = first_measurement_group(signal)
+    return CaseFix(key=first_measurement_key(group), kind="restore_control", title=first_measurement_title(group, 1))
+
+
+def is_first_measurement_case(case: Any) -> bool:
+    """Whether *case* is a first-measurement case, per asset (before #3202) or rolled up (pure)."""
+    if getattr(case, "trigger_path", None) != "control_decay":
+        return False
+    return str(getattr(case, "title", "") or "").strip().endswith(_FIRST_MEASUREMENT_TAIL)
+
+
+async def retitle_first_measurement(db: AsyncSession, case: CtemCase, group: str | None = None) -> None:
+    """Count the assets a first-measurement roll-up still waits on in its title (#3202).
+
+    *group* names the group of a case whose title does not carry it yet (a per-asset case
+    turned into its group's case); any other case keeps the group its title names, and a
+    case that is not a roll-up is left as is. The count is the case's open members.
+    """
+    found = _FIRST_MEASUREMENT_TITLE.match(case.title or "")
+    label = group or (found.group("group") if found else None)
+    if not label:
+        return
+    from sqlalchemy import func
+
+    await db.flush()
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(CtemCaseIssue)
+            .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))
+        )
+    ).scalar_one()
+    title = first_measurement_title(label, int(count or 0))
+    if title != case.title:
+        case.title = title
 
 
 def signal_cve(signal: Any) -> str:
@@ -796,6 +898,9 @@ async def open_from_signal(
             case.fixed_versions = dict(fix.fixed_versions)
             case.fixed_version = case.fixed_version or fix.fixed_version
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
+        # #3202: the roll-up title counts the assets the joining signal adds.
+        await retitle_first_measurement(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -1938,6 +2043,197 @@ async def close_signal_members(
     return closed
 
 
+def _first_measured_asset_ids(signal: CtemSignal) -> list[str]:
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    return [str(i) for i in evidence.get("opencrq_asset_ids") or () if str(i or "").strip()]
+
+
+async def close_first_measured(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    measured_asset_ids: set[str],
+    provider: str = "opencrq",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Close the first-measurement members whose asset OpenCRQ has now measured (#3202); how many closed.
+
+    *measured_asset_ids*: the supporting assets the evidence health pass read in a state
+    other than ``never_measured`` (a first measurement booked, the #2461 contract). An asset
+    the pass did not read stays open: absence is not a measurement. The member of the
+    asset's never-measured signal closes on its case; a roll-up case whose last member
+    closes resolves on a passing ``first_measurement`` reference (:func:`record_validation`),
+    one with members left is retitled with the count still waiting. The caller commits.
+    """
+    if not measured_asset_ids:
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.trigger_path == "control_decay",
+                    CtemSignal.dedupe_key.like(f"control_decay:{provider}:asset:%:{NEVER_MEASURED}:%"),
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    touched: dict[uuid.UUID, list[str]] = {}
+    closed = 0
+    for signal in signals:
+        assets = _first_measured_asset_ids(signal)
+        if not assets or not set(assets) <= measured_asset_ids or signal.case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == signal.case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        member.open = False
+        closed += 1
+        db.add(
+            _event(
+                signal.case_id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                reason=f"first measurement booked in OpenCRQ: {signal.subject_ref}"[:300],
+            )
+        )
+        touched.setdefault(signal.case_id, []).append(str(signal.subject_ref or ""))
+    for case_id, names in touched.items():
+        await db.flush()
+        case = await locked_case(db, case_id)
+        if case is None or case.state not in OPEN_STATES:
+            continue
+        still_open = (
+            await db.execute(
+                select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True)).limit(1)
+            )
+        ).first()
+        if still_open is None:
+            await record_validation(
+                db,
+                case,
+                provider=provider,
+                kind=FIRST_MEASUREMENT_KIND,
+                ref=f"first-measurement:{now.date().isoformat()}",
+                result="passed",
+                note=f"every asset measured for the first time ({len(names)} in this pass)",
+                events=events,
+                now=now,
+            )
+        else:
+            await retitle_first_measurement(db, case)
+            if events is not None:
+                events.verticals.add(case.vertical)
+                events.frame(case, "issue_closed", now)
+    return closed
+
+
+async def merge_first_measurement_cases(
+    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+) -> int:
+    """Fold every open per-asset first-measurement case into its group's roll-up case (#3202); how many folded.
+
+    The repair of the cases opened before the roll-up: each open ``control_decay`` case
+    titled as a first measurement and keyed per asset is grouped by its never-measured
+    signal (:func:`first_measurement_group`). The group's open roll-up case takes it
+    (``ctem_cases_store.merge_cases``: keys, members, history and signals move, a system
+    ``merge`` event, no notification); with none, the oldest per-asset case of the group
+    becomes the roll-up. The per-asset keys are dropped from the roll-up, so a later
+    ``expired`` or ``attested_only`` signal of one asset opens its own case. Idempotent:
+    a second sweep finds no per-asset first-measurement case. The caller commits.
+    """
+    from app.services import ctem_cases_store as store
+
+    now = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemCase).where(
+                    CtemCase.vertical == vertical,
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.trigger_path == "control_decay",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows = [c for c in rows if is_first_measurement_case(c)]
+    per_asset = [c for c in rows if not any(str(k).startswith(FIRST_MEASUREMENT_PREFIX) for k in c.keys or [])][
+        :FIRST_MEASUREMENT_MERGE_BATCH
+    ]
+    if not per_asset:
+        return 0
+    signals = (
+        (await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in per_asset])))).scalars().all()
+    )
+    group_of: dict[uuid.UUID, str] = {}
+    for signal in signals:
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        if signal.case_id is not None and evidence.get("state") == NEVER_MEASURED:
+            group_of.setdefault(signal.case_id, first_measurement_group(signal))
+    roll_ups = {
+        k: c for c in rows for k in c.keys or [] if str(k).startswith(FIRST_MEASUREMENT_PREFIX) and c not in per_asset
+    }
+    by_group: dict[tuple[uuid.UUID, str], list[CtemCase]] = {}
+    for case in per_asset:
+        group = group_of.get(case.id)
+        if group:
+            by_group.setdefault((case.organization_id, group), []).append(case)
+    merged = 0
+    for (organization_id, group), cases in by_group.items():
+        key = first_measurement_key(group)
+        cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
+        survivor = roll_ups.get(key)
+        others = cases if survivor is not None else cases[1:]
+        survivor = survivor or cases[0]
+        try:
+            async with db.begin_nested():
+                await hold_key_lock(db, organization_id, vertical, key)
+                if others:
+                    await store.merge_cases(
+                        db,
+                        organization_id=organization_id,
+                        vertical=vertical,
+                        target_id=survivor.id,
+                        source_ids=[c.id for c in others],
+                        actor=rules.SYSTEM_ACTOR,
+                        reason=FIRST_MEASUREMENT_MERGE_REASON,
+                        now=now,
+                    )
+                keys = [k for k in survivor.keys or [] if not str(k).startswith(PER_ASSET_CONTROL_PREFIX)]
+                survivor.keys = keys if key in keys else [key, *keys]
+                await retitle_first_measurement(db, survivor, group)
+        except Exception:
+            logger.warning(
+                "CTEM first-measurement cases of %s not rolled up; the next sweep retries", group, exc_info=True
+            )
+            continue
+        roll_ups[key] = survivor
+        merged += len(others)
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(survivor, "merge", now)
+    return merged
+
+
 def breached(case: CtemCase, now: datetime) -> bool:
     """True the first time an open case is past its SLA (the escalation is raised once)."""
     due = rules.as_utc(case.sla_due_at)
@@ -2021,6 +2317,8 @@ async def sweep(
             events.frame(case, "sla_breached", now)
     if writer:
         counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
+        # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
+        counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
     counts["announced"] = await announce_unannounced(db, events=events, now=now)
     # #1736: an open case no gate and no reminder waits on is raised once per stall window.
     from app.services.ctem_case_stall import sweep_stalled
