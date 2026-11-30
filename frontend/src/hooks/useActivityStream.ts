@@ -49,6 +49,9 @@ export function useActivityStream() {
     const signalRefresh = createCaseRefreshCoalescer((signalIds) => {
       qc.invalidateQueries({ queryKey: ["ctem-signals", "recent"] });
       qc.invalidateQueries({ queryKey: ["ctem-signals", "list"] });
+      // #3158: the Signals table's page on screen and its facet counts, one request; a page not
+      // on screen is only marked stale (invalidateQueries refetches the active queries alone).
+      qc.invalidateQueries({ queryKey: ["ctem-signals", "page"] });
       for (const signalId of signalIds) qc.invalidateQueries({ queryKey: ["ctem-signals", "signal", signalId] });
     });
 
