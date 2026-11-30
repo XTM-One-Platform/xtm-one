@@ -1084,10 +1084,11 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     "delete_custom_dashboard",
     "share_custom_dashboard",
     "restore_custom_dashboard_version",
-    # Making a dashboard by hand: empty, from a file, or a private copy of one you read; and filing yours
-    # under tags. Validated definitions, no model call.
+    # Making a dashboard by hand: empty, from a file, from the dashboard an integration ships, or a private
+    # copy of one you read; and filing yours under tags. Validated definitions, no model call.
     "create_custom_dashboard",
     "import_custom_dashboard",
+    "create_dashboard_from_integration",
     "duplicate_custom_dashboard",
     "set_custom_dashboard_tags",
     # Your library of dashboard widget packs (Dashboard Studio): importing a

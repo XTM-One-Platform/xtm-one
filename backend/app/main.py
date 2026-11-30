@@ -49,6 +49,7 @@ from app.api.v1 import (
     a2a_client,
     a2a_liaisons,
     a2a_server,
+    abliteration,
     activity,
     admin_objects,
     agent_accounts,
@@ -4412,6 +4413,10 @@ application.include_router(
 # The WhatsApp gateway Pairing card: /api/v1/integrations/{id}/whatsapp/pairing
 application.include_router(
     whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The Abliteration console: /api/v1/integrations/{id}/abliteration/...
+application.include_router(
+    abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
