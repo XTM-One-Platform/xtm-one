@@ -4752,7 +4752,14 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   the take's speech level and over its 2.5-10 kHz band), silent outside,
   faded equal-power (in 8 ms, out 30 ms). A heard edge word that is not the
   text's own, or no words, keeps the voiced frames instead: never inside the
-  voice. The segment keeps its length and its place (the words keep their
+  voice. Past the last voiced frame such a take still keeps the speech energy
+  contiguous with it across a short closure, as past a heard last word (#3205):
+  a final unvoiced "s", "t" or "k" is kept, a leaked onset after a pause is
+  not. A whole render records the words heard in each take it plays
+  (`drawing.takes.<scene>.words` and `words_digest`), and a splice placing
+  that take again (`voice_check.place_kept`) keeps them for the very sound
+  they were heard in, when the narration's check record now places another
+  take. The segment keeps its length and its place (the words keep their
   time, pace reads the trimmed voice); the take on disk, and so the voice
   cache, is never changed. A segment without its text (a caller that gives
   none) is placed whole with the 10 ms edge fades, as before.
