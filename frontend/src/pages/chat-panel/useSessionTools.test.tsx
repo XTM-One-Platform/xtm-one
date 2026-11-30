@@ -24,7 +24,7 @@ const data = vi.hoisted(() => ({
   builtinToolsReady: true,
 }));
 
-vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: data.agents }), useAgent: () => ({ data: undefined }) }));
+vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: data.agents }), useAgent: () => ({ data: { lent_integrations: [] } }) }));
 vi.mock("@/hooks/api/useAuthApi", () => ({ useMe: () => ({ data: { id: "u-1" } }) }));
 vi.mock("@/hooks/api/useCustomToolApi", () => ({ useCustomTools: () => ({ data: [] }) }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: data.integrations }) }));

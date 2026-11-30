@@ -107,6 +107,7 @@ export function SessionToolPicker({
       count={count}
       builtinTools={builtinToolsReady ? offeredInChat(!!selectedAgent, agentObj) : []}
       builtinToolsReady={builtinToolsReady}
+      enableAllReady={builtinToolsReady && (!agentObj || agentDetail !== undefined)}
       builtinToolsFailed={builtinToolsFailed}
       carriesBuiltin={carriesBuiltin}
       customTools={customToolsEnabled ? enabledCustomTools : []}

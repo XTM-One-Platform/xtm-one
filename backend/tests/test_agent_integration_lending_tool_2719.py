@@ -276,7 +276,7 @@ async def test_a_consulted_agent_keeps_its_own_lent_binding_for_the_chatting_per
         return None
 
     async def _groups(*_a, **_k):
-        return []
+        return ["g1"]  # the desk is shared with the person's group
 
     monkeypatch.setattr("app.services.integration_credentials.drop_orphaned_bindings", _no_orphans)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
@@ -320,6 +320,20 @@ async def test_the_same_desk_withholding_it_drops_the_owners_binding(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_true_from_an_editor_keeps_an_unbound_withheld_id():
+    """Only a bound id counts as lent again: an editor's 'true' with one
+    withheld id no longer bound is no 403, and that id stays withheld."""
+    owner, editor = uuid.uuid4(), uuid.uuid4()
+    gone = str(uuid.uuid4())
+    agent = _agent(owner, {"grafana": [str(uuid.uuid4())]}, {"integration_ids": [gone]})
+
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, editor, "true")
+
+    assert error is None
+    assert agent.integration_withholding["integration_ids"] == [gone]
+
+
+@pytest.mark.asyncio
 async def test_false_adds_to_what_is_already_withheld():
     """An id withheld before and not lendable now (no longer the owner's) is
     kept withheld: withholding everything never lends one again."""
@@ -333,3 +347,36 @@ async def test_false_adds_to_what_is_already_withheld():
 
     assert error is None
     assert agent.integration_withholding["integration_ids"] == sorted([str(mine), theirs])
+
+
+@pytest.mark.asyncio
+async def test_a_desk_not_shared_with_the_person_lends_them_nothing(monkeypatch):
+    """Reaching an agent without its share (an administrator evaluating it, a
+    handover from someone else's agent) lends nothing: sharing is the grant."""
+    from app.services import integration_tools
+
+    owner, person = uuid.uuid4(), uuid.uuid4()
+    grafana = str(uuid.uuid4())
+    desk = _agent(owner, {"grafana": [grafana]}, None, groups=["g1"])
+    desk.integration_template_bindings = []
+    desk.name = "desk"
+
+    async def _no_orphans(*_a, **_k):
+        return None
+
+    async def _groups(*_a, **_k):
+        return []
+
+    async def _filter(*_a, **_k):
+        from sqlalchemy import false
+
+        return false()
+
+    monkeypatch.setattr("app.services.integration_credentials.drop_orphaned_bindings", _no_orphans)
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
+    monkeypatch.setattr(integration_tools, "template_candidate_filter", _filter)
+    db = _SequencedDB([], [], [])
+
+    resolved = await integration_tools.resolve_agent_integration_bindings(db, desk, str(person))
+
+    assert "grafana" not in resolved.bindings

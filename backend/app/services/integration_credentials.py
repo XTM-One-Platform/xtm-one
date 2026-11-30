@@ -244,18 +244,39 @@ async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> li
     )
 
 
+async def lent_ids_for(
+    db: AsyncSession, agent: Any, user_id: Any, user_group_ids: list[str] | None = None
+) -> set[str]:
+    """:func:`lent_integration_ids` of *agent* for *user_id*: what it lends, and
+    only to someone it is shared with (a grant, theirs or a group's). Sharing
+    lends what the agent carries; reaching the agent any other way (an
+    administrator evaluating a private agent, a handover from another
+    person's agent) lends nothing. Empty for no person."""
+    acting = normalize_acting_user_id(user_id)
+    lent = lent_integration_ids(agent)
+    if acting is None or not lent:
+        return set()
+    from app.api.v1.helpers import get_effective_permission, get_user_group_ids
+
+    groups = user_group_ids if user_group_ids is not None else await get_user_group_ids(db, acting)
+    return lent if get_effective_permission(agent, acting, groups) is not None else set()
+
+
 async def lent_integrations_for(db: AsyncSession, agent: Any, viewer_id: Any) -> list[dict[str, str]]:
-    """What *agent* lends *viewer_id* in a chat: ``{id, provider}`` of each
-    connected personal integration of its owner it binds and does not
-    withhold, not ``per_user``, that the viewer cannot see themselves - the
+    """What *agent* lends *viewer_id* in a chat (:func:`lent_ids_for`: only
+    someone it is shared with): ``{id, provider}`` of each connected personal
+    integration of its owner it binds and does not withhold, not
+    ``per_user``, that the viewer cannot see themselves - the
     rows ``resolve_session_integration_bindings`` keeps for them. Empty for
     the owner, a company-managed agent or no viewer. The name is never sent:
     the row is not the viewer's to read.
     """
     viewer = normalize_acting_user_id(viewer_id)
     owner = normalize_acting_user_id(getattr(agent, "user_id", None))
-    lent = lent_integration_ids(agent)
-    if viewer is None or owner is None or viewer == owner or not lent:
+    if viewer is None or owner is None or viewer == owner:
+        return []
+    lent = await lent_ids_for(db, agent, viewer)
+    if not lent:
         return []
     from app.services.integration_user_credentials import connected_for_clause
 
@@ -314,6 +335,7 @@ async def checked_integration_withholding(
     agent_owner_id: Any,
     current: Any,
     integration_ids: Iterable[Any] | None,
+    bindings: Any,
     now_iso: str,
 ) -> dict[str, Any] | None:
     """The ``Agent.integration_withholding`` value a request to withhold
@@ -322,20 +344,25 @@ async def checked_integration_withholding(
     Empty withholds nothing (``None``). Withholding only takes a credential
     away, so whoever may edit the agent may add any id, bound yet or not (the
     share confirmation withholds an integration the same change binds).
-    Leaving out an id of *current* lends it again - now, or once it is bound
-    again - so only the agent's owner may. An id stays withheld when its
-    binding goes: :func:`withheld_integration_ids` reads only the bound ones,
-    and rebinding never lends it behind the owner's back.
+    Leaving out an id of *current* the agent binds (*bindings*) lends it
+    again, so only the agent's owner may. An id withheld but not bound now
+    stays withheld for anyone else, whatever they send, so rebinding it
+    never lends it behind the owner's back; the owner alone drops one.
+    Removing a binding never drops its id either:
+    :func:`withheld_integration_ids` reads only the bound ones.
     """
-    wanted = sorted(canonical_integration_ids(integration_ids or []))
+    wanted = canonical_integration_ids(integration_ids or [])
     previous = canonical_integration_ids((current or {}).get("integration_ids") or []) if isinstance(current, dict) else set()
-    relent = previous - set(wanted)
+    bound = canonical_integration_ids(flatten_binding_ids(bindings))
     actor = normalize_acting_user_id(actor_id)
-    if relent and (actor is None or actor != normalize_acting_user_id(agent_owner_id)):
-        raise HTTPException(status_code=403, detail=WITHHELD_INTEGRATION_RELEND_DETAIL)
+    is_owner = actor is not None and actor == normalize_acting_user_id(agent_owner_id)
+    if not is_owner:
+        if (previous - wanted) & bound:
+            raise HTTPException(status_code=403, detail=WITHHELD_INTEGRATION_RELEND_DETAIL)
+        wanted |= previous - bound
     if not wanted:
         return None
-    return {"integration_ids": wanted, "set_by": str(actor) if actor else None, "set_at": now_iso}
+    return {"integration_ids": sorted(wanted), "set_by": str(actor) if actor else None, "set_at": now_iso}
 
 
 def oauth_credentials_usable_clause(acting_user_id: Any) -> ColumnElement[bool]:

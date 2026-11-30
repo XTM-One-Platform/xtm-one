@@ -769,7 +769,7 @@ async def _load_pipeline_tool_unbound(
                 integ.id
             ) not in withheld_integration_ids(agent)
             if not _shared_pin:
-                from app.services.integration_credentials import lent_integration_ids
+                from app.services.integration_credentials import lent_ids_for
                 from app.services.integration_tools import shadow_invisible_bindings
 
                 _pinned = {provider: str(integ.id)}
@@ -779,7 +779,7 @@ async def _load_pipeline_tool_unbound(
                     {},
                     acting_user_id=str(_acting),
                     user_group_ids=_acting_groups,
-                    lent_ids=lent_integration_ids(agent),
+                    lent_ids=await lent_ids_for(db, agent, _acting, _acting_groups),
                     lent_owner_id=_owner,
                 )
                 if not _pinned:
@@ -5521,7 +5521,7 @@ async def run_agent_chat(
         # restricted to what the chatting user may see and use.
         if session_integration_ids is not None and not is_anonymous_user:
             from app.services.integration_credentials import (
-                lent_integration_ids,
+                lent_ids_for,
                 resolve_session_integration_bindings,
                 session_integrations_withheld,
             )
@@ -5531,7 +5531,7 @@ async def run_agent_chat(
                 user_id,
                 session_integration_ids,
                 refused=_unshared_oauth_bindings,
-                lent_ids=lent_integration_ids(agent),
+                lent_ids=await lent_ids_for(db, agent, user_id),
                 lent_owner_id=agent.user_id,
                 # A company-managed agent uses company-managed integrations
                 # only, in every run type: a person's own integration named in

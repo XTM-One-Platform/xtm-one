@@ -218,9 +218,10 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
 
   const enableAll = useCallback(() => {
     // Every suite the picker offers, keeping a suite it does not show as configured.
-    // Before the registry is known the offered list is empty: the picker keeps
-    // the action disabled, and nothing runs here either.
-    if (!builtinToolsReady) return;
+    // Before the registry is known the offered list is empty, and before the
+    // agent's detail answers what it lends is unknown: the picker keeps the
+    // action disabled, and nothing runs here either.
+    if (!builtinToolsReady || (agentId && !agentDetail)) return;
     const offered = offeredInChat(!!agentId, agent).map((tool) => tool.id);
     setBuiltinIds((prev) => [...new Set([...prev, ...offered])]);
     setCustomToolIds(enabledCustomTools.map((t) => t.id));

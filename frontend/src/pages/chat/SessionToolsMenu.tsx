@@ -113,6 +113,8 @@ export interface SessionToolsMenuProps {
   builtinTools: BuiltinToolOption[];
   /** From `useBuiltinTools()`: the registry has answered. */
   builtinToolsReady: boolean;
+  /** Whether "Enable all" knows everything it turns on (the agent's lent integrations included); `builtinToolsReady` when left out. */
+  enableAllReady?: boolean;
   /** From `useBuiltinTools()`: the read failed and nothing is cached. */
   builtinToolsFailed: boolean;
   /** From `useBuiltinTools()`: a stored former id lights its group's row. */
@@ -231,6 +233,7 @@ export function SessionToolsMenu({
   count,
   builtinTools,
   builtinToolsReady,
+  enableAllReady,
   builtinToolsFailed,
   carriesBuiltin,
   sessionBuiltinIds,
@@ -516,8 +519,8 @@ export function SessionToolsMenu({
           <MenuItem
             startIcon={<ToggleRight className="size-4" />}
             data-testid="session-tools-enable-all"
-            disabled={!builtinToolsReady}
-            aria-busy={!builtinToolsReady || undefined}
+            disabled={!(enableAllReady ?? builtinToolsReady)}
+            aria-busy={!(enableAllReady ?? builtinToolsReady) || undefined}
             onSelect={keepOpen(onEnableAll)}
           >
             {t_i18n("Enable all")}

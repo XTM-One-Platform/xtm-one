@@ -2265,6 +2265,7 @@ async def update_agent(
             agent_owner_id=agent.user_id,
             current=agent.integration_withholding,
             integration_ids=body.withheld_integration_ids,
+            bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
         )
 

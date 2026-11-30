@@ -6138,8 +6138,8 @@ async def resolve_agent_integration_bindings(
        (``integration_credentials.drop_orphaned_bindings``);
     2. for anyone but the owner, minus the ones they may not use
        (:func:`shadow_invisible_bindings`), the integrations the agent lends
-       (``integration_credentials.lent_integration_ids``: all of its owner's
-       own, less the ones withheld) kept;
+       (``integration_credentials.lent_ids_for``: all of its owner's own,
+       less the ones withheld, to someone it is shared with) kept;
     3. the template bindings, plus the providers step 2 dropped, resolved to
        the person's own integrations (:func:`template_candidate_filter`),
        the account a spawning run picked first when still eligible
@@ -6149,7 +6149,7 @@ async def resolve_agent_integration_bindings(
     run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn.
     """
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.integration_credentials import drop_orphaned_bindings, lent_integration_ids
+    from app.services.integration_credentials import drop_orphaned_bindings, lent_ids_for
     from app.services.integration_user_credentials import connected_for_clause
 
     bindings = flatten_bindings(getattr(agent, "integration_bindings", None) or {})
@@ -6163,14 +6163,15 @@ async def resolve_agent_integration_bindings(
 
     shadowed: list[str] = []
     if bindings and acting_uuid != normalize_acting_user_id(getattr(agent, "user_id", None)):
+        acting_groups = await get_user_group_ids(db, acting_uuid)
         shadowed = await shadow_invisible_bindings(
             db,
             bindings,
             origins,
             acting_user_id=str(acting_uuid),
-            user_group_ids=await get_user_group_ids(db, acting_uuid),
+            user_group_ids=acting_groups,
             withheld=dropped,
-            lent_ids=lent_integration_ids(agent),
+            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups),
             lent_owner_id=getattr(agent, "user_id", None),
         )
 

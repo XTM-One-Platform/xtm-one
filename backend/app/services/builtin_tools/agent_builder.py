@@ -2402,6 +2402,7 @@ async def _apply_integration_lending(db: AsyncSession, agent: Any, actor_id: Any
             agent_owner_id=agent.user_id,
             current=getattr(agent, "integration_withholding", None),
             integration_ids=wanted,
+            bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
         )
     except HTTPException as exc:

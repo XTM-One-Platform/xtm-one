@@ -338,6 +338,19 @@ async def test_the_chat_picker_is_told_only_what_the_agent_lends_the_viewer(sess
     assert await lent_integrations_for(session, _shared_agent(), _COLLEAGUE) == []
 
 
+async def test_an_admin_the_agent_is_not_shared_with_is_lent_nothing(session):
+    """Sharing is the grant: an administrator who reaches the agent without
+    it (an evaluation, a handover) uses none of the owner's integrations."""
+    from app.services.integration_credentials import lent_integrations_for
+
+    agent = _unshared_agent()
+    agent.integration_withholding = None
+    resolved = await integration_tools.resolve_agent_integration_bindings(session, agent, str(_COLLEAGUE))
+
+    assert resolved.bindings == {}
+    assert await lent_integrations_for(session, agent, _COLLEAGUE) == []
+
+
 # --- Scheduled work items ----------------------------------------------------------
 
 

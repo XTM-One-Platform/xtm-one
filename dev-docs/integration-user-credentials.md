@@ -324,16 +324,18 @@ the way not to add a third.)
 - Lending through an agent: an agent lends every integration it binds unless
   its owner withholds it (`Agent.integration_withholding`). Both
   `shadow_invisible_bindings` and `resolve_session_integration_bindings` take
-  `lent_ids` (`integration_credentials.lent_integration_ids(agent)`: what the
-  agent binds, less what it withholds) and `lent_owner_id` (the agent's
-  owner). A lent id is kept for a member who cannot see it when the row is
+  `lent_ids` (`integration_credentials.lent_ids_for(agent, person)`: what the
+  agent binds, less what it withholds, and only for a person it is shared
+  with - reaching it otherwise, as an administrator or through a handover,
+  lends nothing) and `lent_owner_id` (the agent's owner). A lent id is kept for a member who cannot see it when the row is
   still the owner's and not `per_user`; nothing else reads lending, so the
   member's Integrations list, pickers and bindings (`user_visible_filter`) are
   unchanged. An assignment run drops a withheld binding of the agent for a
   person who cannot see it (`drop_withheld_bindings`), and a pipeline pin of a
   withheld integration follows the chat's rule. Written by
-  `checked_integration_withholding` (each id bound; whoever may edit the agent
-  withholds, only its owner lends again); an integration share
+  `checked_integration_withholding` (any id, bound yet or not; whoever may
+  edit the agent withholds, only its owner lends a bound one again, and an
+  unbound withheld id stays withheld across unbinding); an integration share
   (`shared_group_ids`) is a separate, wider grant.
 - An assignment run whose acting user has no credential records the same
   entry on the run (the run view shows it), and the run continues without

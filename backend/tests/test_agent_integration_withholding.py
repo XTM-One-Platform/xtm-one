@@ -266,6 +266,7 @@ async def test_an_editor_withholds_a_bound_integration():
         agent_owner_id=uuid.uuid4(),
         current=None,
         integration_ids=[held],
+        bindings={},
         now_iso=_NOW,
     )
     assert value == {"integration_ids": [held], "set_by": str(editor), "set_at": _NOW}
@@ -280,6 +281,7 @@ async def test_withholding_nothing_clears_it_for_the_owner():
         agent_owner_id=owner,
         current={"integration_ids": [held]},
         integration_ids=[],
+        bindings={},
         now_iso=_NOW,
     )
     assert value is None
@@ -290,7 +292,7 @@ async def test_an_integration_not_bound_yet_can_be_withheld():
     """The share confirmation withholds an integration the same change binds."""
     held = str(uuid.uuid4())
     value = await checked_integration_withholding(
-        actor_id=uuid.uuid4(), agent_owner_id=uuid.uuid4(), current=None, integration_ids=[held], now_iso=_NOW
+        actor_id=uuid.uuid4(), agent_owner_id=uuid.uuid4(), current=None, integration_ids=[held], bindings={}, now_iso=_NOW
     )
     assert value is not None and value["integration_ids"] == [held]
 
@@ -300,12 +302,14 @@ async def test_only_the_owner_lends_a_withheld_integration_again():
     """Lending again lends the owner's account: an editor's write that drops a
     withheld id is refused, one that keeps it and adds another is not."""
     held, other = str(uuid.uuid4()), str(uuid.uuid4())
+    bound = {"github": [held], "jira": [other]}
     with pytest.raises(HTTPException) as exc:
         await checked_integration_withholding(
             actor_id=uuid.uuid4(),
             agent_owner_id=uuid.uuid4(),
             current={"integration_ids": [held]},
             integration_ids=[],
+            bindings=bound,
             now_iso=_NOW,
         )
     assert exc.value.status_code == 403
@@ -314,29 +318,42 @@ async def test_only_the_owner_lends_a_withheld_integration_again():
         agent_owner_id=uuid.uuid4(),
         current={"integration_ids": [held]},
         integration_ids=[held, other],
+        bindings=bound,
         now_iso=_NOW,
     )
     assert value is not None and value["integration_ids"] == sorted([held, other])
 
 
 @pytest.mark.asyncio
-async def test_an_unbound_withheld_id_stays_withheld():
-    """Unbinding keeps an id withheld, so rebinding it never lends it: leaving
-    it out is lending it again, the owner's alone."""
+async def test_an_unbound_withheld_id_stays_withheld_whatever_an_editor_sends():
+    """Unbinding keeps an id withheld, so rebinding it never lends it. An
+    editor's write leaving it out is no re-lend (it lends nothing now) and
+    keeps it; only the owner drops it."""
     owner, editor = uuid.uuid4(), uuid.uuid4()
     held, gone = str(uuid.uuid4()), str(uuid.uuid4())
-    with pytest.raises(HTTPException) as exc:
-        await checked_integration_withholding(
-            actor_id=editor,
-            agent_owner_id=owner,
-            current={"integration_ids": [held, gone]},
-            integration_ids=[held],
-            now_iso=_NOW,
-        )
-    assert exc.value.status_code == 403
+    bound = {"github": [held]}
+    value = await checked_integration_withholding(
+        actor_id=editor,
+        agent_owner_id=owner,
+        current={"integration_ids": [held, gone]},
+        integration_ids=[held],
+        bindings=bound,
+        now_iso=_NOW,
+    )
+    assert value is not None and value["integration_ids"] == sorted([held, gone])
     # Rebound, it is withheld again at once.
-    agent = _agent(owner, {"github": [held], "jira": [gone]}, [held, gone])
+    agent = _agent(owner, {"github": [held], "jira": [gone]}, value["integration_ids"])
     assert withheld_integration_ids(agent) == {held, gone}
+    # The owner may drop it.
+    mine = await checked_integration_withholding(
+        actor_id=owner,
+        agent_owner_id=owner,
+        current={"integration_ids": [held, gone]},
+        integration_ids=[held],
+        bindings=bound,
+        now_iso=_NOW,
+    )
+    assert mine is not None and mine["integration_ids"] == [held]
 
 
 @pytest.fixture
