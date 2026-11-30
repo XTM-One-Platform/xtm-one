@@ -1183,18 +1183,19 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
     adds nothing). ``None`` for a row without an id.
     """
     from app.integrations.providers.openaev._common import parse_finding
+    from app.services.ctem_signal_listeners import finding_label, finding_meta
 
     finding = parse_finding(raw)
     if finding is None:
         return None
-    what = " ".join(p for p in (finding.type.upper(), finding.value) if p) or "Finding"
-    where = ", ".join(finding.asset_labels)
     meta = {
         "event_type": "finding_created",
         "operation": "CREATE",
         "resource_type": "FINDING",
         "resource_id": finding.id,
-        "message": f"{what} on {where}" if where else what,
+        "message": finding_label(finding.type, finding.value, finding.asset_labels),
+        # #3208: the type, value and assets as fields, so the scope gate matches the inventory on them.
+        **finding_meta(finding),
     }
     # #2815: no trigger name either: nothing of the replay reaches what a reader sees.
     if base_url:

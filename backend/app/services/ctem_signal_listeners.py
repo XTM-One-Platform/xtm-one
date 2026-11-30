@@ -527,6 +527,88 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     }
 
 
+#: #3208: the OpenAEV finding types whose value names a host, an IP or a URL (``ContractOutputType``).
+_HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "computer", "asset"})
+#: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
+_RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
+
+
+def finding_meta(finding: Any) -> dict[str, Any]:
+    """#3208: the structured facts of a parsed OpenAEV finding the normalized event carries.
+
+    Its type, value and the labels of the assets OpenAEV attached it to, so the signal's
+    evidence names the hosts, IPs and assets the scope gate matches the inventory on.
+    """
+    meta: dict[str, Any] = {}
+    if finding.type:
+        meta["finding_type"] = finding.type
+    if finding.value:
+        meta["finding_value"] = finding.value
+    if finding.asset_labels:
+        meta["finding_assets"] = list(finding.asset_labels)
+    return meta
+
+
+def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = ()) -> str:
+    """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it."""
+    prefix = kind.strip().upper()
+    value = value.strip()
+    if prefix and value.upper().startswith(prefix):
+        prefix = ""
+    what = " ".join(p for p in (prefix, value) if p) or "Finding"
+    where = ", ".join(a for a in assets if a)
+    return f"{what} on {where}" if where else what
+
+
+def _host_part(part: str) -> tuple[str, str] | None:
+    """One part of a finding value as ``(evidence key, value)``: ``ips``, ``urls`` or ``hostnames``."""
+    import ipaddress
+
+    text = _RECORD_PREFIX.sub("", part.strip()).strip().rstrip(".")
+    if not text or " " in text:
+        return None
+    if "://" in text:
+        return "urls", text
+    candidates = [text]
+    if text.count(":") == 1:
+        # ``host:port`` or ``10.0.0.1:443`` (an IPv6 address has more than one colon).
+        candidates.append(text.split(":", 1)[0])
+    for candidate in candidates:
+        try:
+            return "ips", str(ipaddress.ip_address(candidate.strip("[]")))
+        except ValueError:
+            pass
+        if _HOSTNAME.match(candidate):
+            return "hostnames", candidate.lower()
+    return None
+
+
+def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
+    """#3208: the scope gate's asset keys of a normalized OpenAEV finding (pure).
+
+    A host, IP or URL value goes to ``hostnames`` / ``ips`` / ``urls`` (a composite
+    ``host | A: ip`` value gives both); the attached assets to ``assets``; a ``computer``
+    or ``asset`` value that is no host name is an asset name. A CVE, a credential or any
+    other type names no asset by its value.
+    """
+    out: dict[str, list[str]] = {}
+    kind = _text(meta.get("finding_type")).lower()
+    value = _text(meta.get("finding_value"))
+    if value and kind in _HOST_FINDING_TYPES:
+        for part in value.split("|"):
+            found = _host_part(part)
+            if found:
+                out.setdefault(found[0], []).append(found[1])
+        if not out and kind in {"computer", "asset"}:
+            out["assets"] = [value]
+    assets = meta.get("finding_assets")
+    for name in assets if isinstance(assets, list) else []:
+        if _text(name):
+            out.setdefault("assets", []).append(_text(name))
+    return {k: list(dict.fromkeys(v)) for k, v in out.items()}
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -548,6 +630,13 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     url = _text(meta.get("platform_url"))
     if url:
         evidence["platform_url"] = url
+    if kind == "finding":
+        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
+        # the reference and the dedupe key stay the finding id.
+        for key in ("finding_type", "finding_value"):
+            if _text(meta.get(key)):
+                evidence[key] = _text(meta.get(key))[:300]
+        evidence.update(finding_evidence(meta))
     return {
         "external_id": external_id,
         "ref": f"openaev {kind or 'object'} {external_id}",
