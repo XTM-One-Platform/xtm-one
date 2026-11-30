@@ -362,9 +362,10 @@ def test_a_never_measured_asset_is_a_first_measurement_not_a_missing_control():
             },
         )
     )
-    assert fix.title == "Measure 1 asset of Customer SaaS hosting for the first time (no test evidence yet)"
+    # #3202 reopened: the risk scenario groups first, so a large inventory opens one case per scenario.
+    assert fix.title == "Measure 1 asset of Data theft for the first time (no test evidence yet)"
     assert "Put in place" not in fix.title
-    assert fix.kind == "restore_control" and fix.key == "restore_control:first_measurement/customer saas hosting"
+    assert fix.kind == "restore_control" and fix.key == "restore_control:first_measurement/data theft"
 
 
 def test_a_mitigation_regression_keeps_the_restore_wording():

@@ -90,17 +90,25 @@ first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`
 
 First measurements are rolled up (#3202): a `never_measured` signal does not
 open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
-key `restore_control:first_measurement/<group>`), the group being the first
-primary asset its scope reaches, else the OpenCRQ risk scenario its evidence
-names, else its scope's first risk scenario, else `unscoped`. One case per group,
+key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
+risk scenario its evidence names, else its scope's first risk scenario, else the
+first primary asset its scope reaches that is not the asset itself, else
+`unscoped`. The scenario comes first: a supporting asset registered as its own
+primary asset (a repository, a CI workflow) otherwise made a group of one, and a
+resync still opened one case per asset. One case per group,
 titled "Measure N assets of <group> for the first time (no test evidence yet)";
 each asset is a signal member, and a joining signal adds an asset and moves N.
 The evidence health pass closes the member of an asset OpenCRQ now reads in any
 state but `never_measured` (`close_first_measured`; an asset the pass did not
 read stays open); the last member closed resolves the case on a passing
 `first_measurement` validation reference, otherwise N is recounted. The sweep
-folds the per-asset first-measurement cases opened before the roll-up into their
-group's case (`merge_first_measurement_cases`, a system `merge` event, idempotent).
+folds the per-asset first-measurement cases opened before the roll-up, and the
+roll-ups keyed on another group than the one their signals name today while still
+`new` with no ticket, into their group's case (`merge_first_measurement_cases`, a
+system `merge` event, idempotent; a case a person triaged is kept). Administrators
+run the same fold at once with `POST /api/v1/ctem-cases/first-measurements/repair`
+(`{"dry_run": true}` by default answers `before`, `merged` and `after` and writes
+nothing).
 `expired` and `attested_only` keep one case per asset (`restore_control:asset/<asset>`).
 
 A caller may name another lens than the default (a `has` relationship is the
