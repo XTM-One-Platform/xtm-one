@@ -920,10 +920,17 @@ async def test_annotate_file_persists_on_the_stored_row(monkeypatch):
     assert stored.notes == "a caption nobody may rewrite", "the in-memory notes still serve this turn"
 
 
-def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
-    """build_generate_file_tool with a fake session: *row* is what the scoped select answers."""
-    calls: dict = {"deleted": [], "purged": [], "selects": []}
+def _delete_world(monkeypatch, *, row, can_delete=True, left=None, gets=None, deleted_at=None):
+    """build_generate_file_tool with a fake session: *row* is what the scoped select answers.
+
+    *gets* maps a model name (Agent, Conversation, AssignmentRun) to the row
+    ``get`` answers; *deleted_at* is what the audit lookup answers once the
+    scoped select found nothing.
+    """
+    calls: dict = {"deleted": [], "purged": [], "selects": [], "audits": []}
     user = SimpleNamespace(id=uuid.uuid4(), role="user")
+    agent_id = uuid.uuid4()
+    gets = {} if gets is None else gets
 
     class _Scalar:
         def __init__(self, value):
@@ -941,6 +948,8 @@ def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
 
         async def execute(self, stmt):
             calls["selects"].append(str(stmt))
+            if "audit_logs" in str(stmt):
+                return _Scalar(deleted_at)
             return _Scalar(row)
 
         async def get(self, model, _key):
@@ -949,7 +958,7 @@ def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
                 return user
             if name == "FileAttachment":
                 return left
-            return None
+            return gets.get(name)
 
         async def commit(self):
             calls["deleted"].append("commit")
@@ -965,7 +974,11 @@ def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
     async def _stat(_name):
         return None
 
+    async def _audit(_db, **kwargs):
+        calls["audits"].append(kwargs)
+
     monkeypatch.setattr(media, "_own_session", lambda: _Session())
+    monkeypatch.setattr("app.services.audit.log_audit", _audit)
     monkeypatch.setattr("app.services.file_cleanup.delete_file_attachment_rows", _rows)
     monkeypatch.setattr("app.services.file_cleanup.purge_storage_objects", _purge)
     monkeypatch.setattr("app.services.file_storage.file_storage.stat", _stat)
@@ -974,18 +987,20 @@ def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
         db=None,
         user_id=str(user.id),
         conversation_id=str(uuid.uuid4()),
-        agent_id=str(uuid.uuid4()),
+        agent_id=str(agent_id),
     )
+    calls["user"], calls["agent_id"] = user, agent_id
     return executor, calls
 
 
-def _row(name: str = "log.txt"):
+def _row(name: str = "log.txt", source: str = "agent_download", conversation_id=None):
     return SimpleNamespace(
         id=uuid.uuid4(),
         filename=name,
         s3_object_name=f"chat/conv/{name}",
-        conversation_id=None,
+        conversation_id=conversation_id,
         assignment_run_id=None,
+        source=source,
     )
 
 
@@ -999,6 +1014,8 @@ async def test_delete_conversation_file_deletes_row_then_object_and_reads_back(m
     assert "row gone, stored object gone" in result.content
     assert calls["deleted"] == [{"id": row.id}, "commit"], "the row goes in one committed transaction"
     assert calls["purged"] == [row.s3_object_name], "the object goes after the commit"
+    assert [a["entity_id"] for a in calls["audits"]] == [row.id], "the delete is audited"
+    assert calls["audits"][0]["details"]["basis"] == "file_access"
     # The select is fenced to this agent's own scope and never a template asset.
     sql = calls["selects"][0]
     assert "template_container_id IS NULL" in sql
@@ -1022,6 +1039,69 @@ async def test_delete_conversation_file_answers_not_found_outside_its_scope(monk
     executor, calls = _delete_world(monkeypatch, row=row)
     result = await _call(executor, "delete_conversation_file", file_id="not-an-id")
     assert result.is_error and calls["selects"] == []
+
+
+def _chat_world(monkeypatch, *, source, agent_owner_is_user=True, conv_agent_is_caller=True):
+    """A file the calling agent stored in a chat ANOTHER person had with it (#3168 reopen)."""
+    holder: dict = {}
+    conv_id = uuid.uuid4()
+    row = _row(source=source, conversation_id=conv_id)
+    gets: dict = {}
+    executor, calls = _delete_world(monkeypatch, row=row, can_delete=False, gets=gets)
+    owner = calls["user"].id if agent_owner_is_user else uuid.uuid4()
+    conv_agent = calls["agent_id"] if conv_agent_is_caller else uuid.uuid4()
+    gets["Conversation"] = SimpleNamespace(id=conv_id, user_id=uuid.uuid4(), agent_id=conv_agent)
+    gets["Agent"] = SimpleNamespace(id=calls["agent_id"], user_id=owner)
+    holder.update(row=row, executor=executor, calls=calls)
+    return holder
+
+
+@pytest.mark.asyncio
+async def test_the_agent_owner_deletes_what_the_agent_stored_in_another_persons_chat(monkeypatch):
+    """Sam, 30 Nov 2026 (option A): the agent's owner deletes the agent's own output in anyone's chat."""
+    world = _chat_world(monkeypatch, source="agent_working")
+    result = await _call(world["executor"], "delete_conversation_file", file_id=str(world["row"].id))
+    assert not result.is_error, result.content
+    assert world["calls"]["purged"] == [world["row"].s3_object_name]
+    assert world["calls"]["audits"][0]["details"]["basis"] == "agent_owner"
+
+
+@pytest.mark.parametrize(
+    ("source", "owner", "conv_agent"),
+    [
+        ("chat", True, True),  # the chatting person's upload stays theirs
+        ("channel:teams", True, True),
+        ("template_asset", True, True),
+        ("agent_working", False, True),  # not the agent's owner
+        ("agent_working", True, False),  # a chat of another agent
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_agent_owner_widening_stops_at_uploads_other_owners_and_other_agents(
+    monkeypatch, source, owner, conv_agent
+):
+    world = _chat_world(monkeypatch, source=source, agent_owner_is_user=owner, conv_agent_is_caller=conv_agent)
+    result = await _call(world["executor"], "delete_conversation_file", file_id=str(world["row"].id))
+    assert result.is_error and "no file" in result.content
+    assert world["calls"]["deleted"] == [] and world["calls"]["purged"] == [] and world["calls"]["audits"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_id_this_user_already_deleted_answers_gone_and_any_other_id_not_found(monkeypatch):
+    """#3168 reopen: gone is read from the user's OWN audit row, so it is no oracle."""
+    from datetime import UTC, datetime
+
+    executor, calls = _delete_world(monkeypatch, row=None, deleted_at=datetime(2026, 11, 30, 9, 57, tzinfo=UTC))
+    file_id = str(uuid.uuid4())
+    result = await _call(executor, "delete_conversation_file", file_id=file_id)
+    assert not result.is_error and "Already deleted" in result.content and file_id in result.content
+    audit_sql = calls["selects"][-1]
+    assert "audit_logs.user_id" in audit_sql and "audit_logs.entity_id" in audit_sql
+    assert calls["deleted"] == [] and calls["purged"] == []
+
+    executor, calls = _delete_world(monkeypatch, row=None, deleted_at=None)
+    result = await _call(executor, "delete_conversation_file", file_id=str(uuid.uuid4()))
+    assert result.is_error and "no file" in result.content
 
 
 @pytest.mark.asyncio
