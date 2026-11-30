@@ -349,8 +349,8 @@ Protocol. For a command a person is there for (a chat), and for every command
 of a runner not set to attach, the runner launches that browser itself
 (`capabilities/managed_browser.rs`):
 
-- **Its own profile**: Chrome or Edge (found as chromiumoxide's detection finds
-  it, or the `CHROME` environment variable) starts on a new, empty profile in
+- **Its own profile**: Chrome or Edge (see **Which browser** below) starts on a
+  new, empty profile in
   `browser-profiles/` under the runner's local data folder (`%LOCALAPPDATA%` on
   Windows, inheriting its per-user ACL; created `0700` on macOS and Linux),
   never the person's everyday profile. The person signs in there when a task
@@ -359,25 +359,33 @@ of a runner not set to attach, the runner launches that browser itself
   `--headless=new`.
 - **No DevTools port**: the browser runs with `--remote-debugging-pipe`, so it
   listens on nothing: CDP goes over two pipes only the runner holds (fds 3 and
-  4 on macOS and Linux; on Windows the handles named by
-  `--remote-debugging-io-pipes`, inheritable only for the spawn). chromiumoxide
+  4 on macOS and Linux, opened close-on-exec; on Windows the handles named by
+  `--remote-debugging-io-pipes`, inheritable only for the spawn, and a pipe
+  read left waiting by a process started at that moment is cancelled when the
+  relay ends). chromiumoxide
   speaks WebSocket only, so an in-process relay joins the two: it listens on a
   loopback port for the runner's ONE connection, at a path holding a 256-bit
   secret kept in memory, refuses any other (403), and stops listening once that
   connection is made. The tabs are read over CDP (`Target.getTargets`).
 - **One task, one browser**: the platform names the task of every
-  `browser_control` command at delivery (`task`: a digest of the assignment
-  run, flow run or conversation; `with_browser_task` in
-  `backend/app/services/runners.py`). A command of another task ends the
-  browser of the previous one, and deletes its profile, before it runs, so a
-  task never drives what another one signed in to.
+  `browser_control` command at delivery (`task`: a digest of the root run of
+  its delegation chain, its flow run, its chat, or its user and agent;
+  `browser_task_of` in `backend/app/services/runner_transport.py`): a
+  sub-agent drives the browser of the run, flow or chat that delegated to it.
+  A command of another task ends the browser of the previous one, and deletes
+  its profile, before it runs, so a task never drives what another one signed
+  in to; the previous task's next command says its browser was closed (the
+  runner remembers the last 32 such tasks). A `close` ends only its own task's
+  browser.
 - **Lifetime**: the browser ends, and its profile is deleted, on the `close`
-  action (its profile gone before it answers), when another task's command
-  comes, after 10 minutes with no browser command and no move in the window
+  action (its profile gone before it answers; the platform sends one when a
+  run or a flow ends), when another task's command comes, after 10 minutes
+  with no browser command and no move in the window
   (a tab's address or title changing counts: a sign-in going through its
   pages), when the runner stops (the desktop app's quit and its update restart
   end it synchronously, `end_all_now`; a profile stays in the process's
-  registry until it is removed), and when its window is closed. Profiles a
+  registry until it is removed), and when its window is closed (on macOS,
+  where the browser outlives its last window: when no tab is left). Profiles a
   crash left behind are removed when the daemon starts, whichever browser the
   runner drives, except one a running browser still holds (`SingletonLock` on
   macOS and Linux, `lockfile` on Windows). chromiumoxide's default flags are
@@ -392,7 +400,8 @@ of a runner not set to attach, the runner launches that browser itself
 
 **Which browser a command drives** (`BrowserController::target_for`): the
 platform says at delivery whether a person is there for the command
-(`attended`: a conversation that no run or flow drives; `with_browser_task`).
+(`attended`: a web app or XTM One Desktop chat, or an agent it delegated to;
+not a run, a flow, or a Slack, Teams or WhatsApp chat; `browser_task_of`).
 
 | Runner | A chat (`attended: true`) | A run, a flow (`attended: false`), or a platform that does not say |
 |---|---|---|
@@ -400,9 +409,10 @@ platform says at delivery whether a person is there for the command
 | Not set to attach | the runner's own browser | the runner's own browser |
 
 So a scheduled assignment keeps the signed-in browser it relies on, and every
-chat gets a browser of its own. A machine with no browser to launch
-(`managed_browser::can_launch`: a server reaching one in a sidecar container)
-drives the attached one for a chat too. A command that needs the other browser
+chat gets a browser of its own. Where nobody could sign in to the runner's own
+browser (`own_browser_shows`: the headless flavor, or a machine with no
+browser to launch, a server reaching one in a sidecar container), a runner set
+to attach drives the attached one for a chat too. A command that needs the other browser
 than the session's ends the session first (the runner's own with its
 profile). A `config.json` written before the setting existed is set to attach,
 whatever its CDP URL, as it always attached; a new enrollment is not, unless

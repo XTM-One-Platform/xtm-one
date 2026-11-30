@@ -1414,6 +1414,7 @@ class FlowWalker:
         # terminal-status guard maps a re-claim of an already-terminal run
         # to the matching engine transition without re-running it.
         await self.db.commit()
+        _close_flow_browsers(run)
         await publish_flow_run_update(run)
         return BurstOutcome(kind="completed")
 
@@ -1474,6 +1475,7 @@ class FlowWalker:
             # `running` in the journal.
             await close_running_steps(self.db, run.id, error=error)
             await self.db.commit()
+        _close_flow_browsers(run)
         await publish_flow_run_update(run)
         return BurstOutcome(kind="failed", error=error)
 
@@ -6476,6 +6478,14 @@ async def release_runner_commands(db: AsyncSession, run: FlowRun, *, reason: str
 
     await give_up_flow_run_commands(db, run.id, reason)
     await _release_waited_render(db, run, reason=reason)
+    _close_flow_browsers(run)
+
+
+def _close_flow_browsers(run: FlowRun) -> None:
+    """Close the browser a runner opened for *run*, which ended; in a task of its own, never raises."""
+    from app.services.runner_transport import close_task_browsers_soon
+
+    close_task_browsers_soon(flow_run_id=run.id)
 
 
 async def _release_waited_render(db: AsyncSession, run: FlowRun, *, reason: str) -> None:

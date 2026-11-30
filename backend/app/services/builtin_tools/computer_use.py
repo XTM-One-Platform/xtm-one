@@ -378,6 +378,7 @@ def build_computer_use_tools(
     agent_id: str | None = None,
     conversation_id: str | None = None,
     assignment_run_id: str | None = None,
+    flow_run_id: str | None = None,
     local_runner: Runner | None = None,
     interactive_approval: bool = False,
     approver_is_admin: bool = False,
@@ -388,6 +389,10 @@ def build_computer_use_tools(
     and the assignment's ``assignment_runner_ids`` refinement (``None`` =
     inherit, ``[]`` = none, subset = refine) are captured here and enforced on
     every call, so an assignment can never reach a machine the agent could not.
+
+    ``flow_run_id``: the flow run a flow's agent node runs this turn for; its
+    commands carry it, so they are given up with the flow and its browser
+    belongs to the flow.
 
     ``local_runner`` is the machine an XTM One Desktop chat was sent from:
     always eligible when the user can see it, and the default target
@@ -414,6 +419,7 @@ def build_computer_use_tools(
     agent_uuid = _as_uuid(agent_id)
     conversation_uuid = _as_uuid(conversation_id)
     assignment_run_uuid = _as_uuid(assignment_run_id)
+    flow_run_uuid = _as_uuid(flow_run_id)
     local_runner_id = str(local_runner.id) if local_runner is not None else None
 
     def _may_decide_inline(target: Runner) -> bool:
@@ -552,6 +558,7 @@ def build_computer_use_tools(
             agent_id=agent_uuid,
             conversation_id=conversation_uuid,
             assignment_run_id=assignment_run_uuid,
+            flow_run_id=flow_run_uuid,
             requires_approval=requires_approval,
         )
         if status == "revoked":

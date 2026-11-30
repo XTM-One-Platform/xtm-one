@@ -48,7 +48,7 @@ from app.services.runner_activity import (
     sanitize_activity_list,
     sanitize_record,
 )
-from app.services.runners import RUNNER_FEATURE_BROWSER_CLOSE, runner_has_feature, with_browser_task
+from app.services.runners import RUNNER_FEATURE_BROWSER_CLOSE, runner_has_feature
 from app.tools.base import ToolCall
 from app.tools.tool_events import (
     MAX_TOOL_EVENT_PAYLOAD_CHARS,
@@ -611,85 +611,6 @@ def test_close_is_sent_to_a_runner_that_opens_its_own_browser(monkeypatch):
     result, _ = _call(owner, laptop, "browser_control", action="close")
     assert not result.is_error
     assert sent["payload"] == {"action": "close"}
-
-
-def test_a_delivered_browser_command_names_its_task_and_nothing_else_does():
-    run, conversation = uuid.uuid4(), uuid.uuid4()
-    by_run = with_browser_task({"action": "navigate"}, assignment_run_id=run, conversation_id=conversation)
-    by_conversation = with_browser_task({"action": "navigate"}, conversation_id=conversation)
-    assert by_run["task"] != by_conversation["task"]
-    assert str(run) not in by_run["task"] and len(by_run["task"]) == 32
-    # Stable for one task, so its commands share one browser.
-    assert with_browser_task({}, conversation_id=conversation)["task"] == by_conversation["task"]
-    # A value the caller put there is never trusted; no task, no key.
-    assert with_browser_task({"action": "close", "task": "forged"}) == {"action": "close", "attended": False}
-
-
-@pytest.mark.parametrize(
-    ("context", "attended"),
-    [
-        # A chat (web app, XTM One Desktop, a channel): a person is there.
-        ({"conversation_id": "c"}, True),
-        # A scheduled or triggered assignment run: nobody is there.
-        ({"assignment_run_id": "r"}, False),
-        # A sub-agent of a run carries its conversation AND the run: nobody.
-        ({"conversation_id": "c", "assignment_run_id": "r"}, False),
-        # A flow, with or without a conversation: nobody.
-        ({"flow_run_id": "f"}, False),
-        ({"conversation_id": "c", "flow_run_id": "f"}, False),
-        # No context at all: nobody known to be there.
-        ({}, False),
-    ],
-)
-def test_a_delivered_browser_command_says_whether_a_person_is_there(context, attended):
-    assert with_browser_task({"action": "navigate"}, **context)["attended"] is attended
-    # A value the caller put there is never trusted.
-    forged = with_browser_task({"action": "navigate", "attended": not attended}, **context)
-    assert forged["attended"] is attended
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("context", "attended"),
-    [({"conversation_id": uuid.uuid4()}, True), ({"assignment_run_id": uuid.uuid4()}, False)],
-)
-async def test_the_runner_gets_the_task_and_the_attended_flag_at_delivery(context, attended):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from app.services import runner_transport
-
-    runner = _runner(uuid.uuid4())
-    runner.capabilities = ["browser_control"]
-    ids = {"conversation_id": None, "assignment_run_id": None, "flow_run_id": None, **context}
-    command = SimpleNamespace(
-        id=uuid.uuid4(),
-        runner_id=runner.id,
-        user_id=None,
-        kind="browser_control",
-        payload={"action": "navigate", "url": "https://app.example/", "attended": True},
-        status="pending",
-        dispatched_at=None,
-        **ids,
-    )
-
-    class _Session:
-        def __init__(self):
-            self.commit = AsyncMock()
-            self.rollback = AsyncMock()
-
-        async def execute(self, _statement):
-            return SimpleNamespace(scalar_one_or_none=lambda: command)
-
-        async def get(self, _model, _key, **_options):
-            return runner
-
-    delivered = await runner_transport.claim_next_command(_Session(), runner.id)
-    assert delivered is not None
-    assert delivered["payload"]["attended"] is attended
-    assert len(delivered["payload"]["task"]) == 32
-    # Delivery-time only: the stored row keeps what was asked.
-    assert "task" not in command.payload
 
 
 def test_a_runner_feature_is_read_from_its_host_facts_only():

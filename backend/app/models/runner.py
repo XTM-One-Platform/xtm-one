@@ -343,8 +343,10 @@ class RunnerCommand(Base):
     assignment_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
-    # Set when a flow's `Runner command` node dispatched it: audit
-    # trail plus the join key for the node's wait-mode park.
+    # Set when a flow dispatched it: its `Runner command` node (audit trail
+    # plus the join key for the node's wait-mode park), an agent node, or a
+    # browser command of an agent node's sub-agent (``runner_transport``
+    # gives it up with the flow and closes its browser when the flow ends).
     flow_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )

@@ -405,23 +405,27 @@ runners is online, it can:
 - **read, write, and list files**
 - **control a browser**: a Chrome or Edge window the runner opens, or one you started
 
-When you chat with an agent, the runner opens its own browser window, Chrome or
-Edge, on a new, empty profile kept in its own folder and readable by you only,
+When you chat with an agent in the web app or XTM One Desktop, the runner
+opens its own browser window, Chrome or Edge, on a new, empty profile kept in its own folder and readable by you only,
 never your everyday profile. Sign in there when the agent needs a session. The window
 says it is controlled by automated software. Other accounts on the machine
 cannot reach it: the runner talks to it over a private channel, and the
-browser opens no debugging port. The browser closes, and its profile is deleted with everything you
-signed in to, when the agent closes it at the end of its task, when a command
-of another task or conversation comes (a browser serves one task only), after
-10 minutes in which neither the agent nor you used it, or when the runner
-stops. Closing the window yourself ends it too: the agent is told, and its
-next page opens a new browser.
+browser opens no debugging port. The agents your agent delegates to use the
+same browser. The browser closes, and its profile is deleted with everything you
+signed in to, when the agent closes it at the end of its task or the
+scheduled task or flow it served ends, when a command of another task or
+conversation comes (a browser serves one task only, and the other one is told
+its browser was closed), after 10 minutes in which neither the agent nor you
+used it, or when the runner stops. Closing the window yourself ends it too:
+the agent is told, and its next page opens a new browser.
 
-Scheduled tasks (assignments, flows) run with nobody at the machine to sign
-in. For them to work in a browser you keep signed in, turn on **Use a browser
+Scheduled tasks (assignments, flows) and chats from Slack, Teams or WhatsApp
+run with nobody at the machine to sign in. For them to work in a browser you keep signed in, turn on **Use a browser
 I started** in the app's settings and set its browser CDP URL
-(`http://127.0.0.1:9222` by default): scheduled tasks then drive that browser,
-while chats keep getting the runner's own. Start that browser with
+(`http://127.0.0.1:9222` by default): those tasks then drive that browser,
+while web and Desktop chats keep getting the runner's own. A server runner
+(the headless flavor) set to use a browser you started drives it for every
+task: nobody can sign in to the window-less browser it would open. Start that browser with
 `--remote-debugging-port=9222` and a profile of its own
 (`--user-data-dir=...`; recent versions ignore the port on your everyday
 profile). Any program on the machine can drive a browser started that way

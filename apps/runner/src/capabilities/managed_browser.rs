@@ -41,7 +41,8 @@ use std::io::{Read, Write};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -283,7 +284,8 @@ pub fn end_all_now() {
 /// profile on a thread; [`Launched::end`] lets a browser asked to close exit
 /// and removes the profile before it returns.
 pub(crate) struct Launched {
-    child: Child,
+    /// Taken by the drop, which ends it on a thread.
+    child: Option<Child>,
     pid: Option<u32>,
     relay: tokio::task::JoinHandle<()>,
     profile: PathBuf,
@@ -297,12 +299,14 @@ impl Launched {
     /// Wait for the browser, asked to close, to exit; kill it past
     /// [`EXIT_TIMEOUT`]; then remove its profile. Answers whether it is gone.
     pub(crate) async fn end(mut self) -> bool {
-        if tokio::time::timeout(EXIT_TIMEOUT, self.child.wait())
-            .await
-            .is_err()
-        {
-            kill_tree(self.pid, &mut self.child).await;
-            let _ = tokio::time::timeout(EXIT_TIMEOUT, self.child.wait()).await;
+        if let Some(child) = self.child.as_mut() {
+            if tokio::time::timeout(EXIT_TIMEOUT, child.wait())
+                .await
+                .is_err()
+            {
+                kill_tree(self.pid, child).await;
+                let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
+            }
         }
         self.relay.abort();
         ended(&self.profile);
@@ -319,7 +323,9 @@ impl Launched {
 
     /// Whether the browser process is gone.
     pub(crate) fn exited(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
+        self.child
+            .as_mut()
+            .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)) | Err(_)))
     }
 }
 
@@ -329,18 +335,24 @@ impl Drop for Launched {
             return;
         }
         self.relay.abort();
-        if !self.exited() {
-            if let Some(pid) = self.pid {
-                kill_tree_now(pid);
-            }
-            let _ = self.child.start_kill();
-        }
+        let (child, pid) = (self.child.take(), self.pid);
         ended(&self.profile);
         let profile = self.profile.clone();
-        // Off the async runtime: the browser's processes may hold the folder
-        // for a moment after the kill. The profile stays listed until it is
-        // gone, so an exit meanwhile still removes it (`end_all_now`).
+        // Off the async runtime, which a drop may run on: ending the process
+        // tree waits for `taskkill` on Windows, and the browser's processes may
+        // hold the folder for a moment after the kill. The profile stays
+        // listed until it is gone, so an exit meanwhile still removes it
+        // (`end_all_now`).
         std::thread::spawn(move || {
+            if let Some(mut child) = child {
+                // The tree first: on Windows it is found from the browser's pid.
+                if !matches!(child.try_wait(), Ok(Some(_))) {
+                    if let Some(pid) = pid {
+                        kill_tree_now(pid);
+                    }
+                    let _ = child.start_kill();
+                }
+            }
             if remove_profile(&profile, REMOVAL_BUDGET) {
                 forget(&profile);
             }
@@ -435,7 +447,7 @@ pub(crate) async fn launch(profiles: &Profiles) -> Result<(Browser, Handler, Lau
     let pid = child.id();
     remember(pid, &profile);
     let mut launched = Launched {
-        child,
+        child: Some(child),
         pid,
         relay: tokio::spawn(async {}),
         profile,
@@ -563,7 +575,15 @@ async fn relay(socket: WebSocketStream<TcpStream>, to_browser: File, from_browse
     let (to_tx, to_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || write_messages(to_browser, to_rx));
     let (from_tx, mut from_rx) = mpsc::channel::<String>(256);
-    std::thread::spawn(move || read_messages(from_browser, from_tx));
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = std::thread::spawn({
+        let stop = Arc::clone(&stop);
+        move || read_messages(from_browser, from_tx, &stop)
+    });
+    let _reader = StopReader {
+        thread: reader,
+        stop,
+    };
 
     let (mut sink, mut stream) = socket.split();
     loop {
@@ -609,10 +629,32 @@ fn write_messages(mut pipe: File, messages: std::sync::mpsc::Receiver<Vec<u8>>) 
 }
 
 /// Read the browser's NUL-terminated messages until it closes its end.
-fn read_messages(mut pipe: File, messages: mpsc::Sender<String>) {
+/// Stops the thread reading the browser's pipe when the relay ends, aborted
+/// or not. Its read otherwise waits for the end of the pipe, which does not
+/// come while another process holds the browser's end of it: one the runner
+/// started on another thread while the browser was launched, on Windows, where
+/// the browser's ends are inheritable for that moment ([`pipes`]).
+struct StopReader {
+    thread: std::thread::JoinHandle<()>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for StopReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if !self.thread.is_finished() {
+            pipes::cancel_read(&self.thread);
+        }
+    }
+}
+
+fn read_messages(mut pipe: File, messages: mpsc::Sender<String>, stop: &AtomicBool) {
     let mut framer = Framer::default();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         let read = match pipe.read(&mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(read) => read,
@@ -718,7 +760,24 @@ mod pipes {
     }
 
     /// A pipe (read end, write end), both close-on-exec: no other process the
-    /// runner starts inherits them.
+    /// runner starts inherits them. On Linux they are opened so (pipe2(2)): a
+    /// process another thread starts at that moment cannot get them either.
+    #[cfg(target_os = "linux")]
+    fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0; 2];
+        // SAFETY: pipe2(2) writes two fds into the two-int buffer it is given.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both fds were just opened by pipe2(2) and are owned here only.
+        Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+    }
+
+    /// A pipe (read end, write end), both close-on-exec: no other process the
+    /// runner starts inherits them. macOS has no pipe2(2): the flag is set
+    /// right after, so a process another thread forks in between may get
+    /// them; the pipe reader then ends when that process does.
+    #[cfg(not(target_os = "linux"))]
     fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0; 2];
         // SAFETY: pipe(2) writes two fds into the two-int buffer it is given.
@@ -735,6 +794,11 @@ mod pipes {
         }
         Ok((read, write))
     }
+
+    /// Nothing to cancel: the browser's ends are never inheritable here but
+    /// for the moment macOS takes to mark them ([`pipe`]), so the read ends
+    /// with the browser, or with a process that took them by then.
+    pub(super) fn cancel_read(_thread: &std::thread::JoinHandle<()>) {}
 }
 
 #[cfg(windows)]
@@ -746,6 +810,7 @@ mod pipes {
     use tokio::process::{Child, Command};
     use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
     use windows_sys::Win32::System::Pipes::CreatePipe;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
 
     pub(super) struct Pipes {
         /// The browser reads its commands here.
@@ -786,6 +851,19 @@ mod pipes {
             drop(self.child_read);
             drop(self.child_write);
             Ok((child?, self.to_browser, self.from_browser))
+        }
+    }
+
+    /// Cancel the read `thread` is blocked in. The browser's ends are
+    /// inheritable for the moment of its launch: a process the runner starts
+    /// on another thread then also gets them (std spawns with every
+    /// inheritable handle, and offers no way to name the ones a child gets on
+    /// a stable toolchain), and the read would wait until that process exits.
+    pub(super) fn cancel_read(thread: &std::thread::JoinHandle<()>) {
+        // SAFETY: the thread's handle stays open while its JoinHandle lives;
+        // CancelSynchronousIo only ends the read the thread is blocked in.
+        unsafe {
+            CancelSynchronousIo(thread.as_raw_handle() as HANDLE);
         }
     }
 

@@ -48,6 +48,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! full-desktop `screenshot` capability is the authoritative path; this tool is
 //! for driving the page and capturing its content.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -167,6 +168,9 @@ const UNREACHABLE_ADVICE: &str = "This runner is set to drive a browser you star
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 /// How long a browser the runner launched may take to answer `close`.
 const CLOSE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a browser the runner launched may take to list its tabs before a
+/// command (a browser that does not answer is not taken for closed).
+const TAB_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Holds the live CDP connection and the tab it drives across commands.
 pub struct BrowserController {
@@ -176,8 +180,16 @@ pub struct BrowserController {
     /// The DevTools URL of a browser the person started, for a command nobody
     /// is there for; `None`: the runner's own browser for every command.
     attach_url: Option<String>,
-    /// Whether the machine has a browser to launch ([`managed_browser::can_launch`]).
-    can_launch: fn() -> bool,
+    /// Whether the runner's own browser opens a window a person can sign in
+    /// to ([`own_browser_shows`]).
+    own_browser_shows: fn() -> bool,
+}
+
+/// Whether the runner's own browser opens a window a person can sign in to: a
+/// desktop build with a browser to launch. The headless flavor launches it
+/// with no window ([`managed_browser`]).
+fn own_browser_shows() -> bool {
+    cfg!(feature = "desktop") && managed_browser::can_launch()
 }
 
 /// The browser one command drives ([`BrowserController::target_for`]).
@@ -204,9 +216,29 @@ struct State {
     /// The task (`task` of the payload) the launched browser serves: a command
     /// of another one ends it first.
     task: Option<String>,
-    /// Why the launched browser ended on its own, until the next command says
+    /// Why the launched browser ended, until the next command of its task says
     /// so (it would otherwise run in a new, blank browser unawares).
     ended: Option<&'static str>,
+    /// The tasks whose launched browser ended while another task held the
+    /// runner's browser, and why, oldest first (at most [`ENDED_TASKS_KEPT`]):
+    /// told on their next command, as `ended` is.
+    ended_tasks: VecDeque<(String, &'static str)>,
+}
+
+/// How many tasks whose browser ended while another task held the runner's
+/// browser are remembered, to tell them.
+const ENDED_TASKS_KEPT: usize = 32;
+
+/// Why a task's launched browser ended when a command of another task came.
+const TAKEN_BY_ANOTHER_TASK: &str =
+    "a command of another task came: the runner's browser serves one task at a time";
+
+/// The `task` of a payload.
+fn task_of(payload: &Value) -> Option<String> {
+    payload
+        .get("task")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 struct Session {
@@ -256,23 +288,25 @@ impl BrowserController {
             inner: Arc::default(),
             profiles: Profiles::new(target.profiles_dir),
             attach_url: target.attach_url,
-            can_launch: managed_browser::can_launch,
+            own_browser_shows,
         }
     }
 
     /// The browser a command drives. A command a person is there for
-    /// (`attended`, a chat) always gets the runner's own browser: the person
-    /// signs in there. One nobody is there for (a scheduled run, a flow), or
-    /// from a platform that does not say (`attended` absent), drives the
-    /// browser the person started when the runner is set to attach, so a
-    /// scheduled run keeps the session it relies on. On a machine with no
-    /// browser to launch (a server that reaches one elsewhere, a sidecar
-    /// container), a runner set to attach drives that one for every command.
+    /// (`attended`, a web or XTM One Desktop chat) gets the runner's own
+    /// browser: the person signs in there. One nobody is there for (a
+    /// scheduled run, a flow, a channel chat), or from a platform that does not
+    /// say (`attended` absent), drives the browser the person started when the
+    /// runner is set to attach, so a scheduled run keeps the session it relies
+    /// on. Where the runner's own browser shows no window (the headless flavor)
+    /// or there is none to launch (a server that reaches one elsewhere, a
+    /// sidecar container), a runner set to attach drives that one for every
+    /// command: nobody could sign in to its own.
     fn target_for(&self, payload: &Value) -> Target<'_> {
         let attended = payload.get("attended").and_then(Value::as_bool);
         match (&self.attach_url, attended) {
             (Some(cdp_url), None | Some(false)) => Target::Attach(cdp_url),
-            (Some(cdp_url), Some(true)) if !(self.can_launch)() => Target::Attach(cdp_url),
+            (Some(cdp_url), Some(true)) if !(self.own_browser_shows)() => Target::Attach(cdp_url),
             _ => Target::Managed(&self.profiles),
         }
     }
@@ -295,6 +329,15 @@ impl BrowserController {
         let target = self.target_for(payload);
         let managed = matches!(target, Target::Managed(_));
         if action == "close" {
+            let task = task_of(payload);
+            if let Some(task) = &task {
+                state.ended_tasks.retain(|(ended, _)| ended != task);
+            }
+            if task.is_some() && task != state.task {
+                // The browser open serves another task, which this one never
+                // drove: it stays open.
+                return Ok(CommandOutcome::completed(close_result(false, None)));
+            }
             state.ended = None;
             let attached = state
                 .session
@@ -350,7 +393,8 @@ impl BrowserController {
     ///
     /// - a command of another task ends the session of the previous one: its
     ///   launched browser with its profile, so a task never drives what another
-    ///   one signed in to (a browser the person started is only disconnected);
+    ///   one signed in to (a browser the person started is only disconnected).
+    ///   The previous task is told on its next command, as below;
     /// - a command that needs the other browser than the session's (a chat
     ///   after a scheduled run on a runner set to attach) ends the session too;
     /// - for the runner's own browser: one that ended on its own (its window
@@ -365,11 +409,12 @@ impl BrowserController {
         action: &str,
         payload: &Value,
     ) -> Result<()> {
-        let task = payload
-            .get("task")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let task = task_of(payload);
         if task.is_some() && task != state.task {
+            let launched = state
+                .session
+                .as_ref()
+                .is_some_and(|session| session.launched.is_some());
             if state.session.is_some() {
                 tracing::info!(
                     "browser_control: a command of another task came; closing the browser \
@@ -377,7 +422,22 @@ impl BrowserController {
                 );
                 end_session(state).await;
             }
-            state.ended = None;
+            let previous_ended = state
+                .ended
+                .take()
+                .or(launched.then_some(TAKEN_BY_ANOTHER_TASK));
+            if let (Some(previous), Some(reason)) = (state.task.take(), previous_ended) {
+                remember_ended(state, previous, reason);
+            }
+            if let Some(task) = &task {
+                if let Some(at) = state
+                    .ended_tasks
+                    .iter()
+                    .position(|(ended, _)| ended == task)
+                {
+                    state.ended = state.ended_tasks.remove(at).map(|(_, reason)| reason);
+                }
+            }
             state.task = task;
         }
         let session_launched = state
@@ -394,6 +454,15 @@ impl BrowserController {
             state.session = None;
             state.tab = None;
             state.ended = Some("its window was closed, or it stopped");
+        } else if let Some(session) = state.session.as_ref().filter(|s| s.launched.is_some()) {
+            // On macOS the browser keeps running once its last window is
+            // closed: no tab left is the person closing it.
+            let tabs =
+                tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await;
+            if matches!(tabs, Ok(Ok(tabs)) if tabs.is_empty()) {
+                end_session(state).await;
+                state.ended = Some("its window was closed, or it stopped");
+            }
         }
         self.watch_idle(state);
         if let Some(reason) = state.ended.take() {
@@ -462,6 +531,16 @@ async fn close_when_idle(state: Weak<Mutex<State>>) {
     }
 }
 
+/// Remember that `task`'s launched browser ended, and why, to tell its next
+/// command.
+fn remember_ended(state: &mut State, task: String, reason: &'static str) {
+    state.ended_tasks.retain(|(ended, _)| *ended != task);
+    if state.ended_tasks.len() == ENDED_TASKS_KEPT {
+        state.ended_tasks.pop_front();
+    }
+    state.ended_tasks.push_back((task, reason));
+}
+
 /// End the session. A browser the runner launched is asked to close, then
 /// ended and its profile removed: answers whether its profile is gone, `None`
 /// when none was open. A browser the person started is never closed: only the
@@ -489,7 +568,7 @@ fn close_result(attached: bool, ended: Option<bool>) -> Value {
             "the browser the runner launched is closed; its profile could not be deleted yet \
              and is removed when the runner next starts"
         }
-        (false, None) => "no browser launched by the runner was open",
+        (false, None) => "no browser the runner launched for this task was open",
     };
     let closed = !attached && ended.is_some();
     json!({ "action": "close", "closed": closed, "note": note })
@@ -1869,25 +1948,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_of_another_task_forgets_why_the_last_browser_ended() {
+    async fn a_task_hears_why_its_browser_ended_on_its_next_command_only() {
         let controller = BrowserController::new(BrowserTarget {
             profiles_dir: std::env::temp_dir().join("xtm-runner-task-switch"),
             attach_url: None,
         });
-        {
-            let mut state = controller.inner.lock().await;
-            state.task = Some("task-a".into());
-            state.ended = Some("its window was closed, or it stopped");
-        }
-        // A new task never saw the old browser: nothing to report to it. The
-        // command then fails on its own (no browser is launched for close).
         let mut state = controller.inner.lock().await;
+        state.task = Some("task-a".into());
+        state.ended = Some("its window was closed, or it stopped");
+        // A new task never saw the old browser: nothing to report to it.
         controller
             .before_command(&mut state, true, "screenshot", &json!({"task": "task-b"}))
             .await
             .unwrap();
         assert_eq!(state.task.as_deref(), Some("task-b"));
         assert!(state.ended.is_none());
+        // Back to the first task: its next command is told, then runs on.
+        let told = controller
+            .before_command(&mut state, true, "screenshot", &json!({"task": "task-a"}))
+            .await
+            .unwrap_err();
+        assert!(told.to_string().contains("its window was closed"), "{told}");
+        controller
+            .before_command(&mut state, true, "screenshot", &json!({"task": "task-a"}))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn close_of_another_task_leaves_the_browser_open() {
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-close-task"),
+            attach_url: None,
+        });
+        {
+            let mut state = controller.inner.lock().await;
+            state.task = Some("task-a".into());
+            remember_ended(&mut state, "task-b".into(), TAKEN_BY_ANOTHER_TASK);
+        }
+        let closed = controller
+            .execute(&json!({"action": "close", "task": "task-b"}))
+            .await;
+        assert_eq!(completed(&closed)["closed"], false);
+        let state = controller.inner.lock().await;
+        assert_eq!(state.task.as_deref(), Some("task-a"));
+        // The task that closed has nothing left to be told.
+        assert!(state.ended_tasks.is_empty());
+    }
+
+    #[test]
+    fn only_the_latest_ended_tasks_are_remembered() {
+        let mut state = State::default();
+        for task in 0..=ENDED_TASKS_KEPT {
+            remember_ended(&mut state, task.to_string(), TAKEN_BY_ANOTHER_TASK);
+        }
+        remember_ended(&mut state, "5".into(), TAKEN_BY_ANOTHER_TASK);
+        assert_eq!(state.ended_tasks.len(), ENDED_TASKS_KEPT);
+        assert_eq!(state.ended_tasks.front().unwrap().0, "1");
+        assert_eq!(state.ended_tasks.back().unwrap().0, "5");
     }
 
     #[test]
@@ -1909,7 +2027,7 @@ mod tests {
             profiles_dir: std::env::temp_dir().join("xtm-runner-target-tests"),
             attach_url: attach_url.map(str::to_string),
         });
-        controller.can_launch = || true;
+        controller.own_browser_shows = || true;
         controller
     }
 
@@ -1944,12 +2062,12 @@ mod tests {
     #[test]
     fn a_runner_with_no_browser_to_launch_keeps_the_one_it_attaches_to() {
         let mut sidecar = controller(Some("http://chrome:9222"));
-        sidecar.can_launch = || false;
+        sidecar.own_browser_shows = || false;
         assert_eq!(drives(&sidecar, json!({"attended": true})), "attach");
         assert_eq!(drives(&sidecar, json!({"attended": false})), "attach");
         // Not set to attach: the launch fails and says so (no browser found).
         let mut bare = controller(None);
-        bare.can_launch = || false;
+        bare.own_browser_shows = || false;
         assert_eq!(drives(&bare, json!({"attended": true})), "own");
     }
 
@@ -2062,6 +2180,34 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(second.len(), 1);
         assert_ne!(first, second, "task-b got a new profile; task-a's is gone");
+
+        // The person closes its last tab (on macOS the browser outlives its
+        // last window): the next command is told, and the profile is gone.
+        {
+            let state = controller.inner.lock().await;
+            let browser = &state.session.as_ref().unwrap().browser;
+            for tab in launched_tabs(browser).await.unwrap() {
+                let _ = browser
+                    .execute(
+                        chromiumoxide::cdp::browser_protocol::target::CloseTargetParams::new(
+                            TargetId::from(tab.id),
+                        ),
+                    )
+                    .await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let told = controller
+            .execute(&json!({"action": "screenshot", "task": "task-b"}))
+            .await;
+        assert!(
+            told.error
+                .as_deref()
+                .is_some_and(|error| error.contains("window was closed")),
+            "{:?}",
+            told.error
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         completed(&controller.execute(&json!({"action": "close"})).await);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
@@ -2171,6 +2317,13 @@ mod tests {
             "chat"
         );
 
+        // The close of a run that ended leaves the chat's browser open.
+        let closed = controller
+            .execute(&json!({"action": "close", "task": "run-1"}))
+            .await;
+        assert_eq!(completed(&closed)["closed"], false);
+        assert_eq!(profiles(), 1);
+
         // Back to a run: the runner's browser ends with its profile, the run
         // drives the person's browser again.
         completed(
@@ -2182,6 +2335,18 @@ mod tests {
                 .await,
         );
         assert_eq!(profiles(), 0, "the chat's browser and profile are gone");
+        // The chat is told on its next command, never left on a blank page.
+        let told = controller
+            .execute(&json!({"action": "screenshot", "attended": true, "task": "chat-1"}))
+            .await;
+        assert!(
+            told.error
+                .as_deref()
+                .is_some_and(|error| error.contains("another task")),
+            "{:?}",
+            told.error
+        );
+        assert_eq!(profiles(), 0);
 
         // A platform that does not say: the person's browser, as before.
         completed(
