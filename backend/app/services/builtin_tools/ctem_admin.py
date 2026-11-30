@@ -26,6 +26,9 @@ an administrator, else nothing is read or changed.
 - ``resume_ctem_signal_resync``: ``POST /ctem-signals/purge/resume-resync``
   (#3058): only the resync step of the last failed job, on the routes it did not
   finish; deletes nothing; ``always_ask`` as the purge.
+  With ``routes`` instead of ``job_id`` it is ``POST /ctem-signals/resync``
+  (#3217): those routes replayed now with no purge, so the signals already
+  recorded are decided again after a fix; deletes nothing.
 - ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
   for one name), refused while a purge job runs; it answers the profile settings
   the pass runs with, and ``dry_run`` answers them alone (#3059).
@@ -261,7 +264,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _resume_resync(job_id: str = "", confirm: str = "") -> str:
+    async def _resume_resync(job_id: str = "", confirm: str = "", routes: list[str] | None = None) -> str:
+        if routes:
+            return await _routes_resync(list(routes), confirm)
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
 
@@ -283,6 +288,35 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         except Exception:
             logger.warning("CTEM resync resume failed to start", exc_info=True)
             return "Error: the resync could not be resumed right now. Say so; nothing ran."
+        return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
+
+    async def _routes_resync(routes: list[str], confirm: str) -> str:
+        from app.core.database import async_session
+        from app.services import ctem_signal_purge as purge
+        from app.services import ctem_signal_resync
+
+        try:
+            async with async_session() as db:
+                user, _org, fact = await _admin(db)
+                if fact:
+                    return fact
+                actor = SimpleNamespace(id=user.id, email=getattr(user, "email", None))
+        except Exception:
+            logger.warning("CTEM routes resync: the acting person could not be read", exc_info=True)
+            return "Error: the resync could not be started right now. Say so; nothing ran."
+        if str(confirm or "").strip() != purge.RESYNC_CONFIRM_WORD:
+            return f"Refused: confirm must be {purge.RESYNC_CONFIRM_WORD}. Nothing ran."
+        try:
+            planned = purge.routes_plan(routes)
+        except ctem_signal_resync.WindowError as exc:
+            return f"Refused: {exc}. Nothing ran."
+        try:
+            job = await purge.start_routes_resync(actor, planned)
+        except purge.ResyncRefusedError as exc:
+            return f"Refused: {exc} Nothing ran."
+        except Exception:
+            logger.warning("CTEM routes resync failed to start", exc_info=True)
+            return "Error: the resync could not be started right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
     async def _run_pass(name: str = "", dry_run: bool = False, offset: int = 0) -> str:
@@ -526,7 +560,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
-            description=("Admin: what a CTEM signal purge deletes, resync routes, default windows, last job steps."),
+            description=("Admin: CTEM purge counts, resync routes, windows, last job."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
@@ -557,7 +591,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=RUN_PASS_TOOL,
             description=(
                 "Admin: run a CTEM pass now: settings, counts or skip reason. "
-                "inside_state=inventory_staleness. None in a purge. attack_surface_reraise: delta."
+                "inside_state=inventory_staleness. attack_surface_reraise: delta."
             ),
             input_schema={
                 "type": "object",
@@ -590,7 +624,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=COUNT_TOOL,
-            description="Admin: CTEM signal counts by group_by, no rows.",
+            description="Admin: CTEM signal counts by group_by.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -610,18 +644,22 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome and run per CTEM pass.",
+            description="Admin: last outcome, run per CTEM pass.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume a cut purge resync. Deletes none.",
+            description="Admin: resume cut purge resync (job_id) or replay routes; no delete.",
             input_schema={
                 "type": "object",
-                "properties": {"job_id": {"type": "string"}, "confirm": {"type": "string"}},
-                "required": ["job_id", "confirm"],
+                "properties": {
+                    "job_id": {"type": "string"},
+                    "confirm": {"type": "string"},
+                    "routes": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["confirm"],
             },
             source=_SOURCE,
             always_ask=True,
