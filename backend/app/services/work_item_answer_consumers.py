@@ -87,29 +87,53 @@ def _listener_takes(config: Mapping[str, Any], payload: Mapping[str, Any]) -> bo
     return payload_filter_reason(payload, raw if isinstance(raw, dict) else {}) is None
 
 
-def _inbox_takes(inbox: Any, item: Any) -> bool:
-    prefix = getattr(inbox, "correlation_prefix", None)
-    if not prefix:
-        return True
-    return str(getattr(item, "correlation_key", None) or "").startswith(prefix)
+def _same_agent(left: Any, right: Any) -> bool:
+    try:
+        return uuid.UUID(str(left)) == uuid.UUID(str(right))
+    except (TypeError, ValueError):
+        return False
+
+
+async def _an_inbox_takes(db: Any, item: Any, owner: Any) -> bool:
+    """Whether an enabled inbox draining *owner*'s queue takes *item*.
+
+    The inbox's own pickup rule (``work_item.accepted_by_inbox``: owner,
+    scheduled items excluded, company-managed tier, correlation prefix,
+    priority floor, the inbox user's and the run's writable tiers), over both
+    kinds of inbox, assignment and flow, and a dedicated dispatcher draining
+    another agent's queue included: the same rule the dispatch applies.
+    """
+    from app.services.flow_triggers import load_flow_work_item_inboxes
+    from app.services.work_item import accepted_by_inbox, load_assignment_inboxes
+
+    item_id = getattr(item, "id", None)
+    if item_id is None:
+        return False
+    for inbox in [*await load_assignment_inboxes(db), *await load_flow_work_item_inboxes(db)]:
+        if not _same_agent(inbox.owner_agent_id, owner):
+            continue
+        if item_id in await accepted_by_inbox(db, inbox, [item_id]):
+            return True
+    return False
 
 
 async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None = "blocked") -> bool:
     """Whether an enabled automation of *item*'s owner agent takes its answered reopen.
 
-    An enabled ``platform_event`` assignment of the owner subscribed to
-    ``work_item.status_changed`` whose filter holds on the answered event, or
-    an enabled ``work_item`` inbox of the owner whose correlation prefix takes
-    the key. An item no agent owns is a person's: always answered as consumed.
-    The owner agent disabled, or deactivated, is no consumer.
+    An enabled inbox whose pickup rule takes the item (:func:`_an_inbox_takes`,
+    the dispatch's own clauses), or an enabled ``platform_event`` assignment of
+    the owner subscribed to ``work_item.status_changed`` whose filter holds on
+    the answered event. An item no agent owns is a person's: always answered
+    as consumed. A listener of a disabled or deactivated owner is no consumer.
     """
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.services.assignment_pause import owner_not_deactivated
-    from app.services.work_item import assignment_inbox
 
     owner = getattr(item, "owner_agent_id", None)
     if owner is None:
+        return True
+    if await _an_inbox_takes(db, item, owner):
         return True
     agent = await db.get(Agent, owner)
     if agent is None or not getattr(agent, "enabled", False):
@@ -120,7 +144,7 @@ async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None
                 select(Assignment).where(
                     Assignment.agent_id == owner,
                     Assignment.enabled.is_(True),
-                    Assignment.trigger_type.in_(CONSUMER_TRIGGER_TYPES),
+                    Assignment.trigger_type == "platform_event",
                     owner_not_deactivated(),
                 )
             )
@@ -128,16 +152,9 @@ async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None
         .scalars()
         .all()
     )
-    payload: dict[str, Any] | None = None
+    payload = answered_event_payload(item, previous_status=previous_status)
     for assignment in rows:
-        if assignment.trigger_type == "work_item":
-            inbox = assignment_inbox(assignment, agent)
-            if inbox is not None and _inbox_takes(inbox, item):
-                return True
-            continue
         config = assignment.trigger_config if isinstance(assignment.trigger_config, dict) else {}
-        if payload is None:
-            payload = answered_event_payload(item, previous_status=previous_status)
         if _listener_takes(config, payload):
             return True
     return False

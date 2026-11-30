@@ -61,11 +61,53 @@ def test_a_listener_on_another_prefix_or_event_does_not_take_it():
     assert not consumers._listener_takes({"event": "work_item.note_added"}, payload)
 
 
-def test_an_inbox_prefix_narrows_what_it_takes():
+# ── the inbox match: the dispatch's own pickup rule ───────────────────────
+
+
+def _inbox(owner: uuid.UUID) -> SimpleNamespace:
+    return SimpleNamespace(owner_agent_id=str(owner))
+
+
+def _patch_inboxes(monkeypatch, inboxes, accepted):
+    """Both inbox loaders and ``accepted_by_inbox``; *accepted* maps an inbox to the ids it takes."""
+    from app.services import flow_triggers
+    from app.services import work_item as work_item_service
+
+    seen: list = []
+
+    async def _accepted(db, inbox, ids):
+        seen.append(inbox)
+        return set(ids) & accepted.get(id(inbox), set())
+
+    monkeypatch.setattr(work_item_service, "load_assignment_inboxes", AsyncMock(return_value=inboxes))
+    monkeypatch.setattr(flow_triggers, "load_flow_work_item_inboxes", AsyncMock(return_value=[]))
+    monkeypatch.setattr(work_item_service, "accepted_by_inbox", _accepted)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_its_pickup_rule_rejects_is_no_consumer(monkeypatch):
     item = _item()
-    assert consumers._inbox_takes(SimpleNamespace(correlation_prefix=None), item)
-    assert consumers._inbox_takes(SimpleNamespace(correlation_prefix="opencrq:"), item)
-    assert not consumers._inbox_takes(SimpleNamespace(correlation_prefix="dev:"), item)
+    inbox = _inbox(item.owner_agent_id)
+    _patch_inboxes(monkeypatch, [inbox], {})
+    assert not await consumers._an_inbox_takes(MagicMock(), item, item.owner_agent_id)
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_its_pickup_rule_accepts_is_a_consumer(monkeypatch):
+    item = _item()
+    inbox = _inbox(item.owner_agent_id)
+    _patch_inboxes(monkeypatch, [inbox], {id(inbox): {item.id}})
+    assert await consumers._an_inbox_takes(MagicMock(), item, item.owner_agent_id)
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_of_another_queue_is_never_asked(monkeypatch):
+    item = _item()
+    other = _inbox(uuid.uuid4())
+    seen = _patch_inboxes(monkeypatch, [other], {id(other): {item.id}})
+    assert not await consumers._an_inbox_takes(MagicMock(), item, item.owner_agent_id)
+    assert seen == []
 
 
 # ── has_answer_consumer ────────────────────────────────────────────────────
@@ -80,24 +122,38 @@ def _db(agent, assignments):
     return db
 
 
+@pytest.fixture
+def no_inbox(monkeypatch):
+    monkeypatch.setattr(consumers, "_an_inbox_takes", AsyncMock(return_value=False))
+
+
 @pytest.mark.asyncio
-async def test_no_enabled_assignment_is_no_consumer():
+async def test_no_enabled_assignment_is_no_consumer(no_inbox):
     item = _item()
     assert not await consumers.has_answer_consumer(_db(SimpleNamespace(enabled=True), []), item)
 
 
 @pytest.mark.asyncio
-async def test_a_disabled_owner_agent_is_no_consumer():
+async def test_a_disabled_owner_agent_is_no_consumer(no_inbox):
     item = _item()
     gate = SimpleNamespace(trigger_type="platform_event", trigger_config=_gate_config("opencrq:"))
     assert not await consumers.has_answer_consumer(_db(SimpleNamespace(enabled=False), [gate]), item)
 
 
 @pytest.mark.asyncio
-async def test_an_enabled_gate_answered_listener_is_a_consumer():
+async def test_an_enabled_gate_answered_listener_is_a_consumer(no_inbox):
     item = _item()
     gate = SimpleNamespace(trigger_type="platform_event", trigger_config=_gate_config("opencrq:"))
     assert await consumers.has_answer_consumer(_db(SimpleNamespace(enabled=True), [gate]), item)
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_that_takes_the_item_is_a_consumer(monkeypatch):
+    item = _item()
+    monkeypatch.setattr(consumers, "_an_inbox_takes", AsyncMock(return_value=True))
+    db = _db(SimpleNamespace(enabled=True), [])
+    assert await consumers.has_answer_consumer(db, item)
+    db.get.assert_not_awaited()
 
 
 @pytest.mark.asyncio
