@@ -615,6 +615,44 @@ def _person_label(user: object, fallback: str = "?") -> str:
     return fallback
 
 
+def _editor_label(user: object) -> str:
+    """Who last edited a page: the name Notion gave, else the user id.
+
+    A page or block object carries a partial user (``object`` and ``id``
+    only), so the id is the normal answer; naming it needs no extra call.
+    """
+    if not isinstance(user, dict):
+        return ""
+    name = user.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return str(user.get("id") or "")
+
+
+def _edit_stamp(obj: object, *, editor: bool = False, created: bool = False) -> str:
+    """``Last edited: <ISO time>`` of a page, database or block object.
+
+    Read from the object already fetched (Notion returns ``last_edited_time``,
+    ``last_edited_by`` and ``created_time`` on every page and block), so a
+    change-detection sweep can compare a page against its last checkpoint.
+    ``editor`` adds ``by <name or id>``, ``created`` adds ``Created: <time>``.
+    Empty when the object carries no edit time.
+    """
+    if not isinstance(obj, dict):
+        return ""
+    edited = obj.get("last_edited_time")
+    if not edited:
+        return ""
+    stamp = f"Last edited: {edited}"
+    if editor:
+        who = _editor_label(obj.get("last_edited_by"))
+        if who:
+            stamp += f" by {who}"
+    if created and obj.get("created_time"):
+        stamp += f" | Created: {obj['created_time']}"
+    return stamp
+
+
 def unnamed_people_note(count: int) -> str:
     """The line a tool result ends with when Notion withheld people's names."""
     who = "1 person" if count == 1 else f"{count} people"

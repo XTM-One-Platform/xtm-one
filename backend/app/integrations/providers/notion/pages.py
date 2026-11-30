@@ -18,6 +18,7 @@ from ._common import (
     _READ_PAGE_WINDOW_MAX_CHARS,
     NotionContext,
     _block_to_text,
+    _edit_stamp,
     _extract_title,
     _is_database_not_page_400,
     _is_page_id_400,
@@ -241,6 +242,11 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
 
             content_lines = [f"# {title}\n"]
+            # When the page last changed and who changed it, read off the
+            # page object already fetched (a plain page has no other source).
+            stamp = _edit_stamp(meta, editor=True, created=True)
+            if stamp:
+                content_lines.append(f"{stamp}\n")
 
             # If this page is inside a database, show its metadata properties
             if parent_type in _DATABASE_ROW_PARENT_TYPES:
@@ -328,12 +334,14 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             parent_type = parent.get("type", "")
 
             if parent_type not in _DATABASE_ROW_PARENT_TYPES:
-                return (
+                refusal = (
                     f"Page '{title}' is not inside a database "
                     f"(parent type: {parent_type}). "
                     "Database properties are only available for pages "
                     "that belong to a Notion database."
                 )
+                stamp = _edit_stamp(meta, editor=True, created=True)
+                return f"{refusal}\n{stamp}" if stamp else refusal
 
             props = meta.get("properties", {})
             if not props:

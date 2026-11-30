@@ -20,6 +20,7 @@ from ._common import (
     _alignment_argument_refusal,
     _alignment_refusal,
     _block_to_text,
+    _edit_stamp,
     _markdown_link_target,
     _parse_json_arg,
     _rich_text_link,
@@ -342,11 +343,13 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             block = resp.json()
             block_type = block.get("type", "unknown")
             text = _block_to_text(block) or "(no text content)"
+            stamp = _edit_stamp(block)
             return (
                 f"Block: {target_id}\n"
                 f"Type: {block_type}\n"
                 f"Has children: {block.get('has_children', False)}\n"
-                f"Content: {text}"
+                + (f"{stamp}\n" if stamp else "")
+                + f"Content: {text}"
             )
 
     async def _fetch_children_page(
