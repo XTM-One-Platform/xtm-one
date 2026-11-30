@@ -432,6 +432,34 @@ async def test_the_purge_needs_the_typed_word_and_runs_one_job(client: httpx.Asy
 
 
 @pytest.mark.asyncio
+async def test_clearing_a_dead_lock_needs_the_word_and_answers_409_on_a_live_job(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3140: administrators only, the typed word, 409 while a live job holds the lock."""
+    answers: list[Exception | dict[str, Any]] = [
+        purge.ClearLockRefusedError("A live purge job holds the lock"),
+        {"lock": "1", "pause": None, "job": None},
+    ]
+
+    async def _clear(_actor: Any) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(purge, "clear_dead_lock", _clear)
+    path = "/api/v1/ctem-signals/purge/clear-lock"
+    async with client as http:
+        denied = await http.post(path, json={"confirm": "UNLOCK"}, headers={"X-User": OPERATOR})
+        wrong = await http.post(path, json={"confirm": "PURGE"})
+        live = await http.post(path, json={"confirm": "UNLOCK"})
+        done = await http.post(path, json={"confirm": "UNLOCK"})
+    assert denied.status_code == 403 and wrong.status_code == 422
+    assert live.status_code == 409 and "live purge job" in live.json()["detail"]
+    assert done.status_code == 200 and done.json()["lock"] == "1" and done.json()["resume"]["resumable"] is False
+
+
+@pytest.mark.asyncio
 async def test_the_resync_windows_are_validated_and_carried_by_the_job(client: httpx.AsyncClient) -> None:
     """#2578: a bad window is a 422 before any job; a good one lands on the job with the defaults filled in."""
     async with client as http:

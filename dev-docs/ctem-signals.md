@@ -919,6 +919,21 @@ stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
 with the union of the finished routes in `counts.paths`, so it resumes again on
 what is left.
 
+**A lock left by an older build (#3140).** A job lock or pause valued `1` was
+written by a build before #3129: it has no liveness key. It is read live only
+while the job status keeps being written: `status_age_seconds` reads the age of
+`STATUS_KEY` off its TTL (every write resets it), and a status older than
+`LEGACY_STALE_SECONDS` (the liveness TTL, 90 s) makes the lock dead, so a job
+whose pod a rollout stopped reads `failed` + `interrupted` and resumable within
+minutes instead of the lock's 2 h, while a live job of the older build (its
+progress written every few seconds) stays `running`. `POST
+/api/v1/ctem-signals/purge/clear-lock` `{confirm}` (administrators, word
+`UNLOCK`, 422 without it) runs `clear_dead_lock`: 409 while this process runs a
+job, a liveness key exists, or a legacy lock still sees its status move; else it
+deletes the job lock and the pause, writes the interrupted status back, writes
+one `audit_logs` row with action `purge_lock_cleared` and answers `{lock, pause,
+job, resume}`.
+
 ## 6quater. Retention of discarded, watchlist and unmatched signals (#2581, #2726)
 
 Without it a signal is only deleted by the purge (section 6ter) or with its

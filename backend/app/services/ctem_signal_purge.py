@@ -95,11 +95,20 @@ ALIVE_KEY = "ctem:signals:purge-alive"
 ALIVE_TTL_SECONDS = 90
 ALIVE_REFRESH_SECONDS = 30
 #: The value of the job lock, the pause and the liveness key this process writes. A lock or a pause
-#: valued ``1`` was written by an older build: no liveness key, the TTL alone ends it.
+#: valued ``1`` was written by an older build: no liveness key, so it is live only while the job's
+#: status keeps being written (#3140, :data:`LEGACY_STALE_SECONDS`).
 _OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 _LEGACY = "1"
 STATUS_KEY = "ctem:signals:purge-status"
 STATUS_TTL_SECONDS = 7 * 24 * 3600
+#: A legacy lock or pause whose job status has not been written for longer than this is dead (#3140):
+#: a live job of an older build writes its progress every few seconds while it reads, so its status
+#: left still for one liveness TTL is read like a lost liveness key.
+LEGACY_STALE_SECONDS = ALIVE_TTL_SECONDS
+#: The word the administrator types to clear the lock of a dead job (#3140).
+CLEAR_LOCK_CONFIRM_WORD = "UNLOCK"
+#: The audit action of a cleared lock.
+CLEAR_LOCK_AUDIT_ACTION = "purge_lock_cleared"
 #: The steps of a job, in order.
 STEPS: tuple[str, ...] = ("pause", "purge", "resync", "resume")
 #: What a second job is answered while one runs.
@@ -144,16 +153,39 @@ async def intake_paused() -> bool:
 async def _held(client: Any, owner: Any) -> bool:
     """True when a job lock or pause valued *owner* belongs to a live process (#3129).
 
-    Absent: False. ``1`` (an older build): True, its TTL ends it. A token: True while its
-    liveness key still holds that token, or while this process runs the job.
+    Absent: False. ``1`` (an older build): True while the job status was written within
+    :data:`LEGACY_STALE_SECONDS` (#3140). A token: True while its liveness key still holds that
+    token, or while this process runs the job.
     """
     if not owner:
         return False
     if owner == _LEGACY:
-        return True
+        return await _legacy_live(client)
     if owner == _OWNER and any(not task.done() for task in _JOBS):
         return True
     return bool(await client.get(ALIVE_KEY) == owner)
+
+
+async def status_age_seconds(client: Any) -> float | None:
+    """Seconds since the job status was last written, read off its TTL (every write resets it to
+    :data:`STATUS_TTL_SECONDS`, an older build's included); None when unknown."""
+    ttl = await client.ttl(STATUS_KEY)
+    if ttl is None or int(ttl) < 0:
+        return None
+    return float(max(STATUS_TTL_SECONDS - int(ttl), 0))
+
+
+async def _legacy_live(client: Any) -> bool:
+    """Whether a lock or pause valued ``1`` belongs to a live job of an older build (#3140).
+
+    Live while its status keeps moving; dead once it was not written for :data:`LEGACY_STALE_SECONDS`
+    (the job's process stopped in a rollout). An unknown age keeps the TTL rule.
+    """
+    try:
+        age = await status_age_seconds(client)
+    except Exception:
+        return True
+    return age is None or age <= LEGACY_STALE_SECONDS
 
 
 async def job_running() -> bool:
@@ -724,6 +756,64 @@ async def read_status() -> dict[str, Any] | None:
     if local and local.get("state") == "running" and not any(not t.done() for t in _JOBS):
         return _interrupted(local, paused=bool(_LOCAL["paused"]))
     return local
+
+
+class ClearLockRefusedError(RuntimeError):
+    """The job lock belongs to a live job and is not cleared; the message says why. Nothing changed."""
+
+
+async def clear_dead_lock(actor: Any, *, sessions: Any = None) -> dict[str, Any]:
+    """Remove the job lock and the intake pause a dead job left behind, as *actor* (#3140).
+
+    Refused (:class:`ClearLockRefusedError`, nothing changed) while this process runs a job, while
+    a liveness key exists (a job of this build lives on some pod), or while a lock or pause valued
+    ``1`` still sees its job status written (a live job of an older build). Otherwise both keys go,
+    a ``running`` status is written back as interrupted (resumable when its resync was cut), and one
+    ``audit_logs`` row is written. Answers ``{lock, pause, job}``: the values removed and the job now.
+    """
+    if any(not task.done() for task in _JOBS):
+        raise ClearLockRefusedError("A purge job runs in this process: its lock is live.")
+    client = await _redis()
+    if await client.get(ALIVE_KEY):
+        raise ClearLockRefusedError("A live purge job holds the lock (its liveness key is fresh): wait for it to end.")
+    lock = await client.get(JOB_LOCK_KEY)
+    pause = await client.get(PAUSE_KEY)
+    if await _held(client, lock) or await _held(client, pause):
+        raise ClearLockRefusedError(
+            "The lock was written by an older build whose job still writes its progress: wait for it to end."
+        )
+    await client.delete(JOB_LOCK_KEY)
+    await client.delete(PAUSE_KEY)
+    _LOCAL["paused"] = False
+    job = await read_status()
+    if job and job.get("interrupted") and job.get("state") == "failed":
+        await _write_status(job)
+    answer = {"lock": lock, "pause": pause, "job": job}
+    await _audit_clear(sessions, actor, answer)
+    return answer
+
+
+async def _audit_clear(sessions: Any, actor: Any, answer: dict[str, Any]) -> None:
+    from app.services.audit import log_audit
+
+    if sessions is None:
+        from app.core.database import async_session as sessions
+    job = answer.get("job") or {}
+    try:
+        async with sessions() as db:
+            await log_audit(
+                db,
+                user=actor,
+                action=CLEAR_LOCK_AUDIT_ACTION,
+                entity_type="ctem_signal_purge",
+                entity_id=job.get("id"),
+                entity_name="Lock of a CTEM signal purge",
+                summary="Cleared the lock of a dead CTEM signal purge job",
+                details={"lock": answer.get("lock"), "pause": answer.get("pause"), "state": job.get("state")},
+            )
+            await db.commit()
+    except Exception:
+        logger.error("CTEM signal purge: audit row of the cleared lock not written", exc_info=True)
 
 
 async def _write_status(status: dict[str, Any]) -> None:
