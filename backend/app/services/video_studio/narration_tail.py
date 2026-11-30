@@ -61,6 +61,12 @@ WORD_REACH_SECONDS = 0.250
 WORD_CEILING_SECONDS = 0.600
 #: The silence that ends a word's release: this many seconds without speech energy (a leaked onset follows a pause).
 GAP_SECONDS = 0.030
+#: Past the last word (#3205): a closure inside it (before a final "s", "t" or "k", longer on a slowed take) is
+#: bridged when the word's speech energy comes back within this long, if nothing in it is silent for
+#: :data:`SILENT_CLOSURE_SECONDS` (silent: no voiced energy, no high band over the bed, :func:`audible_frames`). A
+#: leaked onset of the next sentence comes after a longer pause, and is dropped.
+CLOSURE_SECONDS = 0.060
+SILENT_CLOSURE_SECONDS = 0.040
 #: A frame of the high band within this of the take's speech level (dB) is speech (a sibilant, a plosive burst);
 #: a breath or a hiss is quieter.
 UNVOICED_RANGE_DB = 18.0
@@ -149,6 +155,39 @@ def speech_frames(levels: Levels) -> np.ndarray:
     return voiced_frames(levels) | (levels.high >= speech - UNVOICED_RANGE_DB)
 
 
+def audible_frames(samples: np.ndarray, rate: int, levels: Levels) -> np.ndarray:
+    """Which frames still sound a word to :func:`audible_word_end`: voiced, or a high band :data:`AUDIBLE_DB` over
+    the bed (:func:`_floor`) and within :data:`AUDIBLE_RANGE_DB` of the take's speech level."""
+    if not len(levels):
+        return np.zeros(0, dtype=bool)
+    speech = float(np.percentile(levels.low, 95))
+    least = max(_floor(samples, rate, None) + AUDIBLE_DB, speech - AUDIBLE_RANGE_DB)
+    return voiced_frames(levels) | (levels.high >= least)
+
+
+def _tail(sounding: np.ndarray, audible: np.ndarray, frame: int, reach: int, closure: int, silent: int) -> int:
+    """How many frames from *frame* onwards carry the last word's speech energy (*sounding*), at most *reach*: a
+    run without it is bridged when it is shorter than *closure* frames and holds fewer than *silent* frames that do
+    not sound at all (*audible*: the measure's own test, :func:`audible_word_end`), so the keep never stops where
+    the measure goes on (#3205); a longer pause ends the word."""
+    kept = run = quiet = 0
+    count = 0
+    while count < reach:
+        index = frame + count
+        if not 0 <= index < len(sounding):
+            break
+        count += 1
+        if sounding[index]:
+            kept, run, quiet = count, 0, 0
+            continue
+        run += 1
+        if not audible[index]:
+            quiet += 1
+        if run >= closure or quiet >= silent:
+            break
+    return kept
+
+
 def _contiguous(sounding: np.ndarray, frame: int, step: int, reach: int, gap: int) -> int:
     """How many frames from *frame* (going by *step*, +1 or -1) carry speech energy contiguous with it, at most
     *reach*: up to the last sounding frame before the first run of *gap* frames without it, or the take's edge."""
@@ -223,14 +262,16 @@ def kept_span(
     else:
         start, end = voiced_start, voiced_end
     # Past the last word as heard: the speech energy contiguous with it, voiced or a final sibilant or plosive (a
-    # speech-to-text end is often early, by 300 ms and more: #3149), until it falls away, up to the first
-    # GAP_SECONDS without it (a leaked onset comes after a pause), WORD_CEILING_SECONDS at most; then the fade out,
-    # after that release and never inside it.
+    # speech-to-text end is often early, by 300 ms and more: #3149), until it falls away, across a closure inside
+    # the word (#3205: CLOSURE_SECONDS at most, never SILENT_CLOSURE_SECONDS of silence; a leaked onset comes after
+    # a longer pause), WORD_CEILING_SECONDS at most; then the fade out, after that release and never inside it.
     reach = round(WORD_REACH_SECONDS * rate / hop)
     ceiling = round(WORD_CEILING_SECONDS * rate / hop)
     gap = max(1, round(GAP_SECONDS * rate / hop))
+    closure = max(1, round(CLOSURE_SECONDS * rate / hop))
+    silent = max(1, round(SILENT_CLOSURE_SECONDS * rate / hop))
     tail_frame = min(len(tail_sound), int(np.ceil(end * rate / hop)))
-    extra = _contiguous(tail_sound, tail_frame, 1, ceiling, gap)
+    extra = _tail(tail_sound, audible_frames(samples, rate, levels), tail_frame, ceiling, closure, silent)
     stop = max(end * rate, (tail_frame + extra) * hop if extra else 0) + FADE_OUT_SECONDS * rate
     # Before the first word, the same rule (a first word that starts unvoiced), then the fade in before it.
     head_frame = int(np.floor(start * rate / hop))
@@ -302,9 +343,7 @@ def audible_word_end(samples: np.ndarray, rate: int, word_end: float) -> float:
     if not len(levels):
         return word_end
     hop = levels.frame
-    speech = float(np.percentile(levels.low, 95))
-    least = max(_floor(samples, rate, None) + AUDIBLE_DB, speech - AUDIBLE_RANGE_DB)
-    sounding = voiced_frames(levels) | (levels.high >= least)
+    sounding = audible_frames(samples, rate, levels)
     frame = min(len(sounding), max(0, int(np.floor(word_end * rate / hop))))
     reach = round(AUDIBLE_REACH_SECONDS * rate / hop)
     gap = max(1, round(GAP_SECONDS * rate / hop))
