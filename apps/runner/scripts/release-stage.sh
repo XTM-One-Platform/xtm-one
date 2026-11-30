@@ -21,9 +21,12 @@
 #   release-stage.sh <os: windows|macos|linux> <arch: x64|arm64|universal> <tauri target> <runner version>
 #
 # Run from apps/runner by the release workflow (XTM-One-Platform/release,
-# release.yml's runner-build), after release-compile.sh and bundle-with-retry.sh.
+# release.yml's runner-build and os-sign), after release-compile.sh and
+# bundle-with-retry.sh.
 # TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD) set: the archives are signed and every
-# signature is checked with the runner this build compiled.
+# signature is checked with the runner this build compiled. The release
+# workflow stages without it, so nothing compiled runs here, and signs in its
+# own jobs.
 set -euo pipefail
 
 os_name="$1"
