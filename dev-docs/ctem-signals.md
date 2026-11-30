@@ -768,7 +768,13 @@ order:
    sentence: `{code, at, count, scopes, empty_scopes}`; the signal sources panel
    words each code through `t_i18n` (`quiet-reason.ts`) and renders `at` with
    the locale date format. The routes follow, each route with its own read window and its own cap
-   (`MAX_PER_ROUTE`), so no type starves another. The routes and their default
+   (`MAX_PER_ROUTE`), so no type starves another. The sources (world, PIR, path 11, Aikido,
+   GitHub, OpenAEV findings) are read at the same time and each route's entities are gated
+   concurrently (#3139), every route of the resync sharing one bound,
+   `CTEM_SIGNAL_RESYNC_CONCURRENCY` (default 12, clamped to 1..20; each gate holds one web
+   pool connection); two deliveries of one subject (its type route and its PIR route) never
+   gate together, so dedupe and case joining stay as for two live deliveries in a row. A
+   route still reports the moment it ends, and a cut job cancels the entities in flight. The routes and their default
    windows live in `WINDOWS`; the dialog sends the chosen ones as
    `resync_windows`, validated by `validate_windows` (1 to 365 days; an
    inside-state route also takes null, no age limit; a pass takes none). The
