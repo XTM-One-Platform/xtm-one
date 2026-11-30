@@ -803,6 +803,20 @@ export function useReplayEvaluationRun(options?: { onSuccess?: (newRun: Evaluati
   });
 }
 
+/** Finishes failed runs where they stopped (`POST /evaluations/{id}/resume-runs`): the same runs, back to pending. */
+export function useResumeEvaluationRuns() {
+  const qc = useQueryClient();
+  return useMutation<EvaluationRun[], Error, { evaluationId: string; runIds: string[] }>({
+    mutationFn: ({ evaluationId, runIds }) =>
+      api.post(`/evaluations/${evaluationId}/resume-runs`, { run_ids: runIds }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["evaluation-run"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
 export function useReplayJudgeResult() {
   const qc = useQueryClient();
   return useMutation<

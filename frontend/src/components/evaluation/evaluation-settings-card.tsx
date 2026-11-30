@@ -456,7 +456,7 @@ function TimeoutHeading({ label, htmlFor, className }: { label: string; htmlFor?
     <FieldHeading htmlFor={htmlFor} className={className} tip={
       <InfoTip
         content={t_i18n(
-          "How long one launch of this evaluation may take, all its runs together. A placebo comparison gets this time for each wave of runs.",
+          "How long a launch may go without finishing an entry. Every finished entry restarts the count, so a launch that keeps progressing runs to its end whatever its size. Past it, its runs fail and can be resumed where they stopped.",
         )}
         label={t_i18n("What the execution timeout covers")}
       />
