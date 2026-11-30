@@ -831,7 +831,7 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
-            <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
+            <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected caseId={id} />
           </>
         }
         title={kase.title}

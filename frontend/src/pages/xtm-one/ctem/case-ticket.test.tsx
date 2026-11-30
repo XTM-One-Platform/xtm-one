@@ -157,6 +157,30 @@ describe("CaseTicketChip", () => {
     expect(screen.queryByTestId("ctem-case-ticket-priority")).toBeNull();
   });
 
+  it("offers Relink and Create a new ticket on the case page when the ticket is gone, in provider-neutral words (#3174)", () => {
+    const gone: CtemCaseTicket = {
+      ...synced,
+      sync: { state: "out_of_date", provider: "jira", fix: "relink", fix_code: "relink_case", since: "2026-11-20T08:00:00+00:00" },
+    };
+    expect(ticketSyncSentence(gone, t, date)).toBe(
+      "The ticket has not been read since 2026-11-20. The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
+    );
+    const { unmount } = renderWithProviders(<CaseTicketChip tickets={[gone]} caseId="c-1" />);
+    expect(screen.getByTestId("ctem-case-ticket-relink-submit")).toBeDisabled();
+    expect(screen.getByTestId("ctem-case-ticket-recreate")).toBeEnabled();
+    unmount();
+    // The board (compact) and a healthy ticket offer neither.
+    renderWithProviders(<CaseTicketChip tickets={[gone]} caseId="c-1" compact />);
+    expect(screen.queryByTestId("ctem-case-ticket-relink")).toBeNull();
+  });
+
+  it("never shows a retired ticket as the case's ticket (#3174)", () => {
+    const retired: CtemCaseTicket = { ...synced, key: "SEC-1", sync: { ...synced.sync!, retired_at: "2026-11-22T10:00:00+00:00" } };
+    expect(caseTicket([retired, synced])?.key).toBe("SEC-12");
+    expect(caseTicket([synced, retired])?.key).toBe("SEC-12");
+    expect(caseTicket([retired])).toBeNull();
+  });
+
   it("draws nothing for a case with no ticket when ticketing is connected", () => {
     renderWithProviders(<CaseTicketChip tickets={[]} ticketing={{ connected: true, settings: "/s" }} showNotConnected />);
     expect(screen.queryByTestId("ctem-case-ticket")).toBeNull();

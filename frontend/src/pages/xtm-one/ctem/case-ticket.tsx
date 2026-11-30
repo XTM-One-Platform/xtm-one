@@ -11,11 +11,14 @@
  * `ctem_case_update` frame a sync step raises re-reads the case, so the chip
  * moves live.
  */
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Chip, Icon } from "@filigran/design-system";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
-import type { CtemCaseTicket, CtemTicketSyncState, CtemTicketingTarget } from "@/hooks/api/useCtemCasesApi";
+import { useRelinkCtemCaseTicket, type CtemCaseTicket, type CtemTicketSyncState, type CtemTicketingTarget } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -51,7 +54,7 @@ const FIX_LABELS = {
   map_jira_status: "Map a Jira status to this case status in the ticketing sync settings.",
   choose_servicenow_table: "Choose a supported ServiceNow table in the ticketing settings.",
   check_servicenow_credentials: "Check the ServiceNow credentials.",
-  relink_case: "Relink the case to an existing ServiceNow record.",
+  relink_case: "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
   fix_ticketing_project: "Fix the ticketing project in the settings: it does not exist or cannot be read.",
   grant_jira_create_permission: "Grant the Jira integration's account the permission to create issues in the ticketing project.",
 } as const;
@@ -73,13 +76,58 @@ const SYNC_TONE: Record<CtemTicketSyncState, "high" | "medium" | "low" | "info">
   error: "high",
 };
 
-/** The ticket the sync manages on a case (the newest one with a sync record), else its newest reference. */
+/**
+ * The ticket the sync manages on a case (the newest one with a sync record), else its newest reference.
+ * A ticket a relink or a recreate retired (#3174) is history: never the case's ticket.
+ */
 export function caseTicket(tickets: readonly CtemCaseTicket[] | null | undefined): CtemCaseTicket | null {
-  if (!tickets?.length) return null;
-  for (let i = tickets.length - 1; i >= 0; i -= 1) {
-    if (tickets[i].sync) return tickets[i];
+  const live = (tickets ?? []).filter((t) => !t.sync?.retired_at);
+  if (!live.length) return null;
+  for (let i = live.length - 1; i >= 0; i -= 1) {
+    if (live[i].sync) return live[i];
   }
-  return tickets[tickets.length - 1];
+  return live[live.length - 1];
+}
+
+/** Whether the case's ticket is gone from its system and can be relinked or recreated (#3174). */
+export function needsRelink(ticket: CtemCaseTicket | null): boolean {
+  return Boolean(ticket?.sync && !ticket.sync.pending_create && ticket.sync.fix_code === "relink_case");
+}
+
+/**
+ * Relink or recreate a case's ticket that no longer exists (#3174): a key field with
+ * "Relink", and "Create a new ticket". The backend keeps the old ticket in the case
+ * history and answers the reason when nothing changed (an unknown key, a closed case).
+ */
+function CaseTicketRelink({ caseId }: { caseId: string }) {
+  const { t_i18n } = useFormatter();
+  const relink = useRelinkCtemCaseTicket(caseId);
+  const [key, setKey] = useState("");
+  const busy = relink.isPending;
+  return (
+    <span className="flex w-full flex-wrap items-center gap-2" data-testid="ctem-case-ticket-relink">
+      <Input
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        placeholder={t_i18n("Existing ticket key")}
+        aria-label={t_i18n("Existing ticket key")}
+        className="w-44"
+        disabled={busy}
+        data-testid="ctem-case-ticket-relink-key"
+      />
+      <Button variant="secondary" disabled={busy || !key.trim()} onClick={() => relink.mutate({ key: key.trim() })} data-testid="ctem-case-ticket-relink-submit">
+        {t_i18n("Relink")}
+      </Button>
+      <Button variant="secondary" disabled={busy} onClick={() => relink.mutate({})} data-testid="ctem-case-ticket-recreate">
+        {t_i18n("Create a new ticket")}
+      </Button>
+      {relink.error && (
+        <span role="alert" className="text-default-secondary" data-testid="ctem-case-ticket-relink-error">
+          {relink.error.message}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** The state a ticket shows: its sync record, "linked" for a reference the sync does not manage. */
@@ -133,11 +181,14 @@ export function CaseTicketChip({
   ticketing,
   showNotConnected = false,
   compact = false,
+  caseId,
 }: {
   tickets: readonly CtemCaseTicket[] | null | undefined;
   ticketing?: CtemTicketingTarget;
   showNotConnected?: boolean;
   compact?: boolean;
+  /** The case page passes it: a ticket gone from its system then offers Relink and Create a new ticket (#3174). */
+  caseId?: string;
 }) {
   const { t_i18n, intl } = useFormatter();
   const tabIndex = useTriggerTabIndex();
@@ -199,6 +250,7 @@ export function CaseTicketChip({
           {t_i18n("Open the ticketing settings")}
         </Link>
       )}
+      {caseId && !compact && needsRelink(ticket) && <CaseTicketRelink caseId={caseId} />}
     </span>
   );
 }

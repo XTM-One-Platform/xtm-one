@@ -20425,7 +20425,7 @@
   "Map a Jira status to this case status in the ticketing sync settings.": "Map a Jira status to this case status in the ticketing sync settings.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Choose a supported ServiceNow table in the ticketing settings.",
   "Check the ServiceNow credentials.": "Check the ServiceNow credentials.",
-  "Relink the case to an existing ServiceNow record.": "Relink the case to an existing ServiceNow record.",
+  "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.": "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
   "In sync since {date}, status in the ticketing system: {status}.": "In sync since {date}, status in the ticketing system: {status}.",
   "In sync since {date}.": "In sync since {date}.",
   "In sync.": "In sync.",
@@ -22518,5 +22518,8 @@
   "In {currency}, as OpenCRQ priced them": "In {currency}, as OpenCRQ priced them",
   "Open the scenario in OpenCRQ": "Open the scenario in OpenCRQ",
   "Recorded the expected loss": "Recorded the expected loss",
-  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled."
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.",
+  "Existing ticket key": "Existing ticket key",
+  "Relink": "Relink",
+  "Create a new ticket": "Create a new ticket"
 }

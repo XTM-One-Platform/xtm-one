@@ -182,6 +182,11 @@ export interface CtemCaseTicket {
     pending_create?: boolean;
     attempts?: number;
     next_retry_at?: string;
+    /** Taken out of the sync by a relink or a recreate (#3174): history only, never the case's ticket. */
+    retired_at?: string;
+    retired_reason?: string;
+    /** The key of the ticket this one replaced (#3174). */
+    relinked_from?: string;
   };
 }
 
@@ -968,6 +973,18 @@ export function useUpdateCtemCase(id: string) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate>({
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/** Replace a case's ticket that no longer exists (#3174): link an existing ticket by key, or open a new one without. */
+export function useRelinkCtemCaseTicket(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, { key?: string }>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });

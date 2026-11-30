@@ -20425,7 +20425,7 @@
   "Map a Jira status to this case status in the ticketing sync settings.": "Asocie un estado de Jira a este estado del caso en la configuración de sincronización de tickets.",
   "Choose a supported ServiceNow table in the ticketing settings.": "Elija una tabla de ServiceNow compatible en la configuración de tickets.",
   "Check the ServiceNow credentials.": "Compruebe las credenciales de ServiceNow.",
-  "Relink the case to an existing ServiceNow record.": "Vuelva a vincular el caso a un registro de ServiceNow existente.",
+  "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.": "El ticket ya no existe en el sistema de ticketing: vincule el caso a un ticket existente o cree uno nuevo.",
   "In sync since {date}, status in the ticketing system: {status}.": "Sincronizado desde el {date}, estado en el sistema de tickets: {status}.",
   "In sync since {date}.": "Sincronizado desde el {date}.",
   "In sync.": "Sincronizado.",
@@ -22518,5 +22518,8 @@
   "In {currency}, as OpenCRQ priced them": "En {currency}, como los cuantificó OpenCRQ",
   "Open the scenario in OpenCRQ": "Abrir el escenario en OpenCRQ",
   "Recorded the expected loss": "Registró la pérdida esperada",
-  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "Las automatizaciones del agente de este elemento de trabajo están desactivadas. Tu respuesta se aplicará en cuanto se active su flota."
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "Las automatizaciones del agente de este elemento de trabajo están desactivadas. Tu respuesta se aplicará en cuanto se active su flota.",
+  "Existing ticket key": "Clave de un ticket existente",
+  "Relink": "Vincular",
+  "Create a new ticket": "Crear un ticket nuevo"
 }
