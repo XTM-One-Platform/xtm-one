@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from app.core.utils import format_exception_message
 from app.llm.decisions import ChoiceDecision, DecisionsNotSupportedError, decide_choice
@@ -2169,6 +2169,13 @@ class _LastStopReason:
             _task_stream_stop_reason.set(value)
 
 
+class ModelRetirement(NamedTuple):
+    """A model its provider is retiring: served until ``retires_at`` (RFC 3339), when known."""
+
+    retires_at: str | None
+    replacement: str | None
+
+
 class BaseLLMProvider(ABC):
     """Abstract base for LLM provider implementations."""
 
@@ -2195,6 +2202,9 @@ class BaseLLMProvider(ABC):
     #: the integration's console does, and the instance is built with its
     #: config's id (``router.provider_instance``) to read the integration through it.
     integration_fed_only: bool = False
+
+    #: Whether :meth:`model_retirements` can name any model (the AI Gateway).
+    reports_retirements: bool = False
 
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Subclasses MUST set this to the
@@ -2656,6 +2666,10 @@ class BaseLLMProvider(ABC):
         upstreams, so the UI can show which models are enabled per provider.
         """
         return None
+
+    async def model_retirements(self) -> dict[str, ModelRetirement]:
+        """The models the provider says it is retiring, by id; none by default."""
+        return {}
 
     async def list_model_context_windows(self) -> dict[str, int] | None:
         """Optional: each model's context window, as the provider's listing reports it.

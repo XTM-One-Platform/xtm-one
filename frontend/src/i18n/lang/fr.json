@@ -22613,5 +22613,11 @@
   "Run resumed": "Exécution reprise",
   "Failed to resume runs": "Échec de la reprise des exécutions",
   "Unable to resume runs": "Impossible de reprendre les exécutions",
-  "Resuming...": "Reprise..."
+  "Resuming...": "Reprise...",
+  "Retires on {date}, replaced by {replacement}": "Retrait prévu le {date}, remplacé par {replacement}",
+  "Retires on {date}": "Retrait prévu le {date}",
+  "Being retired, replaced by {replacement}": "En cours de retrait, remplacé par {replacement}",
+  "Being retired by its provider": "En cours de retrait par son fournisseur",
+  "{model}, retires on {date}": "{model}, retrait prévu le {date}",
+  "{model}, being retired": "{model}, en cours de retrait"
 }

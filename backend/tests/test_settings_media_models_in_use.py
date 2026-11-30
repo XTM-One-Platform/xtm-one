@@ -65,6 +65,9 @@ def test_the_models_the_resolvers_pick_for_the_caller(_resolvers):
         "provider": "filigran_gateway",
         "provider_id": str(image_id),
         "access_restricted": False,
+        "deprecated": False,
+        "retires_at": None,
+        "replacement": None,
     }
     assert answer["speech"]["model"] == "tts-1-hd"
     assert answer["speech"]["provider_id"] == str(speech_id)
