@@ -44,6 +44,25 @@ async function unbindOrphans(orphans: OrphanedAgent[]): Promise<void> {
   );
 }
 
+/** Withholds, on each agent, the integrations the confirmation switched to
+ *  "Don't lend it through this agent" (`agent id:integration id` keys), added
+ *  to what the agent already withholds; one that fails keeps its lending. */
+async function withholdThroughAgents(keys: string[]): Promise<void> {
+  const byAgent = new Map<string, Set<string>>();
+  for (const key of keys) {
+    const [agentId, integrationId] = key.split(":");
+    if (!agentId || !integrationId) continue;
+    byAgent.set(agentId, (byAgent.get(agentId) ?? new Set()).add(integrationId));
+  }
+  await Promise.allSettled(
+    [...byAgent].map(async ([id, integrationIds]) => {
+      const agent = await api.get<Agent>(`/agents/${id}`);
+      const withheld = new Set([...(agent.integration_withholding?.integration_ids ?? []), ...integrationIds]);
+      await api.put(`/agents/${id}`, { withheld_integration_ids: [...withheld] });
+    }),
+  );
+}
+
 interface CredentialSharingConfirmOptions {
   /** Confirm button label; "Share" by default ("Delete" / "Unshare" by `mode`). */
   confirmLabel?: string;
@@ -143,21 +162,24 @@ export function useCredentialSharingConfirm(): [
   );
 
   const resolve = useCallback(
-    (value: boolean, unbind?: boolean) => {
+    (value: boolean, unbind?: boolean, withhold?: string[]) => {
       const orphans = value && unbind ? orphanedAgentsOf(state.items) : [];
+      const withholding = value ? (withhold ?? []) : [];
       const done = resolveRef.current;
       resolveRef.current = null;
       setState((s) => ({ ...s, open: false }));
-      if (!orphans.length) {
+      if (!orphans.length && !withholding.length) {
         done?.(value);
         return;
       }
-      // Unbind first, then let the change go ahead: the agents never run
-      // with a binding their owner can no longer use.
-      void unbindOrphans(orphans).finally(() => {
+      // Unbind and withhold first, then let the change go ahead: the agents
+      // never run with a binding their owner can no longer use, nor lend
+      // what the person chose to keep back.
+      void Promise.allSettled([unbindOrphans(orphans), withholdThroughAgents(withholding)]).finally(() => {
         void qc.invalidateQueries({ queryKey: ["agents"] });
         void qc.invalidateQueries({ queryKey: ["exposure"] });
         for (const o of orphans) if (o.agentId) void qc.invalidateQueries({ queryKey: ["agent", o.agentId] });
+        for (const key of withholding) void qc.invalidateQueries({ queryKey: ["agent", key.split(":")[0]] });
         done?.(value);
       });
     },

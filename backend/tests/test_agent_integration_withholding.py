@@ -1,12 +1,14 @@
-"""Integrations lent through an agent (``Agent.integration_lending``, #8824).
+"""Integrations a shared agent lends, and the ones its owner withholds
+(``Agent.integration_withholding``).
 
-The owner of a shared agent can lend their personal integrations through
-that agent: a member chatting with it runs the agent's tools on the owner's
-account, but nothing is granted outside the agent - the integration is not
-the member's, they cannot list it or bind it elsewhere. These tests pin the
-three seams: what an agent lends (``lent_integration_ids``), the write rule
-(``checked_integration_lending``) and the run-time guard
-(``shadow_invisible_bindings`` with ``lent_ids``).
+Sharing an agent lends its owner's personal integrations it binds: a member
+chatting with it, or running it, acts on the owner's account, but nothing is
+granted outside the agent - the integration is not the member's, they cannot
+list it or bind it elsewhere. The owner withholds one explicitly. These tests
+pin the seams: what an agent lends (``lent_integration_ids``), the write rule
+(``checked_integration_withholding``), the run-time guard
+(``shadow_invisible_bindings`` with ``lent_ids``) and the runs' drop
+(``drop_withheld_bindings``).
 """
 
 from __future__ import annotations
@@ -18,10 +20,14 @@ from typing import NamedTuple
 import pytest
 from fastapi import HTTPException
 
+import app.services.integration_credentials as integration_credentials
 from app.services.integration_credentials import (
-    checked_integration_lending,
+    INTEGRATION_NOT_VISIBLE_REASON,
+    checked_integration_withholding,
+    drop_withheld_bindings,
     lent_integration_ids,
     shared_agent_personal_integrations,
+    withheld_integration_ids,
 )
 from app.services.integration_tools import shadow_invisible_bindings
 
@@ -64,11 +70,11 @@ class _SequencedDB:
         return _Result(self._answers.pop(0) if self._answers else [])
 
 
-def _agent(owner, bindings, lent):
+def _agent(owner, bindings, withheld):
     return SimpleNamespace(
         user_id=owner,
         integration_bindings=bindings,
-        integration_lending={"integration_ids": lent} if lent is not None else None,
+        integration_withholding={"integration_ids": withheld} if withheld is not None else None,
     )
 
 
@@ -163,15 +169,19 @@ async def test_an_agent_shared_with_nobody_lists_nothing():
     assert db.calls == 0
 
 
-def test_lent_ids_are_restricted_to_bound_integrations():
-    bound, unbound = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = _agent(uuid.uuid4(), {"github": [bound]}, [bound, unbound])
-    assert lent_integration_ids(agent) == {bound}
+def test_an_agent_lends_every_bound_integration_by_default():
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    agent = _agent(uuid.uuid4(), {"github": [a], "jira": [b]}, None)
+    assert lent_integration_ids(agent) == {a, b}
+    assert withheld_integration_ids(agent) == set()
 
 
-def test_no_lending_lends_nothing():
-    agent = _agent(uuid.uuid4(), {"github": [str(uuid.uuid4())]}, None)
-    assert lent_integration_ids(agent) == set()
+def test_a_withheld_integration_is_not_lent():
+    a, b, unbound = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    agent = _agent(uuid.uuid4(), {"github": [a], "jira": [b]}, [b, unbound])
+    assert lent_integration_ids(agent) == {a}
+    # An unbound id withholds nothing.
+    assert withheld_integration_ids(agent) == {b}
 
 
 @pytest.mark.asyncio
@@ -221,11 +231,12 @@ async def test_lent_binding_no_longer_owned_by_the_agent_owner_is_dropped():
 
 
 @pytest.mark.asyncio
-async def test_unlent_binding_is_still_dropped():
-    """Lending one integration lends that one only."""
+async def test_a_withheld_binding_is_still_dropped():
+    """Withholding one integration withholds that one only."""
     owner = uuid.uuid4()
-    lent, other = str(uuid.uuid4()), str(uuid.uuid4())
-    effective = {"github": lent, "microsoft": other}
+    lent, withheld = str(uuid.uuid4()), str(uuid.uuid4())
+    agent = _agent(owner, {"github": [lent], "microsoft": [withheld]}, [withheld])
+    effective = {"github": lent, "microsoft": withheld}
     origin = dict.fromkeys(effective, "direct_agent_binding")
     db = _SequencedDB([], [uuid.UUID(lent)])
 
@@ -234,7 +245,7 @@ async def test_unlent_binding_is_still_dropped():
         effective,
         origin,
         acting_user_id=str(uuid.uuid4()),
-        lent_ids={lent},
+        lent_ids=lent_integration_ids(agent),
         lent_owner_id=owner,
     )
 
@@ -242,82 +253,167 @@ async def test_unlent_binding_is_still_dropped():
     assert effective == {"github": lent}
 
 
-@pytest.mark.asyncio
-async def test_lending_is_written_by_the_owner_for_their_own_bound_integrations():
-    owner = uuid.uuid4()
-    lent = str(uuid.uuid4())
-    db = _SequencedDB([uuid.UUID(lent)])
+_NOW = "2026-11-05T12:00:00+00:00"
 
-    value = await checked_integration_lending(
-        db,
+
+@pytest.mark.asyncio
+async def test_an_editor_withholds_a_bound_integration():
+    """Withholding only takes a credential away: whoever may edit the agent may."""
+    editor = uuid.uuid4()
+    held = str(uuid.uuid4())
+    value = await checked_integration_withholding(
+        actor_id=editor,
+        agent_owner_id=uuid.uuid4(),
+        current=None,
+        integration_ids=[held],
+        bindings={"github": [held]},
+        now_iso=_NOW,
+    )
+    assert value == {"integration_ids": [held], "set_by": str(editor), "set_at": _NOW}
+
+
+@pytest.mark.asyncio
+async def test_withholding_nothing_clears_it_for_the_owner():
+    owner = uuid.uuid4()
+    held = str(uuid.uuid4())
+    value = await checked_integration_withholding(
         actor_id=owner,
         agent_owner_id=owner,
-        integration_ids=[lent],
-        bindings={"github": [lent]},
-        now_iso="2026-11-05T12:00:00+00:00",
-    )
-
-    assert value == {
-        "integration_ids": [lent],
-        "set_by": str(owner),
-        "set_at": "2026-11-05T12:00:00+00:00",
-    }
-
-
-@pytest.mark.asyncio
-async def test_empty_lending_clears_it():
-    value = await checked_integration_lending(
-        _SequencedDB(),
-        actor_id=uuid.uuid4(),
-        agent_owner_id=uuid.uuid4(),
+        current={"integration_ids": [held]},
         integration_ids=[],
-        bindings={},
-        now_iso="2026-11-05T12:00:00+00:00",
+        bindings={"github": [held]},
+        now_iso=_NOW,
     )
     assert value is None
 
 
 @pytest.mark.asyncio
-async def test_lending_an_unbound_integration_is_refused():
+async def test_withholding_an_unbound_integration_is_refused():
     owner = uuid.uuid4()
     with pytest.raises(HTTPException) as exc:
-        await checked_integration_lending(
-            _SequencedDB(),
+        await checked_integration_withholding(
             actor_id=owner,
             agent_owner_id=owner,
+            current=None,
             integration_ids=[str(uuid.uuid4())],
             bindings={"github": [str(uuid.uuid4())]},
-            now_iso="2026-11-05T12:00:00+00:00",
+            now_iso=_NOW,
         )
     assert exc.value.status_code == 400
 
 
 @pytest.mark.asyncio
-async def test_only_the_agent_owner_lends():
-    lent = str(uuid.uuid4())
+async def test_only_the_owner_lends_a_withheld_integration_again():
+    """Lending again lends the owner's account: an editor's write that drops a
+    withheld id is refused, one that keeps it and adds another is not."""
+    held, other = str(uuid.uuid4()), str(uuid.uuid4())
+    bindings = {"github": [held], "jira": [other]}
     with pytest.raises(HTTPException) as exc:
-        await checked_integration_lending(
-            _SequencedDB([uuid.UUID(lent)]),
+        await checked_integration_withholding(
             actor_id=uuid.uuid4(),
             agent_owner_id=uuid.uuid4(),
-            integration_ids=[lent],
-            bindings={"github": [lent]},
-            now_iso="2026-11-05T12:00:00+00:00",
+            current={"integration_ids": [held]},
+            integration_ids=[],
+            bindings=bindings,
+            now_iso=_NOW,
         )
     assert exc.value.status_code == 403
+    value = await checked_integration_withholding(
+        actor_id=uuid.uuid4(),
+        agent_owner_id=uuid.uuid4(),
+        current={"integration_ids": [held]},
+        integration_ids=[held, other],
+        bindings=bindings,
+        now_iso=_NOW,
+    )
+    assert value is not None and value["integration_ids"] == sorted([held, other])
 
 
 @pytest.mark.asyncio
-async def test_lending_someone_elses_integration_is_refused():
+async def test_an_unbound_withheld_id_is_no_relending():
+    """An id unbound since it was withheld lends nothing when left out."""
+    held, gone = str(uuid.uuid4()), str(uuid.uuid4())
+    value = await checked_integration_withholding(
+        actor_id=uuid.uuid4(),
+        agent_owner_id=uuid.uuid4(),
+        current={"integration_ids": [held, gone]},
+        integration_ids=[held],
+        bindings={"github": [held]},
+        now_iso=_NOW,
+    )
+    assert value is not None and value["integration_ids"] == [held]
+
+
+@pytest.fixture
+def visible(monkeypatch):
+    """What ``visible_integration_ids`` answers: the ids put in the set."""
+    seen: set[str] = set()
+
+    async def _visible(_db, _user_id, ids, **_kwargs):
+        return {str(i) for i in ids} & seen
+
+    monkeypatch.setattr(integration_credentials, "visible_integration_ids", _visible)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_run_drops_a_withheld_integration_for_someone_else(visible):
     owner = uuid.uuid4()
-    lent = str(uuid.uuid4())
-    with pytest.raises(HTTPException) as exc:
-        await checked_integration_lending(
-            _SequencedDB([]),
-            actor_id=owner,
-            agent_owner_id=owner,
-            integration_ids=[lent],
-            bindings={"github": [lent]},
-            now_iso="2026-11-05T12:00:00+00:00",
-        )
-    assert exc.value.status_code == 403
+    lent, held = str(uuid.uuid4()), str(uuid.uuid4())
+    agent = _agent(owner, {"github": [lent], "jira": [held]}, [held])
+    effective = {"github": lent, "jira": held}
+    origins = dict.fromkeys(effective, "agent_binding_inherited")
+    withheld: list[dict] = []
+
+    dropped = await drop_withheld_bindings(
+        None, agent, effective, origins, acting_user_id=uuid.uuid4(), withheld=withheld
+    )
+
+    assert dropped == ["jira"]
+    assert effective == {"github": lent}
+    assert withheld == [
+        {"binding_key": "jira", "provider": "jira", "integration_id": held, "reason": INTEGRATION_NOT_VISIBLE_REASON}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_run_keeps_a_withheld_integration_its_person_can_see(visible):
+    owner = uuid.uuid4()
+    held = str(uuid.uuid4())
+    visible.add(held)
+    agent = _agent(owner, {"jira": [held]}, [held])
+    effective = {"jira": held}
+
+    assert await drop_withheld_bindings(None, agent, effective, acting_user_id=uuid.uuid4()) == []
+    assert effective == {"jira": held}
+
+
+@pytest.mark.parametrize("acting", ["owner", "nobody"], ids=["owner", "no_person"])
+@pytest.mark.asyncio
+async def test_the_owners_own_run_keeps_what_it_withholds(visible, acting):
+    owner = uuid.uuid4()
+    held = str(uuid.uuid4())
+    agent = _agent(owner, {"jira": [held]}, [held])
+    effective = {"jira": held}
+
+    dropped = await drop_withheld_bindings(
+        None, agent, effective, acting_user_id=owner if acting == "owner" else None
+    )
+
+    assert dropped == []
+    assert effective == {"jira": held}
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_override_is_not_judged_as_the_agents(visible):
+    owner = uuid.uuid4()
+    held = str(uuid.uuid4())
+    agent = _agent(owner, {"jira": [held]}, [held])
+    effective = {"jira": held}
+    origins = {"jira": "assignment_binding_override"}
+
+    dropped = await drop_withheld_bindings(
+        None, agent, effective, origins, acting_user_id=uuid.uuid4(), origins=("agent_binding_inherited",)
+    )
+
+    assert dropped == []

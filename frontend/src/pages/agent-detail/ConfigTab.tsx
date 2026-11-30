@@ -880,17 +880,16 @@ export function ConfigTab({
       { onSuccess: () => toast({ title: t_i18n("Owner updated"), variant: "success" }) },
     );
   };
-  // Lend the owner's personal integrations through this agent only: the
-  // people it is shared with use them in their chats with it, never in their
-  // own (an agent-scoped grant, not a share of the integration itself).
-  const handleLendIntegrations = (integrationIds: string[]) => {
+  // Withhold some of the owner's personal integrations from the people this
+  // agent is shared with; it lends every other one, on every path.
+  const handleWithholdIntegrations = (integrationIds: string[]) => {
     update.mutate(
-      { id: agent.id, lent_integration_ids: integrationIds } as { id: string } & Partial<Agent> & { lent_integration_ids: string[] },
+      { id: agent.id, withheld_integration_ids: integrationIds } as { id: string } & Partial<Agent> & { withheld_integration_ids: string[] },
       {
         onSuccess: () => toast({
           title: integrationIds.length
-            ? t_i18n("This agent now uses your integrations in the chats of the people it is shared with")
-            : t_i18n("This agent no longer uses your integrations in their chats"),
+            ? t_i18n("The people this agent is shared with no longer use the withheld integrations")
+            : t_i18n("This agent lends every one of these integrations to the people it is shared with"),
           variant: "success",
         }),
       },
@@ -1556,7 +1555,7 @@ export function ConfigTab({
           onCatalogPersonalToolsToggle={handleCatalogPersonalToolsToggle}
           integrations={integrations}
           catalog={catalog}
-          onLendIntegrations={handleLendIntegrations}
+          onWithholdIntegrations={handleWithholdIntegrations}
           onMakeBindingsPerUser={handleMakeBindingsPerUser}
         />
         <IntentsSection agent={agent} canManage={canManage} />

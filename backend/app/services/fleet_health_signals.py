@@ -191,8 +191,8 @@ FINDING_ADVICE: dict[str, str] = {
     ),
     "cost_spike": "Read the member's runs of the day for a loop or an oversized read.",
     "shared_agent_without_lending": (
-        "The people it is shared with run without these integrations: its owner lends them "
-        "(update_agent integration_lending='true') or switches the binding to per-user."
+        "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
+        "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
     ),
 }
 
@@ -956,7 +956,7 @@ async def _handover_findings(db: AsyncSession, fleet: Fleet) -> list[FleetFindin
 
 
 async def _lending_findings(db: AsyncSession, ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
-    """Shared members bound to their owner's personal integrations they do not lend (#2719)."""
+    """Shared members bound to their owner's personal integrations the owner withholds."""
     from app.models.agent import Agent
     from app.models.integration import Integration
     from app.services.integration_credentials import (

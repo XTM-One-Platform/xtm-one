@@ -91,7 +91,8 @@ export function WhoCanUseItCard({ integration, agents }: { integration: Integrat
   /** What runs with this integration's credential through an agent. */
   const runsLine = (agent: Agent, path: ResourceExposurePath | null): string => {
     const parts: string[] = [];
-    const chatUsesOwn = path?.notes.includes("chat_uses_own_integration") ?? false;
+    const chatUsesOwn =
+      (path?.notes.includes("chat_uses_own_integration") || path?.notes.includes("withheld_through_agent")) ?? false;
     if (!agent.disable_chat) {
       parts.push(chatUsesOwn ? t_i18n("chats: each person uses their own") : t_i18n("chats"));
     }

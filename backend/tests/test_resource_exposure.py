@@ -452,47 +452,82 @@ async def test_an_integration_shared_without_its_account_lends_it_only_as_its_ho
         assert lent.is_empty
 
 
+_ANOTHER_OWNER = uuid.uuid4()
+
+
 @pytest.mark.parametrize(
-    ("kind", "reasons", "credential_mode", "chat_uses_own"),
+    ("kind", "reasons", "credential_mode", "holder", "withheld", "expected"),
     [
-        # Bound: a chat turn drops it for whoever cannot see it.
-        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", True, id="bound"),
-        # A pipeline step loads its integration whoever chats.
-        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_PIPELINE}, "shared", False, id="pipeline"),
+        # The owner's own: sharing the agent lends it on every path.
+        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "owner", False, "all", id="bound"),
+        # Withheld by the owner: only what acts as the owner uses it.
         pytest.param(
-            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING, ex.REASON_PIPELINE}, "shared", False, id="bound_and_pipeline"
+            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "owner", True, "callers", id="bound_withheld"
+        ),
+        # Held through someone else's share: a chat turn drops it for whoever cannot see it.
+        pytest.param(
+            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "other", False, "starters", id="bound_not_owned"
+        ),
+        # A pipeline step loads its integration whoever chats.
+        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_PIPELINE}, "shared", "other", False, "all", id="pipeline"),
+        pytest.param(
+            ex.RESOURCE_INTEGRATION,
+            {ex.REASON_BINDING, ex.REASON_PIPELINE},
+            "shared",
+            "other",
+            False,
+            "all",
+            id="bound_and_pipeline",
         ),
         # What it attaches is read on the attachment's own terms.
         pytest.param(
-            ex.RESOURCE_INTEGRATION, {ex.REASON_ATTACHED_KNOWLEDGE_BASE}, "shared", False, id="attached_knowledge_base"
+            ex.RESOURCE_INTEGRATION,
+            {ex.REASON_ATTACHED_KNOWLEDGE_BASE},
+            "shared",
+            "other",
+            False,
+            "all",
+            id="attached_knowledge_base",
         ),
         # Per user, every chat already acts with each person's own.
-        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "per_user", False, id="per_user"),
+        pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "per_user", "owner", False, "callers", id="per_user"),
         # Its chats run what else it carries for everyone.
-        pytest.param(ex.RESOURCE_MCP_SERVER, {ex.REASON_BINDING}, "shared", False, id="mcp_server"),
+        pytest.param(ex.RESOURCE_MCP_SERVER, {ex.REASON_BINDING}, "shared", "other", False, "all", id="mcp_server"),
     ],
 )
-async def test_an_agent_lends_what_its_chats_drop_only_to_the_people_who_start_its_runs(
-    kind, reasons, credential_mode, chat_uses_own
+async def test_an_agent_lends_its_owners_integrations_unless_withheld(
+    kind, reasons, credential_mode, holder, withheld, expected
 ):
     resource = _row(
-        auth_type="api_key", auth_mode="headers", api_key_enc="k", headers_enc="h", credential_mode=credential_mode
+        auth_type="api_key",
+        auth_mode="headers",
+        api_key_enc="k",
+        headers_enc="h",
+        credential_mode=credential_mode,
+        user_id=ALICE if holder == "owner" else _ANOTHER_OWNER,
     )
     secret = ex.describe_secret(kind, resource)
     carrier = ex.Audience(user_ids={ALICE, BOB, CAROL}, group_ids={GROUP}, webhook_callers=True)
-    ref = ex.Reference(ex.PATH_AGENT, _row(user_id=ALICE), set(reasons), None)
+    agent = _row(
+        user_id=ALICE,
+        integration_bindings={"p": [str(resource.id)]},
+        integration_withholding={"integration_ids": [str(resource.id)]} if withheld else None,
+    )
+    ref = ex.Reference(ex.PATH_AGENT, agent, set(reasons), None)
 
     lent = await ex.lent_audience(_FixedCarrier(carrier), kind, resource, ref, secret)
+    notes = ex.path_notes(kind, resource, ref, True)
 
-    if chat_uses_own:
+    if expected == "starters":
         assert lent == ex.Audience(user_ids={ALICE}, named_user_ids={ALICE}, webhook_callers=True)
-        assert ex.path_notes(kind, resource, ref, True) == [ex.NOTE_CHAT_USES_OWN]
-    elif credential_mode == "per_user":
+        assert notes == [ex.NOTE_CHAT_USES_OWN]
+    elif expected == "callers":
         assert lent == ex.Audience(webhook_callers=True)
-        assert ex.NOTE_CHAT_USES_OWN not in ex.path_notes(kind, resource, ref, True)
+        assert ex.NOTE_CHAT_USES_OWN not in notes
+        assert (ex.NOTE_WITHHELD_THROUGH_AGENT in notes) == withheld
     else:
         assert lent == carrier
-        assert ex.NOTE_CHAT_USES_OWN not in ex.path_notes(kind, resource, ref, True)
+        assert ex.NOTE_CHAT_USES_OWN not in notes and ex.NOTE_WITHHELD_THROUGH_AGENT not in notes
 
 
 # ---------------------------------------------------------------------------

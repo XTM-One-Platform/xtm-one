@@ -33,7 +33,8 @@ def _agent(**overrides) -> SimpleNamespace:
         "user_id": _OWNER,
         "integration_bindings": {"github": [_OWN_ID], "jira": [_LENT_ID]},
         "integration_template_bindings": [],
-        "integration_lending": {"integration_ids": [_LENT_ID]},
+        # github withheld by the owner, jira lent.
+        "integration_withholding": {"integration_ids": [_OWN_ID]},
     }
     values.update(overrides)
     return SimpleNamespace(**values)

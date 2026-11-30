@@ -392,7 +392,7 @@ type GeneralSectionProps = {
   integrations?: Integration[];
   catalog?: ProviderCatalogItem[];
   /** Lend the owner's personal integrations through this agent (`[]` stops). */
-  onLendIntegrations?: (integrationIds: string[]) => void;
+  onWithholdIntegrations?: (integrationIds: string[]) => void;
   onMakeBindingsPerUser?: (integrationIds: string[]) => void;
 };
 
@@ -483,7 +483,7 @@ export function GeneralSection({
   onPublicCatalogToggle,
   onCatalogPersonalToolsToggle,
   integrations,
-  onLendIntegrations,
+  onWithholdIntegrations,
   onMakeBindingsPerUser,
 }: GeneralSectionProps) {
   const aiOff = useAiActionDisabled();
@@ -1547,7 +1547,7 @@ export function GeneralSection({
                 sharedUserIds={userSharing.userIds}
                 currentUserId={currentUserId}
                 disabled={isPending}
-                onLend={onLendIntegrations}
+                onWithhold={onWithholdIntegrations}
                 onMakeBindingsPerUser={onMakeBindingsPerUser}
               />
             )}

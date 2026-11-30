@@ -31,7 +31,7 @@ def _agent(**overrides: Any) -> SimpleNamespace:
         slug="ctem-orchestrator",
         is_builtin=True,
         integration_bindings={"opencti": [str(uuid.uuid4())], "xtm_one": [SEEDED_INTEGRATION]},
-        integration_lending={"integration_ids": [str(uuid.uuid4())]},
+        integration_withholding={"integration_ids": [str(uuid.uuid4())]},
         integration_allowed_tools={"opencti": ["x"]},
         integration_element_bindings={"github:repository": ["a/b"]},
         integration_element_enforcement=["github:repository"],
@@ -238,7 +238,7 @@ async def test_reset_returns_the_fleet_and_its_members_to_the_seed_values():
     assert agent.integration_bindings == {"xtm_one": [SEEDED_INTEGRATION]}
     assert agent.knowledge_base_ids == [SEEDED_KB] and agent.skill_ids == []
     assert agent.mcp_server_ids == [] and agent.custom_tool_ids == []
-    assert agent.integration_lending is None and agent.integration_read_only is None
+    assert agent.integration_withholding is None and agent.integration_read_only is None
     assert agent.customer_notes is None and agent.customer_fields is None
     assert agent.enabled is True and agent.approve_tool_calls is None
     assert agent.llm_provider is None and agent.llm_provider_id is None

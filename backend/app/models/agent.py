@@ -222,15 +222,23 @@ class Agent(Base):
         JSON, nullable=True, default=dict
     )
 
-    # The owner's personal integrations this agent LENDS to the people it is
-    # shared with: used in their chats with this agent only, under its persona,
-    # guardrails and tool scoping; never listed as an integration of theirs,
-    # never bindable elsewhere, the credential never shown. Unlike a share of
-    # the integration itself (``Integration.shared_group_ids``), nothing is
-    # granted outside this agent's runs.
+    # The owner's personal integrations this agent WITHHOLDS from the people it
+    # is shared with. Sharing an agent lends every other personal integration
+    # of its owner it binds, on every path (chats, runs, channels, A2A, work
+    # items, evaluations), under its persona, guardrails and tool scoping; a
+    # lent one is never listed as an integration of theirs, never bindable
+    # elsewhere, the credential never shown. A withheld one is dropped for
+    # anyone but the owner who cannot see it, and a chat uses that person's
+    # own integration of the provider instead.
     # {"integration_ids": [...], "set_by": "<user id>", "set_at": "<iso>"};
-    # NULL = lends nothing. ``integration_credentials.lent_integration_ids``
+    # NULL = withholds nothing. ``integration_credentials.withheld_integration_ids``
     # reads it, the agent update route writes it.
+    integration_withholding: Mapped[dict | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+
+    # The former opt-in lending record, no longer read: kept so a downgrade
+    # gives the previous release its data back.
     integration_lending: Mapped[dict | None] = mapped_column(
         JSON, nullable=True, default=None
     )

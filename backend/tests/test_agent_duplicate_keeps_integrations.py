@@ -293,8 +293,10 @@ def test_every_skipped_copy_field_is_identity_ownership_or_activation():
         # re-allowed on the copy's own widget.
         "web_uploads_enabled",
         "web_token",
-        # The owner's grant to lend their personal integrations through this
-        # agent: an ownership/sharing grant, never inherited by a copy.
+        # The owner's choice to withhold their personal integrations from the
+        # people the agent is shared with: an ownership/sharing grant, never
+        # inherited by a copy (the former opt-in record likewise).
+        "integration_withholding",
         "integration_lending",
         # Platform Health (#8254): the managers' consent (a grant, like a
         # share) and the fleet role (platform-managed identity) never travel.

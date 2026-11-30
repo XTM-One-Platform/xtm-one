@@ -14,10 +14,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useFormatter } from "@/i18n";
+import { useMe } from "@/hooks/api/useAuthApi";
+import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { getAgentRequiredTemplateProviders } from "@/lib/utils";
 import { useCustomToolsEnabled } from "@/hooks/usePlatformConfig";
 import { useBuiltinTools } from "@/hooks/useBuiltinTools";
 import { SessionToolsMenu } from "@/pages/chat/SessionToolsMenu";
+import { lentIntegrations } from "@/pages/chat/session-tools";
 import type { Agent, Integration, CustomTool, MCPServer, KnowledgeBase } from "@/types";
 
 /** A chat's session tools and what changes them (`useSessionTools().pickerProps`). */
@@ -78,8 +81,21 @@ export function SessionToolPicker({
     connectedIntegrations.filter((i) => i.provider === provider).map((i) => i.id),
   );
   const agentBoundIds = agentObj ? new Set([...directBindingIds, ...templateResolvedIds]) : null;
+  // What the agent lends someone it is shared with, each beside the person's
+  // own integrations of the same provider, which they may pick instead.
+  const { data: me } = useMe();
+  const lent = lentIntegrations(agentObj, connectedIntegrations, me?.id, (provider, owner) =>
+    t_i18n("{owner}'s {provider}, through this agent", {
+      owner: owner ?? t_i18n("Its owner"),
+      provider: INTEGRATION_PROVIDER_NAMES[provider] ?? provider,
+    }),
+  );
+  const lentProviders = new Set(lent.map((i) => i.provider));
   const chatIntegrations = agentBoundIds
-    ? connectedIntegrations.filter((i) => agentBoundIds.has(i.id))
+    ? [
+        ...lent,
+        ...connectedIntegrations.filter((i) => agentBoundIds.has(i.id) || lentProviders.has(i.provider)),
+      ]
     : connectedIntegrations;
 
   return (

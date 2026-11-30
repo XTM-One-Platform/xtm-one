@@ -63,7 +63,7 @@ describe("CredentialSharingDialog buttons", () => {
     expect(screen.getByText("Bob's helper, owned by Bob")).toBeTruthy();
     expect(screen.getByText("An agent you cannot open, owned by Carol")).toBeTruthy();
     fireEvent.click(screen.getByTestId("credential-sharing-confirm"));
-    expect(onResolve).toHaveBeenCalledWith(true, true);
+    expect(onResolve).toHaveBeenCalledWith(true, true, []);
     expect(orphanedAgentsOf(items).map((o) => [o.agentId, o.integrationId])).toEqual([
       ["a-1", "i-1"],
       [null, "i-1"],
@@ -77,13 +77,32 @@ describe("CredentialSharingDialog buttons", () => {
 
     fireEvent.click(screen.getByLabelText("Unbind them too"));
     fireEvent.click(screen.getByTestId("credential-sharing-confirm"));
-    expect(onResolve).toHaveBeenCalledWith(true, false);
+    expect(onResolve).toHaveBeenCalledWith(true, false, []);
   });
 
   it("shows no orphan section when nothing is orphaned", () => {
     renderWithProviders(<CredentialSharingDialog open items={[unshared([])]} mode="unshare" onResolve={vi.fn()} />);
 
     expect(screen.queryByTestId("credential-sharing-orphans")).toBeNull();
+  });
+
+  it("withholds an integration an agent would lend when its switch is turned on", () => {
+    const onResolve = vi.fn();
+    const lent = {
+      ...unshared([]),
+      via: { type: "agent", id: "a-1", name: "Triage bot" },
+      gained: { ...emptyAudience, people_count: 1, people: [{ name: "Bob" }] },
+      lost: emptyAudience,
+      opt_outs: ["per_user_binding", "company_resource", "withhold_through_agent"],
+    } as unknown as ResourcePreviewItem;
+    const other = { ...lent, via: { type: "group", id: "g-1", name: "Team" } } as unknown as ResourcePreviewItem;
+    renderWithProviders(<CredentialSharingDialog open items={[lent, other]} mode="share" onResolve={onResolve} />);
+
+    // Only what an agent lends can be withheld from it.
+    expect(screen.getAllByTestId("credential-sharing-withhold")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Don't lend it through this agent"));
+    fireEvent.click(screen.getByTestId("credential-sharing-confirm"));
+    expect(onResolve).toHaveBeenCalledWith(true, false, ["a-1:i-1"]);
   });
 
   it("keeps a caller's single label when it names no unshare label", () => {

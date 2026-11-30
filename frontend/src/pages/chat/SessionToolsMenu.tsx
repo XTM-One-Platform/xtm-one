@@ -125,7 +125,7 @@ export interface SessionToolsMenuProps {
   onToggleCustomTool: (id: string) => void;
   /** Every connected integration of the user. */
   connectedIntegrations: Integration[];
-  /** The integrations this chat offers: the agent's own in an agent chat, all of them otherwise. */
+  /** The integrations this chat offers: the agent's own in an agent chat (what it lends included), all of them otherwise. */
   chatIntegrations: Integration[];
   hiddenIntegrationIds: string[];
   sessionIntegrationIds: string[];
@@ -352,7 +352,7 @@ export function SessionToolsMenu({
             </Section>
           )}
 
-          {connectedIntegrations.length > 0 && (
+          {(connectedIntegrations.length > 0 || chatIntegrations.length > 0) && (
             <Section
               label={t_i18n("Integrations")}
               icon={<Plug className="size-4" />}

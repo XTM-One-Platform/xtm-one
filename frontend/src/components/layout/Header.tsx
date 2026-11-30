@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import { Header as HeaderBar, HeaderGroup } from "@filigran/design-system";
 import { useNavigate } from "react-router-dom";
-import { Bell, Check, CheckCircle2, ChevronDown, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Workflow, AlarmClock, Bot } from "lucide-react";
+import { Bell, Check, CheckCircle2, ChevronDown, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useDismissNotification, useImportLegacyReadState, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
 import { clearAllTokens } from "@/lib/api";
@@ -240,6 +240,8 @@ export function Header() {
                             <Bot className="h-3 w-3 text-filigran-ia-primary shrink-0" />
                           ) : item.kind === "builtin_tools_outside_allowlist" ? (
                             <Sparkles className="h-3 w-3 text-accent shrink-0" />
+                          ) : item.kind === "shared_agent_lending" ? (
+                            <Users className="h-3 w-3 text-accent shrink-0" />
                           ) : item.kind === "dashboard_alert" ? (
                             <LayoutDashboard className={cn("h-3 w-3 shrink-0", item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} />
                           ) : (

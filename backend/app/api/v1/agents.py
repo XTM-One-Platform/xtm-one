@@ -2248,28 +2248,28 @@ async def update_agent(
             agent.integration_live_writes,
         )
 
-    # Integrations lent through this agent: owner only, each one bound by
-    # the agent and owned by them. A binding change keeps only the lent ids
-    # still bound, so an unbound integration is never lent on rebinding.
-    if "lent_integration_ids" in body.model_fields_set:
+    # Integrations withheld from the people this agent is shared with: each
+    # one bound by the agent; lending one again is the owner's alone. A
+    # binding change keeps only the withheld ids still bound.
+    if "withheld_integration_ids" in body.model_fields_set:
         from datetime import UTC, datetime
 
-        from app.services.integration_credentials import checked_integration_lending
+        from app.services.integration_credentials import checked_integration_withholding
 
-        agent.integration_lending = await checked_integration_lending(
-            db,
+        agent.integration_withholding = await checked_integration_withholding(
             actor_id=user.id,
             agent_owner_id=agent.user_id,
-            integration_ids=body.lent_integration_ids,
+            current=agent.integration_withholding,
+            integration_ids=body.withheld_integration_ids,
             bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
         )
-    elif "integration_bindings" in body.model_fields_set and getattr(agent, "integration_lending", None):
-        from app.services.integration_credentials import lent_integration_ids
+    elif "integration_bindings" in body.model_fields_set and getattr(agent, "integration_withholding", None):
+        from app.services.integration_credentials import withheld_integration_ids
 
-        still_lent = sorted(lent_integration_ids(agent))
-        agent.integration_lending = (
-            {**agent.integration_lending, "integration_ids": still_lent} if still_lent else None
+        still_withheld = sorted(withheld_integration_ids(agent))
+        agent.integration_withholding = (
+            {**agent.integration_withholding, "integration_ids": still_withheld} if still_withheld else None
         )
 
     # channel_config accepts null as meaningful (null = no channels configured)
@@ -4590,7 +4590,7 @@ def _to_response(
         can_view_chats=can_view_chats,
         tags=a.tags or [],
         integration_bindings=a.integration_bindings,
-        integration_lending=a.integration_lending,
+        integration_withholding=getattr(a, "integration_withholding", None),
         integration_template_bindings=a.integration_template_bindings,
         mcp_server_ids=[str(i) for i in (a.mcp_server_ids or [])],
         custom_tool_ids=[str(i) for i in (a.custom_tool_ids or [])],

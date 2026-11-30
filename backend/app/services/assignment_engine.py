@@ -2751,6 +2751,11 @@ async def _activation_check_executor(
         if assignment.integration_bindings is None
         else assignment.integration_bindings
     )
+    if bindings and assignment.integration_bindings is None:
+        # What the run itself drops for its person (:func:`drop_withheld_bindings`).
+        from app.services.integration_credentials import drop_withheld_bindings
+
+        await drop_withheld_bindings(db, agent, bindings, acting_user_id=effective_user_id)
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -6135,7 +6140,7 @@ async def execute_assignment_run(
                     # integration) is refused before any credential is read.
                     # Only the agent's own bindings are judged: an assignment
                     # override and a template pick are not the owner's.
-                    from app.services.integration_credentials import drop_orphaned_bindings
+                    from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
 
                     await drop_orphaned_bindings(
                         db,
@@ -6143,6 +6148,17 @@ async def execute_assignment_run(
                         effective_bindings,
                         binding_origin_map,
                         withheld=integration_context.setdefault("missing_integration_bindings", []),
+                        origins=("agent_binding_inherited",),
+                    )
+                    # An integration the agent's owner withholds is not lent to
+                    # the person the run acts for.
+                    await drop_withheld_bindings(
+                        db,
+                        agent,
+                        effective_bindings,
+                        binding_origin_map,
+                        acting_user_id=effective_user_id,
+                        withheld=integration_context["missing_integration_bindings"],
                         origins=("agent_binding_inherited",),
                     )
                     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY

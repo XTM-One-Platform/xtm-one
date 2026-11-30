@@ -222,10 +222,13 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
     const offered = offeredInChat(!!agentId, agent).map((tool) => tool.id);
     setBuiltinIds((prev) => [...new Set([...prev, ...offered])]);
     setCustomToolIds(enabledCustomTools.map((t) => t.id));
-    setIntegrationIds(connectedIntegrations.map((i) => i.id));
+    // What the agent lends (its bindings the person cannot list) stays on.
+    const connectedIds = new Set(connectedIntegrations.map((i) => i.id));
+    const lent = (defaultsFor(agentId)?.integration ?? []).filter((id) => !connectedIds.has(id));
+    setIntegrationIds([...new Set([...lent, ...connectedIds])]);
     setMcpServerIds(enabledMCPServers.map((s) => s.id));
     setKbIds(availableKBs.map((kb) => kb.id));
-  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs]);
+  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs, defaultsFor]);
 
   const disableAll = useCallback(() => {
     apply({ builtin: [], custom: [], integration: [], mcp: [], kb: [] });

@@ -103,3 +103,26 @@ export function flattenDefaultToolSets(sets: DefaultToolSets): string[] {
     ...new Set([...sets.builtin, ...sets.custom, ...sets.integration, ...sets.mcp, ...sets.kb]),
   ];
 }
+
+/**
+ * What *agent* lends the person chatting with it: its bindings they cannot
+ * list (*connectedIntegrations* is what they see), less what its owner
+ * withholds, one row each named by *label* (provider, owner). Nothing for
+ * the owner, whose own integrations are listed already.
+ */
+export function lentIntegrations(
+  agent: Pick<Agent, "user_id" | "owner_name" | "integration_bindings" | "integration_withholding"> | undefined,
+  connectedIntegrations: Integration[],
+  currentUserId: string | undefined,
+  label: (provider: string, owner: string | null) => string,
+): Integration[] {
+  if (!agent || !currentUserId || agent.user_id === currentUserId) return [];
+  const visible = new Set(connectedIntegrations.map((i) => i.id));
+  const withheld = new Set(agent.integration_withholding?.integration_ids ?? []);
+  return Object.entries(agent.integration_bindings ?? {}).flatMap(([key, ids]) => {
+    const provider = key.split("#")[0];
+    return (ids ?? [])
+      .filter((id) => id && !visible.has(id) && !withheld.has(id))
+      .map((id) => ({ id, provider, name: label(provider, agent.owner_name ?? null), status: "connected" }) as Integration);
+  });
+}

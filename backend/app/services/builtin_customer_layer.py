@@ -50,7 +50,7 @@ CUSTOMER_NOTES_HEADING = "## Organization notes (set by this organization's admi
 INTEGRATION_LAYER_FIELDS = frozenset(
     {
         "integration_bindings",
-        "lent_integration_ids",
+        "withheld_integration_ids",
         "integration_template_bindings",
         "integration_allowed_tools",
         "integration_element_bindings",
