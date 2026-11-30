@@ -180,9 +180,9 @@ class Blend:
 
         A push about the centre that explains the change is a drifting hold whatever the edges say: a push of a pixel
         or more gives both neighbours edges of their own, while a page step or a cut is never fitted by one scale
-        (#3136 reopened). A change inside a small box (:data:`OVERLAY_BOX`) is an overlay over a held picture, a
-        caption changeover included. Elsewhere an overlay fade never leaves both neighbours with edges of their own
-        (:attr:`share` read): two take frames (a page step, a cut) do."""
+        (#3136 reopened). An overlay fade never leaves both neighbours with edges of their own (:attr:`share` read):
+        two take frames (a page step, a cut) do. A render's frames also excuse a caption changeover
+        (:attr:`excused_in_render`)."""
         if not self.mixed:
             return None
         explained, pushed = self.zoom
@@ -190,13 +190,24 @@ class Blend:
             return DRIFTING_HOLD
         if self.moved is not None and self.moved <= MOVED_WINS:
             return MOVED_PICTURE
-        if self.box < OVERLAY_BOX:
-            return OVERLAY_FADE
         if self.share is not None:
             return None
+        if self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
+
+    @property
+    def excused_in_render(self) -> str | None:
+        """:attr:`excused`, and on a render's frames (:class:`DoubleWatch`) a change inside a small box
+        (:data:`OVERLAY_BOX`) whatever edges either side draws: one caption giving way to the next over a held picture
+        (#3204, v70). Kept off :attr:`excused` and :attr:`double`: a take's keyframe painted mid-fade inside a small box
+        is still a painted blend the transition pacing drops (``transition_pacing``, #10039)."""
+        why = self.excused
+        if why is None and self.mixed and self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
+        return why
 
     @property
     def double(self) -> bool:
@@ -421,7 +432,7 @@ class DoubleWatch:
         read = read_blend(before, current, after)
         if read is None:
             return
-        if (why := read.excused) is not None:
+        if (why := read.excused_in_render) is not None:
             self.excused.append([middle, why])
             return
         if read.double:

@@ -403,9 +403,24 @@ def test_a_caption_changeover_is_an_overlay_on_the_grey_copy() -> None:
     )
     read = double_frames.read_blend(before, middle, after)
     assert read is not None and read.box < double_frames.OVERLAY_BOX
-    assert not read.double and not read.one_sided
+    assert not read.one_sided
     if read.mixed:
-        assert read.excused == double_frames.OVERLAY_FADE
+        assert read.excused_in_render == double_frames.OVERLAY_FADE
+
+
+def test_a_box_painted_mid_fade_in_a_take_is_still_a_painted_blend() -> None:
+    """The changeover excuse is the render watch's alone: a take's keyframe painted mid-fade inside a small box stays a
+    blend the transition pacing drops (#10039), so :attr:`Blend.double` keeps it."""
+    from tests.test_video_studio_transition_discrete_cut_10039 import _page
+
+    before = _page(False, False).mean(axis=2)
+    after = before.copy()
+    after[200:260, 300:600] = 255.0
+    middle = 0.5 * before + 0.5 * after
+    read = double_frames.read_blend(before, middle, after)
+    assert read is not None and read.box < double_frames.OVERLAY_BOX and read.share is not None
+    assert read.excused is None and read.double
+    assert read.excused_in_render == double_frames.OVERLAY_FADE
 
 
 @pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
