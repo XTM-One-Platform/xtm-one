@@ -150,7 +150,18 @@ export function CaseTicketRelinkNotice({
     setAsked(mode);
     relink.mutate(mode === "relink" ? { key: key.trim() } : {});
   };
-  const spinner = <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />;
+  // The busy button keeps its width: the spinner is drawn over the label, which stays
+  // in the accessible name (UX round 2 on #3180, A1).
+  const label = (text: string, spinning: boolean) => (
+    <span className="grid place-items-center">
+      <span className={cn("col-start-1 row-start-1", spinning && "opacity-0")}>{text}</span>
+      {spinning && (
+        <span className="col-start-1 row-start-1 inline-flex">
+          <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />
+        </span>
+      )}
+    </span>
+  );
   const recreate = (
     <Button
       variant="secondary"
@@ -159,8 +170,7 @@ export function CaseTicketRelinkNotice({
       onClick={() => run("recreate")}
       data-testid="ctem-case-ticket-recreate"
     >
-      {busy && asked === "recreate" && spinner}
-      {t_i18n("Create a new ticket")}
+      {label(t_i18n("Create a new ticket"), busy && asked === "recreate")}
     </Button>
   );
   return (
@@ -169,20 +179,20 @@ export function CaseTicketRelinkNotice({
         variant="warning"
         title={t_i18n("The case's ticket no longer exists")}
         footer={
-          <div className="flex flex-wrap items-start gap-2">
-            <SettingsField id={RELINK_KEY_FIELD} label={t_i18n("Existing ticket key")} error={error} className="w-64">
+          <SettingsField id={RELINK_KEY_FIELD} label={t_i18n("Existing ticket key")} error={error}>
+            {/* One row: the field and its buttons share the input box's centre line (UX round 2 on #3180, B2). */}
+            <div className="flex flex-wrap items-center gap-2" data-testid="ctem-case-ticket-relink-row">
               <Input
                 id={RELINK_KEY_FIELD}
+                className="w-64"
                 aria-labelledby={settingsFieldLabelId(RELINK_KEY_FIELD)}
                 aria-describedby={error ? settingsFieldHintId(RELINK_KEY_FIELD) : undefined}
+                aria-invalid={error ? true : undefined}
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 disabled={busy}
                 data-testid="ctem-case-ticket-relink-key"
               />
-            </SettingsField>
-            {/* The buttons line up with the field, under its label row. */}
-            <div className="flex flex-wrap items-center gap-2 pt-6">
               <Button
                 variant="secondary"
                 disabled={busy || !key.trim()}
@@ -190,8 +200,7 @@ export function CaseTicketRelinkNotice({
                 onClick={() => run("relink")}
                 data-testid="ctem-case-ticket-relink-submit"
               >
-                {busy && asked === "relink" && spinner}
-                {t_i18n("Relink")}
+                {label(t_i18n("Relink"), busy && asked === "relink")}
               </Button>
               {caseOpen ? (
                 recreate
@@ -203,7 +212,7 @@ export function CaseTicketRelinkNotice({
                 </Tip>
               )}
             </div>
-          </div>
+          </SettingsField>
         }
       >
         {t_i18n(FIX_LABELS.relink_case)}

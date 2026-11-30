@@ -985,6 +985,8 @@ export function useRelinkCtemCaseTicket(id: string) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, { key?: string }>({
     mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
+    // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });

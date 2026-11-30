@@ -171,6 +171,11 @@ describe("CaseTicketChip", () => {
     expect(screen.getByLabelText("Existing ticket key")).toHaveAttribute("id", "ctem-case-ticket-relink-key");
     expect(screen.getByTestId("ctem-case-ticket-relink-submit")).toBeDisabled();
     expect(screen.getByTestId("ctem-case-ticket-recreate")).toBeEnabled();
+    // The field and its buttons share one row, centred on the input box (UX round 2 on #3180, B2).
+    const row = screen.getByTestId("ctem-case-ticket-relink-row");
+    expect(row).toContainElement(screen.getByLabelText("Existing ticket key"));
+    expect(row).toContainElement(screen.getByTestId("ctem-case-ticket-relink-submit"));
+    expect(row).toContainElement(screen.getByTestId("ctem-case-ticket-recreate"));
     unmount();
     // A closed case links an existing ticket only (A1).
     const closed = renderWithProviders(<CaseTicketRelinkNotice tickets={[gone]} caseId="c-1" caseOpen={false} />);
