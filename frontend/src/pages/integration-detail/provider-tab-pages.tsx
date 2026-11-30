@@ -34,3 +34,15 @@ export const OpenCrqVersionCard = lazy(() =>
 export const SupabaseDatabaseAccessTab = lazy(() =>
   import("./supabase/SupabaseDatabaseAccessTab").then((m) => ({ default: m.SupabaseDatabaseAccessTab })),
 );
+export const AbliterationUsageTab = lazy(() =>
+  import("./abliteration/AbliterationUsageTab").then((m) => ({ default: m.AbliterationUsageTab })),
+);
+export const AbliterationProjectsTab = lazy(() =>
+  import("./abliteration/AbliterationProjectsTab").then((m) => ({ default: m.AbliterationProjectsTab })),
+);
+export const AbliterationPoliciesTab = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationPoliciesTab })),
+);
+export const AbliterationModelsTab = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationModelsTab })),
+);

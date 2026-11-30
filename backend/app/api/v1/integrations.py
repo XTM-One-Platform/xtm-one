@@ -905,6 +905,7 @@ async def list_provider_catalog(
 
     # Build tool metadata from provider tool builders
     provider_tools = build_provider_tools()
+    from app.services.dashboard_integration_packs import shipped_summary
 
     custom_rows = await _load_custom_catalog_rows(db)
     custom_disabled: set[str] = {
@@ -1013,6 +1014,7 @@ async def list_provider_catalog(
                 extra_field_inputs=val.get("extra_field_inputs"),
                 description=val.get("description"),
                 logo=val.get("logo"),
+                shipped_dashboard=shipped_summary(key),
                 integration_types=val.get("integration_types", []),
                 available_events=[
                     ProviderEvent(**e) for e in val.get("available_events", [])
