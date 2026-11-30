@@ -31,7 +31,7 @@ threat actor was read):
   unless the administrator set a window.
 - **OpenAEV findings** (path 5, #2641, #2643): the open findings of every enabled
   OpenAEV listener source, read through ``POST /api/findings/search`` with the
-  integration owner's credential, each fed to ``note_event`` as the provisioned
+  purge starter's credential (#3196), each fed to ``note_event`` as the provisioned
   ``finding_created`` trigger delivers it, so the dedupe key is the live one.
 - **Scheduled passes** (paths 5, 6, 7, 9, 12): the attack surface and evidence
   health passes run once now, their outcome (counts, off, skipped and why) reported.
@@ -790,10 +790,9 @@ async def _integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any
         return list((await db.execute(query)).scalars())
 
 
-#: Whose credential the GitHub and Aikido routes read with (#3157): named in their errors.
+#: Whose credential the credential-bound routes (GitHub, Aikido, OpenAEV findings) read with
+#: (#3157, #3196): named in their errors.
 PURGE_STARTER_CREDENTIAL = "the purge starter's credential"
-#: Whose credential the OpenAEV findings route reads with, as live intake (#3157).
-OWNER_CREDENTIAL = "the integration owner's credential"
 
 
 def _label(provider: str, integration: Any) -> str:
@@ -823,6 +822,39 @@ async def _credential(sessions: Any, integration: Any, provider: str, actor_id: 
 async def _token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
     """A token for the purge's administrator on one integration *integrations* returned to them."""
     return (await _credential(sessions, integration, provider, actor_id))[1]
+
+
+async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
+    """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
+
+    The same holder and token agents use for the purge's administrator (:func:`_credential`):
+    on a platform-managed integration a JWT minted for them, never for the row's owner.
+    ``None`` when there is no starter, the integration is not visible to them or no token resolves.
+    """
+    from app.api.v1.helpers import integration_visible_filter
+    from app.integrations.providers.openaev._common import _headers
+    from app.models.integration import Integration
+
+    if actor_id is None:
+        return None
+    try:
+        wanted = uuid.UUID(str(integration_id))
+    except ValueError:
+        return None
+    async with sessions() as db:
+        query = select(Integration).where(
+            Integration.id == wanted,
+            Integration.provider == "openaev",
+            await integration_visible_filter(db, actor_id),
+        )
+        integration = (await db.execute(query)).scalars().first()
+    if integration is None:
+        return None
+    token = await _token(sessions, integration, "openaev", actor_id)
+    if not token or "||" not in str(token):
+        return None
+    base_url, _, api_token = str(token).partition("||")
+    return base_url.strip().rstrip("/"), _headers(api_token.strip())
 
 
 async def resync_aikido(
@@ -968,35 +1000,76 @@ async def token_organizations(client: Any, token: str) -> tuple[list[str], str, 
     return list(dict.fromkeys(login for login in logins if login)), " and ".join(asked), None
 
 
+#: Where the GitHub route's targets came from (#3193): the integration's managed webhooks, the
+#: holder's recorded installations, or the organizations its token reaches (only when neither).
+SCOPE_WEBHOOKS = "webhooks"
+SCOPE_INSTALLATIONS = "installations"
+SCOPE_TOKEN = "token"  # noqa: S105 - a scope name, not a secret
+
+
+async def github_webhook_targets(integration: Any) -> list[str]:
+    """The organizations and repositories the integration's managed webhooks listen on (#3193).
+
+    ``extra_config["managed_webhooks"]`` as ``integration_github_webhooks`` writes it: an
+    organization webhook (``org`` true) gives its login, a repository webhook ``owner/name``.
+    Every managed webhook delivers to ``note_event`` with this integration's id, whatever its
+    target, so each one is a live scope. ``[]`` when none is recorded or on a read failure.
+    """
+    from app.services.vault import reveal_json_field
+
+    if not getattr(integration, "extra_config_enc", None):
+        return []
+    try:
+        extra = await reveal_json_field(integration, "extra_config_enc")
+        hooks = (extra.get("managed_webhooks") if isinstance(extra, dict) else None) or []
+    except Exception:
+        logger.info("CTEM resync: GitHub managed webhooks not read", exc_info=True)
+        return []
+    targets = [str(hook.get("repo") or "").strip().strip("/") for hook in hooks if isinstance(hook, dict)]
+    return list(dict.fromkeys(target for target in targets if target))
+
+
+def alerts_path(target: str) -> str:
+    """The Dependabot alerts path of one target: ``owner/name`` a repository, else an organization."""
+    return f"/repos/{target}/dependabot/alerts" if "/" in target else f"/orgs/{target}/dependabot/alerts"
+
+
 async def github_targets(
     sessions: Any, integration: Any, actor_id: Any, client: Any
-) -> tuple[str | None, list[str], str | None]:
-    """The token, the organizations and, when there is nothing to read, the error of one integration.
+) -> tuple[str | None, list[str], str | None, str | None]:
+    """The token, the targets, the error when there is nothing to read, and the scope of one integration.
 
-    The holder the agents use for the purge's administrator (``_credential``); its recorded
-    installations first, else the organizations its token reaches (#3157).
+    A target is an organization login or an ``owner/name`` repository. The scope of a replay
+    is the scope of live intake (#3193): the integration's managed webhooks first, else the
+    holder's recorded installations, else, only when it has neither, the organizations the
+    token of the holder the agents use for the purge's administrator reaches (#3157).
     """
     label = _label("GitHub", integration)
     holder, token = await _credential(sessions, integration, "github", actor_id)
     if not token:
-        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})"
+        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})", None
+    targets = await github_webhook_targets(integration)
+    if targets:
+        return token, targets, None, SCOPE_WEBHOOKS
     logins = await github_organizations(holder)
     if logins:
-        return token, logins, None
+        return token, logins, None, SCOPE_INSTALLATIONS
     logins, asked, err = await token_organizations(client, token)
     if logins:
-        return token, logins, None
+        return token, logins, None, SCOPE_TOKEN
     if err:
         return (
             None,
             [],
             f"{label}: the token's organizations were not read ({asked}: {err}; {PURGE_STARTER_CREDENTIAL})"[:300],
+            SCOPE_TOKEN,
         )
     return (
         None,
         [],
-        f"{label}: no organization recorded and the token reaches no organization "
+        f"{label}: no webhook, no organization recorded and the token reaches no organization "
         f"(asked {asked}; {PURGE_STARTER_CREDENTIAL})",
+        SCOPE_TOKEN,
     )
 
 
@@ -1008,7 +1081,12 @@ async def resync_github(
     now: datetime | None = None,
     note: Callable[..., Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
-    """Path 3: the open Dependabot alerts of each GitHub organization an integration is installed on."""
+    """Path 3: the open Dependabot alerts of each target an integration listens on (#3193).
+
+    The targets and their scope (:func:`github_targets`) are reported in ``targets`` and
+    ``scope``; every replayed delivery is marked a replay (``replay=True``) so its signal does
+    not read as a live delivery, the listener's source key kept for the exclusions.
+    """
     from app.core.egress import egress_client
     from app.integrations.providers.github._common import _BASE_URL, _PROVIDER, _headers, safe_request
     from app.services.ctem_signal_listeners import note_event
@@ -1021,14 +1099,21 @@ async def resync_github(
     if not integrations:
         out["skipped"] = "no GitHub integration is visible to the administrator who started the purge"
         return out
+    out["targets"] = []
+    scopes: list[str] = []
     for integration in integrations:
         async with egress_client(timeout=30) as client:
-            token, logins, problem = await github_targets(sessions, integration, actor_id, client)
+            token, logins, problem, scope = await github_targets(sessions, integration, actor_id, client)
+            if scope and scope not in scopes:
+                scopes.append(scope)
+                out["scope"] = ", ".join(scopes)
             if problem or not token:
                 out["errors"].append(problem or f"{_label('GitHub', integration)}: no credential")
                 continue
             for login in logins:
-                url: str | None = f"{_BASE_URL}/orgs/{login}/dependabot/alerts?state=open&per_page=100"
+                if login not in out["targets"]:
+                    out["targets"].append(login)
+                url: str | None = f"{_BASE_URL}{alerts_path(login)}?state=open&per_page=100"
                 while url and out["read"] < MAX_PER_ROUTE:
                     resp, err = await safe_request(
                         client, "get", url, _PROVIDER, f"list the Dependabot alerts of {login}", headers=_headers(token)
@@ -1054,6 +1139,7 @@ async def resync_github(
                                 payload,
                                 verified=True,
                                 integration_id=str(integration.id),
+                                replay=True,
                             )
                             subject = f"github:{(repository or {}).get('id') or ''}:{alert.get('number') or ''}"
                             await batch.add(subject, out, call)
@@ -1097,18 +1183,19 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
     adds nothing). ``None`` for a row without an id.
     """
     from app.integrations.providers.openaev._common import parse_finding
+    from app.services.ctem_signal_listeners import finding_label, finding_meta
 
     finding = parse_finding(raw)
     if finding is None:
         return None
-    what = " ".join(p for p in (finding.type.upper(), finding.value) if p) or "Finding"
-    where = ", ".join(finding.asset_labels)
     meta = {
         "event_type": "finding_created",
         "operation": "CREATE",
         "resource_type": "FINDING",
         "resource_id": finding.id,
-        "message": f"{what} on {where}" if where else what,
+        "message": finding_label(finding.type, finding.value, finding.asset_labels),
+        # #3208: the type, value and assets as fields, so the scope gate matches the inventory on them.
+        **finding_meta(finding),
     }
     # #2815: no trigger name either: nothing of the replay reaches what a reader sees.
     if base_url:
@@ -1138,23 +1225,24 @@ async def _integration_names(sessions: Any, ids: Collection[Any]) -> dict[str, s
 
 
 def openaev_error(label: str, err: str) -> str:
-    """One OpenAEV route error naming the integration and the owner's credential (#3157).
+    """One OpenAEV route error naming the integration and the purge starter's credential (#3157, #3196).
 
-    A refused token (401, an expired or revoked one) says the owner must re-authorize: agents
-    use their own binding, so the route can fail while their reads succeed.
+    A refused token (401) says OpenAEV did not accept the purge starter: on a platform-managed
+    integration that is a starter with no OpenAEV user of their email; nothing is to re-authorize.
     """
     lowered = err.lower()
     if any(word in lowered for word in ("401", "unauthorized", "authentication failed", "expired", "revoked")):
         return (
-            f"{label}: the integration owner's token was refused (expired or revoked); "
-            f"the owner must re-authorize it ({OWNER_CREDENTIAL}; agents use their own)"
+            f"{label}: OpenAEV refused the purge starter's token (no OpenAEV user for them, "
+            f"or a stored token no longer valid) ({PURGE_STARTER_CREDENTIAL})"
         )
-    return f"{label}: {err} ({OWNER_CREDENTIAL})"[:300]
+    return f"{label}: {err} ({PURGE_STARTER_CREDENTIAL})"[:300]
 
 
 async def resync_openaev_findings(
     sessions: Any,
     *,
+    actor_id: Any = None,
     windows: dict[str, int | None] | None = None,
     now: datetime | None = None,
     note: Callable[..., Awaitable[bool]] | None = None,
@@ -1164,17 +1252,16 @@ async def resync_openaev_findings(
     """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
 
     Read through ``POST /api/findings/search`` page by page up to :data:`MAX_PER_ROUTE`,
-    with the integration owner's credential (``ctem_openaev_events.owner_connection``),
-    each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
+    with the purge starter's credential (:func:`openaev_connection`, as the GitHub and Aikido
+    routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
     from app.integrations.providers.openaev._common import _api, _search_body
-    from app.services.ctem_openaev_events import owner_connection
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
-    open_connection = connect or owner_connection
+    open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
     request = api or _api
     windows = windows or default_spans()
     out = _route("openaev_findings", windows)
@@ -1197,7 +1284,7 @@ async def resync_openaev_findings(
         label = _label("OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id))
         connection = await open_connection(str(source.integration_id))
         if connection is None:
-            out["errors"].append(f"{label}: no credential ({OWNER_CREDENTIAL})")
+            out["errors"].append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
             continue
         base_url, headers = connection
         page = 0
@@ -1261,15 +1348,14 @@ async def preflight(
 ) -> dict[str, str]:
     """Whether each credential-bound route can read, before the delete step (#3157): ``{route: ok | why}``.
 
-    The GitHub route: a token for the purge's administrator that reaches an organization
+    The GitHub route: a token for the purge's administrator and a target to read
     (:func:`github_targets`); the Aikido route: a token for them; the OpenAEV findings route:
-    the integration owner's token answers a one-row search. A route with nothing to read
+    their token answers a one-row search (#3196). A route with nothing to read
     (no integration, source off) or unticked is left out. Never raises and never refuses
     the purge: the result is written in the job status for the operator.
     """
     from app.core.egress import egress_client
     from app.integrations.providers.openaev._common import _api, _search_body
-    from app.services.ctem_openaev_events import owner_connection
 
     out: dict[str, str] = {}
     skipped = set(skip)
@@ -1308,9 +1394,12 @@ async def preflight(
             label = _label(
                 "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
             )
-            connection = await (connect or owner_connection)(str(source.integration_id))
+            if connect is not None:
+                connection = await connect(str(source.integration_id))
+            else:
+                connection = await openaev_connection(sessions, str(source.integration_id), actor_id)
             if connection is None:
-                found.append(f"{label}: no credential ({OWNER_CREDENTIAL})")
+                found.append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
                 continue
             base_url, headers = connection
             resp, err = await (api or _api)(
@@ -1318,7 +1407,7 @@ async def preflight(
                 headers,
                 "post",
                 "/api/findings/search",
-                "check the integration owner's token",
+                "check the purge starter's token",
                 json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
             )
             found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
@@ -1498,8 +1587,8 @@ async def _resync(
         ("openaev_findings", resync_openaev_findings),
     )
     # The inside-state routes read with the administrator's own access to each integration
-    # (the OpenAEV findings read as each source's integration owner, as live intake does).
-    as_actor = {"aikido", "github"}
+    # (#3157; the OpenAEV findings too since #3196, never as the integration's owner).
+    as_actor = {"aikido", "github", "openaev_findings"}
     world_keys = [w.key for w in WINDOWS if w.entity_type]
 
     async def run_step(name: str, step: Callable[..., Awaitable[Any]]) -> None:

@@ -1304,13 +1304,20 @@ def _requested_override_ids(overrides: dict[str, str | None]) -> set[str]:
     }
 
 
-async def _build_agent_row(
-    db: AsyncSession,
+def _agent_key(agent_id: Any) -> str | None:
+    """Canonical id of an override value (any UUID spelling), None when it is not one."""
+    if not agent_id or not is_valid_uuid(str(agent_id)):
+        return None
+    return str(uuid.UUID(str(agent_id)))
+
+
+def _build_agent_row(
     key: str,
     label: str,
     default_agent: Agent | None,
     override_id: str | None,
     default_slug: str | None,
+    agents_by_id: dict[str, Agent],
 ) -> dict:
     """One row for the stage-agents config UI: the baseline default, the stored
     override and the effective agent.
@@ -1319,17 +1326,11 @@ async def _build_agent_row(
     agent is kept so the user can re-enable / change it); a stale id whose agent
     was deleted is dropped so the control reverts to "Default" - matching the
     delete-time cleanup so a deleted analyst never leaves a dangling selection.
+    *agents_by_id* holds every override candidate, read in one query.
     """
-    override_agent = None
-    override_exists = False
-    if override_id and is_valid_uuid(str(override_id)):
-        existing = (
-            await db.execute(select(Agent).where(Agent.id == override_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            override_exists = True
-            if existing.enabled:
-                override_agent = existing
+    existing = agents_by_id.get(_agent_key(override_id))
+    override_exists = existing is not None
+    override_agent = existing if (existing is not None and existing.enabled) else None
     effective = override_agent or default_agent
     return {
         "stage": key,
@@ -1342,60 +1343,91 @@ async def _build_agent_row(
     }
 
 
-async def _stage_agents_response(
-    db: AsyncSession, vertical: str, *, user: User | None
-) -> dict:
+async def _stage_agents_response(db: AsyncSession, vertical: str, *, user: User | None) -> dict:
     """Build the ``{vertical, stages, briefing}`` config payload.
 
     Platform scope (``user is None``): default = seeded analyst, override =
     platform default. User scope: default = the EFFECTIVE platform/seeded agent
     (what the user gets without overriding), override = the user's own pick.
+
+    Two agent reads in all (#3164): the seeded analysts by slug, then every
+    override candidate (platform and user) by id; the rows are resolved from
+    those maps instead of one query per stage and per tier.
     """
     ps = await get_platform_settings(db)
     platform_stage_map = getattr(ps, "ctem_stage_agent_ids", None)
     platform_brief_map = getattr(ps, "ctem_briefing_agent_ids", None)
     user_scope = user is not None
     user_stage_map = getattr(user, "ctem_stage_agent_ids", None) if user_scope else None
-    user_brief_map = (
-        getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+    user_brief_map = getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+
+    platform_ids = {stage: _vertical_stage_override_id(platform_stage_map, vertical, stage) for stage in STAGE_KEYS}
+    user_ids = (
+        {stage: _vertical_stage_override_id(user_stage_map, vertical, stage) for stage in STAGE_KEYS}
+        if user_scope
+        else {}
     )
+    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    brief_override_user_id = _vertical_briefing_override_id(user_brief_map, vertical) if user_scope else None
+
+    seeded_slugs = [s for s in CTEM_STAGE_AGENT_SLUGS.values() if s] + [_BRIEFING_AGENT_SLUG]
+    seeded_by_slug = {
+        a.slug: a for a in (await db.execute(select(Agent).where(Agent.slug.in_(seeded_slugs)))).scalars()
+    }
+    candidate_ids = {
+        key
+        for cid in (*platform_ids.values(), *user_ids.values(), platform_brief_id, brief_override_user_id)
+        if (key := _agent_key(cid))
+    }
+    agents_by_id: dict[str, Agent] = {}
+    if candidate_ids:
+        agents_by_id = {
+            str(a.id): a
+            for a in (
+                await db.execute(select(Agent).where(Agent.id.in_([uuid.UUID(k) for k in candidate_ids])))
+            ).scalars()
+        }
+
+    def _enabled(agent_id: str | None) -> Agent | None:
+        agent = agents_by_id.get(_agent_key(agent_id))
+        return agent if (agent is not None and agent.enabled) else None
 
     stages: list[dict] = []
     for stage in STAGE_KEYS:
-        seeded = await _seeded_stage_agent(db, stage)
-        platform_id = _vertical_stage_override_id(platform_stage_map, vertical, stage)
+        slug = CTEM_STAGE_AGENT_SLUGS.get(stage)
+        seeded = seeded_by_slug.get(slug) if slug else None
+        platform_id = platform_ids[stage]
         if user_scope:
-            default_agent = await _load_enabled_agent(db, platform_id) or seeded
-            override_id = _vertical_stage_override_id(user_stage_map, vertical, stage)
+            default_agent = _enabled(platform_id) or seeded
+            override_id = user_ids[stage]
         else:
             default_agent = seeded
             override_id = platform_id
         stages.append(
-            await _build_agent_row(
-                db,
+            _build_agent_row(
                 stage,
                 stage_label(stage, vertical),
                 default_agent,
                 override_id,
-                CTEM_STAGE_AGENT_SLUGS.get(stage),
+                slug,
+                agents_by_id,
             )
         )
 
-    seeded_brief = await _briefing_agent(db)
-    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    seeded_brief = seeded_by_slug.get(_BRIEFING_AGENT_SLUG)
     if user_scope:
-        default_brief = await _load_enabled_agent(db, platform_brief_id) or seeded_brief
-        brief_override_id = _vertical_briefing_override_id(user_brief_map, vertical)
+        default_brief = _enabled(platform_brief_id) or seeded_brief
+        brief_override_id = brief_override_user_id
     else:
         default_brief = seeded_brief
         brief_override_id = platform_brief_id
-    briefing = await _build_agent_row(
-        db,
+    briefing = _build_agent_row(
         CTEM_BRIEFING_KEY,
         _BRIEFING_LABEL,
         default_brief,
         brief_override_id,
         _BRIEFING_AGENT_SLUG,
+        agents_by_id,
     )
 
     return {"vertical": vertical, "stages": stages, "briefing": briefing}

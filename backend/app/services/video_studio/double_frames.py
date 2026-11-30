@@ -42,7 +42,9 @@ of two take frames (a scroll step, a page swap, a cut) is still judged.
 
 A run of such frames is one ``double_image`` finding with its time, its scene and the frame at its strongest blend,
 outside every blended transition, every declared transition in and the video's own fades; three frames of the
-same scene are compared, never across a cut.
+same scene are compared, never across a cut. A frame repeating the one before it (a 30 fps take in a 60 fps render
+shows each take frame twice) is folded into it: a frame is judged against the distinct pictures around it, the take's
+rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204).
 """
 
 from __future__ import annotations
@@ -78,10 +80,13 @@ OVERLAY_AREA = 0.2
 #: A held frame drifting in: a push about the centre explains this share of the neighbours' change, moving their
 #: corners by at most this many pixels of the watch's grey copy (a scroll or a cut: under 0.01 explained).
 DRIFT_EXPLAINED = 0.8
-DRIFT_PIXELS = 3.0
+DRIFT_PIXELS = 6.0
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
+#: The mean grey difference under which a frame is the picture before it shown again: a render at twice its take's
+#: rate shows each take frame on two frames (0.1 and less between them), while a page step reads 1 and more (#3204).
+REPEAT_LEVELS = 0.5
 #: Two double frames with at most this many watch frames between them are one run, one finding.
 RUN_GAP = 1
 #: What to change for a double image.
@@ -127,13 +132,17 @@ class Blend:
     def excused(self) -> str | None:
         """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``.
 
-        Never when both neighbours draw edges of their own (:attr:`share` read): an opacity change or a push of a few
-        pixels leaves one side at most with edges the other lacks, two take frames (a page step, a cut) leave both."""
-        if not self.mixed or self.share is not None:
+        A push about the centre that explains the change is a drifting hold whatever the edges say: a push of a pixel
+        or more gives both neighbours edges of their own, while a page step or a cut is never fitted by one scale
+        (#3136 reopened). An overlay fade never leaves both neighbours with edges of their own (:attr:`share` read):
+        two take frames (a page step, a cut) do."""
+        if not self.mixed:
             return None
         explained, moved = self.zoom
         if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
             return DRIFTING_HOLD
+        if self.share is not None:
+            return None
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
@@ -252,20 +261,29 @@ class DoubleWatch:
     excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
-    _kept: list[tuple[int, Any, Any]] = field(default_factory=list)
+    #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
+    #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
+    _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
 
     def feed(self, frame: Any, count: int, scene: dict) -> None:
         if scene.get("type") not in READ_TYPES:
             self._kept.clear()
             return
         scene_id = scene.get("id")
-        if self._kept and (self._kept[-1][0] != count - 1 or self._kept[-1][1] != scene_id):
+        if self._kept and (self._kept[-1][1] != count - 1 or self._kept[-1][2] != scene_id):
             # A frame not read, or another scene: never compared across it.
             self._kept.clear()
-        self._kept.append((count, scene_id, np.asarray(frame, dtype=np.float32)))
+        picture = np.asarray(frame, dtype=np.float32)
+        if self._kept and _repeats(self._kept[-1][3], picture):
+            # The same picture again: the render shows one take frame on several of its frames. A frame is judged
+            # against the distinct pictures around it, never against its own repeat (#3204).
+            first, _, kept_id, kept = self._kept[-1]
+            self._kept[-1] = (first, count, kept_id, kept)
+            return
+        self._kept.append((count, count, scene_id, picture))
         if len(self._kept) < 3:
             return
-        (_, _, before), (middle, _, current), (_, _, after) = self._kept[-3:]
+        (_, _, _, before), (middle, _, _, current), (_, _, _, after) = self._kept[-3:]
         del self._kept[0]
         read = read_blend(before, current, after)
         if read is None:
@@ -296,6 +314,13 @@ class DoubleWatch:
     def kept_excused(self, at: int) -> list[list[Any]]:
         """The frames excused before watch frame *at* (a checkpoint's)."""
         return [item for item in self.excused if item[0] < at]
+
+
+def _repeats(kept: Any, picture: Any) -> bool:
+    """Whether *picture* is *kept* shown again (under :data:`REPEAT_LEVELS` of mean grey difference)."""
+    if kept.shape != picture.shape:
+        return False
+    return float(np.abs(picture - kept).mean()) < REPEAT_LEVELS
 
 
 def excused(
@@ -343,10 +368,29 @@ def _excused(document: dict, start: float, end: float) -> bool:
     return False
 
 
-def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, shown: Any = None) -> list[Finding]:
+def _inside_excused(first: int, last: int, excused_frames: set[int]) -> bool:
+    """The run of hits *first* to *last* sits inside a span of excused frames: one is excused on each side of it,
+    within :data:`RUN_GAP` of it (the frames around it read as one picture, so it is one too)."""
+    reach = RUN_GAP + 1
+    before = any(first - step in excused_frames for step in range(1, reach + 1))
+    after = any(last + step in excused_frames for step in range(1, reach + 1))
+    return before and after
+
+
+def findings(
+    hits: list,
+    rate: float,
+    document: dict,
+    *,
+    offset: float = 0.0,
+    shown: Any = None,
+    excused: list[list[Any]] | None = None,
+) -> list[Finding]:
     """A ``double_image`` finding for each run of double frames (*hits*: :attr:`DoubleWatch.hits`, read at *rate*)
     nothing in *document* blends, timed in the MP4 (*offset*: where it starts in *document*), its scene the one its
-    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number and second."""
+    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number (counted from the
+    document's start, the preview's offset included) and its second in the MP4. A run inside a span of frames
+    excused (*excused*: :attr:`DoubleWatch.excused`) is no finding (#3136 reopened)."""
     from app.services.video_studio.frame_freeze import Shown
 
     if not hits:
@@ -359,11 +403,12 @@ def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, sh
             runs[-1].append(hit)
         else:
             runs.append([hit])
+    excused_frames = {int(item[0]) for item in excused or [] if isinstance(item, list | tuple) and item}
     out: list[Finding] = []
     for run in runs:
         first, last = int(run[0][0]), int(run[-1][0])
         start, end = first / rate, (last + 1) / rate
-        if _excused(document, start + offset, end + offset):
+        if _excused(document, start + offset, end + offset) or _inside_excused(first, last, excused_frames):
             continue
         strongest = max(run, key=lambda h: (min(h[1], 1 - h[1]), h[2]))
         count = int(strongest[0])

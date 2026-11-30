@@ -1491,6 +1491,32 @@ def _of_organization(organization_id: uuid.UUID | None) -> ColumnElement[bool]:
     return OrganizationContextVersion.organization_id == primary
 
 
+#: Parsed profiles by (version row id, version), newest last (#3164): see :func:`cached_profile`.
+_PARSED: dict[tuple[str, int], OrganizationProfile] = {}
+_PARSED_MAX = 8
+
+
+def cached_profile(row: Any) -> OrganizationProfile:
+    """``parse_profile(row.profile)``, parsed once per saved version on this worker (#3164).
+
+    A version row is written once and a save inserts the next one, so its id and number name
+    its content. The one in-place write (the ``pir_names`` backfill) keeps every other field:
+    read ``pir_names`` from the row, never from here. A row without an id or a version (a test
+    double, an unsaved draft) is parsed each time.
+    """
+    row_id, number = getattr(row, "id", None), getattr(row, "version", None)
+    if row_id is None or not isinstance(number, int):
+        return parse_profile(getattr(row, "profile", None))
+    key = (str(row_id), number)
+    found = _PARSED.get(key)
+    if found is None:
+        found = parse_profile(row.profile)
+        _PARSED[key] = found
+        while len(_PARSED) > _PARSED_MAX:
+            _PARSED.pop(next(iter(_PARSED)))
+    return found
+
+
 async def current_version(
     db: AsyncSession, organization_id: uuid.UUID | None = None
 ) -> OrganizationContextVersion | None:
@@ -1624,7 +1650,8 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
     profile = parse_profile(row.profile)
     if row.organization_id is None:
         return len(profile.software)
-    software = await software_store.matcher_software(db, row.organization_id)
+    # The count reads neither the versions nor the OS families (one entry per vendor and product).
+    software = await software_store.matcher_software(db, row.organization_id, versions=False, os_families=False)
     if not software:
         return len(profile.software)
     typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]

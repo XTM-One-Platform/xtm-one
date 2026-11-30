@@ -2875,6 +2875,7 @@ function ConfigTab({
         editing={editing}
         onAdd={handleAddAgent}
         onRemove={handleRemoveAgent}
+        evaluationId={evaluation.id}
       />
 
       {/* Bare models (#2508): the entry alone, handed to a model */}

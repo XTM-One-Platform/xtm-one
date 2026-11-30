@@ -424,7 +424,11 @@ concurrently: the audit trail and the gate records on the request's session,
 the inventory reads (`running_versions`, `affected_assets`) and the settings
 reads (`ticketing`, `owner_fleet`) each on a session of their own. Its
 `Server-Timing` header names each group (`details-trail`, `details-inventory`,
-`details-settings`) beside the total `details` phase.
+`details-settings`) beside the total `details` phase. The gate records and
+the other open decisions read the viewer's work items once, every `ctem:`
+item naming the case (`ctem_case_gate_records_view._items_by_key`, at most 5
+per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
+session of its own, were about 0.6 s of `details-trail` on ctem.one).
 
 **Leaving the scope.** At every recompute (`ctem_cases_store.apply_recompute`)
 an upgrade case with a known fixed version, open or resolved, is checked
@@ -1232,6 +1236,8 @@ context: every figure 0.
 | `merge_ctem_cases` | #2037: folds duplicate cases of one fix (`case_ids`) into `target_id` through `ctem_cases_store.merge_cases`, the rules of `POST /ctem-cases/merge`: every case named must be one the acting person sees and acts on (a view right is refused), the agent is the actor of each `merge` event; the survivor keeps its state, owner and SLA and takes the keys, members, history and signals, so a recompute maps them to it and no case reopens. The seeded loop orchestrators merge a duplicate into the case a person holds, else the oldest, and never delete it: `delete_ctem_cases` frees the fix key, so a case whose signals still match reopens at the next reconcile with a new SLA |
 
 Product spelling (#2037): an upgrade key of the same version whose product matches an open case's key once the vendor is set apart (`upgrade:-/minio@latest` and `upgrade:minio/minio@latest`, `upgrade:-/microsoft windows@latest` and `upgrade:microsoft/windows@latest`) joins that open case and adds its key there, in the recompute (`ctem_cases.same_product_key`, `_alias_owner`) and when a signal looks for its case (`ctem_case_loop._open_case_for_key`). Two known vendors that differ, two vendor-less names that differ, or another version never match; a closed case never takes an alias.
+
+Dependency upgrades of one package (#3197): a signal whose fix is `upgrade:<repository>/<package>@<version>` (a Dependabot alert) or `upgrade:-/<package>@<version>` (a source naming the package and its fix) also carries the key's prefix (`CaseFix.family`). When no open case holds its exact key, `ctem_case_loop._open_case_for_family` joins the open upgrade case holding a key of the same prefix whatever its version, under the prefix's advisory lock: the case keeps every key, its `fixed_version` and title move to the highest comparable version with a system `retargeted` event (from the old version, to the new key), never lower; a version that cannot be compared moves nothing (a readable one replaces an unreadable one). The earliest SLA and the most urgent severity win, as for any join. Two repositories or two packages stay two cases. Open duplicates written before this rule are not merged by the sweep (`duplicate_groups` pairs equal canonical keys only): they are folded with `merge_ctem_cases`, and every later alert joins the oldest open one.
 
 Manual exposure (#2700): a `relevant_threat` signal (remediation `manual`) on a CVE keys on its exposure, `manual:vulnerability/<cve>:<products>:<assets>` from `evidence.cve`, `evidence.products` / `software` and `evidence.assets` (and the other asset keys), so two subject spellings of one exposure meet; its former subject key stays an alias. Before it opens a case, `ctem_case_loop._exposure_case` joins the open patch case of the CVE (`patch:vulnerability/<cve>`), else an open upgrade case of one of its products (label or upgrade key, version and publisher set aside) whose running assets include every asset the signal names, and adds its key there; the usual join rule then keeps the most urgent severity and the earliest SLA. An asset or a product no open case holds still opens a manual case.
 

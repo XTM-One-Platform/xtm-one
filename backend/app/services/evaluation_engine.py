@@ -3436,7 +3436,7 @@ async def execute_evaluation_run(
         # starts or resumes, as at launch.
         from app.services.evaluation.launch import owner_refusal
 
-        if (refused := await owner_refusal(db, evaluation)) is not None:
+        if (refused := await owner_refusal(db, evaluation, run=run)) is not None:
             run.status = "failed"
             run.error = refused
             run.completed_at = datetime.now(UTC)
