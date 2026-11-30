@@ -377,7 +377,9 @@ class Trim:
         ends = [end for end in (self.heard_end, self.audible_end) if end is not None]
         if not ends:
             return 0
-        return max(0, round((max(ends) - self.kept_to) * 1000))
+        # Never past the take's own end: a word heard (or timed) after it is not in the take, so no trim cuts it
+        # (#3149: a blocking finding must never fire on a speech-to-text time the audio does not hold).
+        return max(0, round((min(max(ends), self.length) - self.kept_to) * 1000))
 
     @property
     def cut_is_lower_bound(self) -> bool:

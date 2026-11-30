@@ -153,6 +153,12 @@ def test_a_cut_under_the_block_threshold_is_no_finding() -> None:
     assert trim.cut_into_word_ms == 20 and not trim.cuts_word
 
 
+def test_a_word_timed_past_the_take_s_end_is_no_cut() -> None:
+    # The take kept to its end; a speech-to-text time after it is not audio the trim dropped.
+    trim = narration_tail.Trim(0.0, 0.5, 0.5, 2.3, 2.3, 0.5, 0.5, audible_end=0.5)
+    assert trim.cut_into_word_ms == 0 and not trim.cuts_word
+
+
 def test_a_level_that_rounds_to_zero_never_reads_minus_zero() -> None:
     trim = narration_tail.Trim(0.2, 1.6, 1.8, 1.45, 1.45, 1.57, 1.8, (), -0.5)
     [line] = render_checks.narration_trim_lines([{"scene_id": "z", **trim.as_dict()}])
