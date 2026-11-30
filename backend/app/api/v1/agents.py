@@ -157,7 +157,6 @@ from app.models.user import User
 from app.services import builtin_customer_layer
 from app.services.agent_bindings import (
     BINDING_MODELS,
-    agent_audience,
     derive_available_channel_types,
     filter_integration_bindings,
     retain_agent_bindings,
@@ -165,7 +164,6 @@ from app.services.agent_bindings import (
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
-    unlink_agent_from_lost_holders,
     validate_channel_config,
     validate_company_managed_bindings,
     validate_handover_conditions,
@@ -1836,7 +1834,6 @@ async def update_agent(
         )
 
     old_name = agent.name
-    audience_before = agent_audience(agent)
     versioned_before = versioned_agent_values(agent)
     stored_work_item_owner_agent_ids = list(agent.work_item_owner_agent_ids or [])
     stored_trace_supervision_target_agent_ids = list(agent.trace_supervision_target_agent_ids or [])
@@ -2424,10 +2421,6 @@ async def update_agent(
             .where(Assignment.agent_id == agent.id)
             .values(user_id=agent.user_id)
         )
-
-    # Whoever no longer reaches the agent stops naming it from their agents.
-    if agent_audience(agent) != audience_before:
-        await unlink_agent_from_lost_holders(db, agent)
 
     # Public catalog toggle (admin-only for company-managed entities)
     if body.is_public_catalog is not None:
