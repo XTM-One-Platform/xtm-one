@@ -12624,7 +12624,7 @@
   "Starts a launch on this schedule: {schedule}, read in UTC.": "このスケジュールでローンチを開始します: {schedule}（UTC）。",
   "UTC": "UTC",
   "Automatic runs are off: the schedule starts no launch until they are turned back on. A run you start still runs.": "自動実行はオフです。再度オンにするまで、スケジュールはローンチを開始しません。手動で開始した実行は実行されます。",
-  "How long one launch of this evaluation may take, all its runs together. A placebo comparison gets this time for each wave of runs.": "この評価の1回のローンチにかけられる時間（すべての実行の合計）。プラセボ比較では、実行のウェーブごとにこの時間が与えられます。",
+  "How long a launch may go without finishing an entry. Every finished entry restarts the count, so a launch that keeps progressing runs to its end whatever its size. Past it, its runs fail and can be resumed where they stopped.": "ローンチがエントリーを1つも完了せずに経過できる時間。エントリーが完了するたびにカウントはリセットされるため、進行しているローンチは規模にかかわらず最後まで実行されます。この時間を超えると実行は失敗し、停止した箇所から再開できます。",
   "What prediction reuse copies": "予測の再利用がコピーするもの",
   "A higher-is-better metric scored 85, 92, 70 across 3 entries → mean = 82.3, std = 9.2 → with k={k}:": "高いほど良い指標が3エントリで85、92、70 → 平均 = 82.3、標準偏差 = 9.2 → k={k} の場合:",
   "What the LLM judge scores": "LLMジャッジが採点するもの",
@@ -22605,5 +22605,13 @@
   "Policy": "ポリシー",
   "Published version": "公開バージョン",
   "Cached input / 1M": "キャッシュ入力 / 100万",
-  "Search keys...": "キーを検索..."
+  "Search keys...": "キーを検索...",
+  "Finishes this run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. No new run is created.": "この実行を停止した箇所から完了させます。回答は保持され、回答のないエントリーのみが開始時のバージョンと設定で再実行されます。新しい実行は作成されません。",
+  "Finishes the failed runs of this batch where they stopped: their answers are kept and only the entries left without one run again. No new run is created; placebo comparison runs are skipped.": "このバッチの失敗した実行を停止した箇所から完了させます。回答は保持され、回答のないエントリーのみが再実行されます。新しい実行は作成されず、プラセボ比較の実行はスキップされます。",
+  "Resume the failed runs of this batch": "このバッチの失敗した実行を再開",
+  "Runs resumed": "実行を再開しました",
+  "Run resumed": "実行を再開しました",
+  "Failed to resume runs": "実行の再開に失敗しました",
+  "Unable to resume runs": "実行を再開できません",
+  "Resuming...": "再開中..."
 }

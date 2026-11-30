@@ -116,6 +116,7 @@ from app.api.v1.schemas.evaluation import (
     RescoreResponse,
     ResumeEvaluationEpisodeRequest,
     ResumeEvaluationEpisodeResponse,
+    ResumeEvaluationRunsRequest,
     RunDiffResponse,
     RunMetricsAggregateResponse,
     RunParamsResponse,
@@ -5564,6 +5565,107 @@ async def trigger_evaluation_from_runs(
     return [
         await _build_run_response(db, r, missing_snapshots=[]) for r in runs
     ]
+
+
+@router.post("/{evaluation_id}/resume-runs", response_model=list[EvaluationRunResponse])
+async def resume_evaluation_runs(
+    evaluation_id: str,
+    body: ResumeEvaluationRunsRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Finish failed runs where they stopped (``resume_failed_runs``).
+
+    Unlike "Re-run full", no run is created: each failed run goes back to
+    ``pending`` under one new execution, keeps its results, and runs only the
+    entries left without one, with the versions and settings it started
+    with. A run that is no longer failed is left as it is; ``409`` when none
+    of the selected runs is.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    await _require_launchable(db, evaluation)
+
+    run_ids = list(
+        dict.fromkeys(str(parse_uuid(rid, label="Run ID")) for rid in body.run_ids or [])
+    )
+    if not run_ids:
+        raise HTTPException(status_code=400, detail="No runs selected")
+    selected = (
+        await db.execute(
+            select(EvaluationRun).where(
+                EvaluationRun.evaluation_id == evaluation.id,
+                EvaluationRun.id.in_([uuid.UUID(rid) for rid in run_ids]),
+            )
+        )
+    ).scalars().all()
+    by_id = {str(run.id): run for run in selected}
+    missing = [rid for rid in run_ids if rid not in by_id]
+    if missing:
+        raise HTTPException(
+            status_code=404,
+            detail="Run(s) not found in this evaluation: " + ", ".join(missing),
+        )
+    failed = [run for run in selected if run.status == "failed"]
+    if not failed:
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    _refuse_comparison_runs(failed)
+    _refuse_imported_runs(failed)
+    await _require_runs_subjects_visible(db, evaluation, failed)
+    try:
+        await check_runs_served(
+            db,
+            evaluation,
+            [
+                (run.agent_id or external_subject_of(run), run.model_id, run.is_default_model)
+                for run in failed
+            ],
+        )
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+    # A run resumes on its own versions, which must still resolve, as for a replay.
+    from app.services.evaluation_engine import (
+        batch_compute_run_replayability,
+        resume_failed_runs,
+    )
+
+    missing_snapshots = await batch_compute_run_replayability(db, failed)
+    missing_by_run = [
+        f"{run.id} ({', '.join(gone)})"
+        for run in failed
+        if (gone := missing_snapshots.get(run.id))
+    ]
+    if missing_by_run:
+        raise HTTPException(
+            status_code=409,
+            detail="Resume impossible: missing version snapshots for run(s) "
+            + "; ".join(missing_by_run),
+        )
+
+    resumed, _execution = await resume_failed_runs(
+        db, str(evaluation.id), [run.id for run in failed]
+    )
+    if not resumed:
+        # Resumed by another request between the read above and the lock.
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    await log_audit(
+        db,
+        user=user,
+        action="trigger",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Resumed {len(resumed)} failed run(s) from their finished entries",
+    )
+    await db.commit()
+    from app.services.orchestration_engine import notify_orchestration_wake
+
+    await notify_orchestration_wake()
+    return [await _build_run_response(db, run, missing_snapshots=[]) for run in resumed]
 
 
 @router.post(

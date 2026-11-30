@@ -961,6 +961,12 @@ class TriggerEvaluationFromRunsRequest(BaseModel):
     run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
 
 
+class ResumeEvaluationRunsRequest(BaseModel):
+    """The failed runs to finish: each keeps its results and runs only the entries left without one."""
+
+    run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
+
+
 class ReplayRunRequest(BaseModel):
     reuse: str | None = None  # inherit | on | off
 

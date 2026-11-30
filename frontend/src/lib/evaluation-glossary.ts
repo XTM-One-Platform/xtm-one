@@ -58,6 +58,10 @@ export const EVALUATION_TERMS = {
     "Starts a new run for each selected run, replaying its own versions and pinned dataset versions with prediction reuse off. The selected runs are not changed; placebo comparison runs are skipped.",
   replay:
     "Starts a new run with this run's versions and pinned dataset versions. Prediction reuse follows the evaluation's setting, so earlier answers may be copied.",
+  resume:
+    "Finishes this run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. No new run is created.",
+  resumeBatch:
+    "Finishes the failed runs of this batch where they stopped: their answers are kept and only the entries left without one run again. No new run is created; placebo comparison runs are skipped.",
   rescore:
     "Scores this run's stored answers again with the evaluation's current scoring settings, and replaces its scores. The agent does not run again; the LLM judge, when enabled, calls its model again.",
   rescoreSelected:
