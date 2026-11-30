@@ -15045,8 +15045,8 @@ def build_agent_builder_tool(
                     "integration_lending": {
                         "type": "string",
                         "description": (
-                            "'true' (the default, owner only once withheld) lends the owner's personal "
-                            "integrations it binds to the people it is shared with; 'false' withholds them."
+                            "'true' (default) lends the owner's personal integrations it binds to the "
+                            "people it is shared with; 'false' withholds them; only the owner re-lends."
                         ),
                         "default": "",
                     },
