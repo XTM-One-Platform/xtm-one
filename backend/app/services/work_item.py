@@ -5252,6 +5252,13 @@ async def requeue_work_item(
 
 
 MAX_ANSWER_TEXT_CHARS = 4000
+#: Stamped on an item answered while no enabled automation of its owner takes it (#3127).
+UNAPPLIED_ANSWER_NOTE = (
+    "ANSWER NOT APPLIED YET: no enabled automation of the owner agent takes this item; "
+    "it is applied once its fleet or its listener is enabled."
+)
+#: The ``answer_warning`` code ``answer_work_item`` returns with such an answer: the card shows it.
+UNAPPLIED_ANSWER_WARNING = "no_enabled_consumer"
 
 
 class WorkItemNotWaitingError(ValueError):
@@ -5462,6 +5469,18 @@ async def answer_work_item(
         item.needs_human = None
         item.ask = None
         item.last_activity_at = now
+        unapplied = False
+        if item.status == "open":
+            from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
+
+            # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
+            unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+            if unapplied:
+                item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
+                warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
+                # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
+                rest = item.description[len(note) :]
+                item.description = f"{note}\n\n{warn}{rest}"
         from app.models.decision_hooks import answer_actor
 
         # The decisions row (#842, S2) records who answered by id, not by name.
@@ -5474,7 +5493,10 @@ async def answer_work_item(
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
     await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
-    return await _read_back(work_item_id, user_id=user_id, writer=writer)
+    view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+    if unapplied and view is not None:
+        view = {**view, "answer_warning": UNAPPLIED_ANSWER_WARNING}
+    return view
 
 
 #: The actions a person sends to an item's agent from its views (#774).

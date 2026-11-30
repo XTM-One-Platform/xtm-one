@@ -186,17 +186,29 @@ export function WorkItemDecisionCard({
   const send = async ({ option, text }: DecisionAnswer) => {
     if (!option && !text) return;
     try {
-      await answer.mutateAsync({ id: item.id, option, text });
+      const answered = await answer.mutateAsync({ id: item.id, option, text });
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
-      toast({
-        title: keeps ? t_i18n("Answer recorded") : t_i18n("Answer sent"),
-        description: keeps
-          ? t_i18n("Your answer is recorded; the work item keeps waiting.")
-          : t_i18n("The work item is back with its agent, with your answer."),
-        variant: "success",
-      });
+      // Nothing enabled applies it yet (#3127): never say "sent" for an answer that waits.
+      const unapplied = !keeps && answered?.answer_warning === "no_enabled_consumer";
+      toast(
+        unapplied
+          ? {
+              title: t_i18n("Answer recorded, not applied yet"),
+              description: t_i18n(
+                "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.",
+              ),
+              variant: "warning",
+            }
+          : {
+              title: keeps ? t_i18n("Answer recorded") : t_i18n("Answer sent"),
+              description: keeps
+                ? t_i18n("Your answer is recorded; the work item keeps waiting.")
+                : t_i18n("The work item is back with its agent, with your answer."),
+              variant: "success",
+            },
+      );
       // The card stays on a kept answer, so the person sees it recorded.
       if (!keeps) {
         const label = (option && item.ask?.options?.find((o) => o.key === option)?.label) || null;

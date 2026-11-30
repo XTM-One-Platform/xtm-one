@@ -41,6 +41,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   (:func:`app.services.work_item_context.pickup_state`). An item its owner's
   enabled ``platform_event`` assignment hears on ``work_item.*`` events through a
   ``correlation_key`` filter is worked by that listener and left out.
+* ``answered_decision_unapplied``: an open, unclaimed item a person answered
+  :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
+  enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
@@ -124,6 +127,7 @@ FINDING_FIX: dict[str, str] = {
     "past_due": FIX_OWNER,
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
+    "answered_decision_unapplied": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
     "decision_unseen": FIX_REMIND,
@@ -152,6 +156,10 @@ FINDING_ADVICE: dict[str, str] = {
     "not_picked_up": (
         "Give it an owner whose work-item inbox takes its correlation key and priority, or widen that "
         "inbox; cancel it when nobody needs it."
+    ),
+    "answered_decision_unapplied": (
+        "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
+        "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
     ),
     "blocked_without_blocker": (
         "Give it an owner and a blocker the platform releases (blocked_on, blocked_on_refs), or park it for a "
@@ -589,6 +597,16 @@ async def _work_item_findings(
                 stranded,
             )
         )
+    unapplied = await _answered_unapplied(db, scope, now)
+    if unapplied:
+        out.append(
+            _finding(
+                "answered_decision_unapplied",
+                f"{len(unapplied)} answered decision(s) open for {int(UNAPPLIED_AFTER.total_seconds() // 60)} "
+                "minutes or more that nothing applied: their owner has no enabled automation taking them",
+                unapplied,
+            )
+        )
     blocked = (
         await db.execute(
             select(
@@ -703,6 +721,8 @@ async def _decision_reach_findings(db: AsyncSession, scope: Any, now: datetime) 
     return out
 
 
+#: How long an answered, open, unclaimed decision waits before ``answered_decision_unapplied``.
+UNAPPLIED_AFTER = timedelta(minutes=15)
 #: Open items read per fleet for ``not_picked_up``, newest first.
 NOT_PICKED_UP_SCAN = 500
 #: The pickup states that mean nothing will ever take the item by itself.
@@ -750,6 +770,33 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
     ]
     listeners = await _work_item_listeners(db, {row[1] for row in stranded if row[1]})
     return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners)]
+
+
+async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
+    """Open, unclaimed items whose answer nothing applied, answered :data:`UNAPPLIED_AFTER` ago or more (#3127).
+
+    The answer is ``unapplied`` (no consumer at answer time, not replayed since)
+    or a legacy answer on an item that did not move since it
+    (:func:`app.services.work_item_answer_consumers.unapplied_answer`).
+    """
+    from app.models.work_item import WorkItem
+    from app.services.work_item_answer_consumers import unapplied_answer
+
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            .where(
+                scope,
+                WorkItem.status == "open",
+                WorkItem.claimed_by_agent_id.is_(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+            )
+            .order_by(WorkItem.created_at.desc())
+            .limit(NOT_PICKED_UP_SCAN)
+        )
+    ).all()
+    return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
 
 
 async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:

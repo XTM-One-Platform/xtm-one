@@ -213,16 +213,20 @@ export function useCompleteWorkItem() {
   });
 }
 
+/** The answered item; `answer_warning` names why the answer is not applied yet (#3127). */
+export type AnsweredWorkItem = WorkItem & { answer_warning?: "no_enabled_consumer" };
+
 /**
  * Answer the decision an item waits for (`POST /work-items/{id}/answer`):
  * an option key, a free text, or both. The item goes back to its owner
  * agent's queue with the answer on it. The decision card toasts a failure
  * itself with a translated hint, so the global error toast (raw backend
- * detail) stays quiet.
+ * detail) stays quiet. `answer_warning` is set when nothing enabled will
+ * apply the answer yet (#3127): the card says so instead of "sent".
  */
 export function useAnswerWorkItem() {
   const qc = useQueryClient();
-  return useMutation<WorkItem, Error, { id: string; option?: string; text?: string }>({
+  return useMutation<AnsweredWorkItem, Error, { id: string; option?: string; text?: string }>({
     mutationFn: ({ id, ...body }) => api.post(`/work-items/${id}/answer`, body),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
