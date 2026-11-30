@@ -48,6 +48,7 @@ from app.core.platform_identity import (
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations import entra_token_errors
 from app.integrations.http import format_http_error, format_network_error
+from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
 from app.integrations.providers.aikido import build_tools as aikido_tools
@@ -1082,6 +1083,8 @@ PROVIDER_TOOLS = {
     "gti": gti_tools,
     "sumologic": sumologic_tools,
     "splunk": splunk_tools,
+    # The Abliteration organization behind its console and shipped dashboard: read tools only.
+    "abliteration": abliteration_tools,
     "abuseipdb": abuseipdb_tools,
     "abusech": abusech_tools,
     "ransomware_live": ransomware_live_tools,

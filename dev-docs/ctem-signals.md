@@ -85,8 +85,31 @@ source), any interim scan offered inside it as non-closing. The card of such a
 case carries `never_measured_line` instead of the general line, and the
 platform moves a recommendation that sits on a non-closing option to the first
 option that closes the case (`closing_recommendation`), on every write of the
-card. The case is recognised by its platform title
-(`ctem_case_loop._CONTROL_DECAY_TITLES`).
+card. The case is recognised by its platform title, which ends with "for the
+first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
+
+First measurements are rolled up (#3202): a `never_measured` signal does not
+open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
+key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
+risk scenario its evidence names, else its scope's first risk scenario, else the
+first primary asset its scope reaches that is not the asset itself, else
+`unscoped`. The scenario comes first: a supporting asset registered as its own
+primary asset (a repository, a CI workflow) otherwise made a group of one, and a
+resync still opened one case per asset. One case per group,
+titled "Measure N assets of <group> for the first time (no test evidence yet)";
+each asset is a signal member, and a joining signal adds an asset and moves N.
+The evidence health pass closes the member of an asset OpenCRQ now reads in any
+state but `never_measured` (`close_first_measured`; an asset the pass did not
+read stays open); the last member closed resolves the case on a passing
+`first_measurement` validation reference, otherwise N is recounted. The sweep
+folds the per-asset first-measurement cases opened before the roll-up, and the
+roll-ups keyed on another group than the one their signals name today while still
+`new` with no ticket, into their group's case (`merge_first_measurement_cases`, a
+system `merge` event, idempotent; a case a person triaged is kept). Administrators
+run the same fold at once with `POST /api/v1/ctem-cases/first-measurements/repair`
+(`{"dry_run": true}` by default answers `before`, `merged` and `after` and writes
+nothing).
+`expired` and `attested_only` keep one case per asset (`restore_control:asset/<asset>`).
 
 A caller may name another lens than the default (a `has` relationship is the
 inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
@@ -868,7 +891,14 @@ order:
      `POST /api/findings/search` with the purge starter's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
-     a second resync adds nothing); skipped with its reason when that source is
+     a second resync adds nothing; #3208: it also carries `finding_type`,
+     `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
+     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on,
+     and a live `finding_created` delivery gets the same fields from one
+     `GET /api/findings/{id}` read with the owner's credential,
+     `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
+     label; `finding_value` is carried and stored for a host, IP or URL type only:
+     a `credentials` value is the secret, never stored nor named in the label); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
      the GitHub and Aikido routes it reads as the administrator who started the

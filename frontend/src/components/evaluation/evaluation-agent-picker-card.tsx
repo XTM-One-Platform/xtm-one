@@ -55,6 +55,8 @@ export interface EvaluationAgentPickerCardProps {
    */
   onAdd: (agent: EvaluationAgentPickerCardSearchResult) => void;
   onRemove: (agentId: string) => void;
+  /** The evaluation edited: the picker offers what its owner may evaluate. */
+  evaluationId?: string;
 }
 
 /**
@@ -62,11 +64,11 @@ export interface EvaluationAgentPickerCardProps {
  * Configuration tab: a search-and-add picker plus the selected agents. The
  * creation page always passes `editing`; the Configuration tab also renders it read-only.
  */
-export function EvaluationAgentPickerCard({ agents, boundIds, canManage, editing, onAdd, onRemove }: EvaluationAgentPickerCardProps) {
+export function EvaluationAgentPickerCard({ agents, boundIds, canManage, editing, onAdd, onRemove, evaluationId }: EvaluationAgentPickerCardProps) {
   const { t_i18n } = useFormatter();
   const [agentSearch, setAgentSearch] = useState("");
   const debouncedSearch = useDebounce(agentSearch, 300);
-  const { data: searchResults, isPending, isError } = useEvaluationAgents(debouncedSearch, boundIds);
+  const { data: searchResults, isPending, isError } = useEvaluationAgents(debouncedSearch, boundIds, evaluationId);
   // Until the server answers what is typed (or answers at all: on the first
   // open, after each addition), the rows would be the previous query's or none:
   // none is offered, so Enter cannot add an agent the field does not match.

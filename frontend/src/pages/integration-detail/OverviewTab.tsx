@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { Bot, Wrench, Zap, Activity, ArrowUpRight, ArrowDownLeft } from "lucide-react";
 import { StatCard } from "@/components/ui/stat-card";
 import { useFormatter } from "@/i18n";
@@ -18,6 +18,11 @@ import { KBsUsingCard } from "./KBsUsingCard";
 import { visibleProviderOverviewCards } from "./provider-tabs";
 import { WhoCanUseItCard } from "./WhoCanUseItCard";
 import type { Integration, ProviderCatalogItem } from "@/types";
+
+// The Dashboard Studio's own card, loaded only where a provider ships a dashboard.
+const IntegrationDashboardCard = lazy(() =>
+  import("@/components/custom-dashboard/IntegrationDashboardCard").then((m) => ({ default: m.IntegrationDashboardCard })),
+);
 
 type Tab = "overview" | "config" | "activity";
 
@@ -127,6 +132,13 @@ export function OverviewTab({ integration, catalogEntry, onAuthorize, onConnectO
           {card.render(integration)}
         </Suspense>
       ))}
+
+      {/* The dashboard the provider ships, created in the Dashboard Studio. */}
+      {catalogEntry?.shipped_dashboard && (
+        <Suspense fallback={null}>
+          <IntegrationDashboardCard integration={integration} catalogEntry={catalogEntry} />
+        </Suspense>
+      )}
 
       {/* One list of who reaches it and how: direct shares, then each bound
           agent once (with its orphan flag), then the other carriers. */}

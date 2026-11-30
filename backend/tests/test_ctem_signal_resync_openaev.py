@@ -63,7 +63,9 @@ def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None
     assert (row.trigger_path, row.lens, row.source) == ("new_exposure", "outside", "finding_created")
     # Keyed on the OpenAEV finding id, as the live delivery, so a second resync adds nothing.
     assert fields["external_id"] == "f-1" and fields["ref"] == "openaev finding f-1"
-    assert fields["label"] == "CVE CVE-2026-0001 on host-1"
+    # #3208: the CVE is named once, and the attached asset is evidence the scope gate reads.
+    assert fields["label"] == "CVE-2026-0001 on host-1"
+    assert fields["evidence"]["assets"] == ["host-1"]
     assert fields["evidence"]["platform_url"] == "https://aev.example"
 
 

@@ -594,6 +594,69 @@ async def repair_ctem_threat_packages(
     return result
 
 
+class FirstMeasurementRepair(BaseModel):
+    #: ``true`` (default) answers how many cases the fold would merge and writes nothing.
+    dry_run: bool = True
+    vertical: str | None = None
+
+
+#: Most fold passes one repair call runs (each folds up to ``FIRST_MEASUREMENT_MERGE_BATCH`` cases).
+FIRST_MEASUREMENT_REPAIR_PASSES = 20
+
+
+@router.post("/first-measurements/repair")
+async def repair_ctem_first_measurements(
+    body: FirstMeasurementRepair,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Fold the open first-measurement cases into one case per group now (#3202 reopened).
+
+    One-off repair, administrators: the fold the sweep runs
+    (``ctem_case_loop.merge_first_measurement_cases``), pass after pass under the vertical's
+    writer lock, so a board filled by a resync is cleaned without a purge. Only untouched
+    cases fold (per-asset cases, or roll-ups still ``new`` with no ticket); a case a person
+    triaged is kept. ``dry_run`` answers the counts and writes nothing.
+    """
+    _require_xtm_one()
+    from sqlalchemy import select
+
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_case_opening as case_opening
+
+    vertical = normalize_vertical(body.vertical or getattr(admin, "ctem_vertical", None))
+
+    async def first_measurement_cases() -> int:
+        rows = await db.execute(
+            select(CtemCase).where(
+                CtemCase.vertical == vertical,
+                CtemCase.state.in_(OPEN_STATES),
+                CtemCase.trigger_path == "control_decay",
+            )
+        )
+        return sum(1 for c in rows.scalars() if loop.is_first_measurement_case(c))
+
+    await case_opening.hold_vertical_lock(db, vertical)
+    before = await first_measurement_cases()
+    events = loop.PendingEvents()
+    merged = 0
+    for _ in range(FIRST_MEASUREMENT_REPAIR_PASSES):
+        folded = await loop.merge_first_measurement_cases(db, vertical=vertical, events=events)
+        await db.flush()
+        merged += folded
+        if not folded:
+            break
+    after = await first_measurement_cases()
+    if body.dry_run:
+        # The fold ran in this transaction only: rolled back, nothing written, no event published.
+        await db.rollback()
+    else:
+        await db.commit()
+        await loop.publish_pending(events)
+    return {"vertical": vertical, "dry_run": body.dry_run, "before": before, "merged": merged, "after": after}
+
+
 #: One on-demand recompute per user per window (design section 4.3).
 RECOMPUTE_WINDOW_SECONDS = 60
 
@@ -807,9 +870,15 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         audit = await case_audit_view.audit_trail(db, rendered.get("history") or [], viewer_id=viewer_id)
         # One resolved decision record per gate (#1518): the decision row joined with the gate events;
         # the waiting gate events of the history carry the same record in ``answer``.
-        gate_records = await case_gates_view.gate_records(db, str(case.id), audit["history"], viewer_id=viewer_id)
+        # The case's open decision keys, read once for both reads below (#3164).
+        from app.services import ctem_gate_order
+
+        open_keys = await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+        gate_records = await case_gates_view.gate_records(
+            db, str(case.id), audit["history"], viewer_id=viewer_id, open_keys=open_keys
+        )
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
-        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id)
+        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
     return {**audit, "gates": gate_records, "other_decisions": others}
 
 

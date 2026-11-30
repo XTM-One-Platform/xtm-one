@@ -22,6 +22,7 @@ import logging
 import time
 import uuid
 import zipfile
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -62,6 +63,7 @@ from app.api.v1.helpers import (
     parse_path_id,
     parse_uuid,
     require_admin_for_company_managed,
+    user_visible_filter,
     user_visible_query,
     validation_detail,
     wants_access_restriction,
@@ -178,7 +180,9 @@ from app.services.evaluation.launch import (
     check_launchable,
     check_models_served,
     check_runs_served,
+    check_runs_subjects_visible,
     family_gate_error,
+    hidden_subjects,
     plan_launch,
 )
 from app.services.evaluation.metric_package import (
@@ -370,6 +374,46 @@ def _unavailable_model_warnings(response: dict) -> list[str]:
         f"Model {mid} is kept but cannot run: no provider you can use offers it"
         for mid in response["unavailable_model_ids"]
     ]
+
+
+#: Why an evaluation may not take an agent or flow its owner cannot see.
+SUBJECT_NOT_VISIBLE_TO_OWNER = (
+    "An evaluation runs only its owner's own agents and flows, those shared with them "
+    "and company-managed ones: its owner cannot see one of these."
+)
+
+#: Why a Platform Health evaluation is not copied.
+SANDBOX_SUBJECT_NOT_COPIED = (
+    "A Platform Health evaluation runs Platform Health's own sandbox copies of its agents, "
+    "which no one else may run: it cannot be copied. Create an evaluation of the agents themselves."
+)
+
+
+async def _refuse_hidden_subjects(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    agent_ids: Iterable[uuid.UUID] = (),
+    flow_ids: Iterable[uuid.UUID] = (),
+) -> None:
+    """422, naming them, when an evaluation run as *owner_id* would link an
+    agent or flow outside that person's three tiers (``hidden_subjects``).
+    The caller passes the evaluation's owner, else - an ownerless one - the
+    person linking: no one adds an agent they could not evaluate themselves."""
+    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    if names:
+        raise HTTPException(
+            status_code=422, detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(names)}."
+        )
+
+
+async def _require_runs_subjects_visible(db: AsyncSession, evaluation, runs) -> None:
+    """409 when a launch copying *runs* would run an agent or flow the
+    evaluation's owner cannot see (``check_runs_subjects_visible``)."""
+    try:
+        await check_runs_subjects_visible(db, evaluation, runs)
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
 
 
 async def _require_launchable(db: AsyncSession, evaluation) -> None:
@@ -2451,6 +2495,7 @@ async def replay_run(
     _refuse_comparison_runs([original])
     _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
+    await _require_runs_subjects_visible(db, evaluation, [original])
     # A saved model no provider would answer is refused up front, as the Run
     # button does, instead of a run created to fail.
     try:
@@ -2948,15 +2993,27 @@ async def list_all_agents_for_evaluations(
     exclude_ids: str | None = Query(
         None, description="Comma-separated agent IDs to exclude"
     ),
-    _user: User = Depends(require_admin),
+    evaluation_id: str | None = Query(None, description="The evaluation edited: its owner's agents"),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Search agents across the platform (admin-only, no per-user filtering).
+    """Search the agents an evaluation may run, for the evaluation agent pickers.
 
-    Used by the evaluation agent pickers so admins can benchmark any agent,
-    whoever owns it. Results are limited (default 10, max 50) and can be
-    filtered by a search term and an exclusion list.
+    Its owner's three tiers, with no admin bypass (``hidden_subjects``):
+    their own agents, those shared with them and company-managed ones - the
+    rule ``POST /{id}/agents`` applies. With *evaluation_id*, that
+    evaluation's owner (the caller for an ownerless one); without, the
+    caller, who owns the evaluation being created. Results are limited
+    (default 10, max 50) and can be filtered by a search term and an
+    exclusion list.
     """
+    picker_user_id = user.id
+    if evaluation_id:
+        edited = await _get_user_evaluation(
+            db, user.id, evaluation_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
+        )
+        picker_user_id = edited.user_id or user.id
+    user_group_ids = await get_user_group_ids(db, picker_user_id)
     query = select(
         Agent.id,
         Agent.name,
@@ -2964,7 +3021,11 @@ async def list_all_agents_for_evaluations(
         Agent.icon,
         Agent.is_company_managed,
         Agent.enabled,
-    ).where(Agent.enabled.is_(True), hidden_rows_excluded(Agent))
+    ).where(
+        Agent.enabled.is_(True),
+        hidden_rows_excluded(Agent),
+        user_visible_filter(Agent, picker_user_id, user_group_ids),
+    )
 
     if search:
         q = f"%{search.strip()}%"
@@ -3078,8 +3139,9 @@ async def create_evaluation(
     await db.flush()
 
     if body.agent_ids:
-        for aid_str in body.agent_ids:
-            aid = parse_uuid(aid_str, label="Agent ID")
+        agent_uuids = [parse_uuid(aid_str, label="Agent ID") for aid_str in body.agent_ids]
+        await _refuse_hidden_subjects(db, user.id, agent_ids=agent_uuids)
+        for aid in agent_uuids:
             db.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=aid))
 
     # Per-agent prediction extractors, validated against the family and
@@ -3166,21 +3228,42 @@ async def copy_evaluation(
     db.add(copy)
     await db.flush()
 
-    # Each agent with its extractor, tags and baseline flag in this evaluation.
-    for link in await load_evaluation_agents(db, source.id):
+    # Each agent with its extractor, tags and baseline flag in this evaluation,
+    # and each flow subject, which takes no extractor.
+    agent_links = await load_evaluation_agents(db, source.id)
+    flow_links = list(
+        (
+            await db.execute(
+                select(EvaluationAgent).where(
+                    EvaluationAgent.evaluation_id == source.id, EvaluationAgent.flow_id.is_not(None)
+                )
+            )
+        ).scalars()
+    )
+    # A Platform Health evaluation runs its sandbox copies (agents and flows),
+    # which no one else may run.
+    for model, ids in (
+        (Agent, [link.agent_id for link in agent_links if link.agent_id is not None]),
+        (Flow, [link.flow_id for link in flow_links if link.flow_id is not None]),
+    ):
+        if ids and await db.scalar(
+            select(func.count()).select_from(model).where(model.id.in_(ids), model.is_sandbox.is_(True))
+        ):
+            raise HTTPException(status_code=422, detail=SANDBOX_SUBJECT_NOT_COPIED)
+    # The copy runs as its new owner: every subject must be one they may evaluate.
+    await _refuse_hidden_subjects(
+        db,
+        user.id,
+        agent_ids=[link.agent_id for link in agent_links if link.agent_id is not None],
+        flow_ids=[link.flow_id for link in flow_links if link.flow_id is not None],
+    )
+    for link in agent_links:
         db.add(
             EvaluationAgent(
                 evaluation_id=copy.id, agent_id=link.agent_id, **evaluation_agent_settings(link)
             )
         )
-    # And each flow subject (#8257), which takes no extractor.
-    for flow_link in (
-        await db.execute(
-            select(EvaluationAgent).where(
-                EvaluationAgent.evaluation_id == source.id, EvaluationAgent.flow_id.is_not(None)
-            )
-        )
-    ).scalars():
+    for flow_link in flow_links:
         db.add(EvaluationAgent(evaluation_id=copy.id, flow_id=flow_link.flow_id, **evaluation_agent_settings(flow_link)))
     # And each external subject (#2508): the copy's own, as the evaluation defines it.
     for external_link, source_subject in (
@@ -4550,8 +4633,11 @@ async def add_agents(
     )
     require_admin_for_company_managed(evaluation, user)
 
-    for aid_str in body.agent_ids:
-        aid = parse_uuid(aid_str, label="Agent ID")
+    agent_uuids = [parse_uuid(aid_str, label="Agent ID") for aid_str in body.agent_ids]
+    # An ownerless evaluation (Platform Health's, a seeded one) takes only
+    # agents the person adding them may evaluate themselves.
+    await _refuse_hidden_subjects(db, evaluation.user_id or user.id, agent_ids=agent_uuids)
+    for aid in agent_uuids:
         existing = await db.execute(
             select(EvaluationAgent).where(
                 EvaluationAgent.evaluation_id == evaluation.id,
@@ -5340,6 +5426,7 @@ async def trigger_evaluation_from_runs(
         )
     _refuse_comparison_runs(baseline_runs)
     _refuse_imported_runs(baseline_runs)
+    await _require_runs_subjects_visible(db, evaluation, baseline_runs)
 
     # Every saved model no provider would answer, refused up front as the Run
     # button does.

@@ -19,9 +19,13 @@
  * one must not pull its page into the entry bundle.
  */
 import type { ReactNode } from "react";
-import { Boxes, Database, FileCode2, Gauge, KeyRound, ShieldAlert, type LucideIcon } from "lucide-react";
+import { Boxes, Database, FileCode2, FolderKanban, Gauge, KeyRound, ShieldAlert, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { Integration } from "@/types";
 import {
+  AbliterationModelsTab,
+  AbliterationPoliciesTab,
+  AbliterationProjectsTab,
+  AbliterationUsageTab,
   LMStudioModelsTab,
   LMStudioPlatformProviderCard,
   NovaRulesTab,
@@ -115,6 +119,39 @@ export const PROVIDER_EXTRA_TABS: Record<string, ProviderExtraTab[]> = {
       icon: KeyRound,
       visible: integrationManagersOnly,
       render: (integration) => <OpenRouterKeysTab integration={integration} />,
+    },
+  ],
+  // The Abliteration console: the organization's balance, spend limits, costs
+  // and usage, its projects and their API keys, its policies, the models of the
+  // Project API key. Every route is for the people who manage the integration.
+  abliteration: [
+    {
+      key: "usage",
+      label: "Usage",
+      icon: Gauge,
+      visible: integrationManagersOnly,
+      render: (integration) => <AbliterationUsageTab integration={integration} />,
+    },
+    {
+      key: "projects",
+      label: "Projects",
+      icon: FolderKanban,
+      visible: integrationManagersOnly,
+      render: (integration) => <AbliterationProjectsTab integration={integration} />,
+    },
+    {
+      key: "policies",
+      label: "Policies",
+      icon: ShieldCheck,
+      visible: integrationManagersOnly,
+      render: (integration) => <AbliterationPoliciesTab integration={integration} />,
+    },
+    {
+      key: "models",
+      label: "Models",
+      icon: Boxes,
+      visible: integrationManagersOnly,
+      render: (integration) => <AbliterationModelsTab integration={integration} />,
     },
   ],
   // The Postgres role a Supabase integration's data calls log in as, chosen

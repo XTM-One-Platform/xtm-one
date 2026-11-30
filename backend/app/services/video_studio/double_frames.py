@@ -42,7 +42,9 @@ of two take frames (a scroll step, a page swap, a cut) is still judged.
 
 A run of such frames is one ``double_image`` finding with its time, its scene and the frame at its strongest blend,
 outside every blended transition, every declared transition in and the video's own fades; three frames of the
-same scene are compared, never across a cut.
+same scene are compared, never across a cut. A frame repeating the one before it (a 30 fps take in a 60 fps render
+shows each take frame twice) is folded into it: a frame is judged against the distinct pictures around it, the take's
+rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204).
 """
 
 from __future__ import annotations
@@ -82,6 +84,9 @@ DRIFT_PIXELS = 6.0
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
+#: The mean grey difference under which a frame is the picture before it shown again: a render at twice its take's
+#: rate shows each take frame on two frames (0.1 and less between them), while a page step reads 1 and more (#3204).
+REPEAT_LEVELS = 0.5
 #: Two double frames with at most this many watch frames between them are one run, one finding.
 RUN_GAP = 1
 #: What to change for a double image.
@@ -256,20 +261,29 @@ class DoubleWatch:
     excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
-    _kept: list[tuple[int, Any, Any]] = field(default_factory=list)
+    #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
+    #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
+    _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
 
     def feed(self, frame: Any, count: int, scene: dict) -> None:
         if scene.get("type") not in READ_TYPES:
             self._kept.clear()
             return
         scene_id = scene.get("id")
-        if self._kept and (self._kept[-1][0] != count - 1 or self._kept[-1][1] != scene_id):
+        if self._kept and (self._kept[-1][1] != count - 1 or self._kept[-1][2] != scene_id):
             # A frame not read, or another scene: never compared across it.
             self._kept.clear()
-        self._kept.append((count, scene_id, np.asarray(frame, dtype=np.float32)))
+        picture = np.asarray(frame, dtype=np.float32)
+        if self._kept and _repeats(self._kept[-1][3], picture):
+            # The same picture again: the render shows one take frame on several of its frames. A frame is judged
+            # against the distinct pictures around it, never against its own repeat (#3204).
+            first, _, kept_id, kept = self._kept[-1]
+            self._kept[-1] = (first, count, kept_id, kept)
+            return
+        self._kept.append((count, count, scene_id, picture))
         if len(self._kept) < 3:
             return
-        (_, _, before), (middle, _, current), (_, _, after) = self._kept[-3:]
+        (_, _, _, before), (middle, _, _, current), (_, _, _, after) = self._kept[-3:]
         del self._kept[0]
         read = read_blend(before, current, after)
         if read is None:
@@ -300,6 +314,13 @@ class DoubleWatch:
     def kept_excused(self, at: int) -> list[list[Any]]:
         """The frames excused before watch frame *at* (a checkpoint's)."""
         return [item for item in self.excused if item[0] < at]
+
+
+def _repeats(kept: Any, picture: Any) -> bool:
+    """Whether *picture* is *kept* shown again (under :data:`REPEAT_LEVELS` of mean grey difference)."""
+    if kept.shape != picture.shape:
+        return False
+    return float(np.abs(picture - kept).mean()) < REPEAT_LEVELS
 
 
 def excused(

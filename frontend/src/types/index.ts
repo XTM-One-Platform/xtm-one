@@ -1567,9 +1567,19 @@ export interface ProviderCatalogVariant {
   setup_guide?: SetupGuide | null;
 }
 
+/** The dashboard an integration provider ships (`dashboard_integration_packs`). */
+interface ShippedIntegrationDashboard {
+  title: string | null;
+  description: string | null;
+  visualization_count: number;
+  tools: string[];
+}
+
 export interface ProviderCatalogItem {
   provider: string;
   name: string;
+  /** The ready-made dashboard the provider ships, created from one of its integrations in the Dashboard Studio. */
+  shipped_dashboard?: ShippedIntegrationDashboard | null;
   category: "integration" | "channel";
   integration_category: string;
   auth_type: string;
@@ -13372,6 +13382,131 @@ export interface FlowActivateResult {
 }
 
 // ── OpenRouter console (`/integrations/:id/openrouter/...`) ─────────────────
+
+// --- Abliteration console (`/integrations/:id/abliteration/...`) ---
+
+/** A part of the Abliteration console the API refused (a missing Admin API key permission names it). */
+export interface AbliterationConsoleError {
+  code: string;
+  message: string;
+}
+
+export type AbliterationStanding = "good" | "payment_required" | "past_due" | "blocked";
+
+export interface AbliterationSpendLimit {
+  scope: "organization" | "project" | null;
+  project_id: string | null;
+  amount_usd: number | null;
+  period: string;
+  status: string | null;
+  alert_threshold_percent: number | null;
+  updated_at: string | null;
+}
+
+export interface AbliterationOverview {
+  organization: { id: string | null; name: string | null; created_at: string | null } | null;
+  organization_error: AbliterationConsoleError | null;
+  balance: { available_usd: number; reserved_usd: number; owed_usd: number; standing_status: AbliterationStanding | null } | null;
+  balance_error: AbliterationConsoleError | null;
+  spend_limit: AbliterationSpendLimit | null;
+  spend_limit_error: AbliterationConsoleError | null;
+  month_to_date_usd: number | null;
+  month_to_date_error: AbliterationConsoleError | null;
+  credits: { total_credits_usd: number; total_usage_usd: number; remaining_usd: number } | null;
+  credits_error: AbliterationConsoleError | null;
+  has_project_key: boolean;
+  can_manage_account: boolean;
+}
+
+export interface AbliterationSeries {
+  name: string;
+  points: { x: string; y: number }[];
+}
+
+export type AbliterationCostGroup = "total" | "project" | "line_item";
+
+export interface AbliterationCosts {
+  days: number;
+  group_by: AbliterationCostGroup;
+  total_usd: number;
+  series: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationUsageRow {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AbliterationUsage {
+  days: number;
+  total_requests: number;
+  total_input_tokens: number;
+  total_cached_input_tokens: number;
+  total_output_tokens: number;
+  rows: AbliterationUsageRow[];
+  daily: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationProject {
+  id: string;
+  name: string | null;
+  status: "active" | "archived" | "suspended" | null;
+  created_at: string | null;
+  archived_at: string | null;
+  spend_limit: AbliterationSpendLimit | null;
+  cost_usd: number;
+}
+
+export interface AbliterationProjects {
+  days: number;
+  projects: AbliterationProject[];
+  truncated: boolean;
+  limits_error: AbliterationConsoleError | null;
+  costs_error: AbliterationConsoleError | null;
+}
+
+export interface AbliterationApiKey {
+  id: string;
+  name: string | null;
+  redacted_value: string | null;
+  status: "active" | "revoked" | "expired" | "suspended" | null;
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  permissions: string[];
+  project_id: string | null;
+  project_name: string | null;
+}
+
+export interface AbliterationPolicy {
+  id: string;
+  name: string | null;
+  description: string | null;
+  state: "draft" | "monitoring" | "enforcing" | "paused" | null;
+  current_version: number | null;
+  has_unpublished_changes: boolean;
+  updated_at: string | null;
+}
+
+export interface AbliterationModel {
+  id: string;
+  name: string | null;
+  context_length: number | null;
+  max_output_length: number | null;
+  input_modalities: string[];
+  supported_features: string[];
+  prompt_per_million: number | null;
+  completion_per_million: number | null;
+  cached_input_per_million: number | null;
+  is_ready: boolean;
+  available: boolean;
+}
 
 export type OpenRouterLimitReset = "daily" | "weekly" | "monthly";
 

@@ -79,6 +79,21 @@ Its three pages, tabs of the integration shown to the people who manage it:
 
 The integration's `Overview` says whether the platform runs on it: the provider it feeds and its models, or, for an administrator, what is missing and a link to the `Models` page that creates it. Adding an OpenRouter provider in `Settings > AI Models` while a company-managed OpenRouter integration holding its API key feeds none points there too, so the key is not entered a second time.
 
+### Abliteration
+
+The Abliteration integration connects an Abliteration organization - OpenAI- and Anthropic-compatible models with policies you control. It takes an **Admin API key** (Abliteration Console > Admin API keys), the organization's management credential, and optionally a **Project API key** (`ak_...`), which runs models and lists them but is refused on the Administration API. An Admin API key carries explicit permissions: grant `billing:read` for the usage and the dashboard, and the others for the tabs you use (`spend_limits:read` / `:write`, `projects:read`, `project_api_keys:read` / `:create` / `:revoke`, `policies:read`). A part of a page the key may not read says which permission is missing. `Test connection` checks both keys.
+
+For the people who manage the integration, it adds:
+
+- `Usage` - the organization's prepaid balance and standing, what it spent this month against its monthly spend limit (set, changed or removed here), the cost per day over 7, 30 or 90 days (in total, per project or per line item) and the requests and tokens per model.
+- `Projects` - each project with its cost over the last 30 days and its own monthly spend limit, and, for the project you pick, its API keys: create one (shown once, never stored by the platform) or revoke one.
+- `Policies` - the organization's policies and their state (draft, monitoring, enforcing, paused). They are written, tested and published in the Abliteration Console.
+- `Models` - the models the Project API key may use, with their price per million tokens and context window.
+
+Creating and revoking keys and changing spend limits is for the holder of the account: an administrator for a company-managed integration, its owner otherwise. Each change is recorded in the audit log.
+
+The integration also ships a ready-made **dashboard**: on its `Overview`, `Create in the Dashboard Studio` makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
+
 ### LM Studio
 
 The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave `Route through relay` on `Direct`: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see [Relays](relays.md)). It takes the **server URL** as the platform, or the relay, reaches it (for example `http://gpu-host:1234`, or `http://host.docker.internal:1234` for an LM Studio running on the machine that hosts the platform's containers; a `/v1` suffix is removed) and, only when *Require Authentication* is on in LM Studio's server settings, an **API token** (masked, never shown again). The integration is connected as soon as its server URL is set. `Test Connection` lists the server's models, on the integration's route.

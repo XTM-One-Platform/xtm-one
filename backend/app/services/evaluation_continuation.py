@@ -661,14 +661,13 @@ async def process_resume_episode(db: AsyncSession, *, episode_id: str) -> None:
     # longer run it closes the episode, as a callback error does.
     from app.services.evaluation.launch import owner_refusal
 
+    paused_run = (await db.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one_or_none()
     evaluation = (
-        await db.execute(
-            select(Evaluation).join(EvaluationRun, EvaluationRun.evaluation_id == Evaluation.id).where(
-                EvaluationRun.id == run_id
-            )
-        )
-    ).scalar_one_or_none()
-    refused = await owner_refusal(db, evaluation) if evaluation is not None else None
+        (await db.execute(select(Evaluation).where(Evaluation.id == paused_run.evaluation_id))).scalar_one_or_none()
+        if paused_run is not None
+        else None
+    )
+    refused = await owner_refusal(db, evaluation, run=paused_run) if evaluation is not None else None
     if refused is not None:
         callback_error = refused
 
