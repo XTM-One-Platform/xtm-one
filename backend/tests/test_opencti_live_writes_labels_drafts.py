@@ -419,7 +419,16 @@ def _drafts():
             store[variables["id"]]["draft_status"] = "validated"
             return {"data": {"draftWorkspaceValidate": {"id": "work-1"}}}, 200
         if "draftWorkspaces" in query:
-            nodes = [d for d in store.values() if d["draft_status"] == "open"]
+            wanted = {
+                v
+                for f in (variables.get("filters") or {}).get("filters") or []
+                if f["key"] == "draft_status"
+                for v in f["values"]
+            }
+            search = (variables.get("search") or "").lower()
+            nodes = [
+                d for d in store.values() if (not wanted or d["draft_status"] in wanted) and search in d["name"].lower()
+            ]
             return {"data": {"draftWorkspaces": {"edges": [{"node": n} for n in nodes]}}}, 200
         if "draftWorkspace(" in query:
             return {"data": {"draftWorkspace": store.get(variables.get("id"))}}, 200
@@ -442,10 +451,86 @@ async def test_create_then_delete_a_draft_of_this_run():
         ],
         _drafts(),
     )
-    assert results[1] == "✅ Draft 'Config' (`d-2`) deleted: it no longer exists in OpenCTI."
+    assert results[1] == (
+        "✅ Draft 'Config' (`d-2`, status `open` before deletion) deleted: it no longer exists in OpenCTI."
+    )
     assert "d-2" not in results[2]
     deletes = [d for d, q, _v in sent if "draftWorkspaceDelete" in q]
     assert deletes == [""], "the deletion carries an empty draft header: the live graph"
+
+
+def _drafts_with_a_validated_one():
+    answer = _drafts()
+    answer(
+        {},
+        "draftWorkspaceAdd",
+        {"input": {"name": "CTEM package"}},
+    )  # d-2, open
+    answer({}, "draftWorkspaceValidate", {"id": "d-2"})  # d-2 now validated
+    return answer
+
+
+@pytest.mark.asyncio
+async def test_list_drafts_reads_a_status_and_answers_status_creator_and_date():
+    executor, _ = _build()
+    sent, results = await _drive(
+        executor,
+        [
+            ("list_opencti_drafts", {}),
+            ("list_opencti_drafts", {"status": "all"}),
+            ("list_opencti_drafts", {"status": "validated", "search": "ctem"}),
+            ("list_opencti_drafts", {"status": "locked"}),
+        ],
+        _drafts_with_a_validated_one(),
+    )
+    default, every, validated, refused = results
+    assert "d-old" in default and "d-2" not in default, "the default still lists open drafts only"
+    assert "status: open" in default
+    assert "d-old" in every and "d-2" in every
+    assert "status: validated" in every and "creator: unknown" in every
+    assert "d-2" in validated and "d-old" not in validated
+    assert refused.startswith("Error: `status` must be one of open, validated, all")
+    lists = [v for _d, q, v in sent if "draftWorkspaces" in q]
+    assert len(lists) == 3, "an unknown status is refused before any request"
+    assert lists[0]["filters"]["filters"] == [{"key": "draft_status", "values": ["open"]}]
+    assert lists[1]["filters"]["filters"] == []
+    assert lists[2]["search"] == "ctem"
+
+
+@pytest.mark.asyncio
+async def test_list_drafts_names_creator_and_creation_date():
+    def answer(headers, query, variables):
+        node = {
+            "id": "d-7",
+            "name": "Package",
+            "draft_status": "validated",
+            "created_at": "2026-11-29T10:00:00.000Z",
+            "creators": [{"id": "u-1", "name": "analyst@example.com"}],
+        }
+        return {"data": {"draftWorkspaces": {"edges": [{"node": node}]}}}, 200
+
+    executor, _ = _build()
+    _sent, results = await _drive(executor, [("list_opencti_drafts", {"status": "all"})], answer)
+    assert "status: validated, creator: analyst@example.com, created: 2026-11-29T10:00:00.000Z" in results[0]
+
+
+@pytest.mark.asyncio
+async def test_live_writes_delete_a_validated_draft_and_read_it_back_gone():
+    executor, _ = _build(live_writes=True)
+    sent, results = await _drive(
+        executor,
+        [
+            ("delete_opencti_draft", {"draft_id": "d-2"}),
+            ("list_opencti_drafts", {"status": "all"}),
+        ],
+        _drafts_with_a_validated_one(),
+    )
+    assert results[0] == (
+        "✅ Draft 'CTEM package' (`d-2`, status `validated` before deletion) deleted: it no longer exists in OpenCTI."
+    ), results[0]
+    assert "d-2" not in results[1]
+    reads = [v for _d, q, v in sent if "draftWorkspace(" in q]
+    assert len(reads) == 2, "read before and read back after the deletion"
 
 
 @pytest.mark.asyncio
@@ -524,7 +609,7 @@ async def test_live_writes_deletes_any_draft_and_validates_one():
     assert results[1].startswith("✅ Draft 'Staged' (`d-2`) validated: status `validated`"), results[1]
     assert "work-1" in results[1]
     assert "cannot be validated again" in results[2]
-    assert results[3].startswith("✅ Draft 'Old one' (`d-old`) deleted")
+    assert results[3].startswith("✅ Draft 'Old one' (`d-old`, status `open` before deletion) deleted")
 
 
 def test_validating_a_draft_is_a_write_that_asks_for_approval():
