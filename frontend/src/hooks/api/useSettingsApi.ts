@@ -304,7 +304,7 @@ export function useVideoModelStatus(enabled: boolean) {
   });
 }
 
-/** The image and speech models generation runs on: asked only while a card has none saved, since resolving may ask the gateway. */
+/** The image, speech and fallback models in use: asked only while a card has none saved, since resolving may ask the gateway. */
 export function useMediaModelsInUse(enabled: boolean) {
   return useQuery<MediaModelsInUse>({
     queryKey: ["media-models-in-use"],
@@ -428,8 +428,8 @@ export function useUpdateGeneralAssistantConfig() {
       api.put<GeneralAssistantConfig>("/settings/general-assistant", data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["general-assistant-config"] });
-      // An image or speech change drops it, so a model just cleared never shows the cached answer that named it.
-      if (Object.entries(variables).some(([key, value]) => value !== undefined && /^(image|speech)_/.test(key))) {
+      // An image, speech or fallback change drops it, so a model just cleared never shows the cached answer that named it.
+      if (Object.entries(variables).some(([key, value]) => value !== undefined && /^(image|speech|fallback)_/.test(key))) {
         qc.removeQueries({ queryKey: ["media-models-in-use"] });
       }
       if (variables.agent_default_model !== undefined) {

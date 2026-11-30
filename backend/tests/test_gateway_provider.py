@@ -1867,6 +1867,18 @@ class TestListedDefaults:
         assert await provider.marked_default_model("speech") is None
 
     @pytest.mark.asyncio
+    async def test_the_fallback_slot_needs_a_chat_model(self):
+        """#2596: ``fallback`` is a slot, not a type; the entry must declare ``chat``."""
+        provider = _listing_provider(
+            {"id": "gpt-image-2", "types": ["image"], "default_for": ["fallback"]},
+            {"id": "gpt-6-mini", "types": ["chat"], "default_for": ["fallback"]},
+        )
+        assert await provider.marked_default_model("fallback") == "gpt-6-mini"
+        assert await provider.marked_default_model("chat") is None
+        untyped = _listing_provider({"id": "gpt-6-mini", "default_for": ["fallback"]})
+        assert await untyped.marked_default_model("fallback") is None
+
+    @pytest.mark.asyncio
     async def test_the_old_default_flag_is_not_read(self):
         provider = _listing_provider(
             {"id": "gpt-image-2", "types": ["image"], "default": True},

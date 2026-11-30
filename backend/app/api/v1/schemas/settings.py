@@ -622,10 +622,12 @@ class AvailableModelItem(BaseModel):
 
 
 class MediaModelsInUse(BaseModel):
-    """The image and speech models generation runs on for the caller; ``None`` when none can."""
+    """The image and speech models generation runs on for the caller, and the chat fallback
+    model failover tries first (#2596); ``None`` when none can."""
 
     image: AvailableModelItem | None = None
     speech: AvailableModelItem | None = None
+    fallback: AvailableModelItem | None = None
 
 
 # Why a provider that lists its decision models offered what it did:
