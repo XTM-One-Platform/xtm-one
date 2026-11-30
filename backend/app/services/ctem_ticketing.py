@@ -1713,7 +1713,7 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     row = await oc.current_version(db)
     integration = ""
     if row is not None:
-        target = getattr(oc.parse_profile(row.profile), "ticketing", None)
+        target = getattr(oc.cached_profile(row), "ticketing", None)
         integration = (getattr(target, "integration", "") or "").strip()
     if not integration:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
