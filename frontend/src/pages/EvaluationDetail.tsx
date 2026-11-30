@@ -1350,7 +1350,7 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
                         aria-busy={resumeRuns.isPending || undefined}
                         onClick={() => handleResumeBatch(resumableRunIds(batch.runs))}
                       >
-                        {resumeRuns.isPending ? <Spinner size="sm" tone="inherit" /> : <Play className="h-3.5 w-3.5" />}
+                        {resumeRuns.isPending ? <Spinner size="sm" tone="inherit" label={t_i18n("Resuming...")} /> : <Play className="h-3.5 w-3.5" />}
                       </button>
                     </Tip>
                   )}
