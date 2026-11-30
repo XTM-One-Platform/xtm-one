@@ -466,19 +466,23 @@ def sharpness(before: Any, frame: Any, after: Any) -> float | None:
 async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: float) -> int:
     """Read each hit of *watch* again at the render's own size (*read*, the MP4 at *fps*; *watch* read it at
     *rate*): a frame drawing :data:`SHARP_ONE` or more of its neighbours' detail is one sharp picture, moved from its
-    hits to its excused frames (:data:`SHARP_PICTURE`). At most :data:`MAX_CONFIRMED` hits are read; a hit whose frames
-    cannot be read stays a hit. Returns how many were excused."""
+    hits to its excused frames (:data:`SHARP_PICTURE`). A hit restored from a checkpoint with no neighbours kept is
+    read between the watch frames on either side of it. At most :data:`MAX_CONFIRMED` hits are read; a hit whose
+    frames cannot be read stays a hit. Returns how many were excused."""
     scale = max(float(fps), 1.0) / max(float(rate), 1.0)
 
     def number(count: int) -> int:
         return round(count * scale)
 
-    chosen = [hit for hit in watch.hits if int(hit[0]) in watch.around][:MAX_CONFIRMED]
+    def neighbours(middle: int) -> tuple[int, int]:
+        # A hit kept by a watch of an older release, resumed from its checkpoint, carries no neighbours: the watch
+        # frames on either side of it are the distinct pictures around it, its rate the take's or under (#3204).
+        return watch.around.get(middle) or (middle - 1, middle + 1)
+
+    chosen = [hit for hit in watch.hits if int(hit[0]) > 0][:MAX_CONFIRMED]
     if not chosen:
         return 0
-    wanted = sorted(
-        {number(c) for hit in chosen for c in (watch.around[int(hit[0])][0], int(hit[0]), watch.around[int(hit[0])][1])}
-    )
+    wanted = sorted({number(c) for hit in chosen for c in (*neighbours(int(hit[0])), int(hit[0]))})
     try:
         pictures = await read(wanted)
     except asyncio.CancelledError:
@@ -489,7 +493,7 @@ async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: fl
     sharp: set[int] = set()
     for hit in chosen:
         middle = int(hit[0])
-        before, after = watch.around[middle]
+        before, after = neighbours(middle)
         frames = [pictures.get(number(c)) for c in (before, middle, after)]
         if any(picture is None for picture in frames):
             continue

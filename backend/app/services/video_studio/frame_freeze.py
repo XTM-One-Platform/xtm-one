@@ -740,6 +740,16 @@ class Checkpoint:
             logger.warning("Frozen-picture watch: its place not kept in %s: %s", self.path, exc)
 
 
+def checkpoint_key(drawn: str, *, fps: float, size: tuple[int, int], offset: float) -> str:
+    """The :attr:`Checkpoint.key` of a watch of the video encoded from *drawn* (``compositor.drawing_digest``) at
+    *fps*, *size* and *offset*, under this release's checks (``quality.QUALITY_REPORT_VERSION``): a watch kept by
+    another version of the checks is never resumed, its frames judged again by this one (a watch kept before its
+    double images kept their neighbours was never read again at full size, #3204)."""
+    from app.services.video_studio.quality import QUALITY_REPORT_VERSION
+
+    return f"{drawn}|{fps}|{size[0]}x{size[1]}|{offset}|v{QUALITY_REPORT_VERSION}"
+
+
 def _restore(
     kept: dict,
     watch: FreezeWatch,

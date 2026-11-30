@@ -218,8 +218,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
 #: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened). 68: each
 #: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
-#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again).
-QUALITY_REPORT_VERSION = 68
+#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again). 69:
+#: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
+#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed).
+QUALITY_REPORT_VERSION = 69
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
