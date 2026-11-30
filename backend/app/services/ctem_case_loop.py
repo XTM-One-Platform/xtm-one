@@ -129,6 +129,9 @@ class CaseFix:
     fixed_versions: dict[str, str] = field(default_factory=dict)
     #: Other spellings of the same key an open case may already hold (#2558): the signal joins it.
     aliases: tuple[str, ...] = ()
+    #: The ``upgrade:<repository>/<package>@`` (or ``upgrade:-/<package>@``) prefix of a dependency upgrade
+    #: (#3197): an open upgrade case of the same prefix is joined whatever fixed version it names.
+    family: str = ""
 
 
 @dataclass
@@ -187,20 +190,24 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     if kind == "patch" and package and fixed and repository:
         # A dependency alert on one repository (a Dependabot alert, #1331): the upgrade is
         # made in that repository, so the case keys and titles on it too.
+        family = f"upgrade:{_norm(repository)}/{_norm(package)}@"
         return CaseFix(
-            key=_bounded_key(f"upgrade:{_norm(repository)}/{_norm(package)}@{_norm(fixed)}"),
+            key=_bounded_key(f"{family}{_norm(fixed)}"),
             kind="upgrade",
             title=f"Upgrade {package} to {fixed} in {repository}"[:COLUMN_MAX],
             fixed_version=fixed,
+            family=family if len(family) < COLUMN_MAX else "",
         )
     if kind == "patch" and package and fixed:
         # A source that names the package and the version that fixes it (an Aikido dependency
         # issue, CTEM-25): the upgrade case keys and titles on that version.
+        family = f"upgrade:-/{_norm(package)}@"
         return CaseFix(
-            key=_bounded_key(f"upgrade:-/{_norm(package)}@{_norm(fixed)}"),
+            key=_bounded_key(f"{family}{_norm(fixed)}"),
             kind="upgrade",
             title=f"Upgrade {package} to {fixed}"[:COLUMN_MAX],
             fixed_version=fixed,
+            family=family if len(family) < COLUMN_MAX else "",
         )
     if signal.subject_kind == "software" and kind == "patch":
         legacy = _bounded_key(f"upgrade:-/{_norm(signal.subject_ref)}@latest")
@@ -582,6 +589,49 @@ async def _open_case_for_key(
     return None
 
 
+async def _open_case_for_family(
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, fix: CaseFix, *, now: datetime
+) -> CtemCase | None:
+    """The open upgrade case of *fix*'s repository and package under another fixed version, joined (#3197).
+
+    Two dependency alerts on one package of one repository that name different patched
+    versions are one fix: upgrading to the higher version fixes both. The case keeps every
+    key it receives, and its ``fixed_version`` and title move to the highest comparable
+    version (never lowered; a version that cannot be compared leaves them as they are).
+    ``None`` when *fix* has no family or no open case holds a key of it.
+    """
+    if not fix.family:
+        return None
+    from app.services.ctem_fixed_version import compare_versions, parse_version
+
+    for case in await _open_cases(db, organization_id, vertical):
+        if case.remediation_kind != "upgrade" or not any(k.startswith(fix.family) for k in case.keys or []):
+            continue
+        if fix.key not in (case.keys or []):
+            case.keys = [*(case.keys or []), fix.key]
+        held, offered = case.fixed_version or "", fix.fixed_version or ""
+        higher = compare_versions(offered, held)
+        if higher is None:
+            # Only a readable version replaces an unreadable one; an unreadable offer never moves the target.
+            higher = 1 if parse_version(offered) is not None and parse_version(held) is None else 0
+        if higher > 0:
+            case.fixed_version = offered
+            case.title = fix.title
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "retargeted",
+                    now,
+                    from_value=held[:COLUMN_MAX] or None,
+                    to_value=fix.key[:COLUMN_MAX],
+                    reason="a higher fixed version of the same package in the same repository (#3197)",
+                )
+            )
+        return case
+    return None
+
+
 def _case_products(case: Any) -> set[str]:
     """The folded product names an upgrade case stands for: its label, and each upgrade key's product (#2700)."""
     names = {_fold(getattr(case, "product_label", None))}
@@ -670,8 +720,13 @@ async def open_from_signal(
         return None
     severity, hours, scenarios = severity_of(decision)
     # #2558: the lookup and the insert under the key's lock, so two openings of one fix meet.
+    if fix.family:
+        # #3197: two fixed versions of one package in one repository meet on the family's lock first.
+        await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is None and fix.family:
+        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now)
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
