@@ -478,7 +478,7 @@ async def test_a_schedule_runs_only_agents_its_owner_can_see(caplog, fields, run
 
 
 async def test_the_run_button_checks_the_owner_not_who_presses_it():
-    from app.services.evaluation.launch import SUBJECT_NOT_VISIBLE
+    from app.services.evaluation.launch import subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -491,7 +491,10 @@ async def test_the_run_button_checks_the_owner_not_who_presses_it():
             with pytest.raises(HTTPException) as refused:
                 await evaluations_api.trigger_evaluation(evaluation_id=str(evaluation.id), body=None, user=other, db=s)
 
-        assert (refused.value.status_code, refused.value.detail) == (409, SUBJECT_NOT_VISIBLE)
+        assert (refused.value.status_code, refused.value.detail) == (
+            409,
+            subject_not_visible(["agent 'Colleague's agent'"]),
+        )
         assert await _runs(sm, evaluation.id) == []
     finally:
         await cleanup()
@@ -499,7 +502,7 @@ async def test_the_run_button_checks_the_owner_not_who_presses_it():
 
 async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
     from app.services import evaluation_engine as ee
-    from app.services.evaluation.launch import SUBJECT_NOT_VISIBLE
+    from app.services.evaluation.launch import subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -517,7 +520,11 @@ async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
             await ee.execute_evaluation_run(s, str(run.id))
 
         [stopped] = await _runs(sm, evaluation.id)
-        assert (stopped.status, stopped.error, stopped.completed_entries) == ("failed", SUBJECT_NOT_VISIBLE, 0)
+        assert (stopped.status, stopped.error, stopped.completed_entries) == (
+            "failed",
+            subject_not_visible(["agent 'Colleague's agent'"]),
+            0,
+        )
     finally:
         await cleanup()
 
@@ -534,7 +541,7 @@ async def test_the_agent_picker_lists_the_caller_s_own_shared_and_company_manage
             await _colleague_agent(s, colleague, name="Private")
             await s.commit()
             listed = await evaluations_api.list_all_agents_for_evaluations(
-                search=None, limit=50, exclude_ids=None, user=admin, db=s
+                search=None, limit=50, exclude_ids=None, evaluation_id=None, user=admin, db=s
             )
 
         assert sorted(a["name"] for a in listed) == ["Company", "Own", "Shared"]
@@ -602,5 +609,166 @@ async def test_a_copy_runs_as_its_new_owner_and_needs_every_agent_shared_with_th
                 await evaluations_api.copy_evaluation(evaluation_id=str(evaluation.id), user=other, db=s, _ai_gate=None)
 
         assert refused.value.status_code == 422
+    finally:
+        await cleanup()
+
+
+@pytest.mark.parametrize("endpoint", ["replay", "bulk_rerun"])
+async def test_a_rerun_of_a_run_whose_agent_its_owner_no_longer_sees_is_refused(endpoint):
+    """A past run may name an agent the evaluation no longer links: the
+    owner removed it, as the refusal says, then replays an old run of it."""
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            owner, _agent, evaluation = await _scheduled(s)
+            agent = await _colleague_agent(s, await _colleague(s), shared_user_ids=[str(owner.id)])
+            run = await _completed_run(s, evaluation, agent, "model-a")
+            agent.shared_user_ids = []
+            await s.commit()
+            if endpoint == "replay":
+                call = evaluations_api.replay_run(run_id=str(run.id), user=owner, db=s)
+            else:
+                call = evaluations_api.trigger_evaluation_from_runs(
+                    evaluation_id=str(evaluation.id),
+                    body=TriggerEvaluationFromRunsRequest(run_ids=[str(run.id)]),
+                    user=owner,
+                    db=s,
+                )
+            with pytest.raises(HTTPException) as refused:
+                await call
+
+        assert refused.value.status_code == 409
+        assert "agent 'Colleague's agent'" in refused.value.detail
+        assert len(await _runs(sm, evaluation.id)) == 1
+    finally:
+        await cleanup()
+
+
+async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running():
+    from app.services.evaluation.launch import owner_refusal, subject_not_visible
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            owner, kept, evaluation = await _scheduled(s)
+            lost = await _colleague_agent(s, await _colleague(s), shared_user_ids=[str(owner.id)])
+            s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=lost.id))
+            kept_run = await _completed_run(s, evaluation, kept, "model-a")
+            lost_run = await _completed_run(s, evaluation, lost, "model-a")
+            lost.shared_user_ids = []
+            await s.commit()
+
+            assert await owner_refusal(s, evaluation, run=kept_run) is None
+            assert await owner_refusal(s, evaluation, run=lost_run) == subject_not_visible(
+                ["agent 'Colleague's agent'"]
+            )
+            # A launch still runs every linked subject, so it stops.
+            assert await owner_refusal(s, evaluation) == subject_not_visible(["agent 'Colleague's agent'"])
+    finally:
+        await cleanup()
+
+
+async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
+    from app.models.flow import Flow
+    from app.services.evaluation.launch import owner_refusal, subject_not_visible
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            owner, _agent, evaluation = await _scheduled(s)
+            colleague = await _colleague(s)
+            flow = Flow(user_id=colleague.id, name="Colleague's flow", graph={"nodes": [], "edges": []})
+            s.add(flow)
+            await s.flush()
+            s.add(EvaluationAgent(evaluation_id=evaluation.id, flow_id=flow.id))
+            await s.commit()
+
+            assert await owner_refusal(s, evaluation) == subject_not_visible(["flow 'Colleague's flow'"])
+            flow.shared_user_ids = [str(owner.id)]
+            await s.commit()
+            assert await owner_refusal(s, evaluation) is None
+
+            other = await _colleague(s, role="admin", email="b@x.io")
+            await s.commit()
+            with pytest.raises(HTTPException) as refused:
+                await evaluations_api.copy_evaluation(evaluation_id=str(evaluation.id), user=other, db=s, _ai_gate=None)
+
+        assert refused.value.status_code == 422
+        assert "flow 'Colleague's flow'" in refused.value.detail
+    finally:
+        await cleanup()
+
+
+async def test_an_ownerless_evaluation_takes_only_agents_the_person_adding_them_can_see():
+    from app.api.v1.schemas.evaluation import AddAgentsRequest
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, _agent, evaluation = await _scheduled(s)
+            evaluation.user_id = None
+            colleague = await _colleague(s)
+            private = await _colleague_agent(s, colleague, name="Private")
+            shared = await _colleague_agent(s, colleague, name="Shared", shared_user_ids=[str(admin.id)])
+            await s.commit()
+            evaluation_id, shared_id = str(evaluation.id), shared.id
+            with pytest.raises(HTTPException) as refused:
+                await evaluations_api.add_agents(
+                    evaluation_id=str(evaluation.id),
+                    body=AddAgentsRequest(agent_ids=[str(private.id)]),
+                    user=admin,
+                    db=s,
+                    _ai_gate=None,
+                )
+            assert refused.value.status_code == 422
+            await evaluations_api.add_agents(
+                evaluation_id=evaluation_id,
+                body=AddAgentsRequest(agent_ids=[str(shared_id)]),
+                user=admin,
+                db=s,
+                _ai_gate=None,
+            )
+            linked = await s.scalar(
+                select(func.count()).select_from(EvaluationAgent).where(EvaluationAgent.agent_id == shared_id)
+            )
+            assert linked == 1
+    finally:
+        await cleanup()
+
+
+async def test_a_platform_health_evaluation_is_not_copied():
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, _agent, evaluation = await _scheduled(s)
+            sandbox = Agent(user_id=None, name="Sandbox copy", is_sandbox=True)
+            s.add(sandbox)
+            await s.flush()
+            s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=sandbox.id))
+            evaluation.user_id = None
+            await s.commit()
+            with pytest.raises(HTTPException) as refused:
+                await evaluations_api.copy_evaluation(evaluation_id=str(evaluation.id), user=admin, db=s, _ai_gate=None)
+
+        assert (refused.value.status_code, refused.value.detail) == (422, evaluations_api.SANDBOX_SUBJECT_NOT_COPIED)
+    finally:
+        await cleanup()
+
+
+async def test_the_picker_offers_what_the_edited_evaluation_s_owner_may_run():
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            owner, _agent, evaluation = await _scheduled(s)
+            other = await _colleague(s, role="admin", email="b@x.io")
+            colleague = await _colleague(s)
+            await _colleague_agent(s, colleague, name="Shared with the owner", shared_user_ids=[str(owner.id)])
+            await _colleague_agent(s, colleague, name="Shared with the editor", shared_user_ids=[str(other.id)])
+            await s.commit()
+            listed = await evaluations_api.list_all_agents_for_evaluations(
+                search="Shared", limit=50, exclude_ids=None, evaluation_id=str(evaluation.id), user=other, db=s
+            )
+
+        assert [a["name"] for a in listed] == ["Shared with the owner"]
     finally:
         await cleanup()

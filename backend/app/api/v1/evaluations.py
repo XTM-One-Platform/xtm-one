@@ -180,9 +180,10 @@ from app.services.evaluation.launch import (
     check_launchable,
     check_models_served,
     check_runs_served,
+    check_runs_subjects_visible,
     family_gate_error,
+    hidden_subjects,
     plan_launch,
-    subjects_hidden_from,
 )
 from app.services.evaluation.metric_package import (
     is_macro_key,
@@ -381,18 +382,38 @@ SUBJECT_NOT_VISIBLE_TO_OWNER = (
     "and company-managed ones: its owner cannot see one of these."
 )
 
+#: Why a Platform Health evaluation is not copied.
+SANDBOX_SUBJECT_NOT_COPIED = (
+    "A Platform Health evaluation runs Platform Health's own sandbox copies of its agents, "
+    "which no one else may run: it cannot be copied. Create an evaluation of the agents themselves."
+)
+
 
 async def _refuse_hidden_subjects(
     db: AsyncSession,
-    owner_id: uuid.UUID | None,
+    owner_id: uuid.UUID,
     *,
     agent_ids: Iterable[uuid.UUID] = (),
     flow_ids: Iterable[uuid.UUID] = (),
 ) -> None:
-    """422 when an evaluation owned by *owner_id* would link an agent or flow
-    outside its owner's three tiers. An ownerless evaluation is not checked."""
-    if owner_id is not None and await subjects_hidden_from(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids):
-        raise HTTPException(status_code=422, detail=SUBJECT_NOT_VISIBLE_TO_OWNER)
+    """422, naming them, when an evaluation run as *owner_id* would link an
+    agent or flow outside that person's three tiers (``hidden_subjects``).
+    The caller passes the evaluation's owner, else - an ownerless one - the
+    person linking: no one adds an agent they could not evaluate themselves."""
+    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    if names:
+        raise HTTPException(
+            status_code=422, detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(names)}."
+        )
+
+
+async def _require_runs_subjects_visible(db: AsyncSession, evaluation, runs) -> None:
+    """409 when a launch copying *runs* would run an agent or flow the
+    evaluation's owner cannot see (``check_runs_subjects_visible``)."""
+    try:
+        await check_runs_subjects_visible(db, evaluation, runs)
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
 
 
 async def _require_launchable(db: AsyncSession, evaluation) -> None:
@@ -2474,6 +2495,7 @@ async def replay_run(
     _refuse_comparison_runs([original])
     _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
+    await _require_runs_subjects_visible(db, evaluation, [original])
     # A saved model no provider would answer is refused up front, as the Run
     # button does, instead of a run created to fail.
     try:
@@ -2971,17 +2993,27 @@ async def list_all_agents_for_evaluations(
     exclude_ids: str | None = Query(
         None, description="Comma-separated agent IDs to exclude"
     ),
+    evaluation_id: str | None = Query(None, description="The evaluation edited: its owner's agents"),
     user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Search the agents the caller may evaluate, for the evaluation agent pickers.
+    """Search the agents an evaluation may run, for the evaluation agent pickers.
 
-    The caller's three tiers, with no admin bypass (``subjects_hidden_from``):
-    their own agents, those shared with them and company-managed ones.
-    Results are limited (default 10, max 50) and can be filtered by a search
-    term and an exclusion list.
+    Its owner's three tiers, with no admin bypass (``hidden_subjects``):
+    their own agents, those shared with them and company-managed ones - the
+    rule ``POST /{id}/agents`` applies. With *evaluation_id*, that
+    evaluation's owner (the caller for an ownerless one); without, the
+    caller, who owns the evaluation being created. Results are limited
+    (default 10, max 50) and can be filtered by a search term and an
+    exclusion list.
     """
-    user_group_ids = await get_user_group_ids(db, user.id)
+    picker_user_id = user.id
+    if evaluation_id:
+        edited = await _get_user_evaluation(
+            db, user.id, evaluation_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
+        )
+        picker_user_id = edited.user_id or user.id
+    user_group_ids = await get_user_group_ids(db, picker_user_id)
     query = select(
         Agent.id,
         Agent.name,
@@ -2992,7 +3024,7 @@ async def list_all_agents_for_evaluations(
     ).where(
         Agent.enabled.is_(True),
         hidden_rows_excluded(Agent),
-        user_visible_filter(Agent, user.id, user_group_ids),
+        user_visible_filter(Agent, picker_user_id, user_group_ids),
     )
 
     if search:
@@ -3208,6 +3240,12 @@ async def copy_evaluation(
             )
         ).scalars()
     )
+    # A Platform Health evaluation runs its sandbox copies, which no one else may run.
+    sandbox_ids = [link.agent_id for link in agent_links if link.agent_id is not None]
+    if sandbox_ids and await db.scalar(
+        select(func.count()).select_from(Agent).where(Agent.id.in_(sandbox_ids), Agent.is_sandbox.is_(True))
+    ):
+        raise HTTPException(status_code=422, detail=SANDBOX_SUBJECT_NOT_COPIED)
     # The copy runs as its new owner: every subject must be one they may evaluate.
     await _refuse_hidden_subjects(
         db,
@@ -4592,7 +4630,9 @@ async def add_agents(
     require_admin_for_company_managed(evaluation, user)
 
     agent_uuids = [parse_uuid(aid_str, label="Agent ID") for aid_str in body.agent_ids]
-    await _refuse_hidden_subjects(db, evaluation.user_id, agent_ids=agent_uuids)
+    # An ownerless evaluation (Platform Health's, a seeded one) takes only
+    # agents the person adding them may evaluate themselves.
+    await _refuse_hidden_subjects(db, evaluation.user_id or user.id, agent_ids=agent_uuids)
     for aid in agent_uuids:
         existing = await db.execute(
             select(EvaluationAgent).where(
@@ -5382,6 +5422,7 @@ async def trigger_evaluation_from_runs(
         )
     _refuse_comparison_runs(baseline_runs)
     _refuse_imported_runs(baseline_runs)
+    await _require_runs_subjects_visible(db, evaluation, baseline_runs)
 
     # Every saved model no provider would answer, refused up front as the Run
     # button does.

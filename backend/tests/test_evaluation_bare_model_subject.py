@@ -373,7 +373,8 @@ async def _routes():
     async with scratch_database("evalbareroutes", tables=ALL_TABLES, extensions=("vector",)) as db:
         async with db.sessions() as s:
             admin = User(email="a@x.io", full_name="Admin", hashed_password="x", role="admin")
-            agent = Agent(name="Analyst", slug=f"a-{uuid.uuid4().hex[:6]}")
+            # Company-managed: an evaluation runs only what its owner may see.
+            agent = Agent(name="Analyst", slug=f"a-{uuid.uuid4().hex[:6]}", is_company_managed=True)
             s.add_all([admin, agent])
             await s.flush()
             evaluation = Evaluation(name="Eval", family="PROSE", user_id=admin.id)
