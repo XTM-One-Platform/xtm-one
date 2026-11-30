@@ -848,10 +848,19 @@ order:
      alerts of each GitHub organization, read with the integrations visible to
      the administrator who started the purge and the credential agents use for
      them (`resolve_token_holder`: their own account on a `per_user`
-     integration). The GitHub organizations are the holder's recorded
-     installations, else the ones its token reaches (#3157,
-     `token_organizations`: `GET /user/installations` account type
-     `Organization`, else `GET /user/orgs`); a route error names the
+     integration). A replay never reads wider than live intake (#3193,
+     `github_targets`): the GitHub targets are the integration's managed
+     webhooks (`extra_config.managed_webhooks`: an organization webhook reads
+     `GET /orgs/{org}/dependabot/alerts`, a repository webhook
+     `GET /repos/{owner}/{repo}/dependabot/alerts`), else the holder's recorded
+     installations, else, only when it has neither, the organizations its token
+     reaches (#3157, `token_organizations`: `GET /user/installations` account
+     type `Organization`, else `GET /user/orgs`); the route row names its
+     `scope` (`webhooks`, `installations` or `token`) and its `targets`. Every
+     replayed alert reaches `note_event` with `replay=True`: the evidence carries
+     `xtm_replay: true` (dropped by the next live sighting, `merge_evidence`), the
+     source key stays `github:listener` for the exclusions, and the integration's
+     last delivery time is not stamped. A route error names the
      integration (the provider once when the name is the provider's) and "the
      purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener

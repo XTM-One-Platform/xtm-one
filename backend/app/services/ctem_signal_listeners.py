@@ -816,6 +816,7 @@ async def note_event(
     verified: bool,
     session_factory: Any = None,
     integration_id: str | None = None,
+    replay: bool = False,
 ) -> bool:
     """Record the signal a webhook delivery carries, if any; never raises. ``True`` when one was recorded.
 
@@ -828,12 +829,14 @@ async def note_event(
     provider-level route): an integration an administrator took off the source records
     nothing for it (#2736). ``None``: no integration filter, as before. Every verified delivery
     of a named integration stamps its last delivery time, whatever it records (#2736).
+    *replay*: the purge resync replays the delivery (#3193); the evidence says so, the source key
+    stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
-    if integration_id:
+    if integration_id and not replay:
         from app.services.ctem_signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
@@ -912,6 +915,9 @@ async def note_event(
             # provider says which one produced the signal (every one that saw it is merged, never doubled).
             if integration_id:
                 fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
+            if replay:
+                # #3193: a resync replay reads as one, never as a live delivery.
+                fields["evidence"][ctem_signals.REPLAY_EVIDENCE] = True
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=primary.id,

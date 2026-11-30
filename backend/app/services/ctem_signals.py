@@ -254,6 +254,8 @@ SOURCES_EVIDENCE = "xtm_sources"
 #: the signal is kept in ``xtm_integrations``, so two integrations covering one organization stay one signal.
 INTEGRATION_EVIDENCE = "xtm_integration_id"
 INTEGRATIONS_EVIDENCE = "xtm_integrations"
+#: #3193: set on a signal the purge resync replayed from a listener source; the next live delivery drops it.
+REPLAY_EVIDENCE = "xtm_replay"
 #: #3162: the software versions OpenCTI related to the signal's CVE (one ``has`` relationship each), merged
 #: across sightings: the first :data:`SOFTWARE_VERSIONS_KEPT` kept, ``software_versions_total`` counting all.
 SOFTWARE_VERSIONS_EVIDENCE = "software_versions"

@@ -968,35 +968,76 @@ async def token_organizations(client: Any, token: str) -> tuple[list[str], str, 
     return list(dict.fromkeys(login for login in logins if login)), " and ".join(asked), None
 
 
+#: Where the GitHub route's targets came from (#3193): the integration's managed webhooks, the
+#: holder's recorded installations, or the organizations its token reaches (only when neither).
+SCOPE_WEBHOOKS = "webhooks"
+SCOPE_INSTALLATIONS = "installations"
+SCOPE_TOKEN = "token"  # noqa: S105 - a scope name, not a secret
+
+
+async def github_webhook_targets(integration: Any) -> list[str]:
+    """The organizations and repositories the integration's managed webhooks listen on (#3193).
+
+    ``extra_config["managed_webhooks"]`` as ``integration_github_webhooks`` writes it: an
+    organization webhook (``org`` true) gives its login, a repository webhook ``owner/name``.
+    Every managed webhook delivers to ``note_event`` with this integration's id, whatever its
+    target, so each one is a live scope. ``[]`` when none is recorded or on a read failure.
+    """
+    from app.services.vault import reveal_json_field
+
+    if not getattr(integration, "extra_config_enc", None):
+        return []
+    try:
+        extra = await reveal_json_field(integration, "extra_config_enc")
+        hooks = (extra.get("managed_webhooks") if isinstance(extra, dict) else None) or []
+    except Exception:
+        logger.info("CTEM resync: GitHub managed webhooks not read", exc_info=True)
+        return []
+    targets = [str(hook.get("repo") or "").strip().strip("/") for hook in hooks if isinstance(hook, dict)]
+    return list(dict.fromkeys(target for target in targets if target))
+
+
+def alerts_path(target: str) -> str:
+    """The Dependabot alerts path of one target: ``owner/name`` a repository, else an organization."""
+    return f"/repos/{target}/dependabot/alerts" if "/" in target else f"/orgs/{target}/dependabot/alerts"
+
+
 async def github_targets(
     sessions: Any, integration: Any, actor_id: Any, client: Any
-) -> tuple[str | None, list[str], str | None]:
-    """The token, the organizations and, when there is nothing to read, the error of one integration.
+) -> tuple[str | None, list[str], str | None, str | None]:
+    """The token, the targets, the error when there is nothing to read, and the scope of one integration.
 
-    The holder the agents use for the purge's administrator (``_credential``); its recorded
-    installations first, else the organizations its token reaches (#3157).
+    A target is an organization login or an ``owner/name`` repository. The scope of a replay
+    is the scope of live intake (#3193): the integration's managed webhooks first, else the
+    holder's recorded installations, else, only when it has neither, the organizations the
+    token of the holder the agents use for the purge's administrator reaches (#3157).
     """
     label = _label("GitHub", integration)
     holder, token = await _credential(sessions, integration, "github", actor_id)
     if not token:
-        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})"
+        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})", None
+    targets = await github_webhook_targets(integration)
+    if targets:
+        return token, targets, None, SCOPE_WEBHOOKS
     logins = await github_organizations(holder)
     if logins:
-        return token, logins, None
+        return token, logins, None, SCOPE_INSTALLATIONS
     logins, asked, err = await token_organizations(client, token)
     if logins:
-        return token, logins, None
+        return token, logins, None, SCOPE_TOKEN
     if err:
         return (
             None,
             [],
             f"{label}: the token's organizations were not read ({asked}: {err}; {PURGE_STARTER_CREDENTIAL})"[:300],
+            SCOPE_TOKEN,
         )
     return (
         None,
         [],
-        f"{label}: no organization recorded and the token reaches no organization "
+        f"{label}: no webhook, no organization recorded and the token reaches no organization "
         f"(asked {asked}; {PURGE_STARTER_CREDENTIAL})",
+        SCOPE_TOKEN,
     )
 
 
@@ -1008,7 +1049,12 @@ async def resync_github(
     now: datetime | None = None,
     note: Callable[..., Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
-    """Path 3: the open Dependabot alerts of each GitHub organization an integration is installed on."""
+    """Path 3: the open Dependabot alerts of each target an integration listens on (#3193).
+
+    The targets and their scope (:func:`github_targets`) are reported in ``targets`` and
+    ``scope``; every replayed delivery is marked a replay (``replay=True``) so its signal does
+    not read as a live delivery, the listener's source key kept for the exclusions.
+    """
     from app.core.egress import egress_client
     from app.integrations.providers.github._common import _BASE_URL, _PROVIDER, _headers, safe_request
     from app.services.ctem_signal_listeners import note_event
@@ -1021,14 +1067,21 @@ async def resync_github(
     if not integrations:
         out["skipped"] = "no GitHub integration is visible to the administrator who started the purge"
         return out
+    out["targets"] = []
+    scopes: list[str] = []
     for integration in integrations:
         async with egress_client(timeout=30) as client:
-            token, logins, problem = await github_targets(sessions, integration, actor_id, client)
+            token, logins, problem, scope = await github_targets(sessions, integration, actor_id, client)
+            if scope and scope not in scopes:
+                scopes.append(scope)
+                out["scope"] = ", ".join(scopes)
             if problem or not token:
                 out["errors"].append(problem or f"{_label('GitHub', integration)}: no credential")
                 continue
             for login in logins:
-                url: str | None = f"{_BASE_URL}/orgs/{login}/dependabot/alerts?state=open&per_page=100"
+                if login not in out["targets"]:
+                    out["targets"].append(login)
+                url: str | None = f"{_BASE_URL}{alerts_path(login)}?state=open&per_page=100"
                 while url and out["read"] < MAX_PER_ROUTE:
                     resp, err = await safe_request(
                         client, "get", url, _PROVIDER, f"list the Dependabot alerts of {login}", headers=_headers(token)
@@ -1054,6 +1107,7 @@ async def resync_github(
                                 payload,
                                 verified=True,
                                 integration_id=str(integration.id),
+                                replay=True,
                             )
                             subject = f"github:{(repository or {}).get('id') or ''}:{alert.get('number') or ''}"
                             await batch.add(subject, out, call)
@@ -1261,7 +1315,7 @@ async def preflight(
 ) -> dict[str, str]:
     """Whether each credential-bound route can read, before the delete step (#3157): ``{route: ok | why}``.
 
-    The GitHub route: a token for the purge's administrator that reaches an organization
+    The GitHub route: a token for the purge's administrator and a target to read
     (:func:`github_targets`); the Aikido route: a token for them; the OpenAEV findings route:
     the integration owner's token answers a one-row search. A route with nothing to read
     (no integration, source off) or unticked is left out. Never raises and never refuses
