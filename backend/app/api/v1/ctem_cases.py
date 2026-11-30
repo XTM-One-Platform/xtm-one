@@ -118,6 +118,12 @@ class CaseMerge(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
 
 
+class CaseTicketRelink(BaseModel):
+    """Replace a case's ticket that no longer exists (#3174): link *key*, or open a new ticket without one."""
+
+    key: str | None = Field(default=None, max_length=120)
+
+
 class CaseBulkUpdate(CaseUpdate):
     """One change applied to several cases; each case is checked and changed on its own."""
 
@@ -934,6 +940,54 @@ async def record_ctem_case_validation(
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    refreshed = await visible_case(db, case_id, str(user.id), vertical)
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return refreshed[1]
+
+
+@router.post("/{case_id}/ticket/relink")
+async def relink_ctem_case_ticket(
+    case_id: uuid.UUID,
+    body: CaseTicketRelink,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Replace the case's managed ticket (#3174): link an existing ticket by key, or open a new one.
+
+    The old ticket stays in the case history; a new ticket replaces one only (the
+    first ticket of a case stays the Mobilize decision's). 422 with ``{code, message}``
+    when nothing changed, *code* one of ``ticketing.RELINK_REFUSALS`` (an unknown key,
+    no ticket to replace, a closed case, no ticketing), so the page words it itself.
+    """
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    pending = case_loop.PendingEvents()
+    key = (body.key or "").strip()
+    answer = await ticketing.sync_one(
+        db,
+        case,
+        events=pending,
+        base_url=getattr(settings, "frontend_url", "") or "",
+        relink_key=key,
+        recreate=not key,
+        # A person's action on the case page: create_on and the daily cap bind an agent's ticket only (#2901).
+        by_person=True,
+        preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
+    )
+    if not answer.get("connected"):
+        message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
+        raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
+    if answer.get("action") not in ticketing.RELINK_DONE:
+        message = "; ".join(answer.get("notes") or []) or "nothing changed"
+        raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
     await db.commit()
     await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)

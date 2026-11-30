@@ -304,15 +304,19 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
 def _pinned_signals() -> Any:
     """The signals a case made by hand holds (#3114): one of its ``signal`` members, or it names the case.
 
-    EXISTS, never ``IN``: its negation stays true on a signal whose ``case_id`` is null.
+    Uncorrelated ``IN`` subqueries (#3164): PostgreSQL hashes each once, where a correlated
+    ``EXISTS`` per signal re-scanned the members for every row of a 10k-signal count. Its
+    negation stays true on a signal whose ``case_id`` is null: ``named`` tests ``IS NOT NULL``
+    first, and neither side of ``member`` is ever null (the id, ``external_id`` not nullable).
     """
     hand_made = select(CtemCase.id).where(_hand_made())
-    member = exists().where(
-        CtemCaseIssue.source == "signal",
-        CtemCaseIssue.external_id == cast(CtemSignal.id, String),
-        CtemCaseIssue.case_id.in_(hand_made),
+    member = cast(CtemSignal.id, String).in_(
+        select(CtemCaseIssue.external_id).where(
+            CtemCaseIssue.source == "signal",
+            CtemCaseIssue.case_id.in_(hand_made),
+        )
     )
-    named = exists().where(CtemCase.id == CtemSignal.case_id, _hand_made())
+    named = and_(CtemSignal.case_id.is_not(None), CtemSignal.case_id.in_(hand_made))
     return or_(named, member)
 
 

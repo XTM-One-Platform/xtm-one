@@ -207,8 +207,9 @@ async def test_a_refused_owner_token_names_the_integration_and_the_owner(monkeyp
 
     out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW, connect=_connect, api=_api)
     (error,) = out["errors"]
-    assert error.startswith("OpenAEV Lab OpenAEV: ") and "integration owner" in error
-    assert "must re-authorize" in error
+    assert error.startswith("OpenAEV Lab OpenAEV: ") and "the purge starter's credential" in error
+    # #3196: a platform-managed integration has nothing to re-authorize.
+    assert "re-authorize" not in error and "integration owner" not in error
 
 
 async def test_the_preflight_names_each_route_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,7 +230,7 @@ async def test_the_preflight_names_each_route_and_never_raises(monkeypatch: pyte
     found = await resync.preflight(lambda: _Session(), actor_id="a", connect=_connect, api=_api)
     assert set(found) == {"github", "openaev_findings"}
     assert "token reaches no organization" in found["github"]
-    assert "integration owner" in found["openaev_findings"]
+    assert "the purge starter's credential" in found["openaev_findings"]
     assert await resync.preflight(lambda: _Session(), actor_id="a", skip=["github", "openaev_findings"]) == {}
 
 

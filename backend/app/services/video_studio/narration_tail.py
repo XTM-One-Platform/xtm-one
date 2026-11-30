@@ -21,7 +21,8 @@ never changed):
 * **Kept to its words** (:func:`kept_span`). The take is kept from its first word to its last, timed by the
   speech-to-text of its own voice check (``voice_check.SpokenSegment.heard_words``). Past each heard edge it keeps
   the speech energy contiguous with the word, voiced or in the high band (a final "s", "t" or "k" a speech-to-text
-  end often comes before, :func:`speech_frames`), up to :data:`WORD_REACH_SECONDS`, and stops at the first gap of
+  end often comes before, :func:`speech_frames`), until it falls away (at most :data:`WORD_CEILING_SECONDS`, a
+  ceiling only, #3149), and stops at the first gap of
   :data:`GAP_SECONDS` without it; anything after the gap (a leaked onset, which comes after a pause) is dropped, and
   so is a breath or a hiss too quiet to be speech. A take whose words are not known, or whose first or last heard
   word is not its text's, is kept from its first voiced frame to its last instead (the voiced frames: energy under
@@ -36,6 +37,9 @@ never changed):
   nothing) and whether the kept span ends inside the last word. Where the last word ends is measured on the audio
   (:func:`audible_word_end`: its voiced or high-band energy over the bed, contiguous with it), never on the
   speech-to-text end alone, which a final "s", "t" or "k" outlasts; the quality report states it per narration.
+  A kept span that still cuts into the sounding word by :data:`CUT_BLOCK_MS` or more is a blocking finding of the
+  render (#3149), its cut measured, or stated as a lower bound when the measure reaches
+  :data:`AUDIBLE_REACH_SECONDS`.
 """
 
 from __future__ import annotations
@@ -49,9 +53,12 @@ import numpy as np
 FRAME_SECONDS = 0.010
 #: The most of a word's decaying voiced energy kept past its end (and before its start).
 RELEASE_SECONDS = 0.120
-#: How far past a heard word's end its voiced energy is followed at most: the release plus what a speech-to-text
-#: word end is early by.
+#: How far before a heard word's start its speech energy is followed at most (a first word that starts unvoiced).
 WORD_REACH_SECONDS = 0.250
+#: How far past the last heard word's end its sound is followed at most (#3149): only a hard ceiling, well beyond
+#: any final consonant, since a speech-to-text end can be early by 300 ms and more; the tail itself stops where the
+#: word's sound falls to the bed (:func:`kept_span`), never at a fixed reach.
+WORD_CEILING_SECONDS = 0.600
 #: The silence that ends a word's release: this many seconds without speech energy (a leaked onset follows a pause).
 GAP_SECONDS = 0.030
 #: A frame of the high band within this of the take's speech level (dB) is speech (a sibilant, a plosive burst);
@@ -77,11 +84,15 @@ FLOOR_DBFS = -70.0
 LISTEN_SECONDS = 1.0
 #: How far past a last word's end (as heard, or its last voiced frame) its sound is followed on the audio to find
 #: where it really ends (:func:`audible_word_end`): a final sibilant or plosive release outlasts a speech-to-text end.
-AUDIBLE_REACH_SECONDS = 0.350
+#: Past the kept ceiling and its fade, so a cut the ceiling causes is measured; reached, the cut is a lower bound.
+AUDIBLE_REACH_SECONDS = 1.0
 #: A frame still sounds the word when it is voiced or its high band is this far over the bed (dB) and within
 #: :data:`AUDIBLE_RANGE_DB` of the take's speech level (a faint hiss or breath is no word).
 AUDIBLE_DB = BURST_DB
 AUDIBLE_RANGE_DB = 36.0
+#: A kept span that stops this many ms or more before its last word stops sounding cuts it: a blocking finding of
+#: the render (#3149), never a facts line; under it is the fade out's own decay and a 10 ms frame.
+CUT_BLOCK_MS = 40
 
 Timed = tuple[str, float, float]
 
@@ -180,7 +191,8 @@ def kept_span(
     """The samples of a take (mono at *rate*) kept when it is placed: ``(first, end)``, end past the last.
 
     From its first word less its lead to its last word plus its release (the speech energy contiguous with the word,
-    each at most :data:`WORD_REACH_SECONDS`, up to a :data:`GAP_SECONDS` gap) and the fade past it, by the heard
+    up to a :data:`GAP_SECONDS` gap, at most :data:`WORD_CEILING_SECONDS` after the last word and
+    :data:`WORD_REACH_SECONDS` before the first) and the fade past it, by the heard
     *words* (``(token, start, end)`` in the take's seconds); by its voiced frames where a heard edge word is not
     *text*'s or no word is known. Never inside a heard word; the whole take when nothing in it is voiced.
     """
@@ -211,12 +223,14 @@ def kept_span(
     else:
         start, end = voiced_start, voiced_end
     # Past the last word as heard: the speech energy contiguous with it, voiced or a final sibilant or plosive (a
-    # speech-to-text end is often early), at most WORD_REACH_SECONDS, up to the first GAP_SECONDS without it (a
-    # leaked onset comes after a pause); then the fade out, after that release and never inside it.
+    # speech-to-text end is often early, by 300 ms and more: #3149), until it falls away, up to the first
+    # GAP_SECONDS without it (a leaked onset comes after a pause), WORD_CEILING_SECONDS at most; then the fade out,
+    # after that release and never inside it.
     reach = round(WORD_REACH_SECONDS * rate / hop)
+    ceiling = round(WORD_CEILING_SECONDS * rate / hop)
     gap = max(1, round(GAP_SECONDS * rate / hop))
     tail_frame = min(len(tail_sound), int(np.ceil(end * rate / hop)))
-    extra = _contiguous(tail_sound, tail_frame, 1, reach, gap)
+    extra = _contiguous(tail_sound, tail_frame, 1, ceiling, gap)
     stop = max(end * rate, (tail_frame + extra) * hop if extra else 0) + FADE_OUT_SECONDS * rate
     # Before the first word, the same rule (a first word that starts unvoiced), then the fade in before it.
     head_frame = int(np.floor(start * rate / hop))
@@ -298,6 +312,14 @@ def audible_word_end(samples: np.ndarray, rate: int, word_end: float) -> float:
     return max(word_end, (frame + extra) * hop / rate) if extra else word_end
 
 
+def audible_end_capped(word_end: float, audible_end: float | None) -> bool:
+    """Whether :func:`audible_word_end` stopped at its reach (:data:`AUDIBLE_REACH_SECONDS`) while the word still
+    sounded: the end it gives, and a cut measured from it, is then a lower bound."""
+    if audible_end is None:
+        return False
+    return audible_end - word_end >= AUDIBLE_REACH_SECONDS - FRAME_SECONDS / 2
+
+
 def _floor(samples: np.ndarray, rate: int, speech: np.ndarray | None) -> float:
     """The bed the gate measures against: the quietest tenth of the high band of *speech* (*samples* by default),
     never under :data:`FLOOR_DBFS`."""
@@ -355,7 +377,20 @@ class Trim:
         ends = [end for end in (self.heard_end, self.audible_end) if end is not None]
         if not ends:
             return 0
-        return max(0, round((max(ends) - self.kept_to) * 1000))
+        # Never past the take's own end: a word heard (or timed) after it is not in the take, so no trim cuts it
+        # (#3149: a blocking finding must never fire on a speech-to-text time the audio does not hold).
+        return max(0, round((min(max(ends), self.length) - self.kept_to) * 1000))
+
+    @property
+    def cut_is_lower_bound(self) -> bool:
+        """Whether the word was still sounding where its measure stopped (:func:`audible_end_capped`): the cut is then
+        at least :attr:`cut_into_word_ms`."""
+        return self.cut_into_word_ms > 0 and audible_end_capped(self.word_end, self.audible_end)
+
+    @property
+    def cuts_word(self) -> bool:
+        """Whether the kept span cuts into the sounding last word: a blocking finding (#3149)."""
+        return self.cut_into_word_ms >= CUT_BLOCK_MS
 
     def as_dict(self) -> dict:
         loudest = max(self.bursts, key=lambda b: b.over_db) if self.bursts else None
@@ -376,6 +411,7 @@ class Trim:
                 "over_db": loudest.over_db if loudest else self.peak_db,
             },
             "cut_into_word_ms": self.cut_into_word_ms,
+            "cut_is_lower_bound": self.cut_is_lower_bound,
         }
 
 
@@ -401,8 +437,10 @@ def trim_of(
         length=len(samples) / rate,
         word_end=word_end,
         heard_end=float(heard[-1][2]) if heard else None,
+        # #3149: a take that ends before the gate's start has an empty window, printed from its start to its start,
+        # never "from 6.34 to 6.339".
         gate_from=after,
-        gate_to=until,
+        gate_to=max(after, until),
         bursts=tuple(bursts),
         peak_db=gate_peak_db(placed, rate, after=after, until=until, speech=samples),
         audible_end=audible_word_end(samples, rate, word_end),

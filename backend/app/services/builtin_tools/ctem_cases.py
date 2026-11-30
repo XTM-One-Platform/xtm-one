@@ -1451,8 +1451,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         )
         return str(item.get("id") or "")
 
-    async def _sync_ticket(case_id: str, create: bool = False) -> str:
-        """#917 slice 4: the Mobilization role works the ticket through the sync layer only."""
+    def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
+        """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none."""
+        key = str(relink_key or "").strip()
+        if key:
+            return {"relink_key": key}
+        return {"recreate": True} if recreate else {}
+
+    async def _sync_ticket(case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False) -> str:
+        """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
+
+        #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
+        *recreate* opens a new one; the old ticket stays in the case history.
+        """
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1473,10 +1484,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
-                # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
-                by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
-                # #2947: the chosen option's preconditions go into the ticket the create opens.
-                preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if create else []
+                # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
+                # the case's Mobilize decision.
+                opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
+                by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
+                # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
+                preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -1485,6 +1498,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=by_person,
                     preconditions=preconditions,
+                    **_relink_args(relink_key, recreate),
                 )
                 await db.commit()
                 await case_loop.publish_pending(pending)
@@ -2106,12 +2120,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (create=true, Mobilize gate) or sync the remediation ticket of a CTEM case."),
+            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "create": {"type": "boolean", "description": "Open the ticket when the case has none."},
+                    "create": {"type": "boolean", "description": "First ticket."},
+                    "relink_key": {"type": "string"},
+                    "recreate": {"type": "boolean"},
                 },
                 "required": ["case_id"],
             },
