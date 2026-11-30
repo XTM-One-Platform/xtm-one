@@ -23,7 +23,7 @@ async def test_no_saved_version_counts_zero():
 
 
 async def test_typed_rows_count_before_any_store_software(monkeypatch):
-    async def _none(_db, _org):
+    async def _none(_db, _org, **_kw):
         return []
 
     monkeypatch.setattr(software_store, "matcher_software", _none)
@@ -33,10 +33,39 @@ async def test_typed_rows_count_before_any_store_software(monkeypatch):
 async def test_store_software_counts_as_software_profile_does(monkeypatch):
     store = [{"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120"]}]
 
-    async def _store(_db, _org):
+    asked: list[dict] = []
+
+    async def _store(_db, _org, **kw):
+        asked.append(kw)
         return store
 
     monkeypatch.setattr(software_store, "matcher_software", _store)
     typed = [{"vendor": e["vendor"], "product": e["product"], "cpe": "", "version": ""} for e in TYPED["software"]]
     expected = len(software_store.matcher_entries(store, typed))
     assert await oc.software_count(None, _row(TYPED)) == expected
+    # The count skips the versions read and the installations join (#3164).
+    assert asked == [{"versions": False, "os_families": False}]
+
+
+def test_versions_and_families_never_change_the_number_of_entries():
+    """One entry per vendor and product whatever the versions: the count may skip reading them."""
+    full = [
+        {"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120", "121"], "os_families": ["windows"]},
+        {"vendor": "Google", "product": "Chrome", "cpe": "", "versions": ["98"], "os_families": []},
+        {"vendor": "", "product": "Nginx", "cpe": "", "versions": [], "os_families": []},
+    ]
+    bare = [{**s, "versions": [], "os_families": []} for s in full]
+    typed = [{"vendor": "", "product": "Edge", "cpe": "", "version": "119"}, {"vendor": "F5", "product": "BIG-IP"}]
+    assert len(software_store.matcher_entries(bare, typed)) == len(software_store.matcher_entries(full, typed))
+
+
+def test_the_posture_stamp_never_reads_the_os_families():
+    """posture_inputs_stamp asks matcher_software for no OS family (#3164): the fingerprint hashes none."""
+    from app.services import ctem_posture_inputs as inputs
+
+    with_families = [
+        {"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120"], "os_families": ["windows"]}
+    ]
+    without = [{**s, "os_families": []} for s in with_families]
+    stamp = lambda software: inputs.fingerprint(ORG, typed_software=[], software=software, assets=[], groups=[])  # noqa: E731
+    assert stamp(with_families) == stamp(without)

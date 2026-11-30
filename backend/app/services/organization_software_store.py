@@ -833,8 +833,16 @@ def matcher_entries(
     return out
 
 
-async def matcher_software(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
+async def matcher_software(
+    db: AsyncSession, organization_id: uuid.UUID, *, versions: bool = True, os_families: bool = True
+) -> list[dict[str, Any]]:
     """The software entities of *organization_id* with the versions installed, for :func:`matcher_entries`.
+
+    *versions* ``False`` skips the versions read and *os_families* ``False`` the
+    installations join (#3164): a reader that never looks at them (the software
+    count of the fleet setup, the posture inputs stamp, which hashes no OS family)
+    gets the same entries with those keys empty, without the join over every
+    installation and asset of the estate.
 
     Three reads: the software, then its versions that an installation links
     (a hand-typed software with no installation keeps its typed versions), then
@@ -850,30 +858,32 @@ async def matcher_software(db: AsyncSession, organization_id: uuid.UUID) -> list
         )
     ).all()
     ver = OrganizationSoftwareVersion
-    versions: dict[uuid.UUID, list[str]] = {}
-    for software_id, version in (
-        await db.execute(select(ver.software_id, ver.version).where(ver.organization_id == organization_id))
-    ).all():
-        versions.setdefault(software_id, []).append(str(version))
+    installed: dict[uuid.UUID, list[str]] = {}
+    if versions:
+        for software_id, version in (
+            await db.execute(select(ver.software_id, ver.version).where(ver.organization_id == organization_id))
+        ).all():
+            installed.setdefault(software_id, []).append(str(version))
     inst = OrganizationAssetSoftware
     families: dict[uuid.UUID, list[Any]] = {}
-    for software_id, family in (
-        await db.execute(
-            select(ver.software_id, OrganizationAsset.fields["os_family"]["value"].astext)
-            .join(inst, inst.software_version_id == ver.id)
-            .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
-            .where(ver.organization_id == organization_id, inst.organization_id == organization_id)
-            .distinct()
-        )
-    ).all():
-        families.setdefault(software_id, []).append(family)
+    if os_families:
+        for software_id, family in (
+            await db.execute(
+                select(ver.software_id, OrganizationAsset.fields["os_family"]["value"].astext)
+                .join(inst, inst.software_version_id == ver.id)
+                .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
+                .where(ver.organization_id == organization_id, inst.organization_id == organization_id)
+                .distinct()
+            )
+        ).all():
+            families.setdefault(software_id, []).append(family)
     return [
         {
             "vendor": vendor,
             "product": product,
             "cpe": cpe,
             "purl": purl or "",
-            "versions": versions.get(sid, []),
+            "versions": installed.get(sid, []),
             "os_families": identity_match.os_families(families.get(sid, [])),
         }
         for sid, vendor, product, cpe, purl in rows
