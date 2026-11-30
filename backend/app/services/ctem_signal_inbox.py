@@ -71,6 +71,10 @@ async def record(
         await ctem_openaev_events.stamp_reachability_assertion(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
+        # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
+        await ctem_openaev_events.stamp_finding_facts(
+            event_key, payload, integration_id=str(integration_id), verified=verified
+        )
     recorded = await ctem_signal_listeners.note_event(
         provider,
         event_key,
