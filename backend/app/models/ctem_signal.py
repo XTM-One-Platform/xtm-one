@@ -23,7 +23,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -72,6 +72,9 @@ class CtemSignal(Base):
         CheckConstraint("state <> 'case_opened' OR case_id IS NOT NULL", name="ck_ctem_signals_case_opened_has_case"),
         Index("ix_ctem_signals_org_state", "organization_id", "state"),
         Index("ix_ctem_signals_org_path", "organization_id", "trigger_path"),
+        # The signals of a case (observed_by_case, case detail, measures): without it a
+        # ``case_id IN (...)`` read scanned the table (#3164). Partial: most signals open no case.
+        Index("ix_ctem_signals_case", "case_id", postgresql_where=text("case_id IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
