@@ -51,6 +51,7 @@ from app.llm.anthropic_provider import build_cache_control
 from app.llm.base import ChatMessage, ModelRetirement
 from app.llm.decisions import DECISIONS_OPENAI
 from app.llm.elevenlabs_provider import PHONEME_MODELS, VOICES_TTL_SECONDS, account_voice, own_voices_first
+from app.llm.file_resolver import native_file_key
 from app.llm.identity import LLMCallerIdentity, resolve_llm_caller
 from app.llm.model_capabilities import is_claude_model, is_gemini_model
 from app.llm.music import (
@@ -275,6 +276,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     # a provider's own 413 arrives as a 502. Per-provider caps: ai-gateway#360.
     body_cap_error_code = "request_too_large"
     reports_retirements = True
+    # That 10 MiB is the base64 body: PDFs keep under it with room for the rest.
+    max_native_pdf_bytes = 6 * 1024 * 1024
 
     def __init__(self, api_key: str, **kwargs):
         base, target, token = parse_gateway_credential(api_key)
@@ -351,6 +354,10 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             return "anthropic"
         if is_gemini_model(model):
             return "gemini"
+        return await self._listed_upstream(model)
+
+    async def _listed_upstream(self, model: str) -> str | None:
+        """The pinned target, else the gateway's listed owner: where it routes *model*."""
         if self._target:
             return self._target
         try:
@@ -365,9 +372,12 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
     async def _file_provider_key(self, model: str) -> str:
         # The gateway turns a ``file`` PDF part into each of these upstreams' own
-        # document form; the key also brings that upstream's page limit.
-        upstream = await self._upstream_of(model)
-        return upstream if upstream in _NATIVE_PDF_UPSTREAMS else await super()._file_provider_key(model)
+        # document form; the key also brings that upstream's caps. By routing, not
+        # by name: a Claude model may be served from Bedrock.
+        upstream = await self._listed_upstream(model)
+        if upstream in _NATIVE_PDF_UPSTREAMS:
+            return native_file_key(upstream, model)
+        return await super()._file_provider_key(model)
 
     async def _build_messages(self, messages: list[ChatMessage], model: str) -> tuple[list[dict], int]:
         oai_messages, pdf_tokens = await super()._build_messages(messages, model)

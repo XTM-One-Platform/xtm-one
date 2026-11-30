@@ -135,3 +135,74 @@ async def test_older_pdfs_go_to_text_once_the_byte_cap_is_spent(monkeypatch):
     plan = await file_resolver.resolve_payload_files(messages, "openai", context_window=1_000_000)
     assert isinstance(plan.get(1, 0), file_resolver.NativeFile)
     assert not isinstance(plan.get(0, 0), file_resolver.NativeFile)
+
+
+# --- review of PR #2595 ------------------------------------------------------
+
+
+@pytest.mark.parametrize("model", ["o3-mini", "o1-mini", "gpt-3.5-turbo", "gpt-4-0613"])
+async def test_an_openai_model_without_file_input_gets_the_text(monkeypatch, model):
+    from app.llm.file_resolver import native_file_key
+
+    _install_fake_pypdf(monkeypatch, 3)
+    oai = await build_openai_messages_async(_turn(), native_file_key("openai", model))
+    assert "file_data" not in json.dumps(oai)
+    assert "extracted page text" in json.dumps(oai)
+
+
+async def test_an_uncounted_pdf_goes_to_openai_as_text(monkeypatch):
+    """OpenAI's cap is 100 pages: a PDF pypdf cannot count is not sent blind."""
+
+    class _Broken:
+        def __init__(self, _stream):
+            raise ValueError("broken xref")
+
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=_Broken))
+    oai = await build_openai_messages_async(_turn(), "openai")
+    assert "file_data" not in json.dumps(oai)
+
+
+async def test_an_uncounted_pdf_stays_native_on_anthropic(monkeypatch):
+    from app.llm.file_resolver import NativeFile, resolve_payload_files
+
+    class _Broken:
+        def __init__(self, _stream):
+            raise ValueError("broken xref")
+
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=_Broken))
+    plan = await resolve_payload_files(_turn(), "anthropic", context_window=1_000_000)
+    assert isinstance(plan.get(0, 0), NativeFile)
+
+
+async def test_a_pdf_over_the_gateway_body_cap_goes_as_text(monkeypatch):
+    """The gateway refuses bodies over 10 MiB whatever the upstream takes."""
+    _install_fake_pypdf(monkeypatch, 3)
+    set_llm_caller("00000000-0000-0000-0000-000000000001", "u@example.com")
+    big = FileRef.from_bytes(b"%PDF-1.4 " + b"x" * (7 * 1024 * 1024), "big.pdf", "application/pdf")
+    sent: dict = {}
+    provider = _gateway(sent, "claude-opus-5-5", "anthropic")
+    provider._target = None
+    await provider.chat([ChatMessage(role="user", content="Summarise it.", files=[big])], model="claude-opus-5-5")
+    assert "file_data" not in json.dumps(sent["messages"])
+
+
+@pytest.mark.parametrize(("owner", "target"), [("bedrock", None), ("anthropic", "bedrock")])
+async def test_a_claude_model_served_from_bedrock_gets_the_text(monkeypatch, owner, target):
+    """The file key follows the gateway's routing (pinned target, listed owner), not the model name."""
+    _install_fake_pypdf(monkeypatch, 3)
+    set_llm_caller("00000000-0000-0000-0000-000000000001", "u@example.com")
+    sent: dict = {}
+    provider = _gateway(sent, "claude-sonnet-5-5", owner)
+    provider._target = target
+    await provider.chat(_turn(), model="claude-sonnet-5-5")
+    assert "file_data" not in json.dumps(sent["messages"])
+
+
+async def test_the_gateway_sends_the_text_to_an_openai_model_without_file_input(monkeypatch):
+    _install_fake_pypdf(monkeypatch, 3)
+    set_llm_caller("00000000-0000-0000-0000-000000000001", "u@example.com")
+    sent: dict = {}
+    provider = _gateway(sent, "o3-mini", "openai")
+    provider._target = None
+    await provider.chat(_turn(), model="o3-mini")
+    assert "file_data" not in json.dumps(sent["messages"])

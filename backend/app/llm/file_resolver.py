@@ -82,13 +82,31 @@ PROVIDER_PDF_PAGE_LIMITS: dict[str, int] = {
 }
 
 # Raw bytes of native PDFs one request may carry, spent like the page cap.
-# Anthropic (32 MB) and Gemini inline data (20 MB) cap the base64 request,
-# 4/3 of the raw bytes; OpenAI documents 32 MB of file content per request.
+# Anthropic (32 MB) and Gemini inline data (20 MB) cap the whole base64
+# request: 4/3 of these, with room left for images and text.
 PROVIDER_PDF_BYTE_LIMITS: dict[str, int] = {
-    "anthropic": 24 * 1024 * 1024,
-    "gemini": 15 * 1024 * 1024,
+    "anthropic": 20 * 1024 * 1024,
+    "gemini": 12 * 1024 * 1024,
     "openai": 32 * 1024 * 1024,
 }
+
+# Keys whose page cap is low enough that a PDF pypdf cannot count goes as
+# text rather than native and unchecked (OpenAI: 100 pages).
+PDF_UNCOUNTED_AS_TEXT: frozenset[str] = frozenset({"openai"})
+
+
+def carries_pdf(messages: list[ChatMessage]) -> bool:
+    """Whether a user message of *messages* attaches a PDF: only then does a file key differ."""
+    return any(
+        f.content_type == "application/pdf" for m in messages if m.role == "user" for f in m.files or ()
+    )
+
+
+def native_file_key(provider_key: str, model: str | None) -> str:
+    """*provider_key*, or ``openai_compat`` (images only) for a model that refuses file input."""
+    from app.llm.model_capabilities import takes_file_input
+
+    return provider_key if takes_file_input(model) else "openai_compat"
 
 # What a natively-sent PDF page costs. Anthropic bills each page as its
 # extracted text PLUS a rendered image of the page - "1,500 to 3,000 tokens
@@ -430,7 +448,7 @@ def _prefetch_refs(
     return picked
 
 
-def _pdf_over_page_limit(
+def _pdf_over_native_limits(
     file_ref: FileRef,
     pages: int | None,
     provider_key: str,
@@ -438,8 +456,16 @@ def _pdf_over_page_limit(
 ) -> bool:
     """The per-file page and byte caps: a PDF over one goes to text on its own.
 
-    Fail-open on an unknown page count, like :func:`_count_pdf_pages`.
+    Fail-open on an unknown page count, like :func:`_count_pdf_pages`, except
+    for a :data:`PDF_UNCOUNTED_AS_TEXT` key.
     """
+    if pages is None and provider_key in PDF_UNCOUNTED_AS_TEXT:
+        logger.warning(
+            "PDF %s has an unknown page count — degrading to text extraction for %s",
+            file_ref.filename,
+            provider_key,
+        )
+        return True
     byte_limit = PROVIDER_PDF_BYTE_LIMITS.get(provider_key)
     if byte_limit is not None and size > byte_limit:
         logger.warning(
@@ -472,10 +498,10 @@ async def _resolve_native_pdf(
     """A PDF the provider takes natively - unless it alone is over the cap.
 
     Counts the pages (the cost the payload measurement needs) and applies the
-    per-file page limit. The per-REQUEST budget is the caller's job.
+    per-file page and byte limits. The per-REQUEST budget is the caller's job.
     """
     pages = await _count_pdf_pages(data, await _content_digest(data, file_ref))
-    if _pdf_over_page_limit(file_ref, pages, provider_key, len(data)):
+    if _pdf_over_native_limits(file_ref, pages, provider_key, len(data)):
         return await _extract_fallback(file_ref, data=data)
     return NativeFile(
         data=data,
@@ -671,8 +697,11 @@ async def resolve_payload_files(
     provider_key: str,
     *,
     context_window: int | None = None,
+    max_pdf_bytes: int | None = None,
 ) -> PayloadFilePlan:
     """Resolve every user-message attachment of a request under one budget.
+
+    *max_pdf_bytes* lowers the key's native PDF byte cap (a proxy's body cap).
 
     Walks the messages from the NEWEST back, so the files the user just sent
     are the last to lose anything, and decides each file in this order:
@@ -713,7 +742,10 @@ async def resolve_payload_files(
     plan = PayloadFilePlan()
     supported = PROVIDER_NATIVE_MIMES.get(provider_key, set())
     page_limit = PROVIDER_PDF_PAGE_LIMITS.get(provider_key)
-    byte_limit = PROVIDER_PDF_BYTE_LIMITS.get(provider_key)
+    byte_limit = min(
+        (cap for cap in (PROVIDER_PDF_BYTE_LIMITS.get(provider_key), max_pdf_bytes) if cap is not None),
+        default=None,
+    )
     token_budget = attachment_token_budget(context_window)
     current_turn = _current_turn_index(messages)
 
@@ -771,7 +803,7 @@ async def resolve_payload_files(
                     continue
                 elif file_ref.content_type == "application/pdf":
                     pages = await _count_pdf_pages(data, digest)
-                    if _pdf_over_page_limit(file_ref, pages, provider_key, len(data)):
+                    if _pdf_over_native_limits(file_ref, pages, provider_key, len(data)):
                         # Over the per-file cap on its own: text.
                         fallback = await _extract_fallback(file_ref, data=data)
                     else:

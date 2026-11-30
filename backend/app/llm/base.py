@@ -1205,6 +1205,7 @@ async def build_openai_payload(
     provider_key: str,
     *,
     context_window: int | None = None,
+    max_pdf_bytes: int | None = None,
 ) -> tuple[list[dict], int]:
     """OpenAI-format messages and the page-based token estimate of their native PDFs.
 
@@ -1213,7 +1214,9 @@ async def build_openai_payload(
     """
     from app.llm.file_resolver import resolve_payload_files
 
-    plan = await resolve_payload_files(messages, provider_key, context_window=context_window)
+    plan = await resolve_payload_files(
+        messages, provider_key, context_window=context_window, max_pdf_bytes=max_pdf_bytes
+    )
     oai_messages = await build_openai_messages_async(
         messages, provider_key, context_window=context_window, file_plan=plan
     )
