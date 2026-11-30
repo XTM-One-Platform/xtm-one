@@ -391,7 +391,7 @@ type GeneralSectionProps = {
   onCatalogPersonalToolsToggle: (val: boolean) => void;
   integrations?: Integration[];
   catalog?: ProviderCatalogItem[];
-  /** Lend the owner's personal integrations through this agent (`[]` stops). */
+  /** Withhold exactly these integrations from the people the agent is shared with; `[]` withholds nothing (lends them all). */
   onWithholdIntegrations?: (integrationIds: string[]) => void;
   onMakeBindingsPerUser?: (integrationIds: string[]) => void;
 };

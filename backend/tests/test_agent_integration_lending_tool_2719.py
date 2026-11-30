@@ -93,7 +93,7 @@ async def test_false_withholds_every_lendable_binding_with_its_audit_trail():
     agent = _agent(owner, {"grafana": [str(mine)]})
     db = _SequencedDB([(mine, "shared")])
 
-    error = await agent_builder._apply_integration_lending(db, agent, owner, "false", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(db, agent, owner, "false")
 
     assert error is None
     assert agent.integration_withholding["integration_ids"] == [str(mine)]
@@ -108,7 +108,7 @@ async def test_an_editor_may_withhold():
     agent = _agent(owner, {"grafana": [str(mine)]})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB([(mine, "shared")]), agent, editor, "false", bindings_changed=False
+        _SequencedDB([(mine, "shared")]), agent, editor, "false"
     )
 
     assert error is None
@@ -122,11 +122,11 @@ async def test_true_lends_again_for_the_owner_only():
     stored = {"integration_ids": [held], "set_by": str(owner), "set_at": "2026-11-27T00:00:00+00:00"}
     agent = _agent(owner, {"grafana": [held]}, dict(stored))
 
-    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, editor, "true", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, editor, "true")
     assert error == WITHHELD_INTEGRATION_RELEND_DETAIL
     assert agent.integration_withholding == stored
 
-    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "true", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "true")
     assert error is None and agent.integration_withholding is None
 
 
@@ -137,20 +137,22 @@ async def test_blank_leaves_withholding_unchanged():
     stored = {"integration_ids": [held], "set_by": str(owner), "set_at": "2026-11-27T00:00:00+00:00"}
     agent = _agent(owner, {"grafana": [held]}, dict(stored))
 
-    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "")
 
     assert error is None and agent.integration_withholding == stored
 
 
 @pytest.mark.asyncio
-async def test_a_binding_change_keeps_only_the_withheld_ids_still_bound():
+async def test_a_binding_change_keeps_every_withheld_id():
+    """An id stays withheld when its binding goes: rebinding it never lends it."""
     owner = uuid.uuid4()
     kept, gone = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = _agent(owner, {"grafana": [kept]}, {"integration_ids": [kept, gone], "set_by": str(owner)})
+    stored = {"integration_ids": [kept, gone], "set_by": str(owner)}
+    agent = _agent(owner, {"grafana": [kept]}, dict(stored))
 
-    await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "", bindings_changed=True)
+    await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "")
 
-    assert agent.integration_withholding["integration_ids"] == [kept]
+    assert agent.integration_withholding == stored
 
 
 @pytest.mark.asyncio
@@ -159,7 +161,7 @@ async def test_false_with_nothing_lendable_is_refused():
     agent = _agent(owner, {"grafana": [str(uuid.uuid4())]})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB([]), agent, owner, "false", bindings_changed=False
+        _SequencedDB([]), agent, owner, "false"
     )
 
     assert error == agent_builder.INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
@@ -172,7 +174,7 @@ async def test_a_value_other_than_true_or_false_is_refused():
     agent = _agent(owner, {})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB(), agent, owner, "maybe", bindings_changed=False
+        _SequencedDB(), agent, owner, "maybe"
     )
 
     assert error == agent_builder.INTEGRATION_LENDING_VALUE_ERROR
@@ -326,7 +328,7 @@ async def test_false_adds_to_what_is_already_withheld():
     agent = _agent(owner, {"grafana": [str(mine)], "jira": [theirs]}, {"integration_ids": [theirs]})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB([(mine, "shared")]), agent, editor, "false", bindings_changed=False
+        _SequencedDB([(mine, "shared")]), agent, editor, "false"
     )
 
     assert error is None

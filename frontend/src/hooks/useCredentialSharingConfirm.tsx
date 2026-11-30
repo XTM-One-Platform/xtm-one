@@ -181,25 +181,26 @@ export function useCredentialSharingConfirm(): [
       // Unbind and withhold first, then let the change go ahead: the agents
       // never run with a binding their owner can no longer use, nor lend
       // what the person chose to keep back.
-      void Promise.all([unbindOrphans(orphans).catch(() => undefined), withholdThroughAgents(withholding)]).then(
-        ([, withheld]) => {
-          void qc.invalidateQueries({ queryKey: ["agents"] });
-          void qc.invalidateQueries({ queryKey: ["exposure"] });
-          for (const o of orphans) if (o.agentId) void qc.invalidateQueries({ queryKey: ["agent", o.agentId] });
-          for (const key of withholding) void qc.invalidateQueries({ queryKey: ["agent", key.split(":")[0]] });
-          if (!withheld) {
-            // Sharing now would lend what the person switched off: stop and say so.
-            toast({
-              title: t_i18n("Not shared: an integration could not be withheld"),
-              description: t_i18n("Nothing was shared. Try again, or withhold it from the agent's settings first."),
-              variant: "error",
-            });
-            done?.(false);
-            return;
-          }
-          done?.(value);
-        },
-      );
+      // Withhold first: a change that cannot withhold does not go ahead, and
+      // then neither does unbinding what it would have orphaned.
+      void withholdThroughAgents(withholding).then(async (withheld) => {
+        if (withheld) await unbindOrphans(orphans).catch(() => undefined);
+        void qc.invalidateQueries({ queryKey: ["agents"] });
+        void qc.invalidateQueries({ queryKey: ["exposure"] });
+        for (const o of orphans) if (o.agentId) void qc.invalidateQueries({ queryKey: ["agent", o.agentId] });
+        for (const key of withholding) void qc.invalidateQueries({ queryKey: ["agent", key.split(":")[0]] });
+        if (!withheld) {
+          // Sharing now would lend what the person switched off: stop and say so.
+          toast({
+            title: t_i18n("Not shared: an integration could not be withheld"),
+            description: t_i18n("Nothing was shared. Try again, or withhold it from the agent's settings first."),
+            variant: "error",
+          });
+          done?.(false);
+          return;
+        }
+        done?.(value);
+      });
     },
     [qc, state.items, toast, t_i18n],
   );

@@ -123,7 +123,7 @@ def _send_notices(conn: sa.engine.Connection) -> None:
         str(r.id): r
         for r in conn.execute(
             sa.text(
-                "SELECT id, name, provider, user_id, is_company_managed, credential_mode, "
+                "SELECT id, name, provider, user_id, is_company_managed, credential_mode, status, "
                 "shared_user_ids, shared_group_ids FROM integrations WHERE id = ANY(CAST(:ids AS uuid[]))"
             ),
             {"ids": wanted},
@@ -134,11 +134,13 @@ def _send_notices(conn: sa.engine.Connection) -> None:
         named = []
         for integration_id in sorted(unlent):
             integ = integrations.get(integration_id)
-            # The owner's own personal integration, not one each person
+            # The owner's own connected personal integration (the one a chat
+            # now uses with their account), not one each person
             # already connects their own account to, and not one every
             # person and group the agent reaches already holds.
             if (
                 integ is None
+                or integ.status != "connected"
                 or str(integ.user_id) != str(row.user_id)
                 or integ.is_company_managed
                 or integ.credential_mode == _PER_USER

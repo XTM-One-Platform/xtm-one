@@ -2364,17 +2364,15 @@ INTEGRATION_LENDING_NOTHING_TO_WITHHOLD = (
 )
 
 
-async def _apply_integration_lending(
-    db: AsyncSession, agent: Any, actor_id: Any, raw: object, *, bindings_changed: bool
-) -> str | None:
+async def _apply_integration_lending(db: AsyncSession, agent: Any, actor_id: Any, raw: object) -> str | None:
     """Write ``Agent.integration_withholding`` from the agent tools'
     ``integration_lending`` field, or the refusal to return, nothing written.
 
     'false' withholds every integration :func:`lendable_integration_ids`
     names; 'true' withholds nothing, by the REST update's rule
     (:func:`checked_integration_withholding`: lending a withheld one again is
-    the agent's owner's alone). Blank leaves it, except that a binding change
-    keeps only the withheld ids still bound, as the REST update does.
+    the agent's owner's alone). Blank leaves it: an id stays withheld when its
+    binding goes, so rebinding it never lends it again.
     """
     from datetime import UTC, datetime
 
@@ -2383,15 +2381,9 @@ async def _apply_integration_lending(
     from app.services.integration_credentials import (
         checked_integration_withholding,
         lendable_integration_ids,
-        withheld_integration_ids,
     )
 
     if not _arg_provided(raw):
-        if bindings_changed and getattr(agent, "integration_withholding", None):
-            still_withheld = sorted(withheld_integration_ids(agent))
-            agent.integration_withholding = (
-                {**agent.integration_withholding, "integration_ids": still_withheld} if still_withheld else None
-            )
         return None
     value = _parse_lending_bool(raw)
     if value is None:
@@ -2402,14 +2394,14 @@ async def _apply_integration_lending(
         if not lendable:
             return INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
         # Added to what is already withheld: withholding never lends one again.
-        wanted = sorted(set(lendable) | withheld_integration_ids(agent))
+        current = getattr(agent, "integration_withholding", None) or {}
+        wanted = sorted(set(lendable) | set(current.get("integration_ids") or []))
     try:
         agent.integration_withholding = await checked_integration_withholding(
             actor_id=actor_id,
             agent_owner_id=agent.user_id,
             current=getattr(agent, "integration_withholding", None),
             integration_ids=wanted,
-            bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
         )
     except HTTPException as exc:
@@ -6539,9 +6531,7 @@ def build_agent_builder_tool(
             # none, by the rule of the REST update
             # (checked_integration_withholding: lending again is the owner's
             # alone; set_by and set_at stamped).
-            _lending_err = await _apply_integration_lending(
-                _db, agent, uid, integration_lending, bindings_changed="integration_bindings" in updated
-            )
+            _lending_err = await _apply_integration_lending(_db, agent, uid, integration_lending)
             if _lending_err:
                 await _db.rollback()
                 return _lending_err

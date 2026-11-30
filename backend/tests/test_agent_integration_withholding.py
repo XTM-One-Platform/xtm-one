@@ -266,7 +266,6 @@ async def test_an_editor_withholds_a_bound_integration():
         agent_owner_id=uuid.uuid4(),
         current=None,
         integration_ids=[held],
-        bindings={"github": [held]},
         now_iso=_NOW,
     )
     assert value == {"integration_ids": [held], "set_by": str(editor), "set_at": _NOW}
@@ -281,25 +280,19 @@ async def test_withholding_nothing_clears_it_for_the_owner():
         agent_owner_id=owner,
         current={"integration_ids": [held]},
         integration_ids=[],
-        bindings={"github": [held]},
         now_iso=_NOW,
     )
     assert value is None
 
 
 @pytest.mark.asyncio
-async def test_withholding_an_unbound_integration_is_refused():
-    owner = uuid.uuid4()
-    with pytest.raises(HTTPException) as exc:
-        await checked_integration_withholding(
-            actor_id=owner,
-            agent_owner_id=owner,
-            current=None,
-            integration_ids=[str(uuid.uuid4())],
-            bindings={"github": [str(uuid.uuid4())]},
-            now_iso=_NOW,
-        )
-    assert exc.value.status_code == 400
+async def test_an_integration_not_bound_yet_can_be_withheld():
+    """The share confirmation withholds an integration the same change binds."""
+    held = str(uuid.uuid4())
+    value = await checked_integration_withholding(
+        actor_id=uuid.uuid4(), agent_owner_id=uuid.uuid4(), current=None, integration_ids=[held], now_iso=_NOW
+    )
+    assert value is not None and value["integration_ids"] == [held]
 
 
 @pytest.mark.asyncio
@@ -307,14 +300,12 @@ async def test_only_the_owner_lends_a_withheld_integration_again():
     """Lending again lends the owner's account: an editor's write that drops a
     withheld id is refused, one that keeps it and adds another is not."""
     held, other = str(uuid.uuid4()), str(uuid.uuid4())
-    bindings = {"github": [held], "jira": [other]}
     with pytest.raises(HTTPException) as exc:
         await checked_integration_withholding(
             actor_id=uuid.uuid4(),
             agent_owner_id=uuid.uuid4(),
             current={"integration_ids": [held]},
             integration_ids=[],
-            bindings=bindings,
             now_iso=_NOW,
         )
     assert exc.value.status_code == 403
@@ -323,25 +314,29 @@ async def test_only_the_owner_lends_a_withheld_integration_again():
         agent_owner_id=uuid.uuid4(),
         current={"integration_ids": [held]},
         integration_ids=[held, other],
-        bindings=bindings,
         now_iso=_NOW,
     )
     assert value is not None and value["integration_ids"] == sorted([held, other])
 
 
 @pytest.mark.asyncio
-async def test_an_unbound_withheld_id_is_no_relending():
-    """An id unbound since it was withheld lends nothing when left out."""
+async def test_an_unbound_withheld_id_stays_withheld():
+    """Unbinding keeps an id withheld, so rebinding it never lends it: leaving
+    it out is lending it again, the owner's alone."""
+    owner, editor = uuid.uuid4(), uuid.uuid4()
     held, gone = str(uuid.uuid4()), str(uuid.uuid4())
-    value = await checked_integration_withholding(
-        actor_id=uuid.uuid4(),
-        agent_owner_id=uuid.uuid4(),
-        current={"integration_ids": [held, gone]},
-        integration_ids=[held],
-        bindings={"github": [held]},
-        now_iso=_NOW,
-    )
-    assert value is not None and value["integration_ids"] == [held]
+    with pytest.raises(HTTPException) as exc:
+        await checked_integration_withholding(
+            actor_id=editor,
+            agent_owner_id=owner,
+            current={"integration_ids": [held, gone]},
+            integration_ids=[held],
+            now_iso=_NOW,
+        )
+    assert exc.value.status_code == 403
+    # Rebound, it is withheld again at once.
+    agent = _agent(owner, {"github": [held], "jira": [gone]}, [held, gone])
+    assert withheld_integration_ids(agent) == {held, gone}
 
 
 @pytest.fixture

@@ -301,11 +301,6 @@ async def lendable_integration_ids(db: AsyncSession, agent: Any) -> list[str]:
     return sorted(str(row[0]) for row in rows if row[1] != PER_USER_CREDENTIAL_MODE)
 
 
-#: 400 detail: a withheld integration must be one the agent binds.
-WITHHELD_INTEGRATION_NOT_BOUND_DETAIL = (
-    "An agent can only withhold an integration it is bound to."
-)
-
 #: 403 detail: lending a withheld integration again lends its owner's credential.
 WITHHELD_INTEGRATION_RELEND_DETAIL = (
     "Only the owner of an agent can lend a withheld integration again: it lends their account to the "
@@ -319,23 +314,22 @@ async def checked_integration_withholding(
     agent_owner_id: Any,
     current: Any,
     integration_ids: Iterable[Any] | None,
-    bindings: Any,
     now_iso: str,
 ) -> dict[str, Any] | None:
     """The ``Agent.integration_withholding`` value a request to withhold
-    *integration_ids* stores, or a 400 / 403.
+    *integration_ids* stores, or a 403.
 
-    Empty withholds nothing (``None``). Every id must be bound by the agent
-    (*bindings*). Withholding only takes a credential away, so whoever may
-    edit the agent may add one; lending one again (an id of *current* left
-    out) lends the owner's account, so only the agent's owner may.
+    Empty withholds nothing (``None``). Withholding only takes a credential
+    away, so whoever may edit the agent may add any id, bound yet or not (the
+    share confirmation withholds an integration the same change binds).
+    Leaving out an id of *current* lends it again - now, or once it is bound
+    again - so only the agent's owner may. An id stays withheld when its
+    binding goes: :func:`withheld_integration_ids` reads only the bound ones,
+    and rebinding never lends it behind the owner's back.
     """
     wanted = sorted(canonical_integration_ids(integration_ids or []))
-    bound = canonical_integration_ids(flatten_binding_ids(bindings))
-    if not set(wanted) <= bound:
-        raise HTTPException(status_code=400, detail=WITHHELD_INTEGRATION_NOT_BOUND_DETAIL)
     previous = canonical_integration_ids((current or {}).get("integration_ids") or []) if isinstance(current, dict) else set()
-    relent = (previous & bound) - set(wanted)
+    relent = previous - set(wanted)
     actor = normalize_acting_user_id(actor_id)
     if relent and (actor is None or actor != normalize_acting_user_id(agent_owner_id)):
         raise HTTPException(status_code=403, detail=WITHHELD_INTEGRATION_RELEND_DETAIL)

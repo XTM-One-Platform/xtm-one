@@ -2252,9 +2252,9 @@ async def update_agent(
             agent.integration_live_writes,
         )
 
-    # Integrations withheld from the people this agent is shared with: each
-    # one bound by the agent; lending one again is the owner's alone. A
-    # binding change keeps only the withheld ids still bound.
+    # Integrations withheld from the people this agent is shared with: any
+    # editor may withhold one, lending one again is the owner's alone. An id
+    # stays withheld when its binding goes, so rebinding never lends it.
     if "withheld_integration_ids" in body.model_fields_set:
         from datetime import UTC, datetime
 
@@ -2265,15 +2265,7 @@ async def update_agent(
             agent_owner_id=agent.user_id,
             current=agent.integration_withholding,
             integration_ids=body.withheld_integration_ids,
-            bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
-        )
-    elif "integration_bindings" in body.model_fields_set and getattr(agent, "integration_withholding", None):
-        from app.services.integration_credentials import withheld_integration_ids
-
-        still_withheld = sorted(withheld_integration_ids(agent))
-        agent.integration_withholding = (
-            {**agent.integration_withholding, "integration_ids": still_withheld} if still_withheld else None
         )
 
     # channel_config accepts null as meaningful (null = no channels configured)
