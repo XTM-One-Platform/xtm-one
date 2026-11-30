@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.api.deps import get_current_user, get_db, require_admin, require_ai_enabled
 from app.api.v1.helpers import get_user_group_ids, user_visible_filter
@@ -573,7 +575,23 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     """
     from app.services.ctem_posture_inputs import posture_inputs_stamp
 
-    return await posture_inputs_stamp(db)
+    if db is None:
+        return await posture_inputs_stamp(db)
+    # Memoized for _PROFILE_STAMP_TTL seconds per worker (#3164): the stamp reads every asset
+    # record and software of the store, seconds on a large estate, and every posture read
+    # asked for it. A change to the inputs still rebuilds the posture, within that window.
+    now = time.monotonic()
+    held = _profile_stamp_memo.get("stamp")
+    if held is not None and now - held[0] < _PROFILE_STAMP_TTL:
+        return held[1]
+    stamp = await posture_inputs_stamp(db)
+    _profile_stamp_memo["stamp"] = (now, stamp)
+    return stamp
+
+
+#: How long a worker reuses the posture inputs stamp (#3164).
+_PROFILE_STAMP_TTL = 60.0
+_profile_stamp_memo: dict[str, tuple[float, str | None]] = {}
 
 
 def _cached_is_fresh(payload: Any, *, profile_stamp: str | None) -> bool:
@@ -800,18 +818,18 @@ async def _with_context(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     Applied on every read, never cached: a context saved in Settings shows on
     the next load without a posture rebuild. The organization context of
     Settings is the only company context read (#11464). Its software is the
-    Software entities' (#1495, ``software_profile``): a synced inventory fills
-    the field with no profile row typed.
+    Software entities' (#1495): a synced inventory fills the field with no
+    profile row typed. Read without building the profile (#3164,
+    ``context_missing_fields``): the asset records and the software matcher
+    rebuilt on every load were most of the posture's response time.
     """
     from app.services import organization_context as org_context
 
     has_profile = False
     missing: list[str] = []
     try:
-        row, profile = await org_context.software_profile(db)
-        if row is not None:
-            has_profile = True
-            missing = org_context.missing_fields(profile)
+        row, missing = await org_context.context_missing_fields(db)
+        has_profile = row is not None
     except Exception as exc:  # an unreadable profile reads as missing, never a 500
         logger.info("CTEM organization context unreadable: %s", format_exception_message(exc))
         has_profile = False
@@ -1450,6 +1468,24 @@ async def _is_first_vertical_run(
 _VERTICAL_RUN_SCAN = 40
 
 
+def _artifact_columns() -> Any:
+    """The run columns the artifact reads use (#3164): never ``messages``, ``actions_taken``
+    or ``trigger_payload``, the conversation JSON a run carries (hundreds of KB a row), which
+    the briefing and assessment reads loaded 40 rows of on every page load."""
+    return load_only(
+        AssignmentRun.id,
+        AssignmentRun.agent_id,
+        AssignmentRun.user_id,
+        AssignmentRun.status,
+        AssignmentRun.created_at,
+        AssignmentRun.result_summary,
+        AssignmentRun.stop_reason,
+        AssignmentRun.error,
+        AssignmentRun.trigger_context,
+        AssignmentRun.integration_auth_failures,
+    )
+
+
 def _run_unreadable(run: Any) -> bool:
     """Whether *run* completed with none of its called integrations readable (#1589)."""
     from app.services.integration_auth_guard import UNREADABLE_STOP_REASON
@@ -1476,6 +1512,7 @@ async def _latest_run_not_assessable(
                 AssignmentRun.trigger_context["ctem_vertical"].astext == vertical,
                 AssignmentRun.status == "completed",
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(1)
         )
@@ -1506,6 +1543,7 @@ async def _latest_run_no_module_account(
                 AssignmentRun.trigger_context["ctem_vertical"].astext == vertical,
                 AssignmentRun.status.in_(("completed", "skipped")),
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(1)
         )
@@ -1591,6 +1629,7 @@ async def _recent_vertical_artifacts(
                 AssignmentRun.status == "completed",
                 AssignmentRun.result_summary.isnot(None),
             )
+            .options(_artifact_columns())
             .order_by(AssignmentRun.created_at.desc())
             .limit(_VERTICAL_RUN_SCAN)
         )
