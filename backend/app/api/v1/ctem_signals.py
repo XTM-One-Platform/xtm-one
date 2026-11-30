@@ -132,7 +132,9 @@ async def list_ctem_signal_paths(
         counts = await signals.counts_by_path(db, organization_id=primary.id, recorded_by=reader)
         since = datetime.now(UTC) - timedelta(days=30)
         activity = await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since)
-        by_source = await signals.activity_by_source(db, organization_id=primary.id, recorded_by=reader, since=since)
+        by_source = await signals.cached_activity_by_source(
+            db, organization_id=primary.id, recorded_by=reader, since=since
+        )
         from app.services import ctem_signal_purge
 
         job = await ctem_signal_purge.read_status() or {}
@@ -496,11 +498,18 @@ async def delete_ctem_webhook_source(
 @router.get("")
 async def list_ctem_signals(
     state: SignalState | None = Query(default=None),
-    trigger_path: TriggerPath | None = Query(default=None),
+    trigger_path: list[TriggerPath] | None = Query(default=None),
     lens: Lens | None = Query(default=None),
     case_id: uuid.UUID | None = Query(default=None),
-    source_provider: str | None = Query(default=None, max_length=40),
+    source_provider: list[str] | None = Query(default=None),
     since: datetime | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=signals.MAX_SEARCH_CHARS),
+    sort: Literal[signals.SIGNAL_SORTS] | None = Query(default=None),  # type: ignore[valid-type]
+    direction: Literal["asc", "desc"] | None = Query(default=None),
+    facets: bool = Query(default=False, description="Also answer the Filters panel's counts (#3158)"),
+    view: Literal["full", "row"] = Query(
+        default="full", description="row: the compact list shape, no decision record or evidence body (#3158)"
+    ),
     limit: int = Query(default=50, ge=1, le=signals.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -508,26 +517,58 @@ async def list_ctem_signals(
 ) -> dict[str, Any]:
     """One page of signals, newest sighting first, with the total and the counts by state.
 
-    ``source_provider`` keeps one provider; ``since`` keeps the signals last seen at or after it (#1782).
+    ``trigger_path`` and ``source_provider`` take several values (repeat the parameter, #3158);
+    ``since`` keeps the signals last seen at or after it (#1782); ``q`` searches the subject, the
+    source and the type; ``sort`` and ``direction`` order the page. ``view=row`` answers the
+    compact row (:func:`ctem_signals.to_row_dict`, about 1 KB instead of up to 75 KB: the decision
+    record is read by id). ``facets=true`` adds
+    ``facets`` (:func:`ctem_signals.signal_facets`): the counts per trigger path, source and state
+    the Signals table's Filters panel and state tabs draw, complete whatever the page.
     """
     _require_xtm_one()
+    if source_provider and any(len(p) > 40 for p in source_provider):
+        raise HTTPException(status_code=422, detail="source_provider takes at most 40 characters")
     primary = await get_primary(db)
     if primary is None:
-        return {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        empty: dict[str, Any] = {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        if facets:
+            empty["facets"] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+        return empty
+    reader = await _reader(db, user)
+    since = since if since is None or since.tzinfo else since.replace(tzinfo=UTC)
     rows, total, counts = await signals.list_signals(
         db,
         organization_id=primary.id,
-        recorded_by=await _reader(db, user),
+        recorded_by=reader,
         state=state,
-        trigger_path=trigger_path,
+        trigger_path=list(trigger_path or []),
         lens=lens,
         case_id=case_id,
-        source_provider=source_provider,
-        since=since if since is None or since.tzinfo else since.replace(tzinfo=UTC),
+        source_provider=list(source_provider or []),
+        since=since,
+        q=q,
+        sort=sort,
+        direction=direction,
         limit=limit,
         offset=offset,
+        compact=view == "row",
     )
-    return {"total": total, "counts": counts, "signals": [signals.to_dict(r) for r in rows]}
+    shaped = rows if view == "row" else [signals.to_dict(r) for r in rows]
+    out: dict[str, Any] = {"total": total, "counts": counts, "signals": shaped}
+    if facets:
+        out["facets"] = await signals.signal_facets(
+            db,
+            organization_id=primary.id,
+            recorded_by=reader,
+            state=state,
+            trigger_path=list(trigger_path or []),
+            source_provider=list(source_provider or []),
+            q=q,
+            lens=lens,
+            case_id=case_id,
+            since=since,
+        )
+    return out
 
 
 @router.post("")

@@ -425,6 +425,48 @@ scores dropped first).
    (newest sighting first, `total`, `counts` by state),
    `GET /api/v1/ctem-signals/{id}`, `GET /api/v1/ctem-signals/paths`.
 
+### 4.1 The Signals list, paged on the server (#3158)
+
+The Signals page reads one page at a time; it never downloads every signal.
+
+- **Filters.** `trigger_path` and `source_provider` take several values
+  (repeat the parameter: any of them); `q` searches the subject label and
+  reference, the source key and product name, and the type label
+  (`search_condition`, case-insensitive); `sort` is one of `last_seen`
+  (default, newest first), `first_seen`, `subject`, `path`, `source`,
+  `state`, `case`, with `direction` `asc` or `desc`, the id last so a page
+  never repeats or skips a row.
+- **`view=row`.** The compact row (`to_row_dict`): no decision record and no
+  evidence body, about 1 KB instead of up to 75 KB. Its `decision` keeps the
+  keys the state chip and the reason sentence read (`reason_code`, `outcome`,
+  `reason_params`, `decided_at`, `incomplete`, `lookup_retry`,
+  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link`. The
+  JSON keys are read on the page's ids only, never on the rows an OFFSET
+  skips. The loop trace reads the whole record by id.
+- **`facets=true`.** `facets` beside the page (`signal_facets`, three
+  GROUP BY queries): `trigger_path` counts under every filter but the path,
+  `source` under every filter but the source (the faceted count of the
+  Filters panel: a value with count N keeps N rows), `state` under the base
+  filters alone (lens, case, since), so the state tabs keep their totals
+  whatever the table's filters.
+- **Indexes** (migration `u3158sigidx1`): `(organization_id, last_seen_at,
+  id)` read backward for the default order, `(organization_id,
+  first_seen_at, id)`, `(organization_id, source_provider)`,
+  `(organization_id, case_id)`.
+- **`/paths`.** Its per-source activity parses the evidence of every signal
+  (`activity_by_source`); `cached_activity_by_source` keeps it 60 s per
+  organization and reader.
+- **Browser.** `useCtemSignalPage`: one query per page, `keepPreviousData`
+  while the next loads, 30 s stale time so a visited tab draws at once; the
+  coalesced `ctem_signal_update` frame refetches the page on screen only.
+  Export CSV reads every row of the filters 200 at a time, on demand.
+
+Measured on 10,000 signals with a 60 KB decision record each (scratch
+PostgreSQL 17, 20 calls): one page of 25 compact rows p95 9 ms, at offset
+2,000 p95 10 ms; facets p95 7 ms (19 ms with a search); `/paths` source
+activity 13 ms uncached. The former full read of one state (2,500 rows, 13
+calls of 200) took 531 ms server side before any transfer.
+
 ## 4bis. Platform signal sources (#2434)
 
 The sources XTM One must provision in the source platform before they
