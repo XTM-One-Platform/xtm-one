@@ -20,7 +20,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
   ends with the build; the table holds thousands of rows, a build of a second
   or less. A failed build is left to the model index reconciliation (the four
   indexes are declared on the model).
-* Reversible - the downgrade drops the four indexes.
+* Reversible - the downgrade drops the four indexes under the lock_timeout belt.
 
 Revision ID: u3158sigidx1
 Revises: t3020mediafb1
@@ -33,7 +33,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.core.migration_ddl import create_index_in_place
+from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
 
 revision: str = "u3158sigidx1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
@@ -69,6 +69,7 @@ def downgrade() -> None:
     conn = op.get_bind()
     if not _has_table(conn):
         return
+    terminate_lock_holders(conn, _TABLE)
+    set_lock_timeout(conn)
     for name, _definition in _INDEXES:
-        with op.get_context().autocommit_block():
-            op.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+        op.execute(sa.text(f"DROP INDEX IF EXISTS {name}"))

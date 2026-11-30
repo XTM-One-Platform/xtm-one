@@ -640,13 +640,21 @@ async def list_signals(
         counts[value] = int(number)
     page = base.where(CtemSignal.state == state) if state else base
     total = counts.get(state, 0) if state else sum(counts.values())
-    page = page.order_by(*_sort_columns(sort, direction)).limit(max(1, min(int(limit), MAX_PAGE)))
-    page = page.offset(max(0, int(offset)))
+    order = _sort_columns(sort, direction)
+    page = page.order_by(*order).limit(max(1, min(int(limit), MAX_PAGE))).offset(max(0, int(offset)))
     if compact:
         # #3158: a list row never loads the decision record (up to ~75 KB with its related signals,
-        # primary assets and scope chains) nor the evidence; the few keys a row draws are read in SQL.
+        # primary assets and scope chains) nor the evidence; the few keys a row draws are read in SQL,
+        # on the page's ids alone: the JSON columns are parsed for the rows shown, never for the
+        # rows an OFFSET skips (448 ms at offset 2,000 of 10,000 signals when they were).
+        ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
         summary = [expression.label(name) for name, expression in _ROW_SUMMARY.items()]
-        statement = page.options(defer(CtemSignal.decision), defer(CtemSignal.evidence)).add_columns(*summary)
+        statement = (
+            select(CtemSignal, *summary)
+            .options(defer(CtemSignal.decision), defer(CtemSignal.evidence))
+            .where(CtemSignal.id.in_(ids))
+            .order_by(*order)
+        )
         found = (await db.execute(statement)).all()
         shaped = [to_row_dict(record[0], dict(zip(_ROW_SUMMARY, record[1:], strict=True))) for record in found]
         return shaped, total, counts

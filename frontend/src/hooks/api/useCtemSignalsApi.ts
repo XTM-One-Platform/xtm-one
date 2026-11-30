@@ -165,7 +165,7 @@ export function useCtemSignalList(
 }
 
 /** The counts the Signals table's Filters panel and state tabs draw (#3158), by the server on every match. */
-export interface CtemSignalFacets {
+interface CtemSignalFacets {
   trigger_path: Record<string, number>;
   source: Record<string, number>;
   state: Partial<Record<CtemSignalState, number>>;
@@ -187,7 +187,7 @@ export interface CtemSignalPageQuery {
 }
 
 /** The table's column keys and the API's sorts (`SIGNAL_SORTS` in backend/app/services/ctem_signals.py). */
-export const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
+const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
   subject: "subject",
   path: "path",
   source: "source",
@@ -198,7 +198,7 @@ export const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
 };
 
 /** The query string of one Signals page read (#3158), `view=row` (no decision record) and the facets asked. */
-export function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "limit">, offset: number, limit: number, facets: boolean): string {
+function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "limit">, offset: number, limit: number, facets: boolean): string {
   const params = new URLSearchParams({ view: "row", limit: String(limit), offset: String(offset) });
   if (facets) params.set("facets", "true");
   if (query.state) params.set("state", query.state);
@@ -214,7 +214,7 @@ export function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "li
 }
 
 /** How long a page of the Signals table stays fresh (#3158): a state tab visited again draws at once. */
-export const SIGNAL_PAGE_STALE_MS = 30_000;
+const SIGNAL_PAGE_STALE_MS = 30_000;
 
 /**
  * One page of the Signals table read by the server (#3158), with its facet counts. Replaces the
