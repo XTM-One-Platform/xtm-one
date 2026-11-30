@@ -22621,5 +22621,6 @@
   "{model}, retires on {date}": "{model}, retires on {date}",
   "{model}, being retired": "{model}, being retired",
   "Remove {integration} from {capabilities} too?": "Remove {integration} from {capabilities} too?",
+  "Remove it everywhere": "Remove it everywhere",
   "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too."
 }

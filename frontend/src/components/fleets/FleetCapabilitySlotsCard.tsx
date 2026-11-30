@@ -177,7 +177,7 @@ export function FleetCapabilitySlotsCard({
         "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.",
         values,
       ),
-      confirmLabel: t_i18n("Remove"),
+      confirmLabel: t_i18n("Remove it everywhere"),
       cancelLabel: t_i18n("Keep it"),
       variant: "warning",
     });

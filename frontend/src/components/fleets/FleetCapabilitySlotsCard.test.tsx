@@ -241,7 +241,7 @@ describe("FleetCapabilitySlotsCard", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Fleet choice for SIEM" }));
     fireEvent.click(await screen.findByRole("option", { name: "Microsoft Defender XDR" }));
     expect(await screen.findByText("Remove Microsoft Defender XDR from EDR / XDR too?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove it everywhere" }));
     await waitFor(() =>
       expect(api.setType).toHaveBeenCalledWith({ capability: "siem", integrationIds: [], overrideCustom: false }, expect.anything()),
     );
