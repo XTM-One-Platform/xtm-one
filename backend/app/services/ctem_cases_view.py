@@ -805,22 +805,35 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
 #: 7k-signal view held the web loop while the same read's detail phases ran (ctem.one 281ee49, cold
 #: case read 10.9 s, each details phase 4 to 6 s); it now starts once that read has answered.
 CASE_READ_BUILD_DELAY_SECONDS = 3.0
+#: The wake-up of each build still in its case-read delay, by view key (a list read starts it at once).
+_build_wakes: dict[str, asyncio.Event] = {}
 
 
 def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 0.0) -> asyncio.Task[None] | None:
     """Build the view of *generation* in the background, once per view key on this worker.
 
     *delay* (a case read, #3164) holds the start of the build so the read that started it
-    answers first; a list read waiting on the build passes none.
+    answers first; a list read waiting on the build passes none, and a call with no delay
+    wakes a build still in its delay, so the list's bounded wait never covers the sleep.
     """
     key = _view_key(user_id, vertical, generation)
     if key in _revalidations:
+        if delay <= 0 and (wake := _build_wakes.get(key)) is not None:
+            wake.set()
         return _revalidations[key]
+    wake = asyncio.Event()
+    if delay > 0:
+        _build_wakes[key] = wake
 
     async def build() -> None:
         _timings.set(None)  # the request that started it has answered: its timings are closed
         if delay > 0:
-            await asyncio.sleep(delay)
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass
+            finally:
+                _build_wakes.pop(key, None)
         client = await _redis()
         lock = _build_lock_key(user_id, vertical, generation)
         if not await _take_build_lock(client, lock):

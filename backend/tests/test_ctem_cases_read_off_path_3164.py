@@ -94,5 +94,34 @@ async def test_a_case_read_build_waits_before_it_starts(monkeypatch: pytest.Monk
     assert started == ["build"]
 
 
+@pytest.mark.asyncio
+async def test_a_list_read_wakes_a_build_still_in_its_case_read_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #3240: a list read joining a delayed build must not wait out the delay (2 s list wait)."""
+    started: list[str] = []
+
+    async def _redis() -> Any:
+        started.append("build")
+        return None
+
+    async def product_view(db: Any, user_id: str, vertical: str, **_kw: Any) -> Any:
+        return None
+
+    class _Session:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_of, "_product_view", product_view)
+    monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
+    delayed = view_of._revalidate("u-wake", "cyber", "9", delay=30.0)
+    joined = view_of._revalidate("u-wake", "cyber", "9")
+    assert joined is delayed and joined is not None
+    await asyncio.wait_for(joined, timeout=1.0)
+    assert started == ["build"] and view_of._build_wakes == {}
+
+
 def test_the_case_read_delay_is_short_and_positive() -> None:
     assert 0 < view_of.CASE_READ_BUILD_DELAY_SECONDS <= 10
