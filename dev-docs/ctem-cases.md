@@ -430,6 +430,23 @@ item naming the case (`ctem_case_gate_records_view._items_by_key`, at most 5
 per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
 session of its own, were about 0.6 s of `details-trail` on ctem.one).
 
+**The case read after a generation bump (#3164).** An older generation's view
+answers a case read when it judged every product member of the case: read,
+marked unavailable, or refused to the viewer by a product that answered
+(`ViewerView.judges`). A Restricted member no longer sends the read to a
+scoped source read. When no view answers, the scoped view of the case
+(`read_case_view`) is kept in Redis under
+`ctem:cases:case-view:<user>:<vertical>:<generation>:<members digest>` for
+`VIEW_TTL_SECONDS`, so the next read of the same case answers it
+(`Server-Timing` phase `cache-case-hit`) while the whole view builds. It
+answers that case read only: the list and the visibility reads never take it.
+
+**Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
+`Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It
+filters the cases by visibility alone (`visible_members`, no list row built)
+and reads the history as four columns (`ctem_cases_store.measure_events_of`:
+case, kind, value, time), never whole event rows.
+
 **Leaving the scope.** At every recompute (`ctem_cases_store.apply_recompute`)
 an upgrade case with a known fixed version, open or resolved, is checked
 against the inventory (`ctem_case_versions.fixed_in_inventory`): when every

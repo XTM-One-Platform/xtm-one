@@ -237,6 +237,60 @@ async def test_a_case_read_never_waits_for_a_background_build(
 
 
 @pytest.mark.asyncio
+async def test_a_restricted_member_the_older_view_judged_answers_from_it(
+    redis: Any, monkeypatch: pytest.MonkeyPatch, revalidations: list[Any]
+) -> None:
+    """#3164: a member refused to the viewer is judged, so the case read takes the older view."""
+    calls: list[str] = []
+
+    async def read_view(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
+        calls.append(user_id)
+        issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+        return view_of.ViewerView(issues={"opencti:a": issue}, judged={"opencti:a", "opencti:hidden"})
+
+    async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
+        calls.append(f"case:{user_id}")
+        return view_of.ViewerView()
+
+    async def none(db: Any, *a: Any) -> set[str]:
+        return set()
+
+    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr(view_of, "signal_members", none)
+    monkeypatch.setattr(view_of, "source_signal_members", none)
+    await view_of.viewer_view(None, "u-1", "cyber")
+    await view_of.forget_all_views("cyber")
+    phases = view_of.start_timing()
+    view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:hidden"])
+    assert calls == ["u-1"] and "cache-stale" in phases
+    # Still Restricted: the older view never shows what it refused.
+    assert view.sees("opencti:a") and not view.sees("opencti:hidden")
+    # A member it never judged still waits for a read of this case.
+    await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:new"])
+    assert calls == ["u-1", "case:u-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_case_view_is_kept_for_the_next_read_of_the_same_case(
+    redis: Any, judged: list[str], revalidations: list[Any]
+) -> None:
+    """#3164: while the whole view builds, the second read of a case answers the scoped view kept."""
+    members = ["opencti:a", "openaev:hidden"]
+    first = await view_of.viewer_view(None, "u-1", "cyber", members=members)
+    phases = view_of.start_timing()
+    again = await view_of.viewer_view(None, "u-1", "cyber", members=list(reversed(members)))
+    assert judged == ["case:u-1"] and "cache-case-hit" in phases
+    assert again.sees("opencti:a") and not again.sees("openaev:hidden") and again.issues.keys() == first.issues.keys()
+    # Another case, another viewer or another generation never takes it.
+    await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"])
+    await view_of.viewer_view(None, "u-2", "cyber", members=members)
+    await view_of.forget_all_views("cyber")
+    await view_of.viewer_view(None, "u-1", "cyber", members=members)
+    assert judged == ["case:u-1", "case:u-1", "case:u-2", "case:u-1"]
+
+
+@pytest.mark.asyncio
 async def test_a_list_read_after_a_bump_answers_the_older_view_and_rebuilds_in_background(
     redis: Any, judged: list[str], revalidations: list[Any]
 ) -> None:

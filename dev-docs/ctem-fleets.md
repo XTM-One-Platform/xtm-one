@@ -2758,6 +2758,10 @@ one CTEM module registered; one filled ecosystem slot of the loop fleet; the
 loop fleet seeded, for gates and preview; every automation on, for enable),
 else `todo`. The Modules step names what the loop loses without each module.
 Nothing is enabled before the enable step, which calls `POST /fleets/{id}/enable`.
+Its tech stack count (`organization_context.software_count`) is one SQL count of
+the Software entities with a product when the profile has no typed row and every
+such entity has a vendor (`organization_software_store.software_with_product_count`,
+#3164); otherwise the matcher entries are counted as before.
 
 Frontend: `components/fleets/CtemLoopSetupDialog.tsx` opens in place (no
 navigation) from the entries below. It opens on

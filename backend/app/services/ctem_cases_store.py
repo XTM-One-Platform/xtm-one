@@ -964,6 +964,29 @@ async def events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UU
     return out
 
 
+async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history the loop measures read (#3164): ``kind``, ``to_value`` and ``at`` per event, oldest first.
+
+    :func:`events_of` with four columns instead of whole rows: the measures never read an
+    event's reason, evidence or payload, and loading them for every visible case held the
+    measures read at 0.8 s to 1.1 s on ctem.one.
+    """
+    from types import SimpleNamespace
+
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    event = CtemCaseEvent
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.to_value, event.at)
+        .where(event.case_id.in_(case_ids))
+        .order_by(event.at.asc())
+    )
+    for case_id, kind, to_value, at in rows.all():
+        out.setdefault(case_id, []).append(SimpleNamespace(case_id=case_id, kind=kind, to_value=to_value, at=at))
+    return out
+
+
 async def case_ids_with_prefix(
     db: AsyncSession, prefix: str, *, organization_id: uuid.UUID, limit: int = 2
 ) -> list[uuid.UUID]:

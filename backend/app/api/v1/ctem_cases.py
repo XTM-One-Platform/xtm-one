@@ -705,6 +705,7 @@ async def recompute_slot(user_id: str, vertical: str) -> bool:
 
 @router.get("/measures")
 async def ctem_loop_measures(
+    response: Response,
     vertical: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -713,21 +714,31 @@ async def ctem_loop_measures(
     validation, to decision, to passing re-test, and the share of resolved cases closed on proof.
 
     Read from the case history and the origin signals the caller may read; a
-    measure with no sample is ``null`` with a count of 0, never 0 hours.
+    measure with no sample is ``null`` with a count of 0, never 0 hours. The
+    ``Server-Timing`` header names the time of each read (#3164).
     """
     _require_xtm_one()
+    phases = view_of.start_timing()
     vertical = normalize_vertical(vertical or getattr(user, "ctem_vertical", None))
     primary = await get_primary(db)
     if primary is None:
         return {"vertical": vertical, "measures": measures.summarize([], {}, {})}
-    cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
+    async with view_of.timed("cases"):
+        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
     view = await list_view(db, str(user.id), vertical)
-    seen = [case for case, rows in cases if view_of.summary(case, rows, view) is not None]
+    # Visibility only (#3164): the list row of each case was built and thrown away here.
+    with view_of.timed_sync("visible"):
+        seen = [case for case, rows in cases if view_of.visible_members(rows, view)]
     ids = [case.id for case in seen]
-    events = await store.events_of(db, ids)
-    reader = await ctem_access.signal_reader(db, user)
-    observed = await signal_store.observed_by_case(db, ids, organization_id=primary.id, recorded_by=reader)
-    return {"vertical": vertical, "measures": measures.summarize(seen, events, observed)}
+    async with view_of.timed("history"):
+        events = await store.measure_events_of(db, ids)
+    async with view_of.timed("observed"):
+        reader = await ctem_access.signal_reader(db, user)
+        observed = await signal_store.observed_by_case(db, ids, organization_id=primary.id, recorded_by=reader)
+    with view_of.timed_sync("summarize"):
+        body = {"vertical": vertical, "measures": measures.summarize(seen, events, observed)}
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
+    return body
 
 
 @router.get("/overview")

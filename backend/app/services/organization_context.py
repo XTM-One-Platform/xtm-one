@@ -1650,6 +1650,12 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
     profile = parse_profile(row.profile)
     if row.organization_id is None:
         return len(profile.software)
+    if not profile.software:
+        # No typed row to fold in (#3164): one entry per stored software with a product, counted
+        # in the database (the store's vendor and product key is unique), never every row loaded.
+        counted = await software_store.software_with_product_count(db, row.organization_id)
+        if counted is not None:
+            return counted
     # The count reads neither the versions nor the OS families (one entry per vendor and product).
     software = await software_store.matcher_software(db, row.organization_id, versions=False, os_families=False)
     if not software:
