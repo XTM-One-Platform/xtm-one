@@ -330,6 +330,9 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
     running = await case_versions.for_case(db, case)
+    if not running or not running.get("versions"):
+        # No asset reports the product: the case's own signals may name the running version (#3244).
+        running = await case_versions.signal_versions_for_case(db, case) or running
     return version_match(running, product_label=case.product_label, fixed_version=case.fixed_version)
 
 
