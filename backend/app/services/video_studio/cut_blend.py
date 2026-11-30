@@ -61,6 +61,12 @@ SEARCH_SLACK = 0.25
 CUT_PEAK_RATIO = 3.0
 #: The mean grey change (0 to 255) under which no frame-to-frame change is read as a cut.
 CUT_PEAK_FLOOR = 6.0
+#: A cut between two scenes of one take, the page alone changing (a list swapped for another under the same chrome),
+#: changes the thumbnail by 4 or so, under :data:`CUT_PEAK_FLOOR`: a change of at least this many grey levels is read
+#: as the cut all the same when it is :data:`CUT_PEAK_DOMINANCE` times every other change of the window, the frames
+#: next to it left out (issue #3137: 4.3 at the cut, a caption fading in 0.1 a frame).
+CUT_PEAK_LOW_FLOOR = 2.5
+CUT_PEAK_DOMINANCE = 5.0
 #: The size frames are decoded at to find a cut: a cut changes the whole picture, a thumbnail shows it.
 CUT_SEARCH_SIZE = (96, 54)
 #: What to change for a blended frame at a cut.
@@ -205,14 +211,21 @@ def judge(join: Join, frames: list[Any], fps: float, *, offset: float = 0.0) -> 
 def cut_frame(changes: list[float], first: int) -> int | None:
     """The frame a cut brings its scene in on, read on *changes* (the mean grey change from each decoded frame to the
     next, the first frame decoded being frame *first*): the frame after the largest change, when that change stands
-    out of the window (:data:`CUT_PEAK_RATIO` times its median, at least :data:`CUT_PEAK_FLOOR`); else ``None``."""
+    out of the window (:data:`CUT_PEAK_RATIO` times its median, at least :data:`CUT_PEAK_FLOOR`, or a low-contrast
+    cut: at least :data:`CUT_PEAK_LOW_FLOOR` and :data:`CUT_PEAK_DOMINANCE` times every other change); else ``None``."""
     if len(changes) < 3:
         return None
     peak = max(range(len(changes)), key=changes.__getitem__)
     usual = float(np.median(changes))
-    if changes[peak] < CUT_PEAK_FLOOR or changes[peak] < CUT_PEAK_RATIO * usual:
+    if changes[peak] < CUT_PEAK_RATIO * usual:
         return None
-    return first + peak + 1
+    if changes[peak] >= CUT_PEAK_FLOOR:
+        return first + peak + 1
+    # A relative peak: the one change of the window, every other (its two neighbours aside) far under it.
+    others = [change for index, change in enumerate(changes) if abs(index - peak) > 1]
+    if changes[peak] >= CUT_PEAK_LOW_FLOOR and changes[peak] >= CUT_PEAK_DOMINANCE * max(others, default=0.0):
+        return first + peak + 1
+    return None
 
 
 def retimed(
@@ -258,6 +271,12 @@ class Timeline:
     def found(self) -> list[dict[str, Any]]:
         return [cut for cut in self.cuts if cut["measured"] is not None]
 
+    @property
+    def placed(self) -> set[str]:
+        """The scenes coming in by a cut the MP4 was not read to cut at: their joins lie where the plan puts them,
+        between the cuts read, and are never judged as cuts (:func:`read_cuts` ``placed``)."""
+        return {str(cut["scene"]) for cut in self.cuts if cut["measured"] is None and cut.get("scene")}
+
     def note(self, planned_seconds: float, seconds: float) -> str:
         """What the re-judge says of the timeline it read its frames on."""
         found = self.found
@@ -287,6 +306,13 @@ async def mp4_timeline(final_path: str, document: dict[str, Any], *, fps: float,
     cuts: list[dict[str, Any]] = []
     anchors: list[tuple[float, float]] = []
     floor = 0
+    scenes = [scene for scene in document.get("scenes") or [] if isinstance(scene, dict)]
+    # The scene each planned cut brings in, named as ``FrameOwners`` names it.
+    coming = [
+        str(scene.get("id") or f"scene {index + 1}")
+        for index, scene in enumerate(scenes)
+        if index and float((scene.get("transition_in") or {}).get("duration") or 0.0) <= 0
+    ]
     for index, planned in enumerate(cut_times(document)):
         first = max(floor, math.floor((planned - reach) * fps))
         last = min(math.ceil(seconds * fps) - 1, math.ceil((planned + reach) * fps))
@@ -306,8 +332,18 @@ async def mp4_timeline(final_path: str, document: dict[str, Any], *, fps: float,
                 measured = frame / fps
                 anchors.append((planned, measured))
                 floor = frame + 1
-        cuts.append({"planned": round(planned, 3), "measured": None if measured is None else round(measured, 3)})
+        cuts.append(
+            {
+                "planned": round(planned, 3),
+                "measured": None if measured is None else round(measured, 3),
+                "scene": coming[index] if index < len(coming) else None,
+            }
+        )
     return Timeline(retimed(document, anchors, fps=fps, seconds=seconds), cuts)
+
+
+#: Why a join the MP4 was not read to cut at is left unjudged (:attr:`Timeline.placed`).
+PLACED = "placed between the cuts read on the MP4, no change standing out near it: not judged as a cut"
 
 
 async def check_cuts(
@@ -318,18 +354,24 @@ async def check_cuts(
 
 
 async def read_cuts(
-    final_path: str, document: dict, *, size: tuple[int, int], offset: float = 0.0, seconds: float | None = None
+    final_path: str,
+    document: dict,
+    *,
+    size: tuple[int, int],
+    offset: float = 0.0,
+    seconds: float | None = None,
+    placed: set[str] | frozenset[str] = frozenset(),
 ) -> CutCheck:
     """The cut joins *final_path* plays, read at the document's frame rate on grey copies *size* pixels wide and high,
-    with their ``double_image`` findings; *offset* and *seconds*: the part of *document* the MP4 plays (a preview's)."""
-    from app.services.video_studio import encoder
-
+    with their ``double_image`` findings; *offset* and *seconds*: the part of *document* the MP4 plays (a preview's);
+    *placed*: the scenes whose join was placed, not read on the MP4 (:attr:`Timeline.placed`), listed as not read
+    and never judged: the frames around a placed join may be one scene's alone (issue #3137)."""
     owners = FrameOwners.of(document)
     fps = owners.fps
     first = round(offset * fps)
     end = None if seconds is None else first + int(seconds * fps)
     check = CutCheck(fps)
-    readable = cut_joins(owners, first=first, end=end)
+    readable = [join for join in cut_joins(owners, first=first, end=end) if join.after not in placed]
     stop = owners.total if end is None else min(end, owners.total)
     for join in all_cut_joins(owners):
         if join in readable:
@@ -337,9 +379,17 @@ async def read_cuts(
         if join.frame <= first or join.frame >= stop:
             # A join the MP4 does not play across (a preview starting on it, or of another part): neither read nor missed.
             continue
-        check.skipped.append(
-            {"frame": join.frame, "scenes": [join.before, join.after], "why": "too close to the start or end of the MP4"}
-        )
+        why = PLACED if join.after in placed else "too close to the start or end of the MP4"
+        check.skipped.append({"frame": join.frame, "scenes": [join.before, join.after], "why": why})
+    return await _read_joins(final_path, check, readable, fps=fps, size=size, offset=offset)
+
+
+async def _read_joins(
+    final_path: str, check: CutCheck, readable: list[Join], *, fps: float, size: tuple[int, int], offset: float
+) -> CutCheck:
+    """*check* with each of the *readable* joins read on *final_path* and judged."""
+    from app.services.video_studio import encoder
+
     for join in readable:
         raw = await encoder.gray_frames(
             final_path,

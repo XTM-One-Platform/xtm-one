@@ -214,6 +214,7 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
         file_id = render.file_id
     planned_seconds = float(placed.plan.duration)
     on_mp4 = False
+    placed_joins: set[str] = set()
     checks = render_checks.Checks()
     sampled: list[str] = []
 
@@ -249,7 +250,7 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                         cut_blend.mp4_timeline(path, document, fps=fps, seconds=seconds),
                         timeout=max(5.0, (budget - (time.monotonic() - started)) * 0.2),
                     )
-                    document, on_mp4 = timeline.document, True
+                    document, on_mp4, placed_joins = timeline.document, True, timeline.placed
                     if timeline.cuts or abs(seconds - planned_seconds) > 0.5:
                         notes.append(timeline.note(planned_seconds, seconds))
                 except Exception as exc:  # said, never a failed re-judge
@@ -274,6 +275,11 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                         timeout=left * 0.75,
                     )
                     checks.frames = frames.as_summary()
+                    if isinstance(checks.frames.get("fps"), int | float) and checks.frames["fps"] != fps:
+                        # The watch samples the MP4 at its own rate: its count and rate are its samples', never the
+                        # rate the findings' frames are counted at (issue #3137).
+                        checks.frames["sampled_fps"] = checks.frames.pop("fps")
+                        checks.frames["fps"] = fps
                     checks.findings.extend(frames.findings)
                     if unjudged := checks.frames.get("unjudged"):
                         sampled.append(f"{len(unjudged)} stretch(es) of the picture watch not judged in time")
@@ -284,7 +290,9 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                     checks.frames = {"status": render_checks.SKIPPED, "reason": format_exception_message(exc)[:200]}
                 try:
                     left = max(5.0, budget - (time.monotonic() - started))
-                    cuts = await asyncio.wait_for(cut_blend.read_cuts(path, document, size=size), timeout=left)
+                    cuts = await asyncio.wait_for(
+                        cut_blend.read_cuts(path, document, size=size, placed=placed_joins), timeout=left
+                    )
                     checks.cuts = cuts.as_summary(read_on="stored MP4, re-judged")
                     checks.findings.extend(cuts.findings)
                 except TimeoutError:
