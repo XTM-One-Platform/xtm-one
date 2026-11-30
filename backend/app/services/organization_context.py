@@ -1650,7 +1650,8 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
     profile = parse_profile(row.profile)
     if row.organization_id is None:
         return len(profile.software)
-    software = await software_store.matcher_software(db, row.organization_id)
+    # The count reads neither the versions nor the OS families (one entry per vendor and product).
+    software = await software_store.matcher_software(db, row.organization_id, versions=False, os_families=False)
     if not software:
         return len(profile.software)
     typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
