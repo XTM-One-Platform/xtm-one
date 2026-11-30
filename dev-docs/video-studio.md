@@ -4923,6 +4923,19 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   take all three, a recording `zoom` or `hold` (its cursor and address bar
   would jump back in a loop). A clip too short to loop (under 0.3 s) drifts
   like `zoom`.
+- **Double images read again at full size** (`double_frames.confirm`). On
+  the 192-pixel grey copy a move of a fraction of its pixel (a scroll easing
+  in, a slow drift under a fading caption) and a small mix of two pictures are
+  the same linear signal. Each frame the copy reads as a `double_image` is
+  read again, with the two pictures it was judged between
+  (`DoubleWatch.around`, kept in the checkpoint as `doubles_around`), at the
+  render's own size up to `CONFIRM_WIDTH` (`frame_freeze.full_size_frames`,
+  `encoder.extract_frames`; at most `MAX_CONFIRMED` hits a watch). A frame
+  drawing `SHARP_ONE` (0.85) or more of its neighbours' Laplacian detail where
+  they differ (`double_frames.sharpness`) is one sharp picture, excused as
+  `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
+  0.75 and under. A hit whose frames cannot be read again stays a finding
+  (`QUALITY_REPORT_VERSION` 68).
 - **A watch that never holds the render.** The watch judges the MP4
   one `WINDOW_SECONDS` (10 s) window at a time, each within a wall-clock
   budget (`frame_freeze.window_budget`: `WINDOW_BUDGET_SECONDS`, 60 s, never

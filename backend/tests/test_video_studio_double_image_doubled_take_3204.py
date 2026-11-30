@@ -217,14 +217,16 @@ def _big(down: float, push: float = 1.0, right: float = 0.0) -> np.ndarray:
 
 def _small(picture: np.ndarray) -> np.ndarray:
     """The watch's grey copy of a full-size frame (4x box averaging)."""
-    return picture.reshape(BIG_H // 4, 4, BIG_W // 4, 4).mean(axis=(1, 3))
+    return np.asarray(picture.reshape(BIG_H // 4, 4, BIG_W // 4, 4).mean(axis=(1, 3)), dtype=np.float64)
 
 
 def _confirmed(full: list[np.ndarray], repeat: int) -> tuple[list[list[float]], double_frames.DoubleWatch]:
     """*full* take frames, each shown *repeat* times (2: a 30 fps take in a 60 fps render), watched at 30 fps on
     their grey copies, then each hit read again at full size."""
     rng = np.random.default_rng(32042)
-    render = [np.clip(p + rng.normal(0.0, 0.8, p.shape), 0, 255).astype(np.float32) for p in full for _ in range(repeat)]
+    render = [
+        np.clip(p + rng.normal(0.0, 0.8, p.shape), 0, 255).astype(np.float32) for p in full for _ in range(repeat)
+    ]
     fps = 30.0 * repeat
     watch = double_frames.DoubleWatch()
     for count, frame in enumerate(render[::repeat]):
@@ -268,9 +270,13 @@ def test_a_true_two_picture_blend_stays_a_double_image_at_full_size(repeat: int,
 
 def test_the_sharpness_of_a_moved_picture_and_of_a_blend() -> None:
     one, other = _big(0.0), _big(2.0)
-    assert double_frames.sharpness(one, _big(0.5), other) >= double_frames.SHARP_ONE
-    assert double_frames.sharpness(one, 0.82 * one + 0.18 * other, other) < double_frames.SHARP_ONE
-    assert double_frames.sharpness(one, 0.5 * one + 0.5 * other, other) < 0.75
+    moved = double_frames.sharpness(one, _big(0.5), other)
+    light = double_frames.sharpness(one, 0.82 * one + 0.18 * other, other)
+    even = double_frames.sharpness(one, 0.5 * one + 0.5 * other, other)
+    assert moved is not None and light is not None and even is not None
+    assert moved >= double_frames.SHARP_ONE
+    assert light < double_frames.SHARP_ONE
+    assert even < 0.75
 
 
 def test_a_hit_whose_frames_cannot_be_read_again_stays_a_hit() -> None:
