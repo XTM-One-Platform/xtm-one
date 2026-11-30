@@ -1795,6 +1795,19 @@ async def ctem_briefing(
     }
 
 
+def _generation_paused(assignment: Assignment, agent: Agent) -> dict[str, str] | None:
+    """The answer of a refresh whose generator cannot run, or ``None``.
+
+    A paused fleet (``paused_reason`` "fleet_pause") or a disabled analyst is an
+    expected state, not a server failure: the refresh answers ``paused`` with
+    the reason, the card keeps the stored artifact, and nothing is triggered.
+    """
+    if assignment.enabled and agent.enabled:
+        return None
+    reason = getattr(assignment, "paused_reason", None) if not assignment.enabled else None
+    return {"status": "paused", "reason": reason or "disabled"}
+
+
 @router.post("/briefing/refresh")
 async def refresh_my_briefing(
     vertical: str | None = Query(default=None),
@@ -1834,6 +1847,10 @@ async def refresh_my_briefing(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Briefing assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}
@@ -1996,6 +2013,10 @@ async def refresh_stage_assessment(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Stage assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}
