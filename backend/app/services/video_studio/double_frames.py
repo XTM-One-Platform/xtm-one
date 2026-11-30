@@ -78,7 +78,7 @@ OVERLAY_AREA = 0.2
 #: A held frame drifting in: a push about the centre explains this share of the neighbours' change, moving their
 #: corners by at most this many pixels of the watch's grey copy (a scroll or a cut: under 0.01 explained).
 DRIFT_EXPLAINED = 0.8
-DRIFT_PIXELS = 3.0
+DRIFT_PIXELS = 6.0
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
@@ -127,13 +127,17 @@ class Blend:
     def excused(self) -> str | None:
         """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``.
 
-        Never when both neighbours draw edges of their own (:attr:`share` read): an opacity change or a push of a few
-        pixels leaves one side at most with edges the other lacks, two take frames (a page step, a cut) leave both."""
-        if not self.mixed or self.share is not None:
+        A push about the centre that explains the change is a drifting hold whatever the edges say: a push of a pixel
+        or more gives both neighbours edges of their own, while a page step or a cut is never fitted by one scale
+        (#3136 reopened). An overlay fade never leaves both neighbours with edges of their own (:attr:`share` read):
+        two take frames (a page step, a cut) do."""
+        if not self.mixed:
             return None
         explained, moved = self.zoom
         if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
             return DRIFTING_HOLD
+        if self.share is not None:
+            return None
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
@@ -343,10 +347,29 @@ def _excused(document: dict, start: float, end: float) -> bool:
     return False
 
 
-def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, shown: Any = None) -> list[Finding]:
+def _inside_excused(first: int, last: int, excused_frames: set[int]) -> bool:
+    """The run of hits *first* to *last* sits inside a span of excused frames: one is excused on each side of it,
+    within :data:`RUN_GAP` of it (the frames around it read as one picture, so it is one too)."""
+    reach = RUN_GAP + 1
+    before = any(first - step in excused_frames for step in range(1, reach + 1))
+    after = any(last + step in excused_frames for step in range(1, reach + 1))
+    return before and after
+
+
+def findings(
+    hits: list,
+    rate: float,
+    document: dict,
+    *,
+    offset: float = 0.0,
+    shown: Any = None,
+    excused: list[list[Any]] | None = None,
+) -> list[Finding]:
     """A ``double_image`` finding for each run of double frames (*hits*: :attr:`DoubleWatch.hits`, read at *rate*)
     nothing in *document* blends, timed in the MP4 (*offset*: where it starts in *document*), its scene the one its
-    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number and second."""
+    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number (counted from the
+    document's start, the preview's offset included) and its second in the MP4. A run inside a span of frames
+    excused (*excused*: :attr:`DoubleWatch.excused`) is no finding (#3136 reopened)."""
     from app.services.video_studio.frame_freeze import Shown
 
     if not hits:
@@ -359,11 +382,12 @@ def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, sh
             runs[-1].append(hit)
         else:
             runs.append([hit])
+    excused_frames = {int(item[0]) for item in excused or [] if isinstance(item, list | tuple) and item}
     out: list[Finding] = []
     for run in runs:
         first, last = int(run[0][0]), int(run[-1][0])
         start, end = first / rate, (last + 1) / rate
-        if _excused(document, start + offset, end + offset):
+        if _excused(document, start + offset, end + offset) or _inside_excused(first, last, excused_frames):
             continue
         strongest = max(run, key=lambda h: (min(h[1], 1 - h[1]), h[2]))
         count = int(strongest[0])

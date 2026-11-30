@@ -226,6 +226,7 @@ def test_generate_file_suite_carries_read_and_edit(monkeypatch):
         "query_file_json",
         "edit_file_content",
         "annotate_file",
+        "delete_conversation_file",
         "render_html_to_image",
     ]
     by_name = {d.name: d for d in defs}
@@ -919,6 +920,118 @@ async def test_annotate_file_persists_on_the_stored_row(monkeypatch):
     assert stored.notes == "a caption nobody may rewrite", "the in-memory notes still serve this turn"
 
 
+def _delete_world(monkeypatch, *, row, can_delete=True, left=None):
+    """build_generate_file_tool with a fake session: *row* is what the scoped select answers."""
+    calls: dict = {"deleted": [], "purged": [], "selects": []}
+    user = SimpleNamespace(id=uuid.uuid4(), role="user")
+
+    class _Scalar:
+        def __init__(self, value):
+            self._value = value
+
+        def scalar_one_or_none(self):
+            return self._value
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            calls["selects"].append(str(stmt))
+            return _Scalar(row)
+
+        async def get(self, model, _key):
+            name = model.__name__
+            if name == "User":
+                return user
+            if name == "FileAttachment":
+                return left
+            return None
+
+        async def commit(self):
+            calls["deleted"].append("commit")
+
+    async def _rows(_db, **filters):
+        calls["deleted"].append(filters)
+        return [row.s3_object_name] if row is not None else []
+
+    async def _purge(keys):
+        calls["purged"].extend(keys)
+        return len(keys)
+
+    async def _stat(_name):
+        return None
+
+    monkeypatch.setattr(media, "_own_session", lambda: _Session())
+    monkeypatch.setattr("app.services.file_cleanup.delete_file_attachment_rows", _rows)
+    monkeypatch.setattr("app.services.file_cleanup.purge_storage_objects", _purge)
+    monkeypatch.setattr("app.services.file_storage.file_storage.stat", _stat)
+    monkeypatch.setattr("app.api.v1.files.can_delete_file", lambda *_a, **_k: can_delete)
+    _defs, executor = build_generate_file_tool(
+        db=None,
+        user_id=str(user.id),
+        conversation_id=str(uuid.uuid4()),
+        agent_id=str(uuid.uuid4()),
+    )
+    return executor, calls
+
+
+def _row(name: str = "log.txt"):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        filename=name,
+        s3_object_name=f"chat/conv/{name}",
+        conversation_id=None,
+        assignment_run_id=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_file_deletes_row_then_object_and_reads_back(monkeypatch):
+    """#3168: a file of this agent's own scope goes, row then object, both read back."""
+    row = _row()
+    executor, calls = _delete_world(monkeypatch, row=row)
+    result = await _call(executor, "delete_conversation_file", file_id=str(row.id))
+    assert not result.is_error, result.content
+    assert "row gone, stored object gone" in result.content
+    assert calls["deleted"] == [{"id": row.id}, "commit"], "the row goes in one committed transaction"
+    assert calls["purged"] == [row.s3_object_name], "the object goes after the commit"
+    # The select is fenced to this agent's own scope and never a template asset.
+    sql = calls["selects"][0]
+    assert "template_container_id IS NULL" in sql
+    assert "assignment_runs.agent_id" in sql and "conversations.agent_id" in sql
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_file_answers_not_found_outside_its_scope(monkeypatch):
+    """Another user's, another agent's file or a template asset: not found, nothing deleted."""
+    executor, calls = _delete_world(monkeypatch, row=None)
+    result = await _call(executor, "delete_conversation_file", file_id=str(uuid.uuid4()))
+    assert result.is_error and "no file" in result.content
+    assert calls["deleted"] == [] and calls["purged"] == []
+
+    row = _row()
+    executor, calls = _delete_world(monkeypatch, row=row, can_delete=False)
+    result = await _call(executor, "delete_conversation_file", file_id=str(row.id))
+    assert result.is_error and "no file" in result.content, "can_delete_file refusing is the same not found"
+    assert calls["deleted"] == [] and calls["purged"] == []
+
+    executor, calls = _delete_world(monkeypatch, row=row)
+    result = await _call(executor, "delete_conversation_file", file_id="not-an-id")
+    assert result.is_error and calls["selects"] == []
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_file_says_when_the_row_is_still_there(monkeypatch):
+    row = _row()
+    executor, _calls = _delete_world(monkeypatch, row=row, left=row)
+    result = await _call(executor, "delete_conversation_file", file_id=str(row.id))
+    assert result.is_error and "row still there" in result.content
+
+
 @pytest.mark.asyncio
 async def test_the_first_view_claim_and_its_ask_are_one_sentence_the_strip_removes_whole(monkeypatch):
     """The loop's claim strip removes the SENTENCE that claims the
@@ -1050,6 +1163,7 @@ def test_annotate_file_is_in_the_file_generation_suite(monkeypatch):
         "query_file_json",
         "edit_file_content",
         "annotate_file",
+        "delete_conversation_file",
         "render_html_to_image",
     ]
     annotate = next(d for d in defs if d.name == "annotate_file")

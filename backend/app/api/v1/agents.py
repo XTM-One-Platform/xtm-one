@@ -1254,7 +1254,7 @@ async def get_budget_policy(
     was refused.
     """
     from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.llm.router import resolve_configured_fallback
+    from app.llm.router import gateway_marked_fallback, resolve_configured_fallback
     from app.models.llm_config import LLMProviderConfig
     from app.services.budget_policy import LIMIT_SPECS, platform_ceilings
 
@@ -1273,8 +1273,9 @@ async def get_budget_policy(
     platform_fallback: str | None = None
     try:
         configs = list((await db.execute(select(LLMProviderConfig))).scalars().all())
+        ps = await get_platform_settings(db)
         platform_fallback, _owner = resolve_configured_fallback(
-            configs, await get_platform_settings(db), current_model=None
+            configs, ps, current_model=None, marked=await gateway_marked_fallback(configs, ps)
         )
     except (SQLAlchemyError, ValueError, KeyError, AttributeError) as exc:
         logger.warning(

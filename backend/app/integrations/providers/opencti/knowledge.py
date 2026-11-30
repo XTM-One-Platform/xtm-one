@@ -986,6 +986,28 @@ mutation DeleteDraft($id: ID!) {
 }
 """
 
+# OpenCTI's DraftStatus enum holds open and validated
+# (modules/draftWorkspace/draftStatuses.ts); "all" reads both (#3170).
+_DRAFT_LIST_STATUSES = ("open", "validated", "all")
+_DRAFT_LIST_LIMIT = 100
+
+_DRAFT_LIST_QUERY = """
+query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
+    draftWorkspaces(
+        first: $first, filters: $filters, search: $search,
+        orderBy: created_at, orderMode: desc
+    ) {
+        edges { node { id name draft_status created_at creators { id name } } }
+    }
+}
+"""
+
+
+def _draft_status_filter(status: str) -> dict[str, Any]:
+    """The ``draftWorkspaces`` filter group of one status; none for ``all``."""
+    filters = [] if status == "all" else [{"key": "draft_status", "values": [status]}]
+    return {"mode": "and", "filters": filters, "filterGroups": []}
+
 
 # A label or a marking is a ref relation, written through the ``relationAdd`` /
 # ``relationDelete`` of an ``*Edit`` root. OpenCTI loads the element restricted
@@ -5672,33 +5694,55 @@ def register_knowledge(
 
     executor.register("get_opencti_draft_info", get_opencti_draft_info)
 
-    async def list_opencti_drafts() -> str:
-        """List all open draft workspaces available to the user."""
-        query = """
-            query DraftWorkspaces {
-                draftWorkspaces(filters: { mode: and, filters: [{ key: "draft_status", values: ["open"] }], filterGroups: [] }) {
-                    edges { node { id name draft_status } }
-                }
-            }
+    async def list_opencti_drafts(status: str = "open", search: str = "") -> str:
+        """List the draft workspaces of one status (open by default, validated,
+        or all), optionally matching *search*: id, name, status, creator and
+        creation date of each, newest first (#3170).
         """
+        wanted = (status or "open").strip().lower()
+        if wanted not in _DRAFT_LIST_STATUSES:
+            return (
+                f"Error: `status` must be one of {', '.join(_DRAFT_LIST_STATUSES)}; got `{status}`. Nothing was read."
+            )
+        variables: dict[str, Any] = {"first": _DRAFT_LIST_LIMIT, "filters": _draft_status_filter(wanted)}
+        if (search or "").strip():
+            variables["search"] = search.strip()
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
-                client, base_url, headers, query, {},
+                client,
+                base_url,
+                headers,
+                _DRAFT_LIST_QUERY,
+                variables,
             )
         if err:
             return f"❌ Could not list drafts: {err}"
         edges = (data.get("draftWorkspaces") or {}).get("edges") or []
+        scope = "" if wanted == "all" else f"{wanted} "
+        matching = f" matching '{search.strip()}'" if (search or "").strip() else ""
         if not edges:
-            return "No open drafts found. You can create one with `create_opencti_draft`."
-        lines = ["Open drafts:", ""]
+            hint = " You can create one with `create_opencti_draft`." if wanted == "open" else ""
+            return f"No {scope}drafts found{matching}.{hint}"
+        lines = [f"{len(edges)} {scope}draft(s){matching}:", ""]
         for edge in edges:
-            node = edge.get("node", {})
+            node = edge.get("node") or {}
             did = node.get("id", "")
-            name = node.get("name", "Untitled")
+            name = node.get("name") or "Untitled"
             url = f"{base_url}/dashboard/data/import/draft/{did}"
-            lines.append(f"- **{name}** → [Open draft]({url}) (id: `{did}`)")
-        lines.append("")
-        lines.append("Present these drafts to the user WITH their links. Ask which one to use.")
+            creators = (
+                ", ".join(str(c.get("name")) for c in node.get("creators") or [] if c and c.get("name")) or "unknown"
+            )
+            created = node.get("created_at") or "unknown"
+            lines.append(
+                f"- **{name}** → [Open draft]({url}) (id: `{did}`, status: "
+                f"{node.get('draft_status') or 'unknown'}, creator: {creators}, created: {created})"
+            )
+        if len(edges) >= _DRAFT_LIST_LIMIT:
+            lines.append("")
+            lines.append(f"Only the newest {_DRAFT_LIST_LIMIT} are shown: narrow with `search`.")
+        if wanted == "open":
+            lines.append("")
+            lines.append("Present these drafts to the user WITH their links. Ask which one to use.")
         return "\n".join(lines)
 
     executor.register("list_opencti_drafts", list_opencti_drafts)
@@ -5740,14 +5784,15 @@ def register_knowledge(
             )
         async with _client(headers, timeout=30) as client:
             node, err = await _read_draft(client, did)
-            if err:
-                return err
+            if err or node is None:
+                return err or f"Error: draft `{did}` could not be read. Nothing was changed."
             name = node.get("name") or "Untitled Draft"
+            status = str(node.get("draft_status") or "unknown").lower()
             _, err = await _graphql(
                 client, base_url, headers, _DRAFT_DELETE_MUTATION, {"id": did}
             )
             if err:
-                return f"Error: draft '{name}' (`{did}`) was not deleted: {err}"
+                return f"Error: draft '{name}' (`{did}`, status `{status}`) was not deleted: {err}"
             check, check_err = await _graphql(
                 client, base_url, headers, _DRAFT_READ_QUERY, {"id": did}
             )
@@ -5759,7 +5804,9 @@ def register_knowledge(
                 f"Error: OpenCTI accepted the deletion of draft '{name}' (`{did}`) "
                 "but still lists it; read it again with get_opencti_draft_info."
             )
-        return f"✅ Draft '{name}' (`{did}`) deleted: it no longer exists in OpenCTI."
+        return (
+            f"✅ Draft '{name}' (`{did}`, status `{status}` before deletion) deleted: it no longer exists in OpenCTI."
+        )
 
     executor.register("delete_opencti_draft", delete_opencti_draft)
 
@@ -6208,12 +6255,23 @@ def register_knowledge(
             name="list_opencti_drafts",
             priority=0,
             description=(
-                "List all open draft workspaces. Use this to find existing open drafts "
-                "the user can choose from instead of creating a new one."
+                "List draft workspaces with id, name, status, creator and creation date, "
+                "newest first. Open drafts by default (to pick one instead of creating a "
+                "new one); status validated or all finds a validated draft to delete."
             ),
             input_schema={
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": list(_DRAFT_LIST_STATUSES),
+                        "description": "Draft status to list (default open).",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Text the draft name must match (optional).",
+                    },
+                },
                 "required": [],
             },
             source="integration:opencti",
@@ -6233,7 +6291,8 @@ def register_knowledge(
                     if gated_draft_validation
                     else "Allowed on a draft created in this run (create_opencti_draft). "
                 )
-                + "Answers the draft's name and confirms it no longer exists."
+                + "Open or validated drafts alike. Answers the draft's name and status "
+                "and confirms it no longer exists."
             ),
             input_schema={
                 "type": "object",

@@ -57,6 +57,7 @@ import { emptyChatProviders } from "@/pages/settings/emptyChatProviders";
 import { PronunciationLexiconSection } from "@/pages/settings/PronunciationLexiconSection";
 import { HealthSection } from "@/pages/settings/HealthSection";
 import { RenderRetentionSection } from "@/pages/settings/RenderRetentionSection";
+import { FallbackModelSummary } from "@/pages/settings/FallbackModelSummary";
 import { ImageModelSummary } from "@/pages/settings/ImageModelSummary";
 import { SpeechGenerationSection } from "@/pages/settings/SpeechGenerationSection";
 import { VideoGenerationSection } from "@/pages/settings/VideoGenerationSection";
@@ -313,7 +314,7 @@ function SettingsPage() {
     isFetching: refreshingImageModels,
     refetch: refetchImageModels,
   } = useAvailableImageModels();
-  const { data: mediaModelsInUse } = useMediaModelsInUse(!!gaConfig && !gaConfig.image_model);
+  const { data: mediaModelsInUse } = useMediaModelsInUse(!!gaConfig && (!gaConfig.image_model || !gaConfig.fallback_model));
   const testEmbeddingModel = useTestEmbeddingModel();
   const { data: gaIntegrations } = useIntegrations();
   const { data: gaMcpServers } = useMCPServers();
@@ -1345,25 +1346,13 @@ function SettingsPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="flex items-center justify-between rounded-sm bg-elevation-default p-3.5">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-feedback-success-primary/10">
-                      <LifeBuoy className="h-4 w-4 text-feedback-success-primary" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="content-base font-medium">
-                          {gaConfig?.fallback_model || t_i18n("Provider defaults")}
-                        </p>
-                      </div>
-                      <span className="content-compact text-default-secondary">
-                        {gaConfig?.fallback_model
-                          ? t_i18n("Tried first on failover: {provider}", { provider: configuredModelProvider(gaConfig.fallback_model, gaConfig.fallback_provider_id) })
-                          : t_i18n("Failover uses other configured providers' own default models")}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                <FallbackModelSummary
+                  model={gaConfig?.fallback_model}
+                  savedProvider={gaConfig?.fallback_model ? configuredModelProvider(gaConfig.fallback_model, gaConfig.fallback_provider_id) : null}
+                  inUse={mediaModelsInUse?.fallback}
+                  providers={providers}
+                  icon={<LifeBuoy className="h-4 w-4 text-feedback-success-primary" />}
+                />
                 {fallbackEditing && (
                   <>
                     <SettingsField id={`${fieldId}-fallback-model`} label={t_i18n("Fallback Model")} helper={t_i18n("Choose a model that stays available when your primary model is rate-limited or overloaded.")}>
