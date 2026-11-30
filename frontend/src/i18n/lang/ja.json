@@ -22619,5 +22619,8 @@
   "Being retired, replaced by {replacement}": "提供終了予定、後継は {replacement}",
   "Being retired by its provider": "プロバイダーが提供終了を予定",
   "{model}, retires on {date}": "{model}、{date} に提供終了",
-  "{model}, being retired": "{model}、提供終了予定"
+  "{model}, being retired": "{model}、提供終了予定",
+  "Remove {integration} from {capabilities} too?": "{capabilities} からも {integration} を外しますか?",
+  "Remove it everywhere": "すべてから外す",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} は各エージェントに一度だけ紐付けられるため、{capabilities} にも使われます。ここで外すと、そちらからも外れます。"
 }

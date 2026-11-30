@@ -22619,5 +22619,8 @@
   "Being retired, replaced by {replacement}": "En retirada, reemplazado por {replacement}",
   "Being retired by its provider": "Su proveedor lo está retirando",
   "{model}, retires on {date}": "{model}, se retira el {date}",
-  "{model}, being retired": "{model}, en retirada"
+  "{model}, being retired": "{model}, en retirada",
+  "Remove {integration} from {capabilities} too?": "¿Quitar también {integration} de {capabilities}?",
+  "Remove it everywhere": "Quitar en todas partes",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} se vincula una sola vez en cada agente, así que también sirve a {capabilities}. Quitarla aquí la quita también allí."
 }

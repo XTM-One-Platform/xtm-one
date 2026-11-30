@@ -2773,6 +2773,17 @@ the fleet setup wizard on its "Run as and automations" step (dry-run plan, run
 estimate, Confirm; see "One guided setup for every fleet" below). The step order, copy
 and fact readers are pure functions in `components/fleets/ctem-loop-setup.ts`.
 
+One integration on several capabilities (#3241): a binding is stored per provider
+on the member agent (`integration_bindings[provider]`), so an integration typed
+for several capabilities (Defender XDR: EDR / XDR, SIEM, Vulnerability scanner)
+is bound for every capability of the members it reaches at once. The card
+therefore never reads a second pick of it as an unbind: a removal that would
+also clear other capabilities of the same members asks first ("Remove X from Y
+too?", Remove or Keep it), a choice some reachable members still lack reads
+unchecked on a Partial row and a pick writes it on all of them, and the
+`PUT /fleets/{id}/capabilities/{capability}` answer replaces the cached slots
+at once so the next pick never toggles against a list from before the write.
+
 The end (slice 4): after the last step the dialog shows "The CTEM loop is set
 up" with two actions. "Send a test signal" records one signal through the real
 intake (`POST /api/v1/ctem-signals`, path `new_vulnerability`, provider
