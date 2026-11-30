@@ -44,7 +44,10 @@ A run of such frames is one ``double_image`` finding with its time, its scene an
 outside every blended transition, every declared transition in and the video's own fades; three frames of the
 same scene are compared, never across a cut. A frame repeating the one before it (a 30 fps take in a 60 fps render
 shows each take frame twice) is folded into it: a frame is judged against the distinct pictures around it, the take's
-rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204).
+rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204). A mix that one neighbour moved by a shift and a
+push explains better (:data:`MOVED_WINS`: a move's first take frame, eased in by a pixel), a drift that shifts as well
+as pushes, and a change inside a small box (:data:`OVERLAY_BOX`: a caption pill fading over a still page) are one
+picture, excused and said (#3204 reopened).
 """
 
 from __future__ import annotations
@@ -77,13 +80,26 @@ MAX_RESIDUAL = 0.25
 COHERENT = 0.45
 #: Under this share of the frame changing between the neighbours, what changes is an overlay, not the held picture.
 OVERLAY_AREA = 0.2
-#: A held frame drifting in: a push about the centre explains this share of the neighbours' change, moving their
-#: corners by at most this many pixels of the watch's grey copy (a scroll or a cut: under 0.01 explained).
+#: A held frame drifting in: a push about the centre and a shift explain this share of the neighbours' change,
+#: moving their corners by at most :data:`DRIFT_PIXELS` and the page by at most :data:`DRIFT_SHIFT` pixels of the
+#: watch's grey copy (a cut: under 0.1 explained; a scroll step of 2 px or more is no drift, #3204 reopened).
 DRIFT_EXPLAINED = 0.8
 DRIFT_PIXELS = 6.0
+DRIFT_SHIFT = 1.5
+#: The farthest a page is looked for when the frame is read as one neighbour moved (watch pixels).
+MOVE_REACH = 12.0
+#: A frame read as one neighbour moved (a shift and a push) leaving at most this share of what the best mix of the
+#: two leaves is one picture: a move's first take frame reads 0.2 to 0.6, a drawn blend of two take frames 7 and more
+#: (#3204 reopened).
+MOVED_WINS = 0.8
+#: Under this share of the frame, the box around everything that changes between the neighbours is an overlay (a
+#: caption pill, a badge) fading over a still page, whatever edges it draws, when one neighbour draws no edge of its
+#: own there (a box swapped for another inside it is still judged, #3204 reopened).
+OVERLAY_BOX = 0.08
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
+MOVED_PICTURE = "one picture moved a little, not two pictures mixed"
 #: The mean grey difference under which a frame is the picture before it shown again: a render at twice its take's
 #: rate shows each take frame on two frames (0.1 and less between them), while a page step reads 1 and more (#3204).
 REPEAT_LEVELS = 0.5
@@ -118,9 +134,16 @@ class Blend:
     #: share of the frame that differs (:func:`_coherence`).
     coherence: float | None = None
     area: float = 1.0
-    #: How much of the neighbours' change a push in about the centre explains, and the pixels it moves the corners
-    #: by (:func:`_zoom_fit`).
+    #: How much of the neighbours' change a push in about the centre and a shift explain, and the pixels the push
+    #: moves the corners by (:func:`_zoom_fit`).
     zoom: tuple[float, float] = (0.0, 0.0)
+    #: The pixels that shift moves the page by.
+    shift: float = 0.0
+    #: The share of the frame the box around the neighbours' change covers (:func:`_coherence`).
+    box: float = 1.0
+    #: What the frame read as one neighbour moved leaves, over what the mix leaves (:func:`_moved_against_mixed`;
+    #: ``None``: not read, the frame is no mix).
+    moved: float | None = None
 
     @property
     def mixed(self) -> bool:
@@ -138,11 +161,15 @@ class Blend:
         two take frames (a page step, a cut) do."""
         if not self.mixed:
             return None
-        explained, moved = self.zoom
-        if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
+        explained, pushed = self.zoom
+        if explained >= DRIFT_EXPLAINED and pushed <= DRIFT_PIXELS and self.shift <= DRIFT_SHIFT:
             return DRIFTING_HOLD
+        if self.moved is not None and self.moved <= MOVED_WINS:
+            return MOVED_PICTURE
         if self.share is not None:
             return None
+        if self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
@@ -186,8 +213,12 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     blend = float(((f - a) * diff).sum() / energy)
     rest = f - a - blend * diff
     residual = float(np.sqrt(float((rest * rest).sum()) / energy))
-    coherence, area = _coherence(a, b)
-    zoom = _zoom_fit(a, b)
+    coherence, area, box = _coherence(a, b)
+    explained, pushed, shift = _zoom_fit(a, b)
+    zoom = (explained, pushed)
+    low, high = BLEND_RANGE
+    moved = _moved_against_mixed(a, f, b, blend) if low < blend < high and residual < MAX_RESIDUAL else None
+    extra = {"shift": shift, "box": box, "moved": moved}
     first, second = _edges(a, EDGE_LEVELS), _edges(b, EDGE_LEVELS)
     only_first = first & ~binary_dilation(second, iterations=2)
     only_second = second & ~binary_dilation(first, iterations=2)
@@ -195,32 +226,36 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     if int(only_first.sum()) < MIN_OWN_EDGES or int(only_second.sum()) < MIN_OWN_EDGES:
         drawing = only_first if int(only_first.sum()) >= int(only_second.sum()) else only_second
         drawn = float(seen[drawing].mean()) if int(drawing.sum()) >= MIN_OWN_EDGES else None
-        return Blend(blend, residual, None, drawn, coherence, area, zoom)
+        return Blend(blend, residual, None, drawn, coherence, area, zoom, **extra)
     share = min(float(seen[only_first].mean()), float(seen[only_second].mean()))
-    return Blend(blend, residual, share, None, coherence, area, zoom)
+    return Blend(blend, residual, share, None, coherence, area, zoom, **extra)
 
 
-def _coherence(a: Any, b: Any) -> tuple[float | None, float]:
+def _coherence(a: Any, b: Any) -> tuple[float | None, float, float]:
     """How alike the edges of *a* and *b* run where the two differ (the normalised correlation of their gradients,
-    ``None`` when they differ nowhere an edge tells), and the share of the frame that differs: the same picture at
-    another opacity or pushed in a little reads near 1, two pictures (a scroll step, a cut) far under it."""
+    ``None`` when they differ nowhere an edge tells), the share of the frame that differs, and the share the box around
+    it covers: the same picture at another opacity or pushed in a little reads near 1, two pictures (a scroll step, a
+    cut) far under it; a caption fading over a still page changes inside a small box."""
     from scipy.ndimage import binary_dilation, gaussian_filter
 
     soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
     where = binary_dilation(np.abs(soft_b - soft_a) > EDGE_LEVELS, iterations=2)
     area = float(where.mean())
+    rows, cols = np.nonzero(where)
+    box = float((rows.max() - rows.min() + 1) * (cols.max() - cols.min() + 1)) / float(where.size) if rows.size else 0.0
     if int(where.sum()) < MIN_OWN_EDGES:
-        return None, area
+        return None, area, box
     ay, ax = np.gradient(soft_a)
     by, bx = np.gradient(soft_b)
     ay, ax, by, bx = ay[where], ax[where], by[where], bx[where]
     norm = float(np.sqrt(float((ay * ay + ax * ax).sum()) * float((by * by + bx * bx).sum())))
-    return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area
+    return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area, box
 
 
-def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
-    """How much of the change from *a* to *b* a push in or out about the centre explains (the optical-flow fit of
-    one scale, the pixels an overlay changes left out), and the pixels that push moves the corners by."""
+def _zoom_fit(a: Any, b: Any) -> tuple[float, float, float]:
+    """How much of the change from *a* to *b* a push in or out about the centre and a small shift explain (the
+    optical-flow fit of one scale and one translation, the pixels an overlay changes left out), the pixels that push
+    moves the corners by and the pixels the shift moves the page by."""
     from scipy.ndimage import binary_dilation, gaussian_filter
 
     soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
@@ -229,16 +264,15 @@ def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     yy -= height / 2
     xx -= width / 2
-    column = (gx * xx + gy * yy).ravel()
+    columns = np.stack([(gx * xx + gy * yy).ravel(), gy.ravel(), gx.ravel()], axis=1)
     target = (soft_a - soft_b).ravel()
     keep = np.ones(target.shape, dtype=bool)
-    scale = 0.0
+    fit = np.zeros(3)
     for _ in range(2):
-        weight = float((column[keep] * column[keep]).sum())
-        if weight <= 1e-6:
-            return 0.0, 0.0
-        scale = float((column[keep] * target[keep]).sum()) / weight
-        rest = (target - scale * column).reshape(a.shape)
+        if float((columns[keep] ** 2).sum()) <= 1e-6:
+            return 0.0, 0.0, 0.0
+        fit, *_ = np.linalg.lstsq(columns[keep], target[keep], rcond=None)
+        rest = (target - columns @ fit).reshape(a.shape)
         spread = max(1.0, float(np.sqrt(np.mean(rest.ravel()[keep] ** 2))))
         outliers = binary_dilation(np.abs(rest) > 4 * spread, iterations=3).ravel()
         if outliers.mean() > OVERLAY_AREA:
@@ -246,9 +280,58 @@ def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
         keep = ~outliers
     energy = float((target[keep] ** 2).sum())
     if energy <= 1e-6:
+        return 0.0, 0.0, 0.0
+    explained = 1.0 - float(((target - columns @ fit)[keep] ** 2).sum()) / energy
+    return explained, abs(float(fit[0])) * float(np.hypot(width / 2, height / 2)), float(np.hypot(fit[1], fit[2]))
+
+
+def _page_shift(a: Any, b: Any) -> tuple[float, float]:
+    """The whole-pixel shift taking *a* to *b* (phase correlation), ``(0, 0)`` past :data:`MOVE_REACH`."""
+    cross = np.fft.rfft2(b - b.mean()) * np.conj(np.fft.rfft2(a - a.mean()))
+    cross /= np.maximum(np.abs(cross), 1e-6)
+    peak = np.fft.irfft2(cross, s=a.shape)
+    dy, dx = np.unravel_index(int(np.argmax(peak)), peak.shape)
+    height, width = a.shape
+    dy = dy - height if dy > height // 2 else dy
+    dx = dx - width if dx > width // 2 else dx
+    if max(abs(dy), abs(dx)) > MOVE_REACH:
         return 0.0, 0.0
-    explained = 1.0 - float(((target - scale * column)[keep] ** 2).sum()) / energy
-    return explained, abs(scale) * float(np.hypot(width / 2, height / 2))
+    return float(dy), float(dx)
+
+
+def _moved_against_mixed(a: Any, f: Any, b: Any, blend: float) -> float | None:
+    """What *f* read as one of its neighbours moved (a shift and a push about the centre, fitted by optical flow from
+    the best whole-pixel shift) leaves, over what the mix of the two at *blend* leaves, on the frame inside the reach
+    of the move: a move's first take frame is one picture moved a pixel or so, which a mix of a held picture and a
+    farther one reads as a small blend (#3204 reopened). ``None`` when the frame is too small to tell."""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+
+    a, f, b = (gaussian_filter(np.asarray(x, dtype=np.float32), 1.0) for x in (a, f, b))
+    height, width = a.shape
+    margin = int(MOVE_REACH) + 2
+    if height <= 4 * margin or width <= 4 * margin:
+        return None
+    inner = (slice(margin, height - margin), slice(margin, width - margin))
+    mix = (f - a - blend * (b - a))[inner]
+    mixed = max(float(np.sqrt(np.mean(mix * mix))), 1e-3)
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    ry, rx = yy - height / 2, xx - width / 2
+    best = np.inf
+    for source in (a, b):
+        fit = np.array([*_page_shift(source, f), 0.0])
+        for _ in range(4):
+            where = [height / 2 + ry * (1 + fit[2]) - fit[0], width / 2 + rx * (1 + fit[2]) - fit[1]]
+            shown = map_coordinates(source, where, order=1, mode="nearest")
+            gy, gx = np.gradient(shown)
+            columns = np.stack([-gy[inner].ravel(), -gx[inner].ravel(), (gy * ry + gx * rx)[inner].ravel()], axis=1)
+            step, *_ = np.linalg.lstsq(columns, (f - shown)[inner].ravel(), rcond=None)
+            fit += step
+            if max(abs(fit[0]), abs(fit[1])) > MOVE_REACH or abs(fit[2]) > 0.2:
+                break
+        where = [height / 2 + ry * (1 + fit[2]) - fit[0], width / 2 + rx * (1 + fit[2]) - fit[1]]
+        rest = (f - map_coordinates(source, where, order=1, mode="nearest"))[inner]
+        best = min(best, float(np.sqrt(np.mean(rest * rest))))
+    return best / mixed
 
 
 @dataclass
