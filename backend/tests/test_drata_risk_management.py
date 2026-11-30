@@ -555,6 +555,118 @@ async def test_create_risk_note_posts_comment(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["create_drata_risk_note", "update_drata_risk_note"])
+async def test_risk_note_over_768_characters_is_refused_before_the_call(monkeypatch, tool):
+    """Drata caps a note comment at 768 characters: a longer one is refused
+    locally with its length, and nothing is sent (#3161)."""
+    calls = _patch(monkeypatch, {"id": 1})
+    executor = _build_executor()
+    args = {"risk_id": 42, "comment": "x" * 800}
+    if tool == "update_drata_risk_note":
+        args["note_id"] = 7
+    result = await _call(executor, tool, args)
+
+    assert "800 characters" in result.content
+    assert "768" in result.content
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_risk_note_of_768_characters_is_sent(monkeypatch):
+    calls = _patch(monkeypatch, {"id": 9})
+    executor = _build_executor()
+    result = await _call(executor, "create_drata_risk_note", {"risk_id": 42, "comment": "y" * 768})
+
+    assert result.is_error is False
+    assert calls[0]["kwargs"]["json"] == {"comment": "y" * 768}
+
+
+# ---------------------------------------------------------------------------
+# Risk categories and title search (#3161)
+# ---------------------------------------------------------------------------
+
+
+def _patch_by_url(monkeypatch, pages: dict[str, dict]) -> list[dict]:
+    """Patch ``safe_request`` to answer by the URL's last path segment."""
+    calls: list[dict] = []
+
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
+        calls.append({"method": method, "url": url, "kwargs": kwargs})
+        return _Resp(pages[url.rsplit("/", 1)[-1]]), None
+
+    monkeypatch.setattr(drata_common, "safe_request", _fake_safe_request)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_list_risk_categories_reads_routes_the_public_api_serves(monkeypatch):
+    calls = _patch_by_url(
+        monkeypatch,
+        {
+            "risks": {
+                "data": [
+                    {"id": 1, "categories": [{"id": 3, "name": "Access Control"}]},
+                    {"id": 2, "categories": {"data": [{"id": 3, "name": "Access Control"}]}},
+                ],
+                "pagination": {},
+            },
+            "risk-library": {
+                "data": [{"id": 10, "categories": [{"id": 5, "name": "Cloud"}, {"id": 3, "name": "Access Control"}]}],
+                "pagination": {},
+            },
+        },
+    )
+    executor = _build_executor()
+    result = await _call(executor, "list_drata_risk_categories", {"risk_register_id": 1})
+
+    assert result.is_error is False
+    assert not any("risk-categories" in c["url"] for c in calls)
+    assert {c["url"].rsplit("/", 1)[-1] for c in calls} == {"risks", "risk-library"}
+    assert "[3] Access Control (used by 2 risk(s) of the register)" in result.content
+    assert "[5] Cloud (used by 0 risk(s) of the register)" in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("create_drata_risk_category", {"risk_register_id": 1, "name": "Cloud"}),
+        ("delete_drata_risk_category", {"category_id": 3}),
+    ],
+)
+async def test_category_writes_answer_unsupported_without_a_call(monkeypatch, tool, args):
+    calls = _patch(monkeypatch, {})
+    executor = _build_executor()
+    result = await _call(executor, tool, args)
+
+    assert "no route to create or delete categories" in result.content
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_list_risks_title_matches_an_infix(monkeypatch):
+    """A title term matches inside the title: SSH finds Shared privileged SSH; the match
+    is a case-insensitive contains, not the server's prefix filter."""
+    calls = _patch(
+        monkeypatch,
+        {
+            "data": [
+                {"id": 240, "riskId": "CR-21", "title": "Shared privileged SSH account on production Linux hosts"},
+                {"id": 241, "riskId": "CR-22", "title": "Unencrypted backups"},
+            ],
+            "pagination": {},
+        },
+    )
+    executor = _build_executor()
+    result = await _call(executor, "list_drata_risks", {"title": "ssh"})
+
+    assert result.is_error is False
+    assert "title" not in calls[0]["kwargs"]["params"]
+    assert "CR-21" in result.content
+    assert "CR-22" not in result.content
+
+
+@pytest.mark.asyncio
 async def test_delete_risk_note(monkeypatch):
     calls = _patch(monkeypatch, {})
     executor = _build_executor()
