@@ -22521,5 +22521,12 @@
   "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "Las automatizaciones del agente de este elemento de trabajo están desactivadas. Tu respuesta se aplicará en cuanto se active su flota.",
   "Existing ticket key": "Clave de un ticket existente",
   "Relink": "Vincular",
-  "Create a new ticket": "Crear un ticket nuevo"
+  "Create a new ticket": "Crear un ticket nuevo",
+  "This key could not be read in the ticketing system. Check the key and try again.": "No se pudo leer esta clave en el sistema de ticketing. Compruebe la clave e inténtelo de nuevo.",
+  "The case is already linked to this ticket.": "El caso ya está vinculado a este ticket.",
+  "The case has no ticket to replace: open its ticket through Mobilize.": "El caso no tiene ningún ticket que reemplazar: abra su ticket mediante Movilizar.",
+  "Only an open case gets a new ticket: link an existing one.": "Solo un caso abierto recibe un ticket nuevo: vincule uno existente.",
+  "No ticketing is connected: connect one in the settings.": "No hay ningún sistema de ticketing conectado: conecte uno en la configuración.",
+  "The ticket could not be relinked. Try again.": "No se pudo vincular el ticket. Inténtelo de nuevo.",
+  "The case's ticket no longer exists": "El ticket del caso ya no existe"
 }

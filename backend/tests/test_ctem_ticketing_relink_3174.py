@@ -111,8 +111,13 @@ async def test_relink_to_an_unknown_key_changes_nothing() -> None:
 
     outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-404", now=NOW)
 
-    assert outcome.action == "none" and outcome.error
+    assert outcome.action == "none" and outcome.error and outcome.code == "key_unreadable"
     assert case.tickets == before
+    # Asking for the ticket the case already has is refused with its own code.
+    adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u9", status="open", external_status="To Do")
+    await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
+    same = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
+    assert same.action == "none" and same.code == "already_linked"
 
 
 @pytest.mark.asyncio
@@ -121,13 +126,13 @@ async def test_recreate_opens_one_new_ticket_and_the_case_leaves_out_of_date() -
 
     outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
 
-    assert outcome.created and outcome.action == "relinked" and adapter.created == 2
+    assert outcome.created and outcome.action == "created" and adapter.created == 2 and not outcome.code
     managed = tk.managed_ticket(case)
     assert managed is not None and managed["key"] == "ITS-2" and managed["sync"]["state"] == "in_sync"
     assert tk.is_retired(next(t for t in case.tickets if t["key"] == "ITS-1"))
     # A replayed recreate finds the live ticket by correlation, never a third one.
     again = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
-    assert not again.created and adapter.created == 2
+    assert not again.created and again.action == "relinked" and adapter.created == 2
     assert tk.managed_ticket(case)["key"] == "ITS-2"  # type: ignore[index]
 
 
@@ -145,13 +150,27 @@ async def test_the_servicenow_relink_case_is_unchanged() -> None:
 async def test_recreate_needs_a_ticket_to_replace_and_an_open_case() -> None:
     adapter = _GoneAdapter()
     fresh = await tk.relink_ticket(FakeSession(), _case(), adapter, SYNC, integration="i", now=NOW)
-    assert fresh.action == "none" and adapter.created == 0
+    assert fresh.action == "none" and fresh.code == "no_ticket_to_replace" and adapter.created == 0
 
     case, adapter = await _case_with_deleted_ticket()
     case.state = "closed"
     closed = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
-    assert closed.action == "none" and adapter.created == 1
+    assert closed.action == "none" and closed.code == "case_not_open" and adapter.created == 1
     # A closed case still takes an existing ticket, so it no longer ends in error.
     adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u9", status="done", external_status="Done")
     linked = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
     assert linked.action == "relinked" and tk.managed_ticket(case)["key"] == "ITS-9"  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_recreate_reads_pending_never_created() -> None:
+    """A recreate whose creation fails leaves a pending entry the scheduled pass retries (#2888): action pending."""
+    case, adapter = await _case_with_deleted_ticket()
+
+    async def _refuse(draft: Any) -> Any:
+        raise tk.TicketingError("create refused", fix="grant", fix_code="grant_jira_create_permission")
+
+    adapter.create = _refuse  # type: ignore[method-assign]
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+    assert outcome.action == "pending" and outcome.error and not outcome.created
+    assert "pending" in tk.RELINK_DONE and set(tk.RELINK_REFUSALS) >= {"key_unreadable", "case_not_open"}

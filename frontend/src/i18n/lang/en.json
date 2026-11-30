@@ -22521,5 +22521,12 @@
   "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.",
   "Existing ticket key": "Existing ticket key",
   "Relink": "Relink",
-  "Create a new ticket": "Create a new ticket"
+  "Create a new ticket": "Create a new ticket",
+  "This key could not be read in the ticketing system. Check the key and try again.": "This key could not be read in the ticketing system. Check the key and try again.",
+  "The case is already linked to this ticket.": "The case is already linked to this ticket.",
+  "The case has no ticket to replace: open its ticket through Mobilize.": "The case has no ticket to replace: open its ticket through Mobilize.",
+  "Only an open case gets a new ticket: link an existing one.": "Only an open case gets a new ticket: link an existing one.",
+  "No ticketing is connected: connect one in the settings.": "No ticketing is connected: connect one in the settings.",
+  "The ticket could not be relinked. Try again.": "The ticket could not be relinked. Try again.",
+  "The case's ticket no longer exists": "The case's ticket no longer exists"
 }

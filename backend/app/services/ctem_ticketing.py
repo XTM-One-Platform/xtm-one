@@ -636,6 +636,12 @@ def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **ex
 # --- Sync steps (the caller commits) ------------------------------------------
 
 
+#: Why a relink or a recreate changed nothing (#3174), a stable code the case page words in the reader's language.
+RELINK_REFUSALS = ("key_unreadable", "already_linked", "no_ticket_to_replace", "case_not_open", "not_connected")
+#: The relink actions that changed the case (``pending``: the new ticket's creation failed and is retried).
+RELINK_DONE = ("relinked", "created", "pending")
+
+
 @dataclass
 class SyncOutcome:
     """What one sync step did."""
@@ -649,6 +655,8 @@ class SyncOutcome:
     action: str = "none"
     #: Why an agent's ``create`` opened nothing (#2901): ``{code, reason, resets_at?}``, else empty.
     refused: dict[str, str] = field(default_factory=dict)
+    #: Why a relink or a recreate changed nothing (#3174): one of ``RELINK_REFUSALS``, else empty.
+    code: str = ""
 
 
 async def ensure_ticket(
@@ -1505,11 +1513,13 @@ async def relink_ticket(
     wanted = (key or "").strip()
     if wanted:
         if current is not None and str(current.get("key")) == wanted:
-            return SyncOutcome(notes=[f"the case is already linked to {wanted}"])
+            return SyncOutcome(notes=[f"the case is already linked to {wanted}"], code="already_linked")
         try:
             remote = await adapter.read_status(wanted)
         except TicketingError as exc:
-            return SyncOutcome(error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"])
+            return SyncOutcome(
+                error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
+            )
         correlation = ((current or {}).get("sync") or {}).get("correlation") or correlation_of(case)
         if current is not None:
             retire_ticket(case, current, now, reason=f"relinked to {remote.key}")
@@ -1535,12 +1545,18 @@ async def relink_ticket(
         return SyncOutcome(updated=True, action="relinked", notes=[f"the case is linked to {remote.key}"])
     if current is None:
         # The Mobilize gate opens a case's first ticket (sync_case with create): a recreate only replaces one.
-        return SyncOutcome(notes=["the case has no ticket to replace: open its ticket through Mobilize"])
+        return SyncOutcome(
+            notes=["the case has no ticket to replace: open its ticket through Mobilize"], code="no_ticket_to_replace"
+        )
     if case.state not in OPEN_STATES:
-        return SyncOutcome(notes=["the case is not open: link an existing ticket instead of creating one"])
+        return SyncOutcome(
+            notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
+        )
     retire_ticket(case, current, now, reason="a new ticket was asked")
     outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
-    outcome.action = "relinked" if not outcome.error else "created"
+    # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
+    # failed and stays a pending entry the scheduled pass retries (#2888).
+    outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
     return outcome
 
 
@@ -1617,6 +1633,8 @@ async def sync_one(
         "notes": outcome.notes,
         "ticket": managed_ticket(case),
     }
+    if outcome.code:
+        answer["code"] = outcome.code
     if outcome.refused:
         answer["refused"] = outcome.refused
     return answer

@@ -958,8 +958,9 @@ async def relink_ctem_case_ticket(
     """Replace the case's managed ticket (#3174): link an existing ticket by key, or open a new one.
 
     The old ticket stays in the case history; a new ticket replaces one only (the
-    first ticket of a case stays the Mobilize decision's). 422 with the reason when
-    nothing changed (an unknown key, no ticket to replace, a closed case).
+    first ticket of a case stays the Mobilize decision's). 422 with ``{code, message}``
+    when nothing changed, *code* one of ``ticketing.RELINK_REFUSALS`` (an unknown key,
+    no ticket to replace, a closed case, no ticketing), so the page words it itself.
     """
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
@@ -979,9 +980,11 @@ async def relink_ctem_case_ticket(
         recreate=not key,
     )
     if not answer.get("connected"):
-        raise HTTPException(status_code=422, detail=str(answer.get("reason") or ticketing.NOT_CONNECTED))
-    if answer.get("action") not in ("relinked", "created"):
-        raise HTTPException(status_code=422, detail="; ".join(answer.get("notes") or []) or "nothing changed")
+        message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
+        raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
+    if answer.get("action") not in ticketing.RELINK_DONE:
+        message = "; ".join(answer.get("notes") or []) or "nothing changed"
+        raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
     await db.commit()
     await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)
