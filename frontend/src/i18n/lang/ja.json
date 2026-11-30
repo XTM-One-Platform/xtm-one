@@ -22521,5 +22521,12 @@
   "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "この作業項目のエージェントの自動化はオフです。フリートが有効になると回答が適用されます。",
   "Existing ticket key": "既存のチケットキー",
   "Relink": "再リンク",
-  "Create a new ticket": "新しいチケットを作成"
+  "Create a new ticket": "新しいチケットを作成",
+  "This key could not be read in the ticketing system. Check the key and try again.": "このキーはチケット管理システムで読み取れませんでした。キーを確認して、もう一度お試しください。",
+  "The case is already linked to this ticket.": "このケースはすでにこのチケットにリンクされています。",
+  "The case has no ticket to replace: open its ticket through Mobilize.": "このケースには置き換えるチケットがありません。「対応の割り当て」からチケットを作成してください。",
+  "Only an open case gets a new ticket: link an existing one.": "新しいチケットを作成できるのはオープンなケースのみです。既存のチケットをリンクしてください。",
+  "No ticketing is connected: connect one in the settings.": "チケットシステムが接続されていません。設定で接続してください。",
+  "The ticket could not be relinked. Try again.": "チケットを再リンクできませんでした。もう一度お試しください。",
+  "The case's ticket no longer exists": "このケースのチケットは存在しません"
 }
