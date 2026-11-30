@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+"""#3174: a deleted Jira issue is not a broken project, and a case can take another ticket.
+
+- A 404 on ``issue/{key}`` with the project still readable reads ``relink_case``;
+  a project that is gone keeps ``fix_ticketing_project``.
+- ``relink_ticket`` with a key links that existing ticket, the old one kept in the
+  history as retired; without a key it opens one new ticket (correlation dedupe).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.services import ctem_ticketing as tk
+from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
+
+
+class _Resp:
+    def __init__(self, status: int) -> None:
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self.content = b"{}"
+
+    def json(self) -> dict[str, Any]:
+        return {}
+
+
+def _jira(monkeypatch: pytest.MonkeyPatch, *, project_ok: bool) -> tk.JiraAdapter:
+    """A Jira adapter whose issue calls answer 404 and whose project reads (or not)."""
+    from app.integrations.providers.jira import _common
+
+    async def _request(method: str, url: str, action: str, **kwargs: Any) -> tuple[Any, str]:
+        if "/project/" in url:
+            return (_Resp(200), "") if project_ok else (_Resp(404), "not found")
+        if url.endswith("/mypermissions"):
+            resp = _Resp(200)
+            resp.json = lambda: {  # type: ignore[method-assign]
+                "permissions": {"BROWSE_PROJECTS": {"havePermission": True}, "CREATE_ISSUES": {"havePermission": True}}
+            }
+            return resp, ""
+        return _Resp(404), "Issue does not exist or you do not have permission to see it."
+
+    monkeypatch.setattr(_common, "jira_request", _request)
+    return tk.JiraAdapter("https://jira.example.com", {}, "PRJ")
+
+
+@pytest.mark.asyncio
+async def test_an_issue_404_with_a_readable_project_asks_a_relink(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = _jira(monkeypatch, project_ok=True)
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.read_status("PRJ-7")
+    assert raised.value.fix_code == "relink_case"
+    assert "PRJ-7" in raised.value.fix
+
+
+@pytest.mark.asyncio
+async def test_an_issue_404_with_the_project_gone_keeps_the_project_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = _jira(monkeypatch, project_ok=False)
+    with pytest.raises(tk.TicketingError) as raised:
+        await adapter.read_status("PRJ-7")
+    assert raised.value.fix_code == "fix_ticketing_project"
+
+
+class _GoneAdapter(FakeAdapter):
+    """A fake adapter where a ticket can be deleted: reading it, or any unknown key, answers relink_case."""
+
+    def delete(self, key: str) -> None:
+        self.tickets.pop(key, None)
+        self.by_correlation = {c: k for c, k in self.by_correlation.items() if k != key}
+
+    async def read_status(self, key: str):
+        if key not in self.tickets:
+            raise tk.TicketingError(f"the issue {key} no longer exists", fix="relink", fix_code="relink_case")
+        return await super().read_status(key)
+
+
+async def _case_with_deleted_ticket() -> tuple[Any, _GoneAdapter]:
+    adapter, case = _GoneAdapter(), _case()
+    await tk.ensure_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+    adapter.delete("ITS-1")
+    await tk.pull_ticket_status(FakeSession(), case, adapter, SYNC, now=NOW)
+    ticket = tk.managed_ticket(case)
+    assert ticket is not None and ticket["sync"]["fix_code"] == "relink_case"
+    return case, adapter
+
+
+@pytest.mark.asyncio
+async def test_relink_to_an_existing_issue_makes_it_the_managed_ticket() -> None:
+    case, adapter = await _case_with_deleted_ticket()
+    adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u9", status="in_progress", external_status="Doing")
+
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
+
+    assert outcome.action == "relinked" and not outcome.error
+    managed = tk.managed_ticket(case)
+    assert managed is not None and managed["key"] == "ITS-9" and managed["sync"]["state"] == "in_sync"
+    assert managed["sync"]["relinked_from"] == "ITS-1"
+    old = next(t for t in case.tickets if t["key"] == "ITS-1")
+    assert tk.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
+    # The next sync pulls the new ticket, never the deleted one.
+    pulled = await tk.sync_case(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+    assert pulled.action == "pulled" and not pulled.error
+
+
+@pytest.mark.asyncio
+async def test_relink_to_an_unknown_key_changes_nothing() -> None:
+    case, adapter = await _case_with_deleted_ticket()
+    before = [dict(t) for t in case.tickets]
+
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-404", now=NOW)
+
+    assert outcome.action == "none" and outcome.error
+    assert case.tickets == before
+
+
+@pytest.mark.asyncio
+async def test_recreate_opens_one_new_ticket_and_the_case_leaves_out_of_date() -> None:
+    case, adapter = await _case_with_deleted_ticket()
+
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+
+    assert outcome.created and outcome.action == "relinked" and adapter.created == 2
+    managed = tk.managed_ticket(case)
+    assert managed is not None and managed["key"] == "ITS-2" and managed["sync"]["state"] == "in_sync"
+    assert tk.is_retired(next(t for t in case.tickets if t["key"] == "ITS-1"))
+    # A replayed recreate finds the live ticket by correlation, never a third one.
+    again = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+    assert not again.created and adapter.created == 2
+    assert tk.managed_ticket(case)["key"] == "ITS-2"  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_the_servicenow_relink_case_is_unchanged() -> None:
+    """ServiceNow already answered relink_case on a missing record; the relink path takes it the same way."""
+    case, adapter = await _case_with_deleted_ticket()
+    adapter.provider = "servicenow"  # type: ignore[misc]
+    adapter.tickets["INC0009"] = tk.RemoteTicket(key="INC0009", url="s", status="open", external_status="1")
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="INC0009", now=NOW)
+    assert outcome.action == "relinked" and tk.managed_ticket(case)["sync"]["provider"] == "servicenow"  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_recreate_needs_a_ticket_to_replace_and_an_open_case() -> None:
+    adapter = _GoneAdapter()
+    fresh = await tk.relink_ticket(FakeSession(), _case(), adapter, SYNC, integration="i", now=NOW)
+    assert fresh.action == "none" and adapter.created == 0
+
+    case, adapter = await _case_with_deleted_ticket()
+    case.state = "closed"
+    closed = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
+    assert closed.action == "none" and adapter.created == 1
+    # A closed case still takes an existing ticket, so it no longer ends in error.
+    adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u9", status="done", external_status="Done")
+    linked = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
+    assert linked.action == "relinked" and tk.managed_ticket(case)["key"] == "ITS-9"  # type: ignore[index]
