@@ -101,9 +101,10 @@ Deliberately bounded:
 
 `Fallback model` chooses which model that is. Left on `Platform fallback
 model`, it uses the one configured in `Settings` > `AI Models` >
-`Fallback Model` — the same model the platform already falls back to when
-a provider fails, so there is one cheaper model to reason about rather
-than two.
+`Fallback Model` (with none set, the model the Filigran AI Gateway marks as
+its fallback, shown there as `Automatic`) — the same model the platform
+already falls back to when a provider fails, so there is one cheaper model
+to reason about rather than two.
 
 The switch is refused — and the run stops at its ceiling instead — when it
 could not be made safely: when no pricing is known for the fallback (with

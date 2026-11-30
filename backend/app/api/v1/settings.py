@@ -2959,7 +2959,7 @@ async def media_models_in_use(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The image and speech models generation runs on for the caller, saved or resolved.
+    """The image, speech and fallback models in use for the caller, saved or resolved.
 
     The resolvers generation uses answer, so a card with nothing saved names the
     built-in or AI Gateway default that really runs (#1816). None while AI is off,
@@ -2990,7 +2990,14 @@ async def media_models_in_use(
         pass
     except Exception as exc:
         logger.warning("Speech model in use not resolved: %s", format_exception_message(exc))
-    return MediaModelsInUse(image=image, speech=speech)
+    fallback = None
+    try:
+        model, owner = await llm_router.platform_fallback_for(db, current_model=None, user_id=user.id)
+        if model and owner is not None:
+            fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
+    except Exception as exc:
+        logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
+    return MediaModelsInUse(image=image, speech=speech, fallback=fallback)
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])
