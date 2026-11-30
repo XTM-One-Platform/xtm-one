@@ -3,7 +3,8 @@
 # `make up` / `make start` hand over to compose.
 #
 # Usage: scripts/dev-ports.sh <engine> "<services>" <compose flags...>
-#   <services>  the services to check, space-separated; empty checks them all
+#   <services>  the services to check, space-separated, with the services they
+#               depend on (compose starts those too); empty checks them all
 #
 # The ports come from `compose config`, so .env, the DEV_*_PORT settings and
 # the enabled profiles are taken into account. Ports already published by this
@@ -46,9 +47,32 @@ published="$(awk '
   }
 ' <<<"$config")"
 
+# One "<service> <dependency>" line per depends_on entry.
+dependencies="$(awk '
+  /^services:/ { in_services = 1; next }
+  /^[^ ]/ { in_services = 0 }
+  !in_services { next }
+  /^  [A-Za-z0-9_.-]+:$/ { service = $1; sub(/:$/, "", service); in_deps = 0; next }
+  /^    depends_on:$/ { in_deps = 1; next }
+  /^ {0,4}[^ ]/ { in_deps = 0 }
+  in_deps && /^      [A-Za-z0-9_.-]+:$/ { dep = $1; sub(/:$/, "", dep); print service, dep }
+' <<<"$config")"
+
 checked="$published"
 if [[ -n "$services" ]]; then
-  checked="$(awk -v keep=" $services " 'index(keep, " " $1 " ")' <<<"$published")"
+  keep="$(awk -v start="$services" '
+    { needs[$1] = needs[$1] " " $2 }
+    END {
+      n = split(start, queue, " ")
+      for (i = 1; i <= n; i++) seen[queue[i]] = 1
+      for (i = 1; i <= n; i++) {
+        m = split(needs[queue[i]], dep, " ")
+        for (j = 1; j <= m; j++) if (!(dep[j] in seen)) { seen[dep[j]] = 1; queue[++n] = dep[j] }
+      }
+      for (service in seen) printf " %s", service
+    }
+  ' <<<"$dependencies")"
+  checked="$(awk -v keep="$keep " 'index(keep, " " $1 " ")' <<<"$published")"
 fi
 
 # What this checkout's stack already publishes, e.g. "127.0.0.1:6380->6379/tcp".
@@ -61,7 +85,7 @@ fi
 setting_for() {
   case "$1:$2" in
     frontend:3100) echo DEV_FRONTEND_PORT ;;
-    platform:8100) echo DEV_PLATFORM_PORT ;;
+    platform-proxy:8100) echo DEV_PLATFORM_PORT ;;
     postgres:5432) echo DEV_POSTGRES_PORT ;;
     redis:6379) echo DEV_REDIS_PORT ;;
     minio:9000) echo DEV_SILO_PORT ;;
