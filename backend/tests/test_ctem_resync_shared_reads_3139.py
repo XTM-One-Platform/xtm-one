@@ -72,6 +72,49 @@ async def test_a_stale_shared_read_is_read_again(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
+async def test_a_failed_link_index_is_never_shared() -> None:
+    """#3139 review: an unreadable index (empty, loaded false) stays in its session; a loaded one is shared."""
+    from app.services import ctem_primary_assets
+
+    answers = [ctem_primary_assets.PrimaryAssetIndex(), ctem_primary_assets.PrimaryAssetIndex(loaded=True)]
+    calls: list[int] = []
+
+    async def load() -> Any:
+        calls.append(1)
+        return answers[min(len(calls), len(answers)) - 1]
+
+    with store.shared_reads():
+        failed = await store._session_cached(_session(), ("links", "org-1"), load)
+        read = await store._session_cached(_session(), ("links", "org-1"), load)
+        again = await store._session_cached(_session(), ("links", "org-1"), load)
+    assert (failed.loaded, read.loaded, again.loaded) == (False, True, True)
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_opencrq_read_is_never_shared() -> None:
+    """#3139 review: an OpenCRQ read that did not answer (connected false) is read again by the next session."""
+    from app.services import ctem_scope_gate as gate
+
+    answers = [
+        gate.ScenarioIndex(note="OpenCRQ not read: the read failed"),
+        gate.ScenarioIndex(connected=True, note=""),
+    ]
+    calls: list[int] = []
+
+    async def load() -> Any:
+        calls.append(1)
+        return answers[min(len(calls), len(answers)) - 1]
+
+    with store.shared_reads():
+        failed = await store._session_cached(_session(), ("scenarios", "reader"), load)
+        read = await store._session_cached(_session(), ("scenarios", "reader"), load)
+        again = await store._session_cached(_session(), ("scenarios", "reader"), load)
+    assert (failed.connected, read.connected, again.connected) == (False, True, True)
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_the_resync_runs_its_routes_inside_the_shared_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[bool] = []
 

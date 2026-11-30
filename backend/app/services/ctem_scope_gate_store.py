@@ -453,8 +453,22 @@ def _session_put(db: AsyncSession, key: tuple[Any, ...], value: Any, at: float |
     if isinstance(info, dict):
         info.setdefault(_READ_CACHE_KEY, {})[key] = stamped
     shared = _SHARED_READS.get()
-    if shared is not None and key and key[0] in _SHAREABLE_READS:
+    if shared is not None and key and key[0] in _SHAREABLE_READS and _shareable(key, value):
         shared[key] = stamped
+
+
+def _shareable(key: tuple[Any, ...], value: Any) -> bool:
+    """Whether *value* may serve every session of the bulk caller (#3139 review): never a failed read.
+
+    An unreadable link index (:func:`_primary_assets` answers an empty one, ``loaded`` false) or an
+    OpenCRQ read that did not answer (``connected`` false) stays in its own session, as before
+    :func:`shared_reads`: one transient failure must not decide every entity of the resync.
+    """
+    if key[0] == "links":
+        return bool(getattr(value, "loaded", True))
+    if key[0] == "scenarios":
+        return bool(getattr(value, "connected", True))
+    return True
 
 
 def _read_ok(value: Any) -> bool:

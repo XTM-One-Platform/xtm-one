@@ -779,7 +779,9 @@ order:
    `ctem_scope_gate_store.shared_reads()`: the organization's software profile, its link index
    and the OpenCRQ reads are built once for the whole resync (fresh for `READ_CACHE_SECONDS`),
    never once per entity, which kept a resync near 13 entities a minute whatever the bound
-   (#3139 reopen). A signal's own CVE software read stays in its session. The routes and their default
+   (#3139 reopen). A signal's own CVE software read stays in its session, and so does a failed
+   shared read (a link index not loaded, an OpenCRQ read not connected): one transient error never
+   decides every entity of the resync (#3139 review). The routes and their default
    windows live in `WINDOWS`; the dialog sends the chosen ones as
    `resync_windows`, validated by `validate_windows` (1 to 365 days; an
    inside-state route also takes null, no age limit; a pass takes none). The
