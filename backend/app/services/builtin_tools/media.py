@@ -2310,22 +2310,31 @@ def build_generate_file_tool(
     ) -> ToolResult:
         """Delete a conversation file this agent's own runs or conversations stored (#3168).
 
-        The row must be one ``can_delete_file`` admits for the acting user (the
-        API's rule) AND one the calling agent made: a file of this conversation
-        or run, or of another run or conversation of the same agent. Anything
-        else - another user's file, another agent's, a template asset - is
-        answered not found, like the API, so the id is no oracle. The row goes
-        in one committed transaction, its object after it, and both are read
-        back.
+        The row must be one the calling agent made (a file of this conversation
+        or run, or of another run or conversation of the same agent) AND one
+        the acting user may delete: ``can_delete_file`` (the API's rule), or
+        the acting user owns the agent and the agent stored the file in one of
+        its own runs or chats, whoever chatted (Sam, 30 Nov 2026: an upload of
+        the person chatting stays theirs). Anything else - another user's
+        file, another agent's, a template asset - is answered not found, like
+        the API, so the id is no oracle. An id this user already deleted
+        (its audit row) is answered gone. The row goes in one committed
+        transaction with its audit row, its object after it, and both are
+        read back.
         """
         from sqlalchemy import or_, select
 
         from app.api.v1.files import can_delete_file
+        from app.models.agent import Agent
         from app.models.assignment import AssignmentRun
+        from app.models.audit_log import AuditLog
         from app.models.chat import Conversation
         from app.models.file_attachment import FileAttachment
+        from app.models.template_container import TEMPLATE_ASSET_SOURCE
         from app.models.user import User
+        from app.services.audit import log_audit
         from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+        from app.services.file_retention import category_of
         from app.services.file_storage import file_storage
 
         from ._shared import _file_handle_key
@@ -2374,14 +2383,60 @@ def build_generate_file_tool(
                     )
                 ).scalar_one_or_none()
                 user = await own_db.get(User, user_uuid)
-                if row is None or user is None:
+                if user is None:
                     return not_found
+                if row is None:
+                    # Gone only for an id THIS user deleted (their own audit
+                    # row): any other id stays not found, so no oracle.
+                    deleted_at = (
+                        await own_db.execute(
+                            select(AuditLog.created_at)
+                            .where(
+                                AuditLog.entity_type == "file",
+                                AuditLog.action == "delete",
+                                AuditLog.entity_id == row_id,
+                                AuditLog.user_id == user_uuid,
+                            )
+                            .order_by(AuditLog.created_at.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if deleted_at is None:
+                        return not_found
+                    return ToolResult(
+                        tool_call_id="",
+                        content=f"Already deleted: file_id {row_id} was deleted at {deleted_at:%Y-%m-%d %H:%M} UTC.",
+                    )
                 conv = await own_db.get(Conversation, row.conversation_id) if row.conversation_id else None
                 run = await own_db.get(AssignmentRun, row.assignment_run_id) if row.assignment_run_id else None
+                basis = "file_access"
                 if not can_delete_file(row, user, conversation_owner_id=conv.user_id if conv else None, run=run):
-                    return not_found
+                    category = category_of(row.source)
+                    stored_by_agent = (
+                        agent_uuid is not None
+                        and row.source != TEMPLATE_ASSET_SOURCE
+                        and (category is None or category.key not in ("chat", "channel"))
+                        and (
+                            (run is not None and run.agent_id == agent_uuid)
+                            or (conv is not None and conv.agent_id == agent_uuid)
+                        )
+                    )
+                    agent = await own_db.get(Agent, agent_uuid) if stored_by_agent else None
+                    if agent is None or agent.user_id != user.id:
+                        return not_found
+                    basis = "agent_owner"
                 filename, object_name = row.filename, row.s3_object_name
                 keys = await delete_file_attachment_rows(own_db, id=row_id)
+                await log_audit(
+                    own_db,
+                    user=user,
+                    action="delete",
+                    entity_type="file",
+                    entity_id=row_id,
+                    entity_name=filename,
+                    summary=f"Deleted file '{filename}' with delete_conversation_file",
+                    details={"agent_id": str(agent_uuid) if agent_uuid else None, "basis": basis},
+                )
                 await own_db.commit()
             await purge_storage_objects(keys)
             async with _own_session() as own_db:
