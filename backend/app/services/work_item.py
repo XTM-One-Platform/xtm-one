@@ -45,7 +45,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1481,8 +1481,12 @@ def _filter_clauses(
     correlation_key_prefix: str | None = None,
     waiting_for: uuid.UUID | None = None,
     program_key: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list:
     """Build the WHERE clauses shared by list / count / bulk-delete.
+
+    ``correlation_keys`` keeps the items whose key is one of them, an exact
+    ``IN`` the key index serves (#3164); an empty collection matches nothing.
 
     ``waiting_for`` (a person's id) keeps the non-terminal items that wait
     for that person (:func:`_waits_for_person_clause`): the same population
@@ -1524,6 +1528,8 @@ def _filter_clauses(
     corr_prefix = normalize_correlation_key(correlation_key_prefix)
     if corr_prefix:
         clauses.append(WorkItem.correlation_key.like(f"{_like_literal(corr_prefix)}%", escape="\\"))
+    if correlation_keys is not None:
+        clauses.append(WorkItem.correlation_key.in_(sorted({str(k) for k in correlation_keys if k})))
     if search and search.strip():
         term = f"%{_like_literal(search.strip())}%"
         clauses.append(
@@ -5991,8 +5997,12 @@ async def list_work_items(
     program_key: str | None = None,
     order: str | None = None,
     direction: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
+
+    ``correlation_keys`` keeps the items whose key is one of them (one
+    indexed read for a known set of keys, #3164).
 
     ``order`` (one of :data:`WORK_ITEM_TABLE_ORDERS`) with ``direction``
     (``asc`` / ``desc``) is the Operations table's column sort
@@ -6053,6 +6063,7 @@ async def list_work_items(
         correlation_key_prefix=correlation_key_prefix,
         waiting_for=_waiting_for(waiting_for_me, uid),
         program_key=program_key,
+        correlation_keys=correlation_keys,
     )
     clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:

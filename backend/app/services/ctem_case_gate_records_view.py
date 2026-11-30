@@ -50,7 +50,7 @@ def _row(decision: Decision) -> dict[str, Any]:
 
 #: The most items of one key a case read serves (the newest first), as each key's own read did.
 PER_KEY = 5
-#: The most ``ctem:`` items of one case the single read below fetches.
+#: The most items of one case the single read below fetches.
 CASE_ITEMS_MAX = 500
 
 
@@ -59,9 +59,9 @@ async def _items_by_key(
 ) -> dict[str, list[dict[str, Any]]]:
     """The items of *keys* the viewer may read, newest first, at most :data:`PER_KEY` per key.
 
-    One read of the viewer's ``ctem:`` items naming the case (#3164) instead of one
-    ``list_work_items`` per key: each opened its own session and read the viewer's
-    workspaces again, ten times for the gate catalog alone (about 0.6 s on a case read).
+    One read of the viewer's items whose key is one of *keys* (#3164), an exact ``IN``
+    on the indexed key: one ``list_work_items`` per key read the viewer's workspaces ten
+    times, and a substring search on the case id scanned every ``ctem:`` item.
     """
     from app.services import work_item as work_item_service
 
@@ -69,8 +69,7 @@ async def _items_by_key(
         return {}
     items = await work_item_service.list_work_items(
         user_id=str(viewer_id),
-        correlation_key_prefix="ctem:",
-        search=case_id,
+        correlation_keys=sorted(keys),
         open_only=open_only,
         limit=CASE_ITEMS_MAX,
     )
@@ -115,9 +114,17 @@ async def _names(db: AsyncSession, ids: dict[str, set[str]], viewer_id: uuid.UUI
 
 
 async def gate_records(
-    db: AsyncSession, case_id: str, history: list[dict[str, Any]], *, viewer_id: uuid.UUID
+    db: AsyncSession,
+    case_id: str,
+    history: list[dict[str, Any]],
+    *,
+    viewer_id: uuid.UUID,
+    open_keys: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """The case's gate records for this viewer; ``answer`` of the waiting gate events is extended in place."""
+    """The case's gate records for this viewer; ``answer`` of the waiting gate events is extended in place.
+
+    *open_keys* is ``ctem_gate_order.open_gate_item_keys`` when the caller read it already (#3164).
+    """
     items = await _gate_items(case_id, viewer_id)
     by_id = {i["id"]: i for i in items if _uuid(i.get("id"))}
     decisions: list[dict[str, Any]] = []
@@ -160,23 +167,28 @@ async def gate_records(
     from app.services.ctem_case_audit import GATE_PHASE
 
     # Whether each gate's decision exists at all, whoever may read it (#1954): keys only, never content.
-    open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
+    if open_keys is None:
+        open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
     filed = {gate: ctem_gate_order.waited_refusal(gate, case_id, open_keys) is None for gate in GATE_PHASE}
     records = gates.resolve(history, decisions, names=names, filed=filed)
     gates.attach(history, records)
     return records
 
 
-async def other_decisions(db: AsyncSession, case_id: str, *, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
+async def other_decisions(
+    db: AsyncSession, case_id: str, *, viewer_id: uuid.UUID, open_keys: set[str] | None = None
+) -> list[dict[str, Any]]:
     """The open decisions of the case keyed outside the gate catalog that this viewer may read (#2782).
 
-    The keys come from ``ctem_gate_order.open_gate_item_keys`` (whoever reads them);
-    each item is then read with the viewer's own work-item visibility, so a
-    decision the viewer may not read is never served.
+    The keys come from ``ctem_gate_order.open_gate_item_keys`` (whoever reads them; *open_keys*
+    when the caller read it already, #3164); each item is then read with the viewer's own
+    work-item visibility, so a decision the viewer may not read is never served.
     """
     from app.services import ctem_gate_order
 
-    keys = sorted(k for k in await ctem_gate_order.open_gate_item_keys(db, case_id) if gates.other_key(k, case_id))
+    if open_keys is None:
+        open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
+    keys = sorted(k for k in open_keys if gates.other_key(k, case_id))
     by_key = await _items_by_key(case_id, set(keys), viewer_id, open_only=True)
     items = [i for key in keys for i in by_key.get(key, []) if i.get("needs_human")]
     if not items:
