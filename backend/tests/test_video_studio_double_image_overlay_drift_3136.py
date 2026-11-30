@@ -212,5 +212,47 @@ def test_a_resumed_watch_keeps_the_frames_it_excused():
     assert again.excused == [[5, double_frames.OVERLAY_FADE]]
 
 
+@pytest.mark.parametrize("drift", [0.006, 0.01, 0.015, 0.02])
+def test_a_lower_third_fading_over_a_faster_drift_raises_no_double_image(drift):
+    """#3136 reopened: past a pixel of push both neighbours draw edges of their own, and the hold still read as a
+    50% mix: every frame of the hold is excused, none is a finding."""
+    check = _watch(_fade_over_drift(drift=drift))
+    assert [f for f in check.findings if f.kind == "double_image"] == []
+    assert check.summary.get("double_images_excused")
+
+
+@pytest.mark.parametrize("drift", [0.015, 0.02])
+def test_a_drift_with_edges_on_both_sides_is_excused_as_a_drifting_hold(drift):
+    rng = np.random.default_rng(7)
+    held = _view(PAGE, 50)
+    read = double_frames.read_blend(*(_encoded(_drifted(held, 1.0 + drift * k), rng) for k in range(3)))
+    assert read is None or not read.double
+    if read is not None and read.mixed:
+        assert read.excused == double_frames.DRIFTING_HOLD
+
+
+def test_a_hit_inside_its_excused_span_is_no_finding():
+    """The strongest blend of a drift + fading overlay sequence sits inside the span the watch excused: no finding."""
+    excused = [[k, double_frames.OVERLAY_FADE] for k in range(150, 160) if k != 155]
+    assert double_frames.findings([[155, 0.496, 1.0]], RATE, RECORDING, excused=excused) == []
+    # Two hits side by side inside the span: one run, still none.
+    excused = [[k, double_frames.OVERLAY_FADE] for k in range(150, 160) if k not in (154, 155)]
+    assert double_frames.findings([[154, 0.5, 1.0], [155, 0.496, 1.0]], RATE, RECORDING, excused=excused) == []
+
+
+def test_a_hit_at_the_edge_of_an_excused_span_is_still_a_finding():
+    """A true blend at a cut that follows an excused hold has excused frames on one side only: still flagged."""
+    excused = [[k, double_frames.DRIFTING_HOLD] for k in range(140, 155)]
+    (found,) = double_frames.findings([[155, 0.5, 1.0]], RATE, RECORDING, excused=excused)
+    assert found.data["frame"] == 155
+
+
+def test_a_previews_finding_names_the_document_frame_and_the_mp4_second():
+    """The frame number counts from the document's start (the preview's offset included), its time from the MP4's."""
+    document = {"duration": 20.0, "fps": 30, "scenes": [{"id": "s4", "type": "recording", "start": 0.0, "end": 20.0}]}
+    (found,) = double_frames.findings([[163, 0.5, 1.0]], RATE, document, offset=4.6)
+    assert found.data["frame"] == 138 + 163 and found.data["frame_at"] == pytest.approx(163 / RATE, abs=1e-3)
+
+
 def test_the_quality_report_version_is_bumped():
-    assert quality.QUALITY_REPORT_VERSION >= 64
+    assert quality.QUALITY_REPORT_VERSION >= 65

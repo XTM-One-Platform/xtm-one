@@ -210,8 +210,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: 63: the voiceprint ceilings calibrated on fresh takes of one voice (``MAX_PRINT_DISTANCE`` 0.35, floor 0.12), and
 #: every report gives each narration's distance to the median voiceprint (issue #3107). 64: a recording frame that
 #: keeps its neighbours' sharpness (an overlay fading over a held picture, a drifting hold) is no ``double_image``,
-#: and the report says why it was excused (``double_images_excused``, issue #3136).
-QUALITY_REPORT_VERSION = 64
+#: and the report says why it was excused (``double_images_excused``, issue #3136). 65: a drifting hold pushed a pixel
+#: or more is excused even when both neighbours draw edges of their own, and a run of double frames inside a span of
+#: excused frames is no finding (issue #3136 reopened).
+QUALITY_REPORT_VERSION = 65
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
