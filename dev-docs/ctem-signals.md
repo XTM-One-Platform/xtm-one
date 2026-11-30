@@ -865,13 +865,17 @@ order:
      purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener
      source (`openaev_findings`, no age limit by default), read through
-     `POST /api/findings/search` with the integration owner's credential and fed
+     `POST /api/findings/search` with the purge starter's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
-     "the integration owner's credential" (a refused token: the owner must
-     re-authorize it, agents use their own, #3157) and the other routes go on;
+     "the purge starter's credential" (#3157) and the other routes go on; like
+     the GitHub and Aikido routes it reads as the administrator who started the
+     purge (`openaev_connection`, the holder agents use for them), never as the
+     integration's owner: on a platform-managed integration the owner may be the
+     local bootstrap account, which has no OpenAEV user (#3196). A refused token
+     says OpenAEV did not accept the purge starter; nothing is to re-authorize;
    - the attack surface (5, 6, 7) and evidence health (9, 12) passes, once each,
      their outcome reported (recorded, off in the profile, skipped and why, the
      error, or nothing to raise).

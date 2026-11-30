@@ -168,7 +168,7 @@ async def test_a_refused_token_is_one_error_line_and_the_next_source_goes_on(mon
     # #3157: the error names the integration (its id when its name is unread) and whose credential it used.
     (error,) = out["errors"]
     assert error.startswith("OpenAEV 11111111-1111-1111-1111-111111111111: ")
-    assert "integration owner's token was refused" in error
+    assert "OpenAEV refused the purge starter's token" in error and "re-authorize" not in error
     assert out["read"] == 1 and out["recorded"] == 1
 
 

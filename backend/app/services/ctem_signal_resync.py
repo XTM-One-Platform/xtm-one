@@ -31,7 +31,7 @@ threat actor was read):
   unless the administrator set a window.
 - **OpenAEV findings** (path 5, #2641, #2643): the open findings of every enabled
   OpenAEV listener source, read through ``POST /api/findings/search`` with the
-  integration owner's credential, each fed to ``note_event`` as the provisioned
+  purge starter's credential (#3196), each fed to ``note_event`` as the provisioned
   ``finding_created`` trigger delivers it, so the dedupe key is the live one.
 - **Scheduled passes** (paths 5, 6, 7, 9, 12): the attack surface and evidence
   health passes run once now, their outcome (counts, off, skipped and why) reported.
@@ -790,10 +790,9 @@ async def _integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any
         return list((await db.execute(query)).scalars())
 
 
-#: Whose credential the GitHub and Aikido routes read with (#3157): named in their errors.
+#: Whose credential the credential-bound routes (GitHub, Aikido, OpenAEV findings) read with
+#: (#3157, #3196): named in their errors.
 PURGE_STARTER_CREDENTIAL = "the purge starter's credential"
-#: Whose credential the OpenAEV findings route reads with, as live intake (#3157).
-OWNER_CREDENTIAL = "the integration owner's credential"
 
 
 def _label(provider: str, integration: Any) -> str:
@@ -823,6 +822,39 @@ async def _credential(sessions: Any, integration: Any, provider: str, actor_id: 
 async def _token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
     """A token for the purge's administrator on one integration *integrations* returned to them."""
     return (await _credential(sessions, integration, provider, actor_id))[1]
+
+
+async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
+    """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
+
+    The same holder and token agents use for the purge's administrator (:func:`_credential`):
+    on a platform-managed integration a JWT minted for them, never for the row's owner.
+    ``None`` when there is no starter, the integration is not visible to them or no token resolves.
+    """
+    from app.api.v1.helpers import integration_visible_filter
+    from app.integrations.providers.openaev._common import _headers
+    from app.models.integration import Integration
+
+    if actor_id is None:
+        return None
+    try:
+        wanted = uuid.UUID(str(integration_id))
+    except ValueError:
+        return None
+    async with sessions() as db:
+        query = select(Integration).where(
+            Integration.id == wanted,
+            Integration.provider == "openaev",
+            await integration_visible_filter(db, actor_id),
+        )
+        integration = (await db.execute(query)).scalars().first()
+    if integration is None:
+        return None
+    token = await _token(sessions, integration, "openaev", actor_id)
+    if not token or "||" not in str(token):
+        return None
+    base_url, _, api_token = str(token).partition("||")
+    return base_url.strip().rstrip("/"), _headers(api_token.strip())
 
 
 async def resync_aikido(
@@ -1192,23 +1224,24 @@ async def _integration_names(sessions: Any, ids: Collection[Any]) -> dict[str, s
 
 
 def openaev_error(label: str, err: str) -> str:
-    """One OpenAEV route error naming the integration and the owner's credential (#3157).
+    """One OpenAEV route error naming the integration and the purge starter's credential (#3157, #3196).
 
-    A refused token (401, an expired or revoked one) says the owner must re-authorize: agents
-    use their own binding, so the route can fail while their reads succeed.
+    A refused token (401) says OpenAEV did not accept the purge starter: on a platform-managed
+    integration that is a starter with no OpenAEV user of their email; nothing is to re-authorize.
     """
     lowered = err.lower()
     if any(word in lowered for word in ("401", "unauthorized", "authentication failed", "expired", "revoked")):
         return (
-            f"{label}: the integration owner's token was refused (expired or revoked); "
-            f"the owner must re-authorize it ({OWNER_CREDENTIAL}; agents use their own)"
+            f"{label}: OpenAEV refused the purge starter's token (no OpenAEV user for them, "
+            f"or a stored token no longer valid) ({PURGE_STARTER_CREDENTIAL})"
         )
-    return f"{label}: {err} ({OWNER_CREDENTIAL})"[:300]
+    return f"{label}: {err} ({PURGE_STARTER_CREDENTIAL})"[:300]
 
 
 async def resync_openaev_findings(
     sessions: Any,
     *,
+    actor_id: Any = None,
     windows: dict[str, int | None] | None = None,
     now: datetime | None = None,
     note: Callable[..., Awaitable[bool]] | None = None,
@@ -1218,17 +1251,16 @@ async def resync_openaev_findings(
     """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
 
     Read through ``POST /api/findings/search`` page by page up to :data:`MAX_PER_ROUTE`,
-    with the integration owner's credential (``ctem_openaev_events.owner_connection``),
-    each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
+    with the purge starter's credential (:func:`openaev_connection`, as the GitHub and Aikido
+    routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
     from app.integrations.providers.openaev._common import _api, _search_body
-    from app.services.ctem_openaev_events import owner_connection
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
-    open_connection = connect or owner_connection
+    open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
     request = api or _api
     windows = windows or default_spans()
     out = _route("openaev_findings", windows)
@@ -1251,7 +1283,7 @@ async def resync_openaev_findings(
         label = _label("OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id))
         connection = await open_connection(str(source.integration_id))
         if connection is None:
-            out["errors"].append(f"{label}: no credential ({OWNER_CREDENTIAL})")
+            out["errors"].append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
             continue
         base_url, headers = connection
         page = 0
@@ -1317,13 +1349,12 @@ async def preflight(
 
     The GitHub route: a token for the purge's administrator and a target to read
     (:func:`github_targets`); the Aikido route: a token for them; the OpenAEV findings route:
-    the integration owner's token answers a one-row search. A route with nothing to read
+    their token answers a one-row search (#3196). A route with nothing to read
     (no integration, source off) or unticked is left out. Never raises and never refuses
     the purge: the result is written in the job status for the operator.
     """
     from app.core.egress import egress_client
     from app.integrations.providers.openaev._common import _api, _search_body
-    from app.services.ctem_openaev_events import owner_connection
 
     out: dict[str, str] = {}
     skipped = set(skip)
@@ -1362,9 +1393,12 @@ async def preflight(
             label = _label(
                 "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
             )
-            connection = await (connect or owner_connection)(str(source.integration_id))
+            if connect is not None:
+                connection = await connect(str(source.integration_id))
+            else:
+                connection = await openaev_connection(sessions, str(source.integration_id), actor_id)
             if connection is None:
-                found.append(f"{label}: no credential ({OWNER_CREDENTIAL})")
+                found.append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
                 continue
             base_url, headers = connection
             resp, err = await (api or _api)(
@@ -1372,7 +1406,7 @@ async def preflight(
                 headers,
                 "post",
                 "/api/findings/search",
-                "check the integration owner's token",
+                "check the purge starter's token",
                 json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
             )
             found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
@@ -1552,8 +1586,8 @@ async def _resync(
         ("openaev_findings", resync_openaev_findings),
     )
     # The inside-state routes read with the administrator's own access to each integration
-    # (the OpenAEV findings read as each source's integration owner, as live intake does).
-    as_actor = {"aikido", "github"}
+    # (#3157; the OpenAEV findings too since #3196, never as the integration's owner).
+    as_actor = {"aikido", "github", "openaev_findings"}
     world_keys = [w.key for w in WINDOWS if w.entity_type]
 
     async def run_step(name: str, step: Callable[..., Awaitable[Any]]) -> None:
