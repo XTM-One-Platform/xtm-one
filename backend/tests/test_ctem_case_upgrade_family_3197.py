@@ -186,6 +186,21 @@ async def test_a_source_naming_the_package_and_its_fix_joins_the_same_way() -> N
 
 
 @pytest.mark.asyncio
+async def test_a_later_alert_joins_the_oldest_of_duplicate_open_cases() -> None:
+    session = _Session()
+    newer = await _open(session, _signal("12.0.2"))
+    older = await _open(session, _signal("12.0.1", repository="acme/api"))
+    assert newer is not None and older is not None and newer is not older
+    # A duplicate opened before #3197: same family, created earlier, returned after the newer one.
+    older.keys = [f"upgrade:{REPO}/{PACKAGE}@12.0.1"]
+    older.created_at = NOW - timedelta(days=1)
+    joined = await _open(session, _signal("12.0.3"), NOW + timedelta(seconds=1))
+    assert joined is older
+    assert f"upgrade:{REPO}/{PACKAGE}@12.0.3" in older.keys
+    assert f"upgrade:{REPO}/{PACKAGE}@12.0.3" not in newer.keys
+
+
+@pytest.mark.asyncio
 async def test_two_versions_of_one_family_meet_on_one_lock(_opening_on: list[str]) -> None:
     session = _Session()
     await _open(session, _signal("12.0.1"))

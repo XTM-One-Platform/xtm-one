@@ -604,7 +604,12 @@ async def _open_case_for_family(
         return None
     from app.services.ctem_fixed_version import compare_versions, parse_version
 
-    for case in await _open_cases(db, organization_id, vertical):
+    # The oldest open case of the family is joined, so duplicates opened before #3197 resolve the same way on every pass.
+    candidates = sorted(
+        await _open_cases(db, organization_id, vertical),
+        key=lambda c: rules.as_utc(getattr(c, "created_at", None)) or datetime.max.replace(tzinfo=UTC),
+    )
+    for case in candidates:
         if case.remediation_kind != "upgrade" or not any(k.startswith(fix.family) for k in case.keys or []):
             continue
         if fix.key not in (case.keys or []):
