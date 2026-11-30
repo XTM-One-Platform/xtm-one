@@ -767,7 +767,9 @@ def _restore(
     if doubles is not None:
         # A watch kept by an older release kept none: its frames are not judged again for a double image.
         doubles.restore([hit for hit in kept.get("doubles") or [] if isinstance(hit, list) and hit and hit[0] < at])
-        doubles.restore_excused([e for e in kept.get("doubles_excused") or [] if isinstance(e, list) and e and e[0] < at])
+        doubles.restore_excused(
+            [e for e in kept.get("doubles_excused") or [] if isinstance(e, list) and e and e[0] < at]
+        )
     if empties is not None:
         # A watch kept by an older release kept none: its frames are not judged again for an empty canvas.
         empties.restore([hit for hit in kept.get("empties") or [] if isinstance(hit, list) and hit and hit[0] < at])

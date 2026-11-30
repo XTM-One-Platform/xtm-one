@@ -119,7 +119,7 @@ def test_an_overlay_fading_over_a_drifting_hold_is_never_a_double_image():
     assert read.excused is not None
 
 
-@pytest.mark.parametrize("drift", [0.001, 0.003, 0.006])
+@pytest.mark.parametrize("drift", [0.001, 0.003, 0.006, 0.01])
 def test_a_drifting_hold_is_one_sharp_picture(drift):
     rng = np.random.default_rng(3)
     held = _view(PAGE, 50)
@@ -134,15 +134,35 @@ def test_a_drifting_hold_is_one_sharp_picture(drift):
 def test_a_blend_of_two_take_frames_is_still_a_double_image(mix, step):
     rng = np.random.default_rng(4)
     one, other = _view(PAGE, 40), _view(PAGE, 40 + step)
-    read = double_frames.read_blend(_encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng))
+    read = double_frames.read_blend(
+        _encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng)
+    )
     assert read is not None and read.excused is None and read.double
+
+
+def test_a_small_scroll_step_blended_is_never_excused():
+    rng = np.random.default_rng(4)
+    one, other = _view(PAGE, 40), _view(PAGE, 42)
+    read = double_frames.read_blend(_encoded(one, rng), _encoded(0.5 * one + 0.5 * other, rng), _encoded(other, rng))
+    assert read is not None and read.mixed and read.excused is None
+
+
+@pytest.mark.parametrize("alpha_step", [0.1, 0.3, 0.45])
+def test_a_fast_overlay_fade_is_excused_too(alpha_step):
+    rng = np.random.default_rng(6)
+    held = _view(PAGE, 50)
+    read = double_frames.read_blend(*(_encoded(_lower_third(held, 0.95 - alpha_step * k), rng) for k in range(3)))
+    assert read is not None and not read.double and not read.one_sided
+    assert read.excused == double_frames.OVERLAY_FADE
 
 
 @pytest.mark.parametrize("mix", [0.3, 0.5])
 def test_a_blend_at_a_cut_is_still_a_double_image(mix):
     rng = np.random.default_rng(5)
     one, other = _view(PAGE, 50), _view(OTHER, 0)
-    read = double_frames.read_blend(_encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng))
+    read = double_frames.read_blend(
+        _encoded(one, rng), _encoded((1 - mix) * one + mix * other, rng), _encoded(other, rng)
+    )
     assert read is not None and read.excused is None and read.double
 
 
