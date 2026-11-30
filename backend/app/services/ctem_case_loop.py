@@ -2189,8 +2189,11 @@ async def merge_first_measurement_cases(
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         if signal.case_id is not None and evidence.get("state") == NEVER_MEASURED:
             group_of.setdefault(signal.case_id, first_measurement_group(signal))
-    roll_ups = {
-        k: c for c in rows for k in c.keys or [] if str(k).startswith(FIRST_MEASUREMENT_PREFIX) and c not in per_asset
+    roll_ups: dict[tuple[uuid.UUID, str], CtemCase] = {
+        (c.organization_id, str(k)): c
+        for c in rows
+        for k in c.keys or []
+        if str(k).startswith(FIRST_MEASUREMENT_PREFIX) and c not in per_asset
     }
     by_group: dict[tuple[uuid.UUID, str], list[CtemCase]] = {}
     for case in per_asset:
@@ -2201,7 +2204,7 @@ async def merge_first_measurement_cases(
     for (organization_id, group), cases in by_group.items():
         key = first_measurement_key(group)
         cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
-        survivor = roll_ups.get(key)
+        survivor = roll_ups.get((organization_id, key))
         others = cases if survivor is not None else cases[1:]
         survivor = survivor or cases[0]
         try:
@@ -2226,7 +2229,7 @@ async def merge_first_measurement_cases(
                 "CTEM first-measurement cases of %s not rolled up; the next sweep retries", group, exc_info=True
             )
             continue
-        roll_ups[key] = survivor
+        roll_ups[(organization_id, key)] = survivor
         merged += len(others)
         if events is not None:
             events.verticals.add(vertical)

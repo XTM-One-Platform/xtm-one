@@ -268,3 +268,54 @@ async def test_per_asset_first_measurement_cases_fold_into_their_group_once() ->
         await _open_all(session, org_id, [late])
         assert late.case_id == theft.id
         assert theft.title == "Measure 4 assets of Data theft for the first time (no test evidence yet)"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_quiet")
+async def test_the_fold_takes_the_roll_up_of_the_same_organization_only() -> None:
+    """Review of #3206: a group key is the same in every organization; the survivor is never another one's."""
+    async with _database() as sessions, sessions() as session:
+        org_a = await _org(session)
+        tracked = Organization(id=uuid.uuid4(), name="Subsidiary", role="tracked", relationship="subsidiary")
+        session.add(tracked)
+        await session.flush()
+        org_b = tracked.id
+        # Organization A already has its roll-up case for the group.
+        await _open_all(session, org_a, [_signal("x1")])
+        (roll_up_a,) = await _open_cases(session, org_a)
+        # Organization B has the per-asset cases opened before #3202, same group.
+        for n, signal in enumerate([_signal(f"b{i}") for i in range(2)]):
+            signal.organization_id = org_b
+            signal.state = "case_opened"
+            case = CtemCase(
+                id=uuid.uuid4(),
+                organization_id=org_b,
+                vertical="cyber",
+                title=f"Measure {signal.subject_ref} for the first time (no test evidence yet)",
+                remediation_kind="restore_control",
+                keys=[f"restore_control:asset/{signal.subject_ref}"],
+                pinned_issues=[],
+                state="new",
+                state_since=NOW,
+                trigger_path="control_decay",
+                risk_scenario_ids=[],
+                severity="P3",
+                sla_due_at=NOW + timedelta(days=30),
+                tickets=[],
+                validations=[],
+                validation_plan=False,
+                created_at=NOW + timedelta(minutes=n),
+            )
+            session.add(case)
+            await session.flush()
+            signal.case_id = case.id
+            session.add(signal)
+            session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
+        await session.flush()
+        assert await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 1
+        await session.flush()
+        (roll_up_b,) = await _open_cases(session, org_b)
+        assert roll_up_b.id != roll_up_a.id
+        assert roll_up_b.keys == ["restore_control:first_measurement/data theft"]
+        assert roll_up_b.title == "Measure 2 assets of Data theft for the first time (no test evidence yet)"
+        assert [c.id for c in await _open_cases(session, org_a)] == [roll_up_a.id]
