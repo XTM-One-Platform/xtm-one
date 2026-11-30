@@ -37,6 +37,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -491,13 +492,27 @@ async def signal_details(db: Any, members: set[str]) -> dict[str, dict[str, Any]
     try:
         # The columns a row names, never whole ORM objects (#2232): every case-bound signal is read
         # on each list read, and building thousands of tracked instances blocked the event loop.
-        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS)).where(CtemSignal.id.in_(ids))
+        # The evidence keys a row reads, never the whole evidence JSON (#3164): every case-bound
+        # signal is read on each list read, and the evidence of a signal runs to kilobytes.
+        evidence = [CtemSignal.evidence[key].as_string().label(f"evidence_{key}") for key in _DETAIL_EVIDENCE_KEYS]
+        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS), *evidence).where(
+            CtemSignal.id.in_(ids)
+        )
         rows = (await db.execute(query)).all()
     except Exception:
         logger.info("CTEM cases: signal details unreadable", exc_info=True)
         return {}
     with timed_sync("signal-details"):
-        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(s) for s in rows}
+        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(_with_read_evidence(s)) for s in rows}
+
+
+def _with_read_evidence(row: Any) -> Any:
+    """*row* with ``evidence`` rebuilt from the keys :func:`signal_details` selected (a whole row as it is)."""
+    if getattr(row, "evidence", None) is not None or not hasattr(row, "_mapping"):
+        return row
+    read = {key: value for key in _DETAIL_EVIDENCE_KEYS if (value := getattr(row, f"evidence_{key}", None))}
+    fields = {name: getattr(row, name) for name in _DETAIL_COLUMNS}
+    return SimpleNamespace(**fields, evidence=read)
 
 
 #: The ``CtemSignal`` columns :func:`signal_detail` reads.
@@ -510,9 +525,11 @@ _DETAIL_COLUMNS = (
     "lens",
     "source_provider",
     "source_external_id",
-    "evidence",
     "first_seen_at",
 )
+
+#: The ``CtemSignal.evidence`` keys :func:`signal_detail` reads (the pivot link and the module id).
+_DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 
 
 #: Issue ids per ``IN`` list of the source signal read (#1986): far under every engine's parameter cap.
