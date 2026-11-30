@@ -125,16 +125,21 @@ async def _three_tier_trigger_refusal(
     # an evaluation's own launch applies to its owner).
     from app.services.evaluation.launch import hidden_subjects
 
-    for noun, agent_ids, flow_ids in (
-        ("agents", {link.agent_id for link in links if link.agent_id is not None}, set()),
-        ("flows", set(), {link.flow_id for link in links if link.flow_id is not None}),
-    ):
-        if await hidden_subjects(db, user_id, agent_ids=agent_ids, flow_ids=flow_ids, group_ids=group_ids):
-            return (
-                f"Error: this evaluation runs {noun} outside your own, group-shared "
-                "and company-managed ones, which an agent may not start while "
-                "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
-            )
+    hidden = await hidden_subjects(
+        db,
+        user_id,
+        agent_ids={link.agent_id for link in links if link.agent_id is not None},
+        flow_ids={link.flow_id for link in links if link.flow_id is not None},
+        group_ids=group_ids,
+    )
+    if hidden:
+        # Agents come first: the first one names which kind is outside.
+        noun = "agents" if "agent" in hidden[0].split("'", 1)[0] else "flows"
+        return (
+            f"Error: this evaluation runs {noun} outside your own, group-shared "
+            "and company-managed ones, which an agent may not start while "
+            "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
+        )
     return None
 
 

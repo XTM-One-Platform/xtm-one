@@ -3240,12 +3240,16 @@ async def copy_evaluation(
             )
         ).scalars()
     )
-    # A Platform Health evaluation runs its sandbox copies, which no one else may run.
-    sandbox_ids = [link.agent_id for link in agent_links if link.agent_id is not None]
-    if sandbox_ids and await db.scalar(
-        select(func.count()).select_from(Agent).where(Agent.id.in_(sandbox_ids), Agent.is_sandbox.is_(True))
+    # A Platform Health evaluation runs its sandbox copies (agents and flows),
+    # which no one else may run.
+    for model, ids in (
+        (Agent, [link.agent_id for link in agent_links if link.agent_id is not None]),
+        (Flow, [link.flow_id for link in flow_links if link.flow_id is not None]),
     ):
-        raise HTTPException(status_code=422, detail=SANDBOX_SUBJECT_NOT_COPIED)
+        if ids and await db.scalar(
+            select(func.count()).select_from(model).where(model.id.in_(ids), model.is_sandbox.is_(True))
+        ):
+            raise HTTPException(status_code=422, detail=SANDBOX_SUBJECT_NOT_COPIED)
     # The copy runs as its new owner: every subject must be one they may evaluate.
     await _refuse_hidden_subjects(
         db,

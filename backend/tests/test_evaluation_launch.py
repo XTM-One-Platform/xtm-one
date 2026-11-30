@@ -772,3 +772,24 @@ async def test_the_picker_offers_what_the_edited_evaluation_s_owner_may_run():
         assert [a["name"] for a in listed] == ["Shared with the owner"]
     finally:
         await cleanup()
+
+
+async def test_a_platform_health_flow_evaluation_is_not_copied():
+    from app.models.flow import Flow
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, _agent, evaluation = await _scheduled(s)
+            sandbox = Flow(user_id=None, name="Sandbox of a flow", graph={"nodes": [], "edges": []}, is_sandbox=True)
+            s.add(sandbox)
+            await s.flush()
+            s.add(EvaluationAgent(evaluation_id=evaluation.id, flow_id=sandbox.id))
+            evaluation.user_id = None
+            await s.commit()
+            with pytest.raises(HTTPException) as refused:
+                await evaluations_api.copy_evaluation(evaluation_id=str(evaluation.id), user=admin, db=s, _ai_gate=None)
+
+        assert (refused.value.status_code, refused.value.detail) == (422, evaluations_api.SANDBOX_SUBJECT_NOT_COPIED)
+    finally:
+        await cleanup()

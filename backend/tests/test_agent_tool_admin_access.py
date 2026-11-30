@@ -718,14 +718,14 @@ async def test_the_evaluation_tools_take_the_bypass_through_the_helper(monkeypat
 
     evaluation, agent_id = SimpleNamespace(id=uuid.uuid4()), uuid.uuid4()
     # The evaluation outside the tiers; inside them, but running an agent
-    # outside them (0 of its 1 agent visible); inside them with its agent.
+    # outside them (none of its agent ids visible); inside them with its agent.
     content, ran = await _trigger_on([None])
     assert (content == "Error: evaluation not found.", ran) == (strict, not strict)
     # Its subject links (#8257): one agent.
     links = [SimpleNamespace(agent_id=agent_id, flow_id=None)]
     content, ran = await _trigger_on([evaluation, links, 0])
     assert ("runs agents outside your own" in content, ran) == (strict, not strict)
-    _content, ran = await _trigger_on([evaluation, links, 1])
+    _content, ran = await _trigger_on([evaluation, links, [agent_id]])
     assert ran
     # A flow subject outside the tiers is named as a flow.
     flow_links = [SimpleNamespace(agent_id=None, flow_id=uuid.uuid4())]

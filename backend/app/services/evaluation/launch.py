@@ -176,18 +176,18 @@ async def hidden_subjects(
             continue
         if group_ids is None:
             group_ids = await get_user_group_ids(db, user_id)
-        visible_clause = user_visible_filter(model, user_id, group_ids)
-        seen = (
-            await db.execute(select(func.count()).select_from(model).where(model.id.in_(ids), visible_clause))
-        ).scalar_one()
-        if (seen or 0) >= len(ids):
-            continue
         visible = set(
-            (await db.execute(select(model.id).where(model.id.in_(ids), visible_clause))).scalars().all()
+            (
+                await db.execute(
+                    select(model.id).where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
+                )
+            ).scalars().all()
         )
-        rows = (await db.execute(select(model.id, model.name).where(model.id.in_(ids)))).all()
-        hidden = sorted(f"{label} '{row.name}'" for row in rows if row.id not in visible)
-        names += hidden or [f"{len(ids) - (seen or 0)} {label}(s)"]
+        hidden_ids = ids - visible
+        if not hidden_ids:
+            continue
+        rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
+        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
     return names
 
 
