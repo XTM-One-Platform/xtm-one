@@ -90,7 +90,7 @@ export function caseTicket(tickets: readonly CtemCaseTicket[] | null | undefined
 }
 
 /** Whether the case's ticket is gone from its system and can be relinked or recreated (#3174). */
-export function needsRelink(ticket: CtemCaseTicket | null): boolean {
+function needsRelink(ticket: CtemCaseTicket | null): boolean {
   return Boolean(ticket?.sync && !ticket.sync.pending_create && ticket.sync.fix_code === "relink_case");
 }
 
