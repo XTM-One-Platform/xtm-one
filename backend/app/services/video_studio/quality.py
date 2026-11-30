@@ -214,8 +214,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: or more is excused even when both neighbours draw edges of their own, and a run of double frames inside a span of
 #: excused frames is no finding (issue #3136 reopened). 66: a render frame repeating the one before it (a 30 fps take
 #: in a 60 fps render) is no neighbour of a ``double_image`` read: each frame is judged against the distinct pictures
-#: around it, so a move's first frame is no mix (issue #3204).
-QUALITY_REPORT_VERSION = 66
+#: around it, so a move's first frame is no mix (issue #3204). 67: a frame read as a mix that one neighbour moved by a
+#: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
+#: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened).
+QUALITY_REPORT_VERSION = 67
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second

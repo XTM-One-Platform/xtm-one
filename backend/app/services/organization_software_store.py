@@ -890,6 +890,29 @@ async def matcher_software(
     ]
 
 
+async def software_with_product_count(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
+    """``len(matcher_entries(matcher_software(...)))`` with no typed row, counted in SQL (#3164).
+
+    :func:`matcher_entries` keeps one entry per software with a product, and the store's
+    ``(vendor_key, product_key)`` is unique per organization, so the entries are the rows whose
+    product is not blank. The one exception is a software with no vendor, which the matcher may
+    fold into the one vendored software of the same product: when any software with a product
+    has no vendor, ``None`` says the caller counts the entries themselves. The fleet setup's
+    cold count read every row to count them (1 s on ctem.one).
+    """
+    soft = OrganizationSoftware
+    named = func.btrim(func.coalesce(soft.product, "")) != ""
+    vendorless = func.btrim(func.coalesce(soft.vendor, "")) == ""
+    total, without_vendor = (
+        await db.execute(
+            select(func.count(), func.count().filter(vendorless)).where(soft.organization_id == organization_id, named)
+        )
+    ).one()
+    if without_vendor:
+        return None
+    return int(total or 0)
+
+
 # ── Writes: an administrator's software (#1495, slice 1b) ──────────────
 
 

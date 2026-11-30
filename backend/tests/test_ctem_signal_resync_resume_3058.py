@@ -209,5 +209,7 @@ async def test_the_tool_asks_a_person_and_checks_the_word() -> None:
     defs, executor = build_ctem_admin_tools(user_id="")
     tool = {d.name: d for d in defs}[RESUME_RESYNC_TOOL]
     assert tool.always_ask and not tool.read_only
-    assert tool.input_schema["required"] == ["job_id", "confirm"]
+    # #3217: routes instead of job_id replays those routes with no purge, so job_id is optional.
+    assert tool.input_schema["required"] == ["confirm"]
+    assert set(tool.input_schema["properties"]) == {"job_id", "confirm", "routes"}
     assert executor.handler(RESUME_RESYNC_TOOL) is not None

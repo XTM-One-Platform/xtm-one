@@ -116,7 +116,8 @@ def api(monkeypatch):
     monkeypatch.setattr(api_module, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(api_module.store, "list_cases", _list)
-    monkeypatch.setattr(api_module.store, "events_of", _events)
+    # The measures read four columns of the history, never whole rows (#3164).
+    monkeypatch.setattr("app.services.ctem_cases_store.measure_events_of", _events)
     monkeypatch.setattr(api_module.view_of, "viewer_view", _view)
     monkeypatch.setattr(api_module.signal_store, "observed_by_case", _observed)
 
@@ -142,6 +143,9 @@ async def test_measures_cover_only_the_cases_the_caller_sees(api) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
         res = await client.get("/ctem-cases/measures")
     assert res.status_code == 200
+    # Each read is timed (#3164).
+    timing = res.headers["server-timing"]
+    assert all(f"{phase};dur=" in timing for phase in ("cases", "visible", "history", "observed", "summarize"))
     body = res.json()["measures"]
     assert body["case_count"] == 1
     assert body["signal_to_case"] == {"median_hours": 1.0, "count": 1}
