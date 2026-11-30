@@ -940,7 +940,10 @@ holds the actor, the resync choice and the counts per step.
 consider per module, before the module checks; null when unreadable), the
 confirmation word, the resync routes with their
 default windows (`resync_routes`, each with `selectable`; `resync_max_days`,
-`resync_units`) and the running or last job.
+`resync_units`) and the running or last job. Its `Server-Timing` header names
+the time of each read (`job`, `counts`, `artifacts`; #3164); the signal count
+leaves out the signals of hand-made cases through uncorrelated `IN` subqueries,
+read once, never a correlated `EXISTS` per signal.
 `POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?, module_artifacts?, keep_manual?}`
 (administrators): 422 without the word `PURGE` or on a window it refuses, 409
 while a job runs, else 202 with the job's first status (its `windows` filled

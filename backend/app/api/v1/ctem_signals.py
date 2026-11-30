@@ -16,7 +16,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -684,20 +684,30 @@ class SignalPurge(BaseModel):
 
 @router.get("/purge")
 async def get_ctem_signal_purge(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """What a purge would delete now (``{signals, cases}``), the module artifacts a ``remove`` purge
     would consider per module (#2857), the confirmation word, the resync routes with their default
-    windows (#2578), and the running or last job."""
+    windows (#2578), and the running or last job. The ``Server-Timing`` header names the time of
+    each read (#3164)."""
     _require_xtm_one()
+    from app.services import ctem_cases_view as view_of
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signal_resync as resync
 
-    job = await purge.read_status()
+    phases = view_of.start_timing()
+    async with view_of.timed("job"):
+        job = await purge.read_status()
+    async with view_of.timed("counts"):
+        counts = await purge.counts(db)
+    async with view_of.timed("artifacts"):
+        artifact_counts = await purge.read_artifact_counts(db)
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
     return {
-        "counts": await purge.counts(db),
-        "artifact_counts": await purge.read_artifact_counts(db),
+        "counts": counts,
+        "artifact_counts": artifact_counts,
         "confirm_word": purge.CONFIRM_WORD,
         "resync_routes": resync.describe_windows(),
         "resync_max_days": resync.MAX_WINDOW_DAYS,
