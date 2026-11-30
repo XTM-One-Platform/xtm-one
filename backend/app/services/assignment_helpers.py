@@ -847,18 +847,20 @@ def _build_elements_context(element_bindings: dict) -> dict[str, str]:
 
 
 def assignment_memory_scope(
-    run_user_id: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None
+    started_by: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None
 ) -> str | None:
-    """The agent-memory lane an assignment run reads and writes: its acting user's.
+    """The agent-memory lane an assignment run reads and writes.
 
-    The acting user is the run's identity (``run.user_id``), else the agent's
-    owner. A run never writes the agent-level lane: what it consolidates
-    reaches the durable pool every user's chat with the agent reads, and its
-    summary can hold what the acting user's own integrations and knowledge
-    bases returned. ``None`` when the run has no user at all: no lane.
+    *started_by* is the person who started the run (``run.triggered_by_user_id``).
+    A run a person other than the agent's owner started (a grantee's trigger, a
+    flow they run, a per-user fan-out) uses that person's lane, the one their
+    chat with the agent reads. Every other run - the owner's, a schedule's,
+    an event's - uses the agent-level lane (``None``), whose consolidation
+    persists in the pool every user's chat with the agent reads.
     """
-    acting = run_user_id or agent_owner_id
-    return str(acting) if acting else None
+    if started_by is None or str(started_by) == str(agent_owner_id):
+        return None
+    return str(started_by)
 
 
 async def store_assignment_agent_memory(
@@ -877,10 +879,8 @@ async def store_assignment_agent_memory(
 
     When the lane reaches its consolidation threshold and *consolidate* is
     set, the consolidation runs detached, held in *background_tasks*, and
-    persists in the same user scope. A run with no lane stores nothing.
+    persists in the lane's scope (the agent-level pool for ``None``).
     """
-    if scope_id is None:
-        return
     from app.services.agent_memory import (
         CONSOLIDATION_THRESHOLD,
         consolidate_memory,
@@ -914,11 +914,14 @@ async def _load_memory_context(
     agent: Agent,
     user_id: uuid.UUID | None,
     query: str | None = None,
+    *,
+    started_by: uuid.UUID | None = None,
 ) -> tuple[str, str]:
     """Load agent and user memory context for the assignment prompt.
 
     The agent's Redis tiers are read from the run's lane
-    (``assignment_memory_scope``), never the agent-level one.
+    (``assignment_memory_scope`` of *started_by*, the person who started
+    the run).
     Runs independent memory loads concurrently where possible.
     When *query* is provided (the rendered assignment prompt), persistent
     facts are selected by semantic relevance to it instead of pure recency.
@@ -930,9 +933,7 @@ async def _load_memory_context(
     async def _load_agent_mem() -> str:
         if not (agent.memory_short_term_enabled or agent.memory_medium_term_enabled):
             return ""
-        scope_id = assignment_memory_scope(user_id, agent.user_id)
-        if scope_id is None:
-            return ""
+        scope_id = assignment_memory_scope(started_by, agent.user_id)
         try:
             from app.services.agent_memory import format_memory_for_prompt, load_memory
 
@@ -1033,7 +1034,7 @@ async def _load_memory_context(
         # manually from a log line no user ever sees.  Throttled per agent and lane
         # inside auto_heal_agent_memory, so this is a cheap no-op on
         # subsequent runs within the throttle window.
-        _schedule_memory_self_heal(agent, assignment_memory_scope(user_id, agent.user_id))
+        _schedule_memory_self_heal(agent, assignment_memory_scope(started_by, agent.user_id))
         logger.warning(
             "Agent '%s' combined memory context (%d chars) exceeds cap "
             "(%d chars) for assignment run — truncating for this run and "

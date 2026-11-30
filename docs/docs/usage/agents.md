@@ -50,7 +50,7 @@ Some entries describe something that changes: what a document's footer says, how
 
 Entries that name no subject behave as they always did. In a conversation, the agent replaces only the memory it keeps for you, and retires the memory it shares with every user of the agent only for its owner or an administrator: otherwise that shared memory stays as it is for the others, and the newer entry is the one you are shown.
 
-What an assignment run remembers is kept for the user the run acts as, with the memory of that user's conversations with the agent: the next runs as that user, and that user's conversations, read it; nobody else's do.
+What an assignment run remembers depends on who started it. A run the agent's owner started, or that nobody started (a schedule, an event, a chained assignment), adds to the memory the agent shares with every user: its next runs and every user's conversations with the agent read it. A run someone the agent is shared with started (with `Run Now`, from a flow they run, or as one of the runs of a per-user assignment) is kept for that person, with the memory of their conversations with the agent: their next runs and their conversations read it; nobody else's do.
 
 On the `Memory` tab, clearing the memory, `Optimize`, and editing or deleting an entry are for the people who can manage the agent: its owner, an administrator, or a user it is shared with to configure. A user it is shared with read-only sees the memory and changes none of it.
 

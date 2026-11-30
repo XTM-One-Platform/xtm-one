@@ -1,9 +1,10 @@
-"""An assignment run's agent memory stays with the user the run acts as, on PostgreSQL.
+"""The agent-memory lane of an assignment run, on PostgreSQL.
 
-A run's summary lands in its acting user's lane with the agent, and its
-consolidation persists in that user's scope: another user's chat with the
-same agent reads neither, through Redis nor through the durable pool. The
-run's next run, as the same user, reads both.
+A run the agent's owner started, or nobody started (a schedule), writes the
+agent-level lane: its consolidation persists in the pool every user's chat
+with the agent reads. A run a grantee started writes that grantee's lane with
+the agent: its consolidation persists in the grantee's scope, which no other
+user's chat reads. A ``read_only`` grantee changes none of the shared memory.
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import select, update
 
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
@@ -24,7 +26,7 @@ from app.services.assignment_helpers import (
     store_assignment_agent_memory,
 )
 from tests.memory_redis_double import MemoryRedis, summarizer, use_memory_redis
-from tests.memory_steward_world import make_world, world_database
+from tests.memory_steward_world import make_world, user, world_database
 
 pytestmark = pytest.mark.integration
 
@@ -66,6 +68,20 @@ def _holds(memory: dict) -> bool:
     return bool(memory["short_term"] or memory["medium_term"])
 
 
+async def _no_provider():
+    return None
+
+
+async def _share(world, tier: str) -> None:
+    async with world.sessions() as session:
+        await session.execute(
+            update(Agent)
+            .where(Agent.id == world.agent)
+            .values(shared_user_ids=[str(world.other)], shared_user_permissions={str(world.other): tier})
+        )
+        await session.commit()
+
+
 @pytest.fixture
 def redis(monkeypatch) -> MemoryRedis:
     redis = MemoryRedis()
@@ -73,67 +89,93 @@ def redis(monkeypatch) -> MemoryRedis:
     return redis
 
 
-@pytest.mark.parametrize(("runner", "reader"), [("owner", "other"), ("other", "owner")])
-async def test_another_users_chat_never_reads_a_runs_memory(monkeypatch, redis, runner: str, reader: str) -> None:
-    async with world_database() as (db, session):
-        world = await make_world(session, db.sessions)
-        monkeypatch.setattr("app.core.database.async_session", db.sessions)
-        acting, other = getattr(world, runner), getattr(world, reader)
-
-        await _run_assignments(world, assignment_memory_scope(acting, world.owner))
-
-        # Redis: the chat reads its own user's lane; the agent-level lane,
-        # read by every assignment of the agent, holds nothing either.
-        assert not _holds(await agent_memory.load_memory(str(world.agent), scope_id=str(other)))
-        assert not _holds(await agent_memory.load_memory(str(world.agent)))
-        # PostgreSQL: the consolidation is the acting user's.
-        assert await _durable_readable_by(world, other) == []
-        assert await _durable_readable_by(world, None) == []
-        assert await _durable_readable_by(world, acting) == [_CONSOLIDATED]
-
-        # The next run as the same user reads it; a run as the other does not.
-        monkeypatch.setattr(
-            "app.services.builtin_tools.memory._resolve_provider_model", _no_provider
-        )
-        async with world.sessions() as session:
-            agent = await session.get(Agent, world.agent)
-            mine, _ = await _load_memory_context(session, agent, acting)
-            theirs, _ = await _load_memory_context(session, agent, other)
-        assert _CONSOLIDATED in mine
-        assert _CONSOLIDATED not in theirs and _SUMMARY not in theirs
-
-
-async def _no_provider():
-    return None
-
-
-def test_a_run_without_a_user_acts_as_the_agents_owner() -> None:
-    owner, runner = uuid.uuid4(), uuid.uuid4()
-    assert assignment_memory_scope(runner, owner) == str(runner)
-    assert assignment_memory_scope(None, owner) == str(owner)
+def test_only_a_run_a_grantee_started_has_a_lane_of_its_own() -> None:
+    owner, grantee = uuid.uuid4(), uuid.uuid4()
+    assert assignment_memory_scope(grantee, owner) == str(grantee)
+    assert assignment_memory_scope(str(owner), owner) is None
+    assert assignment_memory_scope(None, owner) is None
     assert assignment_memory_scope(None, None) is None
 
 
-async def test_a_run_with_no_user_at_all_writes_no_agent_memory(redis) -> None:
-    tasks: set[asyncio.Task] = set()
-    await store_assignment_agent_memory(
-        agent_id=str(uuid.uuid4()),
-        scope_id=None,
-        source="Weekly incident digest",
-        summary=_SUMMARY,
-        consolidate=True,
-        llm=summarizer(),
-        model=None,
-        is_company_managed=True,
-        background_tasks=tasks,
-    )
-    assert (redis.data, tasks) == ({}, set())
+@pytest.mark.parametrize("started_by", ["owner", "nobody"])
+async def test_an_owner_or_scheduled_run_writes_the_agents_shared_memory(
+    monkeypatch, redis, started_by: str
+) -> None:
+    async with world_database() as (db, session):
+        world = await make_world(session, db.sessions)
+        monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        starter = world.owner if started_by == "owner" else None
+
+        await _run_assignments(world, assignment_memory_scope(starter, world.owner))
+
+        # Redis: the agent-level lane, read by the agent's next owner or
+        # scheduled run; no user's chat lane.
+        assert _holds(await agent_memory.load_memory(str(world.agent)))
+        assert not _holds(await agent_memory.load_memory(str(world.agent), scope_id=str(world.other)))
+        # PostgreSQL: the consolidation is in the pool every user's chat reads.
+        for reader in (world.owner, world.other, None):
+            assert await _durable_readable_by(world, reader) == [_CONSOLIDATED]
+
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
+        async with world.sessions() as session:
+            agent = await session.get(Agent, world.agent)
+            scheduled, _ = await _load_memory_context(session, agent, world.owner)
+        assert _CONSOLIDATED in scheduled
 
 
-@pytest.mark.asyncio
-async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeypatch):
-    """A group member runs an assignment of the owner's shared agent, through the
-    real trigger route and engine: the run's summary goes to the member's lane."""
+async def test_a_grantee_started_run_keeps_its_own_lane(monkeypatch, redis) -> None:
+    async with world_database() as (db, session):
+        world = await make_world(session, db.sessions)
+        monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        await _share(world, "config")
+
+        await _run_assignments(world, assignment_memory_scope(world.other, world.owner))
+
+        assert not _holds(await agent_memory.load_memory(str(world.agent)))
+        assert not _holds(await agent_memory.load_memory(str(world.agent), scope_id=str(world.owner)))
+        assert await _durable_readable_by(world, world.owner) == []
+        assert await _durable_readable_by(world, None) == []
+        assert await _durable_readable_by(world, world.other) == [_CONSOLIDATED]
+
+        # The grantee's next run reads it; the owner's and a scheduled one do not.
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
+        async with world.sessions() as session:
+            agent = await session.get(Agent, world.agent)
+            mine, _ = await _load_memory_context(session, agent, world.other, started_by=world.other)
+            owners, _ = await _load_memory_context(session, agent, world.owner, started_by=world.owner)
+            scheduled, _ = await _load_memory_context(session, agent, world.owner)
+        assert _CONSOLIDATED in mine
+        for text in (owners, scheduled):
+            assert _CONSOLIDATED not in text and _SUMMARY not in text
+
+
+async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeypatch, redis) -> None:
+    from app.api.v1 import agent_memory as routes
+
+    async with world_database() as (db, session):
+        world = await make_world(session, db.sessions)
+        monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        await _run_assignments(world, assignment_memory_scope(world.owner, world.owner))
+        await _share(world, "read_only")
+        grantee = await user(world, world.other)
+
+        async with world.sessions() as session:
+            with pytest.raises(HTTPException) as refused:
+                await routes.clear_all_agent_memories(str(world.agent), request=None, user=grantee, db=session)
+
+        assert refused.value.status_code == 403
+        assert _holds(await agent_memory.load_memory(str(world.agent)))
+        assert await _durable_readable_by(world, None) == [_CONSOLIDATED]
+
+
+# --- Through the real trigger and engine --------------------------------------
+
+
+async def _engine_lane(monkeypatch, trigger: str, *, assignment_owner: str = "owner") -> tuple[dict, str | None]:
+    """Run one assignment of the owner's agent, shared with a group, as *trigger*
+    starts it; the users and the lane its summary was stored in."""
+    from app.models.agent import Agent as AgentModel
+    from app.models.assignment import Assignment
     from app.services import assignment_engine
     from tests.agentic_gate_stub import stub_agentic_gate
     from tests.scratch_database import ALL_TABLES, scratch_database
@@ -161,12 +203,53 @@ async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeyp
             bot=("telegram", w["bots"]["owner"]),
             integration=("notion", w["integrations"]["owner"]),
         )
+        async with db.sessions() as s:
+            await s.execute(
+                update(Assignment).where(Assignment.id == assignment_id).values(user_id=users[assignment_owner])
+            )
+            await s.commit()
 
-        await _manual_trigger(db.sessions, assignment_id, users["member"])
-        await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, users["member"]))
+        if trigger == "schedule":
+            async with db.sessions() as s:
+                assignment = await s.get(Assignment, assignment_id)
+                agent = await s.get(AgentModel, agent_id)
+                await assignment_engine.trigger_assignment(
+                    assignment,
+                    agent,
+                    payload={"trigger_type": "schedule"},
+                    db=s,
+                    trigger_context={"type": "schedule"},
+                )
+            runner = users[assignment_owner]
+        else:
+            runner = users[trigger]
+            await _manual_trigger(db.sessions, assignment_id, runner)
+        await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, runner))
         await asyncio.gather(*list(assignment_engine._background_tasks))
 
     store.assert_awaited_once()
     assert store.await_args.kwargs["agent_id"] == str(agent_id)
-    assert store.await_args.kwargs["scope_id"] == str(users["member"])
     assert store.await_args.kwargs["summary"] == "done"
+    return users, store.await_args.kwargs["scope_id"]
+
+
+@pytest.mark.asyncio
+async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeypatch):
+    """A group member runs an assignment of the owner's shared agent: the run's
+    summary goes to the member's lane, as it did before."""
+    users, lane = await _engine_lane(monkeypatch, "member")
+    assert lane == str(users["member"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_stores_the_owners_run_in_the_agent_level_lane(monkeypatch):
+    _, lane = await _engine_lane(monkeypatch, "owner")
+    assert lane is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("assignment_owner", ["owner", "member"])
+async def test_the_engine_stores_a_scheduled_run_in_the_agent_level_lane(monkeypatch, assignment_owner: str):
+    """Nobody started it: the agent-level lane, whoever the run acts as."""
+    _, lane = await _engine_lane(monkeypatch, "schedule", assignment_owner=assignment_owner)
+    assert lane is None
