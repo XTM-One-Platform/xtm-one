@@ -529,6 +529,8 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
 
 #: #3208: the OpenAEV finding types whose value names a host, an IP or a URL (``ContractOutputType``).
 _HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "computer", "asset"})
+#: #3208: the OpenAEV finding types whose value is a secret: never stored, never named in a label.
+_SECRET_FINDING_TYPES = frozenset({"credentials"})
 #: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
 _RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
@@ -538,12 +540,13 @@ def finding_meta(finding: Any) -> dict[str, Any]:
     """#3208: the structured facts of a parsed OpenAEV finding the normalized event carries.
 
     Its type, value and the labels of the assets OpenAEV attached it to, so the signal's
-    evidence names the hosts, IPs and assets the scope gate matches the inventory on.
+    evidence names the hosts, IPs and assets the scope gate matches the inventory on. The
+    value is carried for a host, IP or URL type only: a credential's value is the secret.
     """
     meta: dict[str, Any] = {}
     if finding.type:
         meta["finding_type"] = finding.type
-    if finding.value:
+    if finding.value and str(finding.type or "").strip().lower() in _HOST_FINDING_TYPES:
         meta["finding_value"] = finding.value
     if finding.asset_labels:
         meta["finding_assets"] = list(finding.asset_labels)
@@ -551,9 +554,12 @@ def finding_meta(finding: Any) -> dict[str, Any]:
 
 
 def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = ()) -> str:
-    """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it."""
+    """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it.
+
+    A secret type (a credential) is named by its type alone: its value never reaches the label.
+    """
     prefix = kind.strip().upper()
-    value = value.strip()
+    value = "" if kind.strip().lower() in _SECRET_FINDING_TYPES else value.strip()
     if prefix and value.upper().startswith(prefix):
         prefix = ""
     what = " ".join(p for p in (prefix, value) if p) or "Finding"
@@ -633,9 +639,12 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     if kind == "finding":
         # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
         # the reference and the dedupe key stay the finding id.
-        for key in ("finding_type", "finding_value"):
-            if _text(meta.get(key)):
-                evidence[key] = _text(meta.get(key))[:300]
+        finding_type = _text(meta.get("finding_type"))
+        if finding_type:
+            evidence["finding_type"] = finding_type[:300]
+        # The value only for a host, IP or URL type: a credential's value is the secret.
+        if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
+            evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
         evidence.update(finding_evidence(meta))
     return {
         "external_id": external_id,

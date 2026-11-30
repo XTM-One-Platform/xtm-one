@@ -94,6 +94,28 @@ def test_the_openaev_assets_of_a_finding_resolve_on_their_names() -> None:
     assert _decide(fields).record["reconcile"]["assets"] == ["build-runner"]
 
 
+def test_a_credential_value_is_never_stored_on_the_signal() -> None:
+    raw = {
+        "finding_id": "f-9",
+        "finding_type": "credentials",
+        "finding_value": "admin:secret",
+        "finding_assets": [{"asset_id": "a-1", "asset_name": "build-runner"}],
+    }
+    payload = resync.finding_delivery(raw, "https://aev.example/")
+    assert payload is not None
+    assert "secret" not in repr(payload)
+    fields = _signal(raw)
+    assert "finding_value" not in fields["evidence"]
+    assert fields["evidence"]["finding_type"] == "credentials"
+    assert "secret" not in repr(fields)
+    assert listeners.finding_label("credentials", "admin:secret", ["build-runner"]) == "CREDENTIALS on build-runner"
+    # A value a delivery carried anyway never reaches the evidence for a non-host type.
+    meta = {"event_type": "finding_created", "resource_type": "FINDING", "resource_id": "f-9"}
+    meta |= {"finding_type": "credentials", "finding_value": "admin:secret"}
+    found = listeners.match("openaev", "finding_created", {"_openaev_event": meta})
+    assert found is not None and "finding_value" not in found[1]["evidence"]
+
+
 def test_a_cve_finding_names_the_cve_once() -> None:
     fields = _signal({"finding_id": "f-5", "finding_type": "cve", "finding_value": "CVE-2026-1234"})
     assert fields["label"] == "CVE-2026-1234"

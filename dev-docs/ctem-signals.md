@@ -889,7 +889,8 @@ order:
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
-     label); skipped with its reason when that source is
+     label; `finding_value` is carried and stored for a host, IP or URL type only:
+     a `credentials` value is the secret, never stored nor named in the label); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
      the GitHub and Aikido routes it reads as the administrator who started the

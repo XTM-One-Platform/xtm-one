@@ -115,7 +115,7 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     if not verified or settings.is_copilot_like or event != "finding_created" or not isinstance(meta, dict):
         return False
     finding_id = str(meta.get("resource_id") or "").strip()
-    if str(meta.get("resource_type") or "").upper() != "FINDING" or not finding_id or meta.get("finding_value"):
+    if str(meta.get("resource_type") or "").upper() != "FINDING" or not finding_id or meta.get("finding_type"):
         return False
     try:
         body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
