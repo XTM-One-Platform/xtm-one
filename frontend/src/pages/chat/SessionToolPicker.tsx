@@ -84,7 +84,8 @@ export function SessionToolPicker({
   // What the agent lends someone it is shared with (the server's answer),
   // each beside the person's own integrations of the same provider, which
   // they may pick instead.
-  const { data: agentDetail } = useAgent(agentObj?.id ?? "");
+  // Settled once it answered or failed: a failed read lends nothing here.
+  const { data: agentDetail, isFetched: agentDetailSettled } = useAgent(agentObj?.id ?? "");
   const lent = lentIntegrations(agentDetail?.lent_integrations, agentObj?.owner_name, (provider, owner) =>
     t_i18n("{owner}'s {provider}, through this agent", {
       owner: owner ?? t_i18n("Its owner"),
@@ -107,7 +108,7 @@ export function SessionToolPicker({
       count={count}
       builtinTools={builtinToolsReady ? offeredInChat(!!selectedAgent, agentObj) : []}
       builtinToolsReady={builtinToolsReady}
-      enableAllReady={builtinToolsReady && (!agentObj || agentDetail !== undefined)}
+      enableAllReady={builtinToolsReady && (!agentObj || agentDetailSettled)}
       builtinToolsFailed={builtinToolsFailed}
       carriesBuiltin={carriesBuiltin}
       customTools={customToolsEnabled ? enabledCustomTools : []}
