@@ -650,6 +650,18 @@ _RUN_TREE_LIMIT = 1000
 _CHAT_HANDOVER_TRIGGER = "chat_handover"
 
 
+def chat_handover_context(flow_run_id: Any = None) -> dict:
+    """The trigger context of the run a chat creates for the agents it delegates to.
+
+    A flow's agent node names its flow run there: what it delegates is the
+    flow's work, its browser commands included (:func:`_run_link` reads it).
+    """
+    context: dict[str, Any] = {"type": _CHAT_HANDOVER_TRIGGER}
+    if flow_run_id:
+        context["flow_run_id"] = str(flow_run_id)
+    return context
+
+
 async def _run_link(session: AsyncSession, run_id: Any) -> tuple[Any, dict] | None:
     """The parent of run *run_id* and the chat or flow it was created for, ``None`` when there is no such run.
 

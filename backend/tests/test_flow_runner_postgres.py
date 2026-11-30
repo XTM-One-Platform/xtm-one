@@ -7616,3 +7616,31 @@ async def test_an_unparseable_date_is_undated_rather_than_today():
         assert outcome.kind == "completed", outcome.error
         item = (await session.execute(select(WorksetItem))).scalar_one()
         assert item.occurred_at is None
+
+
+# ── The runner's browser ends with the run ───────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("nodes", "edges", "ending"),
+    [
+        ([_node("t1", "trigger.manual")], [], "completed"),
+        (
+            [_node("t1", "trigger.manual"), _node("u1", "unresolved", source_type="MysteryComponent")],
+            [_edge("t1", "u1")],
+            "failed",
+        ),
+    ],
+)
+async def test_an_ended_flow_run_closes_the_browser_its_runners_opened(monkeypatch, nodes, edges, ending):
+    from app.services import runner_transport
+
+    closed: list = []
+    monkeypatch.setattr(runner_transport, "close_task_browsers_soon", lambda **kw: closed.append(kw))
+    graph = {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 1}}
+    async with _temp_database() as sessions, sessions() as session:
+        user, flow = await _seed(session, graph=graph)
+        run, outcome = await _run_to_outcome(session, user, flow)
+        assert outcome.kind == ending
+        assert closed == [{"flow_run_id": run.id}]

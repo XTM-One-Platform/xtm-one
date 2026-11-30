@@ -7,7 +7,9 @@ faked at the transport's own seams (``_run_link``, ``_conversation_channel``,
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -277,8 +279,6 @@ async def test_closing_an_ended_runs_browser_never_raises(monkeypatch):
 
 
 def test_a_root_run_closes_its_browser_when_it_ends_and_a_sub_agent_does_not(monkeypatch):
-    import asyncio
-
     from app.services import assignment_engine
 
     closed: list = []
@@ -291,3 +291,88 @@ def test_a_root_run_closes_its_browser_when_it_ends_and_a_sub_agent_does_not(mon
     asyncio.run(assignment_engine._publish_run_ended(root, "run.completed", reason="completed"))
     asyncio.run(assignment_engine._publish_run_ended(sub, "run.completed", reason="completed"))
     assert closed == [{"run_id": SCHEDULED}]
+
+
+# ── Wiring: who names the flow, who closes at the end ───────────────────────
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_a_chat_handover_run_names_the_flow_its_agent_node_runs_for():
+    flow_context = runner_transport.chat_handover_context(FLOW)
+    assert flow_context == {"type": "chat_handover", "flow_run_id": str(FLOW)}
+    assert runner_transport.chat_handover_context() == {"type": "chat_handover"}
+
+
+@pytest.mark.asyncio
+async def test_what_the_handover_run_records_is_what_the_task_reads():
+    row = SimpleNamespace(
+        parent_run_id=None,
+        trigger_context=runner_transport.chat_handover_context(FLOW),
+        trigger_payload={"trigger_type": "chat_handover", "conversation_id": None},
+    )
+    session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: row)))
+    assert await runner_transport._run_link(session, FLOW_NODE_TURN) == (None, {"flow_run_id": str(FLOW)})
+
+
+def test_a_chat_turn_passes_its_flow_to_its_tools_and_its_handover_run():
+    source = (BACKEND_ROOT / "app" / "services" / "agent_chat.py").read_text(encoding="utf-8")
+    assert "trigger_context=chat_handover_context(flow_run_id)" in source
+    block = source[source.index("cu_defs, cu_exec = build_computer_use_tools(") :]
+    assert "flow_run_id=flow_run_id," in block[: block.index(")\n")]
+
+
+def test_a_flow_agent_nodes_runner_commands_carry_its_flow(monkeypatch):
+    from app.services.builtin_tools import computer_use
+    from app.services.builtin_tools.computer_use import build_computer_use_tools
+    from app.tools.base import ToolCall
+    from tests.test_runner_activity import _capture, _runner, _wire
+
+    owner = uuid.uuid4()
+    laptop = _runner(owner, name="desk")
+    laptop.capabilities = ["browser_control"]
+    _wire(
+        monkeypatch,
+        [laptop],
+        result={
+            "id": "cmd-1",
+            "status": "completed",
+            "result": {"action": "navigate", "url": "https://portal.example/"},
+            "error": None,
+            "result_file_id": None,
+            "kind": "browser_control",
+        },
+    )
+    sent: dict = {}
+
+    async def _dispatch(**kwargs):
+        sent.update(kwargs)
+        return "cmd-1", "pending"
+
+    monkeypatch.setattr(computer_use, "dispatch_command", _dispatch)
+    _, executor = build_computer_use_tools(
+        user_id=str(owner),
+        is_admin=False,
+        user_group_ids=[],
+        agent_runner_ids=None,
+        agent_runner_labels=None,
+        flow_run_id=str(FLOW),
+    )
+    call = ToolCall(
+        id="tc-1", name="browser_control", arguments={"action": "navigate", "url": "https://portal.example/"}
+    )
+    with _capture():
+        asyncio.run(executor.execute_tool(call))
+    assert sent["flow_run_id"] == FLOW
+    assert sent["conversation_id"] is None and sent["assignment_run_id"] is None
+
+
+def test_a_released_flow_closes_its_browser(monkeypatch):
+    from app.services import flow_runner
+
+    closed: list = []
+    monkeypatch.setattr(runner_transport, "close_task_browsers_soon", lambda **kw: closed.append(kw))
+    monkeypatch.setattr(runner_transport, "give_up_flow_run_commands", AsyncMock())
+    monkeypatch.setattr(flow_runner, "_release_waited_render", AsyncMock())
+    asyncio.run(flow_runner.release_runner_commands(None, SimpleNamespace(id=FLOW), reason="cancelled"))
+    assert closed == [{"flow_run_id": FLOW}]
