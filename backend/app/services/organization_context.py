@@ -1647,7 +1647,8 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
 
     if row is None:
         return 0
-    profile = parse_profile(row.profile)
+    # Parsed once per saved version on this worker (#3164): the setup screen reads it on every load.
+    profile = cached_profile(row)
     if row.organization_id is None:
         return len(profile.software)
     if not profile.software:

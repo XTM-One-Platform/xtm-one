@@ -298,13 +298,16 @@ async def _redis() -> Any | None:
 SIGNAL_SOURCE = "signal"
 
 
-async def signal_members(db: Any, user_id: str) -> set[str]:
+async def signal_members(db: Any, user_id: str, *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members *user_id* may read: every case-bound signal for an
     administrator or a CTEM view or decide right (``services/ctem_access.py``), else none
     (#2441: no CTEM without a right, the rule of ``GET /ctem-signals``).
 
     A case opened from a signal with no product issue (a path without a CVE) is
     then visible to whoever sees the signal that opened it, never to nobody.
+
+    With *only* (the signal ids of the one case a read renders, #3164), only those are read:
+    the same rule, never every case-bound signal of the organization for one case.
     """
     from app.services import ctem_access
 
@@ -313,6 +316,10 @@ async def signal_members(db: Any, user_id: str) -> set[str]:
     except (ValueError, TypeError):
         user = None
     query = select(CtemSignal.id).where(CtemSignal.case_id.is_not(None))
+    if only is not None:
+        if not only:
+            return set()
+        query = query.where(CtemSignal.id.in_(only))
     whole = bool(getattr(user, "is_admin", False)) or (
         user is not None and await ctem_access.group_right(db, user_id) is not None
     )
@@ -398,10 +405,25 @@ async def viewer_view(
     if members:
         view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
+    # A one-case read (#3164) reads only that case's signal members: the rest are never rendered.
+    only = _signal_ids(members) if members else None
     async with timed("signals"):
-        signals = await signal_members(db, user_id) | await source_signal_members(db, seen)
+        signals = await signal_members(db, user_id, only=only) | await source_signal_members(db, seen, only=only)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
+
+
+def _signal_ids(members: list[str]) -> list[uuid.UUID]:
+    """The signal ids among *members* (``signal:<uuid>``), sorted; a malformed id is left out."""
+    prefix = f"{SIGNAL_SOURCE}:"
+    ids: set[uuid.UUID] = set()
+    for member in members:
+        if member.startswith(prefix):
+            try:
+                ids.add(uuid.UUID(member[len(prefix) :]))
+            except ValueError:
+                continue
+    return sorted(ids)
 
 
 async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: list[str]) -> ViewerView:
@@ -536,14 +558,15 @@ _DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 _SEEN_CHUNK = 900
 
 
-async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
+async def source_signal_members(db: Any, seen: set[str], *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members a source reader recorded for issues this viewer sees (#1529).
 
     A signal of an OpenCTI or OpenAEV issue is recorded by the system; it is
     as visible as its issue (``evidence.source_issue``), never more. The issue
     ids are matched in SQL (#1986), not by loading every case-bound signal's evidence.
+    With *only* (one case's signal ids, #3164), only those signals are matched.
     """
-    if not seen:
+    if not seen or (only is not None and not only):
         return set()
     from app.services.ctem_source_signals import SOURCE_PATHS
 
@@ -557,6 +580,8 @@ async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
                 CtemSignal.source_provider.in_(tuple(SOURCE_PATHS)),
                 issue.in_(wanted[start : start + _SEEN_CHUNK]),
             )
+            if only is not None:
+                query = query.where(CtemSignal.id.in_(only))
             out.update(f"{SIGNAL_SOURCE}:{signal_id}" for signal_id in (await db.execute(query)).scalars())
     except Exception:
         logger.info("CTEM cases: source signal members unreadable", exc_info=True)

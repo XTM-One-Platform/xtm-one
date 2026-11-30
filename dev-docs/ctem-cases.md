@@ -440,6 +440,18 @@ scoped source read. When no view answers, the scoped view of the case
 `VIEW_TTL_SECONDS`, so the next read of the same case answers it
 (`Server-Timing` phase `cache-case-hit`) while the whole view builds. It
 answers that case read only: the list and the visibility reads never take it.
+`cache-case-hit` shows only on that path: a read the cached view (`cache-hit`)
+or an older view (`cache-stale`) answers never reaches it.
+
+**The case read's signals and details (#3164).** A one-case read
+(`viewer_view(members=...)`) reads only the signal members of that case
+(`signal_members(only=...)`, `source_signal_members(only=...)`), never every
+case-bound signal of the organization; a list read still reads them all. The
+details of `GET /ctem-cases/{id}` run side by side, each on its own session:
+the trail, the inventory, the ticketing target, the owner fleet and the
+validation scopes (`Server-Timing` phase `details-scopes`). The validation
+scopes and the fleet setup read the saved profile through `cached_profile`,
+parsed once per saved version on a worker.
 
 **Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
 `Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It
