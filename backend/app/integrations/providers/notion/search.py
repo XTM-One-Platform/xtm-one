@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from app.tools.base import ToolDefinition
 
@@ -11,6 +12,7 @@ from ._common import (
     _PROVIDER,
     AutoRefreshClient,
     NotionContext,
+    _edit_stamp,
     _extract_title,
     logger,
 )
@@ -140,6 +142,10 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             elif parent_type == "workspace":
                 entry += "\n  Parent: workspace (top-level)"
 
+            stamp = _edit_stamp(r)
+            if stamp:
+                entry += f"\n  {stamp}"
+
             if obj_type == "page":
                 props = r.get("properties", {})
                 if props:
@@ -169,7 +175,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         """
         logger.info("list_notion_children: page_id=%s max_depth=%d", page_id, max_depth)
 
-        found: list[dict] = []  # [{title, id, type, depth}]
+        found: list[dict[str, Any]] = []  # [{title, id, type, depth, stamp}]
         errors: list[str] = []  # API errors hit while walking the tree
         truncated = False  # set when the container-nesting ceiling is reached
 
@@ -219,7 +225,13 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     if btype == "child_page":
                         t = b.get("child_page", {}).get("title", "Untitled")
                         found.append(
-                            {"title": t, "id": b["id"], "type": "page", "depth": depth}
+                            {
+                                "title": t,
+                                "id": b["id"],
+                                "type": "page",
+                                "depth": depth,
+                                "stamp": _edit_stamp(b),
+                            }
                         )
                         # Also recurse into child pages
                         if depth < max_depth:
@@ -232,6 +244,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                                 "id": b["id"],
                                 "type": "database",
                                 "depth": depth,
+                                "stamp": _edit_stamp(b),
                             }
                         )
                     elif b.get("has_children"):
@@ -292,7 +305,12 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         for item in found:
             indent = "  " * item["depth"]
             icon = "📄" if item["type"] == "page" else "🗃️"
-            lines.append(f"{indent}{icon} {item['title']}\n{indent}   ID: {item['id']}")
+            line = f"{indent}{icon} {item['title']}\n{indent}   ID: {item['id']}"
+            # The edit time comes from the child_page / child_database block
+            # of the walk itself: no extra request per child.
+            if item.get("stamp"):
+                line += f"\n{indent}   {item['stamp']}"
+            lines.append(line)
         # Flag a partial listing so the caller doesn't treat it as exhaustive,
         # whether the gap was a failed branch or the container-nesting ceiling.
         notes: list[str] = []
