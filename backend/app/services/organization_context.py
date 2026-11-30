@@ -1610,25 +1610,43 @@ async def software_profile(
     return row, profile.model_copy(update={"software": entries})
 
 
-async def software_count(db: AsyncSession, row: OrganizationContextVersion | None) -> int:
-    """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
+async def context_missing_fields(
+    db: AsyncSession, organization_id: uuid.UUID | None = None
+) -> tuple[OrganizationContextVersion | None, list[str]]:
+    """``(latest version, missing_fields(software_profile(...)))`` without building the profile (#3164).
 
-    The software of :func:`software_profile` reads only the typed rows of the
-    version and the Software store: the asset records and the PIR overlay
-    :func:`hydrated_profile` adds never change it, so the count skips them.
+    The contract fields read neither the asset records nor the software rows
+    beyond whether one exists, so the posture's context state skips
+    :func:`hydrated_profile` (up to 5,000 records validated) and the software
+    matcher entries it rebuilt on every page load. Same answer: the PIR fields
+    are overlaid as :func:`hydrated_profile` does, and ``software`` is filled
+    when a typed row or a Software entity with a product exists (what
+    ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
+    when no version is saved.
     """
-    from app.services import organization_software_store as software_store
+    from app.models.organization_asset import OrganizationSoftware
+    from app.services.organization_pirs import overlay_profile
 
+    row = await current_version(db, organization_id)
     if row is None:
-        return 0
-    profile = parse_profile(row.profile)
-    if row.organization_id is None:
-        return len(profile.software)
-    software = await software_store.matcher_software(db, row.organization_id)
-    if not software:
-        return len(profile.software)
-    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
-    return len(await asyncio.to_thread(software_store.matcher_entries, software, typed))
+        return None, []
+    profile = await overlay_profile(db, parse_profile(row.profile))
+    missing = missing_fields(profile)
+    if "software" in missing and row.organization_id is not None:
+        soft = OrganizationSoftware
+        held = (
+            await db.execute(
+                select(soft.id)
+                .where(
+                    soft.organization_id == row.organization_id,
+                    func.length(func.trim(func.coalesce(soft.product, ""))) > 0,
+                )
+                .limit(1)
+            )
+        ).first()
+        if held is not None:
+            missing.remove("software")
+    return row, missing
 
 
 def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]]) -> list[SoftwareEntry]:
