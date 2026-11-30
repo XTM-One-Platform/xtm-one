@@ -404,7 +404,8 @@ async def _refuse_hidden_subjects(
     names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
     if names:
         raise HTTPException(
-            status_code=422, detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(names)}."
+            status_code=422,
+            detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(str(n) for n in names)}.",
         )
 
 
