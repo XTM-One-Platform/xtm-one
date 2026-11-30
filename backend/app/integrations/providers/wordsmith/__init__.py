@@ -50,10 +50,15 @@ from app.integrations.http import (
 )
 from app.integrations.providers.wordsmith.operations import (
     BODY_FIELDS,
+    BODY_REQUIRED,
     DEDICATED,
+    FIELD_RULES,
+    FIELD_VALUES,
     GROUPS,
     IDEMPOTENT_STARTS,
     LEGACY_ALIASES,
+    MULTI_VALUED,
+    QUERY_FIELDS,
     Group,
     Operation,
     covered_routes,
@@ -352,22 +357,108 @@ async def _repository_read(
     return _render_data(resp.status_code, result, op.operation, note)
 
 
-_TASK_PRIORITIES = ("no_priority", "urgent", "high", "medium", "low")
+def _enum_refusal(operation: str, values: dict[str, Any]) -> str | None:
+    """An ``Error:`` for an enum value outside the accepted ones (#2183, #3150)."""
+    for name, accepted in FIELD_VALUES.get(operation, {}).items():
+        value = values.get(name)
+        if value is None:
+            continue
+        if (operation, name) in MULTI_VALUED:
+            items = value if isinstance(value, (list, tuple)) else str(value).split(",")
+            given = [str(item).strip() for item in items]
+        else:
+            given = [str(value).strip()]
+        wrong = [item for item in given if item not in accepted]
+        if wrong:
+            several = " (one or more, comma-separated)" if (operation, name) in MULTI_VALUED else ""
+            return f"Error: {operation} {name} '{', '.join(wrong)}' is not one of {', '.join(accepted)}{several}."
+    return None
+
+
+def _cross_field_refusal(operation: str, values: dict[str, Any]) -> str | None:
+    """The rules between fields the Wordsmith docs state (``FIELD_RULES``)."""
+
+    def has(name: str) -> bool:
+        return values.get(name) not in (None, "", [])
+
+    if operation == "create_review":
+        kind = values.get("type")
+        if kind == "playbook" and has("instructions"):
+            return "Error: create_review: a playbook review takes playbook_id and no instructions."
+        if kind == "playbook" and not has("playbook_id"):
+            return "Error: create_review: a playbook review needs playbook_id (get_wordsmith_playbooks)."
+        if kind == "instructions" and has("playbook_id"):
+            return "Error: create_review: an instructions review takes instructions and no playbook_id."
+        if kind == "instructions" and not has("instructions"):
+            return "Error: create_review: an instructions review needs instructions."
+        if kind == "counterparty_edits" and not has("party"):
+            return "Error: create_review: a counterparty_edits review needs party (your side in the document)."
+    if operation == "generate_redline" and has("decisions") and has("finding_ids"):
+        return "Error: generate_redline takes decisions or finding_ids, never both."
+    if operation == "list_tasks":
+        if has("linked_type") != has("linked_id"):
+            return "Error: list_tasks takes linked_type and linked_id together."
+        if has("matter_id") and has("without_matter"):
+            return "Error: list_tasks takes matter_id or without_matter, not both."
+        if has("assigned_team_id") and has("assigned_team_ids"):
+            return "Error: list_tasks takes assigned_team_id or assigned_team_ids, not both."
+    return None
 
 
 def _body_refusal(operation: str, body: Any) -> str | None:
-    """An ``Error:`` naming the accepted body fields, before a call Wordsmith would refuse (#2183)."""
+    """An ``Error:`` naming the accepted body fields, before a call Wordsmith would refuse (#2183, #3150)."""
     fields = BODY_FIELDS.get(operation)
-    if not fields or not isinstance(body, dict):
+    if not fields:
         return None
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return f"Error: {operation} takes a JSON object as body."
     accepted = "; ".join(f"{name} ({hint})" for name, hint in fields.items())
     unknown = sorted(key for key in body if key not in fields)
     if unknown:
         return f"Error: {operation} does not accept {', '.join(unknown)}. Body fields: {accepted}."
-    priority = body.get("priority")
-    if operation == "create_task" and priority is not None and priority not in _TASK_PRIORITIES:
-        return f"Error: create_task priority '{priority}' is not one of {', '.join(_TASK_PRIORITIES)}."
-    return None
+    missing = [name for name in BODY_REQUIRED.get(operation, ()) if body.get(name) in (None, "", [])]
+    if missing:
+        return f"Error: {operation} needs {', '.join(missing)}. Body fields: {accepted}."
+    return _enum_refusal(operation, body) or _cross_field_refusal(operation, body)
+
+
+#: Query keys every operation may carry: the tool's own idempotency key.
+_TOOL_QUERY_KEYS = frozenset({"idempotency_key"})
+
+
+def _query_refusal(operation: str, query: Any) -> str | None:
+    """An ``Error:`` naming the accepted filters of a list, before a call Wordsmith would refuse (#3150)."""
+    fields = QUERY_FIELDS.get(operation)
+    if not fields or not isinstance(query, dict):
+        return None
+    unknown = sorted(key for key in query if key not in fields and key not in _TOOL_QUERY_KEYS)
+    if unknown:
+        accepted = "; ".join(f"{name} ({hint})" for name, hint in fields.items())
+        return f"Error: {operation} does not filter on {', '.join(unknown)}. Query fields: {accepted}."
+    return _enum_refusal(operation, query) or _cross_field_refusal(operation, query)
+
+
+def _shape_lines(ops: dict[str, Operation]) -> list[str]:
+    """The body and query shapes the tool description names (#3150)."""
+    lines: list[str] = []
+    for name in ops:
+        values = FIELD_VALUES.get(name, {})
+
+        def field(key: str, op: str = name, enums: dict[str, tuple[str, ...]] = values) -> str:
+            star = "*" if key in BODY_REQUIRED.get(op, ()) else ""
+            return f"{key}{star}" + (f" ({'|'.join(enums[key])})" if key in enums else "")
+
+        if name in BODY_FIELDS:
+            lines.append(f"{name} body: " + ", ".join(field(key) for key in BODY_FIELDS[name]) + ".")
+        if name in QUERY_FIELDS:
+            lines.append(f"{name} query: " + ", ".join(field(key) for key in QUERY_FIELDS[name]) + ".")
+        if name in FIELD_RULES:
+            lines.append(f"{name} rules: {FIELD_RULES[name]}")
+    if lines:
+        lines.append("(* required; any other key is refused before the call. API comments take no mention input.)")
+    return lines
 
 
 def _fill_path(op: Operation, values: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -406,7 +497,7 @@ def _group_tool(group: Group, client: WordsmithClient, executor: CallableToolExe
         path, error = _fill_path(op, ids)
         if error:
             return error
-        error = _body_refusal(op.operation, body)
+        error = _body_refusal(op.operation, body) or _query_refusal(op.operation, query)
         if error:
             return error
         if op.operation in _LOCAL_OPTION_OPS:
@@ -439,6 +530,7 @@ def _group_tool(group: Group, client: WordsmithClient, executor: CallableToolExe
     lines = [f"- {op.operation}: {op.method} {op.path}. {op.summary}" for op in group.operations]
     if _LOCAL_OPTION_OPS & set(ops):
         lines.append(", ".join(sorted(_LOCAL_OPTION_OPS & set(ops))) + ": " + _LOCAL_OPTION_HINT)
+    lines.extend(_shape_lines(ops))
     verb = "Read" if group.access == "read" else "Change"
     description = f"{verb} Wordsmith {group.title}. operation picks the call:\n" + "\n".join(lines)
     properties: dict[str, Any] = {
