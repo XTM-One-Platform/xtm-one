@@ -757,9 +757,11 @@ order:
    is raised as a drift too (#2969, `baseline_findings`); the
    pass itself runs only after every route and diffs against the pre-purge pass.
    Its live progress is `steps.resync.counts.progress` (#2652): `read` entities
-   over every route, `rate_per_minute`, `elapsed_seconds`, `routes_done` of
-   `routes_total` and `eta_seconds`, an estimate from the routes done (null
-   before the first ends), written at most every 5 s while entities are read.
+   over every route (a resume starts from what its finished routes read, #3157),
+   `read_this_run`, `rate_per_minute` and `elapsed_seconds` of this run,
+   `routes_done` of `routes_total` and `eta_seconds`, an estimate from the routes
+   this run finished (null before the first ends), written at most every 5 s
+   while entities are read.
    While the routes replay, the paths list gives the outside paths the reason
    `resync_queued` (`quiet_reason`, `ctem_attack_surface.quiet_reasons`);
    after it, an outside path with no signal in 30 days names why (first pass
@@ -795,14 +797,23 @@ order:
      through `note_tracked_organizations`;
    - inside state (paths 3, 10): the open Aikido issues and the open Dependabot
      alerts of each GitHub organization, read with the integrations visible to
-     the administrator who started the purge and a token minted for them;
+     the administrator who started the purge and the credential agents use for
+     them (`resolve_token_holder`: their own account on a `per_user`
+     integration). The GitHub organizations are the holder's recorded
+     installations, else the ones its token reaches (#3157,
+     `token_organizations`: `GET /user/installations` account type
+     `Organization`, else `GET /user/orgs`); a route error names the
+     integration (the provider once when the name is the provider's) and "the
+     purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener
      source (`openaev_findings`, no age limit by default), read through
      `POST /api/findings/search` with the integration owner's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing); skipped with its reason when that source is
-     off on path 5, a refused read is one error line and the other routes go on;
+     off on path 5, a refused read is one error line naming the integration and
+     "the integration owner's credential" (a refused token: the owner must
+     re-authorize it, agents use their own, #3157) and the other routes go on;
    - the attack surface (5, 6, 7) and evidence health (9, 12) passes, once each,
      their outcome reported (recorded, off in the profile, skipped and why, the
      error, or nothing to raise).
@@ -911,7 +922,13 @@ confirm_word}` (`ctem_signal_purge.resumable`): resumable is a `failed` job
 that asked for a resync, whose `purge` step is `done`, whose `resync` step is
 `failed` or `skipped`, with routes left; the routes are every `ROUTE_KEYS` entry
 not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
-(unticked). `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
+(unticked). A route that ended with an error and recorded nothing is not
+finished (#3157): it is resumed, also from a job whose resync ended `done`, so a
+source fixed after the job (a credential re-authorized) is replayed without a new
+purge. Before the delete step a job with a resync writes `preflight`
+`{at, routes: {github | aikido | openaev_findings: ok | the error}}`
+(`ctem_signal_resync.preflight`, 30 s per route at most): the credential-bound
+routes checked as they will read; it never refuses nor stops the purge. `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
 (administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the
 word `RESYNC` (422), then `resume_resync`: 409 when a job runs, the id is not the
 last job, or the job is not resumable; else it takes the job lock, puts the same

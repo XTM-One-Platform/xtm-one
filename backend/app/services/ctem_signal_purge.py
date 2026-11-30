@@ -912,6 +912,9 @@ async def run_job(
 
     heartbeat = asyncio.create_task(_heartbeat(), name=f"ctem-signal-purge-heartbeat:{status['id']}")
     try:
+        if status["resync"]:
+            # #3157: before anything is deleted, the status says which resync route cannot read and why.
+            await _preflight(status, actor_id, sessions)
         await mark("pause", "running")
         await pause_intake()
         await mark("pause", "done")
@@ -1043,6 +1046,37 @@ async def run_job(
     return status
 
 
+async def _preflight(status: dict[str, Any], actor_id: uuid.UUID, sessions: Any) -> None:
+    """``status.preflight.routes``: each credential-bound route ``ok`` or why it will not read (#3157).
+
+    Written before the delete step; never refuses nor stops the job.
+    """
+    from app.services.ctem_signal_resync import preflight
+
+    try:
+        routes = await preflight(sessions, actor_id=actor_id, skip=status.get("skip") or ())
+    except Exception:
+        logger.info("CTEM signal purge %s: preflight not run", status["id"], exc_info=True)
+        return
+    status["preflight"] = {"at": _now(), "routes": routes}
+    await _write_status(status)
+
+
+def _failed_routes(counts: dict[str, Any]) -> set[str]:
+    """The routes of a resync that ended with an error and recorded nothing (#3157): a resume retries them."""
+    routes = counts.get("routes") or {}
+    return {
+        key
+        for key, found in routes.items()
+        if isinstance(found, dict) and found.get("errors") and not int(found.get("recorded") or 0)
+    }
+
+
+def _finished_routes(counts: dict[str, Any]) -> set[str]:
+    """The routes a resume does not read again: those in ``counts.paths`` but the failed ones."""
+    return set(counts.get("paths") or {}) - _failed_routes(counts)
+
+
 async def _resync_step(
     status: dict[str, Any],
     actor_id: uuid.UUID,
@@ -1062,7 +1096,12 @@ async def _resync_step(
     counts = status["steps"]["resync"]["counts"]
     kept = set(keep)
     run_resync = resync or resync_all
-    tracker = ResyncProgress(status, done=len(kept & set(ROUTE_KEYS)))
+    before = counts.get("routes") or {}
+    tracker = ResyncProgress(
+        status,
+        done=len(kept & set(ROUTE_KEYS)),
+        read=sum(int((before.get(key) or {}).get("read") or 0) for key in kept),
+    )
 
     async def route_done(path: str, recorded: int) -> None:
         if path in kept:
@@ -1178,30 +1217,37 @@ async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: lis
 class ResyncProgress:
     """The live progress of step 3 in the status (#2652): ``steps.resync.counts.progress``.
 
-    ``read`` entities read so far over every route, ``rate_per_minute`` since the step began,
-    ``routes_done`` of ``routes_total`` and ``eta_seconds``, an estimate from the routes done
-    (``None`` before the first one ends). Written at most every :data:`PROGRESS_WRITE_SECONDS`
-    while entities are read, and at each route's end.
+    ``read`` entities read so far over every route (a resume starts from what its finished
+    routes read, #3157), ``read_this_run`` and ``rate_per_minute`` since this run began,
+    ``routes_done`` of ``routes_total`` and ``eta_seconds``, an estimate from the routes this
+    run finished (``None`` before the first one ends). Written at most every
+    :data:`PROGRESS_WRITE_SECONDS` while entities are read, and at each route's end.
     """
 
-    def __init__(self, status: dict[str, Any], *, done: int = 0) -> None:
+    def __init__(self, status: dict[str, Any], *, done: int = 0, read: int = 0) -> None:
         from app.services.ctem_signal_resync import ROUTE_COUNT
 
         self.status = status
         self.started = time.monotonic()
         self.written = self.started
         self.read = 0
+        # #3157: a resume's ``read`` counts what its finished routes read too.
+        self.read_before = read
         # #3058: a resumed resync starts from the routes its cut run finished.
         self.routes_done_count = done
+        self.routes_done_before = done
         self.routes_total = ROUTE_COUNT
         self._store()
 
     def _store(self) -> None:
         elapsed = max(time.monotonic() - self.started, 1e-6)
         done, total = self.routes_done_count, self.routes_total
-        eta = round(elapsed * (total - done) / done) if done and done < total else (0 if done >= total else None)
+        # #3157: this run's time over the routes this run finished, never the earlier runs' routes.
+        ran = done - self.routes_done_before
+        eta = 0 if done >= total else (round(elapsed * (total - done) / ran) if ran > 0 else None)
         self.status["steps"]["resync"]["counts"]["progress"] = {
-            "read": self.read,
+            "read": self.read_before + self.read,
+            "read_this_run": self.read,
             "rate_per_minute": round(self.read * 60 / elapsed, 1),
             "elapsed_seconds": round(elapsed),
             "routes_done": done,
@@ -1320,8 +1366,11 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     """The routes a resume of *job*'s resync would run, or ``([], why not)`` (#3058).
 
     Resumable: a ``failed`` job that asked for a resync, whose delete step ended, and whose
-    resync was cut (``failed``) or never started (``skipped``). The routes are every route
-    and pass not in ``counts.paths`` (finished) nor in the job's ``skip`` (unticked).
+    resync was cut (``failed``) or never started (``skipped``), or any such job whose resync
+    has a route that ended with an error and recorded nothing (#3157). The routes are every route
+    and pass not in ``counts.paths`` (finished) nor in the job's ``skip`` (unticked); a route
+    that ended with an error and recorded nothing is read again (#3157), so a source fixed
+    after the job (a credential re-authorized) is replayed without a new purge.
     """
     from app.services.ctem_signal_resync import ROUTE_KEYS
 
@@ -1331,15 +1380,17 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
         return [], BUSY_DETAIL
     if not job.get("resync"):
         return [], "The last purge job had no resync: there is nothing to resume."
-    if job.get("state") != "failed":
-        return [], "The last purge job ended done: its resync has nothing left to run."
     steps = job.get("steps") or {}
+    if job.get("state") != "failed" and not _failed_routes((steps.get("resync") or {}).get("counts") or {}):
+        return [], "The last purge job ended done: its resync has nothing left to run."
     if (steps.get("purge") or {}).get("state") != "done":
         return [], "The last purge job stopped before its delete step ended: start a new purge instead."
-    if (steps.get("resync") or {}).get("state") not in ("failed", "skipped"):
+    resync_state = (steps.get("resync") or {}).get("state")
+    failed_routes = _failed_routes((steps.get("resync") or {}).get("counts") or {})
+    if resync_state not in ("failed", "skipped") and not (resync_state == "done" and failed_routes):
         return [], "The last purge job's resync was not cut: there is nothing to resume."
     counts = (steps.get("resync") or {}).get("counts") or {}
-    done = set(counts.get("paths") or {})
+    done = _finished_routes(counts)
     unticked = set(job.get("skip") or [])
     routes = [key for key in ROUTE_KEYS if key not in done and key not in unticked]
     if not routes:
@@ -1423,7 +1474,8 @@ async def run_resume(
         from app.core.database import async_session as sessions
 
     counts = status["steps"]["resync"]["counts"]
-    keep = set(counts.get("paths") or {})
+    # #3157: a route that ended with an error and recorded nothing is read again.
+    keep = _finished_routes(counts)
     heartbeat = asyncio.create_task(_heartbeat(), name=f"ctem-signal-resync-resume-heartbeat:{status['id']}")
     try:
         # Intake runs during a resync (#2820): a pause a dead job left behind is lifted first.
