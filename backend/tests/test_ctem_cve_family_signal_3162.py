@@ -72,6 +72,25 @@ def test_two_thousand_versions_are_one_signal() -> None:
     assert total[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 2000
 
 
+def test_a_release_number_stays_in_the_family() -> None:
+    # Review on #3167: a release names another product, never a version of one.
+    assert pa.software_family("sharepoint server 2019") == "sharepoint server 2019"
+    assert pa.software_family("Windows 11") == "windows 11"
+    assert pa.software_family("google chrome v2") == "google chrome"
+    keys: set[str] = set()
+    for n, name in enumerate(("microsoft sharepoint server 2019", "microsoft sharepoint server 2016")):
+        delivery = _relationship("0", n)
+        delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = name
+        fields = listeners._opencti_signal(_row(), delivery)
+        assert fields is not None
+        assert fields["evidence"]["software"] == [name]
+        keys.add(fields["dedupe_key"])
+    assert len(keys) == 2
+    assert pa.version_basis("Microsoft SharePoint Server 2019", {"16.0.10337"}, "microsoft sharepoint server 2019") == (
+        "release_named"
+    )
+
+
 def test_another_product_family_is_another_signal() -> None:
     chrome = listeners._opencti_signal(_row(), _relationship("4.0.249.14", 1))
     edge = _relationship("4.0.249.14", 2)

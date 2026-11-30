@@ -351,14 +351,22 @@ def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
     ``google chrome 4.0.249.14`` and ``Google Chrome 107.0.5261.0`` are ``google chrome``; a CPE is its
-    ``vendor product`` pair. ``""`` when *ref* names nothing.
+    ``vendor product`` pair. ``""`` when *ref* names nothing. A bare release number stays part of the
+    family (``sharepoint server 2019``, ``windows 11``): it names another product, not a version of one,
+    and the reference keeps it so :func:`version_basis` still reads it as ``release_named``.
     """
     text = str(ref or "").strip()
     if text.lower().startswith("cpe:"):
         parts = text.lower().split(":")
         start = 3 if text.lower().startswith("cpe:2.3:") else 2
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
-    return " ".join(_name_tokens(text))
+    tokens = _name_part(text).strip().lower().split()
+    while len(tokens) > 1:
+        last = tokens[-1].rstrip(",")
+        if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
+            break
+        tokens.pop()
+    return " ".join(tokens)
 
 
 @lru_cache(maxsize=65536)
