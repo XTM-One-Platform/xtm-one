@@ -444,9 +444,11 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _refresh_listing(self) -> None:
         try:
             await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
-        except Exception as exc:
-            # Nobody may be awaiting it: a failure is logged here, never left on the task.
+        except RuntimeError as exc:
             logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
+        except Exception:
+            # Nobody may be awaiting it: a bug is logged with its traceback, never left on the task.
+            logger.exception("Gateway model listing could not be read")
         finally:
             self._listing_refresh = None
 

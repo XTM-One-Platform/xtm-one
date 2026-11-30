@@ -8,6 +8,7 @@ Mirrors the style of test_xtm_auth_smoke.py (real production modules).
 
 import asyncio
 import json
+import logging
 import uuid
 
 import httpx
@@ -2028,6 +2029,23 @@ class TestModelRetirements:
         await asyncio.sleep(0.4)
         assert "gpt-5" in await provider.model_retirements()
         assert len(listed) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "level", "traced"),
+        [(RuntimeError("gateway down"), logging.WARNING, False), (AttributeError("bug"), logging.ERROR, True)],
+    )
+    async def test_a_failed_listing_is_a_warning_and_a_bug_is_traced(self, caplog, error, level, traced):
+        provider = _listing_provider()
+
+        async def _fails(*_a, **_kw):
+            raise error
+
+        provider._models_with_meta = _fails
+        with caplog.at_level(logging.WARNING, logger="app.llm.gateway_provider"):
+            assert await provider.model_retirements() == {}
+        (record,) = [r for r in caplog.records if r.name == "app.llm.gateway_provider"]
+        assert record.levelno == level and bool(record.exc_info) is traced
 
     @pytest.mark.asyncio
     async def test_readers_of_a_first_listing_wait_for_it(self):
