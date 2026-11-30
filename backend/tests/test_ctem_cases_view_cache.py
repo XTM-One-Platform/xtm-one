@@ -103,7 +103,7 @@ async def test_forget_view_still_drops_the_callers_view_after_a_bump(redis, read
 @pytest.fixture
 def revalidations(monkeypatch):
     started: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g: started.append((u, v, g)))
+    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: started.append((u, v, g)))
     return started
 
 
@@ -314,7 +314,7 @@ async def test_a_list_read_with_no_view_waits_briefly_then_says_it_is_rebuilding
 
     tasks: list[asyncio.Task[None]] = []
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         tasks.append(asyncio.create_task(slow()))
         return tasks[-1]
 
@@ -346,7 +346,7 @@ def test_a_list_read_gives_up_waiting_for_the_build_within_two_seconds() -> None
 async def test_a_list_read_with_no_view_answers_the_build_that_finished_in_the_wait(
     redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[Any]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[Any]:
         client = redis
         return asyncio.create_task(view_of._build_view(None, client, user_id, vertical, generation))
 
@@ -366,7 +366,7 @@ async def test_a_list_read_answers_the_view_another_pod_writes_during_the_wait(
     async def nothing() -> None:
         return None
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         return asyncio.create_task(nothing())
 
     async def other_pod() -> None:

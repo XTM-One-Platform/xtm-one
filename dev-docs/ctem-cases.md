@@ -453,6 +453,15 @@ validation scopes (`Server-Timing` phase `details-scopes`). The validation
 scopes and the fleet setup read the saved profile through `cached_profile`,
 parsed once per saved version on a worker.
 
+**Background work off the read (#3164).** The whole-view build a case read
+starts (from a scoped, kept or older view) waits
+`CASE_READ_BUILD_DELAY_SECONDS` before it begins, so it never holds the web
+loop while that read's detail phases run (a cold case read took 10.9 s on a
+7k-signal deployment, each details phase 4 to 6 s). A list read starts the
+page-open recompute check (`ctem_cases_refresh.start_refresh_on_open`) on a
+session of its own and does not wait on it: the check never changes the
+answer, and the open list re-reads on the recompute frame.
+
 **Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
 `Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It
 filters the cases by visibility alone (`visible_members`, no list row built)

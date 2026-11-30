@@ -89,7 +89,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return {}
 
     monkeypatch.setattr(view_of, "_redis", _redis)
-    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g: None)
+    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: None)
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
     monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)

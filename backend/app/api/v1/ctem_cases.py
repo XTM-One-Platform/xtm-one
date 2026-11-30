@@ -274,8 +274,8 @@ async def list_ctem_cases(
     # older than the interval gets one in the background; the list re-reads on its frame.
     from app.services import ctem_cases_refresh as refresh
 
-    async with view_of.timed("refresh"):
-        await refresh.refresh_on_open(db, organization_id=primary.id, user_id=str(user.id), vertical=vertical)
+    # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
+    refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
     async with view_of.timed("cases"):
         cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
     view = await list_view(db, str(user.id), vertical)
