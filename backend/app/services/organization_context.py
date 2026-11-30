@@ -1610,6 +1610,27 @@ async def software_profile(
     return row, profile.model_copy(update={"software": entries})
 
 
+async def software_count(db: AsyncSession, row: OrganizationContextVersion | None) -> int:
+    """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
+
+    The software of :func:`software_profile` reads only the typed rows of the
+    version and the Software store: the asset records and the PIR overlay
+    :func:`hydrated_profile` adds never change it, so the count skips them.
+    """
+    from app.services import organization_software_store as software_store
+
+    if row is None:
+        return 0
+    profile = parse_profile(row.profile)
+    if row.organization_id is None:
+        return len(profile.software)
+    software = await software_store.matcher_software(db, row.organization_id)
+    if not software:
+        return len(profile.software)
+    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
+    return len(await asyncio.to_thread(software_store.matcher_entries, software, typed))
+
+
 def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]]) -> list[SoftwareEntry]:
     """The profile's software rows for the store's *software* and the *typed* rows (pure)."""
     from app.services import organization_software_store as software_store
