@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { AlertTriangle } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { createElement, useMemo } from "react";
 
 import type { SelectOption } from "@/components/ui/searchable-select";
@@ -32,8 +32,10 @@ function retirementOption(
           : t_i18n("Being retired by its provider");
   return {
     description,
-    icon: createElement(AlertTriangle, {
-      className: "h-3.5 w-3.5 shrink-0 text-feedback-warning-primary",
+    icon: createElement(Icon, {
+      name: "triangle-alert",
+      size: 16,
+      className: "shrink-0 text-feedback-warning-primary",
       "aria-label": description,
     }),
     selectedLabel: date
