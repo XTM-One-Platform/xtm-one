@@ -324,3 +324,16 @@ def test_only_an_evaluation_hands_a_turn_prebuilt_tools_and_the_turn_checks_them
     chat = dict(app_sources.modules())["services/agent_chat.py"]
     assert _calls(chat, "prebuilt_tools_refusal")
     assert _calls(chat, "resolve_agent_integration_bindings")
+
+
+def test_an_assignment_run_consults_and_transfers_as_the_person_it_acts_for():
+    """A consulted or transferred agent resolves its bindings for the run's
+    person (``_acting_identity``), never for the calling agent's id, which
+    names no person."""
+    import inspect
+
+    from app.services import assignment_engine
+
+    source = inspect.getsource(assignment_engine.execute_assignment_run)
+    assert "else str(agent.id)" not in source
+    assert source.count('str(effective_user_id) if effective_user_id else ""') >= 2

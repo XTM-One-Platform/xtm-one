@@ -58,6 +58,23 @@ def test_format_missing_integration_notice_markdown_and_html():
     assert html_notice.startswith("<p><strong>Tool Availability Notice:</strong>")
 
 
+def test_the_notice_says_why_each_binding_was_skipped():
+    from app.services.integration_credentials import INTEGRATION_NOT_VISIBLE_REASON, OWNER_LOST_ACCESS_REASON
+
+    missing = [
+        {"provider": "github", "integration_id": "a", "reason": INTEGRATION_NOT_VISIBLE_REASON},
+        {"provider": "jira", "integration_id": "b", "reason": OWNER_LOST_ACCESS_REASON},
+        {"provider": "notion", "integration_id": "c", "reason": "something_new"},
+    ]
+
+    notice = _format_missing_integration_notice(missing, "markdown")
+
+    assert "github (a): not lent to the person the run acts for" in notice
+    assert "jira (b): the agent's owner no longer has access to it" in notice
+    # A reason the run cannot word is left out, never guessed.
+    assert "notion (c)." in notice
+
+
 def test_format_missing_integration_notice_empty_and_blank_entries():
     assert _format_missing_integration_notice([], "markdown") == ""
     # Entries that sanitize down to nothing fall back to "unknown".

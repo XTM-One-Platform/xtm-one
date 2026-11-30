@@ -351,6 +351,75 @@ async def test_an_admin_the_agent_is_not_shared_with_is_lent_nothing(session):
     assert await lent_integrations_for(session, agent, _COLLEAGUE) == []
 
 
+# --- Assignment runs and their activation check ---------------------------------
+
+
+def _assignment(bindings=None) -> SimpleNamespace:
+    return SimpleNamespace(name="Nightly", integration_bindings=bindings)
+
+
+async def test_a_colleague_s_run_resolves_what_its_activation_check_builds(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, origins, withheld = await resolve_run_integration_bindings(
+        session, agent=_shared_agent(), assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+
+    assert bindings == {"jira": str(_LENT)}
+    assert origins == {"jira": "agent_binding_inherited"}
+    assert [entry["provider"] for entry in withheld] == ["github"]
+
+
+async def test_the_owner_s_run_resolves_every_binding(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=_shared_agent(), assignment=_assignment(), effective_user_id=_OWNER
+    )
+
+    assert bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
+    assert withheld == []
+
+
+async def test_an_assignment_s_own_binding_is_not_judged_as_the_agent_s(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, origins, withheld = await resolve_run_integration_bindings(
+        session,
+        agent=_shared_agent(),
+        assignment=_assignment({"github": [str(_PERSONAL)]}),
+        effective_user_id=_COLLEAGUE,
+    )
+
+    assert bindings == {"github": str(_PERSONAL)}
+    assert origins == {"github": "assignment_binding_override"}
+    assert withheld == []
+
+
+async def test_a_run_resolves_the_colleague_s_own_template_integration(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    own = Integration(
+        id=uuid.uuid4(),
+        provider="slack",
+        name="colleague slack",
+        status="connected",
+        auth_type="api_key",
+        access_token_enc="enc",
+        user_id=_COLLEAGUE,
+    )
+    session.add(own)
+    await session.flush()
+    agent = _shared_agent()
+    agent.integration_template_bindings = ["slack"]
+
+    bindings, _origins, _withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+
+    assert bindings == {"jira": str(_LENT), "slack": str(own.id)}
+
+
 # --- Scheduled work items ----------------------------------------------------------
 
 

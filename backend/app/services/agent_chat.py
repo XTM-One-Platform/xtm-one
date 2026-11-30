@@ -4008,18 +4008,17 @@ async def run_agent_chat(
             scope_headers=scope_headers,
             inherited_template_picks=inherited_template_picks,
         )
-        # Template bindings resolved to this person's own integration, listed
-        # beside the direct ones. Not when the session selection replaces the
-        # bindings or the turn is narrowed to other providers: those tools are
-        # not built. An unresolved template keeps its missing-integration
-        # warning below.
-        _template_providers = set(agent.integration_template_bindings or [])
+        # The person's own integrations the resolution picked (a template
+        # binding, or the provider of a direct binding withheld from them),
+        # listed beside the direct ones. Not when the session selection
+        # replaces the bindings or the turn is narrowed to other providers:
+        # those tools are not built. An unresolved template keeps its
+        # missing-integration warning below.
         _template_resolved: dict[str, str] = (
             {
                 _slot: _iid
                 for _slot, _iid in _resolved_bindings.bindings.items()
-                if _slot.split("#", 1)[0] in _template_providers
-                and _resolved_bindings.origins.get(_slot) != DIRECT_BINDING_ORIGIN
+                if _resolved_bindings.origins.get(_slot) != DIRECT_BINDING_ORIGIN
                 and (
                     allowed_integration_providers is None
                     or _slot.split("#", 1)[0] in allowed_integration_providers
@@ -4030,17 +4029,17 @@ async def run_agent_chat(
             else {}
         )
 
+        # The direct bindings this turn's resolution keeps for its person:
+        # what the agent withholds from them, or what its owner lost, is
+        # never listed (its name, URL and description included).
+        _direct_resolved: list[tuple[str, str]] = [
+            (_slot.split("#", 1)[0], _iid)
+            for _slot, _iid in _resolved_bindings.bindings.items()
+            if _resolved_bindings.origins.get(_slot) == DIRECT_BINDING_ORIGIN and is_valid_uuid(_iid)
+        ]
+
         # Prepare UUID lists upfront
-        integ_uuids = (
-            [
-                uuid.UUID(iid)
-                for ids in agent.integration_bindings.values()
-                for iid in ids
-                if iid
-            ]
-            if agent.integration_bindings
-            else []
-        )
+        integ_uuids = [uuid.UUID(_iid) for _provider, _iid in _direct_resolved]
         integ_uuids.extend(uuid.UUID(_iid) for _iid in _template_resolved.values())
         kb_ids = all_kb_ids
         kb_uuids = [uuid.UUID(k) for k in kb_ids] if kb_ids else []
@@ -4173,14 +4172,9 @@ async def run_agent_chat(
         from app.services.integration_tools import get_integration_public_url
 
         integration_names = []
-        # Direct bindings first, then the template bindings resolved above,
-        # each as (provider, integration id).
-        _listed_bindings: list[tuple[str, str]] = [
-            (provider, iid)
-            for provider, integ_ids in (agent.integration_bindings or {}).items()
-            if integ_ids
-            for iid in (integ_ids if isinstance(integ_ids, list) else [integ_ids])
-        ]
+        # Direct bindings the turn resolved first, then the template bindings
+        # resolved above, each as (provider, integration id).
+        _listed_bindings: list[tuple[str, str]] = list(_direct_resolved)
         _listed_bindings.extend(
             (_slot.split("#", 1)[0], _iid) for _slot, _iid in _template_resolved.items()
         )

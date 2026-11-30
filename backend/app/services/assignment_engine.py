@@ -772,10 +772,32 @@ def _sanitize_binding_label(value: str) -> str:
     return " ".join(cleaned.split())[:100]
 
 
+def _missing_binding_reason(reason: str) -> str:
+    """Why a run skipped a binding, in a few words (its ``missing_integration_bindings`` reason)."""
+    from app.services.integration_credentials import (
+        INTEGRATION_INVALID_REASON,
+        INTEGRATION_NOT_CONNECTED_REASON,
+        INTEGRATION_NOT_VISIBLE_REASON,
+        OAUTH_NOT_SHARED_REASON,
+        OWN_ACCOUNT_NOT_CONNECTED_REASON,
+        OWNER_LOST_ACCESS_REASON,
+    )
+
+    return {
+        INTEGRATION_NOT_VISIBLE_REASON: "not lent to the person the run acts for",
+        OWNER_LOST_ACCESS_REASON: "the agent's owner no longer has access to it",
+        OAUTH_NOT_SHARED_REASON: "its owner's connected account is not shared",
+        OWN_ACCOUNT_NOT_CONNECTED_REASON: "the person the run acts for has not connected their account",
+        INTEGRATION_INVALID_REASON: "its configuration is incomplete",
+        INTEGRATION_NOT_CONNECTED_REASON: "it is not connected",
+    }.get(reason, "")
+
+
 def _format_missing_integration_notice(
     missing_bindings: list[dict[str, str]], output_format: str
 ) -> str:
-    """Build a user-visible warning for unresolved integration bindings."""
+    """Build a user-visible warning for unresolved integration bindings, each
+    with the reason it was skipped when the run knows it."""
     if not missing_bindings:
         return ""
 
@@ -793,9 +815,9 @@ def _format_missing_integration_notice(
         if key in seen:
             continue
         seen.add(key)
-        labels.append(
-            f"{provider} ({integration_id})" if integration_id else provider
-        )
+        label = f"{provider} ({integration_id})" if integration_id else provider
+        why = _missing_binding_reason(str(entry.get("reason") or ""))
+        labels.append(f"{label}: {why}" if why else label)
 
     if not labels:
         return ""
@@ -2663,6 +2685,233 @@ async def _run_activation_gate(
     return (content or "").strip().upper()
 
 
+async def resolve_run_integration_bindings(
+    db: AsyncSession,
+    *,
+    agent: Any,
+    assignment: Assignment,
+    effective_user_id: Any,
+) -> tuple[dict[str, str], dict[str, str], list[dict]]:
+    """The integration bindings an assignment run builds its tools from, and
+    the ones it does not use for its person: ``(bindings, origins, withheld)``.
+
+    One resolution for the run and its activation check, so a check calls
+    exactly what the run would: the assignment's bindings, else the agent's;
+    the per-user (template) bindings resolved for *effective_user_id*; then
+    the agent's own bindings its owner lost access to
+    (``drop_orphaned_bindings``) or withholds from that person
+    (``drop_withheld_bindings``) dropped, each told in *withheld*.
+    """
+    from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
+
+    # Integration tools — resolve effective bindings.
+    #   assignment.integration_bindings is NULL → inherit ALL from agent
+    #   assignment.integration_bindings is {}   → explicitly no integrations
+    #   assignment.integration_bindings is set  → custom subset
+    from app.services.integration_tools import flatten_bindings
+
+    if assignment.integration_bindings is None:
+        effective_bindings = flatten_bindings(agent.integration_bindings or {})
+        binding_origin_map = {
+            key: "agent_binding_inherited" for key in effective_bindings
+        }
+        logger.info(
+            "Assignment %s inheriting integration bindings from agent (%d entries)",
+            assignment.name,
+            len(effective_bindings),
+        )
+    else:
+        effective_bindings = flatten_bindings(assignment.integration_bindings)
+        binding_origin_map = {
+            key: "assignment_binding_override" for key in effective_bindings
+        }
+        if effective_bindings:
+            logger.info(
+                "Assignment %s using custom integration bindings (%d entries)",
+                assignment.name,
+                len(effective_bindings),
+            )
+        else:
+            logger.info(
+                "Assignment %s has explicitly empty integration bindings — no integration tools",
+                assignment.name,
+            )
+
+    # Resolve per-user "template" integration bindings.
+    #
+    # ``integration_template_bindings`` (e.g. ["opencti"]) means
+    # "resolve the right integration for this provider at run time"
+    # instead of pinning a fixed integration id.  Resolution needs a
+    # *user context* to look up "this user's connected integration".
+    #
+    # That context is ``effective_user_id`` = ``run.user_id`` falling
+    # back to ``agent.user_id`` (computed above, same pattern used for
+    # model/memory/quota resolution).  This matters for
+    # company-managed agents:
+    #
+    #   • A company-managed run now ALWAYS carries an owner in
+    #     ``run.user_id`` (stamped at creation: triggering user →
+    #     assignment ``run_as_user_id`` → assignment owner), and a
+    #     company-managed agent KEEPS ``agent.user_id`` as the original
+    #     creator — visibility is driven by ``is_company_managed``, not
+    #     by nulling the owner.  So we resolve that user's connected
+    #     integrations, exactly like the agent did while it was private
+    #     — which is why a company-managed agent with a per-user
+    #     OpenCTI integration keeps its tools instead of silently
+    #     degrading to memory-only.
+    #
+    #   • Only when there is genuinely no owner anywhere
+    #     (``effective_user_id`` is ``None`` — e.g. a company-managed
+    #     agent created from scratch, with no run-as and no triggering
+    #     user) do we restrict to SHARED integrations
+    #     (company-managed / platform-managed), since there is no owner
+    #     whose private credentials could be borrowed.
+    #
+    # NOTE: the gate is ``if agent.integration_template_bindings`` and
+    # is intentionally NOT additionally gated on ``run.user_id``.
+    # Re-introducing a ``run.user_id`` gate here would resurrect the
+    # bug where company-managed runs lost their per-user
+    # integration tools at execution time.
+    template_providers = list(getattr(agent, "integration_template_bindings", None) or [])
+    if template_providers:
+        from app.models.integration import Integration as _IntegModel
+
+        _needed_provs = [
+            p
+            for p in template_providers
+            if p not in effective_bindings
+        ]
+        if _needed_provs:
+            from app.services.integration_tools import (
+                drop_foreign_personal_integrations,
+                pick_template_integration,
+                template_candidate_filter,
+            )
+
+            # Resolution context: run owner, else agent creator. With no
+            # owner anywhere (a company-managed agent created from
+            # scratch) only company-wide integrations are eligible —
+            # there is no user whose private credentials could be used.
+            _ctx_user_id = effective_user_id
+
+            _tmpl_r = await db.execute(
+                select(_IntegModel)
+                .where(
+                    _IntegModel.provider.in_(_needed_provs),
+                    await template_candidate_filter(
+                        db,
+                        _ctx_user_id,
+                        company_automation=bool(getattr(agent, "is_company_managed", False)),
+                    ),
+                    connected_for_clause(_ctx_user_id),
+                )
+                .order_by(
+                    _IntegModel.provider,
+                    _IntegModel.created_at,
+                    _IntegModel.id,
+                )
+            )
+            _by_prov: dict[str, list] = {}
+            for _tmpl_i in _tmpl_r.scalars().all():
+                _by_prov.setdefault(_tmpl_i.provider, []).append(_tmpl_i)
+
+            for _tmpl_prov, _tmpl_integs in list(_by_prov.items()):
+                if _tmpl_prov in effective_bindings:
+                    continue
+                # Defence in depth against a colleague's personal
+                # integration reaching the pick — the query
+                # already excludes them.
+                _tmpl_integs = drop_foreign_personal_integrations(
+                    _tmpl_integs, _ctx_user_id, provider=_tmpl_prov
+                )
+                _by_prov[_tmpl_prov] = _tmpl_integs
+                if not _tmpl_integs:
+                    del _by_prov[_tmpl_prov]
+                    continue
+                if len(_tmpl_integs) > 1 and any(
+                    i.scope_config for i in _tmpl_integs
+                ):
+                    # Scope is defined — do NOT auto-pick. Let intent
+                    # headers or trigger context drive selection
+                    # downstream.
+                    continue
+                # Prefer the context user's OWN integration (continuity
+                # with how the agent behaved while private), else a
+                # company-wide one. ``pick_template_integration`` also
+                # labels which of the two happened so the run's origin
+                # map records whether shared credentials were used.
+                _picked, _origin = pick_template_integration(
+                    _tmpl_integs,
+                    _ctx_user_id,
+                    provider=_tmpl_prov,
+                    context=(
+                        f"assignment={assignment.name} agent={agent.name}"
+                    ),
+                )
+                if _picked is not None:
+                    effective_bindings[_tmpl_prov] = str(_picked.id)
+                    binding_origin_map[_tmpl_prov] = _origin
+
+            # Visibility: surface providers for which NO eligible
+            # integration was found at all (vs. deliberately-skipped
+            # scoped providers, which are resolved downstream).  This
+            # gives the otherwise-silent "agent only used its memory
+            # tools" failure a traceable cause in the logs.
+            _unresolved = [p for p in _needed_provs if p not in _by_prov]
+            if _unresolved and _ctx_user_id:
+                logger.warning(
+                    "Assignment '%s' (agent '%s'): no connected "
+                    "integration found for template binding(s) %s in "
+                    "the resolution context (user %s) — these "
+                    "integration tools will be UNAVAILABLE for this "
+                    "run.",
+                    assignment.name,
+                    agent.name,
+                    _unresolved,
+                    _ctx_user_id,
+                )
+            elif _unresolved:
+                logger.warning(
+                    "Assignment '%s' (company-managed agent '%s'): no "
+                    "owner (run.user_id and agent.user_id are both "
+                    "NULL) and no SHARED (company-managed / "
+                    "platform-managed) integration found for template "
+                    "binding(s) %s — these integration tools will be "
+                    "UNAVAILABLE for this run. Either set a creator on "
+                    "the agent or mark the integration company-managed "
+                    "so it can be resolved without a per-user context.",
+                    assignment.name,
+                    agent.name,
+                    _unresolved,
+                )
+
+
+    # An orphaned binding (the agent's owner lost access to the integration)
+    # is refused before any credential is read, and an integration the
+    # agent's owner withholds is not lent to the person the run acts for.
+    # Only the agent's own bindings are judged: an assignment override and a
+    # template pick are not the owner's.
+    withheld: list[dict] = []
+    await drop_orphaned_bindings(
+        db,
+        agent,
+        effective_bindings,
+        binding_origin_map,
+        withheld=withheld,
+        origins=("agent_binding_inherited",),
+    )
+    await drop_withheld_bindings(
+        db,
+        agent,
+        effective_bindings,
+        binding_origin_map,
+        acting_user_id=effective_user_id,
+        withheld=withheld,
+        origins=("agent_binding_inherited",),
+    )
+    return effective_bindings, binding_origin_map, withheld
+
+
 async def _activation_check_executor(
     db: AsyncSession,
     *,
@@ -2688,7 +2937,7 @@ async def _activation_check_executor(
         READ_ONLY_CONTEXT_KEY,
         read_only_integration_ids,
     )
-    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools, flatten_bindings
+    from app.services.integration_tools import BindingBasis, ToolBindings, build_integration_tools
     from app.tools.base import CompositeToolExecutor
 
     composite = CompositeToolExecutor()
@@ -2746,16 +2995,9 @@ async def _activation_check_executor(
         )
         if composite.resolve_canonical_name(tool) is not None:
             return composite
-    bindings = flatten_bindings(
-        agent.integration_bindings or {}
-        if assignment.integration_bindings is None
-        else assignment.integration_bindings
+    bindings, _origins, _withheld = await resolve_run_integration_bindings(
+        db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
     )
-    if bindings and assignment.integration_bindings is None:
-        # What the run itself drops for its person (:func:`drop_withheld_bindings`).
-        from app.services.integration_credentials import drop_withheld_bindings
-
-        await drop_withheld_bindings(db, agent, bindings, acting_user_id=effective_user_id)
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -5888,185 +6130,14 @@ async def execute_assignment_run(
                     assignment_run_id=str(run.id),
                 )
 
-            # Integration tools — resolve effective bindings.
-            #   assignment.integration_bindings is NULL → inherit ALL from agent
-            #   assignment.integration_bindings is {}   → explicitly no integrations
-            #   assignment.integration_bindings is set  → custom subset
-            from app.services.integration_tools import flatten_bindings
-
-            if assignment.integration_bindings is None:
-                effective_bindings = flatten_bindings(agent.integration_bindings or {})
-                binding_origin_map = {
-                    key: "agent_binding_inherited" for key in effective_bindings
-                }
-                logger.info(
-                    "Assignment %s inheriting integration bindings from agent (%d entries)",
-                    assignment.name,
-                    len(effective_bindings),
-                )
-            else:
-                effective_bindings = flatten_bindings(assignment.integration_bindings)
-                binding_origin_map = {
-                    key: "assignment_binding_override" for key in effective_bindings
-                }
-                if effective_bindings:
-                    logger.info(
-                        "Assignment %s using custom integration bindings (%d entries)",
-                        assignment.name,
-                        len(effective_bindings),
-                    )
-                else:
-                    logger.info(
-                        "Assignment %s has explicitly empty integration bindings — no integration tools",
-                        assignment.name,
-                    )
-
-            # Resolve per-user "template" integration bindings.
-            #
-            # ``integration_template_bindings`` (e.g. ["opencti"]) means
-            # "resolve the right integration for this provider at run time"
-            # instead of pinning a fixed integration id.  Resolution needs a
-            # *user context* to look up "this user's connected integration".
-            #
-            # That context is ``effective_user_id`` = ``run.user_id`` falling
-            # back to ``agent.user_id`` (computed above, same pattern used for
-            # model/memory/quota resolution).  This matters for
-            # company-managed agents:
-            #
-            #   • A company-managed run now ALWAYS carries an owner in
-            #     ``run.user_id`` (stamped at creation: triggering user →
-            #     assignment ``run_as_user_id`` → assignment owner), and a
-            #     company-managed agent KEEPS ``agent.user_id`` as the original
-            #     creator — visibility is driven by ``is_company_managed``, not
-            #     by nulling the owner.  So we resolve that user's connected
-            #     integrations, exactly like the agent did while it was private
-            #     — which is why a company-managed agent with a per-user
-            #     OpenCTI integration keeps its tools instead of silently
-            #     degrading to memory-only.
-            #
-            #   • Only when there is genuinely no owner anywhere
-            #     (``effective_user_id`` is ``None`` — e.g. a company-managed
-            #     agent created from scratch, with no run-as and no triggering
-            #     user) do we restrict to SHARED integrations
-            #     (company-managed / platform-managed), since there is no owner
-            #     whose private credentials could be borrowed.
-            #
-            # NOTE: the gate is ``if agent.integration_template_bindings`` and
-            # is intentionally NOT additionally gated on ``run.user_id``.
-            # Re-introducing a ``run.user_id`` gate here would resurrect the
-            # bug where company-managed runs lost their per-user
-            # integration tools at execution time.
-            if agent.integration_template_bindings:
-                from app.models.integration import Integration as _IntegModel
-
-                _needed_provs = [
-                    p
-                    for p in agent.integration_template_bindings
-                    if p not in effective_bindings
-                ]
-                if _needed_provs:
-                    from app.services.integration_tools import (
-                        drop_foreign_personal_integrations,
-                        pick_template_integration,
-                        template_candidate_filter,
-                    )
-
-                    # Resolution context: run owner, else agent creator. With no
-                    # owner anywhere (a company-managed agent created from
-                    # scratch) only company-wide integrations are eligible —
-                    # there is no user whose private credentials could be used.
-                    _ctx_user_id = effective_user_id
-
-                    _tmpl_r = await db.execute(
-                        select(_IntegModel)
-                        .where(
-                            _IntegModel.provider.in_(_needed_provs),
-                            await template_candidate_filter(
-                                db,
-                                _ctx_user_id,
-                                company_automation=bool(agent.is_company_managed),
-                            ),
-                            connected_for_clause(_ctx_user_id),
-                        )
-                        .order_by(
-                            _IntegModel.provider,
-                            _IntegModel.created_at,
-                            _IntegModel.id,
-                        )
-                    )
-                    _by_prov: dict[str, list] = {}
-                    for _tmpl_i in _tmpl_r.scalars().all():
-                        _by_prov.setdefault(_tmpl_i.provider, []).append(_tmpl_i)
-
-                    for _tmpl_prov, _tmpl_integs in list(_by_prov.items()):
-                        if _tmpl_prov in effective_bindings:
-                            continue
-                        # Defence in depth against a colleague's personal
-                        # integration reaching the pick — the query
-                        # already excludes them.
-                        _tmpl_integs = drop_foreign_personal_integrations(
-                            _tmpl_integs, _ctx_user_id, provider=_tmpl_prov
-                        )
-                        _by_prov[_tmpl_prov] = _tmpl_integs
-                        if not _tmpl_integs:
-                            del _by_prov[_tmpl_prov]
-                            continue
-                        if len(_tmpl_integs) > 1 and any(
-                            i.scope_config for i in _tmpl_integs
-                        ):
-                            # Scope is defined — do NOT auto-pick. Let intent
-                            # headers or trigger context drive selection
-                            # downstream.
-                            continue
-                        # Prefer the context user's OWN integration (continuity
-                        # with how the agent behaved while private), else a
-                        # company-wide one. ``pick_template_integration`` also
-                        # labels which of the two happened so the run's origin
-                        # map records whether shared credentials were used.
-                        _picked, _origin = pick_template_integration(
-                            _tmpl_integs,
-                            _ctx_user_id,
-                            provider=_tmpl_prov,
-                            context=(
-                                f"assignment={assignment.name} agent={agent.name}"
-                            ),
-                        )
-                        if _picked is not None:
-                            effective_bindings[_tmpl_prov] = str(_picked.id)
-                            binding_origin_map[_tmpl_prov] = _origin
-
-                    # Visibility: surface providers for which NO eligible
-                    # integration was found at all (vs. deliberately-skipped
-                    # scoped providers, which are resolved downstream).  This
-                    # gives the otherwise-silent "agent only used its memory
-                    # tools" failure a traceable cause in the logs.
-                    _unresolved = [p for p in _needed_provs if p not in _by_prov]
-                    if _unresolved and _ctx_user_id:
-                        logger.warning(
-                            "Assignment '%s' (agent '%s'): no connected "
-                            "integration found for template binding(s) %s in "
-                            "the resolution context (user %s) — these "
-                            "integration tools will be UNAVAILABLE for this "
-                            "run.",
-                            assignment.name,
-                            agent.name,
-                            _unresolved,
-                            _ctx_user_id,
-                        )
-                    elif _unresolved:
-                        logger.warning(
-                            "Assignment '%s' (company-managed agent '%s'): no "
-                            "owner (run.user_id and agent.user_id are both "
-                            "NULL) and no SHARED (company-managed / "
-                            "platform-managed) integration found for template "
-                            "binding(s) %s — these integration tools will be "
-                            "UNAVAILABLE for this run. Either set a creator on "
-                            "the agent or mark the integration company-managed "
-                            "so it can be resolved without a per-user context.",
-                            assignment.name,
-                            agent.name,
-                            _unresolved,
-                        )
+            # Integration tools: the bindings the run resolves for its person.
+            (
+                effective_bindings,
+                binding_origin_map,
+                _withheld_bindings,
+            ) = await resolve_run_integration_bindings(
+                db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
+            )
 
             # The per-user (template) rows this run resolved: the tasks it spawns
             # resolve to the same rows when eligible for them (#1792).
@@ -6136,31 +6207,8 @@ async def execute_assignment_run(
                     _dispatched_item = _inbox_dispatched_work_item(run)
                     if _dispatched_item is not None:
                         integration_context["work_item_id"] = _dispatched_item[0]
-                    # An orphaned binding (the agent's owner lost access to the
-                    # integration) is refused before any credential is read.
-                    # Only the agent's own bindings are judged: an assignment
-                    # override and a template pick are not the owner's.
-                    from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
-
-                    await drop_orphaned_bindings(
-                        db,
-                        agent,
-                        effective_bindings,
-                        binding_origin_map,
-                        withheld=integration_context.setdefault("missing_integration_bindings", []),
-                        origins=("agent_binding_inherited",),
-                    )
-                    # An integration the agent's owner withholds is not lent to
-                    # the person the run acts for.
-                    await drop_withheld_bindings(
-                        db,
-                        agent,
-                        effective_bindings,
-                        binding_origin_map,
-                        acting_user_id=effective_user_id,
-                        withheld=integration_context["missing_integration_bindings"],
-                        origins=("agent_binding_inherited",),
-                    )
+                    # What the resolution did not use for the run's person.
+                    integration_context.setdefault("missing_integration_bindings", []).extend(_withheld_bindings)
                     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
                     from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
                     from app.services.integration_read_only import (
@@ -7379,9 +7427,8 @@ async def execute_assignment_run(
                                                 run_agent_chat(
                                                 consult_db,
                                                 (
-                                                    str(run.user_id)
-                                                    if run.user_id
-                                                    else str(agent.id)
+                                                    # Who the run acts as: never the agent's id, which names no person.
+                                                    str(effective_user_id) if effective_user_id else ""
                                                 ),
                                                 target,
                                                 [],
@@ -7609,9 +7656,8 @@ async def execute_assignment_run(
                                         transferred_text, _ = await run_agent_chat(
                                             db,
                                             (
-                                                str(run.user_id)
-                                                if run.user_id
-                                                else str(agent.id)
+                                                # Who the run acts as: never the agent's id, which names no person.
+                                                str(effective_user_id) if effective_user_id else ""
                                             ),
                                             target,
                                             [],

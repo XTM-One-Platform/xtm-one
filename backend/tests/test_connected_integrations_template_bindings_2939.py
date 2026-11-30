@@ -48,6 +48,15 @@ def test_the_block_lists_template_bindings_resolved_for_the_person():
     assert "The following required integrations are " in source
 
 
+def test_the_block_lists_only_the_direct_bindings_the_turn_resolved():
+    """What the agent withholds from the person, or what its owner lost, is
+    never listed: its name, URL and description stay out of the turn."""
+    source = _builder_source()
+    assert "_listed_bindings: list[tuple[str, str]] = list(_direct_resolved)" in source
+    assert "for _slot, _iid in _resolved_bindings.bindings.items()" in source
+    assert "for provider, integ_ids in (agent.integration_bindings or {}).items()" not in source
+
+
 def test_a_load_tools_group_is_said_to_be_connected():
     assert "An integration group offered through load_tools is connected" in _builder_source()
 
