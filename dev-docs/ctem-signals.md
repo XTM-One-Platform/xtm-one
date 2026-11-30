@@ -412,7 +412,10 @@ user or a listener recorded under the same (guessable) key; it gets its own
 row, and the reconcile step merges what several recorders saw. A sighting of
 a known key by the same recorder moves `last_seen_at` to the later of the stored value and its own time, adds
 one to `seen_count`, merges its evidence into the stored one (#2543,
-`merge_evidence`, the stored row read under a row lock) and keeps its label;
+`merge_evidence`, the stored row read under a row lock) and takes the
+sighting's label when it carries one (`subject_label` is the incoming label, the
+stored one only when the sighting has none), so a label a source corrected
+reaches the row on its next sighting (#3217; a case title is never rewritten);
 recorder, state, decision and case stay as the first sighting and the next
 steps left them. The merge takes the latest sighting's facts, except that the
 PIR matches (`pir`) are merged by PIR id with the highest `score_at_delivery`
@@ -1036,6 +1039,29 @@ stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
 `interrupted`, `not_reached`, the routes run). A resume cut again ends `failed`
 with the union of the finished routes in `counts.paths`, so it resumes again on
 what is left.
+
+**Resync chosen routes, no purge (#3217).** After a fix to how a route's
+deliveries are parsed or decided ships, the signals already recorded keep their
+old evidence and decision until they are seen again. `POST
+/api/v1/ctem-signals/resync` `{routes, sources?, confirm}` (administrators; the
+tool `resume_ctem_signal_resync` with `routes` instead of `job_id`,
+`always_ask`) replays those routes now and deletes nothing: the word `RESYNC`
+(422), `routes` one or more `ROUTE_KEYS` entries (422 on an unknown one),
+`sources` `{route: {window, unit}}` for a chosen route only, as the purge dialog
+(`ctem_signal_purge.routes_plan`: every other route and pass is in `skip`).
+`start_routes_resync` takes the job lock (409 `BUSY_DETAIL` while a purge or a
+resync runs, and a purge is refused while it runs) and runs `run_routes_resync`
+in the background as a job with `kind` `resync` and `routes`, read by `GET
+/purge` as any job: steps `pause` and `purge` `skipped`, no held signal raised
+again, intake live, the heartbeat as in a purge, the refused signals replayed
+at the end. Each replayed entity is a sighting of its known signal (same dedupe
+key, no new row): evidence merged, label refreshed, and a `to_validate` or
+`watchlist` row decided again by the gate (`RE_DECIDED_ON_SIGHTING`), so a
+`subject_unresolved` finding whose host the inventory now holds turns
+`in_scope`. `steps.resync.counts` adds `before`, `after` and `moved`: the
+signals by `state/reason_code` before and after the replay, and their change.
+One `audit_logs` row with action `resync_routes` (actor, routes, counts). Such a
+job is never resumable (it deleted nothing): run the resync again.
 
 **A lock left by an older build (#3140).** A job lock or pause valued `1` was
 written by a build before #3129: it has no liveness key. It is read live only
