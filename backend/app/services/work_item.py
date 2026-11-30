@@ -5478,7 +5478,9 @@ async def answer_work_item(
             if unapplied:
                 item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
                 warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
-                item.description = f"{warn}\n\n{item.description}"
+                # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
+                rest = item.description[len(note) :]
+                item.description = f"{note}\n\n{warn}{rest}"
         from app.models.decision_hooks import answer_actor
 
         # The decisions row (#842, S2) records who answered by id, not by name.
