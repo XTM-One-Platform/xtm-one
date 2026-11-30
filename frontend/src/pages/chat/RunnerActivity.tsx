@@ -223,8 +223,6 @@ function actionDetail(record: RunnerActivity, t: Translator): string | null {
         return t("List the open tabs");
       case "select_tab":
         return record.output?.title ?? record.output?.url ?? t("Switch tab");
-      case "close":
-        return t("Close the browser");
       default:
         return input.action ?? null;
     }

@@ -49,13 +49,13 @@ pub struct RunnerConfig {
     /// Long-poll hold time the server told us to use (seconds).
     #[serde(default = "default_long_poll")]
     pub long_poll_timeout_seconds: u64,
-    /// CDP endpoint of a browser the person started, driven only when
-    /// `attach_browser` is on (feature = "browser").
+    /// CDP endpoint of a browser the person started, driven only when the
+    /// runner attaches ([`RunnerConfig::attaches_browser`], feature = "browser").
     #[serde(default = "default_cdp_url")]
     pub cdp_url: String,
-    /// For a command nobody is there for, drive the browser the person started
-    /// at `cdp_url` instead of the one the runner launches on a profile of its
-    /// own (`capabilities::managed_browser`). Read it through
+    /// Drive the browser the person started at `cdp_url` instead of the one
+    /// the runner launches on a profile of its own
+    /// (`capabilities::managed_browser`). Read it through
     /// [`RunnerConfig::attaches_browser`]: `None` is a config written before
     /// this field, which attached to `cdp_url` whatever it held.
     #[serde(default)]
@@ -85,13 +85,11 @@ pub struct RunnerConfig {
 /// The browsers `browser_control` may drive ([`RunnerConfig::browser_target`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserTarget {
-    /// Where the runner's own browser keeps its profiles: each launch gets a
-    /// new one, deleted with it.
+    /// The folder holding the profiles of the runner's own browser, one per
+    /// person, each kept across launches.
     pub profiles_dir: PathBuf,
-    /// The DevTools URL of a browser the person started, driven for a command
-    /// nobody is there for (a scheduled run, a flow); `None`: the runner's own
-    /// browser for every command. A command a person is there for (a chat)
-    /// always gets the runner's own browser.
+    /// The DevTools URL of a browser the person started, driven for every
+    /// command; `None`: the runner's own browser.
     pub attach_url: Option<String>,
 }
 
@@ -109,6 +107,18 @@ fn default_cdp_url() -> String {
 
 fn default_auto_update() -> bool {
     true
+}
+
+/// Whether the runner's own browser opens a window a person can sign in to: a
+/// desktop build with a browser to launch.
+#[cfg(feature = "browser")]
+fn own_browser_shows() -> bool {
+    cfg!(feature = "desktop") && crate::capabilities::managed_browser::can_launch()
+}
+
+#[cfg(not(feature = "browser"))]
+fn own_browser_shows() -> bool {
+    false
 }
 
 impl RunnerConfig {
@@ -133,15 +143,17 @@ impl RunnerConfig {
         })
     }
 
-    /// Whether a `browser_control` command nobody is there for attaches to the
-    /// browser at `cdp_url`. A config written before the choice existed keeps
-    /// attaching, as it always did: an upgrade never takes away the signed-in
-    /// browser a scheduled assignment relies on. A new enrollment writes the
-    /// choice (the runner's own browser unless `--cdp-url` is given), and the
-    /// setting changes it. A command a person is there for (a chat) gets the
-    /// runner's own browser whatever this says.
+    /// Whether `browser_control` drives the browser the person started at
+    /// `cdp_url`, which keeps a DevTools port open, instead of the runner's
+    /// own, which opens none. The setting decides once written (a new
+    /// enrollment writes it: attach only with `--cdp-url`). A config written
+    /// before the setting moves to the runner's own browser where a person can
+    /// sign in to it (a desktop build with a browser to launch), so an upgrade
+    /// closes the port with no action; elsewhere (the headless flavor, a
+    /// server reaching a sidecar browser) it keeps attaching, as nobody could
+    /// sign in to a browser of the runner's own there.
     pub fn attaches_browser(&self) -> bool {
-        self.attach_browser.unwrap_or(true)
+        self.attach_browser.unwrap_or_else(|| !own_browser_shows())
     }
 
     /// Where the runner's own browser keeps its profiles: `browser-profiles`
@@ -268,12 +280,16 @@ mod tests {
     }
 
     #[test]
-    fn a_config_written_before_the_choice_keeps_attaching() {
-        // An upgrade keeps the browser the install drove: the default URL or
-        // one elsewhere (a sidecar).
-        assert!(config(serde_json::json!({})).attaches_browser());
-        assert!(config(serde_json::json!({"cdp_url": "http://127.0.0.1:9222"})).attaches_browser());
-        assert!(config(serde_json::json!({"cdp_url": "http://chrome:9222"})).attaches_browser());
+    fn a_config_written_before_the_choice_attaches_only_where_nobody_could_sign_in() {
+        // A desktop build with a browser to launch moves to its own browser,
+        // with no DevTools port; elsewhere the install keeps its browser.
+        for extra in [
+            serde_json::json!({}),
+            serde_json::json!({"cdp_url": "http://127.0.0.1:9222"}),
+            serde_json::json!({"cdp_url": "http://chrome:9222"}),
+        ] {
+            assert_eq!(config(extra).attaches_browser(), !own_browser_shows());
+        }
     }
 
     #[test]

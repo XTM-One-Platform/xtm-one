@@ -32,9 +32,8 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import case, select
 
@@ -111,68 +110,6 @@ def runner_version_below(current: str | None, minimum: str | None) -> bool:
 # ignores ``background`` and runs the command in the foreground, and rejects
 # the ``shell_job`` command kind.
 SHELL_JOBS_MIN_RUNNER_VERSION = "1.261103.10467"
-
-
-# What a runner build supports beyond its command kinds, as it lists them in
-# its host facts (``runner_features``). A build older than a feature does not
-# list it, so the platform never offers that feature to it.
-#: The runner opens its own browser for ``browser_control``, ends it on the
-#: ``close`` action of its task and when a command of another task comes
-#: (``task``), and always uses it for a command a person is there for
-#: (``attended``).
-RUNNER_FEATURE_BROWSER_CLOSE = "browser_close"
-
-
-def runner_has_feature(runner: Runner, feature: str) -> bool:
-    """Whether the runner's build lists ``feature`` in its host facts."""
-    facts = runner.host_facts if isinstance(runner.host_facts, dict) else {}
-    features = facts.get("runner_features")
-    return isinstance(features, list) and feature in features
-
-
-#: The payload key naming the task a ``browser_control`` command belongs to.
-BROWSER_TASK_KEY = "task"
-#: The payload key saying whether a person is there for a ``browser_control``
-#: command (a web or XTM One Desktop chat) or not (a run, a flow, a channel).
-BROWSER_ATTENDED_KEY = "attended"
-
-
-@dataclass(frozen=True)
-class BrowserTask:
-    """The task a ``browser_control`` command belongs to (``runner_transport.browser_task_of``).
-
-    ``scope`` and ``key`` name it: ``run`` and the root run of its delegation
-    chain, ``flow`` and the flow run, ``conversation`` and the chat, or
-    ``agent`` and the user and agent of a command with none of those (an
-    evaluation). ``attended``: a person is in that chat, in the web app or
-    XTM One Desktop, who can sign in to the browser the runner opens.
-    """
-
-    scope: str
-    key: str
-    attended: bool = False
-
-
-def with_browser_task(payload: dict, task: BrowserTask) -> dict:
-    """A ``browser_control`` payload with its task and whether a person is there, for delivery.
-
-    * ``task``: an opaque digest of :class:`BrowserTask`. A runner that opened
-      its own browser ends it, and deletes its profile, when a command of
-      another task comes, so a task never drives a browser another one signed
-      in to. A sub-agent shares the task of the run, flow or chat that
-      delegated to it, so it drives the same browser.
-    * ``attended``: a command a person is there for always uses the runner's
-      own browser, which they can sign in to. Nobody is there for a run, a
-      flow or a channel chat: a runner set to attach drives the browser its
-      user started and keeps signed in, so a scheduled run keeps working.
-
-    Values already in the payload are replaced, never trusted.
-    """
-    out = dict(payload)
-    digest = hashlib.sha256(f"{task.scope}:{task.key}".encode()).hexdigest()
-    out[BROWSER_TASK_KEY] = digest[:32]
-    out[BROWSER_ATTENDED_KEY] = task.attended
-    return out
 
 
 def runner_lacks_shell_jobs(kind: str, payload: dict | None, agent_version: str | None) -> bool:
@@ -583,6 +520,27 @@ def delivery_payload(runner: Runner | None, kind: str, payload: dict | None) -> 
             if inline > requested:
                 out[MAX_INLINE_BYTES_KEY] = inline
         out["max_bytes"] = requested
+    return out
+
+
+#: The payload key naming the profile of the runner's own browser a
+#: ``browser_control`` command uses (:func:`with_browser_profile`).
+BROWSER_PROFILE_KEY = "profile"
+
+
+def with_browser_profile(payload: dict, user_id: Any) -> dict:
+    """A ``browser_control`` payload naming the browser profile of the person it acts for, for delivery.
+
+    The runner keeps one profile per person (an opaque digest of the
+    command's ``user_id``: the chatting user, a run's execution identity), so
+    the sessions one person signed in to on a shared or company-managed
+    runner are never driven by another person's agents. A command that acts
+    for nobody (a company-managed run) gets the profile of the company. The
+    value already in the payload is replaced, never trusted.
+    """
+    out = dict(payload)
+    owner = f"user:{user_id}" if user_id else "company"
+    out[BROWSER_PROFILE_KEY] = hashlib.sha256(owner.encode()).hexdigest()[:32]
     return out
 
 

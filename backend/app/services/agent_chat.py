@@ -2758,7 +2758,6 @@ async def run_agent_chat(
                 return None
             try:
                 from app.models.assignment import AssignmentRun
-                from app.services.runner_transport import chat_handover_context
 
                 _run = AssignmentRun(
                     assignment_id=None,
@@ -2770,10 +2769,7 @@ async def run_agent_chat(
                         "user_message": user_message[:500],
                         "conversation_id": conversation_id,
                     },
-                    # A flow's agent node names its flow run: what it
-                    # delegates is the flow's work (its runner commands,
-                    # its browser).
-                    trigger_context=chat_handover_context(flow_run_id),
+                    trigger_context={"type": "chat_handover"},
                     status="running",
                     started_at=datetime.now(UTC),
                 )
@@ -5083,7 +5079,6 @@ async def run_agent_chat(
                     agent_id=str(agent.id),
                     conversation_id=conversation_id,
                     assignment_run_id=parent_run_id,
-                    flow_run_id=flow_run_id,
                     # XTM One Desktop: the machine this turn was sent
                     # from is the default target, and a held shell command is
                     # offered inline in the chat instead of queued for later.

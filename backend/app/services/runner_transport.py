@@ -68,8 +68,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.websockets import WebSocket
 
-    from app.services.runners import BrowserTask
-
 logger = logging.getLogger(__name__)
 
 
@@ -570,7 +568,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     with the refusal and the next one is claimed. What is checked is
     the payload the runner gets, its secret variables restored.
     """
-    from app.services.runners import authorize_command, delivery_payload, with_browser_task
+    from app.services.runners import authorize_command, delivery_payload, with_browser_profile
 
     lease_cutoff = datetime.now(UTC) - timedelta(seconds=_command_lease_seconds())
     stmt = (
@@ -619,7 +617,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     # asked.
     payload = delivery_payload(runner, cmd.kind, payload)
     if cmd.kind == "browser_control":
-        payload = with_browser_task(payload, await browser_task_of(session, cmd))
+        payload = with_browser_profile(payload, cmd.user_id)
     await session.commit()
     return {
         "id": str(cmd.id),
@@ -634,250 +632,6 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
 _GIVEN_UP_UNDELIVERED = (
     "Not delivered: whoever dispatched it had stopped waiting for its result."
 )
-
-
-# ── Browser tasks ───────────────────────────────────────────────────────────
-
-#: How far a delegation chain is followed, up to its root or down to its
-#: runs: past any depth the platform delegates to.
-_DELEGATION_DEPTH_LIMIT = 32
-#: The most runs of one delegation tree whose browser commands are looked up
-#: when its root run ends.
-_RUN_TREE_LIMIT = 1000
-#: The trigger context type of the run a chat (or a flow's agent node) creates
-#: for the agents it delegates to (``agent_chat._ensure_chat_parent_run``): its
-#: task is that chat's, or that flow's.
-_CHAT_HANDOVER_TRIGGER = "chat_handover"
-
-
-def chat_handover_context(flow_run_id: Any = None) -> dict:
-    """The trigger context of the run a chat creates for the agents it delegates to.
-
-    A flow's agent node names its flow run there: what it delegates is the
-    flow's work, its browser commands included (:func:`_run_link` reads it).
-    """
-    context: dict[str, Any] = {"type": _CHAT_HANDOVER_TRIGGER}
-    if flow_run_id:
-        context["flow_run_id"] = str(flow_run_id)
-    return context
-
-
-async def _run_link(session: AsyncSession, run_id: Any) -> tuple[Any, dict] | None:
-    """The parent of run *run_id* and the chat or flow it was created for, ``None`` when there is no such run.
-
-    Only a ``chat_handover`` run names one (``conversation_id``,
-    ``flow_run_id``), read from what the platform wrote: its trigger context,
-    and the payload it builds for that run alone. Another run's payload is
-    what its trigger sent (a webhook body), never trusted here.
-    """
-    from app.models.assignment import AssignmentRun
-
-    row = (
-        await session.execute(
-            select(
-                AssignmentRun.parent_run_id,
-                AssignmentRun.trigger_context,
-                AssignmentRun.trigger_payload,
-            ).where(AssignmentRun.id == run_id)
-        )
-    ).one_or_none()
-    if row is None:
-        return None
-    context = row.trigger_context if isinstance(row.trigger_context, dict) else {}
-    if context.get("type") != _CHAT_HANDOVER_TRIGGER:
-        return row.parent_run_id, {}
-    trigger = row.trigger_payload if isinstance(row.trigger_payload, dict) else {}
-    origin = {"conversation_id": trigger.get("conversation_id"), "flow_run_id": context.get("flow_run_id")}
-    return row.parent_run_id, {key: value for key, value in origin.items() if value}
-
-
-async def _delegation_root(session: AsyncSession, run_id: Any) -> tuple[Any, dict]:
-    """The run at the root of *run_id*'s delegation chain, and the chat or flow it was created for."""
-    root, origin = run_id, {}
-    current, seen = run_id, set()
-    for _ in range(_DELEGATION_DEPTH_LIMIT):
-        link = await _run_link(session, current)
-        if link is None:
-            break
-        root, origin = current, link[1]
-        seen.add(current)
-        if link[0] is None or link[0] in seen:
-            break
-        current = link[0]
-    return root, origin
-
-
-async def _conversation_channel(session: AsyncSession, conversation_id: Any) -> str | None:
-    """The channel a conversation came from (``web``, ``slack``, ...), ``None`` when it is gone."""
-    from app.core.utils import safe_uuid
-    from app.models.chat import Conversation
-
-    conversation_uuid = safe_uuid(str(conversation_id))
-    if conversation_uuid is None:
-        return None
-    channel = await session.scalar(select(Conversation.channel).where(Conversation.id == conversation_uuid))
-    return channel if isinstance(channel, str) else None
-
-
-async def flow_of_run(session: AsyncSession, run_id: Any) -> uuid.UUID | None:
-    """The flow run at the root of *run_id*'s delegation chain: a sub-agent of a flow's agent node."""
-    from app.core.utils import safe_uuid
-
-    _, origin = await _delegation_root(session, run_id)
-    flow = origin.get("flow_run_id")
-    return safe_uuid(str(flow)) if flow else None
-
-
-async def browser_task_of(session: AsyncSession, cmd: RunnerCommand) -> BrowserTask:
-    """The task a ``browser_control`` command belongs to (:class:`~app.services.runners.BrowserTask`).
-
-    A flow's command, its agent nodes' and their sub-agents', belongs to the
-    flow run. A run's command belongs to the root of its delegation chain: the
-    run a schedule or a trigger started, or the chat whose turn delegated (its
-    ``chat_handover`` run names the conversation). A chat's own command
-    belongs to the chat, attended when it is a web or XTM One Desktop chat; a
-    channel chat (Slack, Teams, ...) has nobody at the runner's screen. A
-    command of none of these (an evaluation) belongs to its user and agent.
-    """
-    from app.services.runners import BrowserTask
-
-    if cmd.flow_run_id:
-        return BrowserTask("flow", str(cmd.flow_run_id))
-    conversation_id = cmd.conversation_id
-    if cmd.assignment_run_id:
-        root, origin = await _delegation_root(session, cmd.assignment_run_id)
-        if origin.get("flow_run_id"):
-            return BrowserTask("flow", str(origin["flow_run_id"]))
-        if not origin.get("conversation_id"):
-            return BrowserTask("run", str(root))
-        conversation_id = origin["conversation_id"]
-    if conversation_id:
-        channel = await _conversation_channel(session, conversation_id)
-        return BrowserTask("conversation", str(conversation_id), attended=channel == "web")
-    return BrowserTask("agent", f"{cmd.user_id}:{cmd.agent_id}")
-
-
-async def _run_tree(session: AsyncSession, root_run_id: Any) -> list[Any]:
-    """*root_run_id* and the runs delegated from it, down its chain."""
-    from app.models.assignment import AssignmentRun
-
-    found, frontier = [root_run_id], [root_run_id]
-    seen = {root_run_id}
-    for _ in range(_DELEGATION_DEPTH_LIMIT):
-        children = [
-            child
-            for child in (
-                await session.execute(select(AssignmentRun.id).where(AssignmentRun.parent_run_id.in_(frontier)))
-            ).scalars()
-            if child not in seen
-        ]
-        if not children or len(found) >= _RUN_TREE_LIMIT:
-            break
-        seen.update(children)
-        found.extend(children)
-        frontier = children
-    return found[:_RUN_TREE_LIMIT]
-
-
-async def close_task_browsers(*, run_id: Any = None, flow_run_id: Any = None) -> int:
-    """Close the browser each runner opened for a run or a flow run that ended; never raises.
-
-    *run_id* is a root run (a sub-agent shares its root's browser, which its
-    own ending leaves open). Each runner that ran a ``browser_control``
-    command of that task, and whose last one was not a ``close``, gets a
-    ``close`` of that task: one that opens its own browser ends it and deletes
-    its profile, one set to attach leaves its user's browser open. A runner
-    whose build does not list ``browser_close`` is not sent one; a chat has no
-    end, so its browser closes when left unused. Returns how many were sent.
-    """
-    from app.services.runners import RUNNER_FEATURE_BROWSER_CLOSE, runner_has_feature
-
-    try:
-        async with async_session() as db:
-            scope = []
-            if run_id is not None:
-                scope.append(RunnerCommand.assignment_run_id.in_(await _run_tree(db, run_id)))
-            if flow_run_id is not None:
-                scope.append(RunnerCommand.flow_run_id == flow_run_id)
-            if not scope:
-                return 0
-            rows = (
-                await db.execute(
-                    select(
-                        RunnerCommand.runner_id,
-                        RunnerCommand.user_id,
-                        RunnerCommand.agent_id,
-                        RunnerCommand.payload,
-                    )
-                    .where(
-                        RunnerCommand.kind == "browser_control",
-                        RunnerCommand.dispatched_at.is_not(None),
-                        or_(*scope),
-                    )
-                    .order_by(RunnerCommand.created_at.desc())
-                )
-            ).all()
-            last: dict[Any, Any] = {}
-            for row in rows:
-                last.setdefault(row.runner_id, row)
-            open_on = [
-                row
-                for row in last.values()
-                if not (isinstance(row.payload, dict) and row.payload.get("action") == "close")
-            ]
-            if not open_on:
-                return 0
-            runners = {
-                runner.id: runner
-                for runner in (
-                    await db.execute(select(Runner).where(Runner.id.in_([row.runner_id for row in open_on])))
-                ).scalars()
-            }
-        sent = 0
-        for row in open_on:
-            runner = runners.get(row.runner_id)
-            if runner is None or not runner_has_feature(runner, RUNNER_FEATURE_BROWSER_CLOSE):
-                continue
-            _, status = await dispatch_command(
-                runner_id=row.runner_id,
-                kind="browser_control",
-                payload={"action": "close"},
-                user_id=row.user_id,
-                agent_id=row.agent_id,
-                assignment_run_id=run_id,
-                flow_run_id=flow_run_id,
-            )
-            sent += status == "pending"
-        return sent
-    except Exception as exc:
-        from app.core.utils import format_exception_message
-
-        logger.warning(
-            "The browser of run %s / flow run %s was not closed: %s",
-            run_id,
-            flow_run_id,
-            format_exception_message(exc),
-        )
-        return 0
-
-
-def close_task_browsers_soon(*, run_id: Any = None, flow_run_id: Any = None) -> None:
-    """:func:`close_task_browsers` in a task of its own: a run's ending never waits on it."""
-    if run_id is None and flow_run_id is None:
-        return
-    try:
-        task = asyncio.get_running_loop().create_task(
-            close_task_browsers(run_id=run_id, flow_run_id=flow_run_id),
-            name="runner-close-task-browsers",
-        )
-    except RuntimeError:
-        return
-    _closing.add(task)
-    task.add_done_callback(_closing.discard)
-
-
-#: Strong references to the close tasks, so none is garbage-collected mid-way.
-_closing: set[asyncio.Task] = set()
 
 
 async def _requeue_command(command_id: Any) -> None:
@@ -968,10 +722,6 @@ async def dispatch_command(
     command_id = ""
     try:
         async with async_session() as db:
-            if kind == "browser_control" and assignment_run_id is not None and flow_run_id is None:
-                # A sub-agent of a flow's agent node: the command is the flow's,
-                # given up with it and closed when it ends.
-                flow_run_id = await flow_of_run(db, assignment_run_id)
             # Under the runner's row lock (the command_count update below
             # takes it anyway): a revoke either ends this command with the
             # others or has committed first and is seen here - never a command

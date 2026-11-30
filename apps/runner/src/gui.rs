@@ -2040,8 +2040,7 @@ async fn apply_update(app: &AppHandle, update: tauri_plugin_updater::Update) -> 
                 &restart_gate,
                 || -> std::convert::Infallible {
                     // The restart runs no destructor of the running loop:
-                    // end the browser the runner launched, and remove its
-                    // profile, here.
+                    // end the browser the runner launched here.
                     #[cfg(feature = "browser")]
                     crate::capabilities::managed_browser::end_all_now();
                     handle.restart()
@@ -2745,7 +2744,7 @@ fn hold_or_quit(
 fn quit_now(app: &AppHandle) {
     stop_daemon(&app.state::<AppState>());
     // The exit runs no destructor of the stopped loop: end the browser the
-    // runner launched, and remove its profile, here.
+    // runner launched here.
     #[cfg(feature = "browser")]
     crate::capabilities::managed_browser::end_all_now();
     app.exit(0);

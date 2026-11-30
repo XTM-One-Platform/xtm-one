@@ -15,8 +15,7 @@
 
 The agent-facing half of XTM One Runners. These tools let an agent capture a
 **genuine full desktop** (the audit-evidence use case — real OS clock, taskbar,
-signed-in identity, browser chrome), drive a real local browser (one the runner
-opens on a profile of its own, or one its user started),
+signed-in identity, browser chrome), drive a real local browser,
 synthesize mouse/keyboard input, run shell commands, and read/write files on an
 enrolled machine.
 
@@ -70,7 +69,6 @@ from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS
 from app.services.runner_activity import (
     STATUS_AWAITING_APPROVAL,
     STATUS_BUSY,
-    STATUS_COMPLETED,
     STATUS_FAILED,
     STATUS_NOT_APPROVED,
     STATUS_REFUSED,
@@ -91,7 +89,6 @@ from app.services.runner_transport import (
 from app.services.runners import (
     INLINE_TEXT_LIMIT_KEY,
     MAX_INLINE_BYTES_KEY,
-    RUNNER_FEATURE_BROWSER_CLOSE,
     RUNNER_INLINE_TEXT_BYTES,
     SHELL_JOBS_MIN_RUNNER_VERSION,
     authorize_command,
@@ -99,7 +96,6 @@ from app.services.runners import (
     delivery_payload,
     effective_runner_capabilities,
     is_runner_online,
-    runner_has_feature,
     runner_lacks_shell_jobs,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -378,7 +374,6 @@ def build_computer_use_tools(
     agent_id: str | None = None,
     conversation_id: str | None = None,
     assignment_run_id: str | None = None,
-    flow_run_id: str | None = None,
     local_runner: Runner | None = None,
     interactive_approval: bool = False,
     approver_is_admin: bool = False,
@@ -389,10 +384,6 @@ def build_computer_use_tools(
     and the assignment's ``assignment_runner_ids`` refinement (``None`` =
     inherit, ``[]`` = none, subset = refine) are captured here and enforced on
     every call, so an assignment can never reach a machine the agent could not.
-
-    ``flow_run_id``: the flow run a flow's agent node runs this turn for; its
-    commands carry it, so they are given up with the flow and its browser
-    belongs to the flow.
 
     ``local_runner`` is the machine an XTM One Desktop chat was sent from:
     always eligible when the user can see it, and the default target
@@ -419,7 +410,6 @@ def build_computer_use_tools(
     agent_uuid = _as_uuid(agent_id)
     conversation_uuid = _as_uuid(conversation_id)
     assignment_run_uuid = _as_uuid(assignment_run_id)
-    flow_run_uuid = _as_uuid(flow_run_id)
     local_runner_id = str(local_runner.id) if local_runner is not None else None
 
     def _may_decide_inline(target: Runner) -> bool:
@@ -520,26 +510,6 @@ def build_computer_use_tools(
             note_runner_failure(kind, f"refused by the runner's permission policy: {refusal}")
             return f"Refused by the runner's permission policy: {refusal}"
 
-        if (
-            kind == "browser_control"
-            and payload.get("action") == "close"
-            and not runner_has_feature(target, RUNNER_FEATURE_BROWSER_CLOSE)
-        ):
-            # A build older than the browser the runner opens itself drives
-            # the browser its user started: there is nothing of its own to
-            # close, and an unknown action would fail on it.
-            note = (
-                f"Runner '{target.name}' drives a browser its user started (its build "
-                "predates the browser the runner opens itself): there is nothing to "
-                "close, and that browser stays open. Nothing was sent to it."
-            )
-            activity.settle(
-                STATUS_COMPLETED,
-                result={"action": "close", "closed": False, "note": note},
-            )
-            await activity.report()
-            return note
-
         if runner_lacks_shell_jobs(kind, payload, target.agent_version):
             # An older runner would run a background command in the foreground
             # (the call blocking for the whole command) and rejects shell_job:
@@ -558,7 +528,6 @@ def build_computer_use_tools(
             agent_id=agent_uuid,
             conversation_id=conversation_uuid,
             assignment_run_id=assignment_run_uuid,
-            flow_run_id=flow_run_uuid,
             requires_approval=requires_approval,
         )
         if status == "revoked":
@@ -1595,23 +1564,27 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="browser_control",
             description=(
-                "Drive a REAL browser window on a runner (not a headless render): navigate, click, "
-                "type and screenshot the actual browser, browser chrome visible. It is a browser the "
-                "runner opens on a profile of its own (the user signs in there when a site needs it); "
-                "a scheduled run on a runner set to attach drives the one the user started. "
-                "Use for audit evidence that "
-                "must show the signed-in account. Requires the 'browser_control' capability. "
-                "screenshot returns an inline image plus its source_file_id, SHA-256, live page "
-                "URL/title and an integrity-sidecar JSON for evidence filing. Actions act on one tab, "
-                "kept across calls: list_tabs lists the open tabs (tab_id, title, url, active = the one "
-                "the user used last, driven = the one acted on); select_tab switches to tab_id, or to "
-                "the active tab without one (e.g. after the user signed in in a new tab). evaluate runs "
-                "a JavaScript expression in the tab and answers the result as text. click, type and "
-                "get_content take frame (a CSS selector of an iframe); a click or type the top document "
-                "does not match also searches its same-origin iframes. Works on a locked session, where "
-                "computer_action is refused. close ends the runner's browser and deletes its profile: "
-                "call it when the task is done. NOTE: a page screenshot shows the page only; for the OS "
-                "clock/taskbar too, navigate here first, then call computer_screenshot."
+                "Drive a REAL browser window on a runner (not a headless render): "
+                "navigate, click, type and screenshot the actual browser, browser "
+                "chrome visible. It is the runner's own browser, on a profile that "
+                "keeps the sign-ins the user made there (or one the user started, "
+                "on a runner set to attach). Use for audit evidence that must show "
+                "the signed-in account. Requires the 'browser_control' "
+                "capability. The screenshot action returns an inline image plus "
+                "its source_file_id, SHA-256, live page URL/title, and an "
+                "integrity-sidecar JSON for evidence filing. Actions act on one "
+                "tab, kept across calls: list_tabs lists the open tabs (tab_id, "
+                "title, url, active = the one the user used last, driven = the "
+                "one acted on); select_tab switches to tab_id, or to the active "
+                "tab without one (e.g. after the user signed in in a new tab). "
+                "evaluate runs a JavaScript expression in the tab and answers the "
+                "result as text. click, type and get_content take frame (a CSS "
+                "selector of an iframe); a click or type the top document does not "
+                "match also searches its same-origin iframes. Works on a locked "
+                "session, where computer_action is refused. "
+                "NOTE: a page screenshot shows the page only — when the evidence "
+                "must show the OS clock/taskbar too, navigate here first, then "
+                "call computer_screenshot for the full desktop."
             ),
             input_schema={
                 "type": "object",
@@ -1627,7 +1600,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                             "list_tabs",
                             "select_tab",
                             "evaluate",
-                            "close",
                         ],
                     },
                     "url": {"type": "string"},

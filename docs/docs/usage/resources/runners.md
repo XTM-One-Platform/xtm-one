@@ -405,34 +405,32 @@ runners is online, it can:
 - **read, write, and list files**
 - **control a browser**: a Chrome or Edge window the runner opens, or one you started
 
-When you chat with an agent in the web app or XTM One Desktop, the runner
-opens its own browser window, Chrome or Edge, on a new, empty profile kept in its own folder and readable by you only,
-never your everyday profile. Sign in there when the agent needs a session. The window
-says it is controlled by automated software. Other accounts on the machine
-cannot reach it: the runner talks to it over a private channel, and the
-browser opens no debugging port. The agents your agent delegates to use the
-same browser. The browser closes, and its profile is deleted with everything you
-signed in to, when the agent closes it at the end of its task or the
-scheduled task or flow it served ends, when a command of another task or
-conversation comes (a browser serves one task only, and the other one is told
-its browser was closed), after 10 minutes in which neither the agent nor you
-used it, or when the runner stops. Closing the window yourself ends it too:
-the agent is told, and its next page opens a new browser.
+The runner opens its own browser window, Chrome or Edge, on a profile of its
+own for each person whose agents use it, kept in its folder and readable by
+the machine's account only, never your everyday profile. Sign in there once
+when an agent needs a session: your profile keeps it, so your scheduled tasks
+and flows that follow find you signed in. On a runner shared with a group or
+managed by your company, another person's agents get a profile of their own
+and never use what you signed in to; the runner shows one window at a time,
+so a task for someone else closes yours, and your agent's next step says so
+before it opens yours again. The window says it
+is controlled by automated software. Other programs on the machine cannot
+drive it: the runner talks to it over a private channel, and the browser opens
+no debugging port. The browser closes after 10 minutes in which neither an
+agent nor you used it, when you close its window, or when the runner stops;
+the next page an agent opens starts it again, still signed in.
 
-Scheduled tasks (assignments, flows) and chats from Slack, Teams or WhatsApp
-run with nobody at the machine to sign in. For them to work in a browser you keep signed in, turn on **Use a browser
-I started** in the app's settings and set its browser CDP URL
-(`http://127.0.0.1:9222` by default): those tasks then drive that browser,
-while web and Desktop chats keep getting the runner's own. A server runner
-(the headless flavor) set to use a browser you started drives it for every
-task: nobody can sign in to the window-less browser it would open. Start that browser with
-`--remote-debugging-port=9222` and a profile of its own
-(`--user-data-dir=...`; recent versions ignore the port on your everyday
-profile). Any program on the machine can drive a browser started that way
-while it runs, so close it when you no longer need it. A machine connected
-before this setting existed has it on, as it always used the browser you
-started; turn it off to have scheduled tasks use the runner's own browser
-too. With the setting off, every task gets the runner's own browser.
+To have agents drive a browser you started yourself instead, turn on **Use a
+browser I started** in the app's settings and set its browser CDP URL
+(`http://127.0.0.1:9222` by default), then start Chrome or Edge with
+`--remote-debugging-port=9222` and a profile of its own (`--user-data-dir=...`;
+recent versions ignore the port on your everyday profile). Any program on the
+machine can drive a browser started that way while it runs, so prefer the
+runner's own. A desktop app connected before this setting existed switches to
+the runner's own browser when it updates: sign in once in the window it opens,
+and close the browser you used to start with a debugging port. A server runner
+(the headless flavor) connected before keeps using the browser you set it up
+with.
 
 The agent acts on one tab and
 keeps it from one command to the next: `list_tabs` shows the open tabs, the one

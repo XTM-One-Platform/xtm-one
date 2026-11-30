@@ -98,9 +98,8 @@ enum Cmd {
         /// Friendly machine name (defaults to the hostname).
         #[arg(long)]
         name: Option<String>,
-        /// DevTools URL of a browser you start yourself, which scheduled tasks
-        /// (nobody at the machine) drive. A chat always gets the runner's own
-        /// browser; without it, every task does.
+        /// DevTools URL of a browser you start yourself, for browser control to
+        /// drive instead of the runner's own (which opens no DevTools port).
         #[arg(long)]
         cdp_url: Option<String>,
     },
@@ -398,7 +397,7 @@ async fn cmd_status() -> Result<()> {
     println!("  platform:   {}", config.platform);
     println!("  cdp url:    {}", config.cdp_url);
     if config.attaches_browser() {
-        println!("  browser:    its own in a chat; the cdp url's for scheduled tasks");
+        println!("  browser:    the one at the cdp url (a DevTools port is open)");
     } else {
         println!("  browser:    its own (own profile, no DevTools port)");
     }

@@ -523,15 +523,9 @@ async def _publish_run_ended(run: AssignmentRun, name: str, *, reason: str, erro
     """Raise run event *name* (``run.failed``, ``run.completed``) for *run*; never raises.
 
     Every caller is a run's terminal ending, after its commit: the run's
-    sandbox workspace is collected here too, and the browser a runner opened
-    for it closed, each in a task of its own. A delegated run shares its
-    root's browser, which its ending leaves open.
+    sandbox workspace is collected here too, in a task of its own.
     """
     _collect_run_workspace(run)
-    if getattr(run, "parent_run_id", None) is None:
-        from app.services.runner_transport import close_task_browsers_soon
-
-        close_task_browsers_soon(run_id=getattr(run, "id", None))
     await publish_run_event(run, name, reason=reason, error=error)
 
 

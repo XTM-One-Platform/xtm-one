@@ -16,12 +16,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! Real-browser control over the Chrome DevTools Protocol (feature = "browser").
 //!
 //! By default the runner drives a browser it launches itself: a visible Chrome
-//! or Edge window on a new, empty profile of its own, reached over a pipe, and
-//! ended with its profile on `close`, when left unused or when the runner stops
-//! ([`super::managed_browser`]). The person signs in there when a task needs a
-//! session. A runner set to attach (`attach_browser`) drives instead a browser
-//! the person started with a DevTools endpoint at the configured CDP URL, and
-//! never closes it. Either way the connection is held across commands so a
+//! or Edge window on a profile of its own for each person its commands act for
+//! (`profile`, named by the platform), kept across launches, reached over a
+//! pipe (no DevTools port), and ended when left unused, when another person's
+//! command comes, or when the runner stops ([`super::managed_browser`]). A
+//! person signs in there once when a task needs a session. A runner set to attach (`attach_browser`) drives
+//! instead a browser the person started with a DevTools endpoint at the
+//! configured CDP URL, and never closes it. Either way the connection is held across commands so a
 //! `navigate` then `screenshot` then `click` sequence operates on the same tab.
 //!
 //! The connection survives what a user does in that browser: a message
@@ -48,7 +49,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! full-desktop `screenshot` capability is the authoritative path; this tool is
 //! for driving the page and capturing its content.
 
-use std::collections::VecDeque;
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -166,7 +167,8 @@ const UNREACHABLE_ADVICE: &str = "This runner is set to drive a browser you star
 /// How often an unused browser the runner launched is checked for
 /// [`IDLE_CLOSE`].
 const IDLE_CHECK: Duration = Duration::from_secs(30);
-/// How long a browser the runner launched may take to answer `close`.
+/// How long a browser the runner launched may take to answer a request to
+/// close.
 const CLOSE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a browser the runner launched may take to list its tabs before a
 /// command (a browser that does not answer is not taken for closed).
@@ -175,26 +177,16 @@ const TAB_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Holds the live CDP connection and the tab it drives across commands.
 pub struct BrowserController {
     inner: Arc<Mutex<State>>,
-    /// Where the runner's own browser keeps its profiles.
+    /// The profiles of the runner's own browser.
     profiles: Profiles,
-    /// The DevTools URL of a browser the person started, for a command nobody
-    /// is there for; `None`: the runner's own browser for every command.
+    /// The DevTools URL of a browser the person started, driven for every
+    /// command; `None`: the runner's own browser.
     attach_url: Option<String>,
-    /// Whether the runner's own browser opens a window a person can sign in
-    /// to ([`own_browser_shows`]).
-    own_browser_shows: fn() -> bool,
 }
 
-/// Whether the runner's own browser opens a window a person can sign in to: a
-/// desktop build with a browser to launch. The headless flavor launches it
-/// with no window ([`managed_browser`]).
-fn own_browser_shows() -> bool {
-    cfg!(feature = "desktop") && managed_browser::can_launch()
-}
-
-/// The browser one command drives ([`BrowserController::target_for`]).
+/// The browser the commands drive ([`BrowserController::target`]).
 enum Target<'a> {
-    /// The runner's own, launched on a new profile under these.
+    /// The runner's own, launched on one of these profiles.
     Managed(&'a Profiles),
     /// One the person started, at this DevTools URL.
     Attach(&'a str),
@@ -213,32 +205,50 @@ struct State {
     seen_tabs: Vec<Tab>,
     /// Whether the task closing an unused launched browser runs.
     watching_idle: bool,
-    /// The task (`task` of the payload) the launched browser serves: a command
-    /// of another one ends it first.
-    task: Option<String>,
-    /// Why the launched browser ended, until the next command of its task says
-    /// so (it would otherwise run in a new, blank browser unawares).
-    ended: Option<&'static str>,
-    /// The tasks whose launched browser ended while another task held the
-    /// runner's browser, and why, oldest first (at most [`ENDED_TASKS_KEPT`]):
-    /// told on their next command, as `ended` is.
-    ended_tasks: VecDeque<(String, &'static str)>,
+    /// The profile (`profile` of a command) the launched browser runs on, or
+    /// the next launch uses.
+    profile: Option<String>,
+    /// Why the launched browser of a profile ended, until that profile's next
+    /// command says so (it would otherwise run on a blank tab unawares); at
+    /// most [`ENDED_KEPT`].
+    ended: HashMap<String, &'static str>,
 }
 
-/// How many tasks whose browser ended while another task held the runner's
-/// browser are remembered, to tell them.
-const ENDED_TASKS_KEPT: usize = 32;
+/// How many profiles whose browser ended are remembered, to tell them.
+const ENDED_KEPT: usize = 32;
 
-/// Why a task's launched browser ended when a command of another task came.
-const TAKEN_BY_ANOTHER_TASK: &str =
-    "a command of another task came: the runner's browser serves one task at a time";
+/// Why a profile's browser ended when a command of another person came.
+const TAKEN_BY_ANOTHER_PERSON: &str =
+    "a command for another person came, and the runner runs one browser at a time";
 
-/// The `task` of a payload.
-fn task_of(payload: &Value) -> Option<String> {
-    payload
-        .get("task")
-        .and_then(Value::as_str)
-        .map(str::to_string)
+/// The profile a payload names: the platform names it at delivery (a digest
+/// of the person the command acts for); a platform that predates it names
+/// none, and every command shares the `default` profile.
+fn profile_of(payload: &Value) -> Result<String> {
+    match payload.get("profile") {
+        None | Some(Value::Null) => Ok("default".to_string()),
+        Some(Value::String(key))
+            if (1..=64).contains(&key.len())
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Ok(key.clone())
+        }
+        Some(_) => Err(anyhow!("the command names an invalid browser profile")),
+    }
+}
+
+impl State {
+    /// Remember why the browser of the current profile ended.
+    fn note_ended(&mut self, reason: &'static str) {
+        if let Some(profile) = self.profile.clone() {
+            if self.ended.len() >= ENDED_KEPT {
+                self.ended.clear();
+            }
+            self.ended.insert(profile, reason);
+        }
+    }
 }
 
 struct Session {
@@ -248,8 +258,8 @@ struct Session {
     page: Page,
     handler: HandlerTask,
     /// The browser the runner launched for this session; `None` when attached
-    /// to the person's. Dropped last: the browser is killed and its profile
-    /// removed once the connection to it is gone.
+    /// to the person's. Dropped last: the browser is killed once the
+    /// connection to it is gone.
     launched: Option<Launched>,
 }
 
@@ -281,33 +291,21 @@ struct Tab {
 }
 
 impl BrowserController {
-    /// A controller for `target`. The profiles a previous run left behind are
-    /// removed when the daemon starts, whatever the target (`daemon::serve`).
+    /// A controller for `target`.
     pub fn new(target: BrowserTarget) -> Self {
         Self {
             inner: Arc::default(),
             profiles: Profiles::new(target.profiles_dir),
             attach_url: target.attach_url,
-            own_browser_shows,
         }
     }
 
-    /// The browser a command drives. A command a person is there for
-    /// (`attended`, a web or XTM One Desktop chat) gets the runner's own
-    /// browser: the person signs in there. One nobody is there for (a
-    /// scheduled run, a flow, a channel chat), or from a platform that does not
-    /// say (`attended` absent), drives the browser the person started when the
-    /// runner is set to attach, so a scheduled run keeps the session it relies
-    /// on. Where the runner's own browser shows no window (the headless flavor)
-    /// or there is none to launch (a server that reaches one elsewhere, a
-    /// sidecar container), a runner set to attach drives that one for every
-    /// command: nobody could sign in to its own.
-    fn target_for(&self, payload: &Value) -> Target<'_> {
-        let attended = payload.get("attended").and_then(Value::as_bool);
-        match (&self.attach_url, attended) {
-            (Some(cdp_url), None | Some(false)) => Target::Attach(cdp_url),
-            (Some(cdp_url), Some(true)) if !(self.own_browser_shows)() => Target::Attach(cdp_url),
-            _ => Target::Managed(&self.profiles),
+    /// The browser the commands drive: the one the person started when the
+    /// runner is set to attach, else the runner's own.
+    fn target(&self) -> Target<'_> {
+        match &self.attach_url {
+            Some(cdp_url) => Target::Attach(cdp_url),
+            None => Target::Managed(&self.profiles),
         }
     }
 
@@ -326,28 +324,13 @@ impl BrowserController {
 
         let mut state = self.inner.lock().await;
         state.last_used = Some(Instant::now());
-        let target = self.target_for(payload);
+        let target = self.target();
         let managed = matches!(target, Target::Managed(_));
-        if action == "close" {
-            let task = task_of(payload);
-            if let Some(task) = &task {
-                state.ended_tasks.retain(|(ended, _)| ended != task);
-            }
-            if task.is_some() && task != state.task {
-                // The browser open serves another task, which this one never
-                // drove: it stays open.
-                return Ok(CommandOutcome::completed(close_result(false, None)));
-            }
-            state.ended = None;
-            let attached = state
-                .session
-                .as_ref()
-                .is_some_and(|session| session.launched.is_none());
-            let ended = end_session(&mut state).await;
-            return Ok(CommandOutcome::completed(close_result(attached, ended)));
+        if managed {
+            let profile = profile_of(payload)?;
+            self.before_launched_command(&mut state, action, profile)
+                .await?;
         }
-        self.before_command(&mut state, managed, action, payload)
-            .await?;
         let outcome = if action == "list_tabs" {
             list_tabs(&mut state, &target).await
         } else {
@@ -366,8 +349,8 @@ impl BrowserController {
                     // blank browser, without the pages and sign-ins of this one.
                     return Err(err.context(format!(
                         "the browser the runner launched closed while '{action}' ran (its \
-                         window was closed, or it stopped); the next command opens a new \
-                         one, without the earlier pages and sign-ins"
+                         window was closed, or it stopped); the next command opens it again, \
+                         signed in as before but without the earlier pages"
                     )));
                 }
                 if !retry_after_reconnect(action, lost) {
@@ -388,88 +371,53 @@ impl BrowserController {
         }
     }
 
-    /// What comes before a command (`managed`: it drives the runner's own
-    /// browser):
+    /// What comes before a command on the runner's own browser, for
+    /// `profile`:
     ///
-    /// - a command of another task ends the session of the previous one: its
-    ///   launched browser with its profile, so a task never drives what another
-    ///   one signed in to (a browser the person started is only disconnected).
-    ///   The previous task is told on its next command, as below;
-    /// - a command that needs the other browser than the session's (a chat
-    ///   after a scheduled run on a runner set to attach) ends the session too;
-    /// - for the runner's own browser: one that ended on its own (its window
-    ///   closed, it stopped, it sat unused) is reported once to the command
-    ///   that would otherwise run in a new, blank browser unawares (`navigate`
-    ///   and `list_tabs` start again), and the idle watch starts, before the
-    ///   command can be cut short.
-    async fn before_command(
+    /// - a browser open on another person's profile is ended first (its
+    ///   profile stays), so no person's agent ever drives what another one
+    ///   signed in to; that person's next command is told, as below;
+    /// - a browser that ended on its own (its window closed, it stopped, it sat
+    ///   unused) is reported once to the command that would otherwise run on a
+    ///   blank tab unawares (`navigate` and `list_tabs` start again), and the
+    ///   idle watch starts, before the command can be cut short.
+    async fn before_launched_command(
         &self,
         state: &mut State,
-        managed: bool,
         action: &str,
-        payload: &Value,
+        profile: String,
     ) -> Result<()> {
-        let task = task_of(payload);
-        if task.is_some() && task != state.task {
-            let launched = state
-                .session
-                .as_ref()
-                .is_some_and(|session| session.launched.is_some());
+        if state.profile.as_ref() != Some(&profile) {
             if state.session.is_some() {
                 tracing::info!(
-                    "browser_control: a command of another task came; closing the browser \
+                    "browser_control: a command for another person came; closing the browser \
                      of the previous one"
                 );
                 end_session(state).await;
+                state.note_ended(TAKEN_BY_ANOTHER_PERSON);
             }
-            let previous_ended = state
-                .ended
-                .take()
-                .or(launched.then_some(TAKEN_BY_ANOTHER_TASK));
-            if let (Some(previous), Some(reason)) = (state.task.take(), previous_ended) {
-                remember_ended(state, previous, reason);
-            }
-            if let Some(task) = &task {
-                if let Some(at) = state
-                    .ended_tasks
-                    .iter()
-                    .position(|(ended, _)| ended == task)
-                {
-                    state.ended = state.ended_tasks.remove(at).map(|(_, reason)| reason);
-                }
-            }
-            state.task = task;
-        }
-        let session_launched = state
-            .session
-            .as_ref()
-            .map(|session| session.launched.is_some());
-        if session_launched.is_some_and(|launched| launched != managed) {
-            end_session(state).await;
-        }
-        if !managed {
-            return Ok(());
+            state.profile = Some(profile.clone());
         }
         if state.session.as_mut().is_some_and(Session::ended) {
             state.session = None;
             state.tab = None;
-            state.ended = Some("its window was closed, or it stopped");
-        } else if let Some(session) = state.session.as_ref().filter(|s| s.launched.is_some()) {
+            state.note_ended("its window was closed, or it stopped");
+        } else if let Some(session) = state.session.as_ref() {
             // On macOS the browser keeps running once its last window is
             // closed: no tab left is the person closing it.
             let tabs =
                 tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await;
             if matches!(tabs, Ok(Ok(tabs)) if tabs.is_empty()) {
                 end_session(state).await;
-                state.ended = Some("its window was closed, or it stopped");
+                state.note_ended("its window was closed, or it stopped");
             }
         }
         self.watch_idle(state);
-        if let Some(reason) = state.ended.take() {
+        if let Some(reason) = state.ended.remove(&profile) {
             if !matches!(action, "navigate" | "list_tabs") {
                 return Err(anyhow!(
-                    "the browser the runner launched was closed ({reason}): its pages and \
-                     sign-ins are gone. Navigate to a page to open a new one."
+                    "the browser the runner launched was closed ({reason}): its pages are \
+                     gone, its sign-ins are kept. Navigate to a page to open it again."
                 ));
             }
         }
@@ -524,54 +472,28 @@ async fn close_when_idle(state: Weak<Mutex<State>>) {
                 IDLE_CLOSE.as_secs() / 60
             );
             end_session(&mut state).await;
-            state.ended = Some("it sat unused for 10 minutes");
+            state.note_ended("it sat unused for 10 minutes");
             state.watching_idle = false;
             return;
         }
     }
 }
 
-/// Remember that `task`'s launched browser ended, and why, to tell its next
-/// command.
-fn remember_ended(state: &mut State, task: String, reason: &'static str) {
-    state.ended_tasks.retain(|(ended, _)| *ended != task);
-    if state.ended_tasks.len() == ENDED_TASKS_KEPT {
-        state.ended_tasks.pop_front();
-    }
-    state.ended_tasks.push_back((task, reason));
-}
-
 /// End the session. A browser the runner launched is asked to close, then
-/// ended and its profile removed: answers whether its profile is gone, `None`
-/// when none was open. A browser the person started is never closed: only the
-/// connection to it is dropped.
-async fn end_session(state: &mut State) -> Option<bool> {
+/// ended (its profile stays). A browser the person started is never closed:
+/// only the connection to it is dropped.
+async fn end_session(state: &mut State) {
     state.tab = None;
     state.seen_tabs.clear();
-    let mut session = state.session.take()?;
-    let launched = session.launched.take()?;
+    let Some(mut session) = state.session.take() else {
+        return;
+    };
+    let Some(launched) = session.launched.take() else {
+        return;
+    };
     let _ = tokio::time::timeout(CLOSE_REQUEST_TIMEOUT, session.browser.close()).await;
     drop(session);
-    Some(launched.end().await)
-}
-
-/// The answer to `close`: `attached` whether the session was a browser the
-/// person started, `ended` what [`end_session`] answered.
-fn close_result(attached: bool, ended: Option<bool>) -> Value {
-    let note = match (attached, ended) {
-        (true, _) => {
-            "the runner drove a browser the person started: only the connection to it was \
-             closed, the browser stays open"
-        }
-        (false, Some(true)) => "the browser the runner launched is closed and its profile deleted",
-        (false, Some(false)) => {
-            "the browser the runner launched is closed; its profile could not be deleted yet \
-             and is removed when the runner next starts"
-        }
-        (false, None) => "no browser the runner launched for this task was open",
-    };
-    let closed = !attached && ended.is_some();
-    json!({ "action": "close", "closed": closed, "note": note })
+    launched.end().await;
 }
 
 async fn run(
@@ -998,11 +920,15 @@ async fn attach<'a>(state: &'a mut State, target: &Target<'_>) -> Result<&'a mut
 /// browser.
 async fn attach_launched<'a>(state: &'a mut State, profiles: &Profiles) -> Result<&'a mut Session> {
     let State {
-        session: slot, tab, ..
+        session: slot,
+        tab,
+        profile,
+        ..
     } = state;
     if slot.is_none() {
         *tab = None;
-        *slot = Some(Session::launch(profiles).await?);
+        let profile = profile.as_deref().unwrap_or("default");
+        *slot = Some(Session::launch(profiles, profile).await?);
     }
     let session = slot.as_mut().expect("a session was just launched");
     let mut tabs = launched_tabs(&session.browser).await?;
@@ -1039,10 +965,10 @@ impl Session {
         })
     }
 
-    /// Launch a browser of the runner's own and drive its first tab. A
-    /// browser that does not answer within [`LAUNCH_TIMEOUT`] is ended.
-    async fn launch(profiles: &Profiles) -> Result<Self> {
-        let (browser, handler, launched) = managed_browser::launch(profiles).await?;
+    /// Launch the runner's own browser and drive its first tab. A browser that
+    /// does not answer within [`LAUNCH_TIMEOUT`] is ended.
+    async fn launch(profiles: &Profiles, profile: &str) -> Result<Self> {
+        let (browser, handler, launched) = managed_browser::launch(profiles, profile).await?;
         let handler = HandlerTask::spawn(handler);
         let mut launched = Some(launched);
         let answered = tokio::time::timeout(LAUNCH_TIMEOUT, browser.version()).await;
@@ -1933,157 +1859,103 @@ mod tests {
     #[tokio::test]
     async fn a_command_after_the_browser_closed_on_its_own_says_so_once() {
         let root = std::env::temp_dir().join("xtm-runner-ended-notice");
+        let _ = std::fs::remove_dir_all(&root);
         let controller = BrowserController::new(BrowserTarget {
             profiles_dir: root.clone(),
             attach_url: None,
         });
-        controller.inner.lock().await.ended = Some("it sat unused for 10 minutes");
-        let screenshot = controller.execute(&json!({"action": "screenshot"})).await;
-        let error = screenshot.error.unwrap();
+        controller
+            .inner
+            .lock()
+            .await
+            .ended
+            .insert("a11ce".into(), "it sat unused for 10 minutes");
+        let screenshot = json!({"action": "screenshot", "profile": "a11ce"});
+        let error = controller.execute(&screenshot).await.error.unwrap();
         assert!(error.contains("sat unused for 10 minutes"), "{error}");
-        assert!(error.contains("sign-ins are gone"), "{error}");
-        assert!(controller.inner.lock().await.ended.is_none(), "said once");
+        assert!(error.contains("sign-ins are kept"), "{error}");
+        assert!(controller.inner.lock().await.ended.is_empty(), "said once");
         // Nothing was launched to answer it.
         assert!(!root.exists());
     }
 
-    #[tokio::test]
-    async fn a_task_hears_why_its_browser_ended_on_its_next_command_only() {
-        let controller = BrowserController::new(BrowserTarget {
-            profiles_dir: std::env::temp_dir().join("xtm-runner-task-switch"),
-            attach_url: None,
-        });
-        let mut state = controller.inner.lock().await;
-        state.task = Some("task-a".into());
-        state.ended = Some("its window was closed, or it stopped");
-        // A new task never saw the old browser: nothing to report to it.
-        controller
-            .before_command(&mut state, true, "screenshot", &json!({"task": "task-b"}))
-            .await
-            .unwrap();
-        assert_eq!(state.task.as_deref(), Some("task-b"));
-        assert!(state.ended.is_none());
-        // Back to the first task: its next command is told, then runs on.
-        let told = controller
-            .before_command(&mut state, true, "screenshot", &json!({"task": "task-a"}))
-            .await
-            .unwrap_err();
-        assert!(told.to_string().contains("its window was closed"), "{told}");
-        controller
-            .before_command(&mut state, true, "screenshot", &json!({"task": "task-a"}))
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn close_of_another_task_leaves_the_browser_open() {
-        let controller = BrowserController::new(BrowserTarget {
-            profiles_dir: std::env::temp_dir().join("xtm-runner-close-task"),
-            attach_url: None,
-        });
-        {
-            let mut state = controller.inner.lock().await;
-            state.task = Some("task-a".into());
-            remember_ended(&mut state, "task-b".into(), TAKEN_BY_ANOTHER_TASK);
+    #[test]
+    fn the_profile_is_the_platforms_hex_key_or_the_default() {
+        assert_eq!(profile_of(&json!({})).unwrap(), "default");
+        assert_eq!(profile_of(&json!({"profile": null})).unwrap(), "default");
+        let key = "0123456789abcdef0123456789abcdef";
+        assert_eq!(profile_of(&json!({ "profile": key })).unwrap(), key);
+        // Never a path: the key names a folder under the profiles.
+        for bad in [
+            json!("../escape"),
+            json!("A11CE"),
+            json!(""),
+            json!("a".repeat(65)),
+            json!(42),
+            json!("/abs"),
+        ] {
+            assert!(profile_of(&json!({ "profile": bad })).is_err(), "{bad}");
         }
-        let closed = controller
-            .execute(&json!({"action": "close", "task": "task-b"}))
-            .await;
-        assert_eq!(completed(&closed)["closed"], false);
-        let state = controller.inner.lock().await;
-        assert_eq!(state.task.as_deref(), Some("task-a"));
-        // The task that closed has nothing left to be told.
-        assert!(state.ended_tasks.is_empty());
     }
 
     #[test]
-    fn only_the_latest_ended_tasks_are_remembered() {
+    fn only_the_latest_ended_profiles_are_remembered() {
         let mut state = State::default();
-        for task in 0..=ENDED_TASKS_KEPT {
-            remember_ended(&mut state, task.to_string(), TAKEN_BY_ANOTHER_TASK);
+        for n in 0..ENDED_KEPT {
+            state.profile = Some(format!("{n:x}"));
+            state.note_ended("it sat unused for 10 minutes");
         }
-        remember_ended(&mut state, "5".into(), TAKEN_BY_ANOTHER_TASK);
-        assert_eq!(state.ended_tasks.len(), ENDED_TASKS_KEPT);
-        assert_eq!(state.ended_tasks.front().unwrap().0, "1");
-        assert_eq!(state.ended_tasks.back().unwrap().0, "5");
+        assert_eq!(state.ended.len(), ENDED_KEPT);
+        state.profile = Some("ff".into());
+        state.note_ended("it sat unused for 10 minutes");
+        assert!(state.ended.len() <= ENDED_KEPT);
+        assert!(state.ended.contains_key("ff"));
+        // No profile yet: nothing to remember.
+        let mut fresh = State::default();
+        fresh.note_ended("it sat unused for 10 minutes");
+        assert!(fresh.ended.is_empty());
     }
 
+    /// The runner drives the browser it is set to, for every command: the
+    /// person's when set to attach, else its own.
     #[test]
-    fn close_ends_only_a_browser_the_runner_launched() {
-        let closed = close_result(false, Some(true));
-        assert_eq!(closed["closed"], true);
-        assert!(close_result(false, Some(false))["note"]
-            .as_str()
-            .unwrap()
-            .contains("removed when the runner next starts"));
-        assert_eq!(close_result(false, None)["closed"], false);
-        let attached = close_result(true, None);
-        assert_eq!(attached["closed"], false);
-        assert!(attached["note"].as_str().unwrap().contains("stays open"));
-    }
-
-    fn controller(attach_url: Option<&str>) -> BrowserController {
-        let mut controller = BrowserController::new(BrowserTarget {
-            profiles_dir: std::env::temp_dir().join("xtm-runner-target-tests"),
-            attach_url: attach_url.map(str::to_string),
-        });
-        controller.own_browser_shows = || true;
-        controller
-    }
-
-    fn drives(controller: &BrowserController, payload: Value) -> &'static str {
-        match controller.target_for(&payload) {
-            Target::Managed(_) => "own",
-            Target::Attach(_) => "attach",
-        }
-    }
-
-    /// Every case of the browser a command drives: a person there (a chat)
-    /// always gets the runner's own; nobody there (a run, a flow) or a
-    /// platform that does not say drives the browser the person started when
-    /// the runner is set to attach.
-    #[test]
-    fn a_command_a_person_is_there_for_always_gets_the_runners_own_browser() {
-        let set_to_attach = controller(Some("http://127.0.0.1:9222"));
-        assert_eq!(drives(&set_to_attach, json!({"attended": true})), "own");
-        assert_eq!(drives(&set_to_attach, json!({"attended": false})), "attach");
-        assert_eq!(drives(&set_to_attach, json!({})), "attach");
-        // Anything else than a boolean says nothing.
-        assert_eq!(drives(&set_to_attach, json!({"attended": "yes"})), "attach");
-
-        let own_only = controller(None);
-        assert_eq!(drives(&own_only, json!({"attended": true})), "own");
-        assert_eq!(drives(&own_only, json!({"attended": false})), "own");
-        assert_eq!(drives(&own_only, json!({})), "own");
-    }
-
-    /// A server with no browser of its own that reaches one elsewhere (a
-    /// sidecar container) keeps it for a chat too: there is nothing to launch.
-    #[test]
-    fn a_runner_with_no_browser_to_launch_keeps_the_one_it_attaches_to() {
-        let mut sidecar = controller(Some("http://chrome:9222"));
-        sidecar.own_browser_shows = || false;
-        assert_eq!(drives(&sidecar, json!({"attended": true})), "attach");
-        assert_eq!(drives(&sidecar, json!({"attended": false})), "attach");
-        // Not set to attach: the launch fails and says so (no browser found).
-        let mut bare = controller(None);
-        bare.own_browser_shows = || false;
-        assert_eq!(drives(&bare, json!({"attended": true})), "own");
+    fn the_commands_drive_the_browser_the_runner_is_set_to() {
+        let drives = |attach_url: Option<&str>| {
+            let controller = BrowserController::new(BrowserTarget {
+                profiles_dir: std::env::temp_dir().join("xtm-runner-target-tests"),
+                attach_url: attach_url.map(str::to_string),
+            });
+            match controller.target() {
+                Target::Managed(_) => "own",
+                Target::Attach(_) => "attach",
+            }
+        };
+        assert_eq!(drives(Some("http://127.0.0.1:9222")), "attach");
+        assert_eq!(drives(None), "own");
     }
 
     #[tokio::test]
     async fn a_command_for_a_browser_the_person_started_reports_no_closed_launch() {
-        // A command nobody is there for, on a runner set to attach: the
-        // "browser was closed" notice belongs to the runner's own browser only.
-        let controller = controller(Some("http://127.0.0.1:1"));
-        let mut state = controller.inner.lock().await;
-        state.ended = Some("it sat unused for 10 minutes");
+        // The "browser was closed" notice and the idle watch belong to the
+        // runner's own browser only.
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-notice"),
+            attach_url: Some("http://127.0.0.1:1".into()),
+        });
         controller
-            .before_command(&mut state, false, "screenshot", &json!({}))
+            .inner
+            .lock()
             .await
+            .ended
+            .insert("default".into(), "it sat unused for 10 minutes");
+        let error = controller
+            .execute(&json!({"action": "screenshot"}))
+            .await
+            .error
             .unwrap();
+        assert!(!error.contains("sat unused"), "{error}");
         assert!(
-            !state.watching_idle,
+            !controller.inner.lock().await.watching_idle,
             "no idle watch for the person's browser"
         );
     }
@@ -2115,33 +1987,72 @@ mod tests {
     }
 
     /// Against a real Chrome or Edge on this machine (`--ignored`): the runner
-    /// launches its own browser over the pipe, drives it, and `close` ends it
-    /// and deletes its profile.
+    /// launches its own browser over the pipe (no DevTools port), drives it,
+    /// keeps each person's sign-ins on a profile of their own, and launches it
+    /// again on the same profile once closed.
     #[tokio::test]
     #[ignore = "needs Chrome or Edge installed"]
-    async fn the_runner_launches_its_own_browser_and_close_deletes_its_profile() {
+    async fn the_runner_launches_its_own_browser_over_the_pipe_and_keeps_its_profile() {
+        use chromiumoxide::cdp::browser_protocol::network::{
+            GetCookiesParams, SetCookieParams, TimeSinceEpoch,
+        };
+        const SIGNED_IN: &str = "https://sign-in.example/";
+        const ALICE: &str = "a11ce";
+        const BOB: &str = "b0b";
         let root = std::env::temp_dir().join("xtm-runner-e2e-profiles");
-        // As the daemon does at start: what an earlier run left goes.
-        Profiles::new(root.clone()).sweep();
+        let _ = std::fs::remove_dir_all(&root);
         let controller = BrowserController::new(BrowserTarget {
             profiles_dir: root.clone(),
             attach_url: None,
         });
-        let navigate =
-            json!({"action": "navigate", "url": "data:text/html,<title>own</title>own browser"});
-        completed(&controller.execute(&navigate).await);
-        let title = json!({"action": "evaluate", "expression": "document.title"});
+        let of = |profile: &str, mut payload: Value| {
+            payload["profile"] = json!(profile);
+            payload
+        };
+        let navigate = |profile: &str| {
+            of(
+                profile,
+                json!({"action": "navigate", "url": "data:text/html,<title>own</title>own browser"}),
+            )
+        };
+        let title = |profile: &str| {
+            of(
+                profile,
+                json!({"action": "evaluate", "expression": "document.title"}),
+            )
+        };
+        let cookies = |state: &State| {
+            let page = state.session.as_ref().unwrap().page.clone();
+            async move {
+                page.execute(
+                    GetCookiesParams::builder()
+                        .urls(vec![SIGNED_IN.to_string()])
+                        .build(),
+                )
+                .await
+                .unwrap()
+                .result
+                .cookies
+                .into_iter()
+                .map(|cookie| cookie.name)
+                .collect::<Vec<_>>()
+            }
+        };
+
+        completed(&controller.execute(&navigate(ALICE)).await);
         assert_eq!(
-            completed(&controller.execute(&title).await)["result"],
+            completed(&controller.execute(&title(ALICE)).await)["result"],
             "own"
         );
-        let listed = controller.execute(&json!({"action": "list_tabs"})).await;
+        let listed = controller
+            .execute(&of(ALICE, json!({"action": "list_tabs"})))
+            .await;
         assert!(completed(&listed)["count"].as_u64().unwrap() >= 1);
-        let profiles: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().collect();
-        assert_eq!(profiles.len(), 1);
+        let alice_dir = root.join(ALICE);
+        assert!(alice_dir.join("Local State").exists() || alice_dir.join("Default").exists());
         // A browser that opened a DevTools port writes it there; over the
         // pipe it opens none.
-        assert!(!profiles[0].path().join("DevToolsActivePort").exists());
+        assert!(!alice_dir.join("DevToolsActivePort").exists());
 
         // A tab the person opens comes first, and select_tab takes it.
         {
@@ -2153,36 +2064,62 @@ mod tests {
                 .unwrap();
             opened.bring_to_front().await.unwrap();
         }
-        let selected = controller.execute(&json!({"action": "select_tab"})).await;
+        let selected = controller
+            .execute(&of(ALICE, json!({"action": "select_tab"})))
+            .await;
         assert_eq!(completed(&selected)["title"], "second");
 
-        let closed = controller.execute(&json!({"action": "close"})).await;
-        assert_eq!(completed(&closed)["closed"], true);
-        // The profile is gone before close answers.
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-
-        // A command of another task ends the browser of the previous one.
-        let of_task =
-            |task: &str| json!({"action": "navigate", "url": "data:text/html,task", "task": task});
-        let profiles = || -> Vec<std::path::PathBuf> {
-            std::fs::read_dir(&root)
+        // Alice signs in: a session cookie that outlives the browser.
+        {
+            let state = controller.inner.lock().await;
+            let in_a_year = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .flatten()
-                .map(|entry| entry.path())
-                .collect()
-        };
-        completed(&controller.execute(&of_task("task-a")).await);
-        let first = profiles();
-        completed(&controller.execute(&of_task("task-a")).await);
-        assert_eq!(profiles(), first, "one task keeps its browser");
-        completed(&controller.execute(&of_task("task-b")).await);
-        let second = profiles();
-        assert_eq!(first.len(), 1);
-        assert_eq!(second.len(), 1);
-        assert_ne!(first, second, "task-b got a new profile; task-a's is gone");
+                .as_secs_f64()
+                + 365.0 * 86_400.0;
+            state
+                .session
+                .as_ref()
+                .unwrap()
+                .page
+                .execute(
+                    SetCookieParams::builder()
+                        .name("session")
+                        .value("signed-in")
+                        .url(SIGNED_IN)
+                        .expires(TimeSinceEpoch::new(in_a_year))
+                        .build()
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(cookies(&state).await, ["session"]);
+        }
 
-        // The person closes its last tab (on macOS the browser outlives its
-        // last window): the next command is told, and the profile is gone.
+        // Bob's agent gets a browser on his own profile: Alice's session is
+        // not there, and her browser ended.
+        completed(&controller.execute(&navigate(BOB)).await);
+        assert!(
+            cookies(&*controller.inner.lock().await).await.is_empty(),
+            "another person never drives what Alice signed in to"
+        );
+        // Alice's next command is told, then her browser opens again,
+        // still signed in.
+        let told = controller
+            .execute(&of(ALICE, json!({"action": "screenshot"})))
+            .await;
+        assert!(
+            told.error
+                .as_deref()
+                .is_some_and(|error| error.contains("another person")),
+            "{:?}",
+            told.error
+        );
+        completed(&controller.execute(&navigate(ALICE)).await);
+        assert_eq!(cookies(&*controller.inner.lock().await).await, ["session"]);
+
+        // Alice closes its last tab (on macOS the browser outlives its last
+        // window): the next command is told, and the profile stays.
         {
             let state = controller.inner.lock().await;
             let browser = &state.session.as_ref().unwrap().browser;
@@ -2198,7 +2135,7 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
         let told = controller
-            .execute(&json!({"action": "screenshot", "task": "task-b"}))
+            .execute(&of(ALICE, json!({"action": "screenshot"})))
             .await;
         assert!(
             told.error
@@ -2207,172 +2144,21 @@ mod tests {
             "{:?}",
             told.error
         );
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-        completed(&controller.execute(&json!({"action": "close"})).await);
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-    }
-
-    /// A Chrome or Edge started the way a person sets one up to attach: a
-    /// DevTools port (picked by the browser) and a profile of its own. Answers
-    /// the process and its DevTools URL.
-    // The process is handed back: the test kills and waits for it.
-    #[allow(clippy::zombie_processes)]
-    async fn start_persons_browser(profile: &std::path::Path) -> (std::process::Child, String) {
-        let (_, executable) = crate::host_facts::launchable_browsers()
-            .into_iter()
-            .next()
-            .expect("Chrome or Edge installed");
-        let mut child = std::process::Command::new(executable)
-            .args([
-                "--remote-debugging-port=0".to_string(),
-                format!("--user-data-dir={}", profile.display()),
-                "--headless=new".to_string(),
-                "--no-first-run".to_string(),
-                "about:blank".to_string(),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let port_file = profile.join("DevToolsActivePort");
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(port) = std::fs::read_to_string(&port_file)
-                .ok()
-                .and_then(|text| text.lines().next().map(str::to_string))
-                .filter(|port| !port.is_empty())
-            {
-                return (child, format!("http://127.0.0.1:{port}"));
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the browser opened no DevTools port");
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    /// Against a real Chrome or Edge (`--ignored`), on a runner set to attach:
-    /// a scheduled run drives the person's browser, a chat the runner's own,
-    /// switching between them ends the runner's browser and its profile, and
-    /// `close` never closes the person's.
-    #[tokio::test]
-    #[ignore = "needs Chrome or Edge installed"]
-    async fn a_runner_set_to_attach_keeps_the_persons_browser_for_runs_only() {
-        let base = std::env::temp_dir().join("xtm-runner-e2e-mixed");
-        let _ = std::fs::remove_dir_all(&base);
-        let (person_profile, root) = (base.join("person"), base.join("profiles"));
-        std::fs::create_dir_all(&person_profile).unwrap();
-        let (mut person, cdp_url) = start_persons_browser(&person_profile).await;
-        let controller = BrowserController::new(BrowserTarget {
-            profiles_dir: root.clone(),
-            attach_url: Some(cdp_url.clone()),
-        });
-        let profiles = || std::fs::read_dir(&root).map_or(0, |dir| dir.count());
-        let navigate = |title: &str, extra: Value| {
-            let mut payload = json!({
-                "action": "navigate",
-                "url": format!("data:text/html,<title>{title}</title>{title}"),
-            });
-            payload
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            payload
-        };
-        let title = json!({"action": "evaluate", "expression": "document.title"});
-
-        // A scheduled run (nobody there): the person's browser, no profile of
-        // the runner's own.
-        completed(
-            &controller
-                .execute(&navigate(
-                    "run",
-                    json!({"attended": false, "task": "run-1"}),
-                ))
-                .await,
-        );
-        assert_eq!(profiles(), 0);
+        assert!(alice_dir.exists(), "the profile is kept");
+        // The next page opens the browser again, on the same profile: still
+        // signed in.
+        completed(&controller.execute(&navigate(ALICE)).await);
         assert_eq!(
-            completed(&controller.execute(&json!({"action": "evaluate", "expression": "document.title", "attended": false, "task": "run-1"})).await)["result"],
-            "run"
+            completed(&controller.execute(&title(ALICE)).await)["result"],
+            "own"
         );
-
-        // A chat (a person there): the runner's own browser.
-        completed(
-            &controller
-                .execute(&navigate(
-                    "chat",
-                    json!({"attended": true, "task": "chat-1"}),
-                ))
-                .await,
-        );
-        assert_eq!(profiles(), 1);
-        let mut in_chat = title.clone();
-        in_chat["attended"] = json!(true);
-        in_chat["task"] = json!("chat-1");
         assert_eq!(
-            completed(&controller.execute(&in_chat).await)["result"],
-            "chat"
+            cookies(&*controller.inner.lock().await).await,
+            ["session"],
+            "the sign-in outlives the browser"
         );
-
-        // The close of a run that ended leaves the chat's browser open.
-        let closed = controller
-            .execute(&json!({"action": "close", "task": "run-1"}))
-            .await;
-        assert_eq!(completed(&closed)["closed"], false);
-        assert_eq!(profiles(), 1);
-
-        // Back to a run: the runner's browser ends with its profile, the run
-        // drives the person's browser again.
-        completed(
-            &controller
-                .execute(&navigate(
-                    "run again",
-                    json!({"attended": false, "task": "run-2"}),
-                ))
-                .await,
-        );
-        assert_eq!(profiles(), 0, "the chat's browser and profile are gone");
-        // The chat is told on its next command, never left on a blank page.
-        let told = controller
-            .execute(&json!({"action": "screenshot", "attended": true, "task": "chat-1"}))
-            .await;
-        assert!(
-            told.error
-                .as_deref()
-                .is_some_and(|error| error.contains("another task")),
-            "{:?}",
-            told.error
-        );
-        assert_eq!(profiles(), 0);
-
-        // A platform that does not say: the person's browser, as before.
-        completed(
-            &controller
-                .execute(&navigate("old platform", json!({})))
-                .await,
-        );
-        assert_eq!(profiles(), 0);
-
-        // close never closes the person's browser.
-        let closed = controller.execute(&json!({"action": "close"})).await;
-        assert_eq!(completed(&closed)["closed"], false);
-        let alive = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap()
-            .get(format!("{cdp_url}/json/version"))
-            .send()
-            .await;
-        assert!(
-            alive.is_ok_and(|answer| answer.status().is_success()),
-            "the person's browser stays open"
-        );
-
-        let _ = person.kill();
-        let _ = person.wait();
-        let _ = std::fs::remove_dir_all(&base);
+        drop(controller);
+        managed_browser::end_all_now();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -64,7 +64,7 @@ RUNNER_CAPABILITIES: tuple[str, ...] = (
     "computer_action",  # mouse / keyboard synthesis (move, click, drag, scroll, type, key)
     "run_shell",  # execute a shell command
     "file_ops",  # read_file / write_file / list_dir
-    "browser_control",  # drive a real local browser (the runner's own, or its user's)
+    "browser_control",  # drive a real, authenticated local browser
 )
 
 # Command kind -> capability it requires (host_facts requires none).
@@ -343,10 +343,8 @@ class RunnerCommand(Base):
     assignment_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
-    # Set when a flow dispatched it: its `Runner command` node (audit trail
-    # plus the join key for the node's wait-mode park), an agent node, or a
-    # browser command of an agent node's sub-agent (``runner_transport``
-    # gives it up with the flow and closes its browser when the flow ends).
+    # Set when a flow's `Runner command` node dispatched it: audit
+    # trail plus the join key for the node's wait-mode park.
     flow_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )

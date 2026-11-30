@@ -63,20 +63,6 @@ pub struct HostFacts {
     /// can tell the two apart from the facts alone - an empty `monitors` list
     /// is ambiguous (a desktop runner reports that too when capture fails).
     pub runner_flavor: String,
-    /// What this build supports beyond its command kinds. The platform offers
-    /// a feature only to a build that lists it (`runner_has_feature`).
-    pub runner_features: Vec<&'static str>,
-}
-
-/// The features [`HostFacts::runner_features`] lists.
-fn runner_features() -> Vec<&'static str> {
-    // `browser_close`: the runner opens its own browser for browser_control,
-    // ends it on `close` and when a command of another `task` comes.
-    if cfg!(feature = "browser") {
-        vec!["browser_close"]
-    } else {
-        Vec::new()
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -133,7 +119,6 @@ pub async fn collect() -> HostFacts {
         session_type: session_type(),
         runner_version: AGENT_VERSION.to_string(),
         runner_flavor: crate::version::FLAVOR.to_string(),
-        runner_features: runner_features(),
     }
 }
 
@@ -514,18 +499,5 @@ fn detect_monitors() -> Vec<MonitorFact> {
             })
             .collect(),
         Err(_) => Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod feature_tests {
-    use super::*;
-
-    #[test]
-    fn a_build_with_browser_control_lists_the_browser_it_opens_itself() {
-        assert_eq!(
-            runner_features().contains(&"browser_close"),
-            cfg!(feature = "browser")
-        );
     }
 }

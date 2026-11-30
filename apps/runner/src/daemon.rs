@@ -53,12 +53,6 @@ pub async fn serve(
 ) -> Result<bool> {
     let shutdown_rx = shutdown_tx.subscribe();
 
-    // The profiles of a runner's own browser that a crash or a forced quit
-    // left behind go now, whichever browser this runner drives today.
-    #[cfg(feature = "browser")]
-    if let Ok(profiles_dir) = RunnerConfig::browser_profiles_dir() {
-        crate::capabilities::managed_browser::Profiles::new(profiles_dir).sweep();
-    }
     let executor = Arc::new(Executor::new(
         config.browser_target()?,
         // The server stamps its own per-command budget; this is the local

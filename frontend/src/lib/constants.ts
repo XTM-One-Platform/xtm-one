@@ -3138,7 +3138,7 @@ export const RUNNER_CAPABILITY_CONFIG: Record<
   },
   browser_control: {
     label: "Browser Control",
-    description: "Drive a real local browser via CDP: the runner's own, or one its user started.",
+    description: "Drive a real, already-authenticated local browser via CDP.",
     icon: "Globe",
   },
 };

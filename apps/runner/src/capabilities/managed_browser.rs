@@ -14,14 +14,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 //! The browser the runner launches and owns for `browser_control`
-//! (feature = "browser"): the default, unless the person chose to attach to a
-//! browser they started (`attach_browser` in the config).
+//! (feature = "browser"): the default, unless the runner is set to attach to a
+//! browser the person started (`attach_browser` in the config).
 //!
-//! - **Profile**: every launch gets a NEW, EMPTY profile in the runner's own
-//!   local data folder (`browser-profiles/` under the per-user local app data:
+//! - **Profiles**: one profile per person the platform names (`profile` of a
+//!   command: a digest of the user it acts for), in the runner's local data
+//!   folder (`browser-profiles/<key>/` under the per-user local app data:
 //!   `%LOCALAPPDATA%` on Windows, whose ACL is the user's; `0700` on macOS and
-//!   Linux), never the person's everyday profile. The person signs in there
-//!   when a task needs a session.
+//!   Linux), never the person's everyday profile. Each is kept from one launch
+//!   to the next, so a site a person signed in to once stays signed in for
+//!   their scheduled tasks, and no other person's agents ever drive it.
 //! - **DevTools**: the browser starts with `--remote-debugging-pipe`, so it
 //!   opens no port. It speaks CDP over two pipes only the runner holds (fds 3
 //!   and 4 on macOS and Linux, the handles `--remote-debugging-io-pipes` names
@@ -29,13 +31,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //!   relay joins the two: it listens on a loopback port for the ONE connection
 //!   the runner makes, at a path holding a 256-bit secret kept in memory, and
 //!   refuses any other. It stops listening as soon as that connection is made.
-//! - **Lifetime**: the browser and its profile end together, on `close`, after
-//!   [`IDLE_CLOSE`] without a browser command, when the browser exits (its
-//!   window closed: the next command launches a new one), and when the runner
-//!   stops ([`end_all_now`] for an exit that runs no destructor). A profile a
-//!   crash left behind is removed when the runner starts ([`Profiles::sweep`]).
+//! - **Lifetime**: the browser ends after [`IDLE_CLOSE`] without a browser
+//!   command, when the browser exits (its window closed: the next command
+//!   launches it again, on the same profile), when a command of another
+//!   person comes (one browser runs at a time), and when the runner stops
+//!   ([`end_all_now`] for an exit that runs no destructor). Profiles stay.
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::Ipv4Addr;
@@ -45,7 +46,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::Handler;
 use futures_util::{SinkExt, StreamExt};
@@ -60,22 +61,18 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::capabilities::shell::{kill_tree, kill_tree_now, own_process_group};
 
-/// The runner's browser closes, and its profile is deleted, after this long
-/// without a browser command.
+/// The runner's browser closes after this long without a browser command.
 pub(crate) const IDLE_CLOSE: Duration = Duration::from_secs(10 * 60);
 /// How long a launch may take, from the spawn to the first CDP answer.
 pub(crate) const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a browser asked to close may take to exit before it is killed.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a launch waits for a browser still holding its profile to let it
+/// go ([`Profiles::prepare`]).
+const LOCK_WAIT: Duration = Duration::from_secs(10);
 /// How long a connection to the relay may take to complete its handshake: a
 /// connection that never finishes it cannot hold the relay up.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a profile folder is retried for removal while the browser's
-/// processes release it (Windows keeps a file of an ending process locked).
-const REMOVAL_BUDGET: Duration = Duration::from_secs(10);
-/// Every profile folder the runner creates starts with this; the sweep
-/// removes nothing else.
-const PROFILE_PREFIX: &str = "profile-";
 
 /// The browser's flags besides the pipe and the profile. chromiumoxide's own
 /// defaults are not used: they store passwords in clear (`--password-store=basic`)
@@ -95,7 +92,15 @@ const NO_BROWSER: &str = "no Chrome or Edge was found on this machine: install o
      started (\"Use a browser I started\" in the app's settings; `attach_browser` in a \
      headless runner's config.json)";
 
-/// The folder holding the profiles of the browsers the runner launches.
+/// Why the runner does not launch its own browser as root outside the
+/// headless flavor: the browser would run without its sandbox, on a desktop
+/// where pages the agent opens could then reach the whole machine.
+const ROOT_REFUSED: &str = "the runner runs as root, and its browser would then run without the \
+     browser's sandbox: run the runner as a regular user (or set it to drive a browser you \
+     started)";
+
+/// The profiles of the browser the runner launches: one folder per person
+/// the platform names (`profile` of a command), each kept across launches.
 #[derive(Debug, Clone)]
 pub(crate) struct Profiles {
     root: PathBuf,
@@ -106,43 +111,33 @@ impl Profiles {
         Self { root }
     }
 
-    /// Remove the profiles a runner that stopped without closing its browser
-    /// left behind (a crash, a forced quit). Only folders this module names,
-    /// and never one a browser still uses: one this process runs, or one whose
-    /// browser holds its lock (another runner process on the machine).
-    pub(crate) fn sweep(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.root) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !is_profile_name(&entry.file_name()) || is_running(&path) || in_use(&path) {
-                continue;
-            }
-            if let Err(err) = std::fs::remove_dir_all(&path) {
-                tracing::warn!(
-                    "browser_control: could not remove the leftover profile {}: {err}",
-                    path.display()
+    /// The folder of profile `key`, created when missing, only its owner can
+    /// open. A browser still holding it is waited for, up to [`LOCK_WAIT`]:
+    /// the runner's own previous one may still be ending (a connection lost,
+    /// a browser killed on a thread; `taskkill` takes a while on Windows).
+    /// Past that, an error: a browser this runner did not launch holds it
+    /// (another runner process on the machine), which a new browser would
+    /// hand the launch to.
+    async fn prepare(&self, key: &str) -> Result<PathBuf> {
+        let path = self.root.join(key);
+        private_dir_all(&self.root)
+            .and_then(|()| private_dir_all(&path))
+            .with_context(|| format!("creating {}", path.display()))?;
+        let deadline = tokio::time::Instant::now() + LOCK_WAIT;
+        while in_use(&path) {
+            if tokio::time::Instant::now() >= deadline {
+                bail!(
+                    "the runner's browser profile ({}) is still held by a browser after {} s: \
+                     close any other browser started on it (another runner process on this \
+                     machine?), then try again",
+                    path.display(),
+                    LOCK_WAIT.as_secs()
                 );
             }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-    }
-
-    /// A new, empty profile folder only its owner can open.
-    fn create(&self) -> Result<PathBuf> {
-        private_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
-        let path = self.root.join(format!(
-            "{PROFILE_PREFIX}{}",
-            hex::encode(random_bytes::<8>()?)
-        ));
-        private_dir(&path).with_context(|| format!("creating {}", path.display()))?;
         Ok(path)
     }
-}
-
-fn is_profile_name(name: &OsStr) -> bool {
-    name.to_str()
-        .is_some_and(|name| name.starts_with(PROFILE_PREFIX))
 }
 
 /// Whether a running browser holds the profile: on macOS and Linux its
@@ -191,22 +186,11 @@ fn private_dir_all(path: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
-#[cfg(unix)]
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(path)
-}
-
 /// Windows: the folder inherits the ACL of the user's local app data, which
 /// grants the user (and SYSTEM and the administrators) only.
 #[cfg(not(unix))]
 fn private_dir_all(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
-}
-
-#[cfg(not(unix))]
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(path)
 }
 
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
@@ -215,110 +199,65 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-/// The profiles of the browsers this process launched, kept until each folder
-/// is gone, with the browser's process id while it may run: [`end_all_now`]
-/// ends what is left, and the sweep skips them.
-struct Running {
-    pid: Option<u32>,
-    profile: PathBuf,
-}
+/// The process ids of the browsers this process launched that may still run:
+/// [`end_all_now`] ends them.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
-
-fn remember(pid: Option<u32>, profile: &Path) {
-    if let Ok(mut running) = RUNNING.lock() {
-        running.push(Running {
-            pid,
-            profile: profile.to_path_buf(),
-        });
+fn remember(pid: Option<u32>) {
+    if let (Some(pid), Ok(mut running)) = (pid, RUNNING.lock()) {
+        running.push(pid);
     }
 }
 
-/// The browser of `profile` is gone: never signal its pid again (it may be
-/// reused), but keep the profile listed until it is removed.
-fn ended(profile: &Path) {
-    if let Ok(mut running) = RUNNING.lock() {
-        for entry in running.iter_mut().filter(|entry| entry.profile == profile) {
-            entry.pid = None;
-        }
+/// The browser of `pid` is gone: never signal that pid again (it may be
+/// reused).
+fn forget(pid: Option<u32>) {
+    if let (Some(pid), Ok(mut running)) = (pid, RUNNING.lock()) {
+        running.retain(|running| *running != pid);
     }
 }
 
-fn forget(profile: &Path) {
-    if let Ok(mut running) = RUNNING.lock() {
-        running.retain(|entry| entry.profile != profile);
-    }
-}
-
-fn is_running(profile: &Path) -> bool {
-    RUNNING
-        .lock()
-        .is_ok_and(|running| running.iter().any(|entry| entry.profile == profile))
-}
-
-/// End every browser this process launched and remove its profile, now and
-/// synchronously, the ones whose removal is under way included: for an exit
-/// that runs no destructor, or would end a removal thread mid-way (the
-/// desktop app's quit and update restart, the end of `run`).
+/// End every browser this process launched, now and synchronously: for an
+/// exit that runs no destructor (the desktop app's quit and update restart,
+/// the end of `run`).
 pub fn end_all_now() {
-    let running: Vec<(Option<u32>, PathBuf)> = RUNNING
+    let running = RUNNING
         .lock()
-        .map(|running| {
-            running
-                .iter()
-                .map(|entry| (entry.pid, entry.profile.clone()))
-                .collect()
-        })
+        .map(|mut running| std::mem::take(&mut *running))
         .unwrap_or_default();
-    for (pid, profile) in running {
-        if let Some(pid) = pid {
-            kill_tree_now(pid);
-        }
-        remove_profile(&profile, Duration::from_secs(3));
-        forget(&profile);
+    for pid in running {
+        kill_tree_now(pid);
     }
 }
 
-/// A browser the runner launched: its process, the relay to its pipe and its
-/// profile, ended together. Dropping it kills the browser and removes the
-/// profile on a thread; [`Launched::end`] lets a browser asked to close exit
-/// and removes the profile before it returns.
+/// A browser the runner launched: its process and the relay to its pipe,
+/// ended together. Dropping it kills the browser on a thread;
+/// [`Launched::end`] lets a browser asked to close exit first.
 pub(crate) struct Launched {
     /// Taken by the drop, which ends it on a thread.
     child: Option<Child>,
     pid: Option<u32>,
     relay: tokio::task::JoinHandle<()>,
-    profile: PathBuf,
     /// The browser launched: `chrome`, `edge`, `chromium`, or `CHROME` (the
     /// environment variable's executable).
     pub(crate) browser: &'static str,
-    removed: bool,
 }
 
 impl Launched {
     /// Wait for the browser, asked to close, to exit; kill it past
-    /// [`EXIT_TIMEOUT`]; then remove its profile. Answers whether it is gone.
-    pub(crate) async fn end(mut self) -> bool {
-        if let Some(child) = self.child.as_mut() {
+    /// [`EXIT_TIMEOUT`].
+    pub(crate) async fn end(mut self) {
+        if let Some(mut child) = self.child.take() {
             if tokio::time::timeout(EXIT_TIMEOUT, child.wait())
                 .await
                 .is_err()
             {
-                kill_tree(self.pid, child).await;
+                kill_tree(self.pid, &mut child).await;
                 let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
             }
         }
         self.relay.abort();
-        ended(&self.profile);
-        let profile = self.profile.clone();
-        let removed = tokio::task::spawn_blocking(move || remove_profile(&profile, REMOVAL_BUDGET))
-            .await
-            .unwrap_or(false);
-        if removed {
-            forget(&self.profile);
-            self.removed = true;
-        }
-        removed
+        forget(self.pid);
     }
 
     /// Whether the browser process is gone.
@@ -331,53 +270,23 @@ impl Launched {
 
 impl Drop for Launched {
     fn drop(&mut self) {
-        if self.removed {
-            return;
-        }
         self.relay.abort();
-        let (child, pid) = (self.child.take(), self.pid);
-        ended(&self.profile);
-        let profile = self.profile.clone();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let pid = self.pid;
         // Off the async runtime, which a drop may run on: ending the process
-        // tree waits for `taskkill` on Windows, and the browser's processes may
-        // hold the folder for a moment after the kill. The profile stays
-        // listed until it is gone, so an exit meanwhile still removes it
-        // (`end_all_now`).
+        // tree waits for `taskkill` on Windows.
         std::thread::spawn(move || {
-            if let Some(mut child) = child {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
                 // The tree first: on Windows it is found from the browser's pid.
-                if !matches!(child.try_wait(), Ok(Some(_))) {
-                    if let Some(pid) = pid {
-                        kill_tree_now(pid);
-                    }
-                    let _ = child.start_kill();
+                if let Some(pid) = pid {
+                    kill_tree_now(pid);
                 }
+                let _ = child.start_kill();
             }
-            if remove_profile(&profile, REMOVAL_BUDGET) {
-                forget(&profile);
-            }
+            forget(pid);
         });
-    }
-}
-
-/// Remove a profile folder, retried within `budget` while it is still held.
-/// Answers whether it is gone.
-fn remove_profile(path: &Path, budget: Duration) -> bool {
-    let deadline = std::time::Instant::now() + budget;
-    loop {
-        match std::fs::remove_dir_all(path) {
-            Ok(()) => return true,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
-            Err(err) if std::time::Instant::now() >= deadline => {
-                tracing::warn!(
-                    "browser_control: could not remove the profile {} ({err}); the next \
-                     runner start removes it",
-                    path.display()
-                );
-                return false;
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(200)),
-        }
     }
 }
 
@@ -417,42 +326,43 @@ fn pick_browser() -> Result<(&'static str, PathBuf)> {
     }
 }
 
-/// Launch a browser on a new profile and connect the CDP client to it through
-/// the relay. The browser is ended, and its profile removed, if any step fails.
-pub(crate) async fn launch(profiles: &Profiles) -> Result<(Browser, Handler, Launched)> {
-    let (browser, executable) = pick_browser()?;
-    let profile = profiles.create()?;
-
-    let spawned = pipes::Pipes::create().and_then(|pipes| {
-        let mut command = Command::new(&executable);
-        command
-            .args(browser_args(&profile))
-            .args(pipes.child_args())
-            .arg("about:blank")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        own_process_group(&mut command);
-        pipes.spawn(command)
-    });
-    let (child, to_browser, from_browser) = match spawned {
-        Ok(spawned) => spawned,
-        Err(err) => {
-            remove_profile(&profile, Duration::ZERO);
-            return Err(anyhow::Error::from(err)
-                .context(format!("starting the browser {}", executable.display())));
+/// Launch the browser on profile `key` and connect the CDP client to it
+/// through the relay. The browser is ended if any step fails.
+pub(crate) async fn launch(profiles: &Profiles, key: &str) -> Result<(Browser, Handler, Launched)> {
+    if runs_as_root() {
+        if cfg!(feature = "desktop") {
+            bail!(ROOT_REFUSED);
         }
-    };
+        tracing::warn!(
+            "browser_control: the runner runs as root, so its browser runs without the \
+             browser's sandbox (a container is then the only boundary); run it as a regular \
+             user where you can"
+        );
+    }
+    let (browser, executable) = pick_browser()?;
+    let profile = profiles.prepare(key).await?;
+
+    let pipes = pipes::Pipes::create().context("opening the browser's DevTools pipes")?;
+    let mut command = Command::new(&executable);
+    command
+        .args(browser_args(&profile))
+        .args(pipes.child_args())
+        .arg("about:blank")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    own_process_group(&mut command);
+    let (child, to_browser, from_browser) = pipes
+        .spawn(command)
+        .with_context(|| format!("starting the browser {}", executable.display()))?;
     let pid = child.id();
-    remember(pid, &profile);
+    remember(pid);
     let mut launched = Launched {
         child: Some(child),
         pid,
         relay: tokio::spawn(async {}),
-        profile,
         browser,
-        removed: false,
     };
     let (url, relay) = start_relay(to_browser, from_browser).await?;
     launched.relay = relay;
@@ -471,15 +381,26 @@ fn browser_args(profile: &Path) -> Vec<String> {
         args.push("--headless=new".to_string());
         args.push("--disable-dev-shm-usage".to_string());
     }
+    if runs_as_root() {
+        // The browser refuses to start as root with its sandbox on; only the
+        // headless flavor gets here ([`launch`]).
+        args.push("--no-sandbox".to_string());
+    }
+    args
+}
+
+/// Whether the runner runs as root (Linux): the browser starts there only
+/// without its sandbox.
+fn runs_as_root() -> bool {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: geteuid(2) has no failure mode and reads no memory.
-        if unsafe { libc::geteuid() } == 0 {
-            // The browser refuses to start as root with its sandbox on.
-            args.push("--no-sandbox".to_string());
-        }
+        unsafe { libc::geteuid() == 0 }
     }
-    args
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 /// Start the relay between the CDP client and the browser's pipes. Answers
@@ -936,43 +857,55 @@ mod tests {
 
     #[test]
     fn the_browser_runs_on_its_own_profile_over_the_pipe_with_no_port() {
-        let args = browser_args(Path::new("/runner/browser-profiles/profile-1"));
+        let args = browser_args(Path::new("/runner/browser-profiles/a11ce"));
         assert!(args.iter().any(|arg| arg == "--remote-debugging-pipe"));
         assert!(args
             .iter()
-            .any(|arg| arg == "--user-data-dir=/runner/browser-profiles/profile-1"));
+            .any(|arg| arg == "--user-data-dir=/runner/browser-profiles/a11ce"));
         assert!(!args
             .iter()
             .any(|arg| arg.starts_with("--remote-debugging-port")));
         assert!(!args.iter().any(|arg| arg.starts_with("--password-store")));
         assert!(!args.iter().any(|arg| arg == "--use-mock-keychain"));
+        // The sandbox stays on, except for the headless flavor run as root.
+        assert_eq!(args.iter().any(|arg| arg == "--no-sandbox"), runs_as_root());
     }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "xtm-runner-profiles-{name}-{}",
+            "xtm-runner-profile-{name}-{}",
             hex::encode(random_bytes::<6>().unwrap())
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
 
-    #[test]
-    fn a_profile_is_a_new_folder_under_the_root_that_only_its_owner_opens() {
+    #[tokio::test]
+    async fn each_profile_is_a_folder_only_its_owner_opens_and_it_is_kept() {
         let root = scratch("create");
         let profiles = Profiles::new(root.clone());
-        let first = profiles.create().unwrap();
-        let second = profiles.create().unwrap();
-        assert_ne!(first, second);
-        for profile in [&first, &second] {
-            assert_eq!(profile.parent(), Some(root.as_path()));
-            assert!(is_profile_name(profile.file_name().unwrap()));
-            assert_eq!(std::fs::read_dir(profile).unwrap().count(), 0);
-        }
+        let alice = profiles.prepare("a11ce").await.unwrap();
+        assert_eq!(alice, root.join("a11ce"));
+        std::fs::write(alice.join("Cookies"), b"x").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            for dir in [&root, &first] {
+            // A folder opened wider (by hand, an older build) is closed again.
+            std::fs::set_permissions(&alice, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(profiles.prepare("a11ce").await.unwrap(), alice);
+        assert!(
+            alice.join("Cookies").exists(),
+            "a launch keeps what the profile holds"
+        );
+        // Another person's profile is another folder, empty.
+        let bob = profiles.prepare("b0b").await.unwrap();
+        assert_ne!(bob, alice);
+        assert_eq!(std::fs::read_dir(&bob).unwrap().count(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&root, &alice, &bob] {
                 let mode = std::fs::metadata(dir).unwrap().permissions().mode();
                 assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
             }
@@ -980,60 +913,44 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn the_sweep_removes_leftover_profiles_and_nothing_else() {
-        let root = scratch("sweep");
-        let profiles = Profiles::new(root.clone());
-        let leftover = profiles.create().unwrap();
-        std::fs::write(leftover.join("Cookies"), b"x").unwrap();
-        let other = root.join("not-a-profile");
-        std::fs::create_dir_all(&other).unwrap();
-        profiles.sweep();
-        assert!(!leftover.exists());
-        assert!(other.exists());
-        std::fs::remove_dir_all(&root).unwrap();
-        // A missing root is nothing to sweep.
-        profiles.sweep();
-    }
-
-    #[test]
-    fn the_sweep_spares_a_profile_this_process_runs_and_an_exit_removes_it() {
-        let root = scratch("running");
-        let profiles = Profiles::new(root.clone());
-        let live = profiles.create().unwrap();
-        remember(None, &live);
-        profiles.sweep();
-        assert!(live.exists(), "a profile this process runs is never swept");
-        // Its browser gone, the profile stays listed until it is removed, so
-        // an exit meanwhile still removes it.
-        ended(&live);
-        assert!(is_running(&live));
-        end_all_now();
-        assert!(!live.exists());
-        assert!(!is_running(&live));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
     #[cfg(unix)]
-    #[test]
-    fn a_profile_whose_browser_holds_its_lock_is_in_use() {
+    #[tokio::test(start_paused = true)]
+    async fn a_launch_waits_for_a_browser_letting_its_profile_go_then_gives_up() {
         let root = scratch("lock");
         let profiles = Profiles::new(root.clone());
-        let profile = profiles.create().unwrap();
+        let profile = profiles.prepare("a11ce").await.unwrap();
         let lock = profile.join("SingletonLock");
         std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
         assert!(in_use(&profile));
-        profiles.sweep();
-        assert!(
-            profile.exists(),
-            "a profile another runner's browser holds is never swept"
-        );
+        // The runner's own browser still ending: it lets go within the wait.
+        let releasing = tokio::spawn({
+            let lock = lock.clone();
+            async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                std::fs::remove_file(&lock).unwrap();
+            }
+        });
+        assert_eq!(profiles.prepare("a11ce").await.unwrap(), profile);
+        releasing.await.unwrap();
+        // A browser that holds it past the wait: refused, and said why.
+        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
+        let refused = profiles.prepare("a11ce").await.unwrap_err().to_string();
+        assert!(refused.contains("still held by a browser"), "{refused}");
         std::fs::remove_file(&lock).unwrap();
         // A lock left by a browser that is gone holds nothing.
         std::os::unix::fs::symlink("host-2147483646", &lock).unwrap();
         assert!(!in_use(&profile));
+        profiles.prepare("a11ce").await.unwrap();
         assert!(!in_use(&root.join("no-such-profile")));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_browser_gone_is_never_signalled_again() {
+        remember(Some(u32::MAX));
+        assert!(RUNNING.lock().unwrap().contains(&u32::MAX));
+        forget(Some(u32::MAX));
+        assert!(!RUNNING.lock().unwrap().contains(&u32::MAX));
     }
 
     #[tokio::test]
@@ -1047,15 +964,19 @@ mod tests {
         ))
         .await;
         assert!(refused.is_err());
-        let (_socket, _) = tokio_tungstenite::connect_async(format!(
-            "ws://127.0.0.1:{port}/devtools/browser/secret"
-        ))
-        .await
-        .unwrap();
+        let secret = format!("ws://127.0.0.1:{port}/devtools/browser/secret");
+        let (_socket, _) = tokio_tungstenite::connect_async(&secret).await.unwrap();
         assert!(accepting.await.unwrap().is_some());
-        // The relay stopped listening once its connection was made.
-        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .await
-            .is_err());
+        // The relay stopped listening once its connection was made: a second
+        // client, even with the secret path, never gets through. (A bare TCP
+        // connect is no proof here: on macOS a process another test forks
+        // while the listener opens may inherit it, and its kernel backlog
+        // accepts the connection although nobody answers it.)
+        let second = tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio_tungstenite::connect_async(&secret),
+        )
+        .await;
+        assert!(!matches!(second, Ok(Ok(_))));
     }
 }
