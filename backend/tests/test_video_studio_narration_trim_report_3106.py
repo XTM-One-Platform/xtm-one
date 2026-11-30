@@ -121,11 +121,70 @@ def test_the_report_line_warns_when_the_trim_cuts_inside_the_last_heard_word() -
     assert "kept 0.250 to 1.400 s of its 1.800 s take" in line
     assert "250 ms dropped at the head and 400 ms at the tail" in line
     assert "tail gate: no burst (loudest 4 dB over the bed)" in line
-    assert "Warning: the trim cuts 50 ms inside the last heard word" in line
+    assert "Warning: the trim cuts 50 ms inside the last word" in line
     # Kept whole: no warning.
     whole = narration_tail.Trim(0.2, 1.6, 1.8, 1.45, 1.45, 1.57, 1.8)
     [plain] = render_checks.narration_trim_lines([{"scene_id": "s3", **whole.as_dict()}])
-    assert "Warning" not in plain and plain.endswith("tail gate: no burst.")
+    assert "Warning" not in plain and plain.endswith("tail gate: no burst (no level measured).")
+
+
+def _unvoiced_end(seconds: float, level: float, seed: int) -> np.ndarray:
+    """A final "s" (or the release of a "t" or "k"): high-band noise at *level*, fading over its last 40 ms."""
+    noise = level * _band_noise(seconds, 3500, 9000, seed)
+    fade = np.ones(len(noise), np.float32)
+    tail = round(0.04 * RATE)
+    fade[-tail:] = np.linspace(1.0, 0.0, tail, dtype=np.float32)
+    return np.asarray(noise * fade, dtype=np.float32)
+
+
+def test_a_take_ending_on_an_unvoiced_sound_warns_when_the_trim_cuts_into_it(tmp_path: Path) -> None:
+    # The last word "cuts." heard to the end of its vowel; its final "s" goes on 250 ms after, too quiet for the
+    # placement's speech level but well over the bed: the kept span stops inside it, the report says so.
+    sibilant = _unvoiced_end(0.25, 0.05, 7)
+    take, start, end = _take(np.concatenate([sibilant, np.zeros(round(0.3 * RATE), np.float32)]))
+    path = _write(tmp_path / "s.wav", take)
+    stem = stitch.stitch(
+        [stitch.Segment("s", path, 1.0, "Stop cuts.", _words(start, end))],
+        duration=4.0,
+        out_path=str(tmp_path / "stem.wav"),
+    )
+    trim = stem.placements[0].trim
+    assert trim is not None and trim.audible_end is not None
+    # The sound ends on the audio past the speech-to-text end, near where the "s" stops.
+    assert trim.audible_end >= end + 0.18
+    assert trim.kept_to < trim.audible_end
+    assert trim.cut_into_word_ms > 0
+    report = trim.as_dict()
+    assert report["last_word_audible_end"] == round(trim.audible_end, 3)
+    [line] = render_checks.narration_trim_lines([{"scene_id": "s", **report}])
+    assert f"Warning: the trim cuts {trim.cut_into_word_ms} ms inside the last word" in line
+
+
+def test_a_take_whose_last_word_ends_on_its_heard_end_does_not_warn(tmp_path: Path) -> None:
+    take, start, end = _take(np.zeros(round(0.3 * RATE), np.float32))
+    word_end = narration_tail.last_word_end(take, RATE, _words(start, end), "Stop cuts.")
+    assert narration_tail.audible_word_end(take, RATE, word_end) <= word_end + narration_tail.GAP_SECONDS
+    path = _write(tmp_path / "q.wav", take)
+    stem = stitch.stitch(
+        [stitch.Segment("q", path, 1.0, "Stop cuts.", _words(start, end))],
+        duration=4.0,
+        out_path=str(tmp_path / "stem.wav"),
+    )
+    trim = stem.placements[0].trim
+    assert trim is not None and trim.cut_into_word_ms == 0
+
+
+def test_the_gate_line_says_why_it_has_no_level() -> None:
+    # The take ends where the gate starts: a window shorter than one frame has no level, and the line says why.
+    short = narration_tail.Trim(0.2, 1.6, 1.6, 1.45, 1.45, 1.595, 1.6)
+    gate = short.as_dict()["gate"]
+    assert gate["over_db"] is None and gate["listened_ms"] == 5
+    [line] = render_checks.narration_trim_lines([{"scene_id": "r", **short.as_dict()}])
+    assert "tail gate: no burst (no level: its window holds 5 ms, less than one 10 ms frame" in line
+    # A stored entry from before the window was recorded still reads plainly.
+    stored = {**short.as_dict(), "gate": {"burst": False, "over_db": None}}
+    [old] = render_checks.narration_trim_lines([{"scene_id": "r", **stored}])
+    assert old.endswith("tail gate: no burst (no level measured).")
 
 
 def test_the_checks_store_it_additively_and_read_it_back() -> None:

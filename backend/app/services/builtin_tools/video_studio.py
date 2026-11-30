@@ -4716,6 +4716,8 @@ def build_video_studio_tools(
                     # What each screen insert's compositing measured - its colours at its light -, its
                     # crops' file ids among them.
                     "inserts": insert_reports(checks) or None,
+                    # What placing its narration kept of the take and what the tail gate heard (#3106).
+                    "narrations": (checks or {}).get("narrations") or None,
                 },
             }
             link = f" [[FILE:{outcome['file_id']}]]" if outcome["file_id"] else ""

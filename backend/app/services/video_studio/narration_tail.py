@@ -32,8 +32,10 @@ never changed):
   :data:`BURST_SECONDS` long, :data:`BURST_DB` over the floor, with no voiced energy under it, heard after a
   narration's last word (past its release), is a finding that refuses the render like a failed narration.
 * **Reported** (:class:`Trim`, #3106): what was kept of each take (its head and tail times, the ms dropped at each
-  end), the gate's result (a burst found or not, the loudest high band it heard over the bed) and whether the kept
-  span ends inside the last heard word; the quality report states it per narration.
+  end), the gate's result (a burst found or not, the loudest high band it heard over the bed, or why it heard
+  nothing) and whether the kept span ends inside the last word. Where the last word ends is measured on the audio
+  (:func:`audible_word_end`: its voiced or high-band energy over the bed, contiguous with it), never on the
+  speech-to-text end alone, which a final "s", "t" or "k" outlasts; the quality report states it per narration.
 """
 
 from __future__ import annotations
@@ -73,6 +75,13 @@ UNVOICED_MARGIN_DB = 3.0
 FLOOR_DBFS = -70.0
 #: How far after a narration's last word the gate listens, at most.
 LISTEN_SECONDS = 1.0
+#: How far past a last word's end (as heard, or its last voiced frame) its sound is followed on the audio to find
+#: where it really ends (:func:`audible_word_end`): a final sibilant or plosive release outlasts a speech-to-text end.
+AUDIBLE_REACH_SECONDS = 0.350
+#: A frame still sounds the word when it is voiced or its high band is this far over the bed (dB) and within
+#: :data:`AUDIBLE_RANGE_DB` of the take's speech level (a faint hiss or breath is no word).
+AUDIBLE_DB = BURST_DB
+AUDIBLE_RANGE_DB = 36.0
 
 Timed = tuple[str, float, float]
 
@@ -269,6 +278,26 @@ def last_word_end(
     return end if written and heard[-1][0] == written[-1] else max(end, voiced_end)
 
 
+def audible_word_end(samples: np.ndarray, rate: int, word_end: float) -> float:
+    """Where a take's last word stops sounding on the audio, in its seconds (#3106): from *word_end*
+    (:func:`last_word_end`), the frames contiguous with it that are voiced or whose high band is :data:`AUDIBLE_DB`
+    over the bed (:func:`_floor`) and within :data:`AUDIBLE_RANGE_DB` of the take's speech level (a final "s", "t"
+    or "k" quieter than the speech the placement follows), at most :data:`AUDIBLE_REACH_SECONDS`, up to the first
+    :data:`GAP_SECONDS` without them; never before *word_end*."""
+    levels = band_levels(samples, rate)
+    if not len(levels):
+        return word_end
+    hop = levels.frame
+    speech = float(np.percentile(levels.low, 95))
+    least = max(_floor(samples, rate, None) + AUDIBLE_DB, speech - AUDIBLE_RANGE_DB)
+    sounding = voiced_frames(levels) | (levels.high >= least)
+    frame = min(len(sounding), max(0, int(np.floor(word_end * rate / hop))))
+    reach = round(AUDIBLE_REACH_SECONDS * rate / hop)
+    gap = max(1, round(GAP_SECONDS * rate / hop))
+    extra = _contiguous(sounding, frame, 1, reach, gap)
+    return max(word_end, (frame + extra) * hop / rate) if extra else word_end
+
+
 def _floor(samples: np.ndarray, rate: int, speech: np.ndarray | None) -> float:
     """The bed the gate measures against: the quietest tenth of the high band of *speech* (*samples* by default),
     never under :data:`FLOOR_DBFS`."""
@@ -295,8 +324,9 @@ class Trim:
 
     *kept_from* and *kept_to* bound the span kept (:func:`kept_span`) of a take *length* long; *word_end* is where
     its last word ends (:func:`last_word_end`), *heard_end* where its last heard word ends (``None``: no word
-    heard); the gate listened from *gate_from* to *gate_to* and found *bursts*, the loudest high band there
-    *peak_db* over the bed (``None``: nothing to listen to).
+    heard), *audible_end* where it stops sounding on the audio (:func:`audible_word_end`; ``None``: not measured);
+    the gate listened from *gate_from* to *gate_to* and found *bursts*, the loudest high band there *peak_db* over
+    the bed (``None``: nothing to listen to).
     """
 
     kept_from: float
@@ -308,6 +338,7 @@ class Trim:
     gate_to: float
     bursts: tuple[Burst, ...] = ()
     peak_db: float | None = None
+    audible_end: float | None = None
 
     @property
     def head_dropped_ms(self) -> int:
@@ -319,10 +350,12 @@ class Trim:
 
     @property
     def cut_into_word_ms(self) -> int:
-        """How far before the end of the last heard word the kept span stops (ms); 0 when it keeps it whole."""
-        if self.heard_end is None:
+        """How far before the end of the last word the kept span stops (ms): the later of its heard end and where it
+        stops sounding on the audio; 0 when it keeps it whole."""
+        ends = [end for end in (self.heard_end, self.audible_end) if end is not None]
+        if not ends:
             return 0
-        return max(0, round((self.heard_end - self.kept_to) * 1000))
+        return max(0, round((max(ends) - self.kept_to) * 1000))
 
     def as_dict(self) -> dict:
         loudest = max(self.bursts, key=lambda b: b.over_db) if self.bursts else None
@@ -332,9 +365,11 @@ class Trim:
             "dropped_ms": {"head": self.head_dropped_ms, "tail": self.tail_dropped_ms},
             "last_word_end": round(self.word_end, 3),
             "last_heard_word_end": round(self.heard_end, 3) if self.heard_end is not None else None,
+            "last_word_audible_end": round(self.audible_end, 3) if self.audible_end is not None else None,
             "gate": {
                 "from": round(self.gate_from, 3),
                 "to": round(self.gate_to, 3),
+                "listened_ms": max(0, round((self.gate_to - self.gate_from) * 1000)),
                 "burst": bool(self.bursts),
                 "bursts": len(self.bursts),
                 "burst_ms": loudest.milliseconds if loudest else None,
@@ -370,6 +405,7 @@ def trim_of(
         gate_to=until,
         bursts=tuple(bursts),
         peak_db=gate_peak_db(placed, rate, after=after, until=until, speech=samples),
+        audible_end=audible_word_end(samples, rate, word_end),
     )
 
 
