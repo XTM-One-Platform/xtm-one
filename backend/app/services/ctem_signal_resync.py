@@ -53,7 +53,7 @@ from collections.abc import Awaitable, Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from types import TracebackType
+from types import SimpleNamespace, TracebackType
 from typing import Any
 
 from sqlalchemy import func, select
@@ -790,12 +790,39 @@ async def _integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any
         return list((await db.execute(query)).scalars())
 
 
-async def _token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
-    """A token for the purge's administrator on one integration *integrations* returned to them."""
+#: Whose credential the GitHub and Aikido routes read with (#3157): named in their errors.
+PURGE_STARTER_CREDENTIAL = "the purge starter's credential"
+#: Whose credential the OpenAEV findings route reads with, as live intake (#3157).
+OWNER_CREDENTIAL = "the integration owner's credential"
+
+
+def _label(provider: str, integration: Any) -> str:
+    """*provider* and the integration's name, the name left out when it is the provider's (#3157)."""
+    name = str(getattr(integration, "name", "") or "").strip()
+    return provider if not name or name.casefold() == provider.casefold() else f"{provider} {name}"
+
+
+async def _credential(sessions: Any, integration: Any, provider: str, actor_id: Any) -> tuple[Any, str | None]:
+    """The token holder agents use for the purge's administrator on *integration*, and its token.
+
+    ``integration_user_credentials.resolve_token_holder`` as the tool build does (#3157): on a
+    ``per_user`` integration the administrator's own connected account, never the row's
+    stored token; ``(None, None)`` when they hold none.
+    """
     from app.services.integration_tools import _get_token
+    from app.services.integration_user_credentials import resolve_token_holder
 
     async with sessions() as db:
-        return await _get_token(db, str(integration.id), provider, user_id=str(actor_id), integ=integration)
+        holder = await resolve_token_holder(db, integration, actor_id)
+        if holder is None:
+            return None, None
+        token = await _get_token(db, str(integration.id), provider, user_id=str(actor_id), integ=holder)
+    return holder, token
+
+
+async def _token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
+    """A token for the purge's administrator on one integration *integrations* returned to them."""
+    return (await _credential(sessions, integration, provider, actor_id))[1]
 
 
 async def resync_aikido(
@@ -821,14 +848,16 @@ async def resync_aikido(
     for integration in integrations:
         token = await _token(sessions, integration, "aikido", actor_id)
         if not token:
-            out["errors"].append(f"Aikido {integration.name}: no credential")
+            out["errors"].append(f"{_label('Aikido', integration)}: no credential ({PURGE_STARTER_CREDENTIAL})")
             continue
         client = AikidoClient(parse_aikido_token(token))
         resp, err = await client.request(
             "GET", "/issues/export", "export the open issues", params={"filter_status": "open", "format": "json"}
         )
         if err or resp is None:
-            out["errors"].append(f"Aikido {integration.name}: {err or 'no answer'}"[:300])
+            out["errors"].append(
+                f"{_label('Aikido', integration)}: {err or 'no answer'} ({PURGE_STARTER_CREDENTIAL})"[:300]
+            )
             continue
         issues = resp.data if isinstance(resp.data, list) else []
         async with _Batch() as batch:
@@ -854,18 +883,24 @@ async def resync_aikido(
 
 
 async def github_organizations(integration: Any) -> list[str]:
-    """The organization logins a GitHub integration is installed on, read per installation.
+    """The organization logins a GitHub token holder records installations on, read per installation.
 
     Each installation's login and account type are read together (the binding metadata
     sorts the two lists apart, so pairing them would mismatch); ``[]`` on any read failure.
-    The column may hold vault references, so it is read through ``reveal_json_field``.
+    The column may hold vault references, so it is read through ``reveal_json_field``; a
+    person's own credential (``per_user``) reads its account's extra, as the OAuth callback
+    writes it (#3157).
     """
+    from app.services.integration_user_credentials import account_extra, is_user_credential
     from app.services.vault import reveal_json_field
 
     if not getattr(integration, "extra_config_enc", None):
         return []
     try:
-        extra = await reveal_json_field(integration, "extra_config_enc")
+        if is_user_credential(integration):
+            extra = account_extra(integration)
+        else:
+            extra = await reveal_json_field(integration, "extra_config_enc")
         installs = (extra.get("installations") if isinstance(extra, dict) else None) or []
     except Exception:
         logger.info("CTEM resync: GitHub installations not read", exc_info=True)
@@ -876,6 +911,93 @@ async def github_organizations(integration: Any) -> list[str]:
         if isinstance(inst, dict) and str(inst.get("account_type") or "").lower() == "organization"
     ]
     return list(dict.fromkeys(login for login in logins if login))
+
+
+#: Pages of ``GET /user/installations`` or ``GET /user/orgs`` the GitHub route reads at most.
+_ORG_PAGES = 10
+
+
+async def _github_pages(client: Any, url: str, token: str, action: str) -> tuple[list[Any] | None, str | None]:
+    """Every page of a GitHub list (bounded), or ``(None, error)`` when the first page is refused."""
+    from app.integrations.providers.github._common import _PROVIDER, _headers, safe_request
+
+    items: list[Any] = []
+    next_url: str | None = f"{url}?per_page=100"
+    for _ in range(_ORG_PAGES):
+        if not next_url:
+            break
+        resp, err = await safe_request(client, "get", next_url, _PROVIDER, action, headers=_headers(token))
+        if err or resp is None:
+            if not items:
+                return None, err or "no answer"
+            break
+        body = resp.json()
+        page = body.get("installations") if isinstance(body, dict) else body
+        if not isinstance(page, list):
+            return (items, None) if items else (None, "an unexpected answer")
+        items.extend(page)
+        next_url = (getattr(resp, "links", None) or {}).get("next", {}).get("url")
+    return items, None
+
+
+async def token_organizations(client: Any, token: str) -> tuple[list[str], str, str | None]:
+    """The organization logins *token* reaches, the sources asked, and the read error (#3157).
+
+    As the agents' ``list_github_organizations`` tool: the organizations of the GitHub App
+    installations the token sees (``GET /user/installations``, account type
+    ``Organization``), else, for a token outside a GitHub App or one that sees none, its
+    organizations (``GET /user/orgs``). The error is set only when no source answered.
+    """
+    from app.integrations.providers.github._common import _BASE_URL
+
+    asked = ["GET /user/installations"]
+    installs, err = await _github_pages(client, f"{_BASE_URL}/user/installations", token, "list installations")
+    logins = [
+        str((inst.get("account") or {}).get("login") or "").strip()
+        for inst in installs or []
+        if isinstance(inst, dict) and str((inst.get("account") or {}).get("type") or "").lower() == "organization"
+    ]
+    found = list(dict.fromkeys(login for login in logins if login))
+    if found:
+        return found, asked[0], None
+    asked.append("GET /user/orgs")
+    orgs, org_err = await _github_pages(client, f"{_BASE_URL}/user/orgs", token, "list organizations")
+    if orgs is None and installs is None:
+        return [], " and ".join(asked), str(org_err or err)
+    logins = [str(org.get("login") or "").strip() for org in orgs or [] if isinstance(org, dict)]
+    return list(dict.fromkeys(login for login in logins if login)), " and ".join(asked), None
+
+
+async def github_targets(
+    sessions: Any, integration: Any, actor_id: Any, client: Any
+) -> tuple[str | None, list[str], str | None]:
+    """The token, the organizations and, when there is nothing to read, the error of one integration.
+
+    The holder the agents use for the purge's administrator (``_credential``); its recorded
+    installations first, else the organizations its token reaches (#3157).
+    """
+    label = _label("GitHub", integration)
+    holder, token = await _credential(sessions, integration, "github", actor_id)
+    if not token:
+        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})"
+    logins = await github_organizations(holder)
+    if logins:
+        return token, logins, None
+    logins, asked, err = await token_organizations(client, token)
+    if logins:
+        return token, logins, None
+    if err:
+        return (
+            None,
+            [],
+            f"{label}: the token's organizations were not read ({asked}: {err}; {PURGE_STARTER_CREDENTIAL})"[:300],
+        )
+    return (
+        None,
+        [],
+        f"{label}: no organization recorded and the token reaches no organization "
+        f"(asked {asked}; {PURGE_STARTER_CREDENTIAL})",
+    )
 
 
 async def resync_github(
@@ -900,15 +1022,11 @@ async def resync_github(
         out["skipped"] = "no GitHub integration is visible to the administrator who started the purge"
         return out
     for integration in integrations:
-        logins = await github_organizations(integration)
-        if not logins:
-            out["errors"].append(f"GitHub {integration.name}: installed on no organization")
-            continue
-        token = await _token(sessions, integration, "github", actor_id)
-        if not token:
-            out["errors"].append(f"GitHub {integration.name}: no credential")
-            continue
         async with egress_client(timeout=30) as client:
+            token, logins, problem = await github_targets(sessions, integration, actor_id, client)
+            if problem or not token:
+                out["errors"].append(problem or f"{_label('GitHub', integration)}: no credential")
+                continue
             for login in logins:
                 url: str | None = f"{_BASE_URL}/orgs/{login}/dependabot/alerts?state=open&per_page=100"
                 while url and out["read"] < MAX_PER_ROUTE:
@@ -916,7 +1034,10 @@ async def resync_github(
                         client, "get", url, _PROVIDER, f"list the Dependabot alerts of {login}", headers=_headers(token)
                     )
                     if err or resp is None:
-                        out["errors"].append(f"GitHub {login}: {err or 'no answer'}"[:300])
+                        out["errors"].append(
+                            f"{_label('GitHub', integration)}, {login}: {err or 'no answer'} "
+                            f"({PURGE_STARTER_CREDENTIAL})"[:300]
+                        )
                         break
                     async with _Batch() as batch:
                         for alert in resp.json() or []:
@@ -995,6 +1116,42 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
     return {"_openaev_event": meta}
 
 
+async def _integration_names(sessions: Any, ids: Collection[Any]) -> dict[str, str]:
+    """The names of the integrations *ids*, by id; ``{}`` when unread (an error then names none)."""
+    from app.models.integration import Integration
+
+    wanted = []
+    for value in ids:
+        try:
+            wanted.append(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    if not wanted:
+        return {}
+    try:
+        async with sessions() as db:
+            rows = (await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(wanted)))).all()
+    except Exception:
+        logger.info("CTEM resync: integration names not read", exc_info=True)
+        return {}
+    return {str(row[0]): str(row[1] or "") for row in rows}
+
+
+def openaev_error(label: str, err: str) -> str:
+    """One OpenAEV route error naming the integration and the owner's credential (#3157).
+
+    A refused token (401, an expired or revoked one) says the owner must re-authorize: agents
+    use their own binding, so the route can fail while their reads succeed.
+    """
+    lowered = err.lower()
+    if any(word in lowered for word in ("401", "unauthorized", "authentication failed", "expired", "revoked")):
+        return (
+            f"{label}: the integration owner's token was refused (expired or revoked); "
+            f"the owner must re-authorize it ({OWNER_CREDENTIAL}; agents use their own)"
+        )
+    return f"{label}: {err} ({OWNER_CREDENTIAL})"[:300]
+
+
 async def resync_openaev_findings(
     sessions: Any,
     *,
@@ -1035,10 +1192,12 @@ async def resync_openaev_findings(
         stamp = since.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         filters.append({"key": "finding_updated_at", "mode": "and", "operator": "gte", "values": [stamp]})
     group = {"mode": "and", "filters": filters}
+    names = await _integration_names(sessions, [source.integration_id for source in sources])
     for source in sources:
+        label = _label("OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id))
         connection = await open_connection(str(source.integration_id))
         if connection is None:
-            out["errors"].append(f"OpenAEV {source.integration_id}: no credential for the integration owner")
+            out["errors"].append(f"{label}: no credential ({OWNER_CREDENTIAL})")
             continue
         base_url, headers = connection
         page = 0
@@ -1053,7 +1212,7 @@ async def resync_openaev_findings(
                 retry_transient=True,
             )
             if err or resp is None:
-                out["errors"].append(f"OpenAEV: {err or 'no answer'}"[:300])
+                out["errors"].append(openaev_error(label, err or "no answer"))
                 break
             body = resp.json() or {}
             content = [f for f in body.get("content") or [] if isinstance(f, dict)]
@@ -1085,6 +1244,97 @@ def pass_outcome(result: Any) -> dict[str, Any]:
     out.setdefault("recorded", 0)
     if not out.get("skipped") and not out.get("error") and not out["recorded"]:
         out["note"] = "the pass ran and found no difference to raise"
+    return out
+
+
+#: How long the credential preflight of the resync routes may take, in seconds (#3157).
+PREFLIGHT_SECONDS = 30.0
+
+
+async def preflight(
+    sessions: Any,
+    *,
+    actor_id: Any = None,
+    skip: Collection[str] = (),
+    connect: Callable[[str], Awaitable[Any]] | None = None,
+    api: Callable[..., Awaitable[Any]] | None = None,
+) -> dict[str, str]:
+    """Whether each credential-bound route can read, before the delete step (#3157): ``{route: ok | why}``.
+
+    The GitHub route: a token for the purge's administrator that reaches an organization
+    (:func:`github_targets`); the Aikido route: a token for them; the OpenAEV findings route:
+    the integration owner's token answers a one-row search. A route with nothing to read
+    (no integration, source off) or unticked is left out. Never raises and never refuses
+    the purge: the result is written in the job status for the operator.
+    """
+    from app.core.egress import egress_client
+    from app.integrations.providers.openaev._common import _api, _search_body
+    from app.services.ctem_openaev_events import owner_connection
+
+    out: dict[str, str] = {}
+    skipped = set(skip)
+
+    def _verdict(found: list[str]) -> str:
+        problems = [p for p in found if p != "ok"]
+        return "; ".join(problems)[:600] if problems else "ok"
+
+    async def _github() -> None:
+        found = []
+        for integration in await _integrations(sessions, "github", actor_id):
+            async with egress_client(timeout=15) as client:
+                problem = (await github_targets(sessions, integration, actor_id, client))[2]
+            found.append(problem or "ok")
+        if found:
+            out["github"] = _verdict(found)
+
+    async def _aikido() -> None:
+        found = []
+        for integration in await _integrations(sessions, "aikido", actor_id):
+            token = await _token(sessions, integration, "aikido", actor_id)
+            found.append(
+                "ok" if token else f"{_label('Aikido', integration)}: no credential ({PURGE_STARTER_CREDENTIAL})"
+            )
+        if found:
+            out["aikido"] = _verdict(found)
+
+    async def _openaev() -> None:
+        if await _openaev_findings_excluded(sessions):
+            return
+        async with sessions() as db:
+            sources = await _enabled_sources(db, "openaev", "listener")
+        names = await _integration_names(sessions, [source.integration_id for source in sources])
+        found = []
+        for source in sources:
+            label = _label(
+                "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
+            )
+            connection = await (connect or owner_connection)(str(source.integration_id))
+            if connection is None:
+                found.append(f"{label}: no credential ({OWNER_CREDENTIAL})")
+                continue
+            base_url, headers = connection
+            resp, err = await (api or _api)(
+                base_url,
+                headers,
+                "post",
+                "/api/findings/search",
+                "check the integration owner's token",
+                json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
+            )
+            found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
+        if found:
+            out["openaev_findings"] = _verdict(found)
+
+    for route, check in (("github", _github), ("aikido", _aikido), ("openaev_findings", _openaev)):
+        if route in skipped:
+            continue
+        try:
+            await asyncio.wait_for(check(), timeout=PREFLIGHT_SECONDS)
+        except TimeoutError:
+            out[route] = f"not checked: no answer within {int(PREFLIGHT_SECONDS)} s"
+        except Exception as exc:  # a preflight never stops the purge
+            logger.info("CTEM resync preflight: %s not checked", route, exc_info=True)
+            out[route] = f"not checked: {type(exc).__name__}"
     return out
 
 
