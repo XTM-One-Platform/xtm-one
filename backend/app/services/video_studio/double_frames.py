@@ -48,16 +48,27 @@ rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204). A mix that on
 push explains better (:data:`MOVED_WINS`: a move's first take frame, eased in by a pixel), a drift that shifts as well
 as pushes, and a change inside a small box (:data:`OVERLAY_BOX`: a caption pill fading over a still page) are one
 picture, excused and said (#3204 reopened).
+
+On the watch's grey copy a move of a fraction of its pixel and a small mix of two pictures are the same signal, so
+every frame read as a double image is read again at the render's own size before it is a finding
+(:func:`confirm`): a frame as sharp as its neighbours where they differ (:func:`sharpness`, :data:`SHARP_ONE`) is one
+sharp picture moved or pushed a little (a scroll's onset, a slow drift under a fading caption), excused and said;
+a blend of two pictures draws each at a share of its contrast and reads far softer (#3204 reopened again).
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from app.services.video_studio.render_checks import DOUBLE_IMAGE, WARN, Finding, clock
+
+logger = logging.getLogger(__name__)
 
 #: The scenes read: a recording's take frames are the only pictures that must never be two at once.
 READ_TYPES = frozenset({"recording"})
@@ -100,6 +111,15 @@ OVERLAY_BOX = 0.08
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
 MOVED_PICTURE = "one picture moved a little, not two pictures mixed"
+SHARP_PICTURE = "one sharp picture at full size, moved or pushed a fraction of a pixel, not two pictures mixed"
+#: The widest a frame read as a double image is read again at (:func:`confirm`): the render's own size up to this.
+CONFIRM_WIDTH = 1920
+#: A frame drawing at least this share of its neighbours' detail where they differ (:func:`sharpness`) is one sharp
+#: picture: a scroll's onset or a slow drift reads 0.9 to 1.05 at full size, a blend of two take frames 0.75 and less
+#: (an 18% mix 0.65 to 0.73, an even mix about 0.5), #3204 reopened again.
+SHARP_ONE = 0.85
+#: The most frames read as a double image read again at full size in one watch; the rest stay findings.
+MAX_CONFIRMED = 24
 #: The mean grey difference under which a frame is the picture before it shown again: a render at twice its take's
 #: rate shows each take frame on two frames (0.1 and less between them), while a page step reads 1 and more (#3204).
 REPEAT_LEVELS = 0.5
@@ -347,6 +367,9 @@ class DoubleWatch:
     #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
     #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
     _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
+    #: For each hit, the watch frames of the two pictures it was judged between: the last frame of the one before and
+    #: the first of the one after (:func:`confirm` reads the three again at full size).
+    around: dict[int, tuple[int, int]] = field(default_factory=dict)
 
     def feed(self, frame: Any, count: int, scene: dict) -> None:
         if scene.get("type") not in READ_TYPES:
@@ -366,7 +389,7 @@ class DoubleWatch:
         self._kept.append((count, count, scene_id, picture))
         if len(self._kept) < 3:
             return
-        (_, _, _, before), (middle, _, _, current), (_, _, _, after) = self._kept[-3:]
+        (_, before_at, _, before), (middle, _, _, current), (after_at, _, _, after) = self._kept[-3:]
         del self._kept[0]
         read = read_blend(before, current, after)
         if read is None:
@@ -376,11 +399,13 @@ class DoubleWatch:
             return
         if read.double:
             self.hits.append([middle, round(read.blend, 3), round(float(read.share or 0.0), 3)])
+            self.around[middle] = (before_at, after_at)
         elif self.appearing and read.one_sided:
             from app.services.video_studio.transition_pacing import appeared
 
             if appeared(before, after):
                 self.hits.append([middle, round(read.blend, 3), round(float(read.drawn or 0.0), 3)])
+                self.around[middle] = (before_at, after_at)
 
     def restore(self, hits: list | None) -> None:
         self.hits = [
@@ -397,6 +422,81 @@ class DoubleWatch:
     def kept_excused(self, at: int) -> list[list[Any]]:
         """The frames excused before watch frame *at* (a checkpoint's)."""
         return [item for item in self.excused if item[0] < at]
+
+    def restore_around(self, around: list[Any] | None) -> None:
+        self.around = {
+            int(a[0]): (int(a[1]), int(a[2])) for a in around or [] if isinstance(a, list | tuple) and len(a) == 3
+        }
+
+    def kept_around(self, at: int) -> list[list[int]]:
+        """The neighbours of the hits judged before watch frame *at* (a checkpoint's)."""
+        return [[middle, b, a] for middle, (b, a) in sorted(self.around.items()) if middle < at]
+
+
+#: Reads frames of the render's MP4 by number (counted from the MP4's start): ``{number: grey picture}``, a frame it
+#: could not read left out.
+FrameReader = Callable[[list[int]], Awaitable[dict[int, Any]]]
+
+
+def sharpness(before: Any, frame: Any, after: Any) -> float | None:
+    """How much of its neighbours' fine detail *frame* draws where the two differ: its Laplacian energy there over
+    theirs (geometric mean), ``None`` when they differ nowhere an edge tells. One picture moved or pushed by a fraction
+    of a pixel reads about 1; a blend of two pictures halves the contrast of each and reads far under it."""
+    from scipy.ndimage import binary_dilation, gaussian_filter, laplace
+
+    a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, frame, after))
+    if not a.shape == f.shape == b.shape:
+        return None
+    where = binary_dilation(np.abs(gaussian_filter(b, 1.0) - gaussian_filter(a, 1.0)) > EDGE_LEVELS, iterations=2)
+    if int(where.sum()) < MIN_OWN_EDGES:
+        return None
+
+    def detail(picture: Any) -> float:
+        return float((laplace(picture) ** 2)[where].mean())
+
+    theirs = float(np.sqrt(detail(a) * detail(b)))
+    if theirs <= 1e-6:
+        return None
+    return detail(f) / theirs
+
+
+async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: float) -> int:
+    """Read each hit of *watch* again at the render's own size (*read*, the MP4 at *fps*; *watch* read it at
+    *rate*): a frame drawing :data:`SHARP_ONE` or more of its neighbours' detail is one sharp picture, moved from its
+    hits to its excused frames (:data:`SHARP_PICTURE`). At most :data:`MAX_CONFIRMED` hits are read; a hit whose frames
+    cannot be read stays a hit. Returns how many were excused."""
+    scale = max(float(fps), 1.0) / max(float(rate), 1.0)
+
+    def number(count: int) -> int:
+        return round(count * scale)
+
+    chosen = [hit for hit in watch.hits if int(hit[0]) in watch.around][:MAX_CONFIRMED]
+    if not chosen:
+        return 0
+    wanted = sorted(
+        {number(c) for hit in chosen for c in (watch.around[int(hit[0])][0], int(hit[0]), watch.around[int(hit[0])][1])}
+    )
+    try:
+        pictures = await read(wanted)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.info("Double-image watch: frames not read again at full size: %s", exc)
+        return 0
+    sharp: set[int] = set()
+    for hit in chosen:
+        middle = int(hit[0])
+        before, after = watch.around[middle]
+        frames = [pictures.get(number(c)) for c in (before, middle, after)]
+        if any(picture is None for picture in frames):
+            continue
+        measured = sharpness(*frames)
+        if measured is not None and measured >= SHARP_ONE:
+            sharp.add(middle)
+    if sharp:
+        watch.hits = [hit for hit in watch.hits if int(hit[0]) not in sharp]
+        watch.excused.extend([middle, SHARP_PICTURE] for middle in sorted(sharp))
+    return len(sharp)
 
 
 def _repeats(kept: Any, picture: Any) -> bool:
