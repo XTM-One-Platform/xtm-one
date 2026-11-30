@@ -12624,7 +12624,7 @@
   "Starts a launch on this schedule: {schedule}, read in UTC.": "Démarre un lancement selon cette planification : {schedule}, lue en UTC.",
   "UTC": "UTC",
   "Automatic runs are off: the schedule starts no launch until they are turned back on. A run you start still runs.": "Les exécutions automatiques sont désactivées : la planification ne démarre aucun lancement tant qu'elles ne sont pas réactivées. Une exécution que vous démarrez s'exécute quand même.",
-  "How long one launch of this evaluation may take, all its runs together. A placebo comparison gets this time for each wave of runs.": "Durée maximale d'un lancement de cette évaluation, toutes ses exécutions comprises. Une comparaison placebo dispose de cette durée pour chaque vague d'exécutions.",
+  "How long a launch may go without finishing an entry. Every finished entry restarts the count, so a launch that keeps progressing runs to its end whatever its size. Past it, its runs fail and can be resumed where they stopped.": "Durée pendant laquelle un lancement peut rester sans terminer d'entrée. Chaque entrée terminée remet le compteur à zéro : un lancement qui progresse va jusqu'au bout, quelle que soit sa taille. Au-delà, ses exécutions échouent et peuvent être reprises là où elles se sont arrêtées.",
   "What prediction reuse copies": "Ce que copie la réutilisation des prédictions",
   "A higher-is-better metric scored 85, 92, 70 across 3 entries → mean = 82.3, std = 9.2 → with k={k}:": "Une métrique où plus est mieux, notée 85, 92, 70 sur 3 entrées → moyenne = 82,3, écart type = 9,2 → avec k={k} :",
   "What the LLM judge scores": "Ce que note le juge LLM",
@@ -22605,5 +22605,13 @@
   "Policy": "Politique",
   "Published version": "Version publiée",
   "Cached input / 1M": "Entrée en cache / 1M",
-  "Search keys...": "Rechercher des clés..."
+  "Search keys...": "Rechercher des clés...",
+  "Finishes this run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. No new run is created.": "Termine cette exécution là où elle s'est arrêtée : ses réponses sont conservées et seules les entrées restées sans réponse sont relancées, avec les versions et les réglages de son démarrage. Aucune nouvelle exécution n'est créée.",
+  "Finishes the failed runs of this batch where they stopped: their answers are kept and only the entries left without one run again. No new run is created; placebo comparison runs are skipped.": "Termine les exécutions en échec de ce lot là où elles se sont arrêtées : leurs réponses sont conservées et seules les entrées restées sans réponse sont relancées. Aucune nouvelle exécution n'est créée ; les exécutions de comparaison placebo sont ignorées.",
+  "Resume the failed runs of this batch": "Reprendre les exécutions en échec de ce lot",
+  "Runs resumed": "Exécutions reprises",
+  "Run resumed": "Exécution reprise",
+  "Failed to resume runs": "Échec de la reprise des exécutions",
+  "Unable to resume runs": "Impossible de reprendre les exécutions",
+  "Resuming...": "Reprise..."
 }
