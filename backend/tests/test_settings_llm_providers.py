@@ -1247,3 +1247,71 @@ async def test_no_retirement_is_read_while_ai_is_off(monkeypatch):
     monkeypatch.setattr("app.api.v1.settings.provider_for_config", _never)
     items = [AvailableModelItem(model="gpt-5", provider="filigran_gateway", provider_id=str(uuid.uuid4()))]
     assert await settings_api._mark_retirements(_MockAsyncSession([]), items) == items
+
+
+@pytest.fixture
+def _marking(monkeypatch):
+    """``_mark_retirements`` replaced by one that marks every item, so a test sees it ran."""
+    from app.api.v1 import settings as settings_api
+
+    async def _mark_all(_db, items):
+        return [item.model_copy(update={"deprecated": True}) for item in items]
+
+    monkeypatch.setattr(settings_api, "_mark_retirements", _mark_all)
+    return _mark_all
+
+
+_CHAT = {"model": "gpt-5", "provider": "filigran_gateway", "provider_id": str(uuid.uuid4())}
+
+
+@pytest.mark.asyncio
+async def test_the_chat_picker_marks_retirements(monkeypatch, _marking):
+    from app.api.v1 import settings as settings_api
+
+    async def _models(_db, **_kw):
+        return [dict(_CHAT)]
+
+    monkeypatch.setattr("app.llm.router.get_available_models", _models)
+    user = SimpleNamespace(id=uuid.uuid4(), email="u@example.com", is_admin=False)
+    answer = await settings_api.list_available_models(scope="visible", user=user, db=None)
+    assert [m.deprecated for m in answer] == [True]
+
+
+@pytest.mark.asyncio
+async def test_the_capability_pickers_mark_retirements(monkeypatch, _marking):
+    from app.api.v1 import settings as settings_api
+    from app.api.v1.schemas.settings import AvailableModelItem
+
+    async def _listed(*_a, **_kw):
+        return [AvailableModelItem(**_CHAT)]
+
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai_enabled)
+    monkeypatch.setattr(settings_api, "_list_models_by_capability", _listed)
+    answer = await settings_api._models_for_capability(None, "image", SimpleNamespace(id=uuid.uuid4()))
+    assert [m.deprecated for m in answer] == [True]
+
+
+@pytest.mark.asyncio
+async def test_the_evaluation_picker_marks_retirements(monkeypatch, _marking):
+    from app.api.v1 import evaluations as evaluations_api
+
+    async def _models(_db, **_kw):
+        return [dict(_CHAT)]
+
+    async def _groups(*_a):
+        return []
+
+    async def _evaluation(*_a, **_kw):
+        return SimpleNamespace()
+
+    async def _routing(*_a):
+        return None
+
+    monkeypatch.setattr("app.llm.router.get_available_models", _models)
+    monkeypatch.setattr(evaluations_api, "get_user_group_ids", _groups)
+    monkeypatch.setattr(evaluations_api, "_get_user_evaluation", _evaluation)
+    monkeypatch.setattr("app.services.evaluation_engine.owner_model_routing", _routing)
+    monkeypatch.setattr("app.services.evaluation_engine.evaluation_owner_id", lambda _e: uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4(), email="a@example.com", is_admin=True)
+    answer = await evaluations_api.list_evaluation_available_models(str(uuid.uuid4()), user=user, db=None)
+    assert [m.deprecated for m in answer] == [True]

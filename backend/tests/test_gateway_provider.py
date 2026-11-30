@@ -6,6 +6,7 @@ round-trips against an httpx MockTransport — no network, no gateway needed.
 Mirrors the style of test_xtm_auth_smoke.py (real production modules).
 """
 
+import asyncio
 import json
 import uuid
 
@@ -1994,6 +1995,47 @@ class TestModelRetirements:
         from app.llm.base import BaseLLMProvider
 
         assert not BaseLLMProvider.reports_retirements and FiligranGatewayProvider.reports_retirements
+
+    @pytest.mark.asyncio
+    async def test_an_out_of_range_date_drops_the_date_not_the_listing(self):
+        provider = _listing_provider(
+            {"id": "a", "types": ["chat"], "deprecated": True, "retires_at": "0001-01-01T00:00:00+01:00"},
+            {"id": "b", "types": ["chat"], "deprecated": True, "retires_at": "9999-12-31T23:00:00-05:00"},
+        )
+        assert await provider.model_retirements() == {"a": ModelRetirement(None, None), "b": ModelRetirement(None, None)}
+        assert await provider.list_models() == ["a", "b"]
+
+    @staticmethod
+    def _slow(listed: list, delay: float) -> FiligranGatewayProvider:
+        data = [{"id": "gpt-5", "object": "model", "owned_by": "openai", "types": ["chat"], "deprecated": True}]
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            listed.append(request)
+            await asyncio.sleep(delay)
+            return httpx.Response(200, json={"object": "list", "data": data})
+
+        set_llm_caller(USER_ID, EMAIL)
+        return _mock_provider(handler)
+
+    @pytest.mark.asyncio
+    async def test_a_reader_that_gives_up_leaves_the_listing_to_finish(self):
+        """A picker's own deadline never cancels the shared refresh: the next read is served from it."""
+        listed: list = []
+        provider = self._slow(listed, 0.2)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await provider.model_retirements()
+        await asyncio.sleep(0.4)
+        assert "gpt-5" in await provider.model_retirements()
+        assert len(listed) == 1
+
+    @pytest.mark.asyncio
+    async def test_readers_of_a_first_listing_wait_for_it(self):
+        listed: list = []
+        provider = self._slow(listed, 0.05)
+        first, second = await asyncio.gather(provider.model_retirements(), provider.model_retirements())
+        assert "gpt-5" in first and "gpt-5" in second
+        assert len(listed) == 1
 
 
 class TestImageFallsBackToTheGatewayDefault:

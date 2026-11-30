@@ -30,6 +30,7 @@ failover wrapper keep working unchanged. Do not store per-user state here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -310,6 +311,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         self._listed_defaults: dict[str, str] = {}
         self._listed_retirements: dict[str, ModelRetirement] = {}
         self._listed_defaults_until = 0.0
+        # The refresh in flight (:meth:`_read_stale_listing`), and whether any listing was read yet.
+        self._listing_refresh: asyncio.Task | None = None
+        self._listing_read = False
         # Per model: the ElevenLabs account's voices (``GET /v1/audio/voices``) and when they were read,
         # and a failed read's message until it is tried again.
         self._account_voices: dict[str, tuple[float, list[Voice]]] = {}
@@ -406,6 +410,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         }
         self._image_edit_masks = edit_masks
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
+        self._listing_read = True
         return out
 
     async def marked_default_model(self, kind: str) -> str | None:
@@ -424,15 +429,26 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _read_stale_listing(self) -> None:
         """List the models again once the last listing is stale.
 
-        While one is read, or after one failed, the last listing answers: one at a time,
-        retried after the miss TTL.
+        While one is read, or after one failed, the last listing answers: one at a time, retried
+        after the miss TTL. Only before any listing was read does a caller wait for one in flight.
+        The refresh is a task, shielded: a caller giving up on its own deadline never cancels it.
         """
-        if self._listed_defaults_until <= time.monotonic():
+        refresh = self._listing_refresh
+        if refresh is None and self._listed_defaults_until <= time.monotonic():
             self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
-            try:
-                await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
-            except RuntimeError as exc:
-                logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
+            refresh = self._listing_refresh = asyncio.create_task(self._refresh_listing())
+        elif refresh is None or self._listing_read:
+            return
+        await asyncio.shield(refresh)
+
+    async def _refresh_listing(self) -> None:
+        try:
+            await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
+        except Exception as exc:
+            # Nobody may be awaiting it: a failure is logged here, never left on the task.
+            logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
+        finally:
+            self._listing_refresh = None
 
     async def list_models(self) -> list[str]:
         """Chat models only (the reasoning picker + chat routing)."""
@@ -865,12 +881,11 @@ def _listed_model(entry: Any, owner: str) -> GatewayModel:
     """A ``/v1/models`` entry; a lifecycle field of the wrong shape is dropped, never an error."""
     try:
         when = datetime.fromisoformat(getattr(entry, "retires_at", None))
-    except (TypeError, ValueError):
-        retires_at = None
-    else:
         # Normalised to RFC 3339 UTC: ``fromisoformat`` takes forms a browser's ``Date`` does not.
         when = when if when.tzinfo else when.replace(tzinfo=UTC)
         retires_at = when.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    except (TypeError, ValueError, OverflowError):
+        retires_at = None
     replacement = getattr(entry, "replacement", None)
     return GatewayModel(
         entry.id,
