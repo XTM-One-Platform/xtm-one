@@ -210,10 +210,12 @@ from app.services.fleet_views import (
     case_runs,
     fleet_automation_counts,
     fleet_card_facts,
+    fleet_reset_at,
     fleet_run_stats,
     fleet_tree,
     home_member_ids,
     recent_runs,
+    runs_since_reset,
 )
 from app.services.fleets import (
     MAX_SCOPE_ORGANIZATIONS,
@@ -447,6 +449,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
                 fleet_paused=facts[f.id].automations.fleet_paused,
             ),
             last_run_at=_iso(facts[f.id].last_run_at),
+            reset_at=_iso(fleet_reset_at(f)),
             health_starts=_health_starts(facts[f.id].health_starts),
             created_at=f.created_at.isoformat() if f.created_at else "",
             updated_at=f.updated_at.isoformat() if f.updated_at else "",
@@ -2963,7 +2966,9 @@ async def get_fleet_health(
     names = await _visible_agent_names(db, user, [m.agent_id for m in members], user_group_ids)
     automations = await fleet_automation_counts(db, fleet)
     # The About KPI row's 30-day figures (#10123): reads only, no run, no quota.
-    stats = await fleet_run_stats(db, [m.agent_id for m in members], run_scope=run_visible_filter(user.id))
+    stats = await fleet_run_stats(
+        db, [m.agent_id for m in members], run_scope=runs_since_reset(fleet, run_visible_filter(user.id))
+    )
     from app.services.coordination_scope import fleet_shared_states_clause
     from app.services.shared_state import visible_shared_state_hygiene_counts
 
