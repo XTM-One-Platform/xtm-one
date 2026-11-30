@@ -422,6 +422,8 @@ async def case_read_extra(
             fixed_version=case.fixed_version,
             # The running versions OpenCTI places as affected or not (#1783), never a range.
             affected=matching.affected_from_outcomes(rendered.get("issues")),
+            # A conclusive exposure validation is the proof the card names (#3245).
+            validations=getattr(case, "validations", None),
         )
         if case.remediation_kind == "upgrade"
         else None
