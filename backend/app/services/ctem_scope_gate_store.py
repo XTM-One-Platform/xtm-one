@@ -345,7 +345,9 @@ async def _supporting_rows(db: AsyncSession, row: CtemSignal, key: str) -> tuple
         return hit
     refs, keys, keys_only = await _reach_inputs(db, row)
     index = await _supporting_index(db, row.organization_id, key, refs)
-    rows = index.supporting(refs, keys, key, keys_only=keys_only)
+    # #3198: on a threat path a one-word label never supports a multi-word title by one of its words.
+    threat = facts_of(row).trigger_path in gate.THREAT_PATHS
+    rows = index.supporting(refs, keys, key, keys_only=keys_only, titles_by_word=not threat)
     truncated = bool(index.truncated)
     _supporting_keep(cache_key, rows, truncated)
     return rows, truncated

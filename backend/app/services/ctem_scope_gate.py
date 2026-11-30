@@ -817,10 +817,13 @@ def resolve(
         _resolve_repositories(profile, software, out)
     if primary_assets is not None:
         refs = list(dict.fromkeys([*software, *out.products]))
+        # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
+        # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
+        by_word = facts.trigger_path not in THREAT_PATHS
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None
+            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None, titles_by_word=by_word
         )
-        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow)
+        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow, titles_by_word=by_word)
     if out.products and not narrow:
         names = {p.lower() for p in out.products}
         for asset in profile.assets_exposure:
@@ -1318,6 +1321,17 @@ def decide(
             "version not verified: the threat matched inventory software by name only, no running product proven",
             code="version_not_verified",
             params={"assets": assets, "kind": "name_only_threat_reach"},
+        )
+    if threat_path and unproven_reach and not proven and confidence == "low" and resolution.primary_assets:
+        # #3198: no hop is version verified and the subject and its evidence name no asset, group,
+        # primary asset or repository: a threat whose software list only meets products present
+        # somewhere (``vendor_product`` hops on presence alone) is a candidate, never a case.
+        assets = len({h["asset"] for h in resolution.primary_assets if not h.get("family_only")})
+        return done(
+            "to_validate",
+            "version not verified: the threat matched inventory software with no running version proven",
+            code="version_not_verified",
+            params={"assets": max(1, assets), "kind": "unverified_threat_reach"},
         )
     checks: list[dict[str, Any]] = record["policy_checks"]
 
