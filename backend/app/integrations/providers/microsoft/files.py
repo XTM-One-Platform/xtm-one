@@ -790,7 +790,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         return drive_base, err
 
     async def upload_microsoft_drive_file(
-        file_id: str,
+        file_id: str = "",
         folder: str = "",
         filename: str = "",
         site_id: str = "",
@@ -1369,7 +1369,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
     async def send_microsoft_chat_file(
         chat_id: str,
-        file_id: str,
+        file_id: str = "",
         message: str = "",
         file_context: FileContext | None = None,
     ) -> str:
@@ -1459,7 +1459,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     async def send_microsoft_channel_file(
         team_id: str,
         channel_id: str,
-        file_id: str,
+        file_id: str = "",
         message: str = "",
         reply_to_message_id: str = "",
         file_context: FileContext | None = None,
@@ -1807,7 +1807,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             name="upload_microsoft_drive_file",
             description=(
                 "Upload a REAL file (attached to or generated in this "
-                "conversation — pass its file_id) to the signed-in user's "
+                "conversation — pass its file_id, or workspace_path for a "
+                "file of the sandbox workspace) to the signed-in user's "
                 "OneDrive, or to a SharePoint site's document library when "
                 "site_id is given. Returns the file's web URL. To put a file "
                 "directly into a Teams conversation, prefer "
@@ -1836,10 +1837,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "Optional SharePoint site - its ID from list_microsoft_sharepoint_sites, the path form 'hostname:/sites/name', or its URL ('https://hostname/sites/name'): upload into that site's default document library instead of OneDrive",
                     },
                 },
-                "required": ["file_id"],
+                "required": [],
             },
             source="integration:microsoft",
             priority=2,
+            workspace_files=("file_id",),
         ),
         ToolDefinition(
             name="add_microsoft_document_comments",
@@ -2014,7 +2016,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "message posted) and attached to a chat message as a native "
                 "Teams file card. The answer names where the file lives and "
                 "who can open it. Pass the file_id of a file "
-                "attached to or generated in this conversation. Use list_chats "
+                "attached to or generated in this conversation, or "
+                "workspace_path for a sandbox workspace file. Use list_chats "
                 "to find the chat_id."
             ),
             input_schema={
@@ -2034,10 +2037,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "Optional message (Markdown) sent with the file",
                     },
                 },
-                "required": ["chat_id", "file_id"],
+                "required": ["chat_id"],
             },
             source="integration:microsoft",
             priority=2,
+            workspace_files=("file_id",),
         ),
         ToolDefinition(
             name="send_microsoft_channel_file",
@@ -2048,7 +2052,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "native Teams file card, as a new post or as a reply in a "
                 "thread (reply_to_message_id). Pass the file_id of a file "
                 "attached to or generated in this conversation (an exported "
-                "deck, a report). Returns the link to the message and the "
+                "deck, a report), or workspace_path for a sandbox workspace "
+                "file. Returns the link to the message and the "
                 "file's SharePoint links."
             ),
             input_schema={
@@ -2071,10 +2076,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "Optional ID of the channel message to reply to (the file is posted in its thread)",
                     },
                 },
-                "required": ["team_id", "channel_id", "file_id"],
+                "required": ["team_id", "channel_id"],
             },
             source="integration:microsoft",
             priority=2,
+            workspace_files=("file_id",),
         ),
         ToolDefinition(
             name="search_microsoft_files",
