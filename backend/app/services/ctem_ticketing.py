@@ -1497,6 +1497,8 @@ async def relink_ticket(
     key: str = "",
     base_url: str = "",
     now: datetime | None = None,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
@@ -1506,7 +1508,10 @@ async def relink_ticket(
     the managed ticket is retired and :func:`ensure_ticket` opens a new one, its
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
-    ticket; a linked ticket is taken on any case.
+    ticket; a linked ticket is taken on any case. A recreate opens a ticket as
+    :func:`sync_case` does: unless *by_person*, ``create_on`` and
+    ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
+    so a refusal keeps it; the new ticket carries *preconditions* (#2947).
     """
     now = now or datetime.now(UTC)
     current = managed_ticket(case)
@@ -1552,8 +1557,14 @@ async def relink_ticket(
         return SyncOutcome(
             notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
         )
+    if not by_person:
+        refused = creation_refusal(case, sync) or await cap_refusal(db, case, sync, integration=integration, now=now)
+        if refused:
+            return SyncOutcome(notes=[refused["reason"]], refused=refused)
     retire_ticket(case, current, now, reason="a new ticket was asked")
-    outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+    outcome = await ensure_ticket(
+        db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+    )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
     outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
@@ -1608,6 +1619,8 @@ async def sync_one(
             key=relink_key,
             base_url=base_url,
             now=now,
+            by_person=by_person,
+            preconditions=preconditions,
         )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:

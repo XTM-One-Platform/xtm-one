@@ -1484,10 +1484,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
-                # #2901: create_on binds an agent's create, unless a person answered the case's Mobilize decision.
-                by_person = bool(create) and await ctem_ticketing.mobilize_answered(db, shown[0].id)
-                # #2947: the chosen option's preconditions go into the ticket the create opens.
-                preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if create else []
+                # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
+                # the case's Mobilize decision.
+                opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
+                by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
+                # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
+                preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],

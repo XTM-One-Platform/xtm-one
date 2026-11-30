@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_ticketing as tk
+from app.services.organization_context import TicketingSync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
 
@@ -174,3 +175,58 @@ async def test_a_failed_recreate_reads_pending_never_created() -> None:
     outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
     assert outcome.action == "pending" and outcome.error and not outcome.created
     assert "pending" in tk.RELINK_DONE and set(tk.RELINK_REFUSALS) >= {"key_unreadable", "case_not_open"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sync", "code"),
+    [
+        (TicketingSync(create_on="manual"), tk.REFUSED_MANUAL),
+        (TicketingSync(create_on="mobilize_p1"), tk.REFUSED_SEVERITY),
+    ],
+)
+async def test_an_agent_recreate_follows_create_on_and_keeps_the_old_ticket(sync: Any, code: str) -> None:
+    """An agent's recreate opens a ticket as sync_case does: create_on refuses it before the old one is retired."""
+    case, adapter = await _case_with_deleted_ticket()
+    case.severity = "P2"
+    before = [dict(t) for t in case.tickets]
+
+    outcome = await tk.relink_ticket(FakeSession(), case, adapter, sync, integration="i", now=NOW)
+
+    assert outcome.action == "none" and outcome.refused["code"] == code and adapter.created == 1
+    assert case.tickets == before and not tk.is_retired(tk.managed_ticket(case))
+    # A person (the case page, or an answered Mobilize decision) opens it whatever create_on says.
+    by_person = await tk.relink_ticket(FakeSession(), case, adapter, sync, integration="i", now=NOW, by_person=True)
+    assert by_person.action == "created" and adapter.created == 2
+
+
+@pytest.mark.asyncio
+async def test_an_agent_recreate_stops_at_the_daily_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    case, adapter = await _case_with_deleted_ticket()
+
+    async def _opened(*_: Any) -> int:
+        return 3
+
+    monkeypatch.setattr(tk, "tickets_opened_since", _opened)
+    outcome = await tk.relink_ticket(
+        FakeSession(), case, adapter, TicketingSync(max_tickets_per_day=3), integration="i", now=NOW
+    )
+    assert outcome.action == "none" and outcome.refused["code"] == tk.REFUSED_DAILY_CAP and adapter.created == 1
+    assert not tk.is_retired(tk.managed_ticket(case))
+
+
+@pytest.mark.asyncio
+async def test_a_recreate_carries_the_chosen_option_preconditions() -> None:
+    case, adapter = await _case_with_deleted_ticket()
+    drafts: list[Any] = []
+    create = adapter.create
+
+    async def _create(draft: Any) -> Any:
+        drafts.append(draft)
+        return await create(draft)
+
+    adapter.create = _create  # type: ignore[method-assign]
+    await tk.relink_ticket(
+        FakeSession(), case, adapter, SYNC, integration="i", now=NOW, preconditions=["take a backup first"]
+    )
+    assert drafts and "take a backup first" in drafts[-1].description

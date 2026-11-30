@@ -978,6 +978,9 @@ async def relink_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
+        # A person's action on the case page: create_on and the daily cap bind an agent's ticket only (#2901).
+        by_person=True,
+        preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),
     )
     if not answer.get("connected"):
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
