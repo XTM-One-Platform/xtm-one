@@ -64,7 +64,7 @@ RUNNER_CAPABILITIES: tuple[str, ...] = (
     "computer_action",  # mouse / keyboard synthesis (move, click, drag, scroll, type, key)
     "run_shell",  # execute a shell command
     "file_ops",  # read_file / write_file / list_dir
-    "browser_control",  # drive a real, authenticated local browser
+    "browser_control",  # drive a real local browser (the runner's own, or its user's)
 )
 
 # Command kind -> capability it requires (host_facts requires none).

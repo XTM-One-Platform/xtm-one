@@ -98,7 +98,8 @@ enum Cmd {
         /// Friendly machine name (defaults to the hostname).
         #[arg(long)]
         name: Option<String>,
-        /// CDP endpoint for real-browser control.
+        /// DevTools URL of a browser you start yourself, for the runner to
+        /// attach to. Without it the runner launches a browser of its own.
         #[arg(long)]
         cdp_url: Option<String>,
     },
@@ -360,7 +361,11 @@ async fn cmd_run() -> Result<()> {
     });
 
     // Headless installs keep the bare-binary self-update path.
-    let restart = daemon::serve(config, token, shutdown_tx, StatusReporter::noop(), true).await?;
+    let served = daemon::serve(config, token, shutdown_tx, StatusReporter::noop(), true).await;
+    // The browser the runner launched, if one still runs, ends with the runner.
+    #[cfg(feature = "browser")]
+    capabilities::managed_browser::end_all_now();
+    let restart = served?;
     if restart {
         return reexec();
     }
@@ -391,6 +396,11 @@ async fn cmd_status() -> Result<()> {
     println!("  runner id:  {}", config.runner_id);
     println!("  platform:   {}", config.platform);
     println!("  cdp url:    {}", config.cdp_url);
+    if config.attaches_browser() {
+        println!("  browser:    attaches to the cdp url");
+    } else {
+        println!("  browser:    launches its own (own profile, no DevTools port)");
+    }
     println!(
         "  config dir: {}",
         RunnerConfig::config_dir()

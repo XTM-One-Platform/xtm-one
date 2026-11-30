@@ -106,6 +106,9 @@ pub async fn run(opts: EnrollOptions) -> Result<RunnerConfig> {
         platform,
         heartbeat_interval_seconds: resp.heartbeat_interval_seconds.unwrap_or(30),
         long_poll_timeout_seconds: resp.long_poll_timeout_seconds.unwrap_or(25),
+        // A CDP URL given at enrollment is the choice of a browser the person
+        // starts: attach to it. Without one, the runner launches its own.
+        attach_browser: Some(opts.cdp_url.is_some()),
         cdp_url: opts
             .cdp_url
             .unwrap_or_else(|| "http://127.0.0.1:9222".to_string()),

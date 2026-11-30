@@ -10,6 +10,7 @@
     "allow-unenroll",
     "allow-set-auto-update",
     "allow-set-cdp-url",
+    "allow-set-attach-browser",
     "allow-set-autostart",
     "allow-open-instance",
     "allow-open-chat",

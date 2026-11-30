@@ -108,7 +108,7 @@ function ValueProps() {
     {
       icon: TerminalSquare,
       title: t_i18n("An assistant that can act on your machine"),
-      text: t_i18n("Run commands, read and edit files, take screenshots, drive your signed-in browser - on this machine, from the chat, with approvals inline."),
+      text: t_i18n("Run commands, read and edit files, take screenshots, drive a browser - on this machine, from the chat, with approvals inline."),
     },
     {
       icon: ShieldCheck,

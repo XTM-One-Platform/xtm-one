@@ -29,10 +29,11 @@ resolver from here, so the dependency only ever points one way.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import case, select
 
@@ -109,6 +110,55 @@ def runner_version_below(current: str | None, minimum: str | None) -> bool:
 # ignores ``background`` and runs the command in the foreground, and rejects
 # the ``shell_job`` command kind.
 SHELL_JOBS_MIN_RUNNER_VERSION = "1.261103.10467"
+
+
+# What a runner build supports beyond its command kinds, as it lists them in
+# its host facts (``runner_features``). A build older than a feature does not
+# list it, so the platform never offers that feature to it.
+#: The runner opens its own browser for ``browser_control``, ends it on the
+#: ``close`` action and when a command of another task comes (``task``).
+RUNNER_FEATURE_BROWSER_CLOSE = "browser_close"
+
+
+def runner_has_feature(runner: Runner, feature: str) -> bool:
+    """Whether the runner's build lists ``feature`` in its host facts."""
+    facts = runner.host_facts if isinstance(runner.host_facts, dict) else {}
+    features = facts.get("runner_features")
+    return isinstance(features, list) and feature in features
+
+
+#: The payload key naming the task a ``browser_control`` command belongs to.
+BROWSER_TASK_KEY = "task"
+
+
+def with_browser_task(
+    payload: dict,
+    *,
+    assignment_run_id: Any = None,
+    flow_run_id: Any = None,
+    conversation_id: Any = None,
+) -> dict:
+    """A ``browser_control`` payload with the task it belongs to, for delivery.
+
+    The task is the assignment run, the flow run or the conversation the
+    command came from, as an opaque digest. A runner that opened its own
+    browser ends it, and deletes its profile, when a command of another task
+    comes, so a task never drives a browser another one signed in to. A value
+    already in the payload is replaced, never trusted; a command of no task
+    carries none.
+    """
+    out = dict(payload)
+    out.pop(BROWSER_TASK_KEY, None)
+    for scope, value in (
+        ("run", assignment_run_id),
+        ("flow", flow_run_id),
+        ("conversation", conversation_id),
+    ):
+        if value:
+            digest = hashlib.sha256(f"{scope}:{value}".encode()).hexdigest()
+            out[BROWSER_TASK_KEY] = digest[:32]
+            break
+    return out
 
 
 def runner_lacks_shell_jobs(kind: str, payload: dict | None, agent_version: str | None) -> bool:

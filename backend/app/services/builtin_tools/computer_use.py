@@ -15,7 +15,8 @@
 
 The agent-facing half of XTM One Runners. These tools let an agent capture a
 **genuine full desktop** (the audit-evidence use case — real OS clock, taskbar,
-signed-in identity, browser chrome), drive a real authenticated local browser,
+signed-in identity, browser chrome), drive a real local browser (one the runner
+opens on a profile of its own, or one its user started),
 synthesize mouse/keyboard input, run shell commands, and read/write files on an
 enrolled machine.
 
@@ -69,6 +70,7 @@ from app.services.builtin_tool_aliases import RENAMED_BUILTIN_FUNCTIONS
 from app.services.runner_activity import (
     STATUS_AWAITING_APPROVAL,
     STATUS_BUSY,
+    STATUS_COMPLETED,
     STATUS_FAILED,
     STATUS_NOT_APPROVED,
     STATUS_REFUSED,
@@ -89,6 +91,7 @@ from app.services.runner_transport import (
 from app.services.runners import (
     INLINE_TEXT_LIMIT_KEY,
     MAX_INLINE_BYTES_KEY,
+    RUNNER_FEATURE_BROWSER_CLOSE,
     RUNNER_INLINE_TEXT_BYTES,
     SHELL_JOBS_MIN_RUNNER_VERSION,
     authorize_command,
@@ -96,6 +99,7 @@ from app.services.runners import (
     delivery_payload,
     effective_runner_capabilities,
     is_runner_online,
+    runner_has_feature,
     runner_lacks_shell_jobs,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -509,6 +513,26 @@ def build_computer_use_tools(
 
             note_runner_failure(kind, f"refused by the runner's permission policy: {refusal}")
             return f"Refused by the runner's permission policy: {refusal}"
+
+        if (
+            kind == "browser_control"
+            and payload.get("action") == "close"
+            and not runner_has_feature(target, RUNNER_FEATURE_BROWSER_CLOSE)
+        ):
+            # A build older than the browser the runner opens itself drives
+            # the browser its user started: there is nothing of its own to
+            # close, and an unknown action would fail on it.
+            note = (
+                f"Runner '{target.name}' drives a browser its user started (its build "
+                "predates the browser the runner opens itself): there is nothing to "
+                "close, and that browser stays open. Nothing was sent to it."
+            )
+            activity.settle(
+                STATUS_COMPLETED,
+                result={"action": "close", "closed": False, "note": note},
+            )
+            await activity.report()
+            return note
 
         if runner_lacks_shell_jobs(kind, payload, target.agent_version):
             # An older runner would run a background command in the foreground
@@ -1564,11 +1588,13 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="browser_control",
             description=(
-                "Drive a REAL, already-authenticated local browser on a runner "
-                "(not a headless render): navigate, click, type, and screenshot "
-                "the actual browser window with the user's live session and the "
-                "browser chrome visible. Use for audit evidence that must show "
-                "the signed-in account. Requires the 'browser_control' "
+                "Drive a REAL browser window on a runner (not a headless render): "
+                "navigate, click, type, and screenshot the actual browser with its "
+                "live session and the browser chrome visible. By default it is a "
+                "browser the runner opens on a profile of its own, where the user "
+                "signs in when a site needs it; a runner set to attach drives the "
+                "browser the user started instead. Use for audit evidence that "
+                "must show the signed-in account. Requires the 'browser_control' "
                 "capability. The screenshot action returns an inline image plus "
                 "its source_file_id, SHA-256, live page URL/title, and an "
                 "integrity-sidecar JSON for evidence filing. Actions act on one "
@@ -1580,7 +1606,11 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "result as text. click, type and get_content take frame (a CSS "
                 "selector of an iframe); a click or type the top document does not "
                 "match also searches its same-origin iframes. Works on a locked "
-                "session, where computer_action is refused. "
+                "session, where computer_action is refused. close ends the "
+                "browser the runner opened and deletes its profile, with every "
+                "sign-in made there: call it when the task is done. The runner "
+                "also closes it after 10 minutes unused, and when a command of "
+                "another task or conversation comes. "
                 "NOTE: a page screenshot shows the page only — when the evidence "
                 "must show the OS clock/taskbar too, navigate here first, then "
                 "call computer_screenshot for the full desktop."
@@ -1599,6 +1629,7 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                             "list_tabs",
                             "select_tab",
                             "evaluate",
+                            "close",
                         ],
                     },
                     "url": {"type": "string"},

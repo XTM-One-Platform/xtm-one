@@ -38,3 +38,5 @@ pub mod screenshot;
 
 #[cfg(feature = "browser")]
 pub mod browser;
+#[cfg(feature = "browser")]
+pub mod managed_browser;

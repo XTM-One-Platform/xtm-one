@@ -63,6 +63,20 @@ pub struct HostFacts {
     /// can tell the two apart from the facts alone - an empty `monitors` list
     /// is ambiguous (a desktop runner reports that too when capture fails).
     pub runner_flavor: String,
+    /// What this build supports beyond its command kinds. The platform offers
+    /// a feature only to a build that lists it (`runner_has_feature`).
+    pub runner_features: Vec<&'static str>,
+}
+
+/// The features [`HostFacts::runner_features`] lists.
+fn runner_features() -> Vec<&'static str> {
+    // `browser_close`: the runner opens its own browser for browser_control,
+    // ends it on `close` and when a command of another `task` comes.
+    if cfg!(feature = "browser") {
+        vec!["browser_close"]
+    } else {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +133,7 @@ pub async fn collect() -> HostFacts {
         session_type: session_type(),
         runner_version: AGENT_VERSION.to_string(),
         runner_flavor: crate::version::FLAVOR.to_string(),
+        runner_features: runner_features(),
     }
 }
 
@@ -265,8 +280,12 @@ async fn detect_shells() -> serde_json::Map<String, serde_json::Value> {
 }
 
 async fn detect_browsers() -> Vec<BrowserFact> {
-    let mut out = Vec::new();
+    let mut out: Vec<BrowserFact> = Vec::new();
     for candidate in browser_candidates() {
+        // A browser installed both per user and per machine is listed once.
+        if out.iter().any(|known| known.name == candidate.name) {
+            continue;
+        }
         if std::path::Path::new(&candidate.path).exists() {
             let version = candidate.version().await;
             out.push(BrowserFact {
@@ -282,6 +301,23 @@ async fn detect_browsers() -> Vec<BrowserFact> {
         }
     }
     out
+}
+
+/// The Chromium-based browsers the runner can launch for `browser_control`,
+/// in order of preference: the host facts' candidates that are installed.
+/// A snap build is left out: its confinement refuses a profile under the
+/// runner's hidden data folder.
+#[cfg(feature = "browser")]
+pub(crate) fn launchable_browsers() -> Vec<(&'static str, std::path::PathBuf)> {
+    browser_candidates()
+        .into_iter()
+        .filter(|candidate| matches!(candidate.name, "chrome" | "edge" | "chromium"))
+        .map(|candidate| (candidate.name, std::path::PathBuf::from(candidate.path)))
+        .filter(|(_, path)| path.is_file())
+        .filter(|(_, path)| {
+            !std::fs::canonicalize(path).is_ok_and(|real| real.starts_with("/snap/"))
+        })
+        .collect()
 }
 
 struct BrowserCandidate {
@@ -348,6 +384,14 @@ fn browser_candidates() -> Vec<BrowserCandidate> {
         BrowserCandidate {
             name: "chrome",
             path: format!("{pf}\\Google\\Chrome\\Application\\chrome.exe"),
+            profile: Some(format!("{local}\\Google\\Chrome\\User Data\\Default")),
+            win_beacon: Some("HKCU:\\Software\\Google\\Chrome\\BLBeacon"),
+            cli_version: false,
+        },
+        // Installed for the user alone, without administrator rights.
+        BrowserCandidate {
+            name: "chrome",
+            path: format!("{local}\\Google\\Chrome\\Application\\chrome.exe"),
             profile: Some(format!("{local}\\Google\\Chrome\\User Data\\Default")),
             win_beacon: Some("HKCU:\\Software\\Google\\Chrome\\BLBeacon"),
             cli_version: false,
@@ -470,5 +514,18 @@ fn detect_monitors() -> Vec<MonitorFact> {
             })
             .collect(),
         Err(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+
+    #[test]
+    fn a_build_with_browser_control_lists_the_browser_it_opens_itself() {
+        assert_eq!(
+            runner_features().contains(&"browser_close"),
+            cfg!(feature = "browser")
+        );
     }
 }

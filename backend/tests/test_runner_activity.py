@@ -48,6 +48,7 @@ from app.services.runner_activity import (
     sanitize_activity_list,
     sanitize_record,
 )
+from app.services.runners import RUNNER_FEATURE_BROWSER_CLOSE, runner_has_feature, with_browser_task
 from app.tools.base import ToolCall
 from app.tools.tool_events import (
     MAX_TOOL_EVENT_PAYLOAD_CHARS,
@@ -562,9 +563,72 @@ def test_browser_control_sends_the_tab_to_select_and_offers_the_tab_actions(monk
         agent_runner_labels=None,
     )
     schema = {d.name: d for d in defs}["browser_control"].input_schema["properties"]
-    assert {"list_tabs", "select_tab"} <= set(schema["action"]["enum"])
+    assert {"list_tabs", "select_tab", "close"} <= set(schema["action"]["enum"])
     assert "tab_id" in schema
 
+
+def test_close_is_answered_here_for_a_runner_whose_build_has_no_browser_of_its_own(monkeypatch):
+    owner = uuid.uuid4()
+    laptop = _runner(owner, name="SAMUEL-LAPTOP", host_facts={"runner_version": "1.0"})
+    _wire(monkeypatch, [laptop])
+    sent: dict = {}
+
+    async def _dispatch(**kwargs):
+        sent.update(kwargs)
+        return "cmd-1", "pending"
+
+    monkeypatch.setattr(computer_use, "dispatch_command", _dispatch)
+    result, frames = _call(owner, laptop, "browser_control", action="close")
+    assert not result.is_error
+    assert "Nothing was sent to it" in result.content
+    assert sent == {}
+    assert frames[-1]["command"]["status"] == "completed"
+
+
+def test_close_is_sent_to_a_runner_that_opens_its_own_browser(monkeypatch):
+    owner = uuid.uuid4()
+    laptop = _runner(owner, name="SAMUEL-LAPTOP", host_facts={"runner_features": [RUNNER_FEATURE_BROWSER_CLOSE]})
+    closed = {"action": "close", "closed": True, "note": "closed"}
+    _wire(
+        monkeypatch,
+        [laptop],
+        result={
+            "id": "cmd-2",
+            "status": "completed",
+            "result": closed,
+            "error": None,
+            "result_file_id": None,
+            "kind": "browser_control",
+        },
+    )
+    sent: dict = {}
+
+    async def _dispatch(**kwargs):
+        sent.update(kwargs)
+        return "cmd-2", "pending"
+
+    monkeypatch.setattr(computer_use, "dispatch_command", _dispatch)
+    result, _ = _call(owner, laptop, "browser_control", action="close")
+    assert not result.is_error
+    assert sent["payload"] == {"action": "close"}
+
+
+def test_a_delivered_browser_command_names_its_task_and_nothing_else_does():
+    run, conversation = uuid.uuid4(), uuid.uuid4()
+    by_run = with_browser_task({"action": "navigate"}, assignment_run_id=run, conversation_id=conversation)
+    by_conversation = with_browser_task({"action": "navigate"}, conversation_id=conversation)
+    assert by_run["task"] != by_conversation["task"]
+    assert str(run) not in by_run["task"] and len(by_run["task"]) == 32
+    # Stable for one task, so its commands share one browser.
+    assert with_browser_task({}, conversation_id=conversation) == {"task": by_conversation["task"]}
+    # A value the caller put there is never trusted; no task, no key.
+    assert with_browser_task({"action": "close", "task": "forged"}) == {"action": "close"}
+
+
+def test_a_runner_feature_is_read_from_its_host_facts_only():
+    assert runner_has_feature(_runner(None, host_facts={"runner_features": ["browser_close"]}), "browser_close")
+    assert not runner_has_feature(_runner(None, host_facts={"runner_features": "browser_close"}), "browser_close")
+    assert not runner_has_feature(_runner(None, host_facts=None), "browser_close")
 
 # Derived, not a literal: a high-entropy literal next to "SECRET" trips the betterleaks generic-api-key rule.
 _VARIABLE_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "xtm-one-test-runner-variable"))

@@ -298,6 +298,36 @@ pub(crate) async fn kill_tree(_pid: Option<u32>, child: &mut tokio::process::Chi
     let _ = child.start_kill();
 }
 
+/// [`kill_tree`] by pid alone, synchronously: for a process ending, where no
+/// async runtime may run. The process must lead its own group on unix
+/// ([`own_process_group`]).
+#[cfg(all(feature = "browser", unix))]
+pub(crate) fn kill_tree_now(pid: u32) {
+    if let Ok(pgid) = i32::try_from(pid) {
+        // SAFETY: kill(2) with a negative pid signals the process group the
+        // child leads (`process_group(0)` at spawn); it reads no memory.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(all(feature = "browser", windows))]
+pub(crate) fn kill_tree_now(pid: u32) {
+    // taskkill /T ends the process and every process it started.
+    let mut taskkill = std::process::Command::new("taskkill");
+    taskkill
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    agent_core::proc::no_window_std(&mut taskkill);
+    let _ = taskkill.status();
+}
+
+#[cfg(all(feature = "browser", not(any(unix, windows))))]
+pub(crate) fn kill_tree_now(_pid: u32) {}
+
 #[cfg(windows)]
 pub(crate) fn shell_command(command: &str) -> Command {
     let mut cmd = Command::new("powershell");

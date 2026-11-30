@@ -815,7 +815,12 @@ mod tests {
         }))
         .unwrap();
         let api = ApiClient::new(&config, "run-test".into()).unwrap();
-        let executor = Arc::new(Executor::new(String::new(), 120));
+        let executor = Arc::new(Executor::new(
+            crate::config::BrowserTarget::Attach {
+                cdp_url: String::new(),
+            },
+            120,
+        ));
         let (_stop, shutdown) = tokio::sync::watch::channel(false);
         serve_long_poll(&api, &executor, &config, status, stint, refused, shutdown)
             .await

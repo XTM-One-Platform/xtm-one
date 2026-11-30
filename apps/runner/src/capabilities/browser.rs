@@ -15,10 +15,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 //! Real-browser control over the Chrome DevTools Protocol (feature = "browser").
 //!
-//! The runner ATTACHES to an already-running, authenticated browser (Chrome or
-//! Edge started with `--remote-debugging-port`), so the live session - the
-//! signed-in account the auditor wants to see - is the one being driven, not a
-//! throwaway headless profile. The connection is held across commands so a
+//! By default the runner drives a browser it launches itself: a visible Chrome
+//! or Edge window on a new, empty profile of its own, reached over a pipe, and
+//! ended with its profile on `close`, when left unused or when the runner stops
+//! ([`super::managed_browser`]). The person signs in there when a task needs a
+//! session. A runner set to attach (`attach_browser`) drives instead a browser
+//! the person started with a DevTools endpoint at the configured CDP URL, and
+//! never closes it. Either way the connection is held across commands so a
 //! `navigate` then `screenshot` then `click` sequence operates on the same tab.
 //!
 //! The connection survives what a user does in that browser: a message
@@ -45,13 +48,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! full-desktop `screenshot` capability is the authoritative path; this tool is
 //! for driving the page and capturing its content.
 
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use chromiumoxide::cdp::browser_protocol::target::TargetId;
+use chromiumoxide::cdp::browser_protocol::target::{GetTargetsParams, TargetId, TargetInfo};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
 use chromiumoxide::error::{CdpError, ChannelError};
 use chromiumoxide::layout::Point;
@@ -61,7 +65,10 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
+use crate::capabilities::managed_browser::{self, Launched, Profiles, IDLE_CLOSE, LAUNCH_TIMEOUT};
+use crate::config::BrowserTarget;
 use crate::protocol::{CommandOutcome, FilePart};
 
 /// How long a tab fetched from the browser may take to be attached by the CDP
@@ -147,15 +154,32 @@ const FRAME_CONTENT_JS: &str = r#"(() => {
   return { ok: true, content: doc.documentElement ? doc.documentElement.outerHTML : '' };
 })()"#;
 
-const UNREACHABLE_ADVICE: &str = "Start Chrome or Edge with --remote-debugging-port=9222 \
-     and its own --user-data-dir (recent versions ignore the port on the default \
-     profile, and a launch while the browser already runs hands off to it and \
-     exits), sign in once in that profile and keep it running.";
+/// What an attaching runner says when the person's browser does not answer.
+/// It speaks to the person, who chose to attach: it never sends the agent
+/// after a browser to start.
+const UNREACHABLE_ADVICE: &str = "This runner is set to drive a browser you started \
+     (\"Use a browser I started\" in the app's settings; `attach_browser` in a headless \
+     runner's config.json): start that browser as you set it up, or turn the setting off \
+     so the runner launches a browser of its own.";
+
+/// How often an unused browser the runner launched is checked for
+/// [`IDLE_CLOSE`].
+const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// How long a browser the runner launched may take to answer `close`.
+const CLOSE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Holds the live CDP connection and the tab it drives across commands.
-#[derive(Default)]
 pub struct BrowserController {
-    inner: Mutex<State>,
+    inner: Arc<Mutex<State>>,
+    target: Target,
+}
+
+/// The browser the controller drives.
+enum Target {
+    /// One it launches, each time on a new profile under these.
+    Managed(Profiles),
+    /// One the person started, at this DevTools URL.
+    Attach(String),
 }
 
 #[derive(Default)]
@@ -164,6 +188,19 @@ struct State {
     /// The tab being driven (its CDP target id), kept across a reconnect so the
     /// new session re-attaches to it while it is open.
     tab: Option<String>,
+    /// When the last command came, or the person last moved in the window
+    /// (a tab's address or title changed), for [`IDLE_CLOSE`].
+    last_used: Option<Instant>,
+    /// The tabs as the idle watch last saw them, to notice the person's moves.
+    seen_tabs: Vec<Tab>,
+    /// Whether the task closing an unused launched browser runs.
+    watching_idle: bool,
+    /// The task (`task` of the payload) the launched browser serves: a command
+    /// of another one ends it first.
+    task: Option<String>,
+    /// Why the launched browser ended on its own, until the next command says
+    /// so (it would otherwise run in a new, blank browser unawares).
+    ended: Option<&'static str>,
 }
 
 struct Session {
@@ -172,6 +209,10 @@ struct Session {
     browser: Browser,
     page: Page,
     handler: HandlerTask,
+    /// The browser the runner launched for this session; `None` when attached
+    /// to the person's. Dropped last: the browser is killed and its profile
+    /// removed once the connection to it is gone.
+    launched: Option<Launched>,
 }
 
 /// The task polling the CDP handler. It owns the WebSocket, so a session that
@@ -194,7 +235,7 @@ enum Lost {
 }
 
 /// One open page tab, as the DevTools HTTP endpoint lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Tab {
     id: String,
     title: String,
@@ -202,28 +243,50 @@ struct Tab {
 }
 
 impl BrowserController {
-    pub fn new() -> Self {
-        Self::default()
+    /// A controller for `target`. The profiles a previous run left behind are
+    /// removed when the daemon starts, whatever the target (`daemon::serve`).
+    pub fn new(target: BrowserTarget) -> Self {
+        let target = match target {
+            BrowserTarget::Managed { profiles_dir } => Target::Managed(Profiles::new(profiles_dir)),
+            BrowserTarget::Attach { cdp_url } => Target::Attach(cdp_url),
+        };
+        Self {
+            inner: Arc::default(),
+            target,
+        }
     }
 
-    pub async fn execute(&self, cdp_url: &str, payload: &Value) -> CommandOutcome {
-        match self.execute_inner(cdp_url, payload).await {
+    pub async fn execute(&self, payload: &Value) -> CommandOutcome {
+        match self.execute_inner(payload).await {
             Ok(outcome) => outcome,
             Err(err) => CommandOutcome::failed(format!("browser_control failed: {err:#}")),
         }
     }
 
-    async fn execute_inner(&self, cdp_url: &str, payload: &Value) -> Result<CommandOutcome> {
+    async fn execute_inner(&self, payload: &Value) -> Result<CommandOutcome> {
         let action = payload
             .get("action")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow!("missing 'action'"))?;
 
         let mut state = self.inner.lock().await;
-        if action == "list_tabs" {
-            return list_tabs(cdp_url, state.tab.as_deref()).await;
+        state.last_used = Some(Instant::now());
+        let managed = matches!(self.target, Target::Managed(_));
+        if action == "close" {
+            state.ended = None;
+            let closed = end_session(&mut state).await;
+            return Ok(CommandOutcome::completed(close_result(managed, closed)));
         }
-        match run(&mut state, cdp_url, action, payload).await {
+        if managed {
+            self.before_managed_command(&mut state, action, payload)
+                .await?;
+        }
+        let outcome = if action == "list_tabs" {
+            list_tabs(&mut state, &self.target).await
+        } else {
+            run(&mut state, &self.target, action, payload).await
+        };
+        match outcome {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
                 let Some(lost) = connection_loss(&err) else {
@@ -231,6 +294,15 @@ impl BrowserController {
                 };
                 // The session is dead: the next attempt reconnects and re-attaches.
                 state.session = None;
+                if matches!(self.target, Target::Managed(_)) {
+                    // Its browser is gone with it: a retry would run in a new,
+                    // blank browser, without the pages and sign-ins of this one.
+                    return Err(err.context(format!(
+                        "the browser the runner launched closed while '{action}' ran (its \
+                         window was closed, or it stopped); the next command opens a new \
+                         one, without the earlier pages and sign-ins"
+                    )));
+                }
                 if !retry_after_reconnect(action, lost) {
                     return Err(err.context(format!(
                         "the browser connection dropped while '{action}' ran; it was not \
@@ -242,24 +314,152 @@ impl BrowserController {
                     "browser_control: the CDP connection was lost ({err:#}); reconnecting \
                      and running '{action}' again"
                 );
-                run(&mut state, cdp_url, action, payload)
+                run(&mut state, &self.target, action, payload)
                     .await
                     .context("after reconnecting to the browser")
             }
         }
     }
+
+    /// What comes before a command for a browser the runner launches:
+    ///
+    /// - a command of another task ends the browser of the previous one, with
+    ///   its profile, so a task never drives what another one signed in to;
+    /// - a browser that ended on its own (its window closed, it stopped, it
+    ///   sat unused) is reported once to the command that would otherwise run
+    ///   in a new, blank browser unawares (`navigate` and `list_tabs` start
+    ///   again);
+    /// - the idle watch starts, before the command can be cut short.
+    async fn before_managed_command(
+        &self,
+        state: &mut State,
+        action: &str,
+        payload: &Value,
+    ) -> Result<()> {
+        let task = payload
+            .get("task")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if task.is_some() && task != state.task {
+            if state.session.is_some() {
+                tracing::info!(
+                    "browser_control: a command of another task came; closing the browser \
+                     of the previous one"
+                );
+                end_session(state).await;
+            }
+            state.ended = None;
+            state.task = task;
+        }
+        if state.session.as_mut().is_some_and(Session::ended) {
+            state.session = None;
+            state.tab = None;
+            state.ended = Some("its window was closed, or it stopped");
+        }
+        self.watch_idle(state);
+        if let Some(reason) = state.ended.take() {
+            if !matches!(action, "navigate" | "list_tabs") {
+                return Err(anyhow!(
+                    "the browser the runner launched was closed ({reason}): its pages and \
+                     sign-ins are gone. Navigate to a page to open a new one."
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Start the task that ends a launched browser left unused for
+    /// [`IDLE_CLOSE`]. It holds the state weakly: it ends with the controller,
+    /// whose drop ends the browser.
+    fn watch_idle(&self, state: &mut State) {
+        if state.watching_idle {
+            return;
+        }
+        state.watching_idle = true;
+        tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
+    }
+}
+
+/// End the launched browser once nothing happened for [`IDLE_CLOSE`]: no
+/// command, and no move of the person in its window (a tab's address or title
+/// changing: a sign-in going through its pages).
+async fn close_when_idle(state: Weak<Mutex<State>>) {
+    loop {
+        tokio::time::sleep(IDLE_CHECK).await;
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        let mut state = state.lock().await;
+        let Some(session) = state.session.as_ref() else {
+            state.watching_idle = false;
+            return;
+        };
+        let tabs = tokio::time::timeout(IDLE_CHECK, launched_tabs(&session.browser)).await;
+        if let Ok(Ok(tabs)) = tabs {
+            if tabs != state.seen_tabs {
+                state.seen_tabs = tabs;
+                state.last_used = Some(Instant::now());
+            }
+        }
+        if state
+            .last_used
+            .is_some_and(|used| used.elapsed() >= IDLE_CLOSE)
+        {
+            tracing::info!(
+                "browser_control: closing the browser the runner launched, unused for {} min",
+                IDLE_CLOSE.as_secs() / 60
+            );
+            end_session(&mut state).await;
+            state.ended = Some("it sat unused for 10 minutes");
+            state.watching_idle = false;
+            return;
+        }
+    }
+}
+
+/// End the session. A browser the runner launched is asked to close, then
+/// ended and its profile removed: answers whether its profile is gone, `None`
+/// when none was open. A browser the person started is never closed: only the
+/// connection to it is dropped.
+async fn end_session(state: &mut State) -> Option<bool> {
+    state.tab = None;
+    state.seen_tabs.clear();
+    let mut session = state.session.take()?;
+    let launched = session.launched.take()?;
+    let _ = tokio::time::timeout(CLOSE_REQUEST_TIMEOUT, session.browser.close()).await;
+    drop(session);
+    Some(launched.end().await)
+}
+
+/// The answer to `close`: `launched` whether the runner drives a browser of its
+/// own, `ended` what [`end_session`] answered.
+fn close_result(launched: bool, ended: Option<bool>) -> Value {
+    let note = match (launched, ended) {
+        (true, Some(true)) => "the browser the runner launched is closed and its profile deleted",
+        (true, Some(false)) => {
+            "the browser the runner launched is closed; its profile could not be deleted yet \
+             and is removed when the runner next starts"
+        }
+        (true, None) => "no browser launched by the runner was open",
+        (false, _) => {
+            "the runner drives a browser the person started: only the connection to it was \
+             closed, the browser stays open"
+        }
+    };
+    let closed = launched && ended.is_some();
+    json!({ "action": "close", "closed": closed, "note": note })
 }
 
 async fn run(
     state: &mut State,
-    cdp_url: &str,
+    target: &Target,
     action: &str,
     payload: &Value,
 ) -> Result<CommandOutcome> {
     if action == "select_tab" {
-        return select_tab(state, cdp_url, payload).await;
+        return select_tab(state, target, payload).await;
     }
-    let session = attach(state, cdp_url).await?;
+    let session = attach(state, target).await?;
 
     match action {
         "navigate" => {
@@ -643,16 +843,17 @@ async fn frame_content(page: &Page, frame: &str) -> Result<String> {
 ///
 /// Reconnects when there is no session or its CDP handler ended (the
 /// connection closed), and re-attaches when the driven tab was closed: to the
-/// same tab while it is open, else to the browser's active tab.
-async fn attach<'a>(state: &'a mut State, cdp_url: &str) -> Result<&'a mut Session> {
-    if state
-        .session
-        .as_ref()
-        .is_some_and(|session| session.handler.0.is_finished())
-    {
+/// same tab while it is open, else to the browser's active tab. A runner that
+/// launches its own browser launches one when none runs.
+async fn attach<'a>(state: &'a mut State, target: &Target) -> Result<&'a mut Session> {
+    if state.session.as_mut().is_some_and(Session::ended) {
         tracing::warn!("browser_control: the CDP connection had ended; reconnecting");
         state.session = None;
     }
+    let cdp_url = match target {
+        Target::Managed(profiles) => return attach_launched(state, profiles).await,
+        Target::Attach(cdp_url) => cdp_url,
+    };
     let tabs = open_tabs(cdp_url).await?;
     let wanted = choose_tab(&tabs, state.tab.as_deref()).map(|tab| tab.id.clone());
     let session = match state.session.take() {
@@ -668,12 +869,99 @@ async fn attach<'a>(state: &'a mut State, cdp_url: &str) -> Result<&'a mut Sessi
     Ok(state.session.insert(session))
 }
 
+/// [`attach`] for a browser the runner launches. The session stays in the
+/// state while the tab is chosen, so a tab that fails to attach never ends the
+/// browser.
+async fn attach_launched<'a>(state: &'a mut State, profiles: &Profiles) -> Result<&'a mut Session> {
+    let State {
+        session: slot, tab, ..
+    } = state;
+    if slot.is_none() {
+        *tab = None;
+        *slot = Some(Session::launch(profiles).await?);
+    }
+    let session = slot.as_mut().expect("a session was just launched");
+    let mut tabs = launched_tabs(&session.browser).await?;
+    if !tabs
+        .iter()
+        .any(|open| Some(open.id.as_str()) == tab.as_deref())
+    {
+        // The driven tab is gone: take the one in front.
+        order_by_activity(&session.browser, &mut tabs).await;
+    }
+    let wanted = choose_tab(&tabs, tab.as_deref()).map(|tab| tab.id.clone());
+    if wanted.as_deref() != Some(session.page.target_id().as_ref()) {
+        session.page = page_for(&session.browser, wanted.as_deref()).await?;
+    }
+    *tab = Some(session.page.target_id().as_ref().to_string());
+    Ok(session)
+}
+
 impl Session {
     async fn connect(cdp_url: &str, tab: Option<&str>) -> Result<Self> {
-        let (browser, mut handler) = Browser::connect(cdp_url)
+        let (browser, handler) = Browser::connect(cdp_url)
             .await
             .map_err(|e| unreachable_error(cdp_url, &e.to_string()))?;
-        let handler = HandlerTask(tokio::spawn(async move {
+        let handler = HandlerTask::spawn(handler);
+        // The handler's target discovery reports the tabs already open; never
+        // `fetch_targets`, whose answer re-creates every target and attaches it
+        // again, leaving a tab with several sessions that its events split over.
+        let page = page_for(&browser, tab).await?;
+        Ok(Self {
+            browser,
+            page,
+            handler,
+            launched: None,
+        })
+    }
+
+    /// Launch a browser of the runner's own and drive its first tab. A
+    /// browser that does not answer within [`LAUNCH_TIMEOUT`] is ended.
+    async fn launch(profiles: &Profiles) -> Result<Self> {
+        let (browser, handler, launched) = managed_browser::launch(profiles).await?;
+        let handler = HandlerTask::spawn(handler);
+        let mut launched = Some(launched);
+        let answered = tokio::time::timeout(LAUNCH_TIMEOUT, browser.version()).await;
+        if !matches!(answered, Ok(Ok(_))) {
+            let detail = match answered {
+                Ok(Err(err)) => err.to_string(),
+                _ => format!("no answer within {} s", LAUNCH_TIMEOUT.as_secs()),
+            };
+            let exited = launched.as_mut().is_some_and(Launched::exited);
+            let name = launched
+                .as_ref()
+                .map_or("CHROME", |launched| launched.browser);
+            let advice = policy_block_of(name)
+                .or_else(|| exited.then(sandbox_hint).flatten())
+                .unwrap_or_default();
+            return Err(anyhow!(
+                "the browser the runner launched ({name}) {} ({detail}). {advice}",
+                if exited {
+                    "exited at once"
+                } else {
+                    "did not answer"
+                }
+            ));
+        }
+        let tabs = launched_tabs(&browser).await?;
+        let page = page_for(&browser, tabs.first().map(|tab| tab.id.as_str())).await?;
+        Ok(Self {
+            browser,
+            page,
+            handler,
+            launched,
+        })
+    }
+
+    /// Whether the connection ended, or the launched browser exited.
+    fn ended(&mut self) -> bool {
+        self.handler.0.is_finished() || self.launched.as_mut().is_some_and(Launched::exited)
+    }
+}
+
+impl HandlerTask {
+    fn spawn(mut handler: chromiumoxide::Handler) -> Self {
+        Self(tokio::spawn(async move {
             // A message the protocol crate cannot parse is skipped: ending the
             // handler on it dropped the command channel, and every later
             // command failed with "send failed because receiver is gone".
@@ -688,16 +976,85 @@ impl Session {
                     Err(err) => tracing::debug!("browser_control: CDP message skipped: {err}"),
                 }
             }
-        }));
-        // The handler's target discovery reports the tabs already open; never
-        // `fetch_targets`, whose answer re-creates every target and attaches it
-        // again, leaving a tab with several sessions that its events split over.
-        let page = page_for(&browser, tab).await?;
-        Ok(Self {
-            browser,
-            page,
-            handler,
+        }))
+    }
+}
+
+/// The open page tabs of a browser the runner launched, read over CDP: it has
+/// no DevTools HTTP endpoint.
+async fn launched_tabs(browser: &Browser) -> Result<Vec<Tab>> {
+    let targets = browser
+        .execute(GetTargetsParams::default())
+        .await
+        .context("listing the browser's tabs")?;
+    Ok(target_tabs(&targets.result.target_infos))
+}
+
+/// The page tabs among CDP targets, in the order the browser gives them.
+fn target_tabs(targets: &[TargetInfo]) -> Vec<Tab> {
+    targets
+        .iter()
+        .filter(|target| is_tab(&target.r#type, &target.url))
+        .map(|target| Tab {
+            id: target.target_id.as_ref().to_string(),
+            title: target.title.clone(),
+            url: target.url.clone(),
         })
+        .collect()
+}
+
+/// A page target is a tab; a DevTools window is not.
+fn is_tab(kind: &str, url: &str) -> bool {
+    kind == "page" && !url.starts_with("devtools://")
+}
+
+/// The open tabs of the browser being driven, the one the person uses first:
+/// the HTTP endpoint of a browser the person started lists them most recently
+/// active first; for a launched one, read over CDP (unordered), the tabs in
+/// front of their window come first ([`order_by_activity`]).
+async fn tabs_of(state: &mut State, target: &Target) -> Result<Vec<Tab>> {
+    match target {
+        Target::Attach(cdp_url) => open_tabs(cdp_url).await,
+        Target::Managed(_) => {
+            let session = attach(state, target).await?;
+            let mut tabs = launched_tabs(&session.browser).await?;
+            order_by_activity(&session.browser, &mut tabs).await;
+            Ok(tabs)
+        }
+    }
+}
+
+/// Put first the tabs in front of their window (`document.visibilityState`
+/// is `visible`), the most recent target first among them: a sign-in window
+/// opened over the first one wins. Best-effort: a tab that does not answer
+/// within a moment counts as hidden.
+async fn order_by_activity(browser: &Browser, tabs: &mut [Tab]) {
+    const VISIBILITY_TIMEOUT: Duration = Duration::from_secs(2);
+    let Ok(pages) = browser.pages().await else {
+        return;
+    };
+    let mut visible = Vec::new();
+    for page in pages {
+        let state = tokio::time::timeout(
+            VISIBILITY_TIMEOUT,
+            page.evaluate("document.visibilityState"),
+        )
+        .await;
+        if let Ok(Ok(state)) = state {
+            if state.into_value::<String>().ok().as_deref() == Some("visible") {
+                visible.push(page.target_id().as_ref().to_string());
+            }
+        }
+    }
+    let rank = |tab: &Tab, index: usize| {
+        let shown = visible.contains(&tab.id);
+        // Visible first, then the later targets (opened more recently) first.
+        (!shown, std::cmp::Reverse(index))
+    };
+    let mut ranked: Vec<(usize, Tab)> = tabs.iter().cloned().enumerate().collect();
+    ranked.sort_by_key(|(index, tab)| rank(tab, *index));
+    for (slot, (_, tab)) in tabs.iter_mut().zip(ranked) {
+        *slot = tab;
     }
 }
 
@@ -736,12 +1093,12 @@ async fn page_for(browser: &Browser, tab: Option<&str>) -> Result<Page> {
     }
 }
 
-async fn list_tabs(cdp_url: &str, driven: Option<&str>) -> Result<CommandOutcome> {
-    let tabs = open_tabs(cdp_url).await?;
+async fn list_tabs(state: &mut State, target: &Target) -> Result<CommandOutcome> {
+    let tabs = tabs_of(state, target).await?;
     Ok(CommandOutcome::completed(json!({
         "action": "list_tabs",
         "count": tabs.len(),
-        "tabs": tabs_json(&tabs, driven),
+        "tabs": tabs_json(&tabs, state.tab.as_deref()),
     })))
 }
 
@@ -762,8 +1119,8 @@ fn tabs_json(tabs: &[Tab], driven: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
-async fn select_tab(state: &mut State, cdp_url: &str, payload: &Value) -> Result<CommandOutcome> {
-    let tabs = open_tabs(cdp_url).await?;
+async fn select_tab(state: &mut State, target: &Target, payload: &Value) -> Result<CommandOutcome> {
+    let tabs = tabs_of(state, target).await?;
     let requested = payload
         .get("tab_id")
         .and_then(|v| v.as_str())
@@ -779,7 +1136,7 @@ async fn select_tab(state: &mut State, cdp_url: &str, payload: &Value) -> Result
     }
     .clone();
     state.tab = Some(tab.id.clone());
-    let session = attach(state, cdp_url).await?;
+    let session = attach(state, target).await?;
     session
         .page
         .bring_to_front()
@@ -824,14 +1181,11 @@ fn page_tabs(list: &Value) -> Vec<Tab> {
         .into_iter()
         .flatten()
         .filter_map(|target| {
-            if target.get("type")?.as_str()? != "page" {
-                return None;
-            }
             let url = target
                 .get("url")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if url.starts_with("devtools://") {
+            if !is_tab(target.get("type")?.as_str()?, url) {
                 return None;
             }
             Some(Tab {
@@ -906,31 +1260,36 @@ fn unreachable_error(cdp_url: &str, detail: &str) -> anyhow::Error {
 }
 
 /// The browsers whose remote debugging an enterprise policy can turn off: the
-/// name, the policy registry key (Windows) and the managed policy folder (Linux).
-const POLICY_BROWSERS: &[(&str, &str, &str)] = &[
+/// short name the host facts give it, its name, the policy registry key
+/// (Windows) and the managed policy folder (Linux).
+const POLICY_BROWSERS: &[(&str, &str, &str, &str)] = &[
     (
+        "edge",
         "Microsoft Edge",
         r"SOFTWARE\Policies\Microsoft\Edge",
         "/etc/opt/edge/policies/managed",
     ),
     (
+        "chrome",
         "Google Chrome",
         r"SOFTWARE\Policies\Google\Chrome",
         "/etc/opt/chrome/policies/managed",
     ),
     (
+        "chromium",
         "Chromium",
         r"SOFTWARE\Policies\Chromium",
         "/etc/chromium/policies/managed",
     ),
 ];
 
-/// One line naming a browser whose `RemoteDebuggingAllowed` policy is off, if any.
+/// One line naming a browser whose `RemoteDebuggingAllowed` policy is off, if
+/// any: for a browser the person started, whichever it may be.
 ///
 /// Such a browser starts with `--remote-debugging-port` and exits at once, so
 /// "could not reach the endpoint" alone sends the user after the wrong cause.
 fn browser_policy_block() -> Option<String> {
-    POLICY_BROWSERS.iter().find_map(|(name, key, folder)| {
+    POLICY_BROWSERS.iter().find_map(|(_, name, key, folder)| {
         policy_source(key, folder).map(|source| {
             format!(
                 "{name} blocks remote debugging by policy (RemoteDebuggingAllowed is off in \
@@ -938,6 +1297,29 @@ fn browser_policy_block() -> Option<String> {
                  another browser, or ask the administrator to allow it."
             )
         })
+    })
+}
+
+/// Why the browser `short` (a host facts name: `chrome`, `edge`, `chromium`)
+/// cannot be driven, when a policy turns its remote debugging off.
+pub(crate) fn policy_block_of(short: &str) -> Option<String> {
+    let (_, name, key, folder) = POLICY_BROWSERS.iter().find(|(known, ..)| *known == short)?;
+    policy_source(key, folder).map(|source| {
+        format!(
+            "{name} blocks remote debugging by policy (RemoteDebuggingAllowed is off in {source})"
+        )
+    })
+}
+
+/// A browser that exits at once on Linux, not run as root, is most often one
+/// whose sandbox the machine cannot give (a container without user
+/// namespaces).
+fn sandbox_hint() -> Option<String> {
+    cfg!(target_os = "linux").then(|| {
+        "On Linux this is most often a browser sandbox the machine cannot give (a container \
+         without user namespaces): allow unprivileged user namespaces, or run the runner as \
+         root."
+            .to_string()
     })
 }
 
@@ -1152,10 +1534,12 @@ mod tests {
         let Ok(cdp_url) = std::env::var("XTM_RUNNER_E2E_CDP_URL") else {
             return;
         };
-        let controller = BrowserController::new();
+        let controller = BrowserController::new(BrowserTarget::Attach {
+            cdp_url: cdp_url.clone(),
+        });
         let navigate =
             json!({"action": "navigate", "url": "data:text/html,<title>first</title>one"});
-        completed(&controller.execute(&cdp_url, &navigate).await);
+        completed(&controller.execute(&navigate).await);
 
         // A tab opened by hand (PUT /json/new is what the browser's own "new
         // tab" does over DevTools).
@@ -1171,9 +1555,7 @@ mod tests {
             .error_for_status()
             .unwrap();
 
-        let shot = controller
-            .execute(&cdp_url, &json!({"action": "screenshot"}))
-            .await;
+        let shot = controller.execute(&json!({"action": "screenshot"})).await;
         assert_eq!(completed(&shot)["title"], "first");
         assert!(shot
             .file
@@ -1190,32 +1572,21 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-        let shot = controller
-            .execute(&cdp_url, &json!({"action": "screenshot"}))
-            .await;
+        let shot = controller.execute(&json!({"action": "screenshot"})).await;
         assert_eq!(completed(&shot)["title"], "first");
 
-        let tabs = controller
-            .execute(&cdp_url, &json!({"action": "list_tabs"}))
-            .await;
+        let tabs = controller.execute(&json!({"action": "list_tabs"})).await;
         let listed = completed(&tabs)["tabs"].as_array().unwrap().clone();
         assert!(listed.len() >= 2, "{listed:?}");
         let other = listed.iter().find(|tab| tab["driven"] == false).unwrap();
         let select = json!({"action": "select_tab", "tab_id": other["tab_id"]});
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &select).await)["tab_id"],
+            completed(&controller.execute(&select).await)["tab_id"],
             other["tab_id"]
         );
-        completed(
-            &controller
-                .execute(&cdp_url, &json!({"action": "screenshot"}))
-                .await,
-        );
+        completed(&controller.execute(&json!({"action": "screenshot"})).await);
         let refused = controller
-            .execute(
-                &cdp_url,
-                &json!({"action": "select_tab", "tab_id": "no-such-tab"}),
-            )
+            .execute(&json!({"action": "select_tab", "tab_id": "no-such-tab"}))
             .await;
         assert!(refused
             .error
@@ -1233,7 +1604,9 @@ mod tests {
         let Ok(cdp_url) = std::env::var("XTM_RUNNER_E2E_CDP_URL") else {
             return;
         };
-        let controller = BrowserController::new();
+        let controller = BrowserController::new(BrowserTarget::Attach {
+            cdp_url: cdp_url.clone(),
+        });
         // `&quot;` keeps the handler's quotes inside the srcdoc attribute.
         let inner = "<button id=go onclick=&quot;parent.document.title='clicked'&quot;>Go</button>\
                      <input id=name>";
@@ -1243,49 +1616,49 @@ mod tests {
         );
         completed(
             &controller
-                .execute(&cdp_url, &json!({"action": "navigate", "url": page}))
+                .execute(&json!({"action": "navigate", "url": page}))
                 .await,
         );
         let title = json!({"action": "evaluate", "expression": "document.title"});
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &title).await)["result"],
+            completed(&controller.execute(&title).await)["result"],
             "outer"
         );
 
         // Not in the top document: found by walking the iframes.
         let click = controller
-            .execute(&cdp_url, &json!({"action": "click", "selector": "#go"}))
+            .execute(&json!({"action": "click", "selector": "#go"}))
             .await;
         assert_eq!(completed(&click)["frame"], "iframe#blade");
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &title).await)["result"],
+            completed(&controller.execute(&title).await)["result"],
             "clicked"
         );
 
         // No prior focus on the field: the focus is on the body.
         let blur = json!({"action": "evaluate", "expression": "document.activeElement.blur()"});
-        completed(&controller.execute(&cdp_url, &blur).await);
+        completed(&controller.execute(&blur).await);
         let typed = json!({
             "action": "type", "selector": "#name", "text": "Contoso", "frame": "#blade",
         });
-        let typed = controller.execute(&cdp_url, &typed).await;
+        let typed = controller.execute(&typed).await;
         assert_eq!(completed(&typed)["value_length"], 7);
         let value = json!({
             "action": "evaluate",
             "expression": "document.querySelector('#blade').contentDocument.querySelector('#name').value",
         });
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &value).await)["result"],
+            completed(&controller.execute(&value).await)["result"],
             "Contoso"
         );
 
         let content = json!({"action": "get_content", "frame": "#blade"});
-        let content = controller.execute(&cdp_url, &content).await;
+        let content = controller.execute(&content).await;
         let html = completed(&content)["content"].as_str().unwrap();
         assert!(html.contains("id=\"go\""), "{html}");
 
         let missing = json!({"action": "click", "selector": "#nowhere"});
-        let error = controller.execute(&cdp_url, &missing).await.error.unwrap();
+        let error = controller.execute(&missing).await.error.unwrap();
         assert!(error.contains("no element matches '#nowhere'"), "{error}");
         assert!(error.contains("same-origin iframes"), "{error}");
     }
@@ -1406,8 +1779,10 @@ mod tests {
         ));
     }
 
+    /// The advice speaks to the person who chose to attach, or names the
+    /// policy: it never hands the agent flags to start a browser with.
     #[test]
-    fn an_unreachable_endpoint_says_how_to_start_the_browser_or_names_the_policy() {
+    fn an_unreachable_endpoint_points_at_the_setting_or_names_the_policy() {
         let message = format!(
             "{}",
             unreachable_error("http://127.0.0.1:9222", "connection refused")
@@ -1416,10 +1791,158 @@ mod tests {
             "could not reach the browser's DevTools endpoint at http://127.0.0.1:9222 (connection refused). "
         ));
         assert!(
-            message.contains("--user-data-dir")
+            message.contains("Use a browser I started")
                 || message.contains("blocks remote debugging by policy"),
             "{message}"
         );
+        assert!(!message.contains("--remote-debugging"), "{message}");
+        assert!(!message.contains("--user-data-dir"), "{message}");
         assert!(!message.contains('\n'));
+    }
+
+    #[tokio::test]
+    async fn a_command_after_the_browser_closed_on_its_own_says_so_once() {
+        let root = std::env::temp_dir().join("xtm-runner-ended-notice");
+        let controller = BrowserController::new(BrowserTarget::Managed {
+            profiles_dir: root.clone(),
+        });
+        controller.inner.lock().await.ended = Some("it sat unused for 10 minutes");
+        let screenshot = controller.execute(&json!({"action": "screenshot"})).await;
+        let error = screenshot.error.unwrap();
+        assert!(error.contains("sat unused for 10 minutes"), "{error}");
+        assert!(error.contains("sign-ins are gone"), "{error}");
+        assert!(controller.inner.lock().await.ended.is_none(), "said once");
+        // Nothing was launched to answer it.
+        assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn a_command_of_another_task_forgets_why_the_last_browser_ended() {
+        let controller = BrowserController::new(BrowserTarget::Managed {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-task-switch"),
+        });
+        {
+            let mut state = controller.inner.lock().await;
+            state.task = Some("task-a".into());
+            state.ended = Some("its window was closed, or it stopped");
+        }
+        // A new task never saw the old browser: nothing to report to it. The
+        // command then fails on its own (no browser is launched for close).
+        let mut state = controller.inner.lock().await;
+        controller
+            .before_managed_command(&mut state, "screenshot", &json!({"task": "task-b"}))
+            .await
+            .unwrap();
+        assert_eq!(state.task.as_deref(), Some("task-b"));
+        assert!(state.ended.is_none());
+    }
+
+    #[test]
+    fn close_ends_only_a_browser_the_runner_launched() {
+        let closed = close_result(true, Some(true));
+        assert_eq!(closed["closed"], true);
+        assert!(close_result(true, Some(false))["note"]
+            .as_str()
+            .unwrap()
+            .contains("removed when the runner next starts"));
+        assert_eq!(close_result(true, None)["closed"], false);
+        let attached = close_result(false, None);
+        assert_eq!(attached["closed"], false);
+        assert!(attached["note"].as_str().unwrap().contains("stays open"));
+    }
+
+    #[test]
+    fn the_tabs_of_a_launched_browser_are_its_page_targets() {
+        let target = |id: &str, kind: &str, url: &str| {
+            TargetInfo::builder()
+                .target_id(TargetId::from(id.to_string()))
+                .r#type(kind)
+                .title(format!("title {id}"))
+                .url(url)
+                .attached(false)
+                .can_access_opener(false)
+                .build()
+                .unwrap()
+        };
+        let tabs = target_tabs(&[
+            target("A", "page", "https://app.example/"),
+            target("W", "service_worker", "https://app.example/sw.js"),
+            target("D", "page", "devtools://devtools/bundled/inspector.html"),
+            target("B", "page", "about:blank"),
+        ]);
+        assert_eq!(
+            tabs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert_eq!(tabs[0].title, "title A");
+    }
+
+    /// Against a real Chrome or Edge on this machine (`--ignored`): the runner
+    /// launches its own browser over the pipe, drives it, and `close` ends it
+    /// and deletes its profile.
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge installed"]
+    async fn the_runner_launches_its_own_browser_and_close_deletes_its_profile() {
+        let root = std::env::temp_dir().join("xtm-runner-e2e-profiles");
+        // As the daemon does at start: what an earlier run left goes.
+        Profiles::new(root.clone()).sweep();
+        let controller = BrowserController::new(BrowserTarget::Managed {
+            profiles_dir: root.clone(),
+        });
+        let navigate =
+            json!({"action": "navigate", "url": "data:text/html,<title>own</title>own browser"});
+        completed(&controller.execute(&navigate).await);
+        let title = json!({"action": "evaluate", "expression": "document.title"});
+        assert_eq!(
+            completed(&controller.execute(&title).await)["result"],
+            "own"
+        );
+        let listed = controller.execute(&json!({"action": "list_tabs"})).await;
+        assert!(completed(&listed)["count"].as_u64().unwrap() >= 1);
+        let profiles: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().collect();
+        assert_eq!(profiles.len(), 1);
+        // A browser that opened a DevTools port writes it there; over the
+        // pipe it opens none.
+        assert!(!profiles[0].path().join("DevToolsActivePort").exists());
+
+        // A tab the person opens comes first, and select_tab takes it.
+        {
+            let state = controller.inner.lock().await;
+            let browser = &state.session.as_ref().unwrap().browser;
+            let opened = browser
+                .new_page("data:text/html,<title>second</title>second")
+                .await
+                .unwrap();
+            opened.bring_to_front().await.unwrap();
+        }
+        let selected = controller.execute(&json!({"action": "select_tab"})).await;
+        assert_eq!(completed(&selected)["title"], "second");
+
+        let closed = controller.execute(&json!({"action": "close"})).await;
+        assert_eq!(completed(&closed)["closed"], true);
+        // The profile is gone before close answers.
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+
+        // A command of another task ends the browser of the previous one.
+        let of_task =
+            |task: &str| json!({"action": "navigate", "url": "data:text/html,task", "task": task});
+        let profiles = || -> Vec<std::path::PathBuf> {
+            std::fs::read_dir(&root)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .collect()
+        };
+        completed(&controller.execute(&of_task("task-a")).await);
+        let first = profiles();
+        completed(&controller.execute(&of_task("task-a")).await);
+        assert_eq!(profiles(), first, "one task keeps its browser");
+        completed(&controller.execute(&of_task("task-b")).await);
+        let second = profiles();
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert_ne!(first, second, "task-b got a new profile; task-a's is gone");
+        completed(&controller.execute(&json!({"action": "close"})).await);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 }
