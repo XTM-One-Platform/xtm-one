@@ -2118,12 +2118,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (create, Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
+            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "create": {"type": "boolean", "description": "Open the first ticket."},
+                    "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
                 },
