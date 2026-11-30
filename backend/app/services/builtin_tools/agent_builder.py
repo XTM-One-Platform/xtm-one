@@ -2398,9 +2398,11 @@ async def _apply_integration_lending(
         return INTEGRATION_LENDING_VALUE_ERROR
     wanted: list[str] = []
     if not value:
-        wanted = await lendable_integration_ids(db, agent)
-        if not wanted:
+        lendable = await lendable_integration_ids(db, agent)
+        if not lendable:
             return INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
+        # Added to what is already withheld: withholding never lends one again.
+        wanted = sorted(set(lendable) | withheld_integration_ids(agent))
     try:
         agent.integration_withholding = await checked_integration_withholding(
             actor_id=actor_id,

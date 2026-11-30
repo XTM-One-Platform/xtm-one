@@ -22529,5 +22529,8 @@
   "{owner}'s {provider}, through this agent": "{owner}'s {provider}, through this agent",
   "Its owner": "Its owner",
   "Its owner holds it through someone else's share: in a chat, people who cannot see it use their own; the agent's runs, public link and channels use this one.": "Its owner holds it through someone else's share: in a chat, people who cannot see it use their own; the agent's runs, public link and channels use this one.",
-  "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one."
+  "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.",
+  "This agent lends the integration again to the people it is shared with": "This agent lends the integration again to the people it is shared with",
+  "Not shared: an integration could not be withheld": "Not shared: an integration could not be withheld",
+  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "Nothing was shared. Try again, or withhold it from the agent's settings first."
 }

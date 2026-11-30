@@ -2203,6 +2203,9 @@ export interface Agent {
    *  null withholds nothing. Written with `withheld_integration_ids` on
    *  PUT /agents/{id}; lending one again is the owner's alone. */
   integration_withholding?: { integration_ids: string[]; set_by: string | null; set_at: string } | null;
+  /** What it lends the requesting viewer in a chat ({id, provider}, never the
+   *  name): sent by GET /agents/{id}; the chat picker lists it. */
+  lent_integrations?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */

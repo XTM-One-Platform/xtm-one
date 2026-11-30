@@ -2476,7 +2476,9 @@ async def _reached(
     return reached
 
 
-def _opt_outs(kind: str, resource: Any, entity_type: str, actor_id: Any, actor_is_admin: bool) -> list[str]:
+def _opt_outs(
+    kind: str, resource: Any, entity_type: str, actor_id: Any, actor_is_admin: bool, agent: Any = None
+) -> list[str]:
     options: list[str] = []
     if kind in ATTACHED_ONLY_KINDS:
         return options
@@ -2491,7 +2493,10 @@ def _opt_outs(kind: str, resource: Any, entity_type: str, actor_id: Any, actor_i
     # per-user binding would pick: only an agent's audience is spared by it.
     if kind == RESOURCE_INTEGRATION and entity_type == ENTITY_AGENT:
         options.append(OPT_OUT_PER_USER)
-        if not secret["is_company"] and not _per_user(kind, resource):
+        # Only what the agent lends can be withheld from it: its owner's own
+        # personal integration (one held through a share, or bound by an
+        # editor, is not lent).
+        if agent is not None and not _per_user(kind, resource) and _owner_lends(resource, agent):
             options.append(OPT_OUT_WITHHOLD_THROUGH_AGENT)
     if not secret["is_company"]:
         options.append(OPT_OUT_COMPANY_RESOURCE)
@@ -3064,7 +3069,14 @@ async def preview_change(
                     "gained": await after_resolver.serialize(gained),
                     "lost": await resolver.serialize(lost),
                     "notes": notes_by_resource.get((kind, resource_id), []),
-                    "opt_outs": _opt_outs(kind, subject, entity_type, actor_id, actor_is_admin),
+                    "opt_outs": _opt_outs(
+                        kind,
+                        subject,
+                        entity_type,
+                        actor_id,
+                        actor_is_admin,
+                        agent=(after or entity) if entity_type == ENTITY_AGENT else None,
+                    ),
                     # Bound agents whose owner the change takes this
                     # integration from: the caller may unbind them with it.
                     "orphaned_agents": await _orphan_summaries(db, orphans, actor_id, actor_is_admin),

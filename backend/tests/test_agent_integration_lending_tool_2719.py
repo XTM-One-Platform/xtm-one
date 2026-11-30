@@ -315,3 +315,19 @@ async def test_the_same_desk_withholding_it_drops_the_owners_binding(monkeypatch
     resolved = await integration_tools.resolve_agent_integration_bindings(db, desk, str(person))
 
     assert "grafana" not in resolved.bindings
+
+
+@pytest.mark.asyncio
+async def test_false_adds_to_what_is_already_withheld():
+    """An id withheld before and not lendable now (no longer the owner's) is
+    kept withheld: withholding everything never lends one again."""
+    owner, editor = uuid.uuid4(), uuid.uuid4()
+    mine, theirs = uuid.uuid4(), str(uuid.uuid4())
+    agent = _agent(owner, {"grafana": [str(mine)], "jira": [theirs]}, {"integration_ids": [theirs]})
+
+    error = await agent_builder._apply_integration_lending(
+        _SequencedDB([(mine, "shared")]), agent, editor, "false", bindings_changed=False
+    )
+
+    assert error is None
+    assert agent.integration_withholding["integration_ids"] == sorted([str(mine), theirs])

@@ -81,8 +81,10 @@ export function PersonalIntegrationsBanner({
   const label = (i: PersonalIntegration) =>
     resolvesPerUser(i.provider) ? (INTEGRATION_PROVIDER_NAMES[i.provider] ?? i.name) : i.name;
   const perUserConvertible = personal.filter((i) => resolvesPerUser(i.provider));
+  // From everything the agent withholds, listed here or not: only *id* changes.
+  const allWithheld = agent.integration_withholding?.integration_ids ?? [];
   const toggle = (id: string, lend: boolean) => {
-    const next = lend ? [...withheld].filter((w) => w !== id) : [...withheld, id];
+    const next = lend ? allWithheld.filter((w) => w !== id) : [...new Set([...allWithheld, id])];
     onWithhold?.(next);
   };
 

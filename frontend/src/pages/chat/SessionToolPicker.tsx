@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useFormatter } from "@/i18n";
-import { useMe } from "@/hooks/api/useAuthApi";
+import { useAgent } from "@/hooks/api/useAgentApi";
 import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { getAgentRequiredTemplateProviders } from "@/lib/utils";
 import { useCustomToolsEnabled } from "@/hooks/usePlatformConfig";
@@ -81,10 +81,11 @@ export function SessionToolPicker({
     connectedIntegrations.filter((i) => i.provider === provider).map((i) => i.id),
   );
   const agentBoundIds = agentObj ? new Set([...directBindingIds, ...templateResolvedIds]) : null;
-  // What the agent lends someone it is shared with, each beside the person's
-  // own integrations of the same provider, which they may pick instead.
-  const { data: me } = useMe();
-  const lent = lentIntegrations(agentObj, connectedIntegrations, me?.id, (provider, owner) =>
+  // What the agent lends someone it is shared with (the server's answer),
+  // each beside the person's own integrations of the same provider, which
+  // they may pick instead.
+  const { data: agentDetail } = useAgent(agentObj?.id ?? "");
+  const lent = lentIntegrations(agentDetail?.lent_integrations, agentObj?.owner_name, (provider, owner) =>
     t_i18n("{owner}'s {provider}, through this agent", {
       owner: owner ?? t_i18n("Its owner"),
       provider: INTEGRATION_PROVIDER_NAMES[provider] ?? provider,

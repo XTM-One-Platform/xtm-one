@@ -414,6 +414,16 @@ async def test_sharing_an_agent_to_chat_with_lends_its_owner_s_bound_integration
     assert "withhold_through_agent" not in by_kind["mcp_server"]["opt_outs"]
 
 
+async def test_only_what_the_agent_lends_offers_to_withhold_it(db):
+    """An integration its owner holds through someone else's share is not
+    lent: the confirmation offers no switch for it."""
+    integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
+    agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})))
+    items = (await _preview(db, "agent", agent, {"shared_user_ids": [str(CAROL)]}))["items"]
+    for item in items:
+        assert "withhold_through_agent" not in item["opt_outs"]
+
+
 async def test_sharing_an_agent_that_withholds_its_integration_lends_only_the_rest(db):
     server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
     integ = await _add(db, _integration())

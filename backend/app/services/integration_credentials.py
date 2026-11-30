@@ -244,6 +244,39 @@ async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> li
     )
 
 
+async def lent_integrations_for(db: AsyncSession, agent: Any, viewer_id: Any) -> list[dict[str, str]]:
+    """What *agent* lends *viewer_id* in a chat: ``{id, provider}`` of each
+    connected personal integration of its owner it binds and does not
+    withhold, not ``per_user``, that the viewer cannot see themselves - the
+    rows ``resolve_session_integration_bindings`` keeps for them. Empty for
+    the owner, a company-managed agent or no viewer. The name is never sent:
+    the row is not the viewer's to read.
+    """
+    viewer = normalize_acting_user_id(viewer_id)
+    owner = normalize_acting_user_id(getattr(agent, "user_id", None))
+    lent = lent_integration_ids(agent)
+    if viewer is None or owner is None or viewer == owner or not lent:
+        return []
+    from app.services.integration_user_credentials import connected_for_clause
+
+    rows = (
+        await db.execute(
+            select(Integration.id, Integration.provider).where(
+                Integration.id.in_([uuid.UUID(i) for i in lent]),
+                Integration.user_id == owner,
+                Integration.is_company_managed.is_(False),
+                Integration.credential_mode != PER_USER_CREDENTIAL_MODE,
+                connected_for_clause(owner),
+            )
+        )
+    ).all()
+    visible = await visible_integration_ids(db, viewer, [row.id for row in rows])
+    return sorted(
+        ({"id": str(row.id), "provider": row.provider} for row in rows if str(row.id) not in visible),
+        key=lambda item: (item["provider"], item["id"]),
+    )
+
+
 async def lendable_integration_ids(db: AsyncSession, agent: Any) -> list[str]:
     """The integrations *agent* lends unless withheld: the owner's own
     personal integrations it binds, neither company-managed nor per-user (a

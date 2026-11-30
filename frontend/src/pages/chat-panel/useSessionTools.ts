@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAgents } from "@/hooks/api/useAgentApi";
+import { useAgent, useAgents } from "@/hooks/api/useAgentApi";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useCustomTools } from "@/hooks/api/useCustomToolApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
@@ -153,6 +153,8 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
   );
   const availableKBs = useMemo(() => knowledgeBases ?? [], [knowledgeBases]);
   const agent = agentId ? agents?.find((a) => a.id === agentId) : undefined;
+  // What the agent lends the person (the detail answers it): "Enable all" keeps it on.
+  const { data: agentDetail } = useAgent(agentId ?? "");
 
   const defaultsFor = useCallback(
     (forAgentId: string | null): DefaultToolSets | null => {
@@ -222,13 +224,12 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
     const offered = offeredInChat(!!agentId, agent).map((tool) => tool.id);
     setBuiltinIds((prev) => [...new Set([...prev, ...offered])]);
     setCustomToolIds(enabledCustomTools.map((t) => t.id));
-    // What the agent lends (its bindings the person cannot list) stays on.
-    const connectedIds = new Set(connectedIntegrations.map((i) => i.id));
-    const lent = (defaultsFor(agentId)?.integration ?? []).filter((id) => !connectedIds.has(id));
-    setIntegrationIds([...new Set([...lent, ...connectedIds])]);
+    // What the agent lends (the rows the picker lists for it) stays on.
+    const lent = (agentDetail?.lent_integrations ?? []).map((i) => i.id);
+    setIntegrationIds([...new Set([...lent, ...connectedIntegrations.map((i) => i.id)])]);
     setMcpServerIds(enabledMCPServers.map((s) => s.id));
     setKbIds(availableKBs.map((kb) => kb.id));
-  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs, defaultsFor]);
+  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs, agentDetail]);
 
   const disableAll = useCallback(() => {
     apply({ builtin: [], custom: [], integration: [], mcp: [], kb: [] });

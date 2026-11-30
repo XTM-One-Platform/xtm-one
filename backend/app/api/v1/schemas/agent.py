@@ -394,6 +394,10 @@ class AgentResponse(BaseModel):
     #: ``Agent.integration_withholding``: {integration_ids, set_by, set_at},
     #: the owner's integrations it does not lend to the people it is shared with.
     integration_withholding: dict | None = None
+    #: What it lends the requesting viewer in a chat ({id, provider}, never the
+    #: name): its owner's connected personal integrations it binds and does
+    #: not withhold, that the viewer cannot see. ``None`` on list responses.
+    lent_integrations: list[dict] | None = None
     #: The owner's personal integrations this shared agent binds that not every
     #: one of its groups and people gets otherwise ({id, name, provider}), for a
     #: viewer who may edit it: an editor cannot read the owner's rows.

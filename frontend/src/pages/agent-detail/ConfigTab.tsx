@@ -887,9 +887,11 @@ export function ConfigTab({
       { id: agent.id, withheld_integration_ids: integrationIds } as { id: string } & Partial<Agent> & { withheld_integration_ids: string[] },
       {
         onSuccess: () => toast({
-          title: integrationIds.length
-            ? t_i18n("The people this agent is shared with no longer use the withheld integrations")
-            : t_i18n("This agent lends every one of these integrations to the people it is shared with"),
+          title: !integrationIds.length
+            ? t_i18n("This agent lends every one of these integrations to the people it is shared with")
+            : integrationIds.length < (agent.integration_withholding?.integration_ids.length ?? 0)
+              ? t_i18n("This agent lends the integration again to the people it is shared with")
+              : t_i18n("The people this agent is shared with no longer use the withheld integrations"),
           variant: "success",
         }),
       },

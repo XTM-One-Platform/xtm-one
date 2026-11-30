@@ -323,6 +323,21 @@ async def test_the_owner_s_own_run_keeps_what_it_withholds(session, acting):
     assert effective == {"github": str(_PERSONAL), "jira": str(_LENT)}
 
 
+async def test_the_chat_picker_is_told_only_what_the_agent_lends_the_viewer(session):
+    from app.services.integration_credentials import lent_integrations_for
+
+    # GitHub withheld, Jira lent; a per-user row and a colleague-visible row are not lent rows.
+    lent = await lent_integrations_for(session, _shared_agent(), _COLLEAGUE)
+    assert lent == [{"id": str(_LENT), "provider": "jira"}]
+    # Nothing for the owner, whose own integrations are listed already.
+    assert await lent_integrations_for(session, _shared_agent(), _OWNER) == []
+    # One the viewer already sees is theirs, not lent.
+    row = await session.get(Integration, _LENT)
+    row.shared_user_ids = [str(_COLLEAGUE)]
+    await session.flush()
+    assert await lent_integrations_for(session, _shared_agent(), _COLLEAGUE) == []
+
+
 # --- Scheduled work items ----------------------------------------------------------
 
 

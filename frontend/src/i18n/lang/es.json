@@ -22529,5 +22529,8 @@
   "{owner}'s {provider}, through this agent": "{provider} de {owner}, a través de este agente",
   "Its owner": "Su propietario",
   "Its owner holds it through someone else's share: in a chat, people who cannot see it use their own; the agent's runs, public link and channels use this one.": "Su propietario la tiene a través del uso compartido de otra persona: en un chat, las personas que no la ven usan la suya; las ejecuciones, el enlace público y los canales del agente usan esta.",
-  "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Retenida para las personas con las que se comparte este agente: sus chats usan la suya y las ejecuciones que inician prescinden de ella; solo su enlace público, sus canales anónimos y sus socios A2A usan esta."
+  "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Retenida para las personas con las que se comparte este agente: sus chats usan la suya y las ejecuciones que inician prescinden de ella; solo su enlace público, sus canales anónimos y sus socios A2A usan esta.",
+  "This agent lends the integration again to the people it is shared with": "Este agente vuelve a prestar la integración a las personas con las que se comparte",
+  "Not shared: an integration could not be withheld": "No compartido: no se pudo retener una integración",
+  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "No se compartió nada. Vuelva a intentarlo o reténgala primero en la configuración del agente."
 }

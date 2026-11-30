@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@/components/ui/toast";
+import { useFormatter } from "@/i18n";
 import { CredentialSharingDialog, orphanedAgentsOf, type OrphanedAgent } from "@/components/ui/credential-sharing-notice";
 import { api } from "@/lib/api";
 import { useResourceExposurePreview } from "@/hooks/api/useExposureApi";
@@ -46,21 +48,23 @@ async function unbindOrphans(orphans: OrphanedAgent[]): Promise<void> {
 
 /** Withholds, on each agent, the integrations the confirmation switched to
  *  "Don't lend it through this agent" (`agent id:integration id` keys), added
- *  to what the agent already withholds; one that fails keeps its lending. */
-async function withholdThroughAgents(keys: string[]): Promise<void> {
+ *  to what the agent already withholds. Whether every one was written: the
+ *  change does not go ahead when one was not, or it would lend it. */
+async function withholdThroughAgents(keys: string[]): Promise<boolean> {
   const byAgent = new Map<string, Set<string>>();
   for (const key of keys) {
     const [agentId, integrationId] = key.split(":");
     if (!agentId || !integrationId) continue;
     byAgent.set(agentId, (byAgent.get(agentId) ?? new Set()).add(integrationId));
   }
-  await Promise.allSettled(
+  const results = await Promise.allSettled(
     [...byAgent].map(async ([id, integrationIds]) => {
       const agent = await api.get<Agent>(`/agents/${id}`);
       const withheld = new Set([...(agent.integration_withholding?.integration_ids ?? []), ...integrationIds]);
       await api.put(`/agents/${id}`, { withheld_integration_ids: [...withheld] });
     }),
   );
+  return results.every((r) => r.status === "fulfilled");
 }
 
 interface CredentialSharingConfirmOptions {
@@ -107,6 +111,8 @@ export function useCredentialSharingConfirm(): [
 ] {
   const { mutateAsync, isPending } = useResourceExposurePreview();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const { t_i18n } = useFormatter();
   const [state, setState] = useState<{
     open: boolean;
     checking: boolean;
@@ -175,15 +181,27 @@ export function useCredentialSharingConfirm(): [
       // Unbind and withhold first, then let the change go ahead: the agents
       // never run with a binding their owner can no longer use, nor lend
       // what the person chose to keep back.
-      void Promise.allSettled([unbindOrphans(orphans), withholdThroughAgents(withholding)]).finally(() => {
-        void qc.invalidateQueries({ queryKey: ["agents"] });
-        void qc.invalidateQueries({ queryKey: ["exposure"] });
-        for (const o of orphans) if (o.agentId) void qc.invalidateQueries({ queryKey: ["agent", o.agentId] });
-        for (const key of withholding) void qc.invalidateQueries({ queryKey: ["agent", key.split(":")[0]] });
-        done?.(value);
-      });
+      void Promise.all([unbindOrphans(orphans).catch(() => undefined), withholdThroughAgents(withholding)]).then(
+        ([, withheld]) => {
+          void qc.invalidateQueries({ queryKey: ["agents"] });
+          void qc.invalidateQueries({ queryKey: ["exposure"] });
+          for (const o of orphans) if (o.agentId) void qc.invalidateQueries({ queryKey: ["agent", o.agentId] });
+          for (const key of withholding) void qc.invalidateQueries({ queryKey: ["agent", key.split(":")[0]] });
+          if (!withheld) {
+            // Sharing now would lend what the person switched off: stop and say so.
+            toast({
+              title: t_i18n("Not shared: an integration could not be withheld"),
+              description: t_i18n("Nothing was shared. Try again, or withhold it from the agent's settings first."),
+              variant: "error",
+            });
+            done?.(false);
+            return;
+          }
+          done?.(value);
+        },
+      );
     },
-    [qc, state.items],
+    [qc, state.items, toast, t_i18n],
   );
 
   const element = (
