@@ -4931,8 +4931,9 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   (`DoubleWatch.around`, kept in the checkpoint as `doubles_around`), at the
   render's own size up to `CONFIRM_WIDTH` (`frame_freeze.full_size_frames`,
   `encoder.extract_frames`; at most `MAX_CONFIRMED` hits a watch). A frame
-  drawing `SHARP_ONE` (0.85) or more of its neighbours' Laplacian detail where
-  they differ (`double_frames.sharpness`) is one sharp picture, excused as
+  drawing `SHARP_ONE` (0.85) or more of its richer neighbour's Laplacian detail
+  where they differ (`double_frames.sharpness`; never a mean of the two, which an
+  even mix of a sparse and a dense picture passes) is one sharp picture, excused as
   `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
   0.75 and under. A hit whose frames cannot be read again stays a finding
   (`QUALITY_REPORT_VERSION` 68).

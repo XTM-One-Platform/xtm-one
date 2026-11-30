@@ -440,8 +440,11 @@ FrameReader = Callable[[list[int]], Awaitable[dict[int, Any]]]
 
 def sharpness(before: Any, frame: Any, after: Any) -> float | None:
     """How much of its neighbours' fine detail *frame* draws where the two differ: its Laplacian energy there over
-    theirs (geometric mean), ``None`` when they differ nowhere an edge tells. One picture moved or pushed by a fraction
-    of a pixel reads about 1; a blend of two pictures halves the contrast of each and reads far under it."""
+    the richer neighbour's, ``None`` when they differ nowhere an edge tells. One picture moved or pushed by a fraction
+    of a pixel reads about 1; a blend of two pictures halves the contrast of each and reads far under it. The richer
+    neighbour, not a mean of the two: an even mix of a sparse picture and a dense one draws about a quarter of their
+    summed detail, which a geometric mean lets reach :data:`SHARP_ONE` once one has 9 times the other's detail; over
+    the richer one it stays at 0.5 or less, so the frame must draw :data:`SHARP_ONE` of each neighbour's detail."""
     from scipy.ndimage import binary_dilation, gaussian_filter, laplace
 
     a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, frame, after))
@@ -454,7 +457,7 @@ def sharpness(before: Any, frame: Any, after: Any) -> float | None:
     def detail(picture: Any) -> float:
         return float((laplace(picture) ** 2)[where].mean())
 
-    theirs = float(np.sqrt(detail(a) * detail(b)))
+    theirs = max(detail(a), detail(b))
     if theirs <= 1e-6:
         return None
     return detail(f) / theirs

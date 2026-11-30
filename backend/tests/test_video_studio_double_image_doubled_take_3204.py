@@ -279,6 +279,18 @@ def test_the_sharpness_of_a_moved_picture_and_of_a_blend() -> None:
     assert even < 0.75
 
 
+@pytest.mark.parametrize("mix", [0.2, 0.5])
+def test_a_blend_of_a_sparse_picture_and_a_dense_one_is_never_one_sharp_picture(mix: float) -> None:
+    """A page loading in: an almost empty picture mixed with a dense one, one neighbour carrying far more detail."""
+    dense = _big(0.0)
+    sparse = np.asarray(235.0 + 0.15 * (dense - 235.0))
+    blend = (1 - mix) * sparse + mix * dense
+    for before, after in ((sparse, dense), (dense, sparse)):
+        measured = double_frames.sharpness(before, blend, after)
+        assert measured is not None
+        assert measured < double_frames.SHARP_ONE
+
+
 def test_a_hit_whose_frames_cannot_be_read_again_stays_a_hit() -> None:
     watch = double_frames.DoubleWatch(hits=[[5, 0.5, 1.0]], around={5: (4, 6)})
 
