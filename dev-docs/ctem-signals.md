@@ -774,7 +774,12 @@ order:
    `CTEM_SIGNAL_RESYNC_CONCURRENCY` (default 12, clamped to 1..20; each gate holds one web
    pool connection); two deliveries of one subject (its type route and its PIR route) never
    gate together, so dedupe and case joining stay as for two live deliveries in a row. A
-   route still reports the moment it ends, and a cut job cancels the entities in flight. The routes and their default
+   route still reports the moment it ends, and a cut job cancels the entities in flight. Each
+   entity records in a session of its own, so the resync (a resumed one included) runs inside
+   `ctem_scope_gate_store.shared_reads()`: the organization's software profile, its link index
+   and the OpenCRQ reads are built once for the whole resync (fresh for `READ_CACHE_SECONDS`),
+   never once per entity, which kept a resync near 13 entities a minute whatever the bound
+   (#3139 reopen). A signal's own CVE software read stays in its session. The routes and their default
    windows live in `WINDOWS`; the dialog sends the chosen ones as
    `resync_windows`, validated by `validate_windows` (1 to 365 days; an
    inside-state route also takes null, no age limit; a pass takes none). The

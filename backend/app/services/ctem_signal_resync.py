@@ -1181,18 +1181,23 @@ async def resync(
     if spans is None:
         spans = {k: v for k, v in spans_from_days(windows).items() if k not in skipped}
     token = _ON_READ.set(on_read)
+    from app.services.ctem_scope_gate_store import shared_reads
+
     # #3139: one bound for every route of this resync, whichever runs at the same time.
     gate_token = _GATE.set(_Gate(concurrency()))
     try:
-        return await _resync(
-            sessions=sessions,
-            actor_id=actor_id,
-            progress=progress,
-            windows=windows,
-            spans=spans,
-            skip=skipped,
-            on_counts=on_counts,
-        )
+        # #3139 reopen: each entity records in its own session, so without this every one rebuilt
+        # the software profile and link index (CPU in one thread pool, so the bound gained nothing).
+        with shared_reads():
+            return await _resync(
+                sessions=sessions,
+                actor_id=actor_id,
+                progress=progress,
+                windows=windows,
+                spans=spans,
+                skip=skipped,
+                on_counts=on_counts,
+            )
     finally:
         _GATE.reset(gate_token)
         _ON_READ.reset(token)

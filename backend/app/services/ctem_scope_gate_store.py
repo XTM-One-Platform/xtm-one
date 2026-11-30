@@ -27,7 +27,9 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -60,6 +62,29 @@ _RATIO_CRITICALITY: tuple[tuple[float, str], ...] = ((1.0, "critical"), (0.5, "h
 #: Where one session keeps the link index and OpenCRQ reads of the per-signal path (#1591 S3), and for how long.
 _READ_CACHE_KEY = "ctem_scope_gate_reads"
 READ_CACHE_SECONDS = 300.0
+#: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
+#: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
+_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"})
+#: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
+_SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
+    "ctem_scope_gate_shared_reads", default=None
+)
+
+
+@contextmanager
+def shared_reads() -> Iterator[None]:
+    """Share the per-organization reads of the gate across every session opened inside the block.
+
+    A caller that records many signals, each in its own session (the purge resync, one
+    ``note_event`` per entity), otherwise rebuilds the software profile, the link index and the
+    OpenCRQ read for every signal: seconds each on a large store, which no concurrency hides
+    (#3139 reopen). Values stay fresh for :data:`READ_CACHE_SECONDS`, as in one session.
+    """
+    token = _SHARED_READS.set({})
+    try:
+        yield
+    finally:
+        _SHARED_READS.reset(token)
 
 
 def facts_of(row: CtemSignal) -> gate.SignalFacts:
@@ -423,9 +448,13 @@ async def _session_cached(
 
 def _session_put(db: AsyncSession, key: tuple[Any, ...], value: Any, at: float | None = None) -> None:
     """Hold *value* for *key* in this session's read cache (nothing on a session without ``info``)."""
+    stamped = (time.monotonic() if at is None else at, value)
     info = getattr(db, "info", None)
     if isinstance(info, dict):
-        info.setdefault(_READ_CACHE_KEY, {})[key] = (time.monotonic() if at is None else at, value)
+        info.setdefault(_READ_CACHE_KEY, {})[key] = stamped
+    shared = _SHARED_READS.get()
+    if shared is not None and key and key[0] in _SHAREABLE_READS:
+        shared[key] = stamped
 
 
 def _read_ok(value: Any) -> bool:
@@ -479,6 +508,10 @@ def _session_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
     info = getattr(db, "info", None)
     cache = info.get(_READ_CACHE_KEY) if isinstance(info, dict) else None
     hit = cache.get(key) if isinstance(cache, dict) else None
+    if hit is None and key and key[0] in _SHAREABLE_READS:
+        # #3139 reopen: another session of the same bulk caller may have read it already.
+        shared = _SHARED_READS.get()
+        hit = shared.get(key) if shared is not None else None
     if hit is not None and time.monotonic() - hit[0] < READ_CACHE_SECONDS:
         return hit[1]
     return None
