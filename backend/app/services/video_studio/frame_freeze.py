@@ -960,7 +960,7 @@ async def check_frames(
     # A recording frame drawn as two pictures at once: read on the same frames.
     from app.services.video_studio import double_frames
 
-    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes)
+    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes, excused=doubles.excused)
     findings.extend(doubled)
     # The frames read as a mix that are one picture (an overlay's fade, a drifting hold): said, never a finding.
     double_excused = double_frames.excused(doubles.excused, rate, document, offset=offset, shown=scenes)
