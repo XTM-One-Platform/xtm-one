@@ -20425,7 +20425,7 @@
   "Map a Jira status to this case status in the ticketing sync settings.": "チケット同期の設定で、このケースのステータスに Jira のステータスを対応付けてください。",
   "Choose a supported ServiceNow table in the ticketing settings.": "チケット設定で、対応している ServiceNow テーブルを選択してください。",
   "Check the ServiceNow credentials.": "ServiceNow の認証情報を確認してください。",
-  "Relink the case to an existing ServiceNow record.": "ケースを既存の ServiceNow レコードに再リンクしてください。",
+  "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.": "このチケットはチケット管理システムに存在しません。既存のチケットにケースを再リンクするか、新しいチケットを作成してください。",
   "In sync since {date}, status in the ticketing system: {status}.": "{date} から同期済み。チケットシステムでのステータス: {status}。",
   "In sync since {date}.": "{date} から同期済み。",
   "In sync.": "同期済み。",
@@ -22518,5 +22518,15 @@
   "In {currency}, as OpenCRQ priced them": "{currency} (OpenCRQ の算出どおり)",
   "Open the scenario in OpenCRQ": "OpenCRQ でシナリオを開く",
   "Recorded the expected loss": "予想損失を記録しました",
-  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "この作業項目のエージェントの自動化はオフです。フリートが有効になると回答が適用されます。"
+  "The automations of this work item's agent are off. Your answer is applied once its fleet is enabled.": "この作業項目のエージェントの自動化はオフです。フリートが有効になると回答が適用されます。",
+  "Existing ticket key": "既存のチケットキー",
+  "Relink": "再リンク",
+  "Create a new ticket": "新しいチケットを作成",
+  "This key could not be read in the ticketing system. Check the key and try again.": "このキーはチケット管理システムで読み取れませんでした。キーを確認して、もう一度お試しください。",
+  "The case is already linked to this ticket.": "このケースはすでにこのチケットにリンクされています。",
+  "The case has no ticket to replace: open its ticket through Mobilize.": "このケースには置き換えるチケットがありません。「対応の割り当て」からチケットを作成してください。",
+  "Only an open case gets a new ticket: link an existing one.": "新しいチケットを作成できるのはオープンなケースのみです。既存のチケットをリンクしてください。",
+  "No ticketing is connected: connect one in the settings.": "チケットシステムが接続されていません。設定で接続してください。",
+  "The ticket could not be relinked. Try again.": "チケットを再リンクできませんでした。もう一度お試しください。",
+  "The case's ticket no longer exists": "このケースのチケットは存在しません"
 }
