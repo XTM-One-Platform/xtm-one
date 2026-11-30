@@ -801,14 +801,26 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
     raise ViewRebuildingError()
 
 
-def _revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None] | None:
-    """Build the view of *generation* in the background, once per view key on this worker."""
+#: How long the whole-view build a case read starts waits before it begins (#3164): the build of a
+#: 7k-signal view held the web loop while the same read's detail phases ran (ctem.one 281ee49, cold
+#: case read 10.9 s, each details phase 4 to 6 s); it now starts once that read has answered.
+CASE_READ_BUILD_DELAY_SECONDS = 3.0
+
+
+def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 0.0) -> asyncio.Task[None] | None:
+    """Build the view of *generation* in the background, once per view key on this worker.
+
+    *delay* (a case read, #3164) holds the start of the build so the read that started it
+    answers first; a list read waiting on the build passes none.
+    """
     key = _view_key(user_id, vertical, generation)
     if key in _revalidations:
         return _revalidations[key]
 
     async def build() -> None:
         _timings.set(None)  # the request that started it has answered: its timings are closed
+        if delay > 0:
+            await asyncio.sleep(delay)
         client = await _redis()
         lock = _build_lock_key(user_id, vertical, generation)
         if not await _take_build_lock(client, lock):
@@ -885,7 +897,7 @@ async def _product_view(
             stale = await _stale_view(client, user_id, vertical, generation, members)
             if stale is not None:
                 mark("cache", "stale")
-                _revalidate(user_id, vertical, generation)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return stale
             key = _view_key(user_id, vertical, generation)
             if _build_locks.get(key) is None or key in _revalidations:
@@ -895,12 +907,12 @@ async def _product_view(
                 kept = await _cached_case_view(client, case_key)
                 if kept is not None:
                     mark("cache", "case-hit")
-                    _revalidate(user_id, vertical, generation)
+                    _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                     return kept
                 mark("cache", "scoped")
                 scoped = await _case_view(db, client, user_id, vertical, members)
                 await _keep_case_view(client, case_key, scoped)
-                _revalidate(user_id, vertical, generation)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return scoped
         elif stale_ok:
             return await _list_view(client, user_id, vertical, generation)
