@@ -668,9 +668,10 @@ async def _stale_view(
     A generation bump says the cases changed (a case opened, a signal joined one),
     not that the viewer's access did: their own source read of the older generation,
     still in its TTL (the age a same-generation hit may have), answers for the
-    members it already read or marked unavailable. A member it never judged (a
-    closed member, one restricted to this viewer) makes the read wait for the new
-    view, so nothing is shown that the view of today would not show.
+    members it judged: read, marked unavailable, or refused to this viewer by a
+    product that answered (Restricted, #3164). A member it never judged (one of a
+    case opened after it, a product that timed out, a capped read) makes the read
+    wait for the new view, so nothing is shown that the view of today would not show.
     """
     view = await _older_view(client, user_id, vertical, generation)
     if view is None or _age_seconds(view) > VIEW_TTL_SECONDS:
@@ -678,9 +679,22 @@ async def _stale_view(
     # A signal member is not judged by the older view (#2839): it may have joined the case after it,
     # so its facts are absent there; :func:`viewer_view` reads the missing ones fresh.
     product = [m for m in members if not m.startswith(f"{SIGNAL_SOURCE}:")]
-    if not all(m in view.issues or m in view.unavailable for m in product):
+    if not all(_stale_judged(view, m) for m in product):
         return None
     return view
+
+
+def _stale_judged(view: ViewerView, member_id: str) -> bool:
+    """Whether the older *view* decided *member_id* for its viewer (#3164).
+
+    A member restricted to the viewer is in neither ``issues`` nor ``unavailable``: requiring
+    one of them sent every read of a case with a Restricted member to a scoped source read
+    while the generation moved (ctem.one, 675 ms per read). The view's ``judged`` set says it
+    was decided; a view cached before #2113 has none and keeps the strict test.
+    """
+    if view.judged is None:
+        return member_id in view.issues or member_id in view.unavailable
+    return view.judges(member_id)
 
 
 def _age_seconds(view: ViewerView) -> float:
@@ -852,8 +866,15 @@ async def _product_view(
             if _build_locks.get(key) is None or key in _revalidations:
                 # No view to answer from and no request building one: read only this case's members and
                 # build the whole view in the background (#1986), never the whole world on the request.
+                case_key = _case_view_key(user_id, vertical, generation, members)
+                kept = await _cached_case_view(client, case_key)
+                if kept is not None:
+                    mark("cache", "case-hit")
+                    _revalidate(user_id, vertical, generation)
+                    return kept
                 mark("cache", "scoped")
                 scoped = await _case_view(db, client, user_id, vertical, members)
+                await _keep_case_view(client, case_key, scoped)
                 _revalidate(user_id, vertical, generation)
                 return scoped
         elif stale_ok:
@@ -928,6 +949,36 @@ async def _case_view(db: Any, client: Any, user_id: str, vertical: str, members:
     await _seen_while_missing(client, user_id, vertical, view)
     view.unavailable &= set(members)
     return view
+
+
+def _case_view_key(user_id: str, vertical: str, generation: str, members: list[str]) -> str:
+    """The key of one viewer's scoped view of one case's *members* in *generation* (#3164)."""
+    digest = hashlib.blake2b("\n".join(sorted(set(members))).encode(), digest_size=12).hexdigest()
+    return f"ctem:cases:case-view:{user_id}:{vertical}:{generation}:{digest}"
+
+
+async def _cached_case_view(client: Any, key: str) -> ViewerView | None:
+    """The scoped view kept under *key*, or ``None``; a read error answers ``None``."""
+    try:
+        async with timed("redis"):
+            raw = await client.get(key)
+        return ViewerView.from_json(raw) if raw else None
+    except Exception:
+        logger.info("CTEM cases: case view unreadable for %s", key, exc_info=True)
+        return None
+
+
+async def _keep_case_view(client: Any, key: str, view: ViewerView) -> None:
+    """Keep a scoped case view for the next read of the same case (#3164), :data:`VIEW_TTL_SECONDS`.
+
+    Keyed by the viewer, the generation and the exact members it judged: a generation bump
+    or a member that joins the case gives another key, so it never answers for anything else.
+    It answers only the case read; the list and the visibility reads never take it.
+    """
+    try:
+        await client.set(key, view.to_json(), ex=VIEW_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: case view not kept for %s", key, exc_info=True)
 
 
 async def forget_view(user_id: str, vertical: str) -> None:

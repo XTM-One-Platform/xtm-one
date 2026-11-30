@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
 
 from app.services import organization_context as oc
 from app.services import organization_software_store as software_store
@@ -45,6 +48,40 @@ async def test_store_software_counts_as_software_profile_does(monkeypatch):
     assert await oc.software_count(None, _row(TYPED)) == expected
     # The count skips the versions read and the installations join (#3164).
     assert asked == [{"versions": False, "os_families": False}]
+
+
+async def test_no_typed_row_counts_the_store_in_sql(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No typed row: the count comes from one SQL count, the store rows are never loaded (#3164)."""
+
+    async def _count(_db: Any, org: uuid.UUID) -> int:
+        assert org == ORG
+        return 4210
+
+    async def _never(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+        raise AssertionError("the software rows are loaded")
+
+    monkeypatch.setattr(software_store, "software_with_product_count", _count)
+    monkeypatch.setattr(software_store, "matcher_software", _never)
+    assert await oc.software_count(cast(Any, None), _row({"software": []})) == 4210
+
+
+async def test_a_vendorless_software_falls_back_to_the_matcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A software with no vendor may fold into another entry: the SQL count says so, the matcher counts."""
+    store: list[dict[str, Any]] = [
+        {"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": []},
+        {"vendor": "", "product": "Edge", "cpe": "", "versions": []},
+    ]
+
+    async def _unsure(_db: Any, _org: uuid.UUID) -> int | None:
+        return None
+
+    async def _store(_db: Any, _org: uuid.UUID, **_kw: Any) -> list[dict[str, Any]]:
+        return store
+
+    monkeypatch.setattr(software_store, "software_with_product_count", _unsure)
+    monkeypatch.setattr(software_store, "matcher_software", _store)
+    expected = len(software_store.matcher_entries(store, []))
+    assert await oc.software_count(cast(Any, None), _row({"software": []})) == expected
 
 
 def test_versions_and_families_never_change_the_number_of_entries():
