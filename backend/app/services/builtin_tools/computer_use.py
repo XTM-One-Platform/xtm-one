@@ -1588,32 +1588,22 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="browser_control",
             description=(
-                "Drive a REAL browser window on a runner (not a headless render): "
-                "navigate, click, type, and screenshot the actual browser with its "
-                "live session and the browser chrome visible. By default it is a "
-                "browser the runner opens on a profile of its own, where the user "
-                "signs in when a site needs it; a runner set to attach drives the "
-                "browser the user started instead. Use for audit evidence that "
-                "must show the signed-in account. Requires the 'browser_control' "
-                "capability. The screenshot action returns an inline image plus "
-                "its source_file_id, SHA-256, live page URL/title, and an "
-                "integrity-sidecar JSON for evidence filing. Actions act on one "
-                "tab, kept across calls: list_tabs lists the open tabs (tab_id, "
-                "title, url, active = the one the user used last, driven = the "
-                "one acted on); select_tab switches to tab_id, or to the active "
-                "tab without one (e.g. after the user signed in in a new tab). "
-                "evaluate runs a JavaScript expression in the tab and answers the "
-                "result as text. click, type and get_content take frame (a CSS "
-                "selector of an iframe); a click or type the top document does not "
-                "match also searches its same-origin iframes. Works on a locked "
-                "session, where computer_action is refused. close ends the "
-                "browser the runner opened and deletes its profile, with every "
-                "sign-in made there: call it when the task is done. The runner "
-                "also closes it after 10 minutes unused, and when a command of "
-                "another task or conversation comes. "
-                "NOTE: a page screenshot shows the page only — when the evidence "
-                "must show the OS clock/taskbar too, navigate here first, then "
-                "call computer_screenshot for the full desktop."
+                "Drive a REAL browser window on a runner (not a headless render): navigate, click, "
+                "type and screenshot the actual browser, browser chrome visible. It is a browser the "
+                "runner opens on a profile of its own (the user signs in there when a site needs it), "
+                "or the one the user started on a runner set to attach. Use for audit evidence that "
+                "must show the signed-in account. Requires the 'browser_control' capability. "
+                "screenshot returns an inline image plus its source_file_id, SHA-256, live page "
+                "URL/title and an integrity-sidecar JSON for evidence filing. Actions act on one tab, "
+                "kept across calls: list_tabs lists the open tabs (tab_id, title, url, active = the one "
+                "the user used last, driven = the one acted on); select_tab switches to tab_id, or to "
+                "the active tab without one (e.g. after the user signed in in a new tab). evaluate runs "
+                "a JavaScript expression in the tab and answers the result as text. click, type and "
+                "get_content take frame (a CSS selector of an iframe); a click or type the top document "
+                "does not match also searches its same-origin iframes. Works on a locked session, where "
+                "computer_action is refused. close ends the runner's browser and deletes its profile: "
+                "call it when the task is done. NOTE: a page screenshot shows the page only; for the OS "
+                "clock/taskbar too, navigate here first, then call computer_screenshot."
             ),
             input_schema={
                 "type": "object",
@@ -1655,13 +1645,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                         "type": "string",
                         "description": (
                             "select_tab: the tab_id list_tabs gave. Omit it to switch to the tab the user used last."
-                        ),
-                    },
-                    "browser": {
-                        "type": "string",
-                        "description": (
-                            "Which installed browser to drive (e.g. 'chrome', "
-                            "'edge', 'firefox'). Defaults to the system default."
                         ),
                     },
                     "runner_id": runner_id_prop,
