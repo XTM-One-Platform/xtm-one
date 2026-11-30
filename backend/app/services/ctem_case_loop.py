@@ -288,19 +288,28 @@ def fix_of(signal: CtemSignal) -> CaseFix:
 def first_measurement_group(signal: Any) -> str:
     """The group a never-measured signal rolls up into (#3202, pure).
 
-    The first primary asset its scope reaches, else the OpenCRQ risk scenario its evidence
-    names, else the first risk scenario of its scope, else :data:`UNSCOPED_GROUP`.
+    The OpenCRQ risk scenario its evidence names (the scenario the evidence health pass
+    read it in), else the first risk scenario of its scope, else the first primary asset
+    its scope reaches that is not the asset itself, else :data:`UNSCOPED_GROUP`.
+
+    The scenario comes first (#3202 reopened): a supporting asset registered as a primary
+    asset of its own (a repository, a CI workflow) named a group of one, so a resync of a
+    large inventory still opened one case per asset. A pass reads at most
+    ``ctem_evidence_health.MAX_SCENARIOS`` scenarios, which bounds the roll-ups.
     """
     decision = getattr(signal, "decision", None)
     scope = decision.get("scope") if isinstance(decision, dict) else None
     scope = scope if isinstance(scope, dict) else {}
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
-    names: list[object] = [
-        s.get("name") for s in scope.get("sources") or () if isinstance(s, dict) and s.get("from") == "primary_asset"
-    ]
-    names.append(evidence.get("risk_scenario"))
+    own = {_norm(getattr(signal, "subject_ref", None) or ""), _norm(getattr(signal, "subject_label", None) or "")}
+    names: list[object] = [evidence.get("risk_scenario")]
     names.extend(s.get("name") or s.get("id") for s in scope.get("risk_scenarios") or () if isinstance(s, dict))
+    names.extend(
+        s.get("name")
+        for s in scope.get("sources") or ()
+        if isinstance(s, dict) and s.get("from") == "primary_asset" and _norm(s.get("name") or "") not in own
+    )
     for name in names:
         text = " ".join(str(name or "").split()) if isinstance(name, str) else ""
         if text:
@@ -2176,30 +2185,45 @@ async def merge_first_measurement_cases(
         .all()
     )
     rows = [c for c in rows if is_first_measurement_case(c)]
-    per_asset = [c for c in rows if not any(str(k).startswith(FIRST_MEASUREMENT_PREFIX) for k in c.keys or [])][
-        :FIRST_MEASUREMENT_MERGE_BATCH
-    ]
-    if not per_asset:
+    if not rows:
         return 0
-    signals = (
-        (await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in per_asset])))).scalars().all()
-    )
-    group_of: dict[uuid.UUID, str] = {}
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in rows])))).scalars().all()
+    # The group of each case: the one most of its never-measured signals name today (#3202 reopened).
+    votes: dict[uuid.UUID, dict[str, int]] = {}
     for signal in signals:
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         if signal.case_id is not None and evidence.get("state") == NEVER_MEASURED:
-            group_of.setdefault(signal.case_id, first_measurement_group(signal))
-    roll_ups: dict[tuple[uuid.UUID, str], CtemCase] = {
-        (c.organization_id, str(k)): c
+            tally = votes.setdefault(signal.case_id, {})
+            group = first_measurement_group(signal)
+            tally[group] = tally.get(group, 0) + 1
+    group_of = {case_id: max(sorted(tally), key=lambda g: tally[g]) for case_id, tally in votes.items()}
+
+    def in_place(case: CtemCase) -> bool:
+        group = group_of.get(case.id)
+        return group is not None and first_measurement_key(group) in (case.keys or [])
+
+    # A roll-up already keyed on the group its signals name today is a survivor; every other
+    # first-measurement case is folded: a per-asset case (before #3206), or a roll-up of a
+    # group of one its own primary asset named (#3202 reopened) while untouched (new, no ticket).
+    roll_ups: dict[tuple[uuid.UUID, str], CtemCase] = {}
+    for case in rows:
+        if in_place(case):
+            roll_ups.setdefault((case.organization_id, first_measurement_key(group_of[case.id])), case)
+    per_asset = [
+        c
         for c in rows
-        for k in c.keys or []
-        if str(k).startswith(FIRST_MEASUREMENT_PREFIX) and c not in per_asset
-    }
+        if c.id in group_of
+        and not in_place(c)
+        and (
+            not any(str(k).startswith(FIRST_MEASUREMENT_PREFIX) for k in c.keys or [])
+            or (c.state == "new" and not c.tickets)
+        )
+    ][:FIRST_MEASUREMENT_MERGE_BATCH]
+    if not per_asset:
+        return 0
     by_group: dict[tuple[uuid.UUID, str], list[CtemCase]] = {}
     for case in per_asset:
-        group = group_of.get(case.id)
-        if group:
-            by_group.setdefault((case.organization_id, group), []).append(case)
+        by_group.setdefault((case.organization_id, group_of[case.id]), []).append(case)
     merged = 0
     for (organization_id, group), cases in by_group.items():
         key = first_measurement_key(group)
@@ -2221,8 +2245,13 @@ async def merge_first_measurement_cases(
                         reason=FIRST_MEASUREMENT_MERGE_REASON,
                         now=now,
                     )
-                keys = [k for k in survivor.keys or [] if not str(k).startswith(PER_ASSET_CONTROL_PREFIX)]
-                survivor.keys = keys if key in keys else [key, *keys]
+                # The per-asset keys and the keys of the groups folded away leave the roll-up.
+                keys = [
+                    k
+                    for k in survivor.keys or []
+                    if not str(k).startswith((PER_ASSET_CONTROL_PREFIX, FIRST_MEASUREMENT_PREFIX))
+                ]
+                survivor.keys = [key, *keys]
                 await retitle_first_measurement(db, survivor, group)
         except Exception:
             logger.warning(
