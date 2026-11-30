@@ -307,9 +307,12 @@ pub(crate) fn launchable_browsers() -> Vec<(&'static str, std::path::PathBuf)> {
 /// script that runs one (Ubuntu's `/usr/bin/chromium`).
 #[cfg(feature = "browser")]
 fn is_snap(path: &std::path::Path) -> bool {
-    if std::fs::canonicalize(path).is_ok_and(|real| {
-        real.starts_with("/snap/") || real == std::path::Path::new("/usr/bin/snap")
-    }) {
+    // `/usr/bin/snap` is itself a link on recent Ubuntu (to snapd's launcher):
+    // compare with where it leads.
+    let launcher = std::fs::canonicalize("/usr/bin/snap").ok();
+    if std::fs::canonicalize(path)
+        .is_ok_and(|real| real.starts_with("/snap/") || launcher.as_ref() == Some(&real))
+    {
         return true;
     }
     let mut head = [0u8; 4096];
