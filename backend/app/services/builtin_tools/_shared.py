@@ -358,6 +358,11 @@ async def _persist_generated_file(
     async with _own_session() as own_db:
         own_db.add(file_att)
         await own_db.commit()
+    # A ``to_workspace_path`` call deletes the rows it stored once the bytes
+    # are in the workspace (#3168): a reused row above is never named here.
+    from app.tools.base import note_ingest_stored
+
+    note_ingest_stored(file_att.id)
     return file_att
 
 
