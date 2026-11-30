@@ -45,12 +45,15 @@ trigger path the signals and cases.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import TracebackType
 from typing import Any
 
 from sqlalchemy import func, select
@@ -79,6 +82,112 @@ async def _tick() -> None:
         await hook()
     except Exception:
         logger.info("CTEM resync: progress not written", exc_info=True)
+
+
+#: The most entities the resync gates at once when the setting is unreadable (#3139).
+DEFAULT_CONCURRENCY = 12
+#: The ceiling of ``CTEM_SIGNAL_RESYNC_CONCURRENCY``: each gate holds one web pool connection
+#: (15 + 10 by default), so the UI keeps some while a resync runs.
+MAX_CONCURRENCY = 20
+
+
+def concurrency() -> int:
+    """How many entities the resync gates at once, ``CTEM_SIGNAL_RESYNC_CONCURRENCY`` clamped to 1..20."""
+    from app.core.config import settings
+
+    try:
+        wanted = int(getattr(settings, "ctem_signal_resync_concurrency", DEFAULT_CONCURRENCY))
+    except (TypeError, ValueError):
+        wanted = DEFAULT_CONCURRENCY
+    return max(1, min(wanted, MAX_CONCURRENCY))
+
+
+class _Gate:
+    """The bound every route of one resync shares (#3139): at most *limit* entities gated at once.
+
+    Two deliveries of the same subject (one OpenCTI entity read by its type route and its
+    PIR route, say) never gate together: each holds the subject's lock, so the second sees
+    the signal and case the first wrote, as two live deliveries in a row do.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = max(1, limit)
+        self.slots = asyncio.Semaphore(self.limit)
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    async def run(self, key: str, call: Callable[[], Awaitable[Any]]) -> Any:
+        """*call* under *key*'s lock; the lock is dropped once nobody waits on it."""
+        if not key:
+            return await call()
+        lock, users = self._locks.get(key) or (asyncio.Lock(), 0)
+        self._locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                return await call()
+        finally:
+            lock, users = self._locks[key]
+            if users <= 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lock, users - 1)
+
+
+#: The gate of the running resync, set by :func:`resync` so its concurrent routes share one bound.
+_GATE: ContextVar[_Gate | None] = ContextVar("ctem_resync_gate", default=None)
+
+
+class _Batch:
+    """The entities one route hands to the gate; leaving the block waits for every one of them.
+
+    :meth:`add` returns once a slot is free, so a route reads no further ahead than the
+    bound. Each answer adds to ``out["recorded"]`` (a bool counts one, an int its value).
+    A route cut (a cancelled job) or raising cancels the gates it started.
+    """
+
+    def __init__(self) -> None:
+        self.gate = _GATE.get() or _Gate(concurrency())
+        self.tasks: set[asyncio.Task[None]] = set()
+
+    async def __aenter__(self) -> _Batch:
+        return self
+
+    async def __aexit__(
+        self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        if kind is not None:
+            await self._cancel()
+            return
+        try:
+            while self.tasks:
+                await asyncio.gather(*list(self.tasks))
+        except BaseException:
+            await self._cancel()
+            raise
+
+    async def _cancel(self) -> None:
+        for task in self.tasks:
+            task.cancel()
+        if self.tasks:
+            await asyncio.gather(*list(self.tasks), return_exceptions=True)
+
+    async def add(self, key: str, out: dict[str, Any], call: Callable[[], Awaitable[Any]]) -> None:
+        await self.gate.slots.acquire()
+        try:
+            task = asyncio.create_task(self._one(key, out, call))
+        except BaseException:
+            self.gate.slots.release()
+            raise
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _one(self, key: str, out: dict[str, Any], call: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            answer = await self.gate.run(key, call)
+            out["recorded"] += int(answer or 0)
+        except Exception:  # the recording points never raise; one that does costs its entity only
+            logger.warning("CTEM resync: an entity was not gated", exc_info=True)
+        finally:
+            self.gate.slots.release()
 
 
 @dataclass(frozen=True)
@@ -495,14 +604,16 @@ async def resync_world(
                         out["errors"].append(AUTH_REFUSED)
                     continue
                 seen = len(out["errors"])
-                async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
-                    payload = delivery(node)
-                    if payload is None:
-                        continue
-                    out["read"] += 1
-                    await _tick()
-                    if await notify("opencti", "update", payload, verified=True):
-                        out["recorded"] += 1
+                # #3139: the entities are gated concurrently, within the resync's one bound.
+                async with _Batch() as batch:
+                    async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
+                        payload = delivery(node)
+                        if payload is None:
+                            continue
+                        out["read"] += 1
+                        await _tick()
+                        call = functools.partial(notify, "opencti", "update", payload, verified=True)
+                        await batch.add(f"opencti:{node['id']}", out, call)
                 if AUTH_REFUSED in out["errors"][seen:]:
                     refused.add(index)
         if on_route is not None:
@@ -580,18 +691,20 @@ async def resync_pir(
             minimum = scope_by_pir[pir_id]
             scope = _filters(since) if since is not None else None
             variables = {"pirId": pir_id, "types": types, "filters": _build_pir_context_filters(pir_id, scope)}
-            async for node in _pages(gql, _PIR_ENTITIES, variables, "stixDomainObjects", out):
-                score = _pir_score(node)
-                if score is None or score < minimum:
-                    out["below_minimum"] += 1
-                    continue
-                payload = delivery(node, pir_id=pir_id)
-                if payload is None:
-                    continue
-                out["read"] += 1
-                await _tick()
-                if await notify("opencti", "update", payload, verified=True):
-                    out["recorded"] += 1
+            async with _Batch() as batch:
+                async for node in _pages(gql, _PIR_ENTITIES, variables, "stixDomainObjects", out):
+                    score = _pir_score(node)
+                    if score is None or score < minimum:
+                        out["below_minimum"] += 1
+                        continue
+                    payload = delivery(node, pir_id=pir_id)
+                    if payload is None:
+                        continue
+                    out["read"] += 1
+                    await _tick()
+                    call = functools.partial(notify, "opencti", "update", payload, verified=True)
+                    # The entity's own key: its type route never gates it at the same time (#3139).
+                    await batch.add(f"opencti:{node['id']}", out, call)
     return out
 
 
@@ -625,18 +738,20 @@ async def resync_third_party(
         for org_id, opencti_id in tracked:
             named = {"key": ["objects"], "values": [opencti_id], "operator": "eq"}
             variables = {"filters": _filters(since, named)}
-            async for node in _pages(gql, _REPORTS, variables, "reports", out):
-                if not node.get("id"):
-                    continue
-                out["read"] += 1
-                await _tick()
-                data = {
-                    "type": "report",
-                    "id": node.get("standard_id") or node["id"],
-                    "name": node.get("name") or "",
-                    "extensions": {OPENCTI_EXTENSION: {"id": node["id"]}},
-                }
-                out["recorded"] += await notify({"type": "update", "data": data}, [org_id], verified=True)
+            async with _Batch() as batch:
+                async for node in _pages(gql, _REPORTS, variables, "reports", out):
+                    if not node.get("id"):
+                        continue
+                    out["read"] += 1
+                    await _tick()
+                    data = {
+                        "type": "report",
+                        "id": node.get("standard_id") or node["id"],
+                        "name": node.get("name") or "",
+                        "extensions": {OPENCTI_EXTENSION: {"id": node["id"]}},
+                    }
+                    call = functools.partial(notify, {"type": "update", "data": data}, [org_id], verified=True)
+                    await batch.add(f"report:{node['id']}:{org_id}", out, call)
     return out
 
 
@@ -716,17 +831,25 @@ async def resync_aikido(
             out["errors"].append(f"Aikido {integration.name}: {err or 'no answer'}"[:300])
             continue
         issues = resp.data if isinstance(resp.data, list) else []
-        for issue in issues[:MAX_PER_ROUTE]:
-            if not isinstance(issue, dict) or not _in_window(
-                issue, since, ("first_detected_at", "created_at", "detected_at")
-            ):
-                continue
-            out["read"] += 1
-            await _tick()
-            payload = {"event_type": "issue.open.created", "payload": issue}
-            # #3040: each Aikido integration's issues are attributed to it, as its live deliveries are.
-            if await notify("aikido", "issue_open_created", payload, verified=True, integration_id=str(integration.id)):
-                out["recorded"] += 1
+        async with _Batch() as batch:
+            for issue in issues[:MAX_PER_ROUTE]:
+                if not isinstance(issue, dict) or not _in_window(
+                    issue, since, ("first_detected_at", "created_at", "detected_at")
+                ):
+                    continue
+                out["read"] += 1
+                await _tick()
+                payload = {"event_type": "issue.open.created", "payload": issue}
+                # #3040: each Aikido integration's issues are attributed to it, as its live deliveries are.
+                call = functools.partial(
+                    notify,
+                    "aikido",
+                    "issue_open_created",
+                    payload,
+                    verified=True,
+                    integration_id=str(integration.id),
+                )
+                await batch.add(f"aikido:{issue.get('id') or ''}", out, call)
     return out
 
 
@@ -795,20 +918,24 @@ async def resync_github(
                     if err or resp is None:
                         out["errors"].append(f"GitHub {login}: {err or 'no answer'}"[:300])
                         break
-                    for alert in resp.json() or []:
-                        if not isinstance(alert, dict) or not _in_window(alert, since, ("created_at",)):
-                            continue
-                        out["read"] += 1
-                        await _tick()
-                        payload = {"action": "reopened", "alert": alert, "repository": alert.get("repository") or {}}
-                        if await notify(
-                            "github",
-                            "dependabot_alert.reopened",
-                            payload,
-                            verified=True,
-                            integration_id=str(integration.id),
-                        ):
-                            out["recorded"] += 1
+                    async with _Batch() as batch:
+                        for alert in resp.json() or []:
+                            if not isinstance(alert, dict) or not _in_window(alert, since, ("created_at",)):
+                                continue
+                            out["read"] += 1
+                            await _tick()
+                            repository = alert.get("repository") or {}
+                            payload = {"action": "reopened", "alert": alert, "repository": repository}
+                            call = functools.partial(
+                                notify,
+                                "github",
+                                "dependabot_alert.reopened",
+                                payload,
+                                verified=True,
+                                integration_id=str(integration.id),
+                            )
+                            subject = f"github:{(repository or {}).get('id') or ''}:{alert.get('number') or ''}"
+                            await batch.add(subject, out, call)
                     url = (getattr(resp, "links", None) or {}).get("next", {}).get("url")
     return out
 
@@ -930,17 +1057,18 @@ async def resync_openaev_findings(
                 break
             body = resp.json() or {}
             content = [f for f in body.get("content") or [] if isinstance(f, dict)]
-            for raw in content:
-                payload = finding_delivery(raw, base_url)
-                if payload is None:
-                    continue
-                out["read"] += 1
-                await _tick()
-                if await notify("openaev", "finding_created", payload, verified=True):
-                    out["recorded"] += 1
-                if out["read"] >= MAX_PER_ROUTE:
-                    out["capped"] = True
-                    break
+            async with _Batch() as batch:
+                for raw in content:
+                    payload = finding_delivery(raw, base_url)
+                    if payload is None:
+                        continue
+                    out["read"] += 1
+                    await _tick()
+                    call = functools.partial(notify, "openaev", "finding_created", payload, verified=True)
+                    await batch.add(f"openaev:{payload['_openaev_event']['resource_id']}", out, call)
+                    if out["read"] >= MAX_PER_ROUTE:
+                        out["capped"] = True
+                        break
             page += 1
             if not content or page >= int(body.get("totalPages") or 0):
                 break
@@ -1053,6 +1181,8 @@ async def resync(
     if spans is None:
         spans = {k: v for k, v in spans_from_days(windows).items() if k not in skipped}
     token = _ON_READ.set(on_read)
+    # #3139: one bound for every route of this resync, whichever runs at the same time.
+    gate_token = _GATE.set(_Gate(concurrency()))
     try:
         return await _resync(
             sessions=sessions,
@@ -1064,6 +1194,7 @@ async def resync(
             on_counts=on_counts,
         )
     finally:
+        _GATE.reset(gate_token)
         _ON_READ.reset(token)
 
 
@@ -1115,7 +1246,8 @@ async def _resync(
     # (the OpenAEV findings read as each source's integration owner, as live intake does).
     as_actor = {"aikido", "github"}
     world_keys = [w.key for w in WINDOWS if w.entity_type]
-    for name, step in steps:
+
+    async def run_step(name: str, step: Callable[..., Awaitable[Any]]) -> None:
         if name in skip or (name == "world" and all(k in skip for k in world_keys)):
             # Unticked in the purge dialog (#2745): the source is not queried at all.
             keys = world_keys if name == "world" else [name]
@@ -1136,6 +1268,11 @@ async def _resync(
                 routes[key] = counts
                 continue
             await report(key, counts)
+
+    # #3139: the sources share no state, so they are read at the same time, their entities
+    # gated within the one bound :func:`resync` set; each route still reports as it ends.
+    # A cut job (cancelled) cancels every one of them.
+    await asyncio.gather(*(run_step(name, step) for name, step in steps))
     for key, reason in UNLISTED.items():
         routes[key] = {**_route(key, spans), "skipped": reason}
     passes = await resync_passes(sessions, skip=skip)
