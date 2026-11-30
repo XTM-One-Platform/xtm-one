@@ -870,9 +870,15 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         audit = await case_audit_view.audit_trail(db, rendered.get("history") or [], viewer_id=viewer_id)
         # One resolved decision record per gate (#1518): the decision row joined with the gate events;
         # the waiting gate events of the history carry the same record in ``answer``.
-        gate_records = await case_gates_view.gate_records(db, str(case.id), audit["history"], viewer_id=viewer_id)
+        # The case's open decision keys, read once for both reads below (#3164).
+        from app.services import ctem_gate_order
+
+        open_keys = await ctem_gate_order.open_gate_item_keys(db, str(case.id))
+        gate_records = await case_gates_view.gate_records(
+            db, str(case.id), audit["history"], viewer_id=viewer_id, open_keys=open_keys
+        )
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
-        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id)
+        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
     return {**audit, "gates": gate_records, "other_decisions": others}
 
 
