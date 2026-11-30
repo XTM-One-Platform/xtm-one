@@ -13,7 +13,7 @@ one can be withheld. ``integration_lending`` (the former opt-in) is no longer
 read; it stays so the downgrade gives the previous release its data back.
 
 Revision ID: u2607lend0001
-Revises: t3020mediafb1
+Revises: u3158sigidx1
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "u2607lend0001"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "t3020mediafb1"
+down_revision: str | None = "u3158sigidx1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -87,7 +87,7 @@ export function PersonalIntegrationsBanner({
   };
 
   return (
-    <div className="rounded-sm border border-default-border p-3 space-y-2" data-testid="personal-integrations-lent">
+    <div className="rounded-sm border border-elevation-subtle p-3 space-y-2" data-testid="personal-integrations-lent">
       <div className="space-y-1">
         <p className="content-base font-medium">{t_i18n("Lent to the people this agent is shared with")}</p>
         <p className="text-[11px] text-default-secondary">
@@ -98,7 +98,7 @@ export function PersonalIntegrationsBanner({
               })}
         </p>
       </div>
-      <ul className="divide-y divide-default-border">
+      <ul>
         {personal.map((integ) => {
           const lent = !withheld.has(integ.id);
           return (
