@@ -22,7 +22,9 @@ Google keeps calling Google.
 
 from __future__ import annotations
 
+import hashlib
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -55,6 +57,34 @@ _WEB_RESULT_FILTERS = (
     "web",
     "locations",
 )
+
+#: A 400 Brave answers for an option or endpoint the plan lacks ("The option is
+#: not included in the plan."), read on its detail or code.
+_PLAN_REFUSAL_RE = re.compile(
+    r"not (?:included|available) in (?:the|your|this) (?:plan|subscription)|not_in_plan", re.IGNORECASE
+)
+#: How long a plan refusal withholds the tool of that endpoint for that key.
+_PLAN_REFUSAL_TTL_SECONDS = 24 * 3600
+_PLAN_REFUSAL_MAX_ENTRIES = 1024
+#: Endpoint path of each plan-gated tool; the web search is never withheld.
+_PLAN_GATED_TOOLS = {
+    "search_brave_news": "/news/search",
+    "search_brave_images": "/images/search",
+    "search_brave_videos": "/videos/search",
+    "get_brave_suggestions": "/suggest/search",
+    "check_brave_spelling": "/spellcheck/search",
+    "get_brave_llm_context": "/llm/context",
+    "ask_brave_answer": "/chat/completions",
+    "get_brave_places": "/local/pois",
+}
+#: The tool an agent uses instead when the plan refuses an endpoint.
+_FALLBACK_TOOL = {
+    "/chat/completions": "get_brave_llm_context or search_brave_web",
+}
+_GATED_PATHS = frozenset(_PLAN_GATED_TOOLS.values())
+#: (key fingerprint, endpoint path) -> monotonic time the refusal expires,
+#: per worker process: a refusal seen elsewhere is learned on the first call.
+_plan_refusals: dict[tuple[str, str], float] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +122,33 @@ def _error_detail(resp: httpx.Response) -> str:
     return detail[:200]
 
 
-def format_brave_error(resp: httpx.Response, action: str) -> str:
+def is_plan_refusal(resp: httpx.Response) -> bool:
+    """A 403, or a 400 whose detail says the option is not in the plan."""
+    if resp.status_code == 403:
+        return True
+    return resp.status_code == 400 and bool(_PLAN_REFUSAL_RE.search(_error_detail(resp)))
+
+
+def _key_fingerprint(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode()).hexdigest()[:16]
+
+
+def _record_plan_refusal(api_key: str, path: str) -> None:
+    now = time.monotonic()
+    for entry in [k for k, expires in _plan_refusals.items() if expires <= now]:
+        _plan_refusals.pop(entry, None)
+    if len(_plan_refusals) >= _PLAN_REFUSAL_MAX_ENTRIES:
+        _plan_refusals.pop(min(_plan_refusals, key=_plan_refusals.__getitem__), None)
+    _plan_refusals[(_key_fingerprint(api_key), path)] = now + _PLAN_REFUSAL_TTL_SECONDS
+
+
+def plan_refused(api_key: str, path: str) -> bool:
+    """True while a plan refusal of ``path`` for this key is remembered."""
+    expires = _plan_refusals.get((_key_fingerprint(api_key), path))
+    return expires is not None and expires > time.monotonic()
+
+
+def format_brave_error(resp: httpx.Response, action: str, *, fallback: str = "search_brave_web") -> str:
     """One readable line for a failed Brave Search call, never a trace."""
     status = resp.status_code
     detail = _error_detail(resp)
@@ -102,11 +158,11 @@ def format_brave_error(resp: httpx.Response, action: str) -> str:
             f"Error: {_PROVIDER} rejected the API key while trying to {action}: "
             "the key is invalid or revoked. Check the key of the integration."
         )
-    if status == 403:
+    if is_plan_refusal(resp):
         return (
             f"Error: {_PROVIDER} refused to {action}: the subscription of this API key "
-            f"does not include this endpoint. Choose a plan that does in the Brave "
-            f"Search API dashboard.{suffix}"
+            f"does not include this endpoint, so retrying will not help. Use {fallback} "
+            f"instead, or choose a plan that includes it in the Brave Search API dashboard.{suffix}"
         )
     if status == 422:
         return f"Error: {_PROVIDER} rejected the parameters while trying to {action}.{suffix}"
@@ -321,7 +377,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if resp is None:
             return {}, err or f"Error: {_PROVIDER} could not be reached while trying to {action}."
         if err or resp.status_code >= 300:
-            return {}, format_brave_error(resp, action)
+            if path in _GATED_PATHS and is_plan_refusal(resp):
+                _record_plan_refusal(api_key, path)
+            return {}, format_brave_error(resp, action, fallback=_FALLBACK_TOOL.get(path, "search_brave_web"))
         try:
             body = resp.json()
         except ValueError:
@@ -685,8 +743,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         "ask_brave_answer": ask_brave_answer,
         "get_brave_places": get_brave_places,
     }
+    # A tool whose endpoint this key's plan refused lately is neither registered
+    # nor offered: the next turn does not call it again (#3243).
+    withheld = {name for name, path in _PLAN_GATED_TOOLS.items() if plan_refused(api_key, path)}
     for name, handler in handlers.items():
-        executor.register(name, handler)
+        if name not in withheld:
+            executor.register(name, handler)
 
     locale_props: dict[str, _Json] = {
         "country": {
@@ -729,7 +791,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             ),
         }
 
-    return [
+    definitions = [
         ToolDefinition(
             name="search_brave_web",
             aliases=("search_google_web",),
@@ -986,3 +1048,4 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             read_only=True,
         ),
     ]
+    return [d for d in definitions if d.name not in withheld]
