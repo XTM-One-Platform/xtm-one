@@ -325,11 +325,14 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
             from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
 
             family = software_family(source)
-            if family and cve and family != source.strip().lower():
+            # #3188: a delivery naming no CVE id (no target_value, a message without it) is keyed on the
+            # vulnerability's STIX id, never on the relationship's own id (one signal per version).
+            subject = cve.upper() if cve else target
+            if family and subject and family != source.strip().lower():
                 evidence["software"] = [family]
                 evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
-            if family and cve:
-                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{cve.upper()}|{family}", "", "")
+            if family and subject:
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
                 pirs = _pir_matches(data, payload)
                 if pirs:
                     evidence["pir"] = pirs

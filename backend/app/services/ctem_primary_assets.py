@@ -347,6 +347,18 @@ def _name_part(value: str) -> str:
     return text[: match.start()].rstrip(" ,;") if match else text
 
 
+def _version_core(token: str) -> str:
+    """*token* without a closing comma and the brackets that wrap it: ``105.0.5176.1`` of ``(105.0.5176.1)`` (#3188).
+
+    OpenCTI names a software ``google chrome 105.0.5176.1 (105.0.5176.1)``: the bracketed repeat of
+    the version is a version token too, so it is dropped with the version it repeats.
+    """
+    core = token.rstrip(",")
+    if len(core) > 2 and core[0] in "([" and core[-1] in ")]":
+        core = core[1:-1]
+    return core
+
+
 def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
@@ -362,7 +374,7 @@ def software_family(ref: str) -> str:
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
     tokens = _name_part(text).strip().lower().split()
     while len(tokens) > 1:
-        last = tokens[-1].rstrip(",")
+        last = _version_core(tokens[-1])
         if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
             break
         tokens.pop()
@@ -373,7 +385,7 @@ def software_family(ref: str) -> str:
 def _name_tokens(value: str) -> tuple[str, ...]:
     """The name tokens of a software name: its version range and closing version tokens left out (#2711)."""
     tokens = _name_part(value).strip().lower().split()
-    while len(tokens) > 1 and _VERSION_TOKEN.fullmatch(tokens[-1].rstrip(",")):
+    while len(tokens) > 1 and _VERSION_TOKEN.fullmatch(_version_core(tokens[-1])):
         tokens.pop()
     return tuple(tokens)
 
