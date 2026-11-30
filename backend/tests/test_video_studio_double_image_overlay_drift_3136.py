@@ -166,6 +166,20 @@ def test_a_blend_at_a_cut_is_still_a_double_image(mix):
     assert read is not None and read.excused is None and read.double
 
 
+@pytest.mark.parametrize("mix", [1 / 3, 0.5])
+def test_a_sideways_step_of_a_sparse_page_is_still_a_double_image(mix):
+    """A few bars stepping 6 px sideways change under :data:`double_frames.OVERLAY_AREA` of the frame with their
+    edges half alike: both neighbours keep edges of their own, so the mix is two pictures, never an overlay fade."""
+    one = np.zeros((60, 108))
+    other = np.zeros((60, 108))
+    for row in range(5, 55, 10):
+        one[row : row + 3, 10:90] = 255.0
+        other[row : row + 3, 16:96] = 255.0
+    read = double_frames.read_blend(one, (1 - mix) * one + mix * other, other)
+    assert read is not None and read.area < double_frames.OVERLAY_AREA
+    assert read.excused is None and read.double
+
+
 def test_the_render_watch_finds_no_double_image_and_says_why_it_excused_the_fade():
     check = _watch(_fade_over_drift())
     assert [f for f in check.findings if f.kind == "double_image"] == []

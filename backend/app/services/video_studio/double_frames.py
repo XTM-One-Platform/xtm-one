@@ -125,8 +125,11 @@ class Blend:
 
     @property
     def excused(self) -> str | None:
-        """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``."""
-        if not self.mixed:
+        """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``.
+
+        Never when both neighbours draw edges of their own (:attr:`share` read): an opacity change or a push of a few
+        pixels leaves one side at most with edges the other lacks, two take frames (a page step, a cut) leave both."""
+        if not self.mixed or self.share is not None:
             return None
         explained, moved = self.zoom
         if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
