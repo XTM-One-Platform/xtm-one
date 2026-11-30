@@ -22619,5 +22619,7 @@
   "Being retired, replaced by {replacement}": "Being retired, replaced by {replacement}",
   "Being retired by its provider": "Being retired by its provider",
   "{model}, retires on {date}": "{model}, retires on {date}",
-  "{model}, being retired": "{model}, being retired"
+  "{model}, being retired": "{model}, being retired",
+  "Remove {integration} from {capabilities} too?": "Remove {integration} from {capabilities} too?",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too."
 }
