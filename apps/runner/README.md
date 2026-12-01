@@ -548,12 +548,13 @@ Windows binary that imports it; check a local build the same way:
 ./windows/assert-static-vcruntime.ps1 -Binary target/release/xtm-one-runner.exe
 ```
 
-There is no separate runner release: the release pipeline
-(`release.yml` in XTM-One-Platform/release, `runner-build` job, with
-`scripts/release-compile.sh` and `scripts/release-stage.sh`) builds and signs
-the installers, the Tauri updater artifacts, and the bare-binary archives for
-all three OSes on every platform release, and embeds them into the platform
-image.
+There is no separate runner release: the release pipeline (`release.yml` in
+XTM-One-Platform/release) builds the installers, the Tauri updater artifacts,
+and the bare-binary archives for all three OSes on every platform release,
+signs them, and embeds them into the platform image. Its `runner-build` job
+compiles and stages them with `scripts/release-compile.sh` and
+`scripts/release-stage.sh`, with no key; its own signing jobs then sign them
+([Code signing](#code-signing-smartscreen--gatekeeper)).
 Each instance serves its own version-matched build from
 `/api/v1/runners/dist/...` (the XTM One Desktop page renders the download buttons).
 PRs are gated by `.github/workflows/runner-ci.yml` (fmt + clippy + build, GUI
