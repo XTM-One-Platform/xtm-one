@@ -3145,6 +3145,33 @@ def held_swap_kept(entry: Any) -> bool:
     )
 
 
+def changes_page(event: Any) -> bool:
+    """Whether a step moved the browser to another page: its ``url`` once played differs from ``url_before``, or it
+    opened a tab (``tab_opened``), as ``timeline`` reads a navigation (#2856)."""
+    if not isinstance(event, dict):
+        return False
+    before, after = event.get("url_before"), event.get("url")
+    return bool(before and after and after != before) or bool(event.get("tab_opened"))
+
+
+def navigation_load_kept(entry: Any, event: Any) -> bool:
+    """Whether a paced transition is the load of the page its step navigated to, kept under the synthesised gate
+    (#3372, second retest: the old page, a blank one, a growing loader, the new page settling, seven or eight pictures
+    where :func:`held_swap_kept` reads three at most): its step changed the page (:func:`changes_page`), every frame of
+    it one the browser painted, held, never blended (``held_not_blended``), the worker's quota holding nothing back over
+    it (``quota_held_back`` measured and 0) and no starved window overlapping it. Only motion drawn from keyframes is
+    judged; a blended window, a starved capture or an unread quota is still said."""
+    return (
+        isinstance(entry, dict)
+        and "scroller" not in entry
+        and changes_page(event)
+        and bool(entry.get("held_not_blended"))
+        and isinstance(entry.get("quota_held_back"), int | float)
+        and float(entry["quota_held_back"]) <= 0.0
+        and not entry.get("starved_window")
+    )
+
+
 def mark_quota(
     events: Sequence[dict[str, Any]] | None,
     held_back: Any,
@@ -3248,7 +3275,8 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
     each - ``share`` the frames not painted by the page (``1 - painted / fps``), ``held`` the frames held, not
     blended (a discrete change cut in, or a zoom whose keyframes were not registered). A transition held then cut is
     said whatever its painted rate, unless its keyframes are a few held states the page delivered with the quota
-    holding nothing back (:func:`held_swap_kept`, #3372: a list replacing its placeholder). A discrete change cut with
+    holding nothing back (:func:`held_swap_kept`, #3372: a list replacing its placeholder), or the held load of the
+    page its step navigated to (:func:`navigation_load_kept`, #3372). A discrete change cut with
     no state between (``discrete``,
     ``transition_pacing.discrete_cut``: an icon swapped) moved nothing between its two pictures: never said. Nor is a
     transition the page itself drew under the rate, held at its own frames, its quota holding nothing back there
@@ -3263,7 +3291,13 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
         for entry in [*(event.get("scrolls") or []), *(event.get("motion") or [])]:
             if not (isinstance(entry, dict) and entry.get("paced") and counts(entry)) or entry.get("discrete"):
                 continue
-            if one_repaint(entry) or page_limited_kept(entry) or probe_kept(entry) or held_swap_kept(entry):
+            if (
+                one_repaint(entry)
+                or page_limited_kept(entry)
+                or probe_kept(entry)
+                or held_swap_kept(entry)
+                or navigation_load_kept(entry, event)
+            ):
                 continue
             painted = float(entry.get("painted") or 0.0)
             share = round(max(0.0, 1.0 - painted / rate), 4)
