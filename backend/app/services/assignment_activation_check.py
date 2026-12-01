@@ -648,6 +648,12 @@ async def run_activation_check(
     resolved = resolve_check_tool(check, executor)
     if resolved is None:
         reason = f"the agent holds no tool named {tool} a gate check can call"
+        # The integrations the run left out for its person, and why.
+        withheld = getattr(executor, "withheld_integrations", None)
+        if withheld:
+            from app.tools.tool_gating import describe_withheld_integrations
+
+            reason = f"{reason}. {describe_withheld_integrations(withheld)}"
         return ActivationCheckOutcome(
             False,
             f"{SKIP_SUMMARY_PREFIX} {tool} misconfigured: {reason}",

@@ -326,14 +326,36 @@ def test_only_an_evaluation_hands_a_turn_prebuilt_tools_and_the_turn_checks_them
     assert _calls(chat, "resolve_agent_integration_bindings")
 
 
-def test_an_assignment_run_consults_and_transfers_as_the_person_it_acts_for():
-    """A consulted or transferred agent resolves its bindings for the run's
-    person (``_acting_identity``), never for the calling agent's id, which
-    names no person."""
+def test_a_run_s_consult_or_transfer_acts_as_its_person_or_as_no_one():
+    """The run's person, never the calling agent's id; a run with no person
+    hands the turn no one, never the consulted agent's owner's own run."""
+    from app.services.assignment_engine import _delegated_turn_identity
+
+    person = uuid.uuid4()
+    assert _delegated_turn_identity(person) == (str(person), False)
+    assert _delegated_turn_identity(None) == ("", True)
+
+
+def test_every_turn_an_assignment_run_hands_down_takes_that_identity():
+    """Each ``run_agent_chat`` call of the run (its consult and its transfer)
+    passes the user and ``for_no_one`` that ``_delegated_turn_identity`` gave."""
     import inspect
+    import textwrap
 
     from app.services import assignment_engine
 
-    source = inspect.getsource(assignment_engine.execute_assignment_run)
-    assert "else str(agent.id)" not in source
-    assert source.count('str(effective_user_id) if effective_user_id else ""') >= 2
+    run = ast.parse(textwrap.dedent(inspect.getsource(assignment_engine.execute_assignment_run)))
+    from_helper: set[str] = set()
+    for node in ast.walk(run):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and _call_name(node.value) == "_delegated_turn_identity"
+        ):
+            from_helper.update(element.id for element in node.targets[0].elts)
+    calls = _calls(run, "run_agent_chat")
+    assert len(calls) == 2
+    for call in calls:
+        for_no_one = next(keyword.value for keyword in call.keywords if keyword.arg == "for_no_one")
+        assert isinstance(call.args[1], ast.Name) and call.args[1].id in from_helper
+        assert isinstance(for_no_one, ast.Name) and for_no_one.id in from_helper

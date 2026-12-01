@@ -6128,6 +6128,7 @@ async def resolve_agent_integration_bindings(
     company_automation: bool = False,
     scope_headers: dict[str, str] | None = None,
     inherited_template_picks: Mapping[str, str] | None = None,
+    for_no_one: bool = False,
 ) -> AgentIntegrationBindings:
     """THE resolution of *agent*'s integration bindings for *acting_user_id*.
 
@@ -6146,10 +6147,13 @@ async def resolve_agent_integration_bindings(
        (*inherited_template_picks*, ``{provider: integration id}``).
 
     *acting_user_id* ``None`` or not a UUID: no one to check against, so the
-    run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn.
+    run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn;
+    with *for_no_one* (a turn a run with no person hands the agent) it is not:
+    step 2 judges the bindings for ``integration_credentials.NO_ONE``, who is
+    lent nothing, and step 3 is skipped.
     """
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.integration_credentials import drop_orphaned_bindings, lent_ids_for
+    from app.services.integration_credentials import NO_ONE, drop_orphaned_bindings, lent_ids_for
     from app.services.integration_user_credentials import connected_for_clause
 
     bindings = flatten_bindings(getattr(agent, "integration_bindings", None) or {})
@@ -6158,22 +6162,25 @@ async def resolve_agent_integration_bindings(
     await drop_orphaned_bindings(db, agent, bindings, origins, withheld=dropped)
 
     acting_uuid = normalize_acting_user_id(acting_user_id)
-    if acting_uuid is None:
+    if acting_uuid is None and not for_no_one:
         return AgentIntegrationBindings(bindings, origins, dropped)
 
     shadowed: list[str] = []
-    if bindings and acting_uuid != normalize_acting_user_id(getattr(agent, "user_id", None)):
-        acting_groups = await get_user_group_ids(db, acting_uuid)
+    judged_as = acting_uuid or NO_ONE
+    if bindings and judged_as != normalize_acting_user_id(getattr(agent, "user_id", None)):
+        acting_groups = await get_user_group_ids(db, acting_uuid) if acting_uuid else []
         shadowed = await shadow_invisible_bindings(
             db,
             bindings,
             origins,
-            acting_user_id=str(acting_uuid),
+            acting_user_id=str(judged_as),
             user_group_ids=acting_groups,
             withheld=dropped,
-            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups),
+            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups) if acting_uuid else set(),
             lent_owner_id=getattr(agent, "user_id", None),
         )
+    if acting_uuid is None:
+        return AgentIntegrationBindings(bindings, origins, dropped)
 
     templates = list(getattr(agent, "integration_template_bindings", None) or [])
     needed = [p for p in dict.fromkeys([*templates, *shadowed]) if p not in bindings]

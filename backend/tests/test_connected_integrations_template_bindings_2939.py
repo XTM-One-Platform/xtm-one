@@ -57,6 +57,14 @@ def test_the_block_lists_only_the_direct_bindings_the_turn_resolved():
     assert "for provider, integ_ids in (agent.integration_bindings or {}).items()" not in source
 
 
+def test_a_provider_pinned_to_an_account_lists_no_template_pick():
+    """An agent account's turn pins a provider to the account it operates
+    (``pin_bindings``): the template pick it replaces is never listed."""
+    source = _builder_source()
+    assert 'and _slot.split("#", 1)[0] not in _pinned_providers' in source
+    assert source.index("_pinned_providers = ") < source.index("_pinned = await pin_bindings(")
+
+
 def test_a_load_tools_group_is_said_to_be_connected():
     assert "An integration group offered through load_tools is connected" in _builder_source()
 

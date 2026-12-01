@@ -772,32 +772,13 @@ def _sanitize_binding_label(value: str) -> str:
     return " ".join(cleaned.split())[:100]
 
 
-def _missing_binding_reason(reason: str) -> str:
-    """Why a run skipped a binding, in a few words (its ``missing_integration_bindings`` reason)."""
-    from app.services.integration_credentials import (
-        INTEGRATION_INVALID_REASON,
-        INTEGRATION_NOT_CONNECTED_REASON,
-        INTEGRATION_NOT_VISIBLE_REASON,
-        OAUTH_NOT_SHARED_REASON,
-        OWN_ACCOUNT_NOT_CONNECTED_REASON,
-        OWNER_LOST_ACCESS_REASON,
-    )
-
-    return {
-        INTEGRATION_NOT_VISIBLE_REASON: "not lent to the person the run acts for",
-        OWNER_LOST_ACCESS_REASON: "the agent's owner no longer has access to it",
-        OAUTH_NOT_SHARED_REASON: "its owner's connected account is not shared",
-        OWN_ACCOUNT_NOT_CONNECTED_REASON: "the person the run acts for has not connected their account",
-        INTEGRATION_INVALID_REASON: "its configuration is incomplete",
-        INTEGRATION_NOT_CONNECTED_REASON: "it is not connected",
-    }.get(reason, "")
-
-
 def _format_missing_integration_notice(
     missing_bindings: list[dict[str, str]], output_format: str
 ) -> str:
     """Build a user-visible warning for unresolved integration bindings, each
     with the reason it was skipped when the run knows it."""
+    from app.services.integration_credentials import run_notice_reason
+
     if not missing_bindings:
         return ""
 
@@ -816,7 +797,7 @@ def _format_missing_integration_notice(
             continue
         seen.add(key)
         label = f"{provider} ({integration_id})" if integration_id else provider
-        why = _missing_binding_reason(str(entry.get("reason") or ""))
+        why = run_notice_reason(str(entry.get("reason") or ""))
         labels.append(f"{label}: {why}" if why else label)
 
     if not labels:
@@ -2723,6 +2704,7 @@ async def resolve_run_integration_bindings(
     agent: Any,
     assignment: Assignment,
     effective_user_id: Any,
+    quiet: bool = False,
 ) -> tuple[dict[str, str], dict[str, str], list[dict]]:
     """The integration bindings an assignment run builds its tools from, and
     the ones it does not use for its person: ``(bindings, origins, withheld)``.
@@ -2732,9 +2714,14 @@ async def resolve_run_integration_bindings(
     the per-user (template) bindings resolved for *effective_user_id*; then
     the agent's own bindings its owner lost access to
     (``drop_orphaned_bindings``) or withholds from that person
-    (``drop_withheld_bindings``) dropped, each told in *withheld*.
+    (``drop_withheld_bindings``) dropped, each told in *withheld*. *quiet*
+    (the activation check, which resolves again what its run resolves) logs
+    at debug level only, so a gated run logs its resolution once.
     """
     from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
+
+    _log = logger.debug if quiet else logger.info
+    _warn = logger.debug if quiet else logger.warning
 
     # Integration tools — resolve effective bindings.
     #   assignment.integration_bindings is NULL → inherit ALL from agent
@@ -2747,7 +2734,7 @@ async def resolve_run_integration_bindings(
         binding_origin_map = {
             key: "agent_binding_inherited" for key in effective_bindings
         }
-        logger.info(
+        _log(
             "Assignment %s inheriting integration bindings from agent (%d entries)",
             assignment.name,
             len(effective_bindings),
@@ -2758,13 +2745,13 @@ async def resolve_run_integration_bindings(
             key: "assignment_binding_override" for key in effective_bindings
         }
         if effective_bindings:
-            logger.info(
+            _log(
                 "Assignment %s using custom integration bindings (%d entries)",
                 assignment.name,
                 len(effective_bindings),
             )
         else:
-            logger.info(
+            _log(
                 "Assignment %s has explicitly empty integration bindings — no integration tools",
                 assignment.name,
             )
@@ -2891,7 +2878,7 @@ async def resolve_run_integration_bindings(
             # tools" failure a traceable cause in the logs.
             _unresolved = [p for p in _needed_provs if p not in _by_prov]
             if _unresolved and _ctx_user_id:
-                logger.warning(
+                _warn(
                     "Assignment '%s' (agent '%s'): no connected "
                     "integration found for template binding(s) %s in "
                     "the resolution context (user %s) — these "
@@ -2903,7 +2890,7 @@ async def resolve_run_integration_bindings(
                     _ctx_user_id,
                 )
             elif _unresolved:
-                logger.warning(
+                _warn(
                     "Assignment '%s' (company-managed agent '%s'): no "
                     "owner (run.user_id and agent.user_id are both "
                     "NULL) and no SHARED (company-managed / "
@@ -2958,12 +2945,14 @@ async def _activation_check_executor(
     The built-in coordination tools the agent holds (the ``coordination``
     group or its former ids ``work_items`` / ``shared_state``), then - only when the
     check's tool is not among them - the integration tools of the bindings the
-    run reads (the assignment's, else the agent's), read-only bindings and the
-    enforced Scope(s) applied.     MCP servers and custom tools are not connected
+    run resolves for its person (``resolve_run_integration_bindings``), the
+    ones it skipped recorded with their reason, read-only bindings and the
+    enforced Scope(s) applied. MCP servers and custom tools are not connected
     for a check.
     """
     from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
+    from app.services.integration_credentials import unavailable_integration_reasons
     from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
     from app.services.integration_read_only import (
         READ_ONLY_CONTEXT_KEY,
@@ -3027,9 +3016,12 @@ async def _activation_check_executor(
         )
         if composite.resolve_canonical_name(tool) is not None:
             return composite
-    bindings, _origins, _withheld = await resolve_run_integration_bindings(
-        db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        db, agent=agent, assignment=assignment, effective_user_id=effective_user_id, quiet=True
     )
+    # A check whose tool belongs to one of them says why, as the run's
+    # ``load_tools`` does.
+    composite.withhold_integrations(unavailable_integration_reasons(withheld))
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -3057,7 +3049,7 @@ async def _activation_check_executor(
                 ToolBindings(
                     bindings,
                     basis=BindingBasis.UNCHECKED,
-                    reason="an assignment's activation check: the agent's bindings as bound",
+                    reason="an assignment's activation check: the run's resolution, an assignment's own bindings as bound",
                 ),
                 context=context,
             )
@@ -6163,13 +6155,38 @@ async def execute_assignment_run(
                 )
 
             # Integration tools: the bindings the run resolves for its person.
-            (
-                effective_bindings,
-                binding_origin_map,
-                _withheld_bindings,
-            ) = await resolve_run_integration_bindings(
-                db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
-            )
+            # A resolution that fails runs without integration tools, as a
+            # failed build below does, and the run says so.
+            try:
+                (
+                    effective_bindings,
+                    binding_origin_map,
+                    _withheld_bindings,
+                ) = await resolve_run_integration_bindings(
+                    db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
+                )
+            except Exception as e:
+                logger.error(
+                    "Failed to resolve integration bindings for assignment run %s "
+                    "(agent=%s): %s — agent will run WITHOUT integration tools",
+                    run_id,
+                    agent.name,
+                    format_exception_message(e),
+                    exc_info=True,
+                )
+                _bound = (
+                    agent.integration_bindings
+                    if assignment.integration_bindings is None
+                    else assignment.integration_bindings
+                )
+                integration_notice = _format_missing_integration_notice(
+                    [{"provider": str(provider), "integration_id": ""} for provider in (_bound or {})],
+                    agent.output_format or "markdown",
+                )
+                effective_bindings, binding_origin_map, _withheld_bindings = {}, {}, []
+            # What the run already reported as skipped (a failed build below
+            # keeps it on its notice).
+            _reported_skipped: list[dict] = []
 
             # The per-user (template) rows this run resolved: the tasks it spawns
             # resolve to the same rows when eligible for them (#1792).
@@ -6275,7 +6292,7 @@ async def execute_assignment_run(
                         ToolBindings(
                             effective_bindings,
                             basis=BindingBasis.UNCHECKED,
-                            reason="an assignment run: the agent's bindings as bound",
+                            reason="an assignment run: its resolution for its person, an assignment's own bindings as bound",
                         ),
                         context=integration_context,
                     )
@@ -6286,6 +6303,7 @@ async def execute_assignment_run(
                         integration_notice, system_message = _report_skipped_integration_bindings(
                             composite, missing_bindings, agent.output_format or "markdown", system_message
                         )
+                        _reported_skipped = missing_bindings
                         logger.error(
                             "Assignment run %s has %d unresolved integration "
                             "binding(s); skipped those tools",
@@ -6340,7 +6358,7 @@ async def execute_assignment_run(
                                 ToolBindings(
                                     _refresh_bindings,
                                     basis=BindingBasis.UNCHECKED,
-                                    reason="an assignment run: the agent's bindings as bound, rebuilt in the run",
+                                    reason="an assignment run: its resolution for its person, rebuilt in the run",
                                 ),
                                 context=context,
                             )
@@ -6377,11 +6395,19 @@ async def execute_assignment_run(
                     )
                     # Total build failure: every bound provider is affected.
                     # Reuse the missing-binding notice so the degradation is
-                    # visible on the run result, not only in worker logs.
+                    # visible on the run result, not only in worker logs, the
+                    # bindings skipped for the run's person kept on it.
+                    if not _reported_skipped:
+                        _, system_message = _report_skipped_integration_bindings(
+                            composite, _withheld_bindings, agent.output_format or "markdown", system_message
+                        )
                     integration_notice = _format_missing_integration_notice(
                         [
-                            {"provider": key.split("#")[0], "integration_id": ""}
-                            for key in effective_bindings
+                            *(_reported_skipped or _withheld_bindings),
+                            *(
+                                {"provider": key.split("#")[0], "integration_id": ""}
+                                for key in effective_bindings
+                            ),
                         ],
                         agent.output_format or "markdown",
                     )
@@ -7423,16 +7449,17 @@ async def execute_assignment_run(
                                                 run_agent_chat,
                                             )
 
+                                            _consult_user, _consult_for_no_one = _delegated_turn_identity(
+                                                effective_user_id
+                                            )
                                             consulted_text, _ = await run_watched(
                                                 run_agent_chat(
                                                 consult_db,
-                                                (
-                                                    # Who the run acts as: never the agent's id, which names no person.
-                                                    str(effective_user_id) if effective_user_id else ""
-                                                ),
+                                                _consult_user,
                                                 target,
                                                 [],
                                                 question,
+                                                for_no_one=_consult_for_no_one,
                                                 allow_handover=_nested_handover,
                                                 allowed_handover_types=_nested_types,
                                                 session_output_schema=_call_schema,
@@ -7653,15 +7680,16 @@ async def execute_assignment_run(
                                             run_agent_chat,
                                         )
 
+                                        _transfer_user, _transfer_for_no_one = _delegated_turn_identity(
+                                            effective_user_id
+                                        )
                                         transferred_text, _ = await run_agent_chat(
                                             db,
-                                            (
-                                                # Who the run acts as: never the agent's id, which names no person.
-                                                str(effective_user_id) if effective_user_id else ""
-                                            ),
+                                            _transfer_user,
                                             target,
                                             [],
                                             message,
+                                            for_no_one=_transfer_for_no_one,
                                             allow_handover=False,
                                             handover_context={
                                                 "type": "transfer",
@@ -10489,6 +10517,19 @@ def _execution_identity(
     if triggered_by_user_id is None and is_health_agent(agent):
         return None
     return triggered_by_user_id or assignment.run_as_user_id or assignment.user_id
+
+
+def _delegated_turn_identity(effective_user_id: Any) -> tuple[str, bool]:
+    """Who a run's consult or transfer turn acts as: ``(user_id, for_no_one)``.
+
+    The run's person (``_acting_identity``), never the calling agent's id,
+    which names no person. A run with no person hands the turn no one
+    (``run_agent_chat``'s ``for_no_one``): the consulted agent's owner's
+    integrations are then judged for no one, never used as that owner's own run.
+    """
+    if effective_user_id:
+        return str(effective_user_id), False
+    return "", True
 
 
 def _acting_identity(user_id: _uuid.UUID | None, agent: Agent | None) -> _uuid.UUID | None:

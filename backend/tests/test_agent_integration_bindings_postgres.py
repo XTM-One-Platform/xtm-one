@@ -351,6 +351,20 @@ async def test_an_admin_the_agent_is_not_shared_with_is_lent_nothing(session):
     assert await lent_integrations_for(session, agent, _COLLEAGUE) == []
 
 
+async def test_a_turn_handed_down_by_a_run_with_no_person_is_lent_nothing(session):
+    """A Platform Health run consulting someone's agent: not that owner's own
+    run, so nothing the owner withholds, or lends to the people the agent is
+    shared with, reaches it."""
+    agent = _shared_agent()
+
+    as_owner = await integration_tools.resolve_agent_integration_bindings(session, agent, None)
+    for_no_one = await integration_tools.resolve_agent_integration_bindings(session, agent, None, for_no_one=True)
+
+    assert as_owner.bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
+    assert for_no_one.bindings == {}
+    assert sorted(entry["provider"] for entry in for_no_one.withheld) == ["github", "jira"]
+
+
 # --- Assignment runs and their activation check ---------------------------------
 
 

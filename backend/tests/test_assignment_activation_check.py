@@ -205,6 +205,15 @@ async def test_a_tool_the_agent_does_not_hold_skips_the_run_as_misconfigured() -
     assert "holds no tool" in (outcome.error or "") and "misconfigured" in outcome.summary
 
 
+async def test_a_missing_tool_of_an_integration_the_run_left_out_says_why() -> None:
+    executor = _executor(lambda: None)
+    executor.withhold_integrations({"github": "the acting user cannot see it"})
+    outcome = await run_activation_check({**CHECK, "tool": "github_search"}, executor)
+    assert not outcome.passed and outcome.misconfigured
+    assert '"github", because the acting user cannot see it' in (outcome.error or "")
+    assert "the acting user cannot see it" in outcome.summary
+
+
 async def test_a_target_the_tool_reports_missing_skips_the_run_as_misconfigured() -> None:
     async def _list(**_kwargs: object) -> ToolResult:
         return ToolResult(tool_call_id="", content="gone", structured={"healthy": None, "target_missing": True})

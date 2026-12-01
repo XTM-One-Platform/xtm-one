@@ -128,3 +128,21 @@ def test_format_missing_integration_prompt_note():
     assert '"not\\"ion"' in note
 
     assert _format_missing_integration_prompt_note([]) == ""
+
+
+def test_every_reason_a_run_skips_a_binding_for_is_worded_both_ways():
+    """The tool gate's sentence and the run notice's few words: a new reason
+    added to one map and not the other fails here."""
+    from app.services import integration_credentials
+
+    reasons = {
+        value
+        for name, value in vars(integration_credentials).items()
+        if name.endswith("_REASON") and isinstance(value, str)
+    }
+    assert reasons
+    for reason in reasons:
+        assert integration_credentials.run_notice_reason(reason), reason
+        assert integration_credentials.unavailable_integration_reasons(
+            [{"provider": "github", "reason": reason}]
+        ), reason
