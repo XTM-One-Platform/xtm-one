@@ -2820,7 +2820,7 @@ async def resolve_run_integration_bindings(
                     await template_candidate_filter(
                         db,
                         _ctx_user_id,
-                        company_automation=bool(getattr(agent, "is_company_managed", False)),
+                        company_automation=bool(agent.is_company_managed),
                     ),
                     connected_for_clause(_ctx_user_id),
                 )
