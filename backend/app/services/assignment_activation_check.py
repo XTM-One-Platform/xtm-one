@@ -96,6 +96,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -625,6 +626,31 @@ def resolve_check_tool(check: dict, executor: Any) -> str | None:
     return None
 
 
+def withheld_for_check(tool: str, withheld: Iterable[Any] | None) -> list[dict]:
+    """The bindings a run left out (``missing_integration_bindings``) a check of *tool* could be after.
+
+    *tool* is the check's label (:func:`check_tool_label`): with
+    ``@<integration id>`` the entry of that integration; else each entry
+    whose provider exposes a tool of that name, or whose tool names cannot be
+    read. A tool none of them could hold (a typo) names none.
+    """
+    from app.services.tool_scope_names import provider_tool_names
+
+    name, _, integration_id = tool.partition("@")
+    kept: list[dict] = []
+    for entry in withheld or []:
+        if not isinstance(entry, dict):
+            continue
+        if integration_id:
+            if str(entry.get("integration_id") or "") == integration_id:
+                kept.append(entry)
+            continue
+        names = provider_tool_names(str(entry.get("provider") or ""))
+        if names is None or name in names:
+            kept.append(entry)
+    return kept
+
+
 async def run_activation_check(
     check: dict,
     executor: Any,
@@ -648,7 +674,8 @@ async def run_activation_check(
     resolved = resolve_check_tool(check, executor)
     if resolved is None:
         reason = f"the agent holds no tool named {tool} a gate check can call"
-        # The integrations the run left out for its person, and why.
+        # The integrations the run left out for its person that could hold
+        # the tool (``withheld_for_check``), and why.
         withheld = getattr(executor, "withheld_integrations", None)
         if withheld:
             from app.tools.tool_gating import describe_withheld_integrations

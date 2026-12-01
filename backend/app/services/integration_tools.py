@@ -6150,7 +6150,7 @@ async def resolve_agent_integration_bindings(
     run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn;
     with *for_no_one* (a turn a run with no person hands the agent) it is not:
     step 2 judges the bindings for ``integration_credentials.NO_ONE``, who is
-    lent nothing, and step 3 is skipped.
+    lent nothing, and step 3 resolves company-wide integrations only.
     """
     from app.api.v1.helpers import get_user_group_ids
     from app.services.integration_credentials import NO_ONE, drop_orphaned_bindings, lent_ids_for
@@ -6179,8 +6179,6 @@ async def resolve_agent_integration_bindings(
             lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups) if acting_uuid else set(),
             lent_owner_id=getattr(agent, "user_id", None),
         )
-    if acting_uuid is None:
-        return AgentIntegrationBindings(bindings, origins, dropped)
 
     templates = list(getattr(agent, "integration_template_bindings", None) or [])
     needed = [p for p in dict.fromkeys([*templates, *shadowed]) if p not in bindings]

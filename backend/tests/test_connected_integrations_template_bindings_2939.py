@@ -53,16 +53,25 @@ def test_the_block_lists_only_the_direct_bindings_the_turn_resolved():
     never listed: its name, URL and description stay out of the turn."""
     source = _builder_source()
     assert "_listed_bindings: list[tuple[str, str]] = list(_direct_resolved)" in source
-    assert "for _slot, _iid in _resolved_bindings.bindings.items()" in source
+    assert "for _slot, _iid in _listed_slots.items()" in source
     assert "for provider, integ_ids in (agent.integration_bindings or {}).items()" not in source
 
 
-def test_a_provider_pinned_to_an_account_lists_no_template_pick():
+def test_the_block_lists_the_bindings_as_the_turn_pins_them():
     """An agent account's turn pins a provider to the account it operates
-    (``pin_bindings``): the template pick it replaces is never listed."""
+    (``pin_bindings``): the block lists the bindings pinned as the tools are,
+    so the template pick the pin replaces, or a provider whose pin the person
+    may not use, is never listed."""
     source = _builder_source()
-    assert 'and _slot.split("#", 1)[0] not in _pinned_providers' in source
-    assert source.index("_pinned_providers = ") < source.index("_pinned = await pin_bindings(")
+    listed = source.index("_listed_slots = dict(_resolved_bindings.bindings)")
+    pinned_for_listing = source.index("await pin_bindings(", listed)
+    assert listed < pinned_for_listing < source.index("_template_resolved: dict[str, str] = (")
+    assert "for _slot, _iid in _listed_slots.items()" in source
+    assert "_resolved_bindings.bindings.items()" not in source.split("_listed_slots = ", 1)[1].split(
+        '"\\nConnected integrations:\\n"', 1
+    )[0]
+    # The tools are pinned with the same accounts.
+    assert source.count("_turn_pins,") == 2
 
 
 def test_a_load_tools_group_is_said_to_be_connected():

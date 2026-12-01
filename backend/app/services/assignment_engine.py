@@ -2950,6 +2950,7 @@ async def _activation_check_executor(
     enforced Scope(s) applied. MCP servers and custom tools are not connected
     for a check.
     """
+    from app.services.assignment_activation_check import withheld_for_check
     from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
     from app.services.integration_credentials import unavailable_integration_reasons
@@ -3020,8 +3021,8 @@ async def _activation_check_executor(
         db, agent=agent, assignment=assignment, effective_user_id=effective_user_id, quiet=True
     )
     # A check whose tool belongs to one of them says why, as the run's
-    # ``load_tools`` does.
-    composite.withhold_integrations(unavailable_integration_reasons(withheld))
+    # ``load_tools`` does; one whose tool none of them could hold names none.
+    composite.withhold_integrations(unavailable_integration_reasons(withheld_for_check(tool, withheld)))
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -6156,15 +6157,17 @@ async def execute_assignment_run(
 
             # Integration tools: the bindings the run resolves for its person.
             # A resolution that fails runs without integration tools, as a
-            # failed build below does, and the run says so.
+            # failed build below does, and the run says so: in a savepoint, so
+            # a failed query leaves the run's transaction usable.
             try:
-                (
-                    effective_bindings,
-                    binding_origin_map,
-                    _withheld_bindings,
-                ) = await resolve_run_integration_bindings(
-                    db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
-                )
+                async with db.begin_nested():
+                    (
+                        effective_bindings,
+                        binding_origin_map,
+                        _withheld_bindings,
+                    ) = await resolve_run_integration_bindings(
+                        db, agent=agent, assignment=assignment, effective_user_id=effective_user_id
+                    )
             except Exception as e:
                 logger.error(
                     "Failed to resolve integration bindings for assignment run %s "
@@ -6287,15 +6290,21 @@ async def execute_assignment_run(
                     integration_context[LIVE_WRITES_CONTEXT_KEY] = live_writes_overrides(agent, effective_bindings)
                     integration_context[PLATFORM_NAMES_CONTEXT_KEY] = _platform_names
                     integration_context[ATTACK_SOURCES_CONTEXT_KEY] = _attack_sources
-                    integ_defs, integ_exec = await build_integration_tools(
-                        db,
-                        ToolBindings(
-                            effective_bindings,
-                            basis=BindingBasis.UNCHECKED,
-                            reason="an assignment run: its resolution for its person, an assignment's own bindings as bound",
-                        ),
-                        context=integration_context,
-                    )
+                    # In a savepoint, so a failed query leaves the run's
+                    # transaction usable for the run without these tools.
+                    async with db.begin_nested():
+                        integ_defs, integ_exec = await build_integration_tools(
+                            db,
+                            ToolBindings(
+                                effective_bindings,
+                                basis=BindingBasis.UNCHECKED,
+                                reason=(
+                                    "an assignment run: its resolution for its person, "
+                                    "an assignment's own bindings as bound"
+                                ),
+                            ),
+                            context=integration_context,
+                        )
                     missing_bindings = integration_context.get(
                         "missing_integration_bindings", []
                     )

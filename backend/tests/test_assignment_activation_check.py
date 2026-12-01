@@ -214,6 +214,23 @@ async def test_a_missing_tool_of_an_integration_the_run_left_out_says_why() -> N
     assert "the acting user cannot see it" in outcome.summary
 
 
+
+def test_a_missing_tool_names_only_the_left_out_integrations_that_could_hold_it(monkeypatch) -> None:
+    from app.services import tool_scope_names
+    from app.services.assignment_activation_check import withheld_for_check
+
+    catalogs = {"github": frozenset({"github_search"}), "jira": frozenset({"jira_search"})}
+    monkeypatch.setattr(tool_scope_names, "provider_tool_names", catalogs.get)
+    github = {"provider": "github", "integration_id": "a", "reason": "integration_not_visible"}
+    jira = {"provider": "jira", "integration_id": "b", "reason": "integration_not_visible"}
+    custom = {"provider": "openapi_spec", "integration_id": "c", "reason": "integration_not_visible"}
+
+    assert withheld_for_check("github_search", [github, jira]) == [github]
+    assert withheld_for_check("github_serach", [github, jira]) == []
+    assert withheld_for_check("jira_search@a", [github, jira]) == [github]
+    # A provider whose tool names cannot be read may hold it.
+    assert withheld_for_check("anything", [custom]) == [custom]
+
 async def test_a_target_the_tool_reports_missing_skips_the_run_as_misconfigured() -> None:
     async def _list(**_kwargs: object) -> ToolResult:
         return ToolResult(tool_call_id="", content="gone", structured={"healthy": None, "target_missing": True})
