@@ -40,6 +40,8 @@ RECORDING_PARAMS = (
     "browser_zoom",
     "redact",
     "hide",
+    "freeze",
+    "reduced_motion",
     "pace",
     "color_scheme",
     "local_storage",
