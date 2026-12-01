@@ -737,19 +737,20 @@ accrues any.
 
 #### macOS (Developer ID + notarization)
 
-Provision the standard Tauri signing secrets and the release signs (and, with
-the last three, notarizes and staples) the app:
+Provision these secrets and the release signs (and, with the last three,
+notarizes and staples) the app:
 
 - `RUNNER_APPLE_CERTIFICATE` — base64 of the *Developer ID Application* `.p12`
 - `RUNNER_APPLE_CERTIFICATE_PASSWORD` — its password
 - `RUNNER_APPLE_SIGNING_IDENTITY` — e.g. `Developer ID Application: Filigran (TEAMID)`
   (required whenever the certificate is set)
-- `RUNNER_APPLE_ID` / `RUNNER_APPLE_PASSWORD` (app-specific password) /
-  `RUNNER_APPLE_TEAM_ID` — optional, enables notarization (required for a
+- `RUNNER_APPLE_API_KEY` (the content of the `.p8`) / `RUNNER_APPLE_API_KEY_ID`
+  / `RUNNER_APPLE_API_ISSUER` — an App Store Connect API key (a team key with
+  the *Developer* role); optional, enables notarization (required for a
   warning-free install on current macOS); all three must be provided together
 
 Partial configuration (certificate without identity, or an incomplete
-notarization trio) fails the release up front with the missing secret named.
+notarization key) fails the release up front with the missing secret named.
 The bare binary of the `.tar.gz` archive stays ad-hoc signed: the install
 script downloads it with `curl`, which sets no quarantine.
 
