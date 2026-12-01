@@ -129,6 +129,29 @@ async def test_a_read_back_that_differs_is_an_error(monkeypatch):
     assert "now reports the topic 'Old name'" in result.content
 
 
+class _GraphFailingReadBack(_Graph):
+    """Accepts the rename, then fails the read that follows it."""
+
+    async def __call__(self, _client, method, url, _provider, op, **kwargs):
+        if method == "get" and any(sent[0] == "patch" for sent in self.sent):
+            self.sent.append((method, url, kwargs.get("json")))
+            return None, format_http_error(httpx.Response(503, json={}), "Microsoft", op)
+        return await super().__call__(_client, method, url, _provider, op, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_back_is_an_error_saying_the_topic_is_unconfirmed(monkeypatch):
+    fake = _GraphFailingReadBack()
+    monkeypatch.setattr(ms._common, "safe_request", fake)
+
+    result = await _call("update_microsoft_chat", chat_id=CHAT, topic=TOPIC)
+
+    assert [method for method, _url, _body in fake.sent] == ["get", "patch", "get"]
+    assert result.is_error is True
+    assert "was accepted" in result.content
+    assert "unconfirmed" in result.content
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("topic", ["", "   ", "x" * 251])
 async def test_an_empty_or_too_long_topic_is_refused_without_a_graph_call(graph, topic):

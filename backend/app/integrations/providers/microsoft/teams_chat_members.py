@@ -296,7 +296,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             )
         old = before.get("topic") or "(no topic)"
         if read_err:
-            return f"Renamed chat {chat_id.strip()} (was: {old}). Reading the topic back failed: {read_err}"
+            return (
+                f"Error: the rename of chat {chat_id.strip()} to {new_topic!r} was accepted by Microsoft "
+                f"(was: {old}), but reading the topic back failed, so the final topic is unconfirmed: "
+                f"{read_err}"
+            )
         after_payload = after_resp.json() if after_resp is not None else None
         now = (after_payload if isinstance(after_payload, dict) else {}).get("topic")
         if now != new_topic:
