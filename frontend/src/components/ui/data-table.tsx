@@ -828,7 +828,9 @@ function DataTableView<T>({
         state.filters,
       )
     : [];
-  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0;
+  // A toolbar filter the page draws (a Status pill, a quick toggle) narrows the list too: no row
+  // under it is "no match", never the empty state (UX round 1 on #3324, B1).
+  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0 || toolbarFilterActive;
   // "Clear all filters" shows when a filter or the page's own search narrows the list
   // (standard v2: a search, tag or pill; never the scope alone, UX round 1 on #10920, B2).
   // The table's own search and a toolbar filter count too (UX round 1 on #1004, B1).

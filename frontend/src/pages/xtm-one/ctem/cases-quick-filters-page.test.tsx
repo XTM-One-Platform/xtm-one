@@ -55,14 +55,14 @@ function LocationProbe() {
   return null;
 }
 
-function renderList(entry = "/ctem/cases") {
+function renderList(entry = "/ctem/cases", owner: string | null = null) {
   get.mockResolvedValue({
     vertical: "cyber",
     counts: { new: 3 },
     cases: [
-      row({ id: "c1", title: "Critical nginx", priority: "critical" }),
-      row({ id: "c2", title: "High openssl", priority: "high" }),
-      row({ id: "c3", title: "Medium curl", priority: "medium" }),
+      row({ id: "c1", title: "Critical nginx", priority: "critical", owner_user_id: owner }),
+      row({ id: "c2", title: "High openssl", priority: "high", owner_user_id: owner }),
+      row({ id: "c3", title: "Medium curl", priority: "medium", owner_user_id: owner }),
     ],
     details_unavailable: [],
   });
@@ -110,5 +110,14 @@ describe("the cases list's quick toggles (#3319)", () => {
     expect(screen.getByRole("searchbox")).toHaveValue("");
     expect(screen.queryByText("Medium curl")).toBeNull();
     expect(chip("Critical and high")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("say no case matches when a toggle leaves no row, never the empty state (UX round 1, B1)", async () => {
+    renderList("/ctem/cases", "u-someone-else");
+    await screen.findByText("Medium curl");
+    fireEvent.click(chip("Unassigned"));
+    await waitFor(() => expect(screen.queryByText("Critical nginx")).toBeNull());
+    expect(screen.getByTestId("data-table-no-results")).toHaveTextContent("No case matches these filters");
+    expect(screen.queryByText("No open exposure on your software")).toBeNull();
   });
 });
