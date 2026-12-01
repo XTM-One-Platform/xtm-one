@@ -472,6 +472,20 @@ page-open recompute check (`ctem_cases_refresh.start_refresh_on_open`) on a
 session of its own and does not wait on it: the check never changes the
 answer, and the open list re-reads on the recompute frame.
 
+**List cache-hit path (#3164).** The catch-up places a list or case read
+names (`ctem_case_routing.catch_up_places`, phase `catch-up`) come from the
+backlog order a worker keeps `BACKLOG_READ_TTL_SECONDS` (20 s): the order
+moves on the hourly sweep and on an ask, so a place a few seconds late is
+still the place; a pass with its own `now` reads it fresh. A list read whose
+viewer holds every case-bound signal (`signal_members` not empty) skips the
+source signal match (phase `signals`): a source signal member is a
+case-bound signal already in that set.
+
+**Posture timing (#3164).** `GET /ctem-metrics/posture` names its phases in
+`Server-Timing`: `cache` (the Redis read), `cache-hit`, `cache-stale` or
+`cache-miss`, `stamp` (the posture inputs stamp, memoized 60 s per worker),
+`build` (a cold build) and `context` (the organization context scores).
+
 **Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
 `Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It
 filters the cases by visibility alone (`visible_members`, no list row built)
