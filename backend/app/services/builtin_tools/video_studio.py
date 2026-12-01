@@ -5969,16 +5969,16 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "window and pixel ratio that sustain it. On a deployment with no GPU worker, a 60 fps take of a page drawing canvases steps on "
                 "their transitions: record it at fps 30 (or fps_fallback: fps); its answer says so. A wait after a click "
                 "that opened a page or switched a tab holds until the page settled "
-                "(until_settled); the answer flags a wait, pause or highlight that holds on a page still loading (a "
-                "progress indicator, an empty canvas): 'step 5 holds on a loading page for 2.1 s' - record it again "
-                "before placing it. "
+                "(until_settled); the answer flags a wait, pause or highlight that holds on a page still loading "
+                "('step 5 holds on a loading page for 2.1 s'): record it again before placing it. "
                 "A script estimated past 90% of the recording's time limit is refused before launch, naming the step "
                 "that crosses it and where to split it; a take that still reaches the limit is kept, ready (truncated "
                 "at step N). A step typing into a password field or typing a stored credential is refused: the "
                 "profile signs in by itself. redact "
-                "blurs elements in every frame, hide removes them (cookie banners). Waits for the recording; "
+                "blurs elements in every frame, hide removes them (late ones too), freeze stops their animations. "
+                "Waits for the recording; "
                 "returns its action log and a contact sheet to check. from_recording_id records a NEW take from a "
-                "recording's script (its steps and parameters as submitted, get_video_recording's script block): "
+                "recording's script: "
                 "every argument given overrides what it copies (an explicit viewport, pixel_ratio or browser_zoom "
                 "replaces a copied target_render sizing); the recording it copies is untouched."
             ),
@@ -6014,26 +6014,9 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         ),
                     },
                     "redact": {"type": "array", "items": {"type": "string"}},
-                    "hide": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            "CSS selectors removed from the page for the whole take, elements rendered later included "
-                            "(a loading skeleton); the notes say how many each step found hidden."
-                        ),
-                    },
-                    "freeze": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            "CSS selectors whose animations are paused and transitions off for the whole take (a "
-                            "decorative shimmer or pulse), so they never drive the frame-rate gates."
-                        ),
-                    },
-                    "reduced_motion": {
-                        "type": "boolean",
-                        "description": "The browser reports prefers-reduced-motion: reduce (default false).",
-                    },
+                    "hide": {"type": "array", "items": {"type": "string"}},
+                    "freeze": {"type": "array", "items": {"type": "string"}},
+                    "reduced_motion": {"type": "boolean"},
                     "pace": {"type": "string", "enum": ["fast", "natural", "slow"]},
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "local_storage": {
