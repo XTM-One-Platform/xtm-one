@@ -32,9 +32,10 @@ template's calm preset never wins over the pace it asks for):
 Whatever the pace, the save says how it reads (:func:`report`): the voice-over's
 words a minute, the average and the longest scene, and per recording scene the
 seconds of still screen - the cursor still, the page not changing - while the
-voice speaks. A scene over :data:`LONGEST_SCENE_SECONDS` or with a still
-stretch past :data:`STILL_SECONDS` under its narration is a ``pace`` advisory
-(``quality``).
+voice speaks. A scene over :func:`longest_scene_bound` (20 s, 45 s in a demo,
+or the spec's ``quality.longest_scene_seconds``) or with a still stretch past
+:data:`STILL_SECONDS` under its narration is a ``pace`` advisory (``quality``),
+which its author may dismiss (``quality_dismiss``).
 """
 
 from __future__ import annotations
@@ -56,6 +57,11 @@ FASTEST_FIT_SPEED = 1.25
 #: A scene longer than this, or still for longer than :data:`STILL_SECONDS` at once while the voice speaks, reads slow.
 LONGEST_SCENE_SECONDS = 20.0
 STILL_SECONDS = 3.0
+#: The longest scene of a product demo - a video whose scenes are mostly recordings, one continuous take per
+#: capability: a long take kept whole reads better than one cut into short shots (issue #3357).
+DEMO_LONGEST_SCENE_SECONDS = 45.0
+#: The share of a video's scenes that are recordings for it to be a demo.
+DEMO_RECORDING_SHARE = 0.5
 #: How far the cursor moves between two samples, as a share of the frame, to be moving.
 _CURSOR_MOVES = 0.002
 #: Seconds around a step its page is taken to change in: from just before it acts to its answer shown.
@@ -132,6 +138,8 @@ class PaceReport:
     words: int = 0
     spoken_seconds: float = 0.0
     recordings: set[str] = field(default_factory=set)
+    #: The longest a scene runs before it reads slow (:func:`longest_scene_bound`).
+    longest_scene: float = LONGEST_SCENE_SECONDS
 
     @property
     def words_per_minute(self) -> float | None:
@@ -156,15 +164,19 @@ class PaceReport:
         return "Pace: " + "; ".join(parts) + "."
 
     def flagged(self) -> list[tuple[str, str]]:
-        """``(scene id, words)`` of each scene that reads slow: over :data:`LONGEST_SCENE_SECONDS`, or still past
-        :data:`STILL_SECONDS` at once while its narration speaks."""
+        """``(scene id, words)`` of each scene that reads slow: over :attr:`longest_scene`, or still past
+        :data:`STILL_SECONDS` at once while its narration speaks. A recording is one continuous take: its advice
+        never leads with a split (issue #3357)."""
         found = []
         for scene in self.scenes:
             said = []
-            if scene.seconds > LONGEST_SCENE_SECONDS:
-                said.append(
-                    f"it lasts {scene.seconds:.1f} s, over {LONGEST_SCENE_SECONDS:g} s: split it, or say less over it"
+            if scene.seconds > self.longest_scene:
+                advice = (
+                    "say less over it, or keep it as one take (dismiss this advisory)"
+                    if scene.scene_id in self.recordings
+                    else "split it, or say less over it"
                 )
+                said.append(f"it lasts {scene.seconds:.1f} s, over {self.longest_scene:g} s: {advice}")
             if scene.longest_still > STILL_SECONDS:
                 said.append(
                     f"its screen stays still {scene.longest_still:.1f} s from {scene.still_from:.1f} s while its "
@@ -174,6 +186,20 @@ class PaceReport:
             if said:
                 found.append((scene.scene_id, "; ".join(said)))
         return found
+
+
+def longest_scene_bound(spec: Any) -> float:
+    """The longest a scene of the effective *spec* runs before the pace advisory names it: the spec's
+    ``quality.longest_scene_seconds``, else :data:`DEMO_LONGEST_SCENE_SECONDS` for a demo (more than
+    :data:`DEMO_RECORDING_SHARE` of its scenes are recordings), else :data:`LONGEST_SCENE_SECONDS`."""
+    quality = getattr(spec, "quality", None)
+    if quality is not None and quality.longest_scene_seconds is not None:
+        return float(quality.longest_scene_seconds)
+    scenes = list(getattr(spec, "scenes", None) or [])
+    recordings = sum(1 for scene in scenes if getattr(scene, "type", None) == "recording")
+    if scenes and recordings / len(scenes) > DEMO_RECORDING_SHARE:
+        return DEMO_LONGEST_SCENE_SECONDS
+    return LONGEST_SCENE_SECONDS
 
 
 def _merge(windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -272,4 +298,4 @@ def report(document: dict, takes: Mapping[str, Any], narration: Mapping[str, tup
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
         still, longest, since = still_under(planned, take, local) if span is not None else (0.0, 0.0, 0.0)
         scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since))
-    return PaceReport(scenes, words, round(spoken_seconds, 2), recordings)
+    return PaceReport(scenes, words, round(spoken_seconds, 2), recordings, longest_scene_bound(spec))

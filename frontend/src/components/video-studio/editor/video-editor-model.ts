@@ -539,6 +539,93 @@ export function videoMedia(spec: EditorSpec | null | undefined): { takes: Set<st
   return { takes, clips };
 }
 
+// ── Quality advisories dismissed ──────────────────────────────────────────
+
+/** The advisories an author may dismiss (`spec.DISMISSIBLE_FINDING_KINDS`): advice, never a finding that holds the render. */
+const DISMISSIBLE_FINDING_KINDS: readonly string[] = ["pace", "demo_narration", "demo_camera", "demo_speed"];
+
+interface DismissedFinding {
+  kind: string;
+  scene_id: string;
+  signature?: string;
+}
+
+function dismissedOf(spec: EditorSpec): DismissedFinding[] {
+  const quality = spec.quality as { dismissed?: DismissedFinding[] } | undefined;
+  return Array.isArray(quality?.dismissed) ? quality.dismissed : [];
+}
+
+/** The advisories the draft dismissed, in their order, each with its scene's index (-1: the scene is gone): the strip's
+ *  `Show dismissed` list, where each one can be restored (UX round 1 B1 of #3358). */
+export function dismissedFindings(spec: EditorSpec): { kind: string; scene_id: string; scene_index: number }[] {
+  return dismissedOf(spec).map((entry) => ({ kind: entry.kind, scene_id: entry.scene_id, scene_index: sceneIndex(spec, entry.scene_id) }));
+}
+
+function withDismissed(spec: EditorSpec, dismissed: DismissedFinding[]): EditorSpec {
+  const quality = (spec.quality as Record<string, unknown> | undefined) ?? {};
+  return { ...spec, quality: { ...quality, dismissed } };
+}
+
+/** The spec with this dismissal removed: the next save checks the scene again and the advisory comes back if it still holds. */
+export function restoreFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  const all = dismissedOf(spec);
+  const kept = all.filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return kept.length === all.length ? spec : withDismissed(spec, kept);
+}
+
+/** The spec with every dismissal removed. */
+export function restoreAllFindings(spec: EditorSpec): EditorSpec {
+  return dismissedOf(spec).length ? withDismissed(spec, []) : spec;
+}
+
+/** The spec with each of these advisories dismissed (`Dismiss all`): the ones that cannot be dismissed are skipped. */
+export function dismissFindings(spec: EditorSpec, findings: readonly { kind: string; severity: string; scene_id: string | null }[]): EditorSpec {
+  return findings.reduce(
+    (current, finding) => (canDismiss(finding) && finding.scene_id ? dismissFinding(current, finding.kind, finding.scene_id) : current),
+    spec,
+  );
+}
+
+/** Whether a finding of this kind and severity offers a dismiss: an advisory of a dismissible kind on a scene. */
+export function canDismiss(finding: { kind: string; severity: string; scene_id: string | null }): boolean {
+  return finding.severity === "advisory" && !!finding.scene_id && DISMISSIBLE_FINDING_KINDS.includes(finding.kind);
+}
+
+/** Whether the draft dismissed this advisory since the last save: unsigned, the check has not read it yet, so the
+ * strip hides it now. A signed one is the check's to say: the advisory it shows came back with a changed scene. */
+export function isDismissPending(spec: EditorSpec, kind: string, sceneId: string | null): boolean {
+  return !!sceneId && dismissedOf(spec).some((entry) => entry.kind === kind && entry.scene_id === sceneId && !entry.signature);
+}
+
+/** *spec* with the signatures the server stamped on save adopted: each unsigned dismissal takes the signature the
+ * saved spec holds for the same `(kind, scene_id)`, so the next save sends it back signed and a later scene edit
+ * brings the advisory back instead of renewing the dismissal (review of #3358). Every other field of *spec* is kept,
+ * an edit made while the save was on its way included; the spec itself when nothing is to adopt. */
+export function adoptDismissalSignatures(spec: EditorSpec, saved: Record<string, unknown> | EditorSpec): EditorSpec {
+  const entries = dismissedOf(spec);
+  if (!entries.some((entry) => !entry.signature)) return spec;
+  const stamped = new Map<string, string>();
+  for (const entry of dismissedOf(saved as EditorSpec)) {
+    if (entry.signature) stamped.set(`${entry.kind}\u0000${entry.scene_id}`, entry.signature);
+  }
+  let changed = false;
+  const adopted = entries.map((entry) => {
+    const signature = entry.signature ? undefined : stamped.get(`${entry.kind}\u0000${entry.scene_id}`);
+    if (!signature) return entry;
+    changed = true;
+    return { ...entry, signature };
+  });
+  return changed ? withDismissed(spec, adopted) : spec;
+}
+
+/** The spec with this advisory dismissed (`quality.dismissed`, issue #3357): a signed entry a changed scene outlived
+ * is dismissed again unsigned; the spec itself when it already is pending. */
+export function dismissFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  if (isDismissPending(spec, kind, sceneId)) return spec;
+  const others = dismissedOf(spec).filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return withDismissed(spec, [...others, { kind, scene_id: sceneId }]);
+}
+
 // ── Undo / redo ───────────────────────────────────────────────────────────
 
 export interface History<T> {

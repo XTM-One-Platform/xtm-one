@@ -28,10 +28,15 @@ import {
   videoOpenAction,
 } from "../video-format.ts";
 import {
+  adoptDismissalSignatures,
   bedStep,
   blankScene,
+  canDismiss,
   coverRect,
   customizeBookend,
+  dismissedFindings,
+  dismissFinding,
+  dismissFindings,
   duckGainAt,
   duplicateScene,
   ensureSceneIds,
@@ -44,6 +49,7 @@ import {
   holdMedia,
   holdsForBed,
   insertPlane,
+  isDismissPending,
   mapTime,
   mergePatch,
   motionCompositionPatch,
@@ -53,6 +59,8 @@ import {
   playsBuild,
   quadMatrix,
   removeScene,
+  restoreAllFindings,
+  restoreFinding,
   sceneClipId,
   sceneIndexAt,
   sceneJump,
@@ -472,4 +480,54 @@ test("a clip scene's sound choice is explained only when the scene left it to th
   assert.equal(sceneSoundReason({ plays: false, reason: "silent" }), "silent");
   assert.equal(sceneSoundReason({ plays: true, reason: "scene" }), null);
   assert.equal(sceneSoundReason(undefined), null);
+});
+
+test("a pace advisory dismissed is written once into quality.dismissed, a dense finding is never dismissible", () => {
+  const base = spec();
+  assert.equal(canDismiss({ kind: "pace", severity: "advisory", scene_id: "a" }), true);
+  assert.equal(canDismiss({ kind: "pace", severity: "dense", scene_id: "a" }), false);
+  assert.equal(canDismiss({ kind: "text_overlap", severity: "advisory", scene_id: "a" }), false);
+  const once = dismissFinding(base, "pace", "a");
+  assert.deepEqual(once.quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+  assert.equal(isDismissPending(once, "pace", "a"), true);
+  assert.equal(dismissFinding(once, "pace", "a"), once);
+  // A signed entry whose scene changed since is dismissed again, unsigned, for the save to sign anew.
+  const signed: EditorSpec = { ...base, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "abc" }] } };
+  assert.equal(isDismissPending(signed, "pace", "a"), false);
+  assert.deepEqual(dismissFinding(signed, "pace", "a").quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+});
+
+test("after a save the draft adopts the server-stamped signature, so a later scene edit does not renew the dismissal", () => {
+  const pending = dismissFinding(spec(), "pace", "a");
+  const saved = { ...pending, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] } };
+  // An edit made while the save was on its way is kept; only the signature is taken from the saved spec.
+  const edited: EditorSpec = { ...pending, title: "edited meanwhile" };
+  const adopted = adoptDismissalSignatures(edited, saved);
+  assert.deepEqual(adopted.quality, { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] });
+  assert.equal(adopted.title, "edited meanwhile");
+  assert.equal(isDismissPending(adopted, "pace", "a"), false);
+  // Nothing to adopt: the spec itself, and a signed entry is never overwritten.
+  assert.equal(adoptDismissalSignatures(adopted, saved), adopted);
+  assert.equal(adoptDismissalSignatures(pending, spec()), pending);
+  const other = { ...saved, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-2" }] } };
+  assert.equal(adoptDismissalSignatures(adopted, other), adopted);
+});
+
+test("a dismissal is listed with its scene, restored one by one or all at once, and dismiss all skips what holds the render", () => {
+  const base = spec();
+  const sceneId = base.scenes[0].id ?? "";
+  assert.ok(sceneId);
+  const both = dismissFindings(base, [
+    { kind: "pace", severity: "advisory", scene_id: sceneId },
+    { kind: "pace", severity: "dense", scene_id: "x" },
+    { kind: "demo_camera", severity: "advisory", scene_id: "gone" },
+  ]);
+  assert.deepEqual(dismissedFindings(both), [
+    { kind: "pace", scene_id: sceneId, scene_index: 0 },
+    { kind: "demo_camera", scene_id: "gone", scene_index: -1 },
+  ]);
+  assert.deepEqual(dismissedFindings(restoreFinding(both, "pace", sceneId)), [{ kind: "demo_camera", scene_id: "gone", scene_index: -1 }]);
+  assert.equal(restoreFinding(base, "pace", sceneId), base);
+  assert.deepEqual(restoreAllFindings(both).quality, { dismissed: [] });
+  assert.equal(restoreAllFindings(base), base);
 });

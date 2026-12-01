@@ -98,11 +98,17 @@ import { useVideoEditor } from "@/components/video-studio/editor/useVideoEditor"
 import {
   blankScene,
   customizeBookend,
+  dismissedFindings,
+  dismissFinding,
+  dismissFindings,
   duplicateScene,
   insertScene,
+  isDismissPending,
   moveScene,
   newSceneId,
   removeScene,
+  restoreAllFindings,
+  restoreFinding,
   plannedType,
   sceneIndex,
   sceneIndexAt,
@@ -627,6 +633,15 @@ export default function VideoEditor() {
               if (scene) seek(scene.start + 0.01);
             }}
             onFixWithAssistant={video.can_manage ? askAssistant : undefined}
+            onDismiss={(finding) => {
+              const sceneId = finding.scene_id;
+              if (sceneId) edit((spec) => dismissFinding(spec, finding.kind, sceneId));
+            }}
+            onDismissAll={(findings) => edit((spec) => dismissFindings(spec, findings))}
+            isDismissed={(finding) => !!draft && isDismissPending(draft, finding.kind, finding.scene_id)}
+            dismissed={draft ? dismissedFindings(draft) : []}
+            onRestore={(entry) => edit((spec) => restoreFinding(spec, entry.kind, entry.scene_id))}
+            onRestoreAll={() => edit(restoreAllFindings)}
           />
         )}
         {problems.length > 0 && (
