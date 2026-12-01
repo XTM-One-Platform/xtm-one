@@ -13,7 +13,10 @@
 * a row taken back on its worker's word whose deadline passes while it waits for a claim gets its
   gap back from the deadline sweep instead of a dead-letter, and the claim credits only the rest;
 * a background task waiting to run again when its parent run ended is cancelled, and one claimed
-  after its parent failed is cancelled instead of run, its linked run ended with it.
+  after its parent failed is cancelled instead of run, its linked run ended with it;
+* a parent that ended in any status (completed included) leaves no task to claim, unless a
+  conversation collects the task; a delegated parent with no assignment sweeps its own waiting
+  tasks at its end, as an assignment run does.
 """
 
 from __future__ import annotations
@@ -364,3 +367,178 @@ async def test_a_task_claimed_after_its_parent_failed_is_cancelled(monkeypatch):
     # Its linked run is ended too, never left pending or running.
     assert ended_runs == [(task.id, reason)]
     assert "failed" in sub_agent.PARENT_GONE_STATUSES and "running" not in sub_agent.PARENT_GONE_STATUSES
+
+
+def _waiting_task(**extra) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        status="pending",
+        error=None,
+        completed_at=None,
+        started_at=None,
+        conversation_id=extra.pop("conversation_id", None),
+        metadata_json={"parent_run_id": str(uuid.uuid4()), **extra},
+    )
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "skipped"])
+def test_a_task_of_a_terminal_parent_is_gone_whatever_the_status(status):
+    from app.services import sub_agent
+
+    assert sub_agent.parent_gone_for_task(_waiting_task(), status) is True
+
+
+@pytest.mark.parametrize("status", ["running", "pending", "awaiting_human", None])
+def test_a_task_of_a_live_parent_is_claimed(status):
+    from app.services import sub_agent
+
+    assert sub_agent.parent_gone_for_task(_waiting_task(), status) is False
+
+
+def test_a_completed_parent_spares_a_task_its_conversation_collects():
+    from app.services import sub_agent
+
+    collected = _waiting_task(conversation_id=uuid.uuid4())
+    assert sub_agent.parent_gone_for_task(collected, "completed") is False
+    # A failed parent leaves it nobody, conversation or not.
+    assert sub_agent.parent_gone_for_task(collected, "failed") is True
+    # A suppressed delivery reaches no conversation.
+    suppressed = _waiting_task(conversation_id=uuid.uuid4(), delivery_suppressed=True)
+    assert sub_agent.parent_gone_for_task(suppressed, "completed") is True
+
+
+class _SweepDb:
+    def __init__(self, rows):
+        self.rows = rows
+        self.commits = 0
+
+    async def execute(self, _statement):
+        rows = self.rows
+
+        class _R:
+            def scalars(self):
+                return self
+
+            def all(self):
+                return list(rows)
+
+        return _R()
+
+    async def commit(self):
+        self.commits += 1
+
+
+@pytest.mark.asyncio
+async def test_spare_collected_keeps_a_conversation_task_and_cancels_the_rest(monkeypatch):
+    from app.services import orchestration_engine, sub_agent
+
+    async def _no_execution(*_a, **_k):
+        return None
+
+    async def _noop(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(orchestration_engine, "get_execution_by_dedup_key", _no_execution)
+    monkeypatch.setattr(sub_agent, "_update_task_delegation", _noop)
+    monkeypatch.setattr(sub_agent, "_cancel_child_run", _noop)
+    monkeypatch.setattr(sub_agent, "_record_no_turn_ledger", lambda task: None)
+    orphan = _waiting_task()
+    collected = _waiting_task(conversation_id=uuid.uuid4())
+    db = _SweepDb([orphan, collected])
+    ids = await sub_agent.cancel_unstarted_tasks_of_ended_run(db, "r1", spare_collected=True)
+    assert ids == [str(orphan.id)]
+    assert orphan.status == "cancelled" and collected.status == "pending"
+
+
+class _RunDb:
+    """An AssignmentRun read for update_assignment_run, with a sync_session to listen on."""
+
+    def __init__(self, run):
+        self.run = run
+        self.sync_session = object()
+
+    async def execute(self, _statement):
+        run = self.run
+
+        class _R:
+            def scalar_one_or_none(self):
+                return run
+
+        return _R()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+async def test_a_delegated_parent_sweeps_its_waiting_tasks_when_it_ends(monkeypatch, status):
+    from app.services import sub_agent
+
+    swept: list = []
+    monkeypatch.setattr(
+        sub_agent, "_sweep_delegated_run_tasks_after_commit", lambda db, run_id, st: swept.append((run_id, st))
+    )
+    monkeypatch.setattr(sub_agent, "_publish_delegated_run_ended_after_commit", lambda *a, **k: None)
+
+    async def _no_roi(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(sub_agent, "_record_delegated_run_roi", _no_roi)
+    run = SimpleNamespace(
+        id=uuid.uuid4(), assignment_id=None, status="running", completed_at=None, result_summary=None, error=None
+    )
+    await sub_agent.update_assignment_run(_RunDb(run), str(run.id), status)
+    assert swept == [(run.id, status)]
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_run_is_swept_by_the_engine_not_here(monkeypatch):
+    from app.services import sub_agent
+
+    swept: list = []
+    monkeypatch.setattr(
+        sub_agent, "_sweep_delegated_run_tasks_after_commit", lambda db, run_id, st: swept.append((run_id, st))
+    )
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        assignment_id=uuid.uuid4(),
+        status="running",
+        completed_at=None,
+        result_summary=None,
+        error=None,
+    )
+    await sub_agent.update_assignment_run(_RunDb(run), str(run.id), "completed")
+    assert swept == []
+
+
+@pytest.mark.asyncio
+async def test_the_delegated_sweep_runs_after_the_commit_with_its_spare_rule(monkeypatch):
+    from sqlalchemy import event as sa_event
+
+    from app.core import database
+    from app.services import sub_agent
+
+    listeners: list = []
+    monkeypatch.setattr(sa_event, "listen", lambda target, name, fn, once=False: listeners.append((name, fn)))
+    calls: list = []
+
+    async def _cancel(db, run_id, *, spare_collected=False):
+        calls.append((run_id, spare_collected))
+        return []
+
+    monkeypatch.setattr(sub_agent, "cancel_unstarted_tasks_of_ended_run", _cancel)
+
+    class _Session:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(database, "async_session", lambda: _Session())
+    run_id = uuid.uuid4()
+    sub_agent._sweep_delegated_run_tasks_after_commit(SimpleNamespace(sync_session=object()), run_id, "completed")
+    sub_agent._sweep_delegated_run_tasks_after_commit(SimpleNamespace(sync_session=object()), run_id, "failed")
+    assert [name for name, _fn in listeners] == ["after_commit", "after_commit"]
+    for _name, fn in listeners:
+        fn(None)
+    await asyncio.gather(*list(sub_agent._DELEGATED_RUN_EVENT_TASKS))
+    assert calls == [(run_id, True), (run_id, False)]

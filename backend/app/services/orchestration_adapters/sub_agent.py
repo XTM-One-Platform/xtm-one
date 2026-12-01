@@ -471,19 +471,20 @@ class SubAgentAdapter(OrchestrationAdapter):
                 )
             return AdapterResult.completed()
 
-        # Its parent run failed or was cancelled while it waited (a re-run after
-        # a hand-back or a lost worker included): nobody collects it, so it is
-        # cancelled instead of claimed and run on what is left of its deadline (#3378).
+        # Its parent run ended while it waited (a re-run after a hand-back or a
+        # lost worker included): failed, cancelled, skipped, or completed with
+        # no conversation to collect it. Nobody collects it, so it is cancelled
+        # instead of claimed and run on what is left of its deadline (#3378).
         if task_row is not None and task_row.status in ("pending", "running"):
             parent_run_id = safe_uuid((getattr(task_row, "metadata_json", None) or {}).get("parent_run_id"))
             if parent_run_id is not None:
                 from app.models.assignment import AssignmentRun
-                from app.services.sub_agent import PARENT_GONE_STATUSES, cancel_task_of_gone_parent
+                from app.services.sub_agent import cancel_task_of_gone_parent, parent_gone_for_task
 
                 parent_status = (
                     await ctx.db.execute(select(AssignmentRun.status).where(AssignmentRun.id == parent_run_id))
                 ).scalar_one_or_none()
-                if parent_status in PARENT_GONE_STATUSES:
+                if parent_status is not None and parent_gone_for_task(task_row, parent_status):
                     reason = await cancel_task_of_gone_parent(ctx.db, task_row, parent_status=parent_status)
                     return AdapterResult.failed(reason, retryable=False)
 
