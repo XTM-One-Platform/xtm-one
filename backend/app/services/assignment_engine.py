@@ -10069,13 +10069,13 @@ async def execute_assignment_run(
             _apply_failure_classification(run, _failure)
             run.status = "failed"
             run.error = error_msg
-            if isinstance(e, DeadlineLostToRestartsError):
-                # Marked for its run.failed event and the once-more queue (#3378).
-                run.trigger_context = assignment_run_resume.with_lost_to_restarts(run.trigger_context)
             # A run its own timeout (or its deadline) stopped says so in a
             # field, not only in the error text (#1695).
             if _timeout_stop := getattr(e, "run_stop_reason", None):
                 run.stop_reason = _timeout_stop
+            if isinstance(e, DeadlineLostToRestartsError):
+                # Marked for its run.failed event and the once-more queue (#3378).
+                run.trigger_context = assignment_run_resume.with_lost_to_restarts(run.trigger_context)
             # Persist the trace id even on failure — that's when deep-linking
             # to the Langfuse trace matters most (usage only when the loop
             # returned before the run failed).
