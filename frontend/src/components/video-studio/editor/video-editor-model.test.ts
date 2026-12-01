@@ -28,6 +28,7 @@ import {
   videoOpenAction,
 } from "../video-format.ts";
 import {
+  adoptDismissalSignatures,
   bedStep,
   blankScene,
   canDismiss,
@@ -494,6 +495,22 @@ test("a pace advisory dismissed is written once into quality.dismissed, a dense 
   const signed: EditorSpec = { ...base, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "abc" }] } };
   assert.equal(isDismissPending(signed, "pace", "a"), false);
   assert.deepEqual(dismissFinding(signed, "pace", "a").quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+});
+
+test("after a save the draft adopts the server-stamped signature, so a later scene edit does not renew the dismissal", () => {
+  const pending = dismissFinding(spec(), "pace", "a");
+  const saved = { ...pending, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] } };
+  // An edit made while the save was on its way is kept; only the signature is taken from the saved spec.
+  const edited: EditorSpec = { ...pending, title: "edited meanwhile" };
+  const adopted = adoptDismissalSignatures(edited, saved);
+  assert.deepEqual(adopted.quality, { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] });
+  assert.equal(adopted.title, "edited meanwhile");
+  assert.equal(isDismissPending(adopted, "pace", "a"), false);
+  // Nothing to adopt: the spec itself, and a signed entry is never overwritten.
+  assert.equal(adoptDismissalSignatures(adopted, saved), adopted);
+  assert.equal(adoptDismissalSignatures(pending, spec()), pending);
+  const other = { ...saved, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-2" }] } };
+  assert.equal(adoptDismissalSignatures(adopted, other), adopted);
 });
 
 test("a dismissal is listed with its scene, restored one by one or all at once, and dismiss all skips what holds the render", () => {

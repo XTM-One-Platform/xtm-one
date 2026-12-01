@@ -597,6 +597,27 @@ export function isDismissPending(spec: EditorSpec, kind: string, sceneId: string
   return !!sceneId && dismissedOf(spec).some((entry) => entry.kind === kind && entry.scene_id === sceneId && !entry.signature);
 }
 
+/** *spec* with the signatures the server stamped on save adopted: each unsigned dismissal takes the signature the
+ * saved spec holds for the same `(kind, scene_id)`, so the next save sends it back signed and a later scene edit
+ * brings the advisory back instead of renewing the dismissal (review of #3358). Every other field of *spec* is kept,
+ * an edit made while the save was on its way included; the spec itself when nothing is to adopt. */
+export function adoptDismissalSignatures(spec: EditorSpec, saved: Record<string, unknown> | EditorSpec): EditorSpec {
+  const entries = dismissedOf(spec);
+  if (!entries.some((entry) => !entry.signature)) return spec;
+  const stamped = new Map<string, string>();
+  for (const entry of dismissedOf(saved as EditorSpec)) {
+    if (entry.signature) stamped.set(`${entry.kind}\u0000${entry.scene_id}`, entry.signature);
+  }
+  let changed = false;
+  const adopted = entries.map((entry) => {
+    const signature = entry.signature ? undefined : stamped.get(`${entry.kind}\u0000${entry.scene_id}`);
+    if (!signature) return entry;
+    changed = true;
+    return { ...entry, signature };
+  });
+  return changed ? withDismissed(spec, adopted) : spec;
+}
+
 /** The spec with this advisory dismissed (`quality.dismissed`, issue #3357): a signed entry a changed scene outlived
  * is dismissed again unsigned; the spec itself when it already is pending. */
 export function dismissFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
