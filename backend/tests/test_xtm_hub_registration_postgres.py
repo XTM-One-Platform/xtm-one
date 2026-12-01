@@ -729,3 +729,31 @@ async def test_a_new_registration_forgets_the_enrolled_key(monkeypatch):
         assert stored is not None
         assert (stored.generation, stored.key_enrolled_at) == (2, None)
 
+
+@pytest.mark.parametrize(
+    "code", ["PLATFORM_TOKEN_PATH_CLOSED", "PLATFORM_TOKEN_REFUSED"], ids=["path-closed", "token-refused"]
+)
+@pytest.mark.asyncio
+async def test_a_check_that_sent_the_token_never_overwrites_a_registration_enrolled_meanwhile(monkeypatch, code):
+    async with _database() as sessions:
+        await _register(sessions, monkeypatch)
+        before = await _registration(sessions)
+        assert before is not None
+        fake = _FakeHub(None, hub._refusal([code]))
+        # The Hub enrolls the key, and drops the token, while the heartbeat waits on it.
+        fake.during_call = lambda: _enroll(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+        await _admin(sessions)
+
+        # Not this check's to report: the row is the enrolled one, as the enrollment left it.
+        assert await registration.heartbeat() == STATUS_REGISTERED
+
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert stored.key_enrolled_at is not None
+        assert (stored.generation, stored.status, stored.last_check_result) == (
+            before.generation,
+            STATUS_REGISTERED,
+            before.last_check_result,
+        )
+

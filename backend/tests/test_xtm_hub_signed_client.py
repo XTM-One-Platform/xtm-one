@@ -197,6 +197,15 @@ def test_a_credential_is_the_token_or_the_key_never_both(credential):
         credential()
 
 
+def test_neither_the_token_nor_the_key_shows_in_a_repr():
+    token_credential = repr(registration.PlatformCredential(_PLATFORM, token=_TOKEN))
+    key_credential = repr(registration.PlatformCredential(_PLATFORM, key=derive_key(1)))
+
+    assert _TOKEN not in token_credential
+    assert "private" not in key_credential.lower()
+    assert str(_PLATFORM) in token_credential
+
+
 def _snapshot(enrolled: bool) -> Any:
     from app.core.security import encrypt_value
 

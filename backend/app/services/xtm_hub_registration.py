@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -171,7 +171,8 @@ class PlatformCredential:
     """
 
     platform_id: uuid.UUID
-    token: str | None = None
+    # Neither secret shows in a repr: a log line, a test diff or a traceback.
+    token: str | None = field(default=None, repr=False)
     key: XtmHubKey | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -543,7 +544,7 @@ class _Snapshot:
     platform_id: uuid.UUID
     token_enc: str
     status: str
-    key_enrolled_at: datetime | None = None
+    key_enrolled_at: datetime | None
 
     @classmethod
     def of(cls, registration: XtmHubRegistration) -> _Snapshot:
@@ -603,9 +604,15 @@ async def _apply(
 
     ``(applied, new_status)``; ``new_status`` ``None`` = forgotten. When a newer
     registration replaced the snapshot nothing is written: ``applied`` is
-    False and the status is not this check's to report.
+    False and the status is not this check's to report. The check also
+    stands for the credential it carried: a registration enrolled since
+    (``key_enrolled_at`` changed) was not the one the Hub answered for, so a
+    refusal of the token it sent is never written over it.
     """
-    current = XtmHubRegistration.generation == snapshot.generation
+    current = and_(
+        XtmHubRegistration.generation == snapshot.generation,
+        XtmHubRegistration.key_enrolled_at.is_not_distinct_from(snapshot.key_enrolled_at),
+    )
     now = datetime.now(UTC)
     if outcome == "platform_changed":
         new_status: str | None = STATUS_NEEDS_REREGISTRATION

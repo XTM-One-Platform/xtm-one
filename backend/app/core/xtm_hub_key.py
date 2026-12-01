@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -49,6 +50,22 @@ ASSERTION_TTL = timedelta(seconds=60)
 DEFAULT_KEY_VERSION = XTM_HUB_DEFAULT_KEY_VERSION
 
 _LABEL = "xtmone:xtm-hub:platform-assertion"
+
+#: The characters of a request path (RFC 3986 ``path-abempty``); no ``?``, ``#`` or ``\``.
+_REQUEST_PATH_RE = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*")
+#: Percent-encodings the Hub could read as another path than the one signed: ``/``, ``\`` and ``.``.
+_AMBIGUOUS_ESCAPE_RE = re.compile(r"%(?:2f|5c|2e)", re.IGNORECASE)
+
+
+def _is_request_path(htu: str) -> bool:
+    r"""Whether *htu* is a plain request path: the exact string the Hub compares, with nothing to normalise.
+
+    A leading ``//`` names a host, and a ``.`` or ``..`` segment or an
+    encoded ``/``, ``\`` or ``.`` is a path two readers can resolve differently.
+    """
+    if not _REQUEST_PATH_RE.fullmatch(htu) or htu.startswith("//") or _AMBIGUOUS_ESCAPE_RE.search(htu):
+        return False
+    return not any(segment in (".", "..") for segment in htu.split("/"))
 
 
 class XtmHubKeyUnavailableError(RuntimeError):
@@ -88,8 +105,11 @@ class XtmHubKey:
         ``identifier``. *htu*, for a download only, is the request path the
         assertion is good for: a path, never a host or a query string.
         """
-        if htu is not None and (not htu.startswith("/") or htu.startswith("//") or "?" in htu or "#" in htu):
-            raise ValueError("An assertion's htu is a request path: /..., without a host, a query or a fragment")
+        if htu is not None and not _is_request_path(htu):
+            raise ValueError(
+                "An assertion's htu is a request path: /..., without a host, a query, a fragment, "
+                "a backslash, a dot segment or an encoded slash"
+            )
         now = datetime.now(UTC).replace(microsecond=0)
         payload: dict[str, Any] = {
             "iss": str(platform_id),

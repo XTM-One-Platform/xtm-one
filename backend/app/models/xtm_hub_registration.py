@@ -17,7 +17,10 @@ overwrite or delete it (compare-and-set).
 ``key_enrolled_at`` is when the Hub enrolled this instance's public key
 (``core/xtm_hub_key.py``) for the registration: NULL until then. It alone
 decides which credential a call to the Hub carries: the token before, a fresh
-signed assertion after, never both. A new registration resets it.
+signed assertion after, never both. A new registration resets it. A check
+records its answer only while both ``generation`` and ``key_enrolled_at`` are
+what it read (``_apply``), so the writer of an enrollment needs no
+``generation`` bump: a check that sent the token cannot overwrite it.
 """
 
 import uuid
