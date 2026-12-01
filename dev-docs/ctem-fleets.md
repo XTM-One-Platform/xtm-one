@@ -2501,6 +2501,23 @@ owner and no ask. `create_work_item` warns an agent with no work-item inbox
 that creates such an item (`_NO_OWNER_NO_INBOX_WARNING`,
 `work_item_context.agent_has_work_item_inbox`).
 
+Staged work reaches the live data (#3256): the OpenCTI integration stages every
+write of the desk in a draft, so the standing case, a hunt package and a
+detection set live only in a draft until a person validates it. Every draft a
+run created or extended gets one `needs_human` item keyed
+`opencti:pir-desk:approval:draft:<draft id>` (`DRAFT_APPROVAL_PREFIX`), read
+first and created with dedupe so a draft is asked about once, and counted in
+`approval_items`; `opencti:pir-desk:state` stores the draft id next to the case
+id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
+the stored draft is read with `get_opencti_draft_info` and the case in the
+live data; a validated draft keeps the live case and clears the draft id; a
+draft gone with no live case clears both ids, names the loss in
+`missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+`APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
+with `apply_opencti_draft` when the run offers it, else say it must be
+validated in OpenCTI; discard; rebuild or leave a lost case).
+
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
 richer when the Q1 2027 PIR types ship without a code change.
