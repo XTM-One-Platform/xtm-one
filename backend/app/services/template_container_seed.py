@@ -947,7 +947,8 @@ _FILIGRAN_VIDEO_GUIDANCE = (
     "the product (OpenCTI, OpenAEV, XTM One) the first time it appears and an entity twice at most in the whole "
     "video. One callout per scene at most, the capability's name only; a lower third names a screen, never repeats "
     "the narration. The opening and closing cards are the brand card (style brand): the logo large, the brand's "
-    "tiles drifting around the words; give them a short title with one *accent* word and leave the design to it."
+    "tiles drifting around the words, the product logos lined up under the title; give them a short title with one "
+    "*accent* word and leave the design to it."
 )
 _THREAD_VIDEO_GUIDANCE = (
     "A THREAD video is played on stage and shared after the conference: a teaser, a session opener, a product "
@@ -959,7 +960,8 @@ _THREAD_VIDEO_GUIDANCE = (
 _XTM_ONE_VIDEO_GUIDANCE = (
     "An XTM One video walks a colleague through a workflow of the platform: one goal, the steps in the order "
     "they are done, a narration that says why each step matters. Open on the title card the template adds (the "
-    "brand card: the logo large, the brand's tiles drifting around a short title with one *accent* word); close on "
+    "brand card: the logo large, the brand's tiles drifting around a short title with one *accent* word, the product "
+    "logos lined up under it); close on "
     "your own outro card when there is a next step to give."
 )
 

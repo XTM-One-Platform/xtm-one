@@ -159,6 +159,10 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .card.center .logo { align-self: center; object-position: center; }
 /* The brand card's logo: sized on the frame's width by buildCard, never the 50 px line above. */
 .card .logo.big { height: auto; max-width: none; margin-bottom: 56px; }
+/* The brand card's row of product logos under its title: sized by buildCard on the frame's height. */
+.products { display: flex; flex-wrap: wrap; align-items: center; margin-top: 44px; }
+.card.center .products { justify-content: center; }
+.products img { width: auto; object-fit: contain; will-change: transform, opacity; opacity: 0; }
 .bsweep { position: absolute; top: -20%; bottom: -20%; width: 46%; pointer-events: none; mix-blend-mode: screen;
   background: linear-gradient(105deg, transparent 0%, rgba(255,255,255,.07) 46%, rgba(255,255,255,.13) 50%, rgba(255,255,255,.07) 54%, transparent 100%); }
 .blayer { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
@@ -1699,6 +1703,7 @@ function buildCard(layer, sc) {
   fitText(title, maxW, S.H * 0.42, sc.type === 'outro' ? 104 : 120, 48);
   let sub = null;
   if (sc.subtitle) { sub = el('div', 'subtitle', card); sub.textContent = sc.subtitle; }
+  const products = brandCard ? buildProducts(card, maxW) : [];
   const rule = sc.type === 'title' && !center ? el('div', 'rule', card) : null;
   if (rule) rule.style.width = '220px';
   let cta = null, url = null;
@@ -1732,6 +1737,11 @@ function buildCard(layer, sc) {
       cta.style.transform = cm.cta === 'rise' ? `translateY(${(1 - E(p)) * 24}px)` : `translateY(${(1 - P(p)) * 24}px) scale(${pulse})`;
     }
     if (url) { const p = E(prog(t, after + 0.6 * T, 0.5 * T)); url.style.opacity = String(p); }
+    products.forEach((img, i) => {
+      const p = P(prog(t, after + 0.3 * T + i * PRODUCT_STAGGER * T, 0.55 * T));
+      img.style.opacity = String(clamp(p * 1.4, 0, 1));
+      img.style.transform = `translateY(${(1 - p) * 26}px) scale(${lerp(0.82, 1, p)})`;
+    });
     if (cm.accent === 'sweep' || brandCard) for (const g of grads) sweepGradient(g, t - after - 0.2 * T);
     updateOverlays(overlays, t, null, null);
   };
@@ -1740,9 +1750,33 @@ function buildCard(layer, sc) {
     fit,
     reveal_end: Math.max(logo ? 0.05 * T + logoSeconds : 0, kicker ? 0.67 * T : 0,
       0.22 * T + ti.duration + Math.max(parts.length - 1, 0) * ti.stagger,
-      sub ? after + 0.75 * T : 0, rule ? after + 0.8 * T : 0, cta ? after + 0.95 * T : 0, url ? after + 1.1 * T : 0),
+      sub ? after + 0.75 * T : 0, rule ? after + 0.8 * T : 0, cta ? after + 0.95 * T : 0, url ? after + 1.1 * T : 0,
+      products.length ? after + (0.85 + (products.length - 1) * PRODUCT_STAGGER) * T : 0),
   };
   return draw;
+}
+
+// The brand card's products, one after the other under its title.
+const PRODUCT_STAGGER = 0.12;
+
+// The row of product logos a brand card lines up under its title (product/0 ... served with the page): each about
+// 4.5 % of the frame's height, no wider than its share of the words' column, so four fit at 1080p and in 9:16.
+function buildProducts(card, maxW) {
+  const count = Math.min(S.doc.theme.products || 0, 6);
+  if (!count) return [];
+  const row = el('div', 'products', card);
+  const gap = Math.round(S.W * (S.H > S.W ? 0.05 : 0.035));
+  row.style.gap = `${Math.round(gap * 0.5)}px ${gap}px`;
+  const height = Math.round(S.H * (S.H > S.W ? 0.032 : 0.045));
+  const width = Math.floor((maxW - gap * (count - 1)) / count);
+  const shown = [];
+  for (let i = 0; i < count; i++) {
+    const img = el('img', '', row);
+    Object.assign(img.style, { height: height + 'px', maxWidth: width + 'px' });
+    if (setAsset(img, `product/${i}`)) shown.push(img); else img.remove();
+  }
+  if (!shown.length) row.remove();
+  return shown;
 }
 
 // A title's words cut into letters: each letter its own part, a word kept whole on its line; an accent word,

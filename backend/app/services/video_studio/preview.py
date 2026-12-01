@@ -253,6 +253,13 @@ async def _theme(
         brand["logo"] = logo_id
     if palette.get("mark_file_id") and not spec.theme.logo_file_id:
         brand["mark"] = palette["mark_file_id"]
+    # The products a brand card lines up under its title, as the render serves them.
+    if template_id and templates.draws_brand_card(spec):
+        products = await templates.card_product_logos(
+            db, template_id, light=spec.theme.mode == "light", skip_files=timeline.palette_marks(spec, palette).values()
+        )
+        for index, file_id in enumerate(products):
+            brand[f"product/{index}"] = file_id
     theme = themes.build_theme(
         mode=spec.theme.mode,
         background_style=spec.theme.background,
@@ -263,6 +270,7 @@ async def _theme(
         text_color=spec.theme.text_color,
         has_logo="logo" in brand,
         has_mark="mark" in brand,
+        products=sum(1 for key in brand if key.startswith("product/")),
         motion=spec.theme.motion,
     )
     return theme, brand, notes, palette
