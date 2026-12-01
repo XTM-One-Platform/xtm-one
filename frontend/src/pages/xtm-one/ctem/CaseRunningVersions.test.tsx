@@ -274,4 +274,48 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(screen.queryByTestId("ctem-case-running-versions-against-fixed")).toBeNull();
     expect(screen.queryByText(/No asset is below/)).toBeNull();
   });
+
+  it("says a validation read the versions, with no dead Status column, when no row comes from the inventory (UX r1 B1 B2 on #3318)", () => {
+    draw({
+      productLabel: "Fortinet FortiOS",
+      fixedVersion: "7.2.7",
+      versions: {
+        product_label: "Fortinet FortiOS",
+        fixed_version: "7.2.7",
+        versions: [
+          { version: "7.0.12", asset_count: 1, sources: ["validation"] },
+          { version: "7.0.14", asset_count: 1, sources: ["validation"] },
+        ],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation"],
+      },
+    });
+    const summary = screen.getByTestId("ctem-case-running-versions-summary");
+    expect(summary).toHaveTextContent("A conclusive validation read Fortinet FortiOS on 2 assets in 2 versions.");
+    expect(summary).not.toHaveTextContent(/asset inventory/);
+    expect(screen.queryByRole("columnheader", { name: /Status/ })).toBeNull();
+    expect(screen.queryByText("Below the fixed version")).toBeNull();
+  });
+
+  it("keeps the inventory summary when the inventory reads a version too", () => {
+    draw({
+      productLabel: "Fortinet FortiOS",
+      fixedVersion: null,
+      versions: {
+        product_label: "Fortinet FortiOS",
+        fixed_version: null,
+        versions: [
+          { version: "7.0.12", asset_count: 1, sources: ["validation"] },
+          { version: "7.0.14", asset_count: 1, sources: ["intune"] },
+        ],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation", "intune"],
+      },
+    });
+    expect(screen.getByTestId("ctem-case-running-versions-summary")).toHaveTextContent(/The asset inventory reports Fortinet FortiOS/);
+  });
 });

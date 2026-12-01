@@ -118,6 +118,11 @@ export function CaseRunningVersions({
   const withPlatform = rows.some((r) => r.platform);
   // Versions a validation read are not compared with the fixed version: no count is served, so none is said (#3316).
   const compared = versions?.assets_below_fixed != null || versions?.assets_on_fixed != null;
+  // No row carries a status (validated versions only): no dead Status column, no filter matching nothing (UX r1 B2 on #3318).
+  const withStatus = hasFix && rows.some((r) => r.status);
+  const allSources = [...new Set(rows.flatMap(sourcesOf))];
+  // Every row read by a validation and none by the inventory: the summary says so (UX r1 B1 on #3318).
+  const validationOnly = allSources.length > 0 && allSources.every((s) => s === "validation");
 
   const columns: DataTableColumn<CtemCaseRunningVersion>[] = [
     {
@@ -161,7 +166,7 @@ export function CaseRunningVersions({
       csv: (r) => r.asset_count,
       firstSort: "desc",
     },
-    ...(hasFix
+    ...(withStatus
       ? [
           {
             key: "status",
@@ -196,7 +201,6 @@ export function CaseRunningVersions({
     },
   ];
 
-  const allSources = [...new Set(rows.flatMap(sourcesOf))];
   const filters: DataTableFilter<CtemCaseRunningVersion>[] = [
     {
       key: "source",
@@ -204,7 +208,7 @@ export function CaseRunningVersions({
       values: sourcesOf,
       options: allSources.map((s) => ({ value: s, label: t_i18n(versionSourceName(s)) })),
     },
-    ...(hasFix
+    ...(withStatus
       ? [
           {
             key: "status",
@@ -233,11 +237,17 @@ export function CaseRunningVersions({
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {versions ? (
           <p data-testid="ctem-case-running-versions-summary">
-            {t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
-              product,
-              assets: versions.asset_count,
-              versions: versions.version_count,
-            })}
+            {validationOnly
+              ? t_i18n("A conclusive validation read {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                  product,
+                  assets: versions.asset_count,
+                  versions: versions.version_count,
+                })
+              : t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                  product,
+                  assets: versions.asset_count,
+                  versions: versions.version_count,
+                })}
           </p>
         ) : (
           <p className="text-default-secondary" data-testid="ctem-case-running-versions-none">
