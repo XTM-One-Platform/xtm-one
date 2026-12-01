@@ -4926,6 +4926,21 @@ def _with_limit_stop(response: ChatResponse, limit_stop: str | None) -> ChatResp
     return response
 
 
+def _forced_failure_stop(failure: str | None, wall_clock_deadline: float | None) -> str | None:
+    """The unfinished stop reason of a forced final answer whose model call never answered (#3379).
+
+    A synthesis that timed out or errored left the run with the timeout notice
+    and a digest, never a composed answer: it must not end on ``end_turn``. The
+    wall clock caps that call when the run has one, so its timeout is the
+    deadline; otherwise, and on an error, the model call never answered.
+    """
+    if failure is None:
+        return None
+    if failure == "timeout" and wall_clock_deadline is not None:
+        return DEADLINE_STOP_REASON
+    return "timeout"
+
+
 def _budget_exhausted_text(violation: BudgetViolation, digest: str | None) -> str:
     """The answer of a run that ends without a synthesis the budget paid for."""
     lead_in = BUDGET_EXHAUSTED_MESSAGE.format(reason=violation.user_message())
@@ -19585,4 +19600,7 @@ async def run_agent_loop(
 
     _record_forced_usage(forced_response)
     forced_response.usage = accumulated_usage
-    return _with_limit_stop(forced_response, _limit_stop)
+    return _with_limit_stop(
+        forced_response,
+        _limit_stop or _forced_failure_stop(forced_call_failure, wall_clock_deadline),
+    )

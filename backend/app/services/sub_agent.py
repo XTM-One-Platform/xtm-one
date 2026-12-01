@@ -4484,6 +4484,7 @@ async def _execute_sub_agent_task(
                         read_call=f'get_full_task_result(task_id="{task_id}")',
                     ),
                     messages=chat_messages,
+                    stop_reason=delegated_run_stop_reason(task2),
                 )
 
             # An incomplete (wait-budget) death must not close the delegation
@@ -5412,6 +5413,27 @@ def _carry_recorded_files(task: SubAgentTask) -> None:
         task.metadata_json = {**meta, CARRIED_FILE_IDS_KEY: merged}
 
 
+#: ``update_assignment_run`` leaves the run's ``stop_reason`` as it is unless told.
+_UNSET_STOP_REASON: object = object()
+
+
+def delegated_run_stop_reason(task: Any) -> str | None:
+    """The ``stop_reason`` the linked run of a delegated *task* ends with (#3379).
+
+    A task ended ``incomplete`` (its loop stopped before the work was done, or
+    the wait budget ran out) or delivered partial (off its output schema) names
+    why in ``metadata_json``; the run carries that reason so ``run.completed``
+    says ``partial: true``. A task that finished on its own terms: ``None``.
+    """
+    if task is None:
+        return None
+    meta = task.metadata_json or {}
+    if task.status != "incomplete" and not meta.get("partial"):
+        return None
+    reason = meta.get("stop_reason")
+    return str(reason) if reason else None
+
+
 async def update_assignment_run(
     db: AsyncSession,
     assignment_run_id: str,
@@ -5421,6 +5443,7 @@ async def update_assignment_run(
     error: str | None = None,
     messages: list | None = None,
     failure_cause: FailureCause | None = None,
+    stop_reason: str | None | object = _UNSET_STOP_REASON,
 ) -> None:
     """Update a linked AssignmentRun's status, result/error, and messages.
 
@@ -5428,6 +5451,9 @@ async def update_assignment_run(
     ``run_agent_chat``), they are serialized and stored in the AssignmentRun
     so the run detail page can display the full tool call traces / reasoning.
     ``failure_cause`` stamps a cause the caller knows structurally.
+    ``stop_reason``, when given (``None`` included), is written on the run
+    before its ``run.completed`` is snapshotted: a delegated task that ended
+    ``incomplete`` passes why, so the event says ``partial: true`` (#3379).
     """
     try:
         from app.models.assignment import AssignmentRun
@@ -5463,6 +5489,9 @@ async def update_assignment_run(
             if failure_cause is not None:
                 wr.failure_cause = failure_cause.value
                 wr.failure_determination = FailureDetermination.STRUCTURAL.value
+            if stop_reason is None or isinstance(stop_reason, str):
+                # Anything else is the _UNSET_STOP_REASON sentinel: left as it is.
+                wr.stop_reason = stop_reason
             if messages:
                 try:
                     from app.services.builtin_tools import serialize_messages
