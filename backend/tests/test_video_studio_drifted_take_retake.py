@@ -124,7 +124,12 @@ def _check(monkeypatch, tmp_path, heard_findings: list[list[Finding]]):
         remixed.append(True)
         return None
 
-    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 60.0}, document={"scenes": [{"id": "a", "start": 0.0}]})
+    plan = SimpleNamespace(
+        narration_starts={"a": 0.0, "b": 60.0},
+        step_windows={},
+        narration_cues={},
+        document={"scenes": [{"id": "a", "start": 0.0}]},
+    )
     checks = asyncio.run(
         render.check_render(
             final_path=str(tmp_path / "render.mp4"),
