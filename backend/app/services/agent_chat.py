@@ -6460,7 +6460,7 @@ async def run_agent_chat(
                                         schema_violation_note,
                                     )
 
-                                    _violation = f"[{schema_violation_note(_consult_outcome['schema_errors'])}]\n"
+                                    _violation = f"[{schema_violation_note(_consult_outcome['schema_errors'], _consult_outcome.get('delivery_stop_reason'))}]\n"
                                 return f"[Response from {target.name}]:\n{_violation}{_return_text}"
                             # A cited answer says so, right where the model is
                             # about to write. On the first real run of the
@@ -8805,9 +8805,13 @@ async def run_agent_chat(
                 )
                 response.content = _delivery.content
                 if _delivery.schema_errors:
-                    response.stop_reason = SCHEMA_VIOLATION_STOP_REASON
+                    # A payload a repair would have cut is output_invalid (#3376),
+                    # schema-less answers included; one off its schema is
+                    # schema_violation.
+                    response.stop_reason = _delivery.stop_reason or SCHEMA_VIOLATION_STOP_REASON
                     if loop_outcome_out is not None:
                         loop_outcome_out["schema_errors"] = list(_delivery.schema_errors)
+                        loop_outcome_out["delivery_stop_reason"] = response.stop_reason
 
             # ── Pipeline: FINALIZE stage ─────────────────────────────────
             # Not on a cancelled turn: this loads and runs a tool.

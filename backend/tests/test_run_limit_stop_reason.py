@@ -201,6 +201,7 @@ def test_every_runtime_stop_reason_of_the_loop_is_classified():
         "timeout",
         "waiting_on_tasks",
         "schema_violation",
+        "output_invalid",
     } == agent_loop.UNFINISHED_STOP_REASONS
 
 
