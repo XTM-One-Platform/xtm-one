@@ -317,7 +317,8 @@ OPENCTI_PIR_DESK_DOC: dict[str, str] = {
         "- **Follow-up due**: a hunt package or detection set a triage run left unfinished; it is resumed "
         "from the staged draft and filed in the PIR case.\n"
         "- **Stale indicator clean-up**: the 1st of each month, 06:00.\n"
-        "- **Gate answered**: a person answers an indicator revocation; it is revoked or kept as decided."
+        "- **Gate answered**: a person answers an indicator revocation, a draft validation or a lost "
+        "standing case; it is applied or recorded as decided."
     ),
     "flow": (
         "1. Triage: the PIR Triage Analyst scores the new entity against each PIR, with the evidence "
@@ -934,11 +935,15 @@ OPENCTI_PIR_DESK_STRUCTURED: dict[str, Any] = {
         {"module": "schedule", "name": "Weekly PIR answer", "filter": "Mondays at 07:00"},
         {"module": "schedule", "name": "Half-year threat landscape", "filter": "1 January and 1 July at 08:00"},
         {"module": "schedule", "name": "Stale indicator clean-up", "filter": "The 1st of each month at 06:00"},
-        {"module": "platform", "name": "Gate answered", "filter": "A person answers an indicator revocation"},
+        {
+            "module": "platform",
+            "name": "Gate answered",
+            "filter": "A person answers an indicator revocation or a draft validation",
+        },
     ],
     "steps": [
         {"title": "Triage", "detail": "Scored against each PIR and the organization profile."},
-        {"title": "File", "detail": "Into the standing OpenCTI case of the PIR."},
+        {"title": "File", "detail": "Into the standing OpenCTI case of the PIR, staged in a draft."},
         {"title": "Hunt and detect", "detail": "Hunt package and detections for the top threats."},
         {"title": "Answer", "detail": "Weekly per PIR; a landscape report twice a year."},
         {"title": "Clean up", "detail": "Stale indicators re-checked, revocation proposed.", "gate": True},
