@@ -878,6 +878,38 @@ def _format_missing_integration_prompt_note(
     ) + orphaned
 
 
+def _report_skipped_integration_bindings(
+    composite: Any,
+    missing_bindings: list[dict[str, str]],
+    output_format: str,
+    system_message: str,
+) -> tuple[str, str]:
+    """Tell a run's tools, its model and its result which integration bindings
+    it skipped: ``(notice, system_message)``, the notice empty when none was."""
+    from app.services.integration_credentials import (
+        format_invalid_integration_prompt_note,
+        unavailable_integration_reasons,
+    )
+    from app.services.prompt_guard import insert_before_safety_anchor
+
+    if not missing_bindings:
+        return "", system_message
+    # ``load_tools`` asked for a tool of one of them says why instead of
+    # "unknown tool" (#11866).
+    composite.withhold_integrations(unavailable_integration_reasons(missing_bindings))
+    # Same contract as the MCP unavailability note: the model is told which
+    # tools are missing so it acknowledges the gap instead of hallucinating
+    # integration results; only on degraded runs. An integration invalid for
+    # its provider also says which key it lacks (#9898).
+    for note in (
+        _format_missing_integration_prompt_note(missing_bindings),
+        format_invalid_integration_prompt_note(missing_bindings),
+    ):
+        if note:
+            system_message = insert_before_safety_anchor(system_message, note)
+    return _format_missing_integration_notice(missing_bindings, output_format), system_message
+
+
 # Minimum seconds guaranteed per iteration when auto-flooring the effective
 # timeout (mirrors ``chat_loop_timeout_seconds`` / 120s/iter
 # for interactive sessions; assignments use a more conservative 20s/iter since
@@ -6251,16 +6283,8 @@ async def execute_assignment_run(
                         "missing_integration_bindings", []
                     )
                     if isinstance(missing_bindings, list) and missing_bindings:
-                        from app.services.integration_credentials import (
-                            unavailable_integration_reasons,
-                        )
-
-                        # ``load_tools`` asked for a tool of one of them says
-                        # why instead of "unknown tool" (#11866).
-                        composite.withhold_integrations(unavailable_integration_reasons(missing_bindings))
-                        integration_notice = _format_missing_integration_notice(
-                            missing_bindings,
-                            agent.output_format or "markdown",
+                        integration_notice, system_message = _report_skipped_integration_bindings(
+                            composite, missing_bindings, agent.output_format or "markdown", system_message
                         )
                         logger.error(
                             "Assignment run %s has %d unresolved integration "
@@ -6268,36 +6292,6 @@ async def execute_assignment_run(
                             run_id,
                             len(missing_bindings),
                         )
-                        # Same contract as the MCP unavailability note above:
-                        # tell the LLM which tools are missing so it
-                        # acknowledges the gap instead of hallucinating
-                        # integration results. Only injected on degraded runs.
-                        _integ_note = _format_missing_integration_prompt_note(
-                            missing_bindings
-                        )
-                        if _integ_note:
-                            from app.services.prompt_guard import (
-                                insert_before_safety_anchor,
-                            )
-
-                            system_message = insert_before_safety_anchor(
-                                system_message, _integ_note
-                            )
-                        # An integration invalid for its provider says which
-                        # key it lacks (#9898), on top of the generic note.
-                        from app.services.integration_credentials import (
-                            format_invalid_integration_prompt_note,
-                        )
-
-                        _invalid_note = format_invalid_integration_prompt_note(missing_bindings)
-                        if _invalid_note:
-                            from app.services.prompt_guard import (
-                                insert_before_safety_anchor,
-                            )
-
-                            system_message = insert_before_safety_anchor(
-                                system_message, _invalid_note
-                            )
                     if integ_defs:
                         # Apply tool-level scoping: agent-level first, then assignment-level.
                         # Effective tools = intersection of both allow lists.
@@ -6391,6 +6385,12 @@ async def execute_assignment_run(
                         ],
                         agent.output_format or "markdown",
                     )
+            elif _withheld_bindings:
+                # Every binding was dropped for the run's person: nothing to
+                # build, but the run still says what it goes without.
+                integration_notice, system_message = _report_skipped_integration_bindings(
+                    composite, _withheld_bindings, agent.output_format or "markdown", system_message
+                )
 
             # --- Channel/Bot tools (from channel_config) ---
             # Resolve effective channel_config: assignment overrides agent if set.

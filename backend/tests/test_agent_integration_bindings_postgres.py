@@ -420,6 +420,28 @@ async def test_a_run_resolves_the_colleague_s_own_template_integration(session):
     assert bindings == {"jira": str(_LENT), "slack": str(own.id)}
 
 
+async def test_a_colleague_s_run_left_with_no_binding_still_says_what_it_goes_without(session):
+    from app.services.assignment_engine import (
+        _report_skipped_integration_bindings,
+        resolve_run_integration_bindings,
+    )
+    from app.tools.base import CompositeToolExecutor
+
+    agent = _shared_agent()
+    agent.integration_bindings = {"github": [str(_PERSONAL)]}  # its only binding, withheld
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+    assert bindings == {}
+
+    composite = CompositeToolExecutor()
+    notice, prompt = _report_skipped_integration_bindings(composite, withheld, "markdown", "persona")
+
+    assert "github" in notice and "not lent to the person the run acts for" in notice
+    assert "github" in prompt
+    assert composite.withheld_integrations
+
+
 # --- Scheduled work items ----------------------------------------------------------
 
 
