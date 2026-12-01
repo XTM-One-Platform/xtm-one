@@ -2972,6 +2972,8 @@ async def list_evaluation_available_models(
     user's evaluation would be offered models its save refuses (a run's model is
     decided on the owner's providers).
     """
+    from app.api.v1.settings import _mark_retirements
+    from app.llm.identity import set_llm_caller
     from app.llm.router import get_available_models, is_chat_capable_model
     from app.services.evaluation_engine import evaluation_owner_id, owner_model_routing
 
@@ -2980,11 +2982,15 @@ async def list_evaluation_available_models(
         db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
     )
     routing = await owner_model_routing(db, evaluation_owner_id(evaluation))
-    return [
-        AvailableModelItem(**m)
-        for m in await get_available_models(db, routing=routing)
-        if is_chat_capable_model(m.get("model"))
-    ]
+    set_llm_caller(user.id, user.email)
+    return await _mark_retirements(
+        db,
+        [
+            AvailableModelItem(**m)
+            for m in await get_available_models(db, routing=routing)
+            if is_chat_capable_model(m.get("model"))
+        ],
+    )
 
 
 @router.get("/agents/all")

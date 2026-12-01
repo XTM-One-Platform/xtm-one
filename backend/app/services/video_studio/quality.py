@@ -216,8 +216,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: in a 60 fps render) is no neighbour of a ``double_image`` read: each frame is judged against the distinct pictures
 #: around it, so a move's first frame is no mix (issue #3204). 67: a frame read as a mix that one neighbour moved by a
 #: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
-#: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened).
-QUALITY_REPORT_VERSION = 67
+#: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened). 68: each
+#: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
+#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again).
+QUALITY_REPORT_VERSION = 68
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second

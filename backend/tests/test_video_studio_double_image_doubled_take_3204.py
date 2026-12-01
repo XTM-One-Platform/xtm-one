@@ -21,6 +21,8 @@ blend of two take frames is still a double image."""
 
 from __future__ import annotations
 
+import asyncio
+
 import numpy as np
 import pytest
 from scipy.ndimage import gaussian_filter, map_coordinates
@@ -195,4 +197,116 @@ def test_a_slow_steady_drift_raises_no_double_image() -> None:
 
 
 def test_the_quality_report_version_is_bumped() -> None:
-    assert quality.QUALITY_REPORT_VERSION >= 67
+    assert quality.QUALITY_REPORT_VERSION >= 68
+
+
+# Reopened again: on the watch's 192 px grey copy a move of a fraction of its pixel and a small mix are one signal, so
+# a hit is read again at the render's own size, where one sharp picture moved keeps its detail and a blend does not.
+
+BIG_H, BIG_W = 432, 768
+BIG_PAGE = gaussian_filter(np.kron(_page(32041, rows=BIG_H // 4 * 3), np.ones((4, 4))), 0.8)
+
+
+def _big(down: float, push: float = 1.0, right: float = 0.0) -> np.ndarray:
+    """The page at full size, scrolled *down* px, pushed about the centre and shifted *right* px."""
+    yy, xx = np.mgrid[0:BIG_H, 0:BIG_W].astype(float)
+    cy, cx = BIG_H / 2, BIG_W / 2
+    rows = cy + (yy - cy) / push + 120 + down
+    return np.asarray(map_coordinates(BIG_PAGE, [rows, cx + (xx - cx) / push + right], order=3, mode="nearest"))
+
+
+def _small(picture: np.ndarray) -> np.ndarray:
+    """The watch's grey copy of a full-size frame (4x box averaging)."""
+    return np.asarray(picture.reshape(BIG_H // 4, 4, BIG_W // 4, 4).mean(axis=(1, 3)), dtype=np.float64)
+
+
+def _confirmed(full: list[np.ndarray], repeat: int) -> tuple[list[list[float]], double_frames.DoubleWatch]:
+    """*full* take frames, each shown *repeat* times (2: a 30 fps take in a 60 fps render), watched at 30 fps on
+    their grey copies, then each hit read again at full size."""
+    rng = np.random.default_rng(32042)
+    render = [
+        np.clip(p + rng.normal(0.0, 0.8, p.shape), 0, 255).astype(np.float32) for p in full for _ in range(repeat)
+    ]
+    fps = 30.0 * repeat
+    watch = double_frames.DoubleWatch()
+    for count, frame in enumerate(render[::repeat]):
+        watch.feed(_small(frame), count, SCENE)
+    found = [list(hit) for hit in watch.hits]
+
+    async def read(numbers: list[int]) -> dict[int, np.ndarray]:
+        return {n: render[n] for n in numbers if 0 <= n < len(render)}
+
+    asyncio.run(double_frames.confirm(watch, read, rate=30.0, fps=fps))
+    return found, watch
+
+
+def _onset_full() -> list[np.ndarray]:
+    """A hold, then a scroll easing in by a pixel at full size (a quarter of the grey copy's), then on."""
+    return [_big(0.0)] * 6 + [_big(y) for y in (1.0, 4.5, 11.0, 20.0, 31.0)]
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_one_pixel_scroll_onset_is_one_sharp_picture_at_full_size(repeat: int) -> None:
+    _, watch = _confirmed(_onset_full(), repeat)
+    assert watch.hits == []
+
+
+def test_a_steady_zoom_drift_is_one_sharp_picture_at_full_size() -> None:
+    _, watch = _confirmed([_big(0.0, push=1.0 + 0.0042 * k, right=0.4 * k) for k in range(12)], 1)
+    assert watch.hits == []
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+@pytest.mark.parametrize("mix", [0.2, 0.5])
+def test_a_true_two_picture_blend_stays_a_double_image_at_full_size(repeat: int, mix: float) -> None:
+    take = [_big(0.0)] * 4 + [_big(12.0 * k) for k in range(1, 8)]
+    at = 7
+    take[at] = (1 - mix) * take[at - 1] + mix * take[at + 1]
+    found, watch = _confirmed(take, repeat)
+    assert [int(hit[0]) for hit in found] == [at]
+    assert [int(hit[0]) for hit in watch.hits] == [at]
+    assert not any(why == double_frames.SHARP_PICTURE for _, why in watch.excused)
+
+
+def test_the_sharpness_of_a_moved_picture_and_of_a_blend() -> None:
+    one, other = _big(0.0), _big(2.0)
+    moved = double_frames.sharpness(one, _big(0.5), other)
+    light = double_frames.sharpness(one, 0.82 * one + 0.18 * other, other)
+    even = double_frames.sharpness(one, 0.5 * one + 0.5 * other, other)
+    assert moved is not None and light is not None and even is not None
+    assert moved >= double_frames.SHARP_ONE
+    assert light < double_frames.SHARP_ONE
+    assert even < 0.75
+
+
+@pytest.mark.parametrize("mix", [0.2, 0.5])
+def test_a_blend_of_a_sparse_picture_and_a_dense_one_is_never_one_sharp_picture(mix: float) -> None:
+    """A page loading in: an almost empty picture mixed with a dense one, one neighbour carrying far more detail."""
+    dense = _big(0.0)
+    sparse = np.asarray(235.0 + 0.15 * (dense - 235.0))
+    blend = (1 - mix) * sparse + mix * dense
+    for before, after in ((sparse, dense), (dense, sparse)):
+        measured = double_frames.sharpness(before, blend, after)
+        assert measured is not None
+        assert measured < double_frames.SHARP_ONE
+
+
+def test_a_hit_whose_frames_cannot_be_read_again_stays_a_hit() -> None:
+    watch = double_frames.DoubleWatch(hits=[[5, 0.5, 1.0]], around={5: (4, 6)})
+
+    async def fails(numbers: list[int]) -> dict[int, np.ndarray]:
+        raise RuntimeError("no decoder")
+
+    async def empty(numbers: list[int]) -> dict[int, np.ndarray]:
+        return {}
+
+    assert asyncio.run(double_frames.confirm(watch, fails, rate=30.0, fps=60.0)) == 0
+    assert asyncio.run(double_frames.confirm(watch, empty, rate=30.0, fps=60.0)) == 0
+    assert watch.hits == [[5, 0.5, 1.0]]
+
+
+def test_the_neighbours_of_a_hit_survive_a_checkpoint() -> None:
+    watch = double_frames.DoubleWatch(around={5: (4, 7), 12: (10, 13)})
+    other = double_frames.DoubleWatch()
+    other.restore_around(watch.kept_around(10))
+    assert other.around == {5: (4, 7)}
