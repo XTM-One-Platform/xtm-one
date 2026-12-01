@@ -20907,6 +20907,7 @@
   "Platform sync": "プラットフォーム同期",
   "Agent or partner": "エージェントまたはパートナー",
   "CSV import": "CSV インポート",
+  "A conclusive validation read {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "確定的な検証により、{product} が {assets, plural, other {# 件の資産}} で {versions, plural, other {# 個のバージョン}} 検出されました。",
   "The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "資産インベントリは {product} を {assets, plural, other {# 件の資産}} で {versions, plural, other {# 個のバージョン}} 報告しています。",
   "Asset count": "資産数",
   "Versions not listed": "表示されていないバージョン",
