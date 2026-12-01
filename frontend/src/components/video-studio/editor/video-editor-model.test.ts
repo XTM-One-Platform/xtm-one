@@ -33,7 +33,9 @@ import {
   canDismiss,
   coverRect,
   customizeBookend,
+  dismissedFindings,
   dismissFinding,
+  dismissFindings,
   duckGainAt,
   duplicateScene,
   ensureSceneIds,
@@ -56,6 +58,8 @@ import {
   playsBuild,
   quadMatrix,
   removeScene,
+  restoreAllFindings,
+  restoreFinding,
   sceneClipId,
   sceneIndexAt,
   sceneJump,
@@ -490,4 +494,23 @@ test("a pace advisory dismissed is written once into quality.dismissed, a dense 
   const signed: EditorSpec = { ...base, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "abc" }] } };
   assert.equal(isDismissPending(signed, "pace", "a"), false);
   assert.deepEqual(dismissFinding(signed, "pace", "a").quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+});
+
+test("a dismissal is listed with its scene, restored one by one or all at once, and dismiss all skips what holds the render", () => {
+  const base = spec();
+  const sceneId = base.scenes[0].id ?? "";
+  assert.ok(sceneId);
+  const both = dismissFindings(base, [
+    { kind: "pace", severity: "advisory", scene_id: sceneId },
+    { kind: "pace", severity: "dense", scene_id: "x" },
+    { kind: "demo_camera", severity: "advisory", scene_id: "gone" },
+  ]);
+  assert.deepEqual(dismissedFindings(both), [
+    { kind: "pace", scene_id: sceneId, scene_index: 0 },
+    { kind: "demo_camera", scene_id: "gone", scene_index: -1 },
+  ]);
+  assert.deepEqual(dismissedFindings(restoreFinding(both, "pace", sceneId)), [{ kind: "demo_camera", scene_id: "gone", scene_index: -1 }]);
+  assert.equal(restoreFinding(base, "pace", sceneId), base);
+  assert.deepEqual(restoreAllFindings(both).quality, { dismissed: [] });
+  assert.equal(restoreAllFindings(base), base);
 });

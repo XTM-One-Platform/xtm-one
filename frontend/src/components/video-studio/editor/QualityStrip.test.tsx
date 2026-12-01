@@ -154,6 +154,78 @@ describe("QualityStrip", () => {
     expect(fix.mock.calls[0][0]).not.toContain("over 45 s");
   });
 
+  // UX round 1 of #3358: B1 a dismiss is reversible, B2 a bulk dismiss, B3 the button names what it does.
+  const STILL: VideoQualityFinding = { ...LONG_TAKE, scene_index: 2, scene_id: "still", scene_type: "statement" };
+
+  it("names each Dismiss by its scene", () => {
+    renderWithProviders(
+      <QualityStrip report={report({ findings: [LONG_TAKE, STILL] })} onOpenScene={() => undefined} onDismiss={() => undefined} />,
+    );
+    fireEvent.click(screen.getByTestId("video.editor.quality.toggle"));
+    expect(screen.getByRole("button", { name: "Dismiss: Scene 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss: Scene 3" })).toBeInTheDocument();
+  });
+
+  it("dismisses every dismissible advisory at once, never a finding that holds the render", () => {
+    const dismissAll = vi.fn();
+    renderWithProviders(
+      <QualityStrip
+        report={report({ findings: [SHOT_FAILED, LONG_TAKE, STILL] })}
+        onOpenScene={() => undefined}
+        onDismiss={() => undefined}
+        onDismissAll={dismissAll}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("video.editor.quality.dismiss-all"));
+    expect(dismissAll).toHaveBeenCalledWith([LONG_TAKE, STILL]);
+  });
+
+  it("offers no Dismiss all for a single dismissible advisory", () => {
+    renderWithProviders(
+      <QualityStrip report={report({ findings: [SHOT_FAILED, LONG_TAKE] })} onOpenScene={() => undefined} onDismissAll={() => undefined} />,
+    );
+    expect(screen.queryByTestId("video.editor.quality.dismiss-all")).toBeNull();
+  });
+
+  it("lists the dismissed advisories and restores one or all, even when nothing else is left to show", () => {
+    const restore = vi.fn();
+    const restoreAll = vi.fn();
+    const dismissed = [
+      { kind: "pace", scene_id: "take", scene_index: 0 },
+      { kind: "demo_camera", scene_id: "still", scene_index: 2 },
+    ];
+    renderWithProviders(
+      <QualityStrip
+        report={report({ findings: [] })}
+        onOpenScene={() => undefined}
+        dismissed={dismissed}
+        onRestore={restore}
+        onRestoreAll={restoreAll}
+      />,
+    );
+    fireEvent.click(screen.getByText("Show dismissed (2)"));
+    expect(screen.getByTestId("video.editor.quality.dismissed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore: Scene 3" }));
+    expect(restore).toHaveBeenCalledWith(dismissed[1]);
+    fireEvent.click(screen.getByTestId("video.editor.quality.restore-all"));
+    expect(restoreAll).toHaveBeenCalled();
+  });
+
+  it("does not list a dismissal whose advisory the check says again, nor one whose scene is gone", () => {
+    renderWithProviders(
+      <QualityStrip
+        report={report({ findings: [LONG_TAKE] })}
+        onOpenScene={() => undefined}
+        dismissed={[
+          { kind: "pace", scene_id: "take", scene_index: 0 },
+          { kind: "pace", scene_id: "gone", scene_index: -1 },
+        ]}
+        onRestore={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("video.editor.quality.show-dismissed")).toBeNull();
+  });
+
   it("shows nothing once every finding is a dismissed advisory", () => {
     renderWithProviders(
       <QualityStrip report={report({ findings: [LONG_TAKE] })} onOpenScene={() => undefined} isDismissed={() => true} />,

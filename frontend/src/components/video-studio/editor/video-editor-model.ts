@@ -555,6 +555,37 @@ function dismissedOf(spec: EditorSpec): DismissedFinding[] {
   return Array.isArray(quality?.dismissed) ? quality.dismissed : [];
 }
 
+/** The advisories the draft dismissed, in their order, each with its scene's index (-1: the scene is gone): the strip's
+ *  `Show dismissed` list, where each one can be restored (UX round 1 B1 of #3358). */
+export function dismissedFindings(spec: EditorSpec): { kind: string; scene_id: string; scene_index: number }[] {
+  return dismissedOf(spec).map((entry) => ({ kind: entry.kind, scene_id: entry.scene_id, scene_index: sceneIndex(spec, entry.scene_id) }));
+}
+
+function withDismissed(spec: EditorSpec, dismissed: DismissedFinding[]): EditorSpec {
+  const quality = (spec.quality as Record<string, unknown> | undefined) ?? {};
+  return { ...spec, quality: { ...quality, dismissed } };
+}
+
+/** The spec with this dismissal removed: the next save checks the scene again and the advisory comes back if it still holds. */
+export function restoreFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  const all = dismissedOf(spec);
+  const kept = all.filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return kept.length === all.length ? spec : withDismissed(spec, kept);
+}
+
+/** The spec with every dismissal removed. */
+export function restoreAllFindings(spec: EditorSpec): EditorSpec {
+  return dismissedOf(spec).length ? withDismissed(spec, []) : spec;
+}
+
+/** The spec with each of these advisories dismissed (`Dismiss all`): the ones that cannot be dismissed are skipped. */
+export function dismissFindings(spec: EditorSpec, findings: readonly { kind: string; severity: string; scene_id: string | null }[]): EditorSpec {
+  return findings.reduce(
+    (current, finding) => (canDismiss(finding) && finding.scene_id ? dismissFinding(current, finding.kind, finding.scene_id) : current),
+    spec,
+  );
+}
+
 /** Whether a finding of this kind and severity offers a dismiss: an advisory of a dismissible kind on a scene. */
 export function canDismiss(finding: { kind: string; severity: string; scene_id: string | null }): boolean {
   return finding.severity === "advisory" && !!finding.scene_id && DISMISSIBLE_FINDING_KINDS.includes(finding.kind);
@@ -570,9 +601,8 @@ export function isDismissPending(spec: EditorSpec, kind: string, sceneId: string
  * is dismissed again unsigned; the spec itself when it already is pending. */
 export function dismissFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
   if (isDismissPending(spec, kind, sceneId)) return spec;
-  const quality = (spec.quality as Record<string, unknown> | undefined) ?? {};
   const others = dismissedOf(spec).filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
-  return { ...spec, quality: { ...quality, dismissed: [...others, { kind, scene_id: sceneId }] } };
+  return withDismissed(spec, [...others, { kind, scene_id: sceneId }]);
 }
 
 // ── Undo / redo ───────────────────────────────────────────────────────────
