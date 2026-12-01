@@ -5524,15 +5524,9 @@ async def send_message(
         _rest_prebuilt_llm: tuple | None = None
         _rest_skip_llm = False
         if conv_agent_id:
-            from app.models.agent import Agent as _AgentSkipCheckRest
+            from app.services.decision_agent import turns_skip_chat_model
 
-            _sr = await db.execute(
-                select(_AgentSkipCheckRest.skip_llm).where(
-                    _AgentSkipCheckRest.id == conv_agent_id
-                )
-            )
-            _sr_val = _sr.scalar_one_or_none()
-            _rest_skip_llm = bool(_sr_val) if _sr_val is not None else False
+            _rest_skip_llm = await turns_skip_chat_model(db, conv_agent_id)
 
         if not _rest_skip_llm:
             try:
@@ -9145,15 +9139,9 @@ async def run_chat_connection(
             _turn_prebuilt_llm: tuple | None = None
             _turn_skip_llm = False
             if conv_agent_id:
-                from app.models.agent import Agent as _AgentSkipCheck
+                from app.services.decision_agent import turns_skip_chat_model
 
-                _skip_res = await db.execute(
-                    select(_AgentSkipCheck.skip_llm).where(
-                        _AgentSkipCheck.id == conv_agent_id
-                    )
-                )
-                _skip_row = _skip_res.scalar_one_or_none()
-                _turn_skip_llm = bool(_skip_row) if _skip_row is not None else False
+                _turn_skip_llm = await turns_skip_chat_model(db, conv_agent_id)
 
             if not _turn_skip_llm:
                 try:

@@ -134,6 +134,7 @@ from app.tools.base import (
     ScopedToolExecutor,
     ToolCall,
     ToolDefinition,
+    ToolResult,
     inlined_user_message_file_ids,
 )
 
@@ -2323,7 +2324,12 @@ async def run_agent_chat(
     # Runs inside evaluations too: a model-independent agent produces
     # its deterministic output without a chat model, so its single collapsed
     # run is genuinely model-independent.
-    if agent.skip_llm:
+    # A decision agent takes the same path: its turn is one choice question to
+    # a decision model (``decision_agent``), answered in place of PREPARE.
+    from app.services.decision_agent import is_decision_agent
+
+    _decision_agent = is_decision_agent(agent)
+    if agent.skip_llm or _decision_agent:
 
         _skip_output: str | None = None
         # Set when any pipeline stage refuses/fails so the failure is surfaced
@@ -2379,8 +2385,39 @@ async def run_agent_chat(
                 }
             )
 
+        # DECISION stage (a decision agent, in place of PREPARE)
+        if _decision_agent:
+            from app.services.decision_agent import DECISION_FAILED_CODE, run_decision_turn
+
+            _dec_input = (
+                handover_context.get("source_agent_response", "")
+                if handover_context
+                else ""
+            ) or user_message
+            _dec_t0 = time.perf_counter()
+            _dec_turn = await run_decision_turn(db, agent, state=_dec_input, user_id=user_id)
+            _dec_t1 = time.perf_counter()
+            _record_skip_tool(
+                "decision",
+                "decision_model",
+                _dec_t0,
+                _dec_t1,
+                ToolResult(
+                    tool_call_id=f"decision-{uuid.uuid4().hex[:8]}",
+                    content=_dec_turn.content,
+                    is_error=_dec_turn.error,
+                ),
+                _dec_input,
+            )
+            _skip_output = _dec_turn.content
+            if _dec_turn.error:
+                _pipeline_errored = True
+                _error_code = DECISION_FAILED_CODE
+                # Refused before the model was asked: no billable work ran.
+                _refund_safe = not _dec_turn.model_called
+                logger.warning("Decision agent turn failed: %s", _dec_turn.content)
         # PREPARE stage
-        if agent.prepare_tool_ref:
+        elif agent.prepare_tool_ref:
             try:
                 _prep_ref = agent.prepare_tool_ref
                 _prep_tool_name = _prep_ref.get("tool_name", "")

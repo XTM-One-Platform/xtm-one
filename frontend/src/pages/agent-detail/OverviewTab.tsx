@@ -329,6 +329,8 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
                   <p className="content-compact mt-1 truncate">
                     {agent.llm_model_source === "routing" ? (
                       <span className="text-default-secondary">{routingModel.label}</span>
+                    ) : agent.llm_model_source === "decision" ? (
+                      <span className="text-default-secondary">{t_i18n("Decision model")}</span>
                     ) : agent.llm_model ? (
                       <>
                         <span className="font-mono-plex text-default-secondary">{agent.llm_model}</span>
