@@ -917,8 +917,10 @@ then the existing AI assessment and facts grid unchanged.
 - One full list, no state tabs and no "Act on this first" band (#1503):
   quick filter chips above the table (`QuickFilterChips`), each with its
   count and in the URL: the scope (`?state=`: Open by default, Waiting for
-  decision, Closed, All) and the toggles (`?c_q=`: Mine, Unassigned, Overdue,
-  Critical and high). A case Waiting for decision says what it waits on, who
+  decision, Closed, All) and the toggles (`?c_quick=`: Mine, Unassigned, Overdue,
+  Critical and high; never `c_q`, the table's own search key under its `c_`
+  prefix, #3319: a link that still carries the toggles in `c_q` is moved to
+  `c_quick` once). A case Waiting for decision says what it waits on, who
   and since when (the "Waits on" column; `waiting_on` on each list row: the
   newest unanswered waiting gate, `ctem_case_audit.open_wait`). One derivation
   of who (#2452): `waiting_on.by` is the person the gate names (a user id),

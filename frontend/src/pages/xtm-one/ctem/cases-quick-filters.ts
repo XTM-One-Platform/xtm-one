@@ -4,7 +4,7 @@
  * The quick filters of the CTEM Cases list (#1503): one full list, no state tabs.
  * A scope says which statuses the list holds (`?state=`: open by default, closed,
  * all, or one status a link names); toggles narrow it further and combine
- * (`?c_q=mine,overdue`). Pure: the page draws the chips and translates the labels.
+ * (`?c_quick=mine,overdue`). Pure: the page draws the chips and translates the labels.
  */
 import { CTEM_CASE_STATES, isOpenCaseState, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { caseDueFlags } from "./cases-due";
@@ -17,6 +17,19 @@ export type CaseScope = CaseScopeChip | CtemCaseState;
 /** The toggles, combinable with the scope and with each other. */
 export const CASE_TOGGLES = ["mine", "unassigned", "overdue", "critical_high"] as const;
 export type CaseToggle = (typeof CASE_TOGGLES)[number];
+
+/** The page's DataTable key prefix (`urlKey`): saved views keep every `c_` key. */
+export const CASES_TABLE_URL_KEY = "c_";
+
+/**
+ * The URL key of the toggles (#3319). Under the table's prefix so a saved view keeps it, but
+ * never one of the keys the table owns (`c_q` search, `c_sort`, `c_page`, `c_size`, `c_f_*`):
+ * the toggles once lived in `c_q` and became the table's free-text search, which matched no case.
+ */
+export const CASE_TOGGLES_PARAM = `${CASES_TABLE_URL_KEY}quick`;
+
+/** The table's search key, where links made before #3319 carry the toggles. */
+const LEGACY_TOGGLES_PARAM = `${CASES_TABLE_URL_KEY}q`;
 
 /**
  * English labels, translated where drawn. @i18n-keys
@@ -48,15 +61,32 @@ export function readCaseScope(param: string | null): CaseScope {
   return "open";
 }
 
-/** The `?c_q=` toggles read back, unknown values dropped, in their chip order. */
+/** The `?c_quick=` toggles read back, unknown values dropped, in their chip order. */
 export function readCaseToggles(param: string | null): CaseToggle[] {
   const asked = new Set((param ?? "").split(",").map((s) => s.trim()));
   return CASE_TOGGLES.filter((t) => asked.has(t));
 }
 
-/** The `?c_q=` value of a toggle set; empty when none. */
+/** The `?c_quick=` value of a toggle set; empty when none. */
 export function writeCaseToggles(toggles: readonly CaseToggle[]): string {
   return CASE_TOGGLES.filter((t) => toggles.includes(t)).join(",");
+}
+
+/**
+ * A link or saved view made before #3319 carries the toggles in the table's search (`?c_q=critical_high`).
+ * When `c_q` holds only toggle ids, the params with them moved to `c_quick` (merged with any there) and
+ * the search dropped; else null (a real search, or nothing to move).
+ */
+export function migrateLegacyCaseToggles(params: URLSearchParams): URLSearchParams | null {
+  const legacy = params.get(LEGACY_TOGGLES_PARAM);
+  if (!legacy) return null;
+  const parts = legacy.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0 || !parts.every((p) => (CASE_TOGGLES as readonly string[]).includes(p))) return null;
+  const next = new URLSearchParams(params);
+  next.delete(LEGACY_TOGGLES_PARAM);
+  const merged = writeCaseToggles([...readCaseToggles(params.get(CASE_TOGGLES_PARAM)), ...readCaseToggles(legacy)]);
+  next.set(CASE_TOGGLES_PARAM, merged);
+  return next;
 }
 
 /** True when the case is in the scope. */
