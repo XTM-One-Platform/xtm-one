@@ -157,8 +157,11 @@ def split_ordering_key(batch_run_id: str) -> str:
 
 #: ``trigger_context`` keys a remainder run never inherits: the window (no event joins it,
 #: a later event opens a batch of its own), the dedup key of the first event (the batch run
-#: holds it) and the resume record of the batch run.
-_NOT_INHERITED = frozenset({WINDOW_CONTEXT, "dedup_key", "handed_back", "resumes", REMAINDER_CONTEXT})
+#: holds it) and the resume record of the batch run, and what the start check wrote about the
+#: batch run's own first event (its ``merged_into`` survivor, the cases it dropped, #3336).
+_NOT_INHERITED = frozenset(
+    {WINDOW_CONTEXT, "dedup_key", "handed_back", "resumes", REMAINDER_CONTEXT, "merged_into", "ctem_cases_dropped"}
+)
 
 
 def remainder_context(

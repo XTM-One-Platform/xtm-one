@@ -4829,7 +4829,10 @@ async def execute_assignment_run(
         # #2570: a purge deletes cases, not the deliveries their events queued: a
         # "Supervise CTEM loop" run of a deleted case is skipped at start, never run
         # against nothing (no model call, no charge).
-        if run.started_at is None and await _ctem_case_gone(db, run.trigger_context):
+        # #3336: every event of a batch is read; only the deleted cases are
+        # dropped, a merged one is followed to its survivor, and the run is
+        # skipped only when no case is left (the batch is rewritten otherwise).
+        if run.started_at is None and await _ctem_case_gone(db, run):
             run.status = "skipped"
             run.error = CTEM_CASE_GONE_ERROR
             run.completed_at = datetime.now(UTC)
@@ -4837,6 +4840,9 @@ async def execute_assignment_run(
             await _release_run_work_item(run, agent, failed=False)
             logger.info("Assignment run %s skipped: its CTEM case no longer exists", run_id)
             return None
+        if run.started_at is None and (run.trigger_context or {}).get("ctem_cases_dropped"):
+            # The rewritten batch is stored before the split reads it back under its lock.
+            await db.commit()
 
         # ── May agentic AI run here at all? ───────────────
         # Defence in depth behind the trigger-time gate: a run queued or
@@ -12150,21 +12156,57 @@ PLATFORM_EVENT_QUEUE_FULL_REASON = "skipped: queue full"
 #: A platform-event run about a CTEM case deleted since its event (#2570): skipped at start.
 CTEM_CASE_GONE_ERROR = "Skipped: the CTEM case this event is about no longer exists (purged or deleted)."
 
+#: ``trigger_context`` keys naming the event a run opens with, re-headed when that event is dropped (#3336).
+_HEAD_EVENT_KEYS = ("event_id", "object_type", "object_id", "occurred_at")
 
-async def _ctem_case_gone(db: AsyncSession, trigger_context: Any) -> bool:
-    """Whether *trigger_context* is a platform event about a CTEM case that no longer exists."""
-    if not isinstance(trigger_context, dict) or trigger_context.get("type") != "platform_event":
-        return False
-    if trigger_context.get("object_type") != "ctem_case":
-        return False
-    try:
-        case_id = _uuid.UUID(str(trigger_context.get("object_id")))
-    except (TypeError, ValueError):
-        return False
-    from app.models.ctem_case import CtemCase
 
-    found = (await db.execute(select(CtemCase.id).where(CtemCase.id == case_id))).scalar_one_or_none()
-    return found is None
+async def _ctem_case_gone(db: AsyncSession, run: Any) -> bool:
+    """Whether *run*, a platform event about CTEM cases, has no live case left to work (#2570, #3336).
+
+    Every event the run carries is read, a batch included: an event of a case
+    deleted and never merged is dropped, an event of a case merged away is
+    followed to its survivor (``ctem_case_run_start.events_start``). When some
+    events remain, the run's payload keeps only them, its context is re-headed
+    on the first one (so ``batch_split`` and the #2289 start check read a live
+    case) and names what was dropped; ``True`` only when none remains.
+    """
+    context = getattr(run, "trigger_context", None)
+    if not isinstance(context, dict) or context.get("type") != "platform_event":
+        return False
+    if context.get("object_type") != "ctem_case":
+        return False
+    from app.services import ctem_case_run_start as case_start_mod
+
+    payload = getattr(run, "trigger_payload", None)
+    batch = isinstance(payload, dict) and payload.get("batch") is True
+    if batch:
+        events = event_batching.events_of(payload)
+    else:
+        events = [{"object_type": "ctem_case", "object_id": context.get("object_id")}]
+    verdict = await case_start_mod.events_start(db, events)
+    if not verdict.changed:
+        return False
+    if not verdict.events:
+        return True
+    head = verdict.events[0]
+    new_context = {**context, case_start_mod.DROPPED_KEY: verdict.notes}
+    if batch:
+        run.trigger_payload = {**payload, "events": verdict.events, "event_count": len(verdict.events)}
+        for key in _HEAD_EVENT_KEYS:
+            if key in head:
+                new_context[key] = head[key]
+            else:
+                new_context.pop(key, None)
+        new_context["object_type"] = head.get("object_type") or "ctem_case"
+        new_context["object_id"] = head.get("object_id") or head.get("case_id")
+    merged = head.get(case_start_mod.MERGED_INTO_KEY)
+    if merged:
+        new_context[case_start_mod.MERGED_INTO_KEY] = merged
+    else:
+        new_context.pop(case_start_mod.MERGED_INTO_KEY, None)
+    run.trigger_context = new_context
+    logger.info("Assignment run %s: CTEM case events checked at start: %s", getattr(run, "id", None), verdict.notes)
+    return False
 
 
 async def trim_platform_event_queues(db: AsyncSession) -> dict[Any, int]:
