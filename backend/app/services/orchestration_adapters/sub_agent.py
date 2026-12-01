@@ -169,8 +169,10 @@ def _stop_gap_since(execution: OrchestrationExecution) -> datetime | None:
 
 
 #: Where an execution keeps the stop it was last given its gap back for, so a claim lost before its
-#: work started never credits the same stop twice (#3378).
+#: work started never credits the same stop twice (#3378). The deadline sweep writes the same key, with
+#: ``resume_credited_through``, when it moved a queued row's deadline for that stop: the claim credits the rest.
 CREDITED_STOP_PAYLOAD_KEY = "resume_credited_stop"
+CREDITED_THROUGH_PAYLOAD_KEY = "resume_credited_through"
 
 
 async def _give_stop_gap_back(
@@ -194,21 +196,31 @@ async def _give_stop_gap_back(
     if since is None or getattr(execution, "deadline_at", None) is None:
         return 0.0, 0.0
     payload = getattr(execution, "payload", None) or {}
-    if payload.get(CREDITED_STOP_PAYLOAD_KEY) == since.isoformat():
-        return 0.0, 0.0
     moment = now or datetime.now(UTC)
     lost = max(0.0, (moment - since).total_seconds())
+    credit_from = since
+    if payload.get(CREDITED_STOP_PAYLOAD_KEY) == since.isoformat():
+        through = payload.get(CREDITED_THROUGH_PAYLOAD_KEY)
+        try:
+            credit_from = datetime.fromisoformat(str(through)) if through else None
+        except (TypeError, ValueError):
+            credit_from = None
+        if credit_from is None:
+            return 0.0, 0.0
+        if credit_from.tzinfo is None:
+            credit_from = credit_from.replace(tzinfo=UTC)
+    owed = max(0.0, (moment - credit_from).total_seconds())
     budget = payload.get(orchestration_engine.START_BUDGET_PAYLOAD_KEY)
-    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0 or lost <= 0:
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0 or owed <= 0:
         return lost, 0.0
     try:
         deadline, given = await orchestration_engine.give_deadline_back(
             ctx.db,
             execution_id=execution.id,
             worker_id=ctx.worker_id,
-            seconds=lost,
+            seconds=owed,
             most_seconds=float(budget),
-            payload_update={CREDITED_STOP_PAYLOAD_KEY: since.isoformat()},
+            payload_update={CREDITED_STOP_PAYLOAD_KEY: since.isoformat(), CREDITED_THROUGH_PAYLOAD_KEY: None},
         )
         await ctx.db.commit()
     except Exception as exc:  # the work keeps the deadline it had

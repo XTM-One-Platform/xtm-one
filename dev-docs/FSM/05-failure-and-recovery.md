@@ -60,7 +60,10 @@ heartbeat to the next claim back on `deadline_at` by the assignment and
 sub-agent adapters (`_give_stop_gap_back`, through `give_deadline_back`):
 capped at one more `start_budget_seconds` past the deadline it had first,
 never twice for the same stop (`payload['resume_credited_stop']`), never for a
-loss without a word. An assignment run keeps the sum on
+loss without a word. A row whose deadline passes while it waits in the queue
+for that claim is not dead-lettered: `sweep_deadlines` moves its deadline out
+by the gap so far (`_give_queued_stop_gap_back`, same cap, the instant kept in
+`payload['resume_credited_through']`) and the claim credits only the rest. An assignment run keeps the sum on
 `trigger_context['resume_credit']`. A run that worked in an earlier attempt
 and still meets its deadline fails with "Assignment run lost its deadline to
 restarts" (its resumes, tool calls and the time given back), never "before
@@ -69,7 +72,8 @@ any model output" or "before it could run"; its `run.failed` event carries
 queued once more with a fresh budget (`requeued_after_restarts`, once per
 trigger; a work item run is dispatched again by its inbox instead). A
 background task whose parent run has ended is cancelled, not run again after
-a hand-back (`cancel_task_of_gone_parent`).
+a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
+`cancelled` with it (`_cancel_child_run`).
 
 An adapter may declare that its executions keep their slot through a
 hand-over (`OrchestrationAdapter.keeps_slot_through`): its claims

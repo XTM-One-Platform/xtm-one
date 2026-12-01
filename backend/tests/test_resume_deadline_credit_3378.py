@@ -10,8 +10,10 @@
 * such a run is queued once more with a fresh budget, never twice;
 * three graceful stops at about 16, 21 and 34 minutes into a 3120 s budget leave the deadline past
   start + 3120 s by the gaps, and four stops on a 255 s workload never exhaust it;
+* a row taken back on its worker's word whose deadline passes while it waits for a claim gets its
+  gap back from the deadline sweep instead of a dead-letter, and the claim credits only the rest;
 * a background task waiting to run again when its parent run ended is cancelled, and one claimed
-  after its parent failed is cancelled instead of run.
+  after its parent failed is cancelled instead of run, its linked run ended with it.
 """
 
 from __future__ import annotations
@@ -113,6 +115,69 @@ def test_a_loss_without_a_word_is_not_credited(monkeypatch):
     row = _execution(start, heard=start + timedelta(minutes=5), word=False)
     _ctx(monkeypatch, row)
     assert adapter._stop_gap_since(row) is None
+
+
+# -- A row waiting in the queue past its deadline is not dead-lettered for its worker's stop ------
+
+
+def _queued(start: datetime, heard: datetime, *, state: str = "stopped") -> SimpleNamespace:
+    row = _execution(start)
+    row.state = "pending"
+    row.lease_owner = None
+    row.adapter_state = engine.OWNER_GONE_STATE
+    row.payload[engine.LEASE_EXPIRY_PAYLOAD_KEY] = {
+        "last_heartbeat_at": heard.isoformat(),
+        "owner_record": {"state": state},
+    }
+    return row
+
+
+def test_the_sweep_gives_a_queued_row_its_stop_gap_back_instead_of_dead_lettering_it():
+    start = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+    heard = start + timedelta(minutes=50)
+    row = _queued(start, heard)
+    now = start + timedelta(seconds=BUDGET + 60)  # the deadline passed while it waited for a claim
+    assert engine._give_queued_stop_gap_back(row, now) is True
+    assert row.deadline_at == start + timedelta(seconds=BUDGET) + (now - heard)
+    assert row.deadline_at > now
+    assert row.payload[engine.CREDITED_STOP_PAYLOAD_KEY] == heard.isoformat()
+    assert row.payload[engine.CREDITED_THROUGH_PAYLOAD_KEY] == now.isoformat()
+    # The next sweep credits only the time since this one, and never past one more budget.
+    moved = row.deadline_at
+    later = now + timedelta(hours=5)
+    assert engine._give_queued_stop_gap_back(row, later) is False  # past the cap: the sweep ends it
+    assert row.deadline_at == moved
+    assert engine._give_queued_stop_gap_back(row, moved + timedelta(seconds=10)) is True
+    assert row.deadline_at == moved + (moved + timedelta(seconds=10) - now)
+    assert row.deadline_at <= start + timedelta(seconds=2 * BUDGET)
+
+
+def test_the_sweep_leaves_a_loss_without_a_word_to_the_dead_letter():
+    start = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+    row = _queued(start, start + timedelta(minutes=50), state="running")
+    assert engine._give_queued_stop_gap_back(row, start + timedelta(seconds=BUDGET + 60)) is False
+
+
+def test_the_claim_after_the_sweep_credits_only_the_rest_of_the_gap(monkeypatch):
+    start = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+    heard = start + timedelta(minutes=50)
+    row = _queued(start, heard)
+    swept = start + timedelta(seconds=BUDGET + 60)
+    assert engine._give_queued_stop_gap_back(row, swept)
+    after_sweep = row.deadline_at
+    row.state, row.lease_owner = "running", "worker-b"
+    ctx = _ctx(monkeypatch, row)
+    claimed = swept + timedelta(seconds=120)
+    lost, given = asyncio.run(adapter._give_stop_gap_back(ctx, row, since=heard, now=claimed))
+    assert lost == pytest.approx((claimed - heard).total_seconds())
+    assert given == pytest.approx(120)
+    assert row.deadline_at == after_sweep + timedelta(seconds=120)
+    assert row.payload.get(engine.CREDITED_THROUGH_PAYLOAD_KEY) is None
+    # The same stop is then never credited again.
+    assert asyncio.run(adapter._give_stop_gap_back(ctx, row, since=heard, now=claimed + timedelta(seconds=60))) == (
+        0.0,
+        0.0,
+    )
 
 
 def test_four_resumes_on_a_255_s_workload_never_exhaust_the_deadline(monkeypatch):
@@ -273,6 +338,13 @@ async def test_a_task_claimed_after_its_parent_failed_is_cancelled(monkeypatch):
 
     monkeypatch.setattr(sub_agent, "_update_task_delegation", _delegation)
     monkeypatch.setattr(sub_agent, "_record_no_turn_ledger", lambda task: None)
+    ended_runs: list = []
+
+    async def _child_run(_db, task, *, now, error):
+        ended_runs.append((task.id, error))
+        return True
+
+    monkeypatch.setattr(sub_agent, "_cancel_child_run", _child_run)
 
     async def _commit():
         return None
@@ -289,4 +361,6 @@ async def test_a_task_claimed_after_its_parent_failed_is_cancelled(monkeypatch):
     assert task.status == "cancelled"
     assert reason.startswith(sub_agent.PARENT_ENDED_TASK_REASON) and "failed" in reason
     assert calls and calls[0][0][2] == "cancelled"
+    # Its linked run is ended too, never left pending or running.
+    assert ended_runs == [(task.id, reason)]
     assert "failed" in sub_agent.PARENT_GONE_STATUSES and "running" not in sub_agent.PARENT_GONE_STATUSES

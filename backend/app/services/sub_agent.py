@@ -2231,11 +2231,14 @@ async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, pa
 
     The claim-time twin of :func:`cancel_unstarted_tasks_of_ended_run` for a task the parent's ending
     did not reach (re-queued after it, or its parent ended on a path that does not sweep its tasks):
-    the task ends ``cancelled``, its delivery suppressed and its delegation row concluded. Its
-    execution is left to the caller, which ends it. Commits.
+    the task ends ``cancelled``, its delivery suppressed, its linked child run ended ``cancelled``
+    (:func:`_cancel_child_run`, never left ``pending`` or ``running``) and its delegation row
+    concluded. Its execution is left to the caller, which ends it. Commits.
     """
     reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
-    _mark_task_cancelled(task, now=datetime.now(UTC), error=reason)
+    now = datetime.now(UTC)
+    _mark_task_cancelled(task, now=now, error=reason)
+    await _cancel_child_run(db, task, now=now, error=reason)
     _record_no_turn_ledger(task)
     await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
     await db.commit()
@@ -2283,6 +2286,7 @@ async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uu
         if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
             await cancel_execution(db, execution_id=execution.id)
         _mark_task_cancelled(task, now=now, error=PARENT_ENDED_TASK_REASON)
+        await _cancel_child_run(db, task, now=now, error=PARENT_ENDED_TASK_REASON)
         _record_no_turn_ledger(task)
         await _update_task_delegation(db, str(task.id), "cancelled", error=PARENT_ENDED_TASK_REASON)
     await db.commit()
