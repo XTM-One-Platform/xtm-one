@@ -224,8 +224,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
 #: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover). 71: a
 #: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
-#: a narration cue that cannot land on its step, issue #3371.
-QUALITY_REPORT_VERSION = 71
+#: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
+#: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390.
+QUALITY_REPORT_VERSION = 72
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -313,6 +314,7 @@ FindingKind = Literal[
     "synthesised_transition",
     "accent_drift",
     "narration_sync",
+    "dead_air",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -2098,6 +2100,9 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     pacing = pace.report(document, facts.takes, facts.narration, spec)
     for scene_id, words in pacing.flagged():
         add(scene_id, "pace", "advisory", words)
+    # A still picture with no narration over it past 2 s: dead air, blocking (#3390).
+    for scene_id, words, data in pacing.dead_air():
+        add(scene_id, "dead_air", "dense", words, data=data)
     # A demo told as a product manager tells it: what its narration reads off the screen, a camera moving for
     # effect, a recording slowed to its narration.
     from app.services.video_studio import demo_grammar
