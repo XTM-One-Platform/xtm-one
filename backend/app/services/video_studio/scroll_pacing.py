@@ -3160,10 +3160,12 @@ def navigation_load_kept(entry: Any, event: Any) -> bool:
     where :func:`held_swap_kept` reads three at most): its step changed the page (:func:`changes_page`), every frame of
     it one the browser painted, held, never blended (``held_not_blended``), the worker's quota holding nothing back over
     it (``quota_held_back`` measured and 0) and no starved window overlapping it. Only motion drawn from keyframes is
-    judged; a blended window, a starved capture or an unread quota is still said."""
+    judged; a blended window, a starved capture, an unread quota, or a window whose canvas copy shows the capture kept
+    fewer frames than the page drew (``page_drew``: capture short) is still said."""
     return (
         isinstance(entry, dict)
         and "scroller" not in entry
+        and entry.get("page_drew") is None
         and changes_page(event)
         and bool(entry.get("held_not_blended"))
         and isinstance(entry.get("quota_held_back"), int | float)

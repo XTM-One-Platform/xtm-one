@@ -112,6 +112,15 @@ def test_a_held_navigation_load_with_a_loader_is_not_synthesised(tmp_path):
     assert scroll_pacing.synthesised_transitions(events, fps=30) == []
 
 
+def test_a_navigation_load_the_capture_kept_short_is_still_synthesised(tmp_path):
+    events = _navigation_load(tmp_path, held_back=0.0)
+    [window] = events[0]["motion"]
+    window["page_drew"] = 30.0
+    assert not scroll_pacing.navigation_load_kept(window, events[0])
+    [found] = scroll_pacing.synthesised_transitions(events, fps=30)
+    assert found["step"] == 25
+
+
 def test_the_same_frames_on_a_step_that_stayed_on_its_page_are_still_synthesised(tmp_path):
     events = _navigation_load(tmp_path, held_back=0.0, url="/dashboard/playbooks/1")
     [window] = events[0]["motion"]
@@ -137,6 +146,8 @@ def test_only_a_held_window_of_a_page_change_is_kept():
     # Quota unread or a starved window over it: no proof.
     assert not scroll_pacing.navigation_load_kept({k: v for k, v in held.items() if k != "quota_held_back"}, event)
     assert not scroll_pacing.navigation_load_kept({**held, "starved_window": [1.0, 2.0]}, event)
+    # The capture kept fewer frames than the page drew (capture short): a missing-frame refusal, never kept.
+    assert not scroll_pacing.navigation_load_kept({**held, "page_drew": 30.0}, event)
     # A scroll is never a page load.
     assert not scroll_pacing.navigation_load_kept({**held, "scroller": "window"}, event)
     assert scroll_pacing.changes_page({"tab_opened": {"index": 1}})
