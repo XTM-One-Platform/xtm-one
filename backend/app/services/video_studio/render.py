@@ -149,6 +149,7 @@ from app.services.video_studio import (
     logos,
     motion_design,
     music_level,
+    narration_cues,
     render_checks,
     render_pace,
     render_retention,
@@ -501,6 +502,12 @@ class _Media:
         self.served_voice: tuple[str, str] | None = None
         #: The narrations as written (``voice.lines_of``) and the lexicon they are said with.
         self.lines: list[voice.Line] = []
+        #: ``scene id -> its narration cues' texts`` of each recording scene said in cues (#3371): its one take is
+        #: measured cue by cue (``narration_cues.measured_lengths``) and laid with each cue on its step.
+        self.cue_texts: dict[str, list[str]] = {}
+        #: ``scene id -> the words heard in its cued take as the stem lays it`` (seconds of the laid take): what the
+        #: narration-to-screen check reads once each cue is moved onto its step (:func:`_cued_segment`).
+        self.cued_words: dict[str, tuple[tuple[str, float, float], ...]] = {}
         self.lexicon: Any = None
         #: ``scene id -> the digest of its narration as spoken`` (``reuse_index.voice_digests``).
         self.voice_digests: dict[str, str] = {}
@@ -1780,6 +1787,11 @@ async def _gather_media(
 
     lines = voice.lines_of(spec) if lines is None else lines
     media.lines, media.lexicon = lines, refs["lexicon"]
+    media.cue_texts = {
+        scene.id or "": [cue.text for cue in scene.narration_cues]
+        for scene in spec.scenes
+        if scene.type == "recording" and scene.narration_cues
+    }
     if media.lexicon is not None:
         media.plan.captions = timeline.caption_texts(spec, media.lexicon)
     if refs["voice_note"]:
@@ -1881,7 +1893,9 @@ def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced
     media.spoken.append(spoken)
     media.notes.extend(note for note in spoken.notes if note not in media.notes)
     if spoken.path and (spoken.status != voice_check.FAILED or forced):
-        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0)
+        texts = media.cue_texts.get(spoken.scene_id)
+        cues = narration_cues.measured_lengths(spoken.path, texts) if texts else None
+        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0, cues)
         media.voice_paths[spoken.scene_id] = spoken.path
 
 
@@ -2024,6 +2038,69 @@ def narration_trims(stem: stitch.Stem | None, *, offset: float = 0.0, scene_id: 
     return out
 
 
+def _cued_segment(segment: stitch.Segment, plan: Any, media: _Media, workdir: Path) -> stitch.Segment:
+    """*segment* of a recording scene said in narration cues (#3371): its one take laid with silence before each cue
+    so each lands on its step (``narration_cues.retime``), its heard words moved with it; any other as it is. The take
+    in the voice cache is never changed: the laid copy is written in *workdir*."""
+    placed = plan.narration_cues.get(segment.scene_id)
+    texts = media.cue_texts.get(segment.scene_id)
+    if not placed or not texts or len(placed) != len(texts):
+        return segment
+    out = workdir / f"cued-{segment.scene_id}.wav"
+    shifts = narration_cues.retime(segment.path, texts, [cue.start for cue in placed], str(out))
+    if shifts is None:
+        return replace(segment, path=str(out))
+    bounds = narration_cues.cue_bounds(segment.path, texts) or []
+    words = (
+        narration_cues.shifted_words(segment.words, [first for first, _end in bounds], shifts)
+        if segment.words and bounds
+        else segment.words
+    )
+    if words:
+        media.cued_words[segment.scene_id] = words
+    return replace(segment, path=str(out), words=words)
+
+
+def sync_findings(
+    media: _Media, plan: Any, *, offset: float = 0.0, scene_id: str | None = None
+) -> list[render_checks.Finding]:
+    """An ``audio_mix`` warning (``data.cause`` ``narration_sync``) for each recording scene's words heard 1.5 s or
+    more away from the step whose element they name (#3371): each cue against its step, every other step label looked
+    for in the words its voice check heard, placed where the stem lays them. A preview judges its own scene."""
+    from app.services.video_studio.speech_timing import SpokenWord
+
+    findings: list[render_checks.Finding] = []
+    for spoken in media.spoken:
+        sid = spoken.scene_id
+        if (
+            (scene_id is not None and sid != scene_id)
+            or sid not in plan.step_windows
+            or sid not in plan.narration_starts
+        ):
+            continue
+        heard = media.cued_words.get(sid) or spoken.heard_words
+        if not heard or sid not in media.voice_paths:
+            continue
+        start = plan.narration_starts[sid]
+        words = [SpokenWord(start + float(a), start + float(b), str(w).lower()) for w, a, b in heard]
+        for slip in narration_cues.sync_slips(
+            sid, words, plan.step_windows[sid], cues=plan.narration_cues.get(sid) or ()
+        ):
+            at = max(0.0, min(slip.spoken_at, slip.shown_at) - offset)
+            findings.append(
+                render_checks.Finding(
+                    render_checks.AUDIO_MIX,
+                    at,
+                    max(at, max(slip.spoken_at, slip.shown_at) - offset),
+                    sid,
+                    slip.sentence(),
+                    render_checks.WARN,
+                    {"cause": "narration_sync", **slip.as_dict()},
+                )
+            )
+    return findings
+
+
 async def build_stem(
     plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
 ) -> stitch.Stem | None:
@@ -2049,6 +2126,8 @@ async def build_stem(
         for scene_id, path in voice_paths.items()
         if scene_id in plan.narration_starts
     ]
+    if media is not None and plan.narration_cues:
+        segments = [_cued_segment(segment, plan, media, workdir) for segment in segments]
     if not segments:
         return None
     try:
@@ -2202,6 +2281,7 @@ async def check_render(
         checks = render_checks.Checks(voice=[spoken.summary() for spoken in media.spoken])
         checks.findings.extend(_voice_findings(media, plan, offset=offset, span=span, scene_id=scene_id))
         checks.findings.extend(tail_findings(stem, offset=offset, span=span, scene_id=scene_id))
+        checks.findings.extend(sync_findings(media, plan, offset=offset, scene_id=scene_id))
         checks.narrations = narration_trims(stem, offset=offset, scene_id=scene_id)
         texts = {line.scene_id: line.text for line in media.lines}
         heard = {s.scene_id: s.heard_words for s in media.spoken if s.heard_words and s.scene_id in media.voice_paths}

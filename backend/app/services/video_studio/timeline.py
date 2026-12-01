@@ -60,13 +60,14 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import functools
 import itertools
 import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from app.services.video_studio import motion_design
+from app.services.video_studio import motion_design, narration_cues
 from app.services.video_studio.beats import MAX_SHIFT, BeatGrid
 from app.services.video_studio.figures import narrated_hold
 from app.services.video_studio.frame_owners import CUT_FRAMES, FrameOwners
@@ -242,6 +243,9 @@ class ImageMedia:
 @dataclass
 class VoiceMedia:
     duration: float
+    #: A cued narration's take (#3371): how long each cue is said in it, measured on its voice
+    #: (``narration_cues.measured_cue_lengths``); ``None``: the cues share :attr:`duration` by their paced lengths.
+    cues: tuple[float, ...] | None = None
 
 
 @dataclass
@@ -1446,6 +1450,12 @@ class TimelinePlan:
     #: ``scene id -> [[t0, t1, phrase], ...]``: the caption cues of its narration
     #: (:func:`caption_cues`, absolute), the subtitles shown while it is said.
     captions: dict[str, list[list[Any]]] = field(default_factory=dict)
+    #: ``scene id -> [PlacedCue, ...]`` of a recording scene said in narration cues (#3371), seconds of the video:
+    #: where the voice stem places each part of its one take (``stitch.Segment.pieces``).
+    narration_cues: dict[str, list[Any]] = field(default_factory=dict)
+    #: ``scene id -> [StepWindow, ...]`` of each recording scene, seconds of the video: when each step of its take
+    #: is on screen, what the narration-to-screen check compares the words with.
+    step_windows: dict[str, list[Any]] = field(default_factory=dict)
 
     def voice_windows(self, *, voiced: set[str] | None = None) -> list[tuple[float, float]]:
         """Where someone speaks: ``[(start, end)]``, in time order.
@@ -1980,6 +1990,21 @@ def _motion_payload(
     }
 
 
+def _place_cues(scene: Any, spec: VideoSpec, voice: VoiceMedia | None, windows: list, *, floor: float) -> list:
+    """Each narration cue of a recording *scene* placed on its step (#3371), seconds of the scene, none before *floor*
+    (the narration before it, the transition in): its length measured in the take when :attr:`VoiceMedia.cues` has
+    it, else its share of the take, else paced."""
+    texts = [cue.text for cue in scene.narration_cues]
+    speed = narration_speed(scene, spec)
+    anchors = [narration_cues.anchor_of(cue, windows) for cue in scene.narration_cues]
+    if voice is not None and voice.cues is not None and len(voice.cues) == len(texts):
+        # Measured from one cue's first word to the next one's: the take's own pause between them is in the length.
+        return narration_cues.place(scene.narration_cues, anchors, list(voice.cues), earliest=floor, gap=0.0)
+    paced = [estimate_narration_seconds(text, speed) for text in texts]
+    lengths = narration_cues.cue_lengths(paced, voice.duration if voice else None)
+    return narration_cues.place(scene.narration_cues, anchors, lengths, earliest=floor)
+
+
 def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> TimelinePlan:
     """The frame-exact timeline of *spec* with its *media*."""
     width, height = design_size(spec.format.aspect_ratio)
@@ -1991,6 +2016,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
     clip_sound: dict[str, tuple[bool, str]] = {}
     cues: list[list[Any]] = []
     captions: dict[str, list[list[Any]]] = {}
+    cued_spans: dict[str, list[Any]] = {}
+    scene_steps: dict[str, list[Any]] = {}
     notes: list[str] = []
     cursor_t = 0.0  # end of the previous scene
     last_narration_end = 0.0
@@ -2201,6 +2228,7 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
             take = media.takes.get(scene.take_id)
             if take is None:
                 raise ValueError(f"recording {scene.take_id} of scene {scene.id} is not available")
+            cued = bool(getattr(scene, "narration_cues", None)) and bool(narration_text)
             time_map = build_time_map(
                 duration=take.duration,
                 trim_start=scene.trim_start,
@@ -2211,9 +2239,29 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                 idle_speed=scene.idle.speed,
                 events=take.events,
                 # Only ``zoom`` gives the compressed pauses back to fill the scene; ``hold`` keeps them as asked.
-                fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" else 0.0,
+                # A cued narration never moves the pauses: its cues are placed on the steps where they fall.
+                fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" and not cued else 0.0,
             )
             played = time_map[-1][0]
+            # Only the steps of the interval the scene keeps: a trimmed step never anchors a cue nor the sync check.
+            windows = narration_cues.step_windows(
+                take.events,
+                functools.partial(map_inverse, time_map),
+                played,
+                kept=(float(getattr(scene, "trim_start", 0.0) or 0.0), kept_end(take, scene) or take.duration),
+            )
+            scene_steps[scene.id or ""] = [
+                dataclasses.replace(w, start=w.start + start, end=w.end + start) for w in windows
+            ]
+            if cued:
+                placed = _place_cues(scene, spec, voice, windows, floor=max(narration_start - start, overlap * 0.6))
+                notes.extend(narration_cues.overrun_notes(scene.id or "", placed))
+                narration_start = start + placed[0].start
+                narration_length = placed[-1].end - placed[0].start
+                narration_need = placed[-1].end + NARRATION_TAIL
+                cued_spans[scene.id or ""] = [
+                    dataclasses.replace(c, start=c.start + start, end=c.end + start) for c in placed
+                ]
             hold = scene.hold_end + max(0.0, narration_need - (played + scene.hold_end))
             time_map = with_hold(time_map, hold)
             length = time_map[-1][0]
@@ -2373,8 +2421,16 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
             )
             last_narration_end = narration_start + narration_length
             if spec.captions.enabled:
-                shown = media.captions.get(scene.id or "", narration_text)
-                captions[scene.id or ""] = caption_cues(shown, narration_start, narration_length)
+                if scene.id in cued_spans:
+                    # Each cue's words shown while that cue is said (the lexicon is a voice matter on cues).
+                    captions[scene.id or ""] = [
+                        cue
+                        for part in cued_spans[scene.id or ""]
+                        for cue in caption_cues(part.text, part.start, part.end - part.start)
+                    ]
+                else:
+                    shown = media.captions.get(scene.id or "", narration_text)
+                    captions[scene.id or ""] = caption_cues(shown, narration_start, narration_length)
                 cues.extend(captions[scene.id or ""])
             if voice_on and voice is None:
                 notes.append(f"Scene {scene.id}: narration shown as captions only (no voice generated).")
@@ -2414,6 +2470,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
         narration_spans=narration_spans,
         clip_sound=clip_sound,
         captions=captions,
+        narration_cues=cued_spans,
+        step_windows=scene_steps,
     )
 
 

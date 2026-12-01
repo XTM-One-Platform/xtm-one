@@ -320,7 +320,7 @@ async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(
             SimpleNamespace(scene_id="b", path="other.wav", heard_words=(("Seven.", 0.1, 0.5),)),
         ],
     )
-    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, duration=4.0)
+    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, narration_cues={}, duration=4.0)
     await render.build_stem(plan, {"a": "a.wav", "b": "b.wav"}, tmp_path, media)
     by = {s.scene_id: s for s in seen}
     assert by["a"].text == "Stop here." and by["a"].words == (("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))
