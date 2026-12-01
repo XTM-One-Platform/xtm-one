@@ -198,7 +198,10 @@ def _schema_violation_line(result: Mapping[str, object]) -> str:
         return ""
     from app.services.structured_output import schema_violation_note
 
-    return f"  {schema_violation_note([str(e) for e in errors])}\n"
+    stop_reason = result.get("stop_reason")
+    return (
+        f"  {schema_violation_note([str(e) for e in errors], stop_reason if isinstance(stop_reason, str) else None)}\n"
+    )
 
 
 def build_sub_agent_tools(

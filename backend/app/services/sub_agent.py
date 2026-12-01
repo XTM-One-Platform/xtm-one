@@ -4467,7 +4467,8 @@ async def _execute_sub_agent_task(
                     task2.metadata_json = {
                         **(task2.metadata_json or {}),
                         "partial": True,
-                        "stop_reason": SCHEMA_VIOLATION_STOP_REASON,
+                        # output_invalid when a repair would have cut the JSON (#3376).
+                        "stop_reason": loop_outcome.get("delivery_stop_reason") or SCHEMA_VIOLATION_STOP_REASON,
                         "schema_errors": list(loop_outcome["schema_errors"])[:SCHEMA_ERRORS_SHOWN],
                     }
 
