@@ -19,6 +19,9 @@ never chooses where they go.
   direct connection.
 * ``tests/test_egress_funnel.py`` refuses a bare ``httpx.AsyncClient(`` in the
   routed trees.
+* The hosts of ``OUTBOUND_HOST_PROXIES`` go through their own proxy
+  (:func:`host_proxy_mounts`), mounted on every client built here; a relay
+  route still wins over them.
 """
 
 from __future__ import annotations
@@ -112,6 +115,37 @@ class EgressClient(_Routing, httpx.AsyncClient):
 _ROUTING_SUBCLASSES: dict[type, type] = {}
 
 
+def host_proxy(host: str) -> str | None:
+    """The proxy ``OUTBOUND_HOST_PROXIES`` names for *host*, or ``None``."""
+    from app.core.config import settings
+
+    if not settings.outbound_host_proxies:
+        return None
+    try:
+        name = host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return None
+    return settings.outbound_host_proxies.get(name)
+
+
+def host_proxy_mounts(
+    *, verify: Any = True, limits: httpx.Limits | None = None
+) -> dict[str, httpx.AsyncBaseTransport | None]:
+    """``httpx`` mounts that send each host of ``OUTBOUND_HOST_PROXIES`` through its proxy.
+
+    One ``all://<host>`` pattern per host: more specific than the environment's
+    proxy patterns, so it wins over ``HTTPS_PROXY`` and ``NO_PROXY`` for that
+    host. *verify* is the client's own, so the server is still verified
+    against the name, with the client's certificate authorities.
+    """
+    from app.core.config import settings
+
+    return {
+        f"all://{host}": httpx.AsyncHTTPTransport(proxy=proxy, verify=verify, limits=limits or httpx.Limits())
+        for host, proxy in settings.outbound_host_proxies.items()
+    }
+
+
 def egress_client(*args: Any, route: Any = _AMBIENT, **kwargs: Any) -> httpx.AsyncClient:
     """A drop-in for ``httpx.AsyncClient(...)`` that follows the current route.
 
@@ -124,6 +158,10 @@ def egress_client(*args: Any, route: Any = _AMBIENT, **kwargs: Any) -> httpx.Asy
     place (instrumentation) keeps routing through a subclass of it, and a
     stand-in that is not a client (a unit test's fake) is called as is.
     """
+    host_mounts = host_proxy_mounts(verify=kwargs.get("verify", True), limits=kwargs.get("limits"))
+    if host_mounts:
+        # The caller's own mounts win: guarded_client_options builds these with its own verify.
+        kwargs["mounts"] = {**host_mounts, **(kwargs.get("mounts") or {})}
     cls = httpx.AsyncClient
     if cls is _REAL_ASYNC_CLIENT:
         client: httpx.AsyncClient = EgressClient(*args, **kwargs)
