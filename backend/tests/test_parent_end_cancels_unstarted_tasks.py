@@ -76,9 +76,10 @@ async def test_unstarted_children_are_cancelled_with_their_cause():
     delegation.assert_awaited_once_with(db, str(task.id), "cancelled", error=sub_agent.PARENT_ENDED_TASK_REASON)
     ledger.assert_called_once_with(task)
     assert db.commits == 1
-    # Only pending, never-started children of this run are selected.
+    # Every pending child of this run is selected, one waiting to run again after a
+    # hand-back or a lost worker included (#3378); a running one is left to deliver.
     sql = str(db.statements[0].compile(compile_kwargs={"literal_binds": True}))
-    assert "started_at IS NULL" in sql
+    assert "started_at IS NULL" not in sql
     assert "'pending'" in sql
     assert "parent_run_id" in sql
 

@@ -144,6 +144,105 @@ async def _end_hand_back(
     return ended
 
 
+def _stop_gap_since(execution: OrchestrationExecution) -> datetime | None:
+    """When the take-back on its worker's word this claim follows took the work off it, else ``None`` (#3378).
+
+    A worker that said it was stopping (a rollout, a node drain) and was taken back keeps the deadline
+    the work was created with: the holder's last heartbeat (``lease_expired.last_heartbeat_at``) is
+    when its gap began. A hand-back is not read here: its deferral already moved the deadline to the
+    runnable time it had left (``orchestration_engine.defer``), so crediting it would count it twice.
+    A loss without a word is not a graceful stop: ``None``.
+    """
+    from app.services import orchestration_engine
+
+    if not _taken_back_on_its_word(execution):
+        return None
+    record = (getattr(execution, "payload", None) or {}).get(orchestration_engine.LEASE_EXPIRY_PAYLOAD_KEY)
+    heard = record.get("last_heartbeat_at") if isinstance(record, dict) else None
+    try:
+        moment = datetime.fromisoformat(str(heard)) if heard else None
+    except (TypeError, ValueError):
+        return None
+    if moment is not None and moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
+#: Where an execution keeps the stop it was last given its gap back for, so a claim lost before its
+#: work started never credits the same stop twice (#3378). The deadline sweep writes the same key, with
+#: ``resume_credited_through``, when it moved a queued row's deadline for that stop: the claim credits the rest.
+CREDITED_STOP_PAYLOAD_KEY = "resume_credited_stop"
+CREDITED_THROUGH_PAYLOAD_KEY = "resume_credited_through"
+
+
+async def _give_stop_gap_back(
+    ctx: AdapterContext,
+    execution: OrchestrationExecution,
+    *,
+    since: datetime | None,
+    now: datetime | None = None,
+) -> tuple[float, float]:
+    """Give the execution's deadline back the time a graceful stop cost it (#3378): ``(lost, given)`` seconds.
+
+    Lost: from the stop (*since*, :func:`_stop_gap_since`) to this claim - the wind-down, the wait for
+    the next worker, the claim itself. A deadline counted on the wall clock from the first start charged
+    every rollout's gap to the work. Given back through ``orchestration_engine.give_deadline_back``, capped
+    at one more budget (``start_budget_seconds``) past the deadline the work had before its first credit,
+    so work handed on by every deploy never runs forever. The stop credited is kept on the payload
+    (:data:`CREDITED_STOP_PAYLOAD_KEY`). Best effort: ``(lost, 0)`` when nothing moved. Commits.
+    """
+    from app.services import orchestration_engine
+
+    if since is None or getattr(execution, "deadline_at", None) is None:
+        return 0.0, 0.0
+    payload = getattr(execution, "payload", None) or {}
+    moment = now or datetime.now(UTC)
+    lost = max(0.0, (moment - since).total_seconds())
+    credit_from = since
+    if payload.get(CREDITED_STOP_PAYLOAD_KEY) == since.isoformat():
+        through = payload.get(CREDITED_THROUGH_PAYLOAD_KEY)
+        try:
+            credit_from = datetime.fromisoformat(str(through)) if through else None
+        except (TypeError, ValueError):
+            credit_from = None
+        if credit_from is None:
+            return 0.0, 0.0
+        if credit_from.tzinfo is None:
+            credit_from = credit_from.replace(tzinfo=UTC)
+    owed = max(0.0, (moment - credit_from).total_seconds())
+    budget = payload.get(orchestration_engine.START_BUDGET_PAYLOAD_KEY)
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0 or owed <= 0:
+        return lost, 0.0
+    try:
+        deadline, given = await orchestration_engine.give_deadline_back(
+            ctx.db,
+            execution_id=execution.id,
+            worker_id=ctx.worker_id,
+            seconds=owed,
+            most_seconds=float(budget),
+            payload_update={CREDITED_STOP_PAYLOAD_KEY: since.isoformat(), CREDITED_THROUGH_PAYLOAD_KEY: None},
+        )
+        await ctx.db.commit()
+    except Exception as exc:  # the work keeps the deadline it had
+        logger.info("Execution %s: the time its stop cost it was not given back: %s", execution.id, exc)
+        return lost, 0.0
+    if deadline is not None:
+        execution.deadline_at = deadline
+    if given > 0:
+        logger.info(
+            "Execution %s: %d s its worker's stop cost it given back to its deadline (%d s lost)",
+            execution.id,
+            int(given),
+            int(lost),
+            extra={
+                "execution_id": str(execution.id),
+                "resume_lost_seconds": int(lost),
+                "given_back_seconds": int(given),
+            },
+        )
+    return lost, given
+
+
 def _taken_back_on_its_word(execution: OrchestrationExecution) -> bool:
     """Whether this claim follows a take-back from a worker that said it was stopping.
 
@@ -372,6 +471,23 @@ class SubAgentAdapter(OrchestrationAdapter):
                 )
             return AdapterResult.completed()
 
+        # Its parent run ended while it waited (a re-run after a hand-back or a
+        # lost worker included): failed, cancelled, skipped, or completed with
+        # no conversation to collect it. Nobody collects it, so it is cancelled
+        # instead of claimed and run on what is left of its deadline (#3378).
+        if task_row is not None and task_row.status in ("pending", "running"):
+            parent_run_id = safe_uuid((getattr(task_row, "metadata_json", None) or {}).get("parent_run_id"))
+            if parent_run_id is not None:
+                from app.models.assignment import AssignmentRun
+                from app.services.sub_agent import cancel_task_of_gone_parent, parent_gone_for_task
+
+                parent_status = (
+                    await ctx.db.execute(select(AssignmentRun.status).where(AssignmentRun.id == parent_run_id))
+                ).scalar_one_or_none()
+                if parent_status is not None and parent_gone_for_task(task_row, parent_status):
+                    reason = await cancel_task_of_gone_parent(ctx.db, task_row, parent_status=parent_status)
+                    return AdapterResult.failed(reason, retryable=False)
+
         file_context = await _rebuild_file_context(ctx, payload.get("file_ids"))
 
         # Release any pooled connection held by the reads above before the
@@ -399,6 +515,9 @@ class SubAgentAdapter(OrchestrationAdapter):
         # resume records instead of the generic one.
         taken_back_reason = _taken_back_reason(execution)
         await _raise_attempt_bound(ctx, execution)
+        # A take-back on its worker's word: the gap since its last heartbeat
+        # is given back to the task's deadline, as for an assignment run (#3378).
+        await _give_stop_gap_back(ctx, execution, since=_stop_gap_since(execution))
         # Handed back by a stopping worker: the deferral's record only
         # carried the attempt and runnable budget over to this claim. It is no
         # AI hold, so it ends here, before the gate is read: a hold met next
