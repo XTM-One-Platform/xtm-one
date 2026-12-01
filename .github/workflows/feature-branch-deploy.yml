@@ -42,6 +42,7 @@ jobs:
           ACTION: ${{ github.event.action }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
           BODY: ${{ github.event.pull_request.body }}
           CHANGES: ${{ toJSON(github.event.changes) }}
         run: |
@@ -91,22 +92,34 @@ jobs:
             echo "The box is not checked: nothing to deploy."
             exit 0
           fi
-          # Only an author who can push here: the description holds the deploy's
-          # inputs. The permission is admin, write (maintain included), read or
-          # none; a login unknown here (a deleted account, some bots) answers 404.
-          if ! permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$AUTHOR/permission" --jq .permission 2>&1); then
-            case "$permission" in
-              *"HTTP 404"*) permission=none ;;
-              *) echo "::error title=Feature branch deploy::Could not read the permission of the pull request's author."; exit 1 ;;
-            esac
+          # Only who can push here deploys: the description holds the deploy's
+          # inputs. Its author wrote it, and on an edit its sender changed it (a
+          # GitHub App with pull_requests: write may, without push access); a
+          # push comes from someone who can push already. admin or write
+          # (maintain included) can; read, none or a login that is not a user (a
+          # deleted account) cannot; any other answer fails the run.
+          can_push() {
+            local permission err
+            err=$(mktemp)
+            if ! permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$1/permission" --jq .permission 2> "$err"); then
+              if grep -q 'is not a user' "$err"; then
+                echo "$1: $(tr '\n' ' ' < "$err")"
+                return 1
+              fi
+              echo "::error title=Feature branch deploy::Could not read the permission of $1: $(tr '\n' ' ' < "$err")"
+              exit 1
+            fi
+            echo "$1: $permission"
+            [ "$permission" = admin ] || [ "$permission" = write ]
+          }
+          if ! can_push "$AUTHOR"; then
+            echo "The pull request's author cannot push to this repository: nothing to deploy."
+            exit 0
           fi
-          case "$permission" in
-            admin|write) ;;
-            *)
-              echo "The pull request's author cannot push to this repository: nothing to deploy."
-              exit 0
-              ;;
-          esac
+          if [ "$ACTION" = edited ] && [ "$SENDER" != "$AUTHOR" ] && ! can_push "$SENDER"; then
+            echo "The description was edited by someone who cannot push to this repository: nothing to deploy."
+            exit 0
+          fi
           if [ "$ACTION" = edited ] && [ "$(jq -r '.body | type' <<< "$CHANGES")" != object ]; then
             echo "The description did not change: nothing to deploy."
             exit 0
