@@ -6266,6 +6266,38 @@ def prebuilt_tools_refusal(
     return None
 
 
+def _pinned_candidates(pinned: Mapping[str, str]) -> dict[str, uuid.UUID]:
+    """*pinned* ``{provider: integration id}`` with the ids that parse as UUIDs."""
+    candidates: dict[str, uuid.UUID] = {}
+    for provider, integration_id in pinned.items():
+        try:
+            candidates[provider] = uuid.UUID(str(integration_id))
+        except (TypeError, ValueError):
+            continue
+    return candidates
+
+
+async def usable_pinned_integrations(
+    db: AsyncSession, pinned: Mapping[str, str], *, acting_user_id: str
+) -> set[tuple[str, uuid.UUID]]:
+    """The ``(provider, integration id)`` of *pinned* the acting user may see
+    and whose token they may use: the pins :func:`pin_bindings` binds."""
+    candidates = _pinned_candidates(pinned)
+    if not candidates:
+        return set()
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    acting = uuid.UUID(acting_user_id)
+    rows = await db.execute(
+        select(Integration.id, Integration.provider).where(
+            Integration.id.in_(list(candidates.values())),
+            user_visible_filter(Integration, acting, await get_user_group_ids(db, acting)),
+            oauth_credentials_usable_clause(acting),
+        )
+    )
+    return {(row.provider, row.id) for row in rows.all()}
+
+
 async def pin_bindings(
     db: AsyncSession,
     effective_bindings: dict[str, str],
@@ -6274,6 +6306,8 @@ async def pin_bindings(
     *,
     acting_user_id: str,
     used_providers: tuple[str, ...] | list[str] = (),
+    usable: set[tuple[str, uuid.UUID]] | None = None,
+    log_refused: bool = True,
 ) -> list[str]:
     """Bind each pinned provider to its pinned integration first (both maps mutated in place).
 
@@ -6298,9 +6332,11 @@ async def pin_bindings(
     one account).
 
     The pinned integration must be one the acting user may see and whose token
-    they may use, the rule every binding follows. One that is not drops the
+    they may use, the rule every binding follows (:func:`usable_pinned_integrations`,
+    or *usable* when the turn already read it). One that is not drops the
     provider's tools instead - the kept direct bindings included: never another
-    account of that provider in its place.
+    account of that provider in its place - and is logged unless *log_refused*
+    is false (a turn applying its pins a second time).
 
     Returns the providers bound to their pinned integration.
     """
@@ -6310,25 +6346,9 @@ async def pin_bindings(
     wanted = {provider: integration_id for provider, integration_id in pinned.items() if provider in used}
     if not wanted:
         return []
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
-
-    acting = uuid.UUID(acting_user_id)
-    candidates: dict[str, uuid.UUID] = {}
-    for provider, integration_id in wanted.items():
-        try:
-            candidates[provider] = uuid.UUID(str(integration_id))
-        except (TypeError, ValueError):
-            continue
-    usable: set[tuple[str, uuid.UUID]] = set()
-    if candidates:
-        rows = await db.execute(
-            select(Integration.id, Integration.provider).where(
-                Integration.id.in_(list(candidates.values())),
-                user_visible_filter(Integration, acting, await get_user_group_ids(db, acting)),
-                oauth_credentials_usable_clause(acting),
-            )
-        )
-        usable = {(row.provider, row.id) for row in rows.all()}
+    candidates = _pinned_candidates(wanted)
+    if usable is None:
+        usable = await usable_pinned_integrations(db, wanted, acting_user_id=acting_user_id)
     bound: list[str] = []
     for provider in wanted:
         integration_id = candidates.get(provider)
@@ -6354,7 +6374,7 @@ async def pin_bindings(
                 effective_bindings[key] = other
                 binding_origin_map[key] = origin
             bound.append(provider)
-        else:
+        elif log_refused:
             logger.warning(
                 "Pinned %s integration %s is not usable by user %s: its tools are withheld",
                 provider,

@@ -4055,11 +4055,15 @@ async def run_agent_chat(
         # as the tools below are. The pinned account replaces the template
         # pick it gives way to, and a pin the person may not use leaves the
         # provider unlisted, its direct bindings included.
+        # Which pins the person may use is read once, for the list and the
+        # tools; a refused pin is logged when the tools are pinned.
         _listed_slots = dict(_resolved_bindings.bindings)
         _listed_origins = dict(_resolved_bindings.origins)
+        _usable_pins: set[tuple[str, uuid.UUID]] = set()
         if _turn_pins:
-            from app.services.integration_tools import pin_bindings
+            from app.services.integration_tools import pin_bindings, usable_pinned_integrations
 
+            _usable_pins = await usable_pinned_integrations(db, _turn_pins, acting_user_id=user_id)
             await pin_bindings(
                 db,
                 _listed_slots,
@@ -4067,6 +4071,8 @@ async def run_agent_chat(
                 _turn_pins,
                 acting_user_id=user_id,
                 used_providers=list(agent.integration_template_bindings or []),
+                usable=_usable_pins,
+                log_refused=False,
             )
         # The person's own integrations the resolution picked (a template
         # binding, or the provider of a direct binding withheld from them)
@@ -5612,6 +5618,7 @@ async def run_agent_chat(
                 _turn_pins,
                 acting_user_id=user_id,
                 used_providers=list(agent.integration_template_bindings or []),
+                usable=_usable_pins,
             )
             _withheld_integration_bindings = [
                 entry

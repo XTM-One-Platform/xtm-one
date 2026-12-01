@@ -2945,12 +2945,13 @@ async def _activation_check_executor(
     The built-in coordination tools the agent holds (the ``coordination``
     group or its former ids ``work_items`` / ``shared_state``), then - only when the
     check's tool is not among them - the integration tools of the bindings the
-    run resolves for its person (``resolve_run_integration_bindings``), the
-    ones it skipped recorded with their reason, read-only bindings and the
-    enforced Scope(s) applied. MCP servers and custom tools are not connected
+    run resolves for its person (``resolve_run_integration_bindings``),
+    read-only bindings and the enforced Scope(s) applied; when the tool is
+    still missing, the skipped ones that could hold it recorded with their
+    reason (``withheld_for_check``). MCP servers and custom tools are not connected
     for a check.
     """
-    from app.services.assignment_activation_check import withheld_for_check
+    from app.services.assignment_activation_check import resolve_check_tool, withheld_for_check
     from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
     from app.services.integration_credentials import unavailable_integration_reasons
@@ -3020,9 +3021,6 @@ async def _activation_check_executor(
     bindings, _origins, withheld = await resolve_run_integration_bindings(
         db, agent=agent, assignment=assignment, effective_user_id=effective_user_id, quiet=True
     )
-    # A check whose tool belongs to one of them says why, as the run's
-    # ``load_tools`` does; one whose tool none of them could hold names none.
-    composite.withhold_integrations(unavailable_integration_reasons(withheld_for_check(tool, withheld)))
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -3055,6 +3053,12 @@ async def _activation_check_executor(
                 context=context,
             )
         )
+    # A check whose tool is still missing says why when one of the skipped
+    # bindings could hold it, as the run's ``load_tools`` does; one whose tool
+    # none of them could hold (a typo) names none.
+    tool_name, _, integration_id = tool.partition("@")
+    if withheld and resolve_check_tool({"tool": tool_name, "integration_id": integration_id or None}, composite) is None:
+        composite.withhold_integrations(unavailable_integration_reasons(withheld_for_check(tool, withheld)))
     return composite
 
 
@@ -6158,7 +6162,8 @@ async def execute_assignment_run(
             # Integration tools: the bindings the run resolves for its person.
             # A resolution that fails runs without integration tools, as a
             # failed build below does, and the run says so: in a savepoint, so
-            # a failed query leaves the run's transaction usable.
+            # a failed query leaves the run's transaction usable (it reaches
+            # no token refresh, which commits the session).
             try:
                 async with db.begin_nested():
                     (
@@ -6290,21 +6295,20 @@ async def execute_assignment_run(
                     integration_context[LIVE_WRITES_CONTEXT_KEY] = live_writes_overrides(agent, effective_bindings)
                     integration_context[PLATFORM_NAMES_CONTEXT_KEY] = _platform_names
                     integration_context[ATTACK_SOURCES_CONTEXT_KEY] = _attack_sources
-                    # In a savepoint, so a failed query leaves the run's
-                    # transaction usable for the run without these tools.
-                    async with db.begin_nested():
-                        integ_defs, integ_exec = await build_integration_tools(
-                            db,
-                            ToolBindings(
-                                effective_bindings,
-                                basis=BindingBasis.UNCHECKED,
-                                reason=(
-                                    "an assignment run: its resolution for its person, "
-                                    "an assignment's own bindings as bound"
-                                ),
+                    # Never in a savepoint: an inline token refresh commits
+                    # the run's session (``release_db_connection_before_loop``).
+                    integ_defs, integ_exec = await build_integration_tools(
+                        db,
+                        ToolBindings(
+                            effective_bindings,
+                            basis=BindingBasis.UNCHECKED,
+                            reason=(
+                                "an assignment run: its resolution for its person, "
+                                "an assignment's own bindings as bound"
                             ),
-                            context=integration_context,
-                        )
+                        ),
+                        context=integration_context,
+                    )
                     missing_bindings = integration_context.get(
                         "missing_integration_bindings", []
                     )

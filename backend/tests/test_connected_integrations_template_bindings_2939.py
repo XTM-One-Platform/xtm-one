@@ -70,8 +70,11 @@ def test_the_block_lists_the_bindings_as_the_turn_pins_them():
     assert "_resolved_bindings.bindings.items()" not in source.split("_listed_slots = ", 1)[1].split(
         '"\\nConnected integrations:\\n"', 1
     )[0]
-    # The tools are pinned with the same accounts.
-    assert source.count("_turn_pins,") == 2
+    # The tools are pinned with the same accounts, whose use is read once.
+    assert source.count("                _turn_pins,\n") == 2
+    assert source.count("usable=_usable_pins") == 2
+    assert source.count("await usable_pinned_integrations(") == 1
+    assert source.count("log_refused=False") == 1
 
 
 def test_a_load_tools_group_is_said_to_be_connected():

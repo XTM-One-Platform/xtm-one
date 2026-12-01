@@ -393,9 +393,11 @@ def test_every_turn_a_chat_turn_hands_down_takes_its_hand_down_identity():
     assert all(isinstance(value, ast.Name) and value.id == "_hands_down_no_one" for value in handed)
 
 
-def test_a_run_resolves_and_builds_its_integrations_in_a_savepoint():
-    """A failed query rolls back to it, so the run goes on without the tools
-    in a transaction it can still use, instead of failing at its next query."""
+def test_a_run_resolves_its_integrations_in_a_savepoint_and_builds_them_outside_one():
+    """A failed resolution query rolls back to it, so the run goes on without
+    the tools in a transaction it can still use. The build stays outside: an
+    inline token refresh commits the run's session, which a savepoint cannot
+    survive."""
     import inspect
     import textwrap
 
@@ -411,4 +413,5 @@ def test_a_run_resolves_and_builds_its_integrations_in_a_savepoint():
             in_savepoint.update(
                 _call_name(inner) for inner in ast.walk(node) if isinstance(inner, ast.Call)
             )
-    assert {"resolve_run_integration_bindings", "build_integration_tools"} <= in_savepoint
+    assert "resolve_run_integration_bindings" in in_savepoint
+    assert "build_integration_tools" not in in_savepoint
