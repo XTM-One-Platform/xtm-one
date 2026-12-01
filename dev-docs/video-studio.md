@@ -3421,6 +3421,45 @@ not prompted):
 - **Pacing.** A scene lasts at least as long as its narration (the measured
   voice, else 156 words per minute); narrations never overlap; captions are
   cut into phrases spread over the voice (and a WebVTT file).
+- **Narration cues (issue #3371).** A recording scene may write its
+  narration as `narration_cues`, `[{text, at_step | at_seconds, align:
+  start|end}]` (`spec.NarrationCue`, at most `MAX_NARRATION_CUES` 24): the
+  validator sets `narration` to their texts joined (`spec.cued_narration`),
+  so the voice says ONE line (one speech pass, one prosody) and the lexicon,
+  the voice check and the reuse digests work as before; `narration` and
+  cues that say something else are refused. The planner
+  (`timeline._place_cues`, `narration_cues.place`) reads when each step of
+  the take shows in the scene (`narration_cues.step_windows`: the step's
+  `ta`, else `t0`, through the scene's time map, after trim, idle and
+  speed), places each cue on its anchor (`align: end` ends it there), never
+  before the cue before it, and says a cue pushed past
+  `OVERRUN_TOLERANCE` (0.3 s) as a note naming the cue, its step, the cue it
+  collides with and the overrun. A cued scene never gives compressed pauses
+  back to fill its narration (`fill_to` 0): the steps stay where the cues
+  were placed. Each cue lasts what the take measures from its first word to
+  the next cue's (`narration_cues.measured_lengths`, words read off the
+  voice by `speech_timing.measured_words`; `VoiceMedia.cues`), else its
+  share of the take, else its paced length. The render lays the one take
+  with silence put in the pause before each cue (`render._cued_segment`,
+  `narration_cues.retime`, written in the workdir, the voice cache never
+  changed), its heard words moved with it, so each cue's first word lands on
+  its step; captions are cut per cue. `TimelinePlan.narration_cues` and
+  `TimelinePlan.step_windows` carry both, in seconds of the video.
+  `get_video_recording(recording_id, video_id)` adds each step's
+  `on_screen_from` / `on_screen_to` in each scene of that video placing the
+  recording. A spec without cues plans exactly as before.
+- **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
+  judges a recording scene's words against its steps: each cue's first word
+  against its step, and every other step label (its words without grammar or
+  control nouns, `_FILLER`; two in a row for a label of two or more) by the
+  first time it is said. Beyond `SYNC_TOLERANCE` (1.5 s) it is a slip,
+  `narration ahead of screen` or `behind screen`, with the scene, the words,
+  the step and both times. The save reads it on words paced over the planned
+  spans (`quality.narration_sync_slips`, kind `narration_sync`, dense, report
+  version 71, overrunning cues too); a render and a scene preview read it on
+  the words the voice check heard, where the stem laid them
+  (`render.sync_findings`, an `audio_mix` warning, `data.cause`
+  `narration_sync`).
 
 ## Render
 

@@ -1306,9 +1306,35 @@ class Highlight(_Strict):
     duration: float = Field(2.0, ge=0.3, le=20.0)
 
 
+class NarrationCue(_Strict):
+    """One sentence of a recording scene's narration, tied to the step of the take it describes (#3371)."""
+
+    text: str = Field(min_length=1, max_length=MAX_NARRATION_CHARS)
+    #: The step of the take's action log it describes: said when that step's element shows on screen.
+    at_step: int | None = Field(None, ge=0, le=MAX_STEPS - 1)
+    #: Or a second of the scene (after its trim, its pauses and its speed).
+    at_seconds: float | None = Field(None, ge=0.0, le=3600.0)
+    #: ``start``: the cue starts on its step; ``end``: it ends there (said just before the screen it leads to).
+    align: Literal["start", "end"] = "start"
+
+    @model_validator(mode="after")
+    def _one_anchor(self) -> NarrationCue:
+        if (self.at_step is None) == (self.at_seconds is None):
+            raise ValueError("a narration cue is tied to one of at_step or at_seconds")
+        return self
+
+
+#: The most cues a recording scene's narration is cut into.
+MAX_NARRATION_CUES = 24
+
+
 class RecordingScene(_SceneBase):
     type: Literal["recording"]
     take_id: str
+    #: The narration said cue by cue, each on the step of the take it describes (#3371): one voice says them all
+    #: in one pass (``narration`` is their texts joined), each cue placed when its step shows. In place of a
+    #: ``narration`` written by hand.
+    narration_cues: list[NarrationCue] | None = Field(None, min_length=1, max_length=MAX_NARRATION_CUES)
     #: Seconds of the recording kept, from and to.
     trim_start: float = Field(0.0, ge=0.0, le=3600.0)
     trim_end: float | None = Field(None, ge=0.0, le=3600.0)
@@ -1341,6 +1367,24 @@ class RecordingScene(_SceneBase):
         if self.trim_end is not None and self.trim_end <= self.trim_start:
             raise ValueError("trim_end must be after trim_start")
         return self
+
+    @model_validator(mode="after")
+    def _cued_narration(self) -> RecordingScene:
+        if not self.narration_cues:
+            return self
+        said = cued_narration(self.narration_cues)
+        if len(said) > MAX_NARRATION_CHARS:
+            raise ValueError(f"the narration cues say {len(said)} characters, more than {MAX_NARRATION_CHARS}")
+        if self.narration is not None and self.narration != said:
+            raise ValueError("a recording scene says either narration or narration_cues, not both")
+        # The voice, the lexicon, the voice check and the captions read ``narration``: the cues said as one line.
+        self.narration = said
+        return self
+
+
+def cued_narration(cues: list[NarrationCue]) -> str:
+    """The line a scene's narration cues are said as: their texts, in order, one space apart."""
+    return " ".join(cue.text for cue in cues)
 
 
 class SlideScene(_SceneBase):

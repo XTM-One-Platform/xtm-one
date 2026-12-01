@@ -2039,6 +2039,7 @@ def build_video_studio_tools(
         repair: bool = False,
         include_script: bool = True,
         window: str = "",
+        video_id: str = "",
     ) -> ToolResult:
         from app.services.video_studio import jobs, take_window
         from app.services.video_studio.projects import can_read_project_asset
@@ -2068,7 +2069,45 @@ def build_video_studio_tools(
             result.content = f"{result.content}\nCapture records over {span[0]:g}-{span[1]:g} s:\n{block}"
         if include_script:
             result.content = f"{result.content}\n{_script_words(take)}"
+        if str(video_id or "").strip():
+            result.content = f"{result.content}\n{await _steps_in_video(str(take.id), str(video_id).strip())}"
         return result
+
+    async def _steps_in_video(take_id: str, video_id: str) -> str:
+        """When each step of the recording *take_id* is on screen in each scene of *video_id* placing it, in seconds of
+        that scene (after its trim, its pauses and its speed): what a narration cue's ``at_seconds`` reads (#3371)."""
+        from app.services.video_studio import projects
+        from app.services.video_studio.spec import parse_video_spec
+
+        async with async_session() as session:
+            user = await _user(session, user_id)
+            project = await projects.load_visible_project(session, video_id, user) if user is not None else None
+            if project is None:
+                return f"Steps in video `{video_id}`: no video you can open."
+            try:
+                applied = await projects.effective_spec(session, project, user)
+                placed = await projects.measured_plan(session, applied.spec, user)
+            except (ValueError, projects.VideoSpecError) as exc:
+                return f"Steps in video `{video_id}`: the video could not be planned ({exc})."
+        spec = parse_video_spec(applied.spec)
+        starts = {s.get("id"): float(s.get("start") or 0.0) for s in placed.plan.document.get("scenes") or []}
+        scenes = {}
+        for scene in spec.scenes:
+            sid = scene.id or ""
+            if scene.type != "recording" or scene.take_id != take_id or sid not in placed.plan.step_windows:
+                continue
+            at = starts.get(sid, 0.0)
+            scenes[sid] = [
+                {**w.as_dict(), "on_screen_from": round(w.start - at, 3), "on_screen_to": round(w.end - at, 3)}
+                for w in placed.plan.step_windows[sid]
+            ]
+        if not scenes:
+            return f"Steps in video `{video_id}`: no scene of it places this recording."
+        block = json.dumps(scenes, ensure_ascii=False, separators=(",", ":"))
+        return (
+            f"Steps on screen in video `{video_id}`, seconds of each scene placing it (narration_cues at_step lands a "
+            f"cue on on_screen_from):\n{block}"
+        )
 
     async def _window_frames(capture: dict | None, start: float, end: float) -> dict:
         """The take's frames over ``[start, end]`` from its frame list (``take_window.window_frames``), or why not."""
@@ -6119,6 +6158,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         "type": "boolean",
                         "description": "false keeps the answer short.",
                     },
+                    "video_id": {"type": "string", "description": "Adds step on-screen times per scene."},
                 },
                 "required": ["recording_id"],
             },

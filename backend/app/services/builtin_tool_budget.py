@@ -146,7 +146,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: +2,115, opt-in on the agent, total 495,389 on 28 Nov 2026).
 #: Raised to 495,500 for the video spec's quality field on create_video (#3357: dismissed advisories and the
 #: longest scene, +138, total 495,484 on 1 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 495_500
+#: Raised to 495,600 for get_video_recording's video_id, each step's on-screen times in a scene (#3371: +82, total
+#: 495,566 on 1 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 495_600
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -184,8 +186,9 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # send_decision_card (#1156: 39,107 on 22 Nov 2026); 39,450 with list_my_notifications
     # (#2198: 39,401 on 25 Nov 2026).
     "coordination": 39_450,
-    # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026).
-    "video_studio": 89_700,
+    # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026); 89,800 with get_video_recording's
+    # video_id, each step's on-screen times in a scene (#3371: 89,731 on 1 Dec 2026).
+    "video_studio": 89_800,
 }
 
 #: Where the readout keeps the baseline it measures the delta against,

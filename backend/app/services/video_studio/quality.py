@@ -222,8 +222,10 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
 #: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed). 70: a
 #: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
-#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover).
-QUALITY_REPORT_VERSION = 70
+#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover). 71: a
+#: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
+#: a narration cue that cannot land on its step, issue #3371.
+QUALITY_REPORT_VERSION = 71
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -310,6 +312,7 @@ FindingKind = Literal[
     "insert_capture_floor",
     "synthesised_transition",
     "accent_drift",
+    "narration_sync",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -1012,6 +1015,10 @@ class ContentFacts:
     #: ``scene id -> what its frames show`` while its narration is said (``demo_grammar.frame_texts``): the
     #: labels a demo's narration may read off its screen.
     frame_text: dict = field(default_factory=dict)
+    #: ``scene id -> [narration_cues.StepWindow]`` of each recording scene as planned, and ``scene id ->
+    #: [narration_cues.PlacedCue]`` of each said in cues, seconds of the video: what ``narration_sync`` reads (#3371).
+    steps: dict = field(default_factory=dict)
+    cued: dict = field(default_factory=dict)
     #: ``clip id -> reference_drift.Drift`` of each AI shot whose kept frames drifted from one of the video's
     #: references its scene names in ``consistency`` (``reference_drift.drifts_of``): a shot read against none,
     #: or whose frames could not be read, is absent.
@@ -1462,6 +1469,28 @@ def _occluded_words(measured: dict | None, trim_end: float | None) -> tuple[str,
         "trim_end": trim,
     }
     return message, data
+
+
+def narration_sync_slips(spec: Any, facts: ContentFacts) -> list:
+    """Each recording scene's narration words said 1.5 s or more away from the step whose element they name
+    (``narration_cues.sync_slips``): each cue against its step, every other step label looked for in the words. The
+    words are paced over each narration's (else each cue's) planned span, as the save knows them; the render judges the
+    words its voice check heard (:func:`render.sync_findings`)."""
+    from app.services.video_studio import narration_cues, speech_timing
+
+    slips = []
+    for scene in spec.scenes:
+        sid = scene.id or ""
+        if scene.type != "recording" or not scene.narration or sid not in facts.steps or sid not in facts.narration:
+            continue
+        cued = facts.cued.get(sid) or []
+        if cued:
+            words = [w for cue in cued for w in speech_timing.paced_words(cue.text, cue.start, cue.end - cue.start)]
+        else:
+            start, end = facts.narration[sid]
+            words = speech_timing.paced_words(scene.narration, start, end - start)
+        slips.extend(narration_cues.sync_slips(sid, words, facts.steps[sid], cues=cued))
+    return slips
 
 
 def content_findings(spec, document: dict, facts: ContentFacts, authored: dict | None) -> list[QualityFinding]:
@@ -2076,6 +2105,14 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     known = demo_grammar.known_names(spec, facts.template)
     for advice in demo_grammar.advise(spec, document, facts.takes, facts.narration, facts.frame_text, known):
         add(advice.scene_id, advice.kind, "advisory", advice.words)
+    # A recording's narration naming what is not on screen yet, or no longer (#3371): its words against its steps.
+    for slip in narration_sync_slips(spec, facts):
+        add(slip.scene_id, "narration_sync", "dense", slip.sentence(), data=slip.as_dict())
+    from app.services.video_studio.narration_cues import overrun_notes
+
+    for sid, placed in facts.cued.items():
+        for cue, words in zip([c for c in placed if c.overrun > 0], overrun_notes(sid, placed), strict=False):
+            add(sid, "narration_sync", "dense", words.split(": ", 1)[1], data={"overrun": cue.as_dict()})
 
     from app.services.video_studio import music as music_tracks
 
@@ -2670,6 +2707,7 @@ async def check_content(
             facts = await content_facts(db, spec, user)
             facts.spoken = spoken
             facts.narration = dict(plan.narration_spans)
+            facts.steps, facts.cued = dict(plan.step_windows), dict(plan.narration_cues)
             facts.rendered_seconds = await projects.rendered_seconds(db, project)
             # Read back as the save measured them (``render_cache``): a shot made again since is measured now.
             from app.services.video_studio import insert_bezels, insert_legibility, render_checks
