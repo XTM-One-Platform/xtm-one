@@ -80,7 +80,7 @@ Each package already contains the endpoint URL, and the skill inside carries a t
 
 ### One package, one server
 
-The same three formats also package the [platform MCP servers](platform-mcp-servers.md) — OpenCTI, OpenAEV, OpenCRQ — for the platforms actually registered with XTM One. When more than one server is live, clicking a format asks which one you want; with only one there is nothing to ask and the download starts.
+The same three formats also package the [platform MCP servers](platform-mcp-servers.md) — OpenCTI, OpenAEV, OpenCRQ — for the platforms actually registered with XTM One. These packages do not need the platform tools server: with it switched off, **Install in your client** moves to the **Platform MCP Servers** card and offers the connected platforms only. When more than one server is live, clicking a format asks which one you want; with only one there is nothing to ask and the download starts.
 
 There is deliberately no "all of them" package. A client loads every tool definition of every server it connects to, and the four servers together currently come to more than two hundred tools — well past the point where tool selection degrades and every request carries the weight. Installing a second package stays available; it is your explicit choice rather than a default.
 

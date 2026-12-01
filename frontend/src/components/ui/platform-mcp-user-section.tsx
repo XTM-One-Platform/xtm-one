@@ -8,7 +8,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { usePlatformMCPServerList } from "@/components/ui/platform-mcp-server-list";
-import { XtmMcpPackageDownload } from "@/components/ui/xtm-mcp-package-download";
+import { XtmMcpPackageDownload, useMcpPackageTargets } from "@/components/ui/xtm-mcp-package-download";
 import { usePlatformName } from "@/hooks/usePlatformConfig";
 import { useApiKeys } from "@/hooks/api/useMiscApi";
 import { useFormatter } from "@/i18n";
@@ -89,9 +89,9 @@ export function PlatformMcpUserSection() {
 
   // The admin toggles decide the *state* of a row now, not whether it exists.
   const xtmEnabled = Boolean(xtmServer?.enabled);
-  // Only the package download still depends on the XTM server actually being
-  // on: there is nothing to install for an endpoint that refuses connections.
-  const showXtm = xtmEnabled;
+  // The package download needs one live server to install, whichever it is:
+  // a connected OpenCTI is installable with the XTM server switched off.
+  const showDownload = useMcpPackageTargets().length > 0;
   const showBridges = isXtmOne || servers.length > 0;
 
   const items = useMemo<StripItem[]>(() => {
@@ -216,7 +216,7 @@ export function PlatformMcpUserSection() {
               ))}
         </div>
 
-        {showXtm && (
+        {showDownload && (
           <div className="border-t border-elevation-subtle-soft pt-3">
             <XtmMcpPackageDownload compact apiKeyCount={(apiKeys ?? []).length} />
           </div>
