@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -71,7 +72,12 @@ async def test_every_call_is_a_query(name: str) -> None:
     )
     await _call(fake, name)
     assert fake.calls and not any(mutation for _, _, mutation in fake.calls)
-    assert all(i["limit"] == 1 for p, i, _ in fake.calls if p == "jobs.listAllRuns")
+    # Counts read one row; the one page of dead-lettered runs of 24 h is grouped by kind.
+    assert all(
+        i["limit"] == 1 or (i["statuses"] == ["dlq"] and i["limit"] == health_reads._DLQ_PAGE)
+        for p, i, _ in fake.calls
+        if p == "jobs.listAllRuns"
+    )
 
 
 async def test_data_health_counts_readiness_and_simulations() -> None:
@@ -141,7 +147,8 @@ async def test_platform_health_counts_failures_stuck_runs_and_links() -> None:
     out = await _call(
         _Fake({"jobs.listAllRuns": runs, "connectors.listConnectors": connectors}), "get_opencrq_platform_health"
     )
-    assert len([i for i in seen if i["statuses"] == ["dlq"]]) == 7
+    assert len([i for i in seen if i["statuses"] == ["dlq"] and i["limit"] == 1]) == 7
+    assert "Dead-lettered runs of 24 h by kind: none" in out
     assert "1, 1, 1, 1, 1, 1, 1; 7-day daily mean 1.0; today 1" in out
     assert "Runs running for over 6 h: 5" in out
     assert "Connectors: failing 1, healthy 1, not_configured 1" in out
@@ -151,9 +158,74 @@ async def test_platform_health_counts_failures_stuck_runs_and_links() -> None:
     assert "not exposed by the OpenCRQ API" in out
 
 
+def _runs_with(
+    dead: list[dict[str, Any]], succeeded_after: dict[str, int]
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    def runs(i: dict[str, Any]) -> dict[str, Any]:
+        if i["statuses"] == ["dlq"] and i["limit"] > 1:
+            return {"items": dead, "total": len(dead)}
+        if i["statuses"] == ["succeeded"]:
+            return {"items": [], "total": succeeded_after.get(i["kinds"][0], 0)}
+        return {"items": [], "total": 0}
+
+    return runs
+
+
+async def test_a_dead_lettered_kind_a_later_success_supersedes_is_not_counted() -> None:
+    dead = [
+        {"kind": "opencti-deployment-stream", "status": "dlq", "finishedAt": "2026-12-01T19:20:00Z"},
+        {"kind": "crq-simulation", "status": "dlq", "finishedAt": "2026-12-01T18:00:00Z"},
+        {"kind": "crq-simulation", "status": "dlq", "finishedAt": "2026-12-01T19:00:00Z"},
+    ]
+    seen: list[dict[str, Any]] = []
+    runs = _runs_with(dead, {"opencti-deployment-stream": 2})
+
+    def tracked(i: dict[str, Any]) -> dict[str, Any]:
+        seen.append(i)
+        return runs(i)
+
+    out = await _call(
+        _Fake({"jobs.listAllRuns": tracked, "connectors.listConnectors": []}), "get_opencrq_platform_health"
+    )
+    assert (
+        "crq-simulation 2 (latest 2026-12-01T19:00, succeeded since: no); "
+        "opencti-deployment-stream 1 (latest 2026-12-01T19:20, succeeded since: yes)" in out
+    )
+    assert "Dead-lettered kinds not superseded in 24 h: 1" in out
+    later = [i for i in seen if i["statuses"] == ["succeeded"]]
+    assert {i["kinds"][0]: i["finishedFrom"] for i in later} == {
+        "crq-simulation": "2026-12-01T19:00:00Z",
+        "opencti-deployment-stream": "2026-12-01T19:20:00Z",
+    }
+
+
+async def test_every_dead_lettered_kind_superseded_counts_zero() -> None:
+    dead = [{"kind": "opencti-deployment-stream", "status": "dlq", "finishedAt": "2026-12-01T19:20:00Z"}]
+    out = await _call(
+        _Fake(
+            {"jobs.listAllRuns": _runs_with(dead, {"opencti-deployment-stream": 1}), "connectors.listConnectors": []}
+        ),
+        "get_opencrq_platform_health",
+    )
+    assert "Dead-lettered kinds not superseded in 24 h: 0" in out
+
+
+def test_the_playbook_floors_the_error_ratio_and_skips_superseded_jobs() -> None:
+    from app.services.health.check_reports import module_playbook
+
+    for module in ("opencti", "openaev", "opencrq"):
+        row = next(line for line in module_playbook(module).splitlines() if line.startswith("| `platform_errors` |"))
+        assert "at least 3 and over 2 x the mean" in row
+        assert "at least 5 and over 5 x the mean" in row
+    jobs = next(line for line in module_playbook("opencrq").splitlines() if line.startswith("| `jobs_state` |"))
+    assert "Dead-lettered kinds not superseded in 24 h" in jobs
+    assert "any kind not superseded in 24 h" in jobs
+
+
 async def test_platform_health_answers_a_refusal_per_part() -> None:
     out = await _call(
         _Fake({"jobs.listAllRuns": "403 forbidden", "connectors.listConnectors": []}), "get_opencrq_platform_health"
     )
     assert "Runs failed (dead-letter queue): 403 forbidden" in out
+    assert "Dead-lettered runs of 24 h by kind: 403 forbidden" in out
     assert "OpenCTI link: not offered by this OpenCRQ" in out

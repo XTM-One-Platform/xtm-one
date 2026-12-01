@@ -14,7 +14,9 @@ write.
   CRQ simulations and says so.
 * ``get_opencrq_platform_health``: ``jobs.listAllRuns`` with ``limit`` 1
   (runs moved to the dead-letter queue per day over 7 days by ``finishedAt``,
-  with the daily mean; runs ``running`` for over 6 hours) and
+  with the daily mean; per job kind dead-lettered in the last 24 hours, whether
+  a run of that kind succeeded after it, so ``jobs_state`` counts only the
+  failures nothing has superseded; runs ``running`` for over 6 hours) and
   ``connectors.listConnectors`` (connectors by state, the failing ones, and
   the OpenCTI and OpenAEV links: configured and state). OpenCRQ exposes no
   platform error log through tRPC, so that part answers ``not exposed``.
@@ -45,6 +47,9 @@ _MODULE_LINKS: Final = (("opencti", "OpenCTI"), ("openaev", "OpenAEV"))
 
 #: A run ``running`` for longer than this is reported as stuck (13.5 ``jobs_state``).
 _STUCK_AFTER: Final = timedelta(hours=6)
+
+#: The dead-lettered runs of the last 24 h read to group them by kind (one page).
+_DLQ_PAGE: Final = 50
 
 
 def _iso(moment: datetime) -> str:
@@ -91,6 +96,68 @@ async def _count_runs(
     items = [i for i in page.get("items") or [] if isinstance(i, dict)]
     total = page.get("total")
     return (total if isinstance(total, int) else len(items)), (items[0] if items else None), None
+
+
+async def _dead_letter_lines(base_url: str, headers: dict[str, str], tenant: str, now: datetime) -> list[str]:
+    """Per job kind dead-lettered in the last 24 h: its count, and whether a run of it succeeded since.
+
+    A kind whose newest dead-lettered run is followed by a succeeded run is superseded: a transient
+    failure the next run recovered from. The others are the failures ``jobs_state`` counts.
+    """
+    page, err = await _trpc(
+        base_url,
+        headers,
+        "jobs.listAllRuns",
+        "list dead-lettered runs",
+        input={
+            "statuses": ["dlq"],
+            "finishedFrom": _iso(now - timedelta(days=1)),
+            "finishedTo": _iso(now),
+            "limit": _DLQ_PAGE,
+            "offset": 0,
+        },
+        tenant_id=tenant,
+    )
+    if err:
+        return [f"Dead-lettered runs of 24 h by kind: {err}"]
+    items = [i for i in (page or {}).get("items") or [] if isinstance(i, dict)] if isinstance(page, dict) else []
+    newest: dict[str, str] = {}
+    counts: Counter[str] = Counter()
+    for run in items:
+        kind = str(run.get("kind") or "unknown")
+        counts[kind] += 1
+        finished = str(run.get("finishedAt") or "")
+        if finished > newest.get(kind, ""):
+            newest[kind] = finished
+    if not counts:
+        return ["Dead-lettered runs of 24 h by kind: none", "Dead-lettered kinds not superseded in 24 h: 0"]
+    parts: list[str] = []
+    open_kinds = 0
+    for kind in sorted(counts):
+        since = newest[kind]
+        later = None
+        try:
+            start = datetime.fromisoformat(since.replace("Z", "+00:00")) if since else None
+        except ValueError:
+            start = None
+        if start is not None and kind != "unknown":
+            later, _, err = await _count_runs(
+                base_url, headers, tenant, kinds=[kind], statuses=["succeeded"], finished=(start, now)
+            )
+            if err:
+                parts.append(f"{kind} {counts[kind]} (succeeded since: {err})")
+                open_kinds += 1
+                continue
+        superseded = bool(later)
+        open_kinds += 0 if superseded else 1
+        parts.append(
+            f"{kind} {counts[kind]} (latest {since[:16] or 'unknown'}, succeeded since: {'yes' if superseded else 'no'})"
+        )
+    lines = ["Dead-lettered runs of 24 h by kind: " + "; ".join(parts)]
+    if len(items) >= _DLQ_PAGE:
+        lines.append(f"(the first {_DLQ_PAGE} dead-lettered runs of 24 h read)")
+    lines.append(f"Dead-lettered kinds not superseded in 24 h: {open_kinds}")
+    return lines
 
 
 def _scenario_lines(scenarios: list[dict[str, Any]]) -> list[str]:
@@ -209,6 +276,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 + ", ".join(str(n) for n in per_day)
                 + f"; 7-day daily mean {mean:.1f}; today {per_day[-1]}"
             )
+        lines += await _dead_letter_lines(base_url, headers, tenant, now)
         stuck, _, err = await _count_runs(
             base_url, headers, tenant, statuses=["running"], started_before=now - _STUCK_AFTER
         )
