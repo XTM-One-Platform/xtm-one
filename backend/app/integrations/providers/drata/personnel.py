@@ -26,6 +26,80 @@ from ._common import (
 #: Drata ComplianceCheckTypeEnum value of the background-check requirement.
 _BG_CHECK_TYPE = "BG_CHECK"
 
+#: Drata EmploymentStatusEnum values, shared by the list and update tools.
+_EMPLOYMENT_STATUSES = [
+    "CURRENT_EMPLOYEE",
+    "FORMER_EMPLOYEE",
+    "CURRENT_CONTRACTOR",
+    "FORMER_CONTRACTOR",
+    "FUTURE_HIRE",
+    "UNKNOWN",
+    "OUT_OF_SCOPE",
+    "SERVICE_ACCOUNT",
+]
+
+#: Statuses Drata refuses without ``notHumanReason`` (HTTP 400 "notHumanReason should not be empty").
+_NOT_HUMAN_STATUSES = frozenset({"SERVICE_ACCOUNT", "OUT_OF_SCOPE"})
+
+#: Update fields a missing key in the returned record leaves unconfirmed (a read-back follows).
+#: ``notHumanReason`` is compared only when Drata echoes it.
+_VERIFIED_FIELDS = ("employmentStatus", "jobTitle", "startedAt", "separatedAt")
+
+#: Fields holding a date or a timestamp, compared on their YYYY-MM-DD part.
+_DATE_FIELDS = frozenset({"startedAt", "separatedAt"})
+
+#: Drata field to the update tool parameter, so the answer names what the agent passed.
+_PARAMETER_OF = {
+    "employmentStatus": "employment_status",
+    "notHumanReason": "not_human_reason",
+    "jobTitle": "job_title",
+    "startedAt": "started_at",
+    "separatedAt": "separated_at",
+}
+
+
+def _json_record(resp: Any) -> dict[str, Any] | None:
+    """The personnel record a Drata response carries, or None when the body is empty or not an object."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) and body else None
+
+
+def _comparable(field: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if field in _DATE_FIELDS:
+        return text[:10]
+    if field == "employmentStatus":
+        return text.upper()
+    return text
+
+
+def _update_answer(personnel_id: int, payload: dict[str, Any], record: dict[str, Any]) -> str:
+    """Name the fields Drata applied and the ones it accepted but kept, never a bare "updated"."""
+    confirmed: list[str] = []
+    dropped: list[str] = []
+    for field, sent in payload.items():
+        if field not in _VERIFIED_FIELDS and field not in record:
+            continue
+        param = _PARAMETER_OF[field]
+        current = record.get(field)
+        if _comparable(field, sent) == _comparable(field, current):
+            confirmed.append(f"{param} {sent}")
+        else:
+            dropped.append(f"{param} (sent {sent}, now {current})")
+    if dropped:
+        answer = f"Personnel {personnel_id}: Drata accepted the request but did not apply {', '.join(dropped)}."
+        if confirmed:
+            answer += f" Applied: {', '.join(confirmed)}."
+        return answer
+    if confirmed:
+        return f"Personnel {personnel_id} updated: {', '.join(confirmed)} confirmed."
+    return f"Personnel {personnel_id} updated."
+
 
 def register(
     base_url: str,
@@ -180,11 +254,23 @@ def register(
         job_title: str = "",
         started_at: str = "",
         separated_at: str = "",
+        not_human_reason: str = "",
     ) -> str:
-        """Update an existing personnel record. Only provided fields are changed."""
+        """Update an existing personnel record. Only provided fields are changed.
+
+        Drata answers 2xx and silently keeps the old value for some fields (a
+        separation date on a SERVICE_ACCOUNT record), so success is never read
+        from the status alone: every sent field is compared with the record
+        Drata returns (or a read-back when the body lacks it).
+        """
+        status = employment_status.strip().upper()
+        if status in _NOT_HUMAN_STATUSES and not not_human_reason.strip():
+            return f"Error: employment_status {status} requires not_human_reason (Drata refuses the update without it)."
         payload: dict[str, Any] = {}
-        if employment_status:
-            payload["employmentStatus"] = employment_status
+        if status:
+            payload["employmentStatus"] = status
+        if not_human_reason.strip():
+            payload["notHumanReason"] = not_human_reason.strip()
         if job_title:
             payload["jobTitle"] = job_title
         if started_at:
@@ -194,7 +280,7 @@ def register(
         if not payload:
             return "Error: provide at least one field to update."
         async with egress_client(timeout=30) as client:
-            _, err = await _common.safe_request(
+            resp, err = await _common.safe_request(
                 client,
                 "put",
                 f"{base_url}/personnel/{personnel_id}",
@@ -205,7 +291,23 @@ def register(
             )
             if err:
                 return err
-            return f"Personnel {personnel_id} updated."
+            record = _json_record(resp)
+            if record is None or any(key not in record for key in _VERIFIED_FIELDS if key in payload):
+                read, read_err = await _common.safe_request(
+                    client,
+                    "get",
+                    f"{base_url}/personnel/{personnel_id}",
+                    _PROVIDER,
+                    "read back personnel",
+                    headers=headers,
+                )
+                if read_err:
+                    return (
+                        f"Personnel {personnel_id}: Drata accepted the request, but the read-back failed, "
+                        f"so the change is unconfirmed. {read_err}"
+                    )
+                record = _json_record(read) or {}
+        return _update_answer(personnel_id, payload, record)
 
     def _fmt_user_document(d: dict[str, Any]) -> str:
         return (
@@ -510,19 +612,7 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "employment_status": {
-                        "type": "string",
-                        "enum": [
-                            "CURRENT_EMPLOYEE",
-                            "FORMER_EMPLOYEE",
-                            "CURRENT_CONTRACTOR",
-                            "FORMER_CONTRACTOR",
-                            "FUTURE_HIRE",
-                            "UNKNOWN",
-                            "OUT_OF_SCOPE",
-                            "SERVICE_ACCOUNT",
-                        ],
-                    },
+                    "employment_status": {"type": "string", "enum": _EMPLOYMENT_STATUSES},
                     "compliance_status": {
                         "type": "string",
                         "enum": ["MISCONFIGURED", "PASS", "FAIL", "EXCLUDED"],
@@ -569,15 +659,22 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_personnel",
-            description="Update an existing personnel record. Only provided fields are changed.",
+            description=(
+                "Update an existing personnel record. Only provided fields are changed. "
+                "The answer names each field Drata applied, and any field it accepted but did not apply."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "personnel_id": {"type": "integer"},
-                    "employment_status": {"type": "string"},
+                    "employment_status": {"type": "string", "enum": _EMPLOYMENT_STATUSES},
+                    "not_human_reason": {
+                        "type": "string",
+                        "description": "Required with SERVICE_ACCOUNT or OUT_OF_SCOPE: why the record is not a person",
+                    },
                     "job_title": {"type": "string"},
-                    "started_at": {"type": "string"},
-                    "separated_at": {"type": "string"},
+                    "started_at": {"type": "string", "description": "YYYY-MM-DD"},
+                    "separated_at": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["personnel_id"],
             },
