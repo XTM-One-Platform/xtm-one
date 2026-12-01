@@ -156,6 +156,13 @@ def normalize_acting_user_id(acting_user_id: Any) -> uuid.UUID | None:
         return None
 
 
+#: Who a turn acts as when a run with no person (Platform Health's) consults or
+#: transfers to an agent: not that agent's owner, so not their own run. A UUID
+#: no user has: it owns nothing, is in no group and nothing is shared with it,
+#: so it uses only the integrations anyone may (company-managed ones).
+NO_ONE = uuid.UUID(int=0)
+
+
 def agent_acting_user_id(agent: Any) -> uuid.UUID | None:
     """The identity work run on behalf of *agent* acts as: its owner, if any."""
     return normalize_acting_user_id(getattr(agent, "user_id", None))
@@ -895,6 +902,24 @@ _UNAVAILABLE_REASON_TEXT = {
         "it is a personal integration and this agent is company-managed (company-managed integrations only)"
     ),
 }
+
+#: The same reasons in a few words, as an assignment run's notice names them
+#: beside each binding it skipped; every reason has one (tested).
+_RUN_NOTICE_REASON_TEXT = {
+    OAUTH_NOT_SHARED_REASON: "its owner's connected account is not shared",
+    INTEGRATION_NOT_VISIBLE_REASON: "not lent to the person the run acts for",
+    OWN_ACCOUNT_NOT_CONNECTED_REASON: "the person the run acts for has not connected their account",
+    OWNER_LOST_ACCESS_REASON: "the agent's owner no longer has access to it",
+    INTEGRATION_INVALID_REASON: "its configuration is incomplete",
+    INTEGRATION_NOT_CONNECTED_REASON: "it is not connected",
+    NOT_COMPANY_MANAGED_REASON: "a personal integration, and the agent is company-managed",
+}
+
+
+def run_notice_reason(reason: str) -> str:
+    """Why an assignment run skipped a binding, in a few words; ``""`` for a
+    reason the run cannot word."""
+    return _RUN_NOTICE_REASON_TEXT.get(reason, "")
 
 
 def unavailable_integration_reasons(missing_bindings: Iterable[Any] | None) -> dict[str, str]:

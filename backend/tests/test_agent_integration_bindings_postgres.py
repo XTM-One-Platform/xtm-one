@@ -351,6 +351,140 @@ async def test_an_admin_the_agent_is_not_shared_with_is_lent_nothing(session):
     assert await lent_integrations_for(session, agent, _COLLEAGUE) == []
 
 
+async def test_a_turn_handed_down_by_a_run_with_no_person_is_lent_nothing(session):
+    """A Platform Health run consulting someone's agent: not that owner's own
+    run, so nothing the owner withholds, or lends to the people the agent is
+    shared with, reaches it."""
+    agent = _shared_agent()
+
+    as_owner = await integration_tools.resolve_agent_integration_bindings(session, agent, None)
+    for_no_one = await integration_tools.resolve_agent_integration_bindings(session, agent, None, for_no_one=True)
+
+    assert as_owner.bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
+    assert for_no_one.bindings == {}
+    assert sorted(entry["provider"] for entry in for_no_one.withheld) == ["github", "jira"]
+
+
+
+async def test_a_turn_handed_down_by_a_run_with_no_person_resolves_company_wide_integrations(session):
+    """What anyone may use still reaches it: a template binding, and a
+    provider whose personal binding it is not lent, resolve to the
+    company-managed integration of their provider."""
+    company_github, company_opencti = uuid.uuid4(), uuid.uuid4()
+    for integration_id, provider in ((company_github, "github"), (company_opencti, "opencti")):
+        session.add(
+            Integration(
+                id=integration_id,
+                provider=provider,
+                name=f"company {provider}",
+                status="connected",
+                auth_type="api_key",
+                access_token_enc="enc",
+                user_id=_OWNER,
+                is_company_managed=True,
+            )
+        )
+    await session.flush()
+    agent = _shared_agent()
+    agent.integration_template_bindings = ["opencti"]
+
+    resolved = await integration_tools.resolve_agent_integration_bindings(session, agent, None, for_no_one=True)
+
+    assert resolved.bindings == {"github": str(company_github), "opencti": str(company_opencti)}
+    assert [entry["provider"] for entry in resolved.withheld] == ["jira"]
+
+
+# --- Assignment runs and their activation check ---------------------------------
+
+
+def _assignment(bindings=None) -> SimpleNamespace:
+    return SimpleNamespace(name="Nightly", integration_bindings=bindings)
+
+
+async def test_a_colleague_s_run_resolves_what_its_activation_check_builds(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, origins, withheld = await resolve_run_integration_bindings(
+        session, agent=_shared_agent(), assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+
+    assert bindings == {"jira": str(_LENT)}
+    assert origins == {"jira": "agent_binding_inherited"}
+    assert [entry["provider"] for entry in withheld] == ["github"]
+
+
+async def test_the_owner_s_run_resolves_every_binding(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=_shared_agent(), assignment=_assignment(), effective_user_id=_OWNER
+    )
+
+    assert bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
+    assert withheld == []
+
+
+async def test_an_assignment_s_own_binding_is_not_judged_as_the_agent_s(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    bindings, origins, withheld = await resolve_run_integration_bindings(
+        session,
+        agent=_shared_agent(),
+        assignment=_assignment({"github": [str(_PERSONAL)]}),
+        effective_user_id=_COLLEAGUE,
+    )
+
+    assert bindings == {"github": str(_PERSONAL)}
+    assert origins == {"github": "assignment_binding_override"}
+    assert withheld == []
+
+
+async def test_a_run_resolves_the_colleague_s_own_template_integration(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    own = Integration(
+        id=uuid.uuid4(),
+        provider="slack",
+        name="colleague slack",
+        status="connected",
+        auth_type="api_key",
+        access_token_enc="enc",
+        user_id=_COLLEAGUE,
+    )
+    session.add(own)
+    await session.flush()
+    agent = _shared_agent()
+    agent.integration_template_bindings = ["slack"]
+
+    bindings, _origins, _withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+
+    assert bindings == {"jira": str(_LENT), "slack": str(own.id)}
+
+
+async def test_a_colleague_s_run_left_with_no_binding_still_says_what_it_goes_without(session):
+    from app.services.assignment_engine import (
+        _report_skipped_integration_bindings,
+        resolve_run_integration_bindings,
+    )
+    from app.tools.base import CompositeToolExecutor
+
+    agent = _shared_agent()
+    agent.integration_bindings = {"github": [str(_PERSONAL)]}  # its only binding, withheld
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=_assignment(), effective_user_id=_COLLEAGUE
+    )
+    assert bindings == {}
+
+    composite = CompositeToolExecutor()
+    notice, prompt = _report_skipped_integration_bindings(composite, withheld, "markdown", "persona")
+
+    assert "github" in notice and "not lent to the person the run acts for" in notice
+    assert "github" in prompt
+    assert composite.withheld_integrations
+
+
 # --- Scheduled work items ----------------------------------------------------------
 
 

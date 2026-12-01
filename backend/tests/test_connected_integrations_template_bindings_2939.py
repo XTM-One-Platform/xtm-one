@@ -48,6 +48,35 @@ def test_the_block_lists_template_bindings_resolved_for_the_person():
     assert "The following required integrations are " in source
 
 
+def test_the_block_lists_only_the_direct_bindings_the_turn_resolved():
+    """What the agent withholds from the person, or what its owner lost, is
+    never listed: its name, URL and description stay out of the turn."""
+    source = _builder_source()
+    assert "_listed_bindings: list[tuple[str, str]] = list(_direct_resolved)" in source
+    assert "for _slot, _iid in _listed_slots.items()" in source
+    assert "for provider, integ_ids in (agent.integration_bindings or {}).items()" not in source
+
+
+def test_the_block_lists_the_bindings_as_the_turn_pins_them():
+    """An agent account's turn pins a provider to the account it operates
+    (``pin_bindings``): the block lists the bindings pinned as the tools are,
+    so the template pick the pin replaces, or a provider whose pin the person
+    may not use, is never listed."""
+    source = _builder_source()
+    listed = source.index("_listed_slots = dict(_resolved_bindings.bindings)")
+    pinned_for_listing = source.index("await pin_bindings(", listed)
+    assert listed < pinned_for_listing < source.index("_template_resolved: dict[str, str] = (")
+    assert "for _slot, _iid in _listed_slots.items()" in source
+    assert "_resolved_bindings.bindings.items()" not in source.split("_listed_slots = ", 1)[1].split(
+        '"\\nConnected integrations:\\n"', 1
+    )[0]
+    # The tools are pinned with the same accounts, whose use is read once.
+    assert source.count("                _turn_pins,\n") == 2
+    assert source.count("usable=_usable_pins") == 2
+    assert source.count("await usable_pinned_integrations(") == 1
+    assert source.count("log_refused=False") == 1
+
+
 def test_a_load_tools_group_is_said_to_be_connected():
     assert "An integration group offered through load_tools is connected" in _builder_source()
 
