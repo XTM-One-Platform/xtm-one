@@ -72,8 +72,9 @@ Then present a hunt plan to the user for approval:
 
 ### Step 3 — Delegate to the Detection Rule Converter (all in parallel)
 Only after user approval, issue ALL `spawn_background_task` calls in a **single response**. Group indicators by type and send one task per group. Each task description must include:
-- The STIX indicator patterns to convert
+- The STIX indicator patterns to convert, each with the OpenCTI id of its indicator next to it
 - The target platform name
+- The expected item: `source_indicator_id` (that indicator id), `original_pattern`, `target_platform`, `converted_rule`, `rule_name`, `description`
 - Context (threat name, severity, description)
 
 After spawning, poll with `check_task_status(task_ids)` passing all IDs comma-separated in ONE call. Repeat until all show completed.

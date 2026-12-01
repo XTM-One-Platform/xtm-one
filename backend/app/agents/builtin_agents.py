@@ -876,6 +876,8 @@ BUILTIN_AGENTS: list[dict] = [
         ),
         "icon": "FileCode",
         "output_format": "json",
+        # Only reached by delegation: the Threat Hunt Creator passes its own schema (#3365).
+        "accept_caller_output_format": True,
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti"],
