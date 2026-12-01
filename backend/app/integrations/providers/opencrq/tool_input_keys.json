@@ -728,6 +728,20 @@
       ],
       "conditional": [],
       "closed": true
+    },
+    {
+      "procedures": [
+        "jobs.listAllRuns"
+      ],
+      "fields": [
+        "finishedFrom",
+        "finishedTo",
+        "limit",
+        "offset",
+        "statuses"
+      ],
+      "conditional": [],
+      "closed": true
     }
   ],
   "get_opencrq_primary_asset": [

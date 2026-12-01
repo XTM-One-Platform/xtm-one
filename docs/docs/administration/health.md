@@ -166,6 +166,11 @@ In XTM One mode, AI switched off included, every registered OpenCRQ is checked e
 
 When OpenCRQ reports its jobs per tenant, the job check gives one finding per job and tenant, and the evidence shows a **Tenant** row with the tenant name.
 
+The agentic checks of each module (run as the **Run agentic checks as** user) follow the same intent: one transient failure is not a finding.
+
+- **Platform errors** (OpenCTI, OpenAEV, OpenCRQ) compares the errors of the last 24 hours with the 7-day daily mean, above an absolute floor: a warning needs at least 3 errors in 24 hours and over twice the mean, a failure at least 5 and over five times the mean. On a platform that usually has no error, one error stays a pass.
+- **Jobs state** (OpenCRQ) does not count a run that ended in the dead-letter queue when a later run of the same job succeeded.
+
 ## Agent checks
 
 Every 15 minutes, in every mode, the health pass checks the agents enrolled in Platform Health, and them alone: after an upgrade no agent is enrolled. These checks read counts, statuses and ids, never conversation content, and call no model. With AI switched off agents do not run, so they record nothing and an open finding is kept as it was.

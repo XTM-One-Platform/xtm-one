@@ -743,6 +743,23 @@ save at the quality the video is made for, below), and a browser zoom
   beside it ("busy: 2 scene previews and 1 render on this worker") and offers
   the lane again. A take cancelled while it waits records nothing: its row
   never goes back from cancelled (`jobs.mark_if_open`).
+  **Loading placeholders: hidden whenever they appear, held swaps cut (#3372).**
+  The take's page stylesheet (`capture._page_css`: `redact` blurred, `hide`
+  removed, `freeze` with animations paused and transitions off) is put in by
+  `capture._init_script` at the document's very start, on the root element
+  before the head exists, and put back by a `MutationObserver` whenever the page
+  removes it or rewrites its head: a selector reaches every element matching it
+  later (a skeleton a list renders while it loads). Each step reads
+  `window.__xtmHidden()` into its event (`hidden: {count, first}`) and the take's
+  notes say it (`capture.hidden_words`). `reduced_motion: true` makes the page
+  see `prefers-reduced-motion: reduce` (`page.emulate_media`). Both `freeze` and
+  `reduced_motion` are recording parameters (`take_script.RECORDING_PARAMS`).
+  In `transition_pacing._pace_window`, a window held at the page's own frames
+  (`page_limited_fps`, not a canvas copy) whose keyframes are a discrete cut, or
+  at most `MOST_HELD_STATES` held states each standing `HELD_STEP_SECONDS`
+  (`held_steps`: placeholder, then the list), is marked `discrete`, so
+  `scroll_pacing.synthesised_transitions` never judges it; a shimmer, a new
+  picture every frame, stays motion. Scroll and canvas gates are unchanged.
   **A take asking for a worker class (`worker_class.py`, #10959).** Every
   recording worker says its class in its presence record (`recording_class`,
   with `recording_gpu`): the GPU model its WebGL renderer names, lower-cased

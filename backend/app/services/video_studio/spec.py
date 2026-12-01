@@ -510,8 +510,16 @@ class TakeScript(_Strict):
     local_storage: dict[str, str] = Field(default_factory=dict)
     #: Elements blurred in every frame (emails, tokens, customer names).
     redact: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
-    #: Elements removed from the page (cookie banners, chat widgets).
+    #: Elements removed from the page (cookie banners, chat widgets, loading placeholders): a stylesheet present from
+    #: each document's start to its end, so an element matching later (a skeleton a list renders while it loads) is
+    #: hidden too; each step's action log says how many it found hidden (``hidden``).
     hide: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
+    #: Elements whose CSS animations are paused and transitions turned off for the whole take (a decorative shimmer,
+    #: a pulse): they never drive the frame-rate gates.
+    freeze: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
+    #: The OS asks for reduced motion (``prefers-reduced-motion: reduce``): a page that reads the media query drops its
+    #: decorative animations.
+    reduced_motion: bool = False
     #: Pause after each action so the page settles on screen.
     settle_ms: int = Field(600, ge=0, le=5000)
     #: Held at the end of the recording.
@@ -543,7 +551,7 @@ class TakeScript(_Strict):
                 raise ValueError(f"local_storage[{key!r}] is at most 4000 characters")
         return values
 
-    @field_validator("redact", "hide")
+    @field_validator("redact", "hide", "freeze")
     @classmethod
     def _selectors(cls, values: list[str]) -> list[str]:
         cleaned = [v.strip() for v in values if isinstance(v, str) and v.strip()]
