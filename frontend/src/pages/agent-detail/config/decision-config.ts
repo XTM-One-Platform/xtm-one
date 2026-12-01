@@ -31,6 +31,19 @@ const MAX_DECISION_DESCRIPTION_CHARS = 1000;
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 /** The answer under the confidence floor, so never a label. */
 const UNCERTAIN = "uncertain";
+/** What is put before the decision in the label added to a STIX bundle. */
+const LABEL_PREFIX_RE = /^[A-Za-z0-9_.:-]{0,32}$/;
+/** A STIX object type whose objects get the label. */
+const LABEL_TYPE_RE = /^[a-z0-9-]{1,64}$/;
+const MAX_LABEL_TYPES = 20;
+
+/**
+ * How a decision agent answers: `json` (the default, never written) is the
+ * decision JSON; `bundle_label` is the STIX bundle of its input, unchanged but
+ * for a `<label_prefix><decision>` label on the target objects, for an OpenCTI
+ * playbook's next filter to route on.
+ */
+export type DecisionOutput = "json" | "bundle_label";
 
 interface DecisionChoiceDraft {
   label: string;
@@ -41,6 +54,11 @@ export interface DecisionDraft {
   choices: DecisionChoiceDraft[];
   /** The number input's text: empty = no floor. */
   confidenceFloor: string;
+  output: DecisionOutput;
+  /** Before the decision in the bundle label; kept, and ignored, in `json` mode. */
+  labelPrefix: string;
+  /** The STIX types labelled; empty = the bundle's first object (the playbook's base element). */
+  labelTypes: string[];
 }
 
 /** Why a draft cannot be saved, read by `t_i18n(DECISION_ERROR_MESSAGES[code], values)`. @i18n-keys */
@@ -52,6 +70,9 @@ export const DECISION_ERROR_MESSAGES = {
   duplicate: "Label \"{label}\" is declared twice.",
   description: "The description of label \"{label}\" is over {max} characters.",
   floor: "The confidence floor is a number between 0 and 1.",
+  prefix: "The label prefix is up to 32 letters, digits, _, ., : or -.",
+  type: "Object type \"{type}\" is not valid: 1 to 64 lower-case letters, digits or -.",
+  types: "Label at most {max} object types.",
 } as const;
 
 export interface DecisionDraftError {
@@ -79,10 +100,21 @@ export function decisionDraftFromConfig(config: JsonMap | null | undefined): Dec
       description: typeof item.description === "string" ? item.description : "",
     }));
   const floor = raw?.confidence_floor;
+  const types = Array.isArray(raw?.label_types) ? (raw.label_types as unknown[]) : [];
   return {
     choices: choices.length > 0 ? choices : [{ label: "", description: "" }, { label: "", description: "" }],
     confidenceFloor: typeof floor === "number" && Number.isFinite(floor) ? String(floor) : "",
+    output: raw?.output === "bundle_label" ? "bundle_label" : "json",
+    labelPrefix: typeof raw?.label_prefix === "string" ? raw.label_prefix : "",
+    labelTypes: types.filter((t): t is string => typeof t === "string"),
   };
+}
+
+/** The labels a `bundle_label` answer can add, `uncertain` included, in the order of the draft. */
+export function bundleLabelExamples(draft: DecisionDraft): string[] {
+  const prefix = draft.labelPrefix.trim();
+  const labels = draft.choices.map((c) => c.label.trim()).filter(Boolean);
+  return [...labels, UNCERTAIN].map((label) => `${prefix}${label}`);
 }
 
 function parsedFloor(text: string): number | null {
@@ -117,13 +149,22 @@ export function decisionDraftErrors(draft: DecisionDraft): DecisionDraftError[] 
   if (floor !== null && !(Number.isFinite(floor) && floor >= 0 && floor <= 1)) {
     errors.push({ code: "floor" });
   }
+  // The bundle fields are accepted and ignored in `json` mode, where they are hidden.
+  if (draft.output === "bundle_label") {
+    if (!LABEL_PREFIX_RE.test(draft.labelPrefix.trim())) errors.push({ code: "prefix" });
+    for (const type of draft.labelTypes) {
+      if (!LABEL_TYPE_RE.test(type)) errors.push({ code: "type", values: { type } });
+    }
+    if (draft.labelTypes.length > MAX_LABEL_TYPES) errors.push({ code: "types", values: { max: MAX_LABEL_TYPES } });
+  }
   return errors;
 }
 
 /**
  * The agent's config with its `decision` key replaced by the draft. Every
  * other config key stays as stored, and so do the decision keys the card does
- * not edit (`model`, `provider_id`).
+ * not edit (`model`, `provider_id`). The default answer (`json`) and empty
+ * bundle fields are left out, so a stored config stays minimal.
  */
 export function configWithDecision(config: JsonMap | null | undefined, draft: DecisionDraft): JsonMap {
   const decision: JsonMap = {
@@ -133,5 +174,12 @@ export function configWithDecision(config: JsonMap | null | undefined, draft: De
   const floor = parsedFloor(draft.confidenceFloor);
   if (floor === null) delete decision.confidence_floor;
   else decision.confidence_floor = floor;
+  if (draft.output === "json") delete decision.output;
+  else decision.output = draft.output;
+  const prefix = draft.labelPrefix.trim();
+  if (prefix) decision.label_prefix = prefix;
+  else delete decision.label_prefix;
+  if (draft.labelTypes.length > 0) decision.label_types = [...draft.labelTypes];
+  else delete decision.label_types;
   return { ...(config ?? {}), [DECISION_CONFIG_KEY]: decision };
 }

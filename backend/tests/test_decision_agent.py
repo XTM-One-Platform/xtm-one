@@ -413,3 +413,139 @@ async def test_the_builder_refuses_a_decision_agent_without_labels(monkeypatch):
 
     assert "needs config.decision.choices" in result.content
     assert commits == 0
+
+
+# ---------------------------------------------------------------------------
+# The bundle_label answer: a playbook "Transform with AI agent" step
+# ---------------------------------------------------------------------------
+
+_INDICATOR = {
+    "type": "indicator",
+    "spec_version": "2.1",
+    "id": "indicator--0b8a1c3e-1111-4c1e-9a1e-0b8a1c3e1111",
+    "pattern": "[url:value = 'https://example.test/']",
+    "labels": ["crowdstrike"],
+}
+_NOTE = {
+    "type": "note",
+    "spec_version": "2.1",
+    "id": "note--0b8a1c3e-2222-4c1e-9a1e-0b8a1c3e2222",
+    "content": "VirusTotal: 12/90 engines flag it.",
+    "object_refs": [_INDICATOR["id"]],
+}
+
+
+def _playbook_message(objects, instructions="Decide on the indicator.") -> str:
+    """What OpenCTI's AI agent step sends (``buildAgentMessageContent``)."""
+    bundle = {"type": "bundle", "id": "bundle--0b8a1c3e-3333-4c1e-9a1e-0b8a1c3e3333", "objects": objects}
+    head = f"{instructions}\n\n" if instructions else ""
+    return f"{head}--- STIX BUNDLE ---\n{json.dumps(bundle, indent=2)}"
+
+
+def _bundle_agent(**decision) -> SimpleNamespace:
+    return _agent(config=_config(output="bundle_label", **decision))
+
+
+@pytest.mark.asyncio
+async def test_a_bundle_label_agent_answers_the_bundle_with_its_decision_on_the_base_element(monkeypatch):
+    _patch_platform_model(monkeypatch)
+    calls = _patch_classify(monkeypatch)
+    message = _playbook_message([dict(_INDICATOR), dict(_NOTE)])
+
+    turn = await run_decision_turn(None, _bundle_agent(label_prefix="decay-"), state=message, user_id=None)
+
+    assert not turn.error
+    bundle = json.loads(turn.content)
+    assert bundle["type"] == "bundle"
+    indicator, note = bundle["objects"]
+    assert indicator["labels"] == ["crowdstrike", "decay-still_malicious"]
+    assert "labels" not in note
+    assert {k: v for k, v in indicator.items() if k != "labels"} == {
+        k: v for k, v in _INDICATOR.items() if k != "labels"
+    }
+    # The model reads the instructions and the compact bundle, not its indentation.
+    state = calls[0]["state"]
+    assert state.startswith("Decide on the indicator.")
+    assert '"objects":[{' in state and "\n  " not in state
+
+
+@pytest.mark.asyncio
+async def test_a_bundle_label_agent_labels_the_objects_of_its_types(monkeypatch):
+    _patch_platform_model(monkeypatch)
+    _patch_classify(monkeypatch, choice="not_confirmed")
+    message = _playbook_message([dict(_NOTE), dict(_INDICATOR)], instructions="")
+
+    turn = await run_decision_turn(None, _bundle_agent(label_types=["indicator"]), state=message, user_id=None)
+
+    note, indicator = json.loads(turn.content)["objects"]
+    assert indicator["labels"] == ["crowdstrike", "not_confirmed"]
+    assert "labels" not in note
+
+
+@pytest.mark.asyncio
+async def test_a_bundle_label_under_the_floor_is_the_uncertain_label(monkeypatch):
+    _patch_platform_model(monkeypatch)
+    _patch_classify(monkeypatch, confidence=0.4)
+    agent = _bundle_agent(label_prefix="decay-", confidence_floor=0.8)
+
+    turn = await run_decision_turn(None, agent, state=_playbook_message([dict(_INDICATOR)]), user_id=None)
+
+    assert json.loads(turn.content)["objects"][0]["labels"][-1] == "decay-uncertain"
+
+
+@pytest.mark.asyncio
+async def test_a_label_already_on_the_object_is_not_added_twice(monkeypatch):
+    _patch_platform_model(monkeypatch)
+    _patch_classify(monkeypatch)
+    indicator = dict(_INDICATOR, labels=["still_malicious"])
+
+    turn = await run_decision_turn(None, _bundle_agent(), state=_playbook_message([indicator]), user_id=None)
+
+    assert json.loads(turn.content)["objects"][0]["labels"] == ["still_malicious"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "decision", "message"),
+    [
+        ("no bundle here", {}, "carries none"),
+        (_playbook_message([]), {}, "it is empty"),
+        (_playbook_message([dict(_NOTE)]), {"label_types": ["indicator"]}, "none of type indicator"),
+    ],
+)
+async def test_a_bundle_label_agent_refuses_an_input_it_cannot_label(monkeypatch, state, decision, message):
+    _patch_platform_model(monkeypatch)
+    calls = _patch_classify(monkeypatch)
+
+    turn = await run_decision_turn(None, _bundle_agent(**decision), state=state, user_id=None)
+
+    assert turn.error and not turn.model_called
+    assert message in json.loads(turn.content)["error"]
+    assert calls == []
+
+
+def test_the_bundle_label_settings_are_read_and_checked():
+    cfg = parse_decision_config(
+        _config(output="bundle_label", label_prefix="decay:", label_types=["indicator", "indicator"])
+    )
+    assert (cfg.output, cfg.label_prefix, cfg.label_types) == ("bundle_label", "decay:", ("indicator",))
+    assert parse_decision_config(_config()).output == "json"
+
+    with pytest.raises(DecisionConfigError) as exc_info:
+        parse_decision_config(_config(output="label"))
+    assert "decision.output must be one of" in str(exc_info.value)
+
+    for bad, message in [
+        ({"label_prefix": "has space"}, "decision.label_prefix"),
+        ({"label_prefix": "x" * 33}, "decision.label_prefix"),
+        ({"label_types": "indicator"}, "decision.label_types must be a list"),
+        ({"label_types": ["Indicator"]}, "is not a STIX object type"),
+        ({"label_types": [f"t{i}" for i in range(21)]}, "at most 20"),
+    ]:
+        with pytest.raises(DecisionConfigError) as exc_info:
+            parse_decision_config(_config(output="bundle_label", **bad))
+        assert message in str(exc_info.value)
+        # In json mode the label settings are never read, so nothing to refuse:
+        # a value left behind by a mode switch saves.
+        cfg = parse_decision_config(_config(**bad))
+        assert (cfg.output, cfg.label_prefix, cfg.label_types) == ("json", "", ())

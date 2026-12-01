@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { configWithDecision, decisionDraftErrors, decisionDraftFromConfig, type DecisionDraft } from "./decision-config.ts";
+import { bundleLabelExamples, configWithDecision, decisionDraftErrors, decisionDraftFromConfig, type DecisionDraft } from "./decision-config.ts";
 
 const stored = {
   other: { kept: true },
@@ -24,9 +24,19 @@ const stored = {
   },
 };
 
-function draft(labels: string[], confidenceFloor = ""): DecisionDraft {
-  return { choices: labels.map((label) => ({ label, description: "" })), confidenceFloor };
+function draft(labels: string[], confidenceFloor = "", bundle: Partial<DecisionDraft> = {}): DecisionDraft {
+  return {
+    choices: labels.map((label) => ({ label, description: "" })),
+    confidenceFloor,
+    output: "json",
+    labelPrefix: "",
+    labelTypes: [],
+    ...bundle,
+  };
 }
+
+const onBundle = (labels: string[], labelPrefix = "", labelTypes: string[] = []) =>
+  draft(labels, "", { output: "bundle_label", labelPrefix, labelTypes });
 
 const codes = (d: DecisionDraft) => decisionDraftErrors(d).map((e) => e.code);
 
@@ -89,7 +99,7 @@ test("a label is named, well formed, unique and never 'uncertain'", () => {
 });
 
 test("a description is at most 1000 characters", () => {
-  const d: DecisionDraft = { choices: [{ label: "a", description: "x".repeat(1001) }, { label: "b", description: "y".repeat(1000) }], confidenceFloor: "" };
+  const d: DecisionDraft = { ...draft([]), choices: [{ label: "a", description: "x".repeat(1001) }, { label: "b", description: "y".repeat(1000) }] };
   assert.deepEqual(decisionDraftErrors(d), [{ code: "description", values: { label: "a", max: 1000 }, index: 0 }]);
 });
 
@@ -97,4 +107,61 @@ test("the floor is a number between 0 and 1", () => {
   assert.deepEqual(codes(draft(["a", "b"], "1.5")), ["floor"]);
   assert.deepEqual(codes(draft(["a", "b"], "-0.1")), ["floor"]);
   assert.deepEqual(codes(draft(["a", "b"], "abc")), ["floor"]);
+});
+
+test("an agent without an answer mode answers JSON, with no bundle fields", () => {
+  const d = decisionDraftFromConfig(stored);
+  assert.equal(d.output, "json");
+  assert.equal(d.labelPrefix, "");
+  assert.deepEqual(d.labelTypes, []);
+});
+
+test("the bundle answer mode reads and writes back unchanged", () => {
+  const bundled = {
+    decision: { ...stored.decision, output: "bundle_label", label_prefix: "decay-", label_types: ["indicator"] },
+  };
+  const d = decisionDraftFromConfig(bundled);
+  assert.equal(d.output, "bundle_label");
+  assert.equal(d.labelPrefix, "decay-");
+  assert.deepEqual(d.labelTypes, ["indicator"]);
+  assert.equal(JSON.stringify(configWithDecision(bundled, d)), JSON.stringify(bundled));
+});
+
+test("json writes no output key; bundle_label writes it, and the prefix and types only when set", () => {
+  const json = configWithDecision({ decision: { output: "json" } }, draft(["a", "b"])).decision as Record<string, unknown>;
+  assert.ok(!("output" in json));
+  assert.ok(!("label_prefix" in json));
+  assert.ok(!("label_types" in json));
+  const bare = configWithDecision(null, onBundle(["a", "b"])).decision as Record<string, unknown>;
+  assert.equal(bare.output, "bundle_label");
+  assert.ok(!("label_prefix" in bare));
+  assert.ok(!("label_types" in bare));
+  const full = configWithDecision(null, onBundle(["a", "b"], " decay- ", ["indicator", "observed-data"])).decision as Record<string, unknown>;
+  assert.equal(full.label_prefix, "decay-");
+  assert.deepEqual(full.label_types, ["indicator", "observed-data"]);
+});
+
+test("switching back to json keeps the prefix and types for later", () => {
+  const back = configWithDecision(null, draft(["a", "b"], "", { labelPrefix: "decay-", labelTypes: ["indicator"] })).decision as Record<string, unknown>;
+  assert.ok(!("output" in back));
+  assert.equal(back.label_prefix, "decay-");
+  assert.deepEqual(back.label_types, ["indicator"]);
+});
+
+test("the bundle labels example carries the prefix and uncertain", () => {
+  assert.deepEqual(bundleLabelExamples(onBundle(["still_malicious", "not_confirmed"], "decay-")), [
+    "decay-still_malicious",
+    "decay-not_confirmed",
+    "decay-uncertain",
+  ]);
+  assert.deepEqual(bundleLabelExamples(onBundle(["a", ""])), ["a", "uncertain"]);
+});
+
+test("the bundle fields follow the server's rules in bundle_label mode only", () => {
+  assert.deepEqual(codes(onBundle(["a", "b"], "decay:v1.-_", ["indicator", "x-opencti-text"])), []);
+  assert.deepEqual(codes(onBundle(["a", "b"], "has space")), ["prefix"]);
+  assert.deepEqual(codes(onBundle(["a", "b"], "x".repeat(33))), ["prefix"]);
+  assert.deepEqual(decisionDraftErrors(onBundle(["a", "b"], "", ["Indicator"])), [{ code: "type", values: { type: "Indicator" } }]);
+  assert.deepEqual(codes(onBundle(["a", "b"], "", Array.from({ length: 21 }, (_, i) => `t${i}`))), ["types"]);
+  assert.deepEqual(codes(draft(["a", "b"], "", { labelPrefix: "has space", labelTypes: ["Indicator"] })), []);
 });

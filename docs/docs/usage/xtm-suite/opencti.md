@@ -39,6 +39,8 @@ In that mode the agent's tools receive the incoming bundle as `$input`, and any 
 
 An agent a playbook step calls also gets `$input` whenever the step's message carries a STIX bundle, even without that setting: the bundle the playbook sends with the instructions is the input. An agent that must never see its input this way sets `input_reference` to `false` in its configuration. A search text that happens to read `$input` is never taken for the placeholder.
 
+A **decision agent** bound to `cti.stix_transformer` and set to answer with a label on the bundle is a cheap filter in a playbook: in `Transform with AI agent`, it asks a decision model which of its labels fits the entity and adds that label (for example `decay-still_malicious` or `decay-uncertain`) to the entity, leaving the rest of the bundle as it came. A `Match knowledge` step on the label then routes each entity: the clear cases go straight to ingestion, the uncertain ones to an agent that investigates. Each entity costs one classifier call instead of an agent run, which keeps a playbook over thousands of entities affordable. See [Agents](../agents.md).
+
 A large input (over 100,000 characters) is not sent to the model: the platform replaces it in the message by a short summary (its size, its object count and the counts by type) and the agent works on it through `$input`, or reads it whole in the code interpreter at `attachments/input.json`. A bundle of several million characters therefore fits the model's context window and is not re-sent at every step.
 
 Results and failures of playbook-triggered runs are visible in XTM One under [`Operations`](../work-history.md), which is where to look when a playbook step did not produce what you expected.

@@ -14783,15 +14783,10 @@ def build_agent_builder_tool(
                     "llm_model_source": {
                         "type": "string",
                         "description": (
-                            "'routing' runs the agent on the platform routing "
-                            "model (the administrator's lightweight model) and "
-                            "drops its own model - for a narrow, repeated "
-                            "decision a small model handles well; 'decision' "
-                            "makes it a decision agent: each turn asks a decision "
-                            "model (CLM) to pick one of config.decision.choices "
-                            "and answers that decision alone as JSON, with no "
-                            "tools and no LLM loop; 'none' returns it to its own "
-                            "model. Choosing llm_model also leaves the routing model."
+                            "'routing': the platform routing model (small, for "
+                            "narrow repeated decisions); 'decision': a decision "
+                            "agent, answering only a decision model's pick among "
+                            "config.decision.choices; 'none': its own model."
                         ),
                         "default": "",
                     },

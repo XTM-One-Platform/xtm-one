@@ -33,7 +33,19 @@ do the work.
     {"choices": [{"label": "still_malicious", "description": "..."}, ...],
      "confidence_floor": 0.8,          # optional, 0..1, default 0 (none)
      "model": "typesafe/jev-1.13",     # optional, default the platform's
-     "provider_id": "<config uuid>"}   # optional, with model
+     "provider_id": "<config uuid>",   # optional, with model
+     "output": "bundle_label",         # optional, default "json"
+     "label_prefix": "decay-",         # bundle_label: optional
+     "label_types": ["indicator"]}     # bundle_label: optional
+
+``output: "bundle_label"`` is the answer an OpenCTI playbook's "Transform with
+AI agent" step reads: the input carries a STIX bundle, and the answer is that
+bundle unchanged but for the label ``<label_prefix><decision>`` (``uncertain``
+included) added to the ``labels`` of the objects of ``label_types``, or with
+none named, of the bundle's first object (the playbook's base element: OpenCTI
+starts a playbook bundle with it). The playbook's next "Match knowledge" step
+routes on that label, so the decision costs no LLM loop and the bundle is never
+rewritten by a model.
 
 Every path that runs an agent turn through ``run_agent_chat`` (chat, consult
 and handover, the intents of the connected platforms, A2A, channels, the API)
@@ -74,6 +86,13 @@ DECISION_AGENT_RUNS_NO_ASSIGNMENT = (
     "A decision agent answers one choice question per turn and runs no assignment: "
     "consult it from another agent, or call it from a playbook or a chat."
 )
+#: The answer modes of ``config.decision.output``.
+OUTPUT_JSON = "json"
+OUTPUT_BUNDLE_LABEL = "bundle_label"
+_OUTPUTS = (OUTPUT_JSON, OUTPUT_BUNDLE_LABEL)
+_LABEL_PREFIX_RE = re.compile(r"^[A-Za-z0-9_.:-]{0,32}$")
+_STIX_TYPE_RE = re.compile(r"^[a-z0-9-]{1,64}$")
+MAX_LABEL_TYPES = 20
 #: The question asked when the persona is empty.
 _DEFAULT_QUESTION = "Pick the label that best describes the input."
 
@@ -88,6 +107,9 @@ class DecisionConfig:
     confidence_floor: float
     model: str | None
     provider_id: uuid.UUID | None
+    output: str = OUTPUT_JSON
+    label_prefix: str = ""
+    label_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,11 +195,43 @@ def parse_decision_config(config: Any) -> DecisionConfig:
             provider_id = uuid.UUID(str(provider_raw))
         except ValueError:
             raise DecisionConfigError("decision.provider_id is not a provider config id.") from None
+    output = raw.get("output") or OUTPUT_JSON
+    if output not in _OUTPUTS:
+        raise DecisionConfigError(
+            f"decision.output must be one of {', '.join(_OUTPUTS)}; got {output!r}."
+        )
+    if output != OUTPUT_BUNDLE_LABEL:
+        # The label settings only mean something on a bundle: kept as stored,
+        # never read, so a value left behind by a mode switch blocks nothing.
+        return DecisionConfig(
+            choices=choices,
+            confidence_floor=_floor(raw.get("confidence_floor")),
+            model=model.strip() if isinstance(model, str) else None,
+            provider_id=provider_id,
+        )
+    prefix = raw.get("label_prefix") or ""
+    if not isinstance(prefix, str) or not _LABEL_PREFIX_RE.match(prefix):
+        raise DecisionConfigError(
+            "decision.label_prefix must be up to 32 letters, digits, '_', '-', '.' or ':'."
+        )
+    types_raw = raw.get("label_types") or []
+    if not isinstance(types_raw, list) or len(types_raw) > MAX_LABEL_TYPES:
+        raise DecisionConfigError(
+            f"decision.label_types must be a list of at most {MAX_LABEL_TYPES} STIX object types."
+        )
+    for stix_type in types_raw:
+        if not isinstance(stix_type, str) or not _STIX_TYPE_RE.match(stix_type):
+            raise DecisionConfigError(
+                f"decision.label_types: {stix_type!r} is not a STIX object type such as 'indicator'."
+            )
     return DecisionConfig(
         choices=choices,
         confidence_floor=_floor(raw.get("confidence_floor")),
         model=model.strip() if isinstance(model, str) else None,
         provider_id=provider_id,
+        output=output,
+        label_prefix=prefix,
+        label_types=tuple(dict.fromkeys(types_raw)),
     )
 
 
@@ -261,6 +315,25 @@ async def run_decision_turn(
     text = (state or "").strip()
     if not text:
         return _error("There is nothing to decide on: the input is empty.", model_called=False)
+    bundle: dict[str, Any] | None = None
+    if cfg.output == OUTPUT_BUNDLE_LABEL:
+        located = _input_bundle(text)
+        if located is None:
+            return _error(
+                "This decision agent labels a STIX bundle, and the input carries none.",
+                model_called=False,
+            )
+        bundle, text = located
+        if not _label_targets(bundle, cfg.label_types):
+            return _error(
+                "The STIX bundle holds no object to label: "
+                + (
+                    f"none of type {', '.join(cfg.label_types)}."
+                    if cfg.label_types
+                    else "it is empty."
+                ),
+                model_called=False,
+            )
     truncated = len(text) > MAX_STATE_CHARS
     if truncated:
         text = text[:MAX_STATE_CHARS]
@@ -290,4 +363,45 @@ async def run_decision_turn(
         answer["model_choice"] = decision.choice
     if truncated:
         answer["input_truncated"] = True
+    if bundle is not None:
+        label = f"{cfg.label_prefix}{answer['decision']}"
+        for obj in _label_targets(bundle, cfg.label_types):
+            labels = obj.get("labels")
+            labels = list(labels) if isinstance(labels, list) else []
+            if label not in labels:
+                labels.append(label)
+            obj["labels"] = labels
+        return DecisionTurn(json.dumps(bundle), error=False, model_called=True)
     return DecisionTurn(json.dumps(answer), error=False, model_called=True)
+
+
+def _input_bundle(text: str) -> tuple[dict[str, Any], str] | None:
+    """The STIX bundle *text* carries, and the state the model reads.
+
+    The state is the instructions sent ahead of the bundle and the bundle in
+    compact JSON: a playbook sends it indented, which would spend the model's
+    context on whitespace.
+    """
+    from app.tools.session_input import locate_input_document
+
+    found = locate_input_document(text)
+    if found is None:
+        return None
+    document, start, _end = found
+    if not (
+        isinstance(document, dict)
+        and document.get("type") == "bundle"
+        and isinstance(document.get("objects"), list)
+    ):
+        return None
+    head = text[:start].strip()
+    compact = json.dumps(document, separators=(",", ":"), ensure_ascii=False)
+    return document, f"{head}\n\n{compact}" if head else compact
+
+
+def _label_targets(bundle: dict[str, Any], types: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The objects of *bundle* the decision label goes on."""
+    objects = [o for o in bundle.get("objects", []) if isinstance(o, dict)]
+    if types:
+        return [o for o in objects if o.get("type") in types]
+    return objects[:1]

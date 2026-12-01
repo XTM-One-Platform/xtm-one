@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
-import { DecisionLabelsEditor } from "./DecisionLabelsEditor";
+import { DecisionLabelsEditor, DecisionLabelsSummary } from "./DecisionLabelsEditor";
 import { decisionDraftErrors, type DecisionDraft } from "./decision-config";
 
 function Harness({ initial }: { initial: DecisionDraft }) {
@@ -15,8 +15,15 @@ function Harness({ initial }: { initial: DecisionDraft }) {
   return <DecisionLabelsEditor draft={draft} onChange={setDraft} errors={errors} />;
 }
 
-function draft(labels: string[], confidenceFloor = ""): DecisionDraft {
-  return { choices: labels.map((label) => ({ label, description: "" })), confidenceFloor };
+function draft(labels: string[], confidenceFloor = "", bundle: Partial<DecisionDraft> = {}): DecisionDraft {
+  return {
+    choices: labels.map((label) => ({ label, description: "" })),
+    confidenceFloor,
+    output: "json",
+    labelPrefix: "",
+    labelTypes: [],
+    ...bundle,
+  };
 }
 
 describe("DecisionLabelsEditor", () => {
@@ -58,5 +65,45 @@ describe("DecisionLabelsEditor", () => {
     expect(screen.getByText("The confidence floor is a number between 0 and 1.")).toBeInTheDocument();
     fireEvent.change(floor, { target: { value: "0.8" } });
     expect(screen.queryByText("The confidence floor is a number between 0 and 1.")).not.toBeInTheDocument();
+  });
+
+  it("answers JSON by default and hides the bundle fields", () => {
+    renderWithProviders(<Harness initial={draft(["a", "b"])} />);
+    expect(screen.getByRole("combobox", { name: "Answer format" })).toHaveTextContent("Decision as JSON");
+    expect(screen.queryByLabelText("Label prefix")).not.toBeInTheDocument();
+    expect(screen.queryByText("Label these object types")).not.toBeInTheDocument();
+  });
+
+  it("shows the labels a bundle answer adds, as the prefix is typed", () => {
+    renderWithProviders(<Harness initial={draft(["still_malicious", "not_confirmed"], "", { output: "bundle_label" })} />);
+    expect(screen.getByRole("combobox", { name: "Answer format" })).toHaveTextContent("Label on the STIX bundle");
+    expect(screen.getByText("Labels added: still_malicious, not_confirmed, uncertain")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Label prefix"), { target: { value: "decay-" } });
+    expect(screen.getByText("Labels added: decay-still_malicious, decay-not_confirmed, decay-uncertain")).toBeInTheDocument();
+    expect(screen.getByText("Empty: the first object of the bundle, the base element of the playbook.")).toBeInTheDocument();
+  });
+
+  it("refuses a malformed prefix and object type in bundle mode", () => {
+    renderWithProviders(<Harness initial={draft(["a", "b"], "", { output: "bundle_label", labelTypes: ["Indicator"] })} />);
+    expect(screen.getByText("Object type \"Indicator\" is not valid: 1 to 64 lower-case letters, digits or -.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Label prefix"), { target: { value: "two words" } });
+    expect(screen.getByText("The label prefix is up to 32 letters, digits, _, ., : or -.")).toBeInTheDocument();
+  });
+});
+
+describe("DecisionLabelsSummary", () => {
+  it("says the answer mode, and the prefix of a bundle answer", () => {
+    renderWithProviders(
+      <DecisionLabelsSummary
+        config={{ decision: { choices: [{ label: "a" }, { label: "b" }], output: "bundle_label", label_prefix: "decay-" } }}
+      />,
+    );
+    expect(screen.getByText("Answer format: Label on the STIX bundle")).toBeInTheDocument();
+    expect(screen.getByText("Label prefix: decay-")).toBeInTheDocument();
+  });
+
+  it("says a JSON answer", () => {
+    renderWithProviders(<DecisionLabelsSummary config={{ decision: { choices: [{ label: "a" }, { label: "b" }] } }} />);
+    expect(screen.getByText("Answer format: Decision as JSON")).toBeInTheDocument();
   });
 });
