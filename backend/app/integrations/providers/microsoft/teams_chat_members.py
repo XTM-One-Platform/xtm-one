@@ -1,10 +1,13 @@
-"""Microsoft Teams chat member tools: list, add and remove the members of an existing chat.
+"""Microsoft Teams tools on an existing chat: its members (list, add, remove) and its topic.
 
-A group chat keeps its thread when people join or leave it: these tools never
-create a chat. Adding goes through Graph ``POST /chats/{id}/members`` with the
-chat's history shared from its creation by default; a one-on-one chat is
-refused before any write, as Graph does not take new members there. Every
-change answers with the chat's member list read back.
+A group chat keeps its thread when people join or leave it or when it is
+renamed: these tools never create a chat. Renaming goes through Graph
+``PATCH /chats/{id}`` and answers with the topic Graph reports afterwards; a
+one-on-one chat has no topic and is refused before any request. Adding goes
+through Graph ``POST /chats/{id}/members`` with the chat's history shared
+from its creation by default; a one-on-one chat is refused before any write,
+as Graph does not take new members there. Every member change answers with
+the chat's member list read back.
 """
 
 from __future__ import annotations
@@ -18,6 +21,15 @@ from ._teams import _teams_segment, _validate_teams_chat_id
 
 #: The delegated Graph permission that lists, adds and removes chat members.
 CHAT_MEMBER_PERMISSION = "ChatMember.ReadWrite"
+
+#: The delegated Graph permission that renames a chat (``PATCH /chats/{id}``).
+CHAT_TOPIC_PERMISSION = "Chat.ReadWrite"
+
+#: The suffix of a one-on-one chat ID (``19:<user>_<user>@unq.gbl.spaces``).
+_ONE_ON_ONE_SUFFIX = "@unq.gbl.spaces"
+
+#: Graph's limit on a chat topic, in characters.
+_TOPIC_MAX = 250
 
 #: ``visibleHistoryStartDateTime`` sharing a chat's whole history, when Graph
 #: does not return the chat's creation time.
@@ -64,6 +76,17 @@ def _permission_hint(err: str) -> str:
     return (
         f"{err} The chat member tools need the delegated Microsoft Graph permission "
         f"{CHAT_MEMBER_PERMISSION}: an administrator adds it to the integration's app "
+        "registration (API permissions, then consent) and the integration is re-authorized."
+    )
+
+
+def _topic_permission_hint(err: str) -> str:
+    """Graph's error, naming the permission a chat rename needs when access was denied."""
+    if "access denied" not in err:
+        return err
+    return (
+        f"{err} Renaming a chat needs the delegated Microsoft Graph permission "
+        f"{CHAT_TOPIC_PERMISSION}: an administrator adds it to the integration's app "
         "registration (API permissions, then consent) and the integration is re-authorized."
     )
 
@@ -232,9 +255,61 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return f"{result} Reading the members back failed: {read_err}"
         return f"{result} The chat now has " + _format_chat_members(after)
 
+    async def update_microsoft_chat(chat_id: str, topic: str = "") -> str:
+        """Rename an existing Microsoft Teams group or meeting chat; the topic is read back."""
+        if err := _validate_teams_chat_id(chat_id, "update_microsoft_chat"):
+            return err
+        if chat_id.strip().lower().endswith(_ONE_ON_ONE_SUFFIX):
+            return (
+                "Error: this is a one-on-one chat, and Microsoft Teams does not give a one-on-one "
+                "chat a topic; nothing was changed. Only a group or meeting chat can be renamed."
+            )
+        new_topic = topic.strip() if isinstance(topic, str) else ""
+        if not new_topic:
+            return "Error: topic is empty: give the new name of the chat."
+        if len(new_topic) > _TOPIC_MAX:
+            return (
+                f"Error: the topic is {len(new_topic)} characters long; Microsoft Teams takes at most "
+                f"{_TOPIC_MAX}. Nothing was changed."
+            )
+        select = {"$select": "id,chatType,topic"}
+        async with _client() as client:
+            before_resp, err = await _throttled_request(
+                client, "get", _chat_url(chat_id), _PROVIDER, "read chat", params=select
+            )
+            if err:
+                return _topic_permission_hint(err)
+            payload = before_resp.json() if before_resp is not None else None
+            before = payload if isinstance(payload, dict) else {}
+            if before.get("chatType") == "oneOnOne":
+                return (
+                    "Error: this is a one-on-one chat, and Microsoft Teams does not give a one-on-one "
+                    "chat a topic; nothing was changed. Only a group or meeting chat can be renamed."
+                )
+            _, err = await _throttled_request(
+                client, "patch", _chat_url(chat_id), _PROVIDER, "rename chat", json={"topic": new_topic}
+            )
+            if err:
+                return _topic_permission_hint(err)
+            after_resp, read_err = await _throttled_request(
+                client, "get", _chat_url(chat_id), _PROVIDER, "read chat", params=select
+            )
+        old = before.get("topic") or "(no topic)"
+        if read_err:
+            return f"Renamed chat {chat_id.strip()} (was: {old}). Reading the topic back failed: {read_err}"
+        after_payload = after_resp.json() if after_resp is not None else None
+        now = (after_payload if isinstance(after_payload, dict) else {}).get("topic")
+        if now != new_topic:
+            return (
+                f"Error: chat {chat_id.strip()} was asked to be renamed to {new_topic!r}, but Microsoft "
+                f"now reports the topic {now!r}."
+            )
+        return f"Renamed chat {chat_id.strip()}: the topic is now {now!r} (was: {old})."
+
     executor.register("list_microsoft_chat_members", list_microsoft_chat_members)
     executor.register("add_microsoft_chat_members", add_microsoft_chat_members)
     executor.register("remove_microsoft_chat_member", remove_microsoft_chat_member)
+    executor.register("update_microsoft_chat", update_microsoft_chat)
 
     chat_id_schema = {
         "type": "string",
@@ -299,6 +374,27 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                 },
                 "required": ["chat_id", "member"],
+            },
+            source="integration:microsoft",
+            priority=1,
+        ),
+        ToolDefinition(
+            name="update_microsoft_chat",
+            description=(
+                "Rename an existing Microsoft Teams group or meeting chat (its topic), keeping the "
+                "same thread. The topic is set exactly as given, emoji included, and read back. A "
+                "one-on-one chat has no topic and cannot be renamed."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "chat_id": chat_id_schema,
+                    "topic": {
+                        "type": "string",
+                        "description": f"The new name of the chat (at most {_TOPIC_MAX} characters)",
+                    },
+                },
+                "required": ["chat_id", "topic"],
             },
             source="integration:microsoft",
             priority=1,
