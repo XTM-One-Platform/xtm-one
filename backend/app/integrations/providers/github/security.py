@@ -116,6 +116,89 @@ _UNRENDERABLE_CURSOR_NOTICE = (
 )
 
 
+_MAX_ALERT_INSTANCES = 10
+_REF_PATTERN = re.compile(r"[A-Za-z0-9._/+-]{1,250}")
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _code_scanning_ref(ref: Any, pr_number: Any) -> tuple[str, str | None]:
+    """The ``ref`` query value of a code scanning read, or an error.
+
+    ``pr_number`` wins and reads ``refs/pull/N/head``; a bare branch name is
+    passed as is (GitHub reads it as ``refs/heads/<name>``).
+    """
+    number = _as_int(pr_number, 0)
+    value = str(ref or "").strip()
+    if number < 0:
+        return "", "Error: 'pr_number' must be a positive pull request number."
+    if number:
+        if value and value != f"refs/pull/{number}/head":
+            return "", "Error: give 'ref' or 'pr_number', not both."
+        return f"refs/pull/{number}/head", None
+    if value and (not _REF_PATTERN.fullmatch(value) or ".." in value):
+        return "", f"Error: invalid ref '{value}'. Use a branch, a tag or refs/pull/N/head."
+    return value, None
+
+
+def _format_location(location: Any) -> str:
+    if not isinstance(location, dict) or not location.get("path"):
+        return "location unknown"
+    start, end = location.get("start_line"), location.get("end_line")
+    span = f":{start}" if start else ""
+    if start and end and end != start:
+        span += f"-{end}"
+    return f"{location['path']}{span}"
+
+
+def _format_alert_instance(instance: Any) -> str:
+    if not isinstance(instance, dict):
+        return "unreadable instance"
+    message = ((instance.get("message") or {}).get("text") or "").strip().replace("\n", " ")
+    classifications = ", ".join(str(c) for c in instance.get("classifications") or [])
+    parts = [
+        f"ref {instance.get('ref') or '?'}",
+        f"commit {instance.get('commit_sha') or '?'}",
+        f"state {instance.get('state') or '?'}",
+        _format_location(instance.get("location")),
+    ]
+    if classifications:
+        parts.append(f"classifications {classifications}")
+    if message:
+        parts.append(f"message: {_common._truncate(message, 300)}")
+    return "; ".join(parts)
+
+
+def _format_code_scanning_alert(repo: str, number: int, alert: dict[str, Any]) -> list[str]:
+    rule = alert.get("rule") or {}
+    tool = alert.get("tool") or {}
+    lines = [
+        f"Code scanning alert #{number} in {repo}: {alert.get('state') or '?'}",
+        f"  Rule: {rule.get('id') or '?'} - {rule.get('description') or 'No description'}",
+        f"  Severity: {rule.get('severity') or '?'}; security severity: {rule.get('security_severity_level') or 'none'}",
+        f"  Tool: {tool.get('name') or '?'} {tool.get('version') or ''}".rstrip(),
+        f"  Created: {alert.get('created_at') or '?'}; updated: {alert.get('updated_at') or '?'}",
+    ]
+    if alert.get("fixed_at"):
+        lines.append(f"  Fixed: {alert['fixed_at']}")
+    if alert.get("dismissed_at"):
+        dismissed_by = (alert.get("dismissed_by") or {}).get("login") or "?"
+        reason = alert.get("dismissed_reason") or "no reason"
+        comment = alert.get("dismissed_comment") or ""
+        lines.append(
+            f"  Dismissed: {alert['dismissed_at']} by {dismissed_by} ({reason})" + (f": {comment}" if comment else "")
+        )
+    lines.append("  Most recent instance: " + _format_alert_instance(alert.get("most_recent_instance")))
+    if alert.get("html_url"):
+        lines.append(f"  URL: {alert['html_url']}")
+    return lines
+
+
 def register(
     headers: dict[str, str],
     executor: CallableToolExecutor,
@@ -124,19 +207,34 @@ def register(
     """Build the GitHub security tools and register their callables."""
 
     async def list_github_code_scanning_alerts(
-        repo: str, state: str = "open", severity: str = "", count: int = 20
+        repo: str,
+        state: str = "open",
+        severity: str = "",
+        count: int = 20,
+        ref: str = "",
+        pr_number: int = 0,
+        page: int = 1,
     ) -> str:
-        """List code scanning alerts for a repository.
+        """List code scanning alerts for a repository, a branch, a tag or a pull request.
 
         Filter by state (open, closed, dismissed, fixed) and severity
-        (critical, high, medium, low, warning, note, error).
+        (critical, high, medium, low, warning, note, error). ``ref`` or
+        ``pr_number`` (read as ``refs/pull/N/head``) reads the alerts of that
+        ref instead of the default branch; ``page`` reads the next page.
         """
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
-        params: dict[str, Any] = {"state": state, "per_page": max(1, min(count, 30))}
+        scan_ref, ref_err = _code_scanning_ref(ref, pr_number)
+        if ref_err:
+            return ref_err
+        page_number = max(1, _as_int(page, 1))
+        params: dict[str, Any] = {"state": state, "per_page": max(1, min(count, 30)), "page": page_number}
         if severity:
             params["severity"] = severity
+        if scan_ref:
+            params["ref"] = scan_ref
+        ref_label = scan_ref or "the default branch"
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
                 client,
@@ -152,21 +250,80 @@ def register(
                     return f"{err}\nHint: code scanning may not be enabled for {repo}."
                 return err
             alerts = resp.json()
+            has_next, _cursor = _next_page(resp)
             if not alerts:
-                return f"No {state} code scanning alerts in {repo}."
-            lines = [f"Code scanning alerts in {repo} ({len(alerts)} {state}):"]
+                return f"No {state} code scanning alerts in {repo} on {ref_label} (page {page_number})."
+            lines = [f"Code scanning alerts in {repo} on {ref_label} ({len(alerts)} {state}, page {page_number}):"]
             for a in alerts:
-                rule = a.get("rule", {})
+                rule = a.get("rule") or {}
                 sev = rule.get("security_severity_level") or rule.get("severity") or "?"
                 tool_name = (a.get("tool") or {}).get("name", "?")
-                location = a.get("most_recent_instance", {}).get("location", {})
+                location = (a.get("most_recent_instance") or {}).get("location") or {}
                 path = location.get("path", "?")
                 line_num = location.get("start_line", "?")
                 lines.append(
                     f"  #{a['number']} [{sev.upper()}] {rule.get('description', 'No description')} "
                     f"({tool_name}) at {path}:{line_num} [{a.get('state', '?')}]"
                 )
+            if has_next:
+                lines.append(
+                    f"More alerts exist: call again with page={page_number + 1}; this page is not the whole list."
+                )
             return "\n".join(lines)
+
+    async def get_github_code_scanning_alert(repo: str, alert_number: int, ref: str = "") -> str:
+        """Read one code scanning alert by its number, with its most recent instance and its instances."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        number = _as_int(alert_number, 0)
+        if number < 1:
+            return "Error: 'alert_number' must be a positive alert number."
+        scan_ref, ref_err = _code_scanning_ref(ref, 0)
+        if ref_err:
+            return ref_err
+        alert_url = f"{_BASE_URL}/repos/{owner}/{name}/code-scanning/alerts/{number}"
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "get",
+                alert_url,
+                _PROVIDER,
+                f"read code scanning alert #{number} in {repo}",
+                headers=headers,
+            )
+            if err:
+                if "not found" in err.lower() or "404" in err:
+                    return f"{err}\nCode scanning alert #{number}: alert not found or code scanning not enabled for {repo}."
+                return err
+            alert = resp.json() or {}
+            params: dict[str, Any] = {"per_page": _MAX_ALERT_INSTANCES + 1}
+            if scan_ref:
+                params["ref"] = scan_ref
+            inst_resp, inst_err = await _common.safe_request(
+                client,
+                "get",
+                f"{alert_url}/instances",
+                _PROVIDER,
+                f"list the instances of code scanning alert #{number} in {repo}",
+                headers=headers,
+                params=params,
+            )
+        lines = _format_code_scanning_alert(repo, number, alert)
+        lines.append(f"Instances ({scan_ref or 'every ref'}):")
+        if inst_err:
+            lines.append(f"  not read: {inst_err}")
+        else:
+            instances = inst_resp.json() or []
+            if not instances:
+                lines.append("  none")
+            for instance in instances[:_MAX_ALERT_INSTANCES]:
+                lines.append("  " + _format_alert_instance(instance))
+            if len(instances) > _MAX_ALERT_INSTANCES or _next_page(inst_resp)[0]:
+                lines.append(
+                    f"  more instances exist; the first {_MAX_ALERT_INSTANCES} are shown, pass 'ref' to narrow."
+                )
+        return _common._truncate("\n".join(lines), _MAX_ADVISORY_OUTPUT)
 
     async def list_github_dependabot_alerts(repo: str, state: str = "open", severity: str = "", count: int = 20) -> str:
         """List Dependabot vulnerability alerts for a repository.
@@ -561,6 +718,7 @@ def register(
             return f"{alert_type.replace('_', ' ').title()} alert #{alert_number} {verb} in {owner}/{name}."
 
     executor.register("list_github_code_scanning_alerts", list_github_code_scanning_alerts)
+    executor.register("get_github_code_scanning_alert", get_github_code_scanning_alert)
     executor.register("list_github_dependabot_alerts", list_github_dependabot_alerts)
     executor.register("list_github_secret_scanning_alerts", list_github_secret_scanning_alerts)
     executor.register("list_github_repository_security_advisories", list_github_repository_security_advisories)
@@ -573,8 +731,8 @@ def register(
         ToolDefinition(
             name="list_github_code_scanning_alerts",
             description=(
-                "List code scanning (SAST) alerts for a repository. Shows severity, rule description, tool name, and "
-                "file location. Filter by state (open, closed, dismissed, fixed) and severity."
+                "List code scanning (SAST) alerts of a repository's default branch, or of a ref or pull request. "
+                "Shows severity, rule, tool and location. Filter by state and severity; paged."
             ),
             input_schema={
                 "type": "object",
@@ -587,8 +745,29 @@ def register(
                         "default": "",
                     },
                     "count": {"type": "integer", "description": "Number of alerts (max 30)", "default": 20},
+                    "ref": {"type": "string", "description": "Branch, tag or refs/pull/N/head", "default": ""},
+                    "pr_number": {"type": "integer", "description": "Pull request whose head is read", "default": 0},
+                    "page": {"type": "integer", "default": 1},
                 },
                 "required": ["repo"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_github_code_scanning_alert",
+            description=(
+                "Read one code scanning alert by number: state, rule, tool, fixed or dismissed info, most recent "
+                "instance (ref, commit, location) and its instances, bounded."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "alert_number": {"type": "integer"},
+                    "ref": {"type": "string", "description": "Only the instances on this ref", "default": ""},
+                },
+                "required": ["repo", "alert_number"],
             },
             source=_SOURCE,
             priority=0,
