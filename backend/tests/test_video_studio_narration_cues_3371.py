@@ -122,6 +122,25 @@ def test_an_end_aligned_cue_ends_on_its_step() -> None:
     assert cue.end == pytest.approx(steps[2], abs=0.01)
 
 
+def test_steps_outside_the_kept_interval_are_left_out() -> None:
+    """A step trimmed away (before trim_start, after trim_end) anchors no cue and enters no sync check."""
+    plan = _plan({"narration": "A short line.", "trim_start": 10.0, "trim_end": 50.0})
+    assert [w.step for w in plan.step_windows["rec"]] == [1, 2]
+    cued = _plan({"narration_cues": [{"text": "Every signal starts here.", "at_step": 0}], "trim_start": 10.0})
+    assert cued.narration_cues["rec"][0].anchor is None
+
+
+def test_an_end_aligned_cue_on_time_is_no_slip() -> None:
+    """An ``align: end`` cue is judged by the end of its last word against its step, not by its first word."""
+    steps = [narration_cues.StepWindow(2, "click", "Triggers tab", 40.0, 50.0)]
+    words = speech_timing.paced_words("Now open the next page.", 37.0, 3.0)
+    cue = narration_cues.PlacedCue(0, "Now open the next page.", 2, 40.0, 37.0, 40.0, align="end")
+    assert narration_cues.sync_slips("rec", words, steps, cues=[cue]) == []
+    late = speech_timing.paced_words("Now open the next page.", 40.0, 3.0)
+    late_cue = narration_cues.PlacedCue(0, "Now open the next page.", 2, 40.0, 40.0, 43.0, align="end")
+    assert len(narration_cues.sync_slips("rec", late, steps, cues=[late_cue])) == 1
+
+
 def test_a_string_narration_plans_as_before() -> None:
     """No cue: the scene, its narration and its time map are what the planner made before."""
     plan = _plan({"narration": "Every signal starts here."})

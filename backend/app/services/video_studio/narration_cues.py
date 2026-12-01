@@ -77,6 +77,8 @@ class PlacedCue:
     overrun: float = 0.0
     #: The index of the cue before it, still being said when this one should start (the one it collides with).
     collides_with: int | None = None
+    #: ``start``: the cue starts on its anchor; ``end``: it ends there (what the sync check compares).
+    align: str = "start"
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -96,9 +98,18 @@ def _shown_at(event: dict) -> float:
     return float(event.get("ta", event.get("t0") or 0.0) or 0.0)
 
 
-def step_windows(events: Sequence[dict], inverse: Callable[[float], float], length: float) -> list[StepWindow]:
+def step_windows(
+    events: Sequence[dict[str, Any]],
+    inverse: Callable[[float], float],
+    length: float,
+    *,
+    kept: tuple[float, float] | None = None,
+) -> list[StepWindow]:
     """When each step of *events* (a take's action log) is on screen in a scene of *length* seconds whose time map
-    reads back with *inverse* (recording seconds -> scene seconds): the steps the take skipped left out."""
+    reads back with *inverse* (recording seconds -> scene seconds): the steps the take skipped left out, and the
+    steps shown outside *kept* (the recording interval the scene plays, after its trim) too: a trimmed step never
+    anchors a cue nor enters the sync check."""
+    lo, hi = kept if kept is not None else (float("-inf"), float("inf"))
     shown = sorted(
         (
             (
@@ -108,7 +119,7 @@ def step_windows(events: Sequence[dict], inverse: Callable[[float], float], leng
                 max(0.0, inverse(_shown_at(event))),
             )
             for event in events
-            if isinstance(event.get("step"), int) and event.get("ok", True)
+            if isinstance(event.get("step"), int) and event.get("ok", True) and lo <= _shown_at(event) <= hi
         ),
         key=lambda row: (row[3], row[0]),
     )
@@ -262,6 +273,7 @@ def place(
                 start + length,
                 overrun if late else 0.0,
                 placed[-1].index if late and placed else None,
+                "end" if align == "end" else "start",
             )
         )
         cursor = start + length
@@ -346,9 +358,10 @@ def sync_slips(
     """Where a narration names a step's element away from the moment it shows, beyond *tolerance* seconds.
 
     *words* are the narration's spoken words (``speech_timing.SpokenWord``: ``text``, ``start``), *windows* the
-    scene's steps, both in seconds of the video. A cue tied to a step is judged by its first word against that step
-    (*cues*); every other step label of two letters or more is looked for in the words - its words said in a row - and
-    judged by the first time it is said. Each step is judged once, the first slip it shows kept.
+    scene's steps, both in seconds of the video. A cue tied to a step is judged against that step (*cues*): by its
+    first word for ``align: start``, by the end of its last word for ``align: end``; every other step label of two
+    letters or more is looked for in the words - its words said in a row - and judged by the first time it is said.
+    Each step is judged once, the first slip it shows kept.
     """
     slips: list[SyncSlip] = []
     judged: set[int] = set()
@@ -358,8 +371,12 @@ def sync_slips(
         if window is None:
             continue
         judged.add(window.step)
-        first = next((word for word in words if word.start >= cue.start - 0.05), None)
-        said = first.start if first is not None else cue.start
+        if cue.align == "end":
+            said_in = [word for word in words if cue.start - 0.05 <= word.start < cue.end]
+            said = float(said_in[-1].end) if said_in else cue.end
+        else:
+            first = next((word for word in words if word.start >= cue.start - 0.05), None)
+            said = first.start if first is not None else cue.start
         if abs(said - window.start) > tolerance:
             slips.append(SyncSlip(scene_id, _short(cue.text, 40), window.step, said, window.start))
     texts = [str(word.text).lower().strip("'\u2019") for word in words]

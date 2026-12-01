@@ -2243,7 +2243,13 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                 fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" and not cued else 0.0,
             )
             played = time_map[-1][0]
-            windows = narration_cues.step_windows(take.events, functools.partial(map_inverse, time_map), played)
+            # Only the steps of the interval the scene keeps: a trimmed step never anchors a cue nor the sync check.
+            windows = narration_cues.step_windows(
+                take.events,
+                functools.partial(map_inverse, time_map),
+                played,
+                kept=(float(getattr(scene, "trim_start", 0.0) or 0.0), kept_end(take, scene) or take.duration),
+            )
             scene_steps[scene.id or ""] = [
                 dataclasses.replace(w, start=w.start + start, end=w.end + start) for w in windows
             ]
