@@ -116,6 +116,8 @@ export function CaseRunningVersions({
   // A per-platform map alone (no generic version) is a known fix too (#1572).
   const hasFix = Boolean(fixed) || byPlatform.length > 0;
   const withPlatform = rows.some((r) => r.platform);
+  // Versions a validation read are not compared with the fixed version: no count is served, so none is said (#3316).
+  const compared = versions?.assets_below_fixed != null || versions?.assets_on_fixed != null;
 
   const columns: DataTableColumn<CtemCaseRunningVersion>[] = [
     {
@@ -243,7 +245,7 @@ export function CaseRunningVersions({
           </p>
         )}
 
-        {hasFix && versions ? (
+        {hasFix && versions && compared ? (
           <ul className="space-y-0.5" data-testid="ctem-case-running-versions-against-fixed">
             {byPlatform.length > 0 ? (
               <>

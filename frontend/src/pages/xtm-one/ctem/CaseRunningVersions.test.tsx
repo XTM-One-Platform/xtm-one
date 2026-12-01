@@ -256,4 +256,22 @@ describe("CaseRunningVersions (#1252)", () => {
     const validated = rows.find((r) => within(r).queryByText("155.0.1"))!;
     expect(within(validated).getByText("Validation")).toBeInTheDocument();
   });
+
+  it("says no count against the fixed version when the versions were not compared (#3316)", () => {
+    draw({
+      productLabel: "Google Chrome",
+      fixedVersion: "157.0",
+      versions: {
+        product_label: "Google Chrome",
+        fixed_version: "157.0",
+        versions: [{ version: "156.0.8078.79", asset_count: 1, sources: ["validation"] }],
+        more_versions: 0,
+        version_count: 1,
+        asset_count: 1,
+        sources: ["validation"],
+      },
+    });
+    expect(screen.queryByTestId("ctem-case-running-versions-against-fixed")).toBeNull();
+    expect(screen.queryByText(/No asset is below/)).toBeNull();
+  });
 });
