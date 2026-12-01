@@ -1183,6 +1183,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Outbound proxy and certificate authorities">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-proxy-for-chosen-hosts-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A proxy for chosen hosts only
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4950,6 +4967,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Outbound proxy and certificate authorities">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-proxy-for-chosen-hosts-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A proxy for chosen hosts only
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -8026,6 +8060,26 @@ call.</p>
 <li><strong>They verify certificates against <code>SSL_CERT_FILE</code> / <code>SSL_CERT_DIR</code> when set</strong>, the certifi bundle of public authorities otherwise. Set one of them for a private CA or a TLS-inspecting egress gateway. The file or directory <strong>replaces</strong> the default bundle for these requests: a file holding only your private CA makes every public site fail its certificate check, so append your CA to a copy of a public bundle. Set the variable, and mount the file, in both the platform and the worker containers (with Docker Compose, in both services' <code>environment</code>).</li>
 <li><strong>An administrator can add certificates without replacing the bundle.</strong> Settings &gt; Access and security &gt; Security options &gt; <strong>Trusted certificates for web fetches</strong> (<code>WEB_FETCH_TRUSTED_CA_CERTIFICATES</code>, which wins and locks the field) takes one or more PEM certificates - a private certificate authority, or the self-signed certificate of one host - and adds them to the store above for these requests. Verification stays on: the chain must verify to a listed or system certificate and the host name must match the certificate, so a listed self-signed certificate vouches for the host it names and no other. Nothing ever fetches with verification off. The value is checked when it is saved (certificates only; a private key is refused), applies to the next fetch on every replica within seconds, is audited (the audit log and the Security audit show how many certificates, never their text), and is empty by default. These fetches still refuse private, loopback and link-local addresses: a certificate makes a public-facing host trusted, it does not open the internal network.</li>
 </ul>
+<h3 id="a-proxy-for-chosen-hosts-only">A proxy for chosen hosts only</h3>
+<p>Some services are reachable only through a forwarding proxy that carries nothing else, for example an internal API on another network behind a proxy limited to that API. <code>HTTPS_PROXY</code> cannot express that: it applies to every destination, and such a proxy refuses the others.</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OUTBOUND_HOST_PROXIES</code></td>
+<td>No</td>
+<td>—</td>
+<td>Comma-separated <code>host=proxy_url</code> pairs, for example <code>api.internal.example=http://proxy.internal.example:3128</code>. A request to a listed host goes through its proxy, whatever <code>HTTPS_PROXY</code> and <code>NO_PROXY</code> say; every other request keeps its usual path. It applies to integrations (their API calls, their OAuth code exchange and token refresh, the connection test) and to the other outbound clients that follow relay routes; an integration routed through a relay group still goes through its relay. The host is an exact name (no wildcard, scheme or port) and the proxy an <code>http</code> or <code>https</code> URL; TLS stays end to end and the certificate is verified against the host name. The platform does not resolve a listed name, the proxy does, so the name may be absent from the platform's DNS: list only hosts whose proxy restricts where it connects. The web page fetches above never go through it, and refuse a listed host like any other. A malformed entry stops the platform at startup. <code>docker-compose.yml</code> forwards it to the platform and the worker.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="relays">Relays</h2>
 <p>A relay is a small, separate program you install inside a network the platform cannot reach - a customer data center, an isolated zone - so the integrations, MCP servers and flow HTTP requests you route through it can call the tools there (Splunk, Tanium, an internal API). It opens an <strong>outbound</strong> connection to the platform and pulls the requests to carry: no inbound flow is ever opened toward that network. Relays are grouped by zone; every relay of a group carries the same traffic, so adding a second one gives the zone high availability. See <a href="../../usage/resources/relays/">Relays</a> for enrollment and routing.</p>
 <p>The installers (Linux, macOS, Windows), the archives and the self-update artifacts are <strong>built by the release pipeline and embedded in the platform image</strong>, exactly like the runner's: every instance serves its own version-matched downloads and answers its relays' update checks, and an air-gapped deployment needs nothing else. A container image (<code>xtmone/relay</code>) and a Kubernetes example are published for container platforms.</p>
@@ -8653,7 +8707,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 02:06:10 UTC"><span class="timeago" datetime="2026-12-01T02:06:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 02:06:10 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 15:38:55 UTC"><span class="timeago" datetime="2026-12-01T15:38:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 15:38:55 UTC">2026-12-01</span>
   </span>
 
     
@@ -8681,6 +8735,11 @@ call.</p>
     
     <nav>
       
+        <a href="https://github.com/nicogigi92" class="md-author" title="@nicogigi92">
+          
+          <img src="https://avatars.githubusercontent.com/u/63890150?v=4&amp;size=72" alt="nicogigi92">
+        </a>
+      
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
@@ -8696,12 +8755,13 @@ call.</p>
           <img src="https://avatars.githubusercontent.com/u/326439686?v=4&amp;size=72" alt="Letullier-Thibert">
         </a>
       
-        <a href="https://github.com/xfournet" class="md-author" title="@xfournet">
-          
-          <img src="https://avatars.githubusercontent.com/u/461943?v=4&amp;size=72" alt="xfournet">
-        </a>
       
       
+        
+          <a href="https://github.com/XTM-One-Platform/xtm-one/blob/main/docs/docs/deployment/configuration.md" class="md-author md-author--more">
+            +1
+          </a>
+        
       
     </nav>
   </span>
