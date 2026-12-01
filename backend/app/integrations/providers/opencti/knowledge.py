@@ -83,7 +83,14 @@ from ._common import (
     format_bulk_outcome,
 )
 from .access import _refuse_unapplied
-from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest, text_field
+from .collected_writes import (
+    collected_records,
+    confidence_value,
+    indicator_id_of,
+    match_targets,
+    pattern_digest,
+    text_field,
+)
 from .draft_scope import not_found_message
 from .markings import resolve_markings
 from .workflow import (
@@ -3773,9 +3780,27 @@ def register_knowledge(
             return [], f"Error: container '{container_id}' not found."
         return [str(m["id"]) for m in container.get("objectMarking") or [] if m.get("id")], None
 
+    async def _source_confidences(ids: list[str], known: dict[str, int | None]) -> None:
+        """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable)."""
+        missing = [i for i in dict.fromkeys(ids) if i not in known]
+        if not missing:
+            return
+        fields = " ".join(f"s{n}: indicator(id: $id{n}) {{ id confidence }}" for n in range(len(missing)))
+        params = ", ".join(f"$id{n}: String!" for n in range(len(missing)))
+        variables = {f"id{n}": value for n, value in enumerate(missing)}
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(
+                client, base_url, headers, f"query SourceConfidence({params}) {{ {fields} }}", variables
+            )
+        for n, source in enumerate(missing):
+            node = None if err else (data or {}).get(f"s{n}")
+            value = node.get("confidence") if isinstance(node, dict) else None
+            known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
+
     async def create_opencti_indicators_from_collected(
         items: Any = None,
         pattern_type: str = "",
+        confidence: int | None = None,
         x_opencti_score: int | None = None,
         x_opencti_detection: bool | None = None,
         x_opencti_main_observable_type: str = "",
@@ -3793,8 +3818,15 @@ def register_knowledge(
         ``mode="create"`` creates one indicator per item; ``mode="update"``
         patches the existing indicator(s) the item names in ``match_field``.
         ``field_map`` maps an indicator field (name, description, pattern,
-        pattern_type) to the item key holding it. Markings come from
+        pattern_type, confidence) to the item key holding it. Markings come from
         ``object_marking``, else from ``container_id``'s markings.
+
+        Confidence (#3366): an item's own value wins over ``confidence``; in
+        create mode, with neither, the indicator takes the minimum confidence
+        of the item's ``source_indicator_ids``, so a derived rule is never
+        stored more trusted than its sources (OpenCTI would otherwise default
+        it to the writing account's maximum). Update mode patches confidence
+        only when one is given.
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -3807,7 +3839,16 @@ def register_knowledge(
             return "Error: the collected list holds no item."
         if mode not in ("create", "update"):
             return "Error: mode is 'create' or 'update'."
-        fmap = {"name": "name", "description": "description", "pattern": "pattern", "pattern_type": "pattern_type"}
+        call_confidence, problem = confidence_value(confidence)
+        if problem:
+            return f"Error: {problem}. Nothing was written."
+        fmap = {
+            "name": "name",
+            "description": "description",
+            "pattern": "pattern",
+            "pattern_type": "pattern_type",
+            "confidence": "confidence",
+        }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
         markings = list(object_marking or [])
         if not markings and container_id:
@@ -3816,7 +3857,15 @@ def register_knowledge(
                 return err
         lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        source_confidence: dict[str, int | None] = {}
         for index, item in enumerate(records):
+            item_confidence, problem = confidence_value(item.get(fmap["confidence"]))
+            if problem:
+                counts["failed"] += 1
+                lines.append(f"[{index}] failed: {problem}")
+                continue
+            item_confidence = call_confidence if item_confidence is None else item_confidence
+            confidence_note = "" if item_confidence is None else f"confidence {item_confidence}"
             name = text_field(item, fmap["name"])
             description = text_field(item, fmap["description"])
             pattern = text_field(item, fmap["pattern"])
@@ -3827,11 +3876,23 @@ def register_knowledge(
                     counts["failed"] += 1
                     lines.append(f"[{index}] failed: no {'pattern' if not pattern else 'pattern_type'} on the item")
                     continue
+                if item_confidence is None:
+                    sources = match_targets(item.get("source_indicator_ids"))
+                    await _source_confidences(sources, source_confidence)
+                    read = [
+                        source_confidence[s] for s in dict.fromkeys(sources) if source_confidence.get(s) is not None
+                    ]
+                    if read:
+                        item_confidence = min(v for v in read if v is not None)
+                        confidence_note = f"confidence {item_confidence} (inherited, min of {len(read)} sources)"
+                    else:
+                        confidence_note = "confidence unset (OpenCTI default)"
                 answer = await create_opencti_indicator(
                     name=name,
                     pattern=pattern,
                     pattern_type=ptype,
                     description=description,
+                    confidence=item_confidence,
                     x_opencti_score=x_opencti_score,
                     x_opencti_detection=x_opencti_detection,
                     x_opencti_main_observable_type=x_opencti_main_observable_type,
@@ -3843,7 +3904,7 @@ def register_knowledge(
                     lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
                     continue
                 counts["created"] += 1
-                lines.append(f"[{index}] created {created_id}; pattern sha256 {digest}")
+                lines.append(f"[{index}] created {created_id}; {confidence_note}; pattern sha256 {digest}")
                 continue
             targets = match_targets(item.get(match_field))
             if not targets:
@@ -3852,7 +3913,10 @@ def register_knowledge(
                 continue
             for target in targets:
                 outcomes: list[str] = []
-                for field, value in (("name", name), ("description", description), ("pattern", pattern)):
+                patches = [("name", name), ("description", description), ("pattern", pattern)]
+                if item_confidence is not None:
+                    patches.append(("confidence", str(item_confidence)))
+                for field, value in patches:
                     if not value:
                         continue
                     answer = await update_opencti_field(entity_id=target, key=field, value=value)
@@ -3873,7 +3937,8 @@ def register_knowledge(
                     continue
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
-                lines.append(f"[{index}] {state} {target}; pattern sha256 {digest}")
+                note = f"; {confidence_note}" if confidence_note else ""
+                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}")
         lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
         return "\n".join(lines)
 
@@ -7143,6 +7208,10 @@ def register_knowledge(
                         "type": "string",
                         "description": "Pattern language for every item (else the item's pattern_type).",
                         "default": "",
+                    },
+                    "confidence": {
+                        "type": "integer",
+                        "description": "Confidence 0-100; an item's confidence wins. Unset: min of the item's source_indicator_ids.",
                     },
                     "x_opencti_score": {"type": "integer", "description": "OpenCTI score 0-100."},
                     "x_opencti_detection": {"type": "boolean", "description": "Flag as detection rules."},

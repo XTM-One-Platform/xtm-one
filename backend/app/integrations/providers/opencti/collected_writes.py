@@ -62,6 +62,29 @@ def text_field(item: dict[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def confidence_value(value: Any) -> tuple[int | None, str | None]:
+    """An OpenCTI confidence (0-100) read from a call argument or an item, or why it is refused.
+
+    ``None`` and ``""`` mean unset. An integer, or a string holding one, is
+    taken when it lies in 0-100; anything else (a bool, a float with a
+    fraction, text) is refused with the reason.
+    """
+    if value is None or value == "":
+        return None, None
+    if isinstance(value, bool):
+        return None, f"confidence must be an integer from 0 to 100, got {value!r}"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, str):
+        try:
+            value = int(value.strip())
+        except ValueError:
+            return None, f"confidence must be an integer from 0 to 100, got {value!r}"
+    if not isinstance(value, int) or not 0 <= value <= 100:
+        return None, f"confidence must be an integer from 0 to 100, got {value!r}"
+    return value, None
+
+
 def pattern_digest(pattern: str) -> str:
     """The sha256 prefix the receipt shows for a written pattern."""
     return hashlib.sha256((pattern or "").encode("utf-8")).hexdigest()[:12]
