@@ -421,7 +421,9 @@ class AssignmentAdapter(OrchestrationAdapter):
 
         from app.services.orchestration_adapters.sub_agent import (
             _end_hand_back,
+            _give_stop_gap_back,
             _raise_attempt_bound,
+            _stop_gap_since,
             _taken_back_on_its_word,
         )
 
@@ -436,6 +438,11 @@ class AssignmentAdapter(OrchestrationAdapter):
         # bound a new run gets, so the engine does not dead-letter a run that
         # progressed between its losses at its fourth.
         await _raise_attempt_bound(ctx, execution)
+        # A take-back on its worker's word costs the run the time from its
+        # worker's last heartbeat to this claim: given back to its deadline,
+        # within one more budget (#3378). A hand-back's deferral already
+        # moved the deadline; a loss without a word is not credited.
+        stop_credit = await _give_stop_gap_back(ctx, execution, since=_stop_gap_since(execution))
         # Handed back by a stopping worker (as a background task):
         # the deferral's record only carried the attempt and runnable
         # budget over to this claim. It is no AI hold, so it ends here, before
@@ -493,6 +500,8 @@ class AssignmentAdapter(OrchestrationAdapter):
                     deadline_at=getattr(execution, "deadline_at", None),
                     attempt=getattr(execution, "attempt_count", None),
                     taken_back_on_its_word=taken_back_on_its_word,
+                    # Only a claim after a graceful stop carries one.
+                    **({"stop_credit": stop_credit} if stop_credit[0] > 0 else {}),
                 )
         finally:
             reset_posting_assignment(posting_token)

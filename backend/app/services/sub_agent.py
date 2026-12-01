@@ -2220,18 +2220,42 @@ async def cancel_sub_agent_tasks_for_scope(
 
 
 #: Why a background task that never started stopped with the run that spawned it.
-PARENT_ENDED_TASK_REASON = "Cancelled: the run that spawned it ended before it started."
+PARENT_ENDED_TASK_REASON = "Cancelled: the run that spawned it ended before it ran."
+
+#: The parent run statuses whose waiting background tasks are never claimed again (#3378): nobody collects them.
+PARENT_GONE_STATUSES = frozenset({"failed", "cancelled"})
+
+
+async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, parent_status: str) -> str:
+    """Cancel *task*, claimed while its parent run is ``failed`` or ``cancelled`` (#3378); the reason.
+
+    The claim-time twin of :func:`cancel_unstarted_tasks_of_ended_run` for a task the parent's ending
+    did not reach (re-queued after it, or its parent ended on a path that does not sweep its tasks):
+    the task ends ``cancelled``, its delivery suppressed and its delegation row concluded. Its
+    execution is left to the caller, which ends it. Commits.
+    """
+    reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
+    _mark_task_cancelled(task, now=datetime.now(UTC), error=reason)
+    _record_no_turn_ledger(task)
+    await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
+    await db.commit()
+    logger.info("Background task %s not run: its parent run is %s", task.id, parent_status)
+    return reason
 
 
 async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uuid.UUID) -> list[str]:
-    """Cancel the background tasks *run_id* spawned that no worker ever started.
+    """Cancel the background tasks *run_id* spawned that are waiting in the queue.
 
     A run that ends (its final answer, its deadline) leaves nobody to collect a
     task still waiting in the queue: started later, its result would have no
-    consumer. Each such task ends ``cancelled`` with
-    :data:`PARENT_ENDED_TASK_REASON`, its delivery suppressed, its execution
-    cancelled and its delegation row concluded. A task already running keeps
-    running and delivers as it always did. Commits; returns the cancelled ids.
+    consumer. That covers a task no worker ever started and one an earlier
+    attempt started that waits to run again after a hand-back or a lost worker
+    (``pending`` again, its ``started_at`` set, #3378): re-run after its parent
+    ended, it would work for nobody on what is left of its deadline. Each such
+    task ends ``cancelled`` with :data:`PARENT_ENDED_TASK_REASON`, its delivery
+    suppressed, its execution cancelled and its delegation row concluded. A
+    task a worker is running keeps running and delivers as it always did.
+    Commits; returns the cancelled ids.
     """
     from app.models.orchestration import TERMINAL_EXECUTION_STATES
     from app.services.orchestration_engine import cancel_execution, get_execution_by_dedup_key
@@ -2242,7 +2266,6 @@ async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uu
                 select(SubAgentTask)
                 .where(
                     SubAgentTask.status == "pending",
-                    SubAgentTask.started_at.is_(None),
                     SubAgentTask.metadata_json["parent_run_id"].astext == str(run_id),
                 )
                 .order_by(SubAgentTask.id)

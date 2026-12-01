@@ -53,6 +53,24 @@ signal. Before it, the hook lets the Video Studio renders past half their
 frames finish, within `VIDEO_STUDIO_RENDER_DRAIN_SECONDS` and the pod's
 termination grace (`render_process.finish_before_stop`).
 
+A graceful stop costs the work no deadline. A hand-back's deferral keeps the
+runnable time it had left; a take-back on its worker's word (`OWNER_GONE_STATE`
+with `lease_expired.last_heartbeat_at`) is given the time from that last
+heartbeat to the next claim back on `deadline_at` by the assignment and
+sub-agent adapters (`_give_stop_gap_back`, through `give_deadline_back`):
+capped at one more `start_budget_seconds` past the deadline it had first,
+never twice for the same stop (`payload['resume_credited_stop']`), never for a
+loss without a word. An assignment run keeps the sum on
+`trigger_context['resume_credit']`. A run that worked in an earlier attempt
+and still meets its deadline fails with "Assignment run lost its deadline to
+restarts" (its resumes, tool calls and the time given back), never "before
+any model output" or "before it could run"; its `run.failed` event carries
+`lost_to_restarts`, `partial`, `resumes` and `completed_calls`, and it is
+queued once more with a fresh budget (`requeued_after_restarts`, once per
+trigger; a work item run is dispatched again by its inbox instead). A
+background task whose parent run has ended is cancelled, not run again after
+a hand-back (`cancel_task_of_gone_parent`).
+
 An adapter may declare that its executions keep their slot through a
 hand-over (`OrchestrationAdapter.keeps_slot_through`): its claims
 record when each first took a slot (`payload['slot_since']`), a running

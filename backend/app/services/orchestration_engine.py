@@ -784,14 +784,16 @@ async def give_deadline_back(
     seconds: float | None = None,
     until: datetime | None = None,
     most_seconds: float,
+    payload_update: dict[str, object] | None = None,
 ) -> tuple[datetime | None, float]:
     """Give a running execution time back, as its lease owner: its deadline moved out by *seconds*, or out to *until*.
 
     For time the work did not spend on itself (a worker stopped under it, a relaunch) or that its measured pace says
     it needs. Never in, and never past *most_seconds* after the deadline it had before the first time it was given
     some back (kept in its payload, :data:`DEADLINE_FIRST_KEY`): an execution handed on forever never runs forever.
-    Answers ``(the deadline now, the seconds given back by this call)``. ``LeaseLostError`` once the execution is
-    not this worker's. Flushes; the caller commits.
+    *payload_update* is merged into its payload under the same lock, whether or not time was given (what the
+    caller credited, so it never credits it twice). Answers ``(the deadline now, the seconds given back by this
+    call)``. ``LeaseLostError`` once the execution is not this worker's. Flushes; the caller commits.
     """
     now = datetime.now(UTC)
     execution = await _locked_get(db, execution_id)
@@ -800,8 +802,11 @@ async def give_deadline_back(
     _require_owner(execution, worker_id, require_lease=True)
     if execution.state != "running":
         raise LeaseLostError(f"Execution {execution_id} is {execution.state}")
+    if payload_update:
+        execution.payload = {**(execution.payload or {}), **payload_update}
     current = execution.deadline_at
     if current is None:
+        await db.flush()
         return None, 0.0
     if current.tzinfo is None:
         current = current.replace(tzinfo=UTC)
@@ -810,6 +815,7 @@ async def give_deadline_back(
     target = until if until is not None else current + timedelta(seconds=max(0.0, float(seconds or 0.0)))
     target = min(target, first + timedelta(seconds=max(0.0, most_seconds)))
     if target <= current:
+        await db.flush()
         return current, 0.0
     payload.setdefault(DEADLINE_FIRST_KEY, first.isoformat())
     execution.payload = payload
