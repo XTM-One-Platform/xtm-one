@@ -1034,6 +1034,7 @@ async def record_ctem_case_validation(
             run_order=body.run_order,
             evidence_type=body.evidence_type,
             actor=str(user.id),
+            actor_kind="user",
             events=pending,
         )
     except rules.CaseRuleError as exc:

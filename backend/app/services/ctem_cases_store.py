@@ -709,7 +709,7 @@ CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
 async def cancel_on_close(
     db: AsyncSession, case: CtemCase, *, state: str, actor: str, actor_kind: str, now: datetime
 ) -> int:
-    """Cancel the open work items and armed timers of a case a person or an agent just closed (#2494).
+    """Cancel the open work items and armed timers of a case a person, an agent or the loop just closed (#2494, #3337).
 
     A closed case waits on nobody: its pending gates leave the bell and its loop
     items and reminders stop, as a delete and a retired-asset resolve already do
@@ -720,7 +720,13 @@ async def cancel_on_close(
     """
     from app.services.ctem_case_delete import cancel_case_work
 
-    who = f"a person ({actor})" if actor_kind == "user" else f"{actor_kind} {actor}"
+    if actor_kind == "user":
+        who = f"a person ({actor})"
+    elif actor_kind == "system":
+        # The loop's own close (a rescan at source, a passing validation, #3337).
+        who = "the platform"
+    else:
+        who = f"{actor_kind} {actor}"
     items, _ = await cancel_case_work(
         db,
         case,
