@@ -249,6 +249,7 @@ backend/
 │   │   ├── failure_causes.py ← The single "why did this agent run fail" classifier: `classify_run_failure(exc, ctx)` returns a `FailureCause` plus its determination (`structural` / `heuristic` / `unattributed`), persisted on `assignment_runs` and `llm_traces`, handed to the quota credit-back and reported per cause by Settings → Quotas
 │   │   ├── file_storage.py  ← S3/MinIO file storage (upload, download, presigned URLs)
 │   │   ├── web_fetch.py     ← Shared web fetching and HTML-to-text extraction
+│   │   ├── widget_mcp_servers.py ← The MCP servers a public widget visitor may have the agent call: only credential-free ones the owner allowed
 │   │   ├── browser_tool.py  ← Playwright headless browser automation
 │   │   ├── event_bus.py     ← In-process event bus (publish/subscribe)
 │   │   ├── hybrid_search.py ← Hybrid vector + full-text search for RAG

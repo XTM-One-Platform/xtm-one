@@ -464,6 +464,10 @@ def _public_tools_allowed(agent: Agent) -> bool:
 
     The config is read defensively — any missing key, wrong type, or
     non-``True`` value resolves to ``False``.
+
+    Without it, the MCP servers the owner allowed on the widget one by one
+    (``Agent.web_mcp_server_ids``) still load when they hold no credential
+    (``services/widget_mcp_servers.py``).
     """
     config = agent.channel_config
     if not isinstance(config, dict):
@@ -2073,7 +2077,9 @@ async def _run_public_agent_turn(
     from app.llm.router import get_llm_for_user
     from app.models.knowledge_base import KnowledgeBase
     from app.models.mcp_server import MCPServer
+    from app.services.builtin_tools.loaders import scoped_mcp_tools
     from app.services.vault import SecretUnavailableError
+    from app.services.widget_mcp_servers import widget_server_ids_to_load
     from app.tools.agent_loop import run_agent_loop
     from app.tools.base import (
         CallableToolExecutor,
@@ -2289,8 +2295,18 @@ async def _run_public_agent_turn(
         if integ_defs:
             composite.add_tools(integ_defs, integ_exec)
 
-    # MCP tools (batch-fetch to avoid N+1) — same explicit opt-in (SEC-1)
-    mcp_ids = (agent.mcp_server_ids or []) if allow_tools else []
+    # MCP tools (batch-fetch to avoid N+1) — every server with the explicit
+    # opt-in (SEC-1); without it, only the servers the owner allowed on the
+    # widget one by one that hold no credential (``widget_mcp_servers``).
+    try:
+        mcp_ids = (
+            list(agent.mcp_server_ids or [])
+            if allow_tools
+            else await widget_server_ids_to_load(db, agent)
+        )
+    except Exception as e:
+        mcp_ids = []
+        logger.warning("Could not read the widget's MCP servers: %s", format_exception_message(e))
     if mcp_ids:
         try:
             # A binary result belongs to the widget conversation and to no
@@ -2298,7 +2314,7 @@ async def _run_public_agent_turn(
             mcp_manager = MCPManager(
                 artifact_scope=MCPArtifactScope(conversation_id=session_id)
             )
-            mcp_uuids = [uuid.UUID(m) for m in mcp_ids]
+            mcp_uuids = [uuid.UUID(str(m)) for m in mcp_ids]
             r = await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_uuids)))
             for srv in r.scalars():
                 if srv.enabled:
@@ -2309,6 +2325,8 @@ async def _run_public_agent_turn(
                         # this server is left out, the others still load.
                         continue
                     tools = await mcp_manager.connect_server(runtime)
+                    # The agent's own tool scope on this server holds here too.
+                    tools = scoped_mcp_tools(tools, agent.mcp_allowed_tools, str(srv.id))
                     composite.add_tools(tools, mcp_manager)
             # Reads the resource links those tools return.
             composite.add_tools(mcp_manager.resource_tools(), mcp_manager)

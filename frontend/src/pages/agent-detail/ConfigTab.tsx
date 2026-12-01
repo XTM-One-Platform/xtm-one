@@ -1164,6 +1164,22 @@ export function ConfigTab({
     );
   };
 
+  const handleWebMcpServerToggle = (serverId: string, enabled: boolean) => {
+    const current = agent.web_mcp_server_ids ?? [];
+    update.mutate(
+      {
+        id: agent.id,
+        web_mcp_server_ids: enabled ? [...current.filter((id) => id !== serverId), serverId] : current.filter((id) => id !== serverId),
+      },
+      {
+        onSuccess: () => toast({
+          title: enabled ? t_i18n("MCP server allowed on the widget") : t_i18n("MCP server removed from the widget"),
+          variant: "success",
+        }),
+      },
+    );
+  };
+
   const handleSelfFanoutToggle = (enabled: boolean) => {
     update.mutate(
       { id: agent.id, allow_self_fanout: enabled },
@@ -1722,6 +1738,8 @@ export function ConfigTab({
           isAdmin={isAdmin}
           onWebToggle={handleWebToggle}
           onWebUploadsToggle={handleWebUploadsToggle}
+          widgetMcpServers={(mcpServers ?? []).filter((s) => (agent.mcp_server_ids ?? []).includes(s.id))}
+          onWebMcpServerToggle={handleWebMcpServerToggle}
           embedDialogOpen={embedDialogOpen}
           setEmbedDialogOpen={setEmbedDialogOpen}
           snippetCopied={snippetCopied}

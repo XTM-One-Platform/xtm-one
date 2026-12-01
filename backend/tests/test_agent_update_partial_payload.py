@@ -171,6 +171,7 @@ class _DummyAgent:
         self.web_enabled = False
         self.web_suggested_prompts = None
         self.web_uploads_enabled = False
+        self.web_mcp_server_ids = []
         self.web_token = None
 
     def prune_orphaned_integration_scopes(self):
@@ -751,3 +752,41 @@ def test_update_agent_refuses_an_unknown_model_source(value):
 
     with pytest.raises(ValidationError):
         UpdateAgentRequest(llm_model_source=value)
+
+
+@pytest.mark.asyncio
+async def test_update_agent_checks_the_widget_mcp_servers_against_the_saved_servers(monkeypatch):
+    """The servers allowed on the public widget are checked against the
+    agent's MCP servers as this same save leaves them (#3343)."""
+    from app.services import widget_mcp_servers
+
+    seen: dict = {}
+
+    async def _checked(_db, value, *, agent_mcp_server_ids):
+        seen["value"], seen["bound"] = list(value), list(agent_mcp_server_ids)
+        return ["checked"]
+
+    monkeypatch.setattr(widget_mcp_servers, "checked_widget_server_ids", _checked)
+    agent = _DummyAgent()
+    server_id = str(uuid.uuid4())
+
+    await _invoke_update(
+        monkeypatch,
+        UpdateAgentRequest(mcp_server_ids=[server_id], web_mcp_server_ids=[server_id]),
+        agent=agent,
+    )
+
+    assert seen == {"value": [server_id], "bound": [server_id]}
+    assert agent.web_mcp_server_ids == ["checked"]
+
+
+@pytest.mark.asyncio
+async def test_update_agent_taking_a_server_off_takes_it_off_the_widget(monkeypatch):
+    agent = _DummyAgent()
+    kept, removed = str(uuid.uuid4()), str(uuid.uuid4())
+    agent.mcp_server_ids = [kept, removed]
+    agent.web_mcp_server_ids = [kept, removed]
+
+    await _invoke_update(monkeypatch, UpdateAgentRequest(mcp_server_ids=[kept]), agent=agent)
+
+    assert agent.web_mcp_server_ids == [kept]

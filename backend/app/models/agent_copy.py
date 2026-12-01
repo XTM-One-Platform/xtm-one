@@ -231,6 +231,7 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "enabled": "A freshly created copy starts enabled (the model default).",
         "web_enabled": "Public web exposure must be re-enabled explicitly on the copy.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly on the copy.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly on the copy.",
         "web_token": (
             "Live credential in public embed URLs — regenerated when web exposure "
             "is enabled on the copy."
@@ -453,6 +454,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "enabled": "An imported agent starts enabled (the model default).",
         "web_enabled": "Public web exposure must be enabled explicitly.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly.",
         "web_token": "Live credential in public embed URLs — never exported.",
         "template_slug": (
             "Names an AgentTemplate of the source instance; the create path "
@@ -822,6 +824,7 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         # --- Public exposure ---
         "web_enabled": "Public web exposure must be enabled explicitly on the clone.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly on the clone.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly on the clone.",
         "web_token": "Live credential in public embed URLs - never copied.",
         # --- Channels: the publisher's bots ---
         "channel_config": (
