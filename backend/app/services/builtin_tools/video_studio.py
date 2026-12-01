@@ -5684,7 +5684,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "finding only a shot made again with a flat screen fixes - a flat one seen at an angle is drawn in its "
         "perspective, never a finding -, and an insert running past its clip's loop seam (extend_mode loop) says "
         "where the seam falls]): "
-        "title {title, subtitle?, kicker?, duration, style aurora|minimal|spotlight|split}; "
+        "title {title, subtitle?, kicker?, duration, style aurora|minimal|spotlight|split|brand}; "
         "statement {lines [1-4 short lines, revealed one after the other], kicker?, figure? (a number counted up: "
         "'6,000+'), secondary? [smaller lines: a proof point, a translation], chips? [pill labels], reveal "
         "lines|words|together, align center|left, duration, show_logo?, backdrop? {clip_id (an AI shot), file_id "

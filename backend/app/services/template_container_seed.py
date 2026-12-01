@@ -946,7 +946,8 @@ _FILIGRAN_VIDEO_GUIDANCE = (
     "capability works and what it gives in one or two sentences, never what is clicked or written on screen; name "
     "the product (OpenCTI, OpenAEV, XTM One) the first time it appears and an entity twice at most in the whole "
     "video. One callout per scene at most, the capability's name only; a lower third names a screen, never repeats "
-    "the narration."
+    "the narration. The opening and closing cards are the brand card (style brand): the logo large, the brand's "
+    "tiles drifting around the words; give them a short title with one *accent* word and leave the design to it."
 )
 _THREAD_VIDEO_GUIDANCE = (
     "A THREAD video is played on stage and shared after the conference: a teaser, a session opener, a product "
@@ -957,8 +958,9 @@ _THREAD_VIDEO_GUIDANCE = (
 )
 _XTM_ONE_VIDEO_GUIDANCE = (
     "An XTM One video walks a colleague through a workflow of the platform: one goal, the steps in the order "
-    "they are done, a narration that says why each step matters. Open on the title card the template adds; "
-    "close on your own outro card when there is a next step to give."
+    "they are done, a narration that says why each step matters. Open on the title card the template adds (the "
+    "brand card: the logo large, the brand's tiles drifting around a short title with one *accent* word); close on "
+    "your own outro card when there is a next step to give."
 )
 
 # The Filigran videos keep the design-system palette the brand deck wore until
@@ -1093,7 +1095,8 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "scene_defaults": {
                         # Centred on the aurora: set left, the block leaves the right half of the frame empty.
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        # The brand card: the logo at a fifth of the frame, the brand's tiles drifting around the words.
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": {
                             **_RECORDING_LOOK,
                             # Still unless a scene asks for a detail, and then a calm, shallow move.
@@ -1101,7 +1104,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         },
                         "slide": {"motion": "ken_burns"},
                         "image": {"motion": "ken_burns"},
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "overlay_defaults": {"callout": {"style": "glass", "duration": 3.0}, "badge": {"style": "accent"}},
                     # The card's logo spells Filigran: no kicker says it again.
@@ -1245,9 +1248,9 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         },
                     },
                     "scene_defaults": {
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": _RECORDING_LOOK,
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "intro": {"required": True, "scene": {"duration": 3.4}},
                     "brand_name": "XTM One",
@@ -1358,13 +1361,13 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "scene_defaults": {
                         "statement": _STATEMENT_LOOK,
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": _RECORDING_LOOK,
                         "clip": {"fit": "cover"},
                         "image": {"motion": "ken_burns"},
                         "figure": {"perspective": "tilt"},
                         "motion": {"duration": 4.5},
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "overlay_defaults": {"badge": {"style": "accent"}, "lower_third": {"style": "glass"}},
                     # A true opening and closing: centred cards with the logo; the watermark waits for the content.

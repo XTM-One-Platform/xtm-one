@@ -157,6 +157,12 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .card { position: absolute; display: flex; flex-direction: column; justify-content: center; }
 .card .logo { height: 50px; width: auto; max-width: 46%; margin-bottom: 42px; object-fit: contain; object-position: left center; align-self: flex-start; }
 .card.center .logo { align-self: center; object-position: center; }
+/* The brand card's logo: sized on the frame's width by buildCard, never the 50 px line above. */
+.card .logo.big { height: auto; max-width: none; margin-bottom: 56px; }
+.bsweep { position: absolute; top: -20%; bottom: -20%; width: 46%; pointer-events: none; mix-blend-mode: screen;
+  background: linear-gradient(105deg, transparent 0%, rgba(255,255,255,.07) 46%, rgba(255,255,255,.13) 50%, rgba(255,255,255,.07) 54%, transparent 100%); }
+.blayer { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
+.bframe { position: absolute; border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; will-change: transform, opacity; }
 .kicker { font: 700 22px var(--heading-font); letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin-bottom: 26px; }
 .title { font-family: var(--heading-font); font-weight: 800; letter-spacing: -.035em; line-height: 1.02; color: var(--fg); text-wrap: balance; }
 .title .w { display: inline-block; white-space: pre; will-change: transform, opacity, filter; }
@@ -1600,10 +1606,66 @@ function buildRecording(layer, sc) {
   };
 }
 
+// The brand card's depth: three layers of the template's series colours around the words, each drifting at its own
+// speed (a slow parallax), the far one large soft tiles, the middle one outlined squares, the near one small bright
+// tiles; then a light crossing the whole card. Laid out of the words' column: never over them.
+function buildBrandLayers(layer, sc, center) {
+  const series = (S.doc.theme.series || []).length ? S.doc.theme.series : [S.doc.theme.accent, S.doc.theme.accent_2];
+  const next = seeded(sc.start + 3.17);
+  const unit = Math.min(S.W, S.H);
+  const portrait = S.H > S.W;
+  // The words' column, in shares of the frame: nothing is laid inside it.
+  const free = (x, y, w, h) => {
+    const cx = x + w / 2, cy = y + h / 2;
+    if (center) return !(cx > 0.16 && cx < 0.84 && cy > (portrait ? 0.24 : 0.14) && cy < (portrait ? 0.76 : 0.86));
+    return !(cx < 0.66 && cy > 0.12 && cy < 0.88);
+  };
+  const depths = [
+    { kind: 'tile', count: 16, size: [0.05, 0.11], alpha: [0.18, 0.34], speed: 0.35, delay: 0.0 },
+    { kind: 'frame', count: 7, size: [0.06, 0.12], alpha: [0.45, 0.7], speed: 0.7, delay: 0.25 },
+    { kind: 'tile', count: 9, size: [0.018, 0.04], alpha: [0.7, 0.95], speed: 1.25, delay: 0.45 },
+  ];
+  const layers = [];
+  for (const d of depths) {
+    const host = el('div', 'blayer', layer);
+    const items = [];
+    for (let i = 0, tries = 0; i < d.count && tries < d.count * 30; tries++) {
+      const side = lerp(d.size[0], d.size[1], next()) * unit;
+      const x = next(), y = next();
+      if (!free(x, y, side / S.W, side / S.H) || x * S.W + side > S.W || y * S.H + side > S.H) continue;
+      i++;
+      const node = el('div', d.kind === 'frame' ? 'bframe' : 'tile', host);
+      Object.assign(node.style, { left: x * S.W + 'px', top: y * S.H + 'px', width: side + 'px', height: side + 'px' });
+      if (d.kind === 'tile') node.style.backgroundColor = series[Math.floor(next() * series.length)];
+      items.push({ node, alpha: lerp(d.alpha[0], d.alpha[1], next()), delay: d.delay + 0.5 * next(), phase: next() * 6.283 });
+    }
+    layers.push({ host, items, speed: d.speed });
+  }
+  const sweep = el('div', 'bsweep', layer);
+  const length = Math.max(sc.end - sc.start, 0.1);
+  return (t) => {
+    for (const l of layers) {
+      // A slow drift, faster the nearer the layer: the depth the eye reads.
+      const dx = -l.speed * unit * 0.045 * (t / length), dy = l.speed * unit * 0.012 * Math.sin(t * 0.6);
+      l.host.style.transform = `translate(${dx}px, ${dy}px)`;
+      for (const q of l.items) {
+        const e = out3(prog(t, q.delay, 0.7));
+        q.node.style.opacity = String(q.alpha * e * (0.85 + 0.15 * Math.sin(t * 1.1 + q.phase)));
+        q.node.style.transform = `scale(${0.4 + 0.6 * e}) rotate(${(1 - e) * 18}deg)`;
+      }
+    }
+    const s = prog(t, 0.35, Math.max(length * 0.55, 1.2));
+    sweep.style.opacity = s > 0 && s < 1 ? '1' : '0';
+    sweep.style.left = lerp(-50, 110, inOut(s)) + '%';
+  };
+}
+
 function buildCard(layer, sc) {
   const center = sc.type === 'outro' || sc.align !== 'left';
   const update = buildBackground(layer, sc.style === 'minimal' ? 'solid' : S.doc.theme.background_style, sc.start,
     center ? 'center' : 'start');
+  const brandCard = sc.style === 'brand';
+  const layers = brandCard ? buildBrandLayers(layer, sc, center) : null;
   const card = el('div', 'card' + (center ? ' center' : ''), layer);
   const marginX = S.W * (center ? 0.1 : 0.09);
   Object.assign(card.style, { left: marginX + 'px', right: marginX + 'px' });
@@ -1619,7 +1681,11 @@ function buildCard(layer, sc) {
     Object.assign(panel.style, { position: 'absolute', left: 0, top: 0, bottom: 0, width: '0.9%', background: 'linear-gradient(var(--grad-from), var(--grad-to))' });
   }
   let logo = null;
-  if (sc.show_logo && S.doc.theme.logo) { logo = el('img', 'logo', card); logo.dataset.brand = 'logo'; setAsset(logo, 'logo'); }
+  if (sc.show_logo && S.doc.theme.logo) {
+    logo = el('img', brandCard ? 'logo big' : 'logo', card); logo.dataset.brand = 'logo'; setAsset(logo, 'logo');
+    // The brand card's logo: a fifth of a landscape frame's width, a third of a portrait one's.
+    if (brandCard) logo.style.width = Math.round(S.W * (S.H > S.W ? 0.36 : 0.2)) + 'px';
+  }
   let kicker = null;
   if (sc.kicker) { kicker = el('div', 'kicker', card); kicker.textContent = sc.kicker; }
   const mo = MO(), T = mo.time, ti = mo.title, cm = mo.card;
@@ -1647,6 +1713,7 @@ function buildCard(layer, sc) {
   const grads = [...title.querySelectorAll('.grad')];
   const draw = (t) => {
     update(t);
+    if (layers) layers(t);
     const life = clamp(t / Math.max(sc.end - sc.start, 0.1), 0, 1);
     card.style.transform = `scale(${fit * (1 + cm.drift * life)})`;
     if (logo) drawLogo(logo, cm.logo, prog(t, 0.05 * T, logoSeconds), E, P);
@@ -1665,7 +1732,7 @@ function buildCard(layer, sc) {
       cta.style.transform = cm.cta === 'rise' ? `translateY(${(1 - E(p)) * 24}px)` : `translateY(${(1 - P(p)) * 24}px) scale(${pulse})`;
     }
     if (url) { const p = E(prog(t, after + 0.6 * T, 0.5 * T)); url.style.opacity = String(p); }
-    if (cm.accent === 'sweep') for (const g of grads) sweepGradient(g, t - after - 0.2 * T);
+    if (cm.accent === 'sweep' || brandCard) for (const g of grads) sweepGradient(g, t - after - 0.2 * T);
     updateOverlays(overlays, t, null, null);
   };
   // When the last block is fully in: the check measures what is left to read it.
