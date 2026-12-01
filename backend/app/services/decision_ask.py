@@ -159,6 +159,85 @@ def unreadable_reasons(text: str) -> list[str]:
     ]
 
 
+def _option_text(option: dict[str, Any]) -> str:
+    return f"{option.get('label') or ''} {option.get('effect') or ''}"
+
+
+def keep_composed_ask_readable(composed: Any, written: Any) -> tuple[Any, list[str]]:
+    """*composed* without the platform text a person cannot read, and one warning per text removed (#3262).
+
+    *written* is the ask the agent gave, already refused by :func:`normalize_ask`
+    when its own text is unreadable; *composed* is that ask after the platform
+    completed it (a CTEM gate's version match, assets or scenario lines). What the
+    readability rule finds in *composed* is a platform line, which the agent cannot
+    fix: a context line is left off the card and off its full context, a question
+    goes back to the agent's, an option text to the agent's option of the same key
+    or the option is dropped. Never an unreadable card stored silently. Pure.
+    """
+    if not isinstance(composed, dict) or composed is written:
+        return composed, []
+    out = dict(composed)
+    given = written if isinstance(written, dict) else {}
+    warnings: list[str] = []
+
+    def _said(where: str, text: str, reasons: list[str], fix: str) -> None:
+        warnings.append(
+            f"A line the platform added to ask.{where} held {'; '.join(reasons)}; it was {fix} so the card stays "
+            f"readable: '{fit(text, 80)}'"
+        )
+
+    question = str(out.get("question") or "")
+    reasons = unreadable_reasons(question)
+    if reasons and given.get("question"):
+        _said("question", question, reasons, "replaced by the question you wrote")
+        out["question"] = given["question"]
+    context = str(out.get("context") or "")
+    removed: set[str] = set()
+    if context:
+        kept: list[str] = []
+        for line in context.splitlines():
+            found = unreadable_reasons(line)
+            if found:
+                _said("context", line, found, "left off the card")
+                removed.add(line.strip())
+            else:
+                kept.append(line)
+        if len(kept) != len(context.splitlines()):
+            joined = "\n".join(kept).strip()
+            if joined:
+                out["context"] = joined
+            else:
+                out.pop("context", None)
+    full = str(out.get(FULL_CONTEXT_FIELD) or "")
+    if full and removed:
+        # The same lines go from the text the reader opens under "Full context" (#2800).
+        readable_full = "\n".join(line for line in full.splitlines() if line.strip() not in removed).strip()
+        out = with_full_context(out, readable_full)
+    options = out.get("options")
+    if isinstance(options, list):
+        theirs = {str(o.get("key")): o for o in given.get("options") or [] if isinstance(o, dict)}
+        kept_options: list[Any] = []
+        for option in options:
+            if not isinstance(option, dict):
+                kept_options.append(option)
+                continue
+            found = unreadable_reasons(_option_text(option))
+            if not found:
+                kept_options.append(option)
+                continue
+            own = theirs.get(str(option.get("key")))
+            if own is not None and not unreadable_reasons(_option_text(own)):
+                _said("options", _option_text(option), found, "replaced by the option you wrote")
+                kept_options.append({**option, "label": own.get("label"), "effect": own.get("effect")})
+            else:
+                _said("options", _option_text(option), found, "dropped")
+        out["options"] = kept_options
+        keys = {str(o.get("key")) for o in kept_options if isinstance(o, dict)}
+        if out.get("recommendation") is not None and str(out["recommendation"]) not in keys:
+            out.pop("recommendation", None)
+    return out, warnings
+
+
 def _refuse_unreadable(field: str, text: str) -> None:
     reasons = unreadable_reasons(text)
     if reasons:

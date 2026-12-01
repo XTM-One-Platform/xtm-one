@@ -2351,7 +2351,13 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
+        from app.services.decision_ask import keep_composed_ask_readable
+
+        written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -3093,10 +3099,14 @@ async def update_work_item(
                 item.claimed_by_run_id = None
                 item.claimed_at = None
         if ask is not None:
+            from app.services.decision_ask import keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:

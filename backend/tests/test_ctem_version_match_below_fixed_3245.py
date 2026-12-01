@@ -66,7 +66,8 @@ def test_running_versions_below_the_fix_are_not_blind_without_an_affected_range(
 def test_a_conclusive_exposure_validation_is_named_as_proof() -> None:
     match = matching.version_match(_BELOW, product_label="Example NAS", fixed_version="24.09", validations=[_EXPOSURE])
     lines = matching.card_lines(match)
-    assert "Exposure proven: conclusive exposure validation openaev check-7 at 2026-11-30T20:00:00+00:00." in lines
+    # Named by product and day, never by its reference or stored timestamp (#3262).
+    assert "Exposure proven: conclusive exposure validation by OpenAEV on 30 Nov 2026." in lines
     assert _NOT_KNOWN not in _text(lines)
 
 
@@ -140,5 +141,5 @@ async def test_the_platform_completed_gate_card_states_the_proof(monkeypatch: py
     context = completed["context"]
     assert context.startswith("Version match: running 23.01 on 1 asset(s)")
     assert "Vulnerable by version: 3 asset(s) below the fixed version 24.09" in context
-    assert "Exposure proven: conclusive exposure validation openaev check-7" in context
+    assert "Exposure proven: conclusive exposure validation by OpenAEV on 30 Nov 2026." in context
     assert matching.BLIND_LEAD not in context and _NOT_KNOWN not in context
