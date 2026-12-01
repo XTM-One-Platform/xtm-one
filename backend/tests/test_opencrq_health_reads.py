@@ -163,7 +163,7 @@ def _runs_with(
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     def runs(i: dict[str, Any]) -> dict[str, Any]:
         if i["statuses"] == ["dlq"] and i["limit"] > 1:
-            return {"items": dead, "total": len(dead)}
+            return {"items": dead[i["offset"] : i["offset"] + i["limit"]], "total": len(dead)}
         if i["statuses"] == ["succeeded"]:
             return {"items": [], "total": succeeded_after.get(i["kinds"][0], 0)}
         return {"items": [], "total": 0}
@@ -210,6 +210,67 @@ async def test_every_dead_lettered_kind_superseded_counts_zero() -> None:
     assert "Dead-lettered kinds not superseded in 24 h: 0" in out
 
 
+async def test_every_page_of_dead_lettered_runs_is_read() -> None:
+    dead = [
+        {"kind": "crq-simulation", "status": "dlq", "finishedAt": "2026-12-01T18:00:00Z"}
+        for _ in range(health_reads._DLQ_PAGE)
+    ] + [{"kind": "opencti-deployment-stream", "status": "dlq", "finishedAt": "2026-12-01T19:20:00Z"}]
+    seen: list[dict[str, Any]] = []
+    runs = _runs_with(dead, {"crq-simulation": 1})
+
+    def tracked(i: dict[str, Any]) -> dict[str, Any]:
+        seen.append(i)
+        return runs(i)
+
+    out = await _call(
+        _Fake({"jobs.listAllRuns": tracked, "connectors.listConnectors": []}), "get_opencrq_platform_health"
+    )
+    pages = [i["offset"] for i in seen if i["statuses"] == ["dlq"] and i["limit"] > 1]
+    assert pages == [0, health_reads._DLQ_PAGE]
+    assert f"crq-simulation {health_reads._DLQ_PAGE} (" in out
+    assert "opencti-deployment-stream 1 (latest 2026-12-01T19:20, succeeded since: no)" in out
+    assert "Dead-lettered kinds not superseded in 24 h: 1" in out
+
+
+async def test_a_dead_letter_listing_cut_short_is_reported_incomplete() -> None:
+    first = [
+        {"kind": "crq-simulation", "status": "dlq", "finishedAt": "2026-12-01T18:00:00Z"}
+        for _ in range(health_reads._DLQ_PAGE)
+    ]
+
+    def runs(i: dict[str, Any]) -> dict[str, Any] | str:
+        if i["statuses"] == ["dlq"] and i["limit"] > 1:
+            return {"items": first, "total": 80} if i["offset"] == 0 else "502 bad gateway"
+        if i["statuses"] == ["succeeded"]:
+            return {"items": [], "total": 1}
+        return {"items": [], "total": 0}
+
+    out = await _call(_Fake({"jobs.listAllRuns": runs, "connectors.listConnectors": []}), "get_opencrq_platform_health")
+    assert (
+        "Dead-lettered kinds not superseded in 24 h: at least 0, incomplete "
+        "(page 2 of the dead-lettered runs: 502 bad gateway)" in out
+    )
+    assert "Dead-lettered kinds not superseded in 24 h: 0" not in out
+
+
+async def test_a_refused_recovery_read_is_not_a_confirmed_failure() -> None:
+    dead = [{"kind": "opencti-deployment-stream", "status": "dlq", "finishedAt": "2026-12-01T19:20:00Z"}]
+
+    def runs(i: dict[str, Any]) -> dict[str, Any] | str:
+        if i["statuses"] == ["dlq"] and i["limit"] > 1:
+            return {"items": dead, "total": 1}
+        if i["statuses"] == ["succeeded"]:
+            return "503 unavailable"
+        return {"items": [], "total": 0}
+
+    out = await _call(_Fake({"jobs.listAllRuns": runs, "connectors.listConnectors": []}), "get_opencrq_platform_health")
+    assert "opencti-deployment-stream 1 (succeeded since: 503 unavailable)" in out
+    assert (
+        "Dead-lettered kinds not superseded in 24 h: at least 0, incomplete "
+        "(recovery not read for opencti-deployment-stream)" in out
+    )
+
+
 def test_the_playbook_floors_the_error_ratio_and_skips_superseded_jobs() -> None:
     from app.services.health.check_reports import module_playbook
 
@@ -220,6 +281,7 @@ def test_the_playbook_floors_the_error_ratio_and_skips_superseded_jobs() -> None
     jobs = next(line for line in module_playbook("opencrq").splitlines() if line.startswith("| `jobs_state` |"))
     assert "Dead-lettered kinds not superseded in 24 h" in jobs
     assert "any kind not superseded in 24 h" in jobs
+    assert "incomplete" in jobs
 
 
 async def test_platform_health_answers_a_refusal_per_part() -> None:

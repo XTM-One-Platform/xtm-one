@@ -1155,7 +1155,7 @@ module's own objects, and generic integration health.
 | Check | Reads | Fail / warn (defaults) |
 |---|---|---|
 | `platform_version` | platform version vs the version XTM One supports (`SUPPORTED_MINIMUM`, below) | behind the supported range fail |
-| `jobs_state` | jobs failed or stuck, platform-wide; a dead-lettered kind a later succeeded run of the same kind supersedes is not counted (`get_opencrq_platform_health`, #3370) | any kind not superseded in 24 h warn, running over 6 h fail |
+| `jobs_state` | jobs failed or stuck, platform-wide; a dead-lettered kind a later succeeded run of the same kind supersedes is not counted (`get_opencrq_platform_health`, #3370; every page of the 24 h dead-lettered runs is read, up to 10 pages of 50, and a listing cut short or a recovery read refused answers "at least N, incomplete", so that part is not run) | any kind not superseded in 24 h warn, running over 6 h fail |
 | `crq_run_fresh` | CRQ run history: last successful run and its age | over 7 days warn, 30 days fail, none fail |
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
 | `data_completeness` | risk scenarios never scored, or scored before their inputs last changed | any warn, over 25% fail |

@@ -56,7 +56,7 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | Check | Read | Warn | Fail |
 |---|---|---|---|
 | `platform_version` | `get_opencrq_platform_version` vs the supported range | | behind the supported range |
-| `jobs_state` | `get_opencrq_platform_health`: the line "Dead-lettered kinds not superseded in 24 h" (a dead-lettered run is not counted when a later run of the same kind succeeded) and runs running over 6 h; `list_opencrq_jobs`, `get_opencrq_job` only to read an error | any kind not superseded in 24 h | running over 6 h |
+| `jobs_state` | `get_opencrq_platform_health`: the line "Dead-lettered kinds not superseded in 24 h" (a dead-lettered run is not counted when a later run of the same kind succeeded; "at least 0, incomplete" is **not run** for that part, with the reason the line gives) and runs running over 6 h; `list_opencrq_jobs`, `get_opencrq_job` only to read an error | any kind not superseded in 24 h | running over 6 h |
 | `crq_run_fresh` | `list_opencrq_crq_run_history`, `get_opencrq_crq_run`: the last successful run and its age | over 7 days | over 30 days, or none |
 | `scenario_inputs` | `list_opencrq_risk_scenarios`, `get_opencrq_tef_input`, `get_opencrq_financial_profile`: scenarios missing an input | any | over 25% |
 | `data_completeness` | scenarios never scored, or scored before their inputs last changed (`get_opencrq_crq_settings` for the scoring setup) | any | over 25% |
