@@ -1612,6 +1612,8 @@ def build_video_studio_tools(
         browser_zoom: int | None = None,
         redact: Any = None,
         hide: Any = None,
+        freeze: Any = None,
+        reduced_motion: bool | None = None,
         pace: str | None = None,
         color_scheme: str | None = None,
         local_storage: Any = None,
@@ -1640,6 +1642,8 @@ def build_video_studio_tools(
             "browser_zoom": browser_zoom,
             "redact": _json(redact),
             "hide": _json(hide),
+            "freeze": _json(freeze),
+            "reduced_motion": reduced_motion,
             "pace": pace,
             "color_scheme": color_scheme,
             "local_storage": _json(local_storage),
@@ -1666,6 +1670,7 @@ def build_video_studio_tools(
             profile_id, start_url = given.get("profile_id"), given.get("start_url")
             viewport, pixel_ratio, browser_zoom = given.get("viewport"), given.get("pixel_ratio"), given.get("browser_zoom")
             redact, hide, pace, color_scheme = given.get("redact"), given.get("hide"), given.get("pace"), given.get("color_scheme")
+            freeze, reduced_motion = given.get("freeze"), given.get("reduced_motion")
             local_storage = given.get("local_storage")
             settle_ms, end_hold_ms = given.get("settle_ms"), given.get("end_hold_ms")
             record_sign_in, fps, fps_fallback = given.get("record_sign_in"), given.get("fps"), given.get("fps_fallback")
@@ -1685,6 +1690,8 @@ def build_video_studio_tools(
             ("browser_zoom", browser_zoom),
             ("redact", _json(redact)),
             ("hide", _json(hide)),
+            ("freeze", _json(freeze)),
+            ("reduced_motion", reduced_motion),
             ("pace", pace),
             ("color_scheme", color_scheme),
             ("local_storage", _json(local_storage)),
@@ -6007,7 +6014,26 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         ),
                     },
                     "redact": {"type": "array", "items": {"type": "string"}},
-                    "hide": {"type": "array", "items": {"type": "string"}},
+                    "hide": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "CSS selectors removed from the page for the whole take, elements rendered later included "
+                            "(a loading skeleton); the notes say how many each step found hidden."
+                        ),
+                    },
+                    "freeze": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "CSS selectors whose animations are paused and transitions off for the whole take (a "
+                            "decorative shimmer or pulse), so they never drive the frame-rate gates."
+                        ),
+                    },
+                    "reduced_motion": {
+                        "type": "boolean",
+                        "description": "The browser reports prefers-reduced-motion: reduce (default false).",
+                    },
                     "pace": {"type": "string", "enum": ["fast", "natural", "slow"]},
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "local_storage": {
