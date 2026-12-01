@@ -187,6 +187,24 @@ describe("QualityStrip", () => {
     expect(screen.queryByTestId("video.editor.quality.dismiss-all")).toBeNull();
   });
 
+  it("never cuts its title: the header wraps its actions under it on a narrow editor", () => {
+    // jsdom lays nothing out: this pins the whole title and every header action together; the 700 px layout is checked in the lab.
+    renderWithProviders(
+      <div style={{ width: 700 }}>
+        <QualityStrip
+          report={report({ findings: [SHOT_FAILED, LONG_TAKE, STILL] })}
+          onOpenScene={() => undefined}
+          onDismiss={() => undefined}
+          onDismissAll={() => undefined}
+          onFixWithAssistant={() => undefined}
+        />
+      </div>,
+    );
+    expect(screen.getByText("Quality check: 3 things the audience would see")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Dismiss all" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Fix with my assistant/ })).toBeInTheDocument();
+  });
+
   it("lists the dismissed advisories and restores one or all, even when nothing else is left to show", () => {
     const restore = vi.fn();
     const restoreAll = vi.fn();

@@ -17383,7 +17383,7 @@
   "Dismiss all": "Descartar todo",
   "Dismiss advisory": "Descartar",
   "Dismiss: {scene}": "Descartar: {scene}",
-  "Hide dismissed": "Ocultar descartados",
+  "Hide dismissed": "Ocultar descartadas",
   "Dismissed advisories": "Consejos descartados",
   "Dismiss (built-in tool row)": "Descartar",
   "{count, plural, one {Dismiss # suggestion} other {Dismiss # suggestions}}": "{count, plural, one {Descartar # sugerencia} other {Descartar # sugerencias}}",

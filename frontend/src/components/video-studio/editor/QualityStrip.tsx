@@ -134,72 +134,75 @@ export function QualityStrip({
       )}
       data-testid="video.editor.quality"
     >
-      <div className="flex items-center gap-2">
+      {/* The header wraps its actions under the title on a narrow editor, so the title is never cut (1080: 700 px strip). */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <button
           ref={toggleRef}
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="flex min-w-64 flex-1 items-center gap-2 text-left"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           data-testid="video.editor.quality.toggle"
         >
           <ScanEye className={cn("h-3.5 w-3.5 shrink-0", blocking ? "text-feedback-warning-primary" : "text-default-secondary")} />
-          <span className="min-w-0 flex-1 truncate font-medium">
+          <span className="min-w-0 flex-1 break-words font-medium">
             {t_i18n("Quality check: {count, plural, one {# thing} other {# things}} the audience would see", { count: findings.length })}
           </span>
           <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} />
         </button>
-        {listed.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            aria-expanded={showDismissed}
-            onClick={() => setShowDismissed((v) => !v)}
-            data-testid="video.editor.quality.show-dismissed"
-          >
-            {showDismissed ? t_i18n("Hide dismissed") : t_i18n("Show dismissed ({count})", { count: listed.length })}
-          </Button>
-        )}
-        {onDismissAll && dismissible.length > 1 && (
-          <Tip content={t_i18n("Keep these scenes as they are: the check says it again once a scene changes")}>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {listed.length > 0 && (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               className="shrink-0"
-              onClick={() => {
-                onDismissAll(dismissible);
-                refocus();
-              }}
-              data-testid="video.editor.quality.dismiss-all"
+              aria-expanded={showDismissed}
+              onClick={() => setShowDismissed((v) => !v)}
+              data-testid="video.editor.quality.show-dismissed"
             >
-              {t_i18n("Dismiss all")}
+              {showDismissed ? t_i18n("Hide dismissed") : t_i18n("Show dismissed ({count})", { count: listed.length })}
             </Button>
-          </Tip>
-        )}
-        {onFixWithAssistant && findings.length > 0 && (
-          <Tip content={aiOffReason ?? t_i18n("Open the studio with these findings ready to send")} wrap={!!aiOffReason}>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0 gap-1"
-              disabled={!!aiOffReason}
-              onClick={() =>
-                onFixWithAssistant(
-                  primedMessage(
-                    findings,
-                    t_i18n("Fix this video. The quality check found these issues; fix them and save again:"),
-                    (hidden) => t_i18n("...and {count} more; fix the above and save, the next check lists the rest.", { count: hidden }),
-                  ),
-                )
-              }
-              data-testid="video.editor.quality.fix"
-            >
-              <Sparkles className="h-3 w-3 text-accent" />
-              {t_i18n("Fix with my assistant")}
-            </Button>
-          </Tip>
-        )}
+          )}
+          {onDismissAll && dismissible.length > 1 && (
+            <Tip content={t_i18n("Keep these scenes as they are: the check says it again once a scene changes")}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  onDismissAll(dismissible);
+                  refocus();
+                }}
+                data-testid="video.editor.quality.dismiss-all"
+              >
+                {t_i18n("Dismiss all")}
+              </Button>
+            </Tip>
+          )}
+          {onFixWithAssistant && findings.length > 0 && (
+            <Tip content={aiOffReason ?? t_i18n("Open the studio with these findings ready to send")} wrap={!!aiOffReason}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 gap-1"
+                disabled={!!aiOffReason}
+                onClick={() =>
+                  onFixWithAssistant(
+                    primedMessage(
+                      findings,
+                      t_i18n("Fix this video. The quality check found these issues; fix them and save again:"),
+                      (hidden) => t_i18n("...and {count} more; fix the above and save, the next check lists the rest.", { count: hidden }),
+                    ),
+                  )
+                }
+                data-testid="video.editor.quality.fix"
+              >
+                <Sparkles className="h-3 w-3 text-accent" />
+                {t_i18n("Fix with my assistant")}
+              </Button>
+            </Tip>
+          )}
+        </div>
       </div>
       {open && findings.length > 0 && (
         <ul className="mt-1.5 space-y-1">
