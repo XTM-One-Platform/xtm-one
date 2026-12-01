@@ -222,7 +222,7 @@ class MCPServerResponse(BaseModel):
     investigation_argument: str | None = None
     relay_group_id: str | None = None
     #: Why a public chat widget may not call this server (``transport``,
-    #: ``oauth``, ``headers``, ``relay``, ``url_credential``); ``None`` when it
+    #: ``oauth``, ``headers``, ``relay``, ``url_credential``, ``address``); ``None`` when it
     #: may (``services/widget_mcp_servers.py``).
     web_widget_blocker: str | None = None
     discovered_tools: list[MCPToolInfo] | None = None

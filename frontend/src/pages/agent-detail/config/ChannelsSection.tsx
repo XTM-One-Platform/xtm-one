@@ -107,6 +107,7 @@ const WEB_WIDGET_BLOCKER_LABELS = {
   headers: "This server sends stored headers: it cannot be allowed on the widget.",
   relay: "This server is reached through a relay group: it cannot be allowed on the widget.",
   url_credential: "This server's URL carries a credential: it cannot be allowed on the widget.",
+  address: "This server is not at a public address: it cannot be allowed on the widget.",
 } as const satisfies Record<MCPServerWebWidgetBlocker, string>;
 
 export function ChannelsSection({
@@ -218,7 +219,7 @@ export function ChannelsSection({
                       <Plug className="h-3.5 w-3.5 text-accent" aria-hidden="true" /> {t_i18n("MCP servers on the widget")}
                     </p>
                     <p className="content-caption text-default-secondary mt-0.5">
-                      {t_i18n("Visitors can have the agent call the servers turned on here. Only a remote server with no authentication qualifies.")}
+                      {t_i18n("Visitors can have the agent call the servers turned on here. Only a remote server at a public address, with no authentication, qualifies.")}
                     </p>
                   </div>
                   {widgetMcpServers.map((srv) => {

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import pathlib
@@ -2324,6 +2325,12 @@ async def _run_public_agent_turn(
                         # A header or variable in a vault that cannot be read:
                         # this server is left out, the others still load.
                         continue
+                    if not allow_tools:
+                        # A server allowed on the widget one by one is reached
+                        # for a visitor with no account: public addresses only,
+                        # judged on the address connected to; its failures are
+                        # counted apart from the agent's other conversations.
+                        runtime = dataclasses.replace(runtime, public_only=True, failure_scope="public-widget")
                     tools = await mcp_manager.connect_server(runtime)
                     # The agent's own tool scope on this server holds here too.
                     tools = scoped_mcp_tools(tools, agent.mcp_allowed_tools, str(srv.id))

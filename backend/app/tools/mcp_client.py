@@ -100,8 +100,13 @@ async def runtime_egress_route(config: MCPServerRuntime) -> EgressRoute | None:
     )
 
 
-def mcp_http_client_factory(route: EgressRoute | None) -> Any:
+def mcp_http_client_factory(route: EgressRoute | None, *, public_only: bool = False) -> Any:
     """The MCP SDK's ``httpx_client_factory``, pinned to *route*.
+
+    *public_only*: the connection is made for someone with no account (the
+    public chat widget), so it reaches public addresses only, whatever the
+    MCP server URL policy (``mcp_destinations.public_only_client``); such a
+    connection is never routed.
 
     The SDK makes its requests from tasks of its own transport, outside the
     caller's context, so the route is bound on the client rather than read
@@ -120,7 +125,10 @@ def mcp_http_client_factory(route: EgressRoute | None) -> Any:
         MCP_DEFAULT_TIMEOUT,
     )
 
-    from app.tools.mcp_destinations import guarded_client
+    from app.tools.mcp_destinations import guarded_client, public_only_client
+
+    if public_only and route is not None:
+        raise ValueError("A connection limited to public addresses is never routed through a relay group")
 
     def factory(
         headers: dict[str, str] | None = None,
@@ -135,6 +143,8 @@ def mcp_http_client_factory(route: EgressRoute | None) -> Any:
             kwargs["headers"] = headers
         if auth is not None:
             kwargs["auth"] = auth
+        if public_only:
+            return public_only_client(**kwargs)
         if route is not None:
             # The relay connects, from the customer's network, and checks its
             # own allow-list.
@@ -144,9 +154,9 @@ def mcp_http_client_factory(route: EgressRoute | None) -> Any:
     return factory
 
 
-def _client_kwargs(route: EgressRoute | None) -> dict[str, Any]:
-    """The transport kwargs of a remote server: routed, or held to the URL policy."""
-    return {"httpx_client_factory": mcp_http_client_factory(route)}
+def _client_kwargs(route: EgressRoute | None, *, public_only: bool = False) -> dict[str, Any]:
+    """The transport kwargs of a remote server: routed, held to the URL policy, or to public addresses."""
+    return {"httpx_client_factory": mcp_http_client_factory(route, public_only=public_only)}
 
 
 def _is_cancel_scope_runtime_error(exc: RuntimeError) -> bool:
@@ -1317,6 +1327,10 @@ class MCPServerRuntime:
     # A ``per_user`` OAuth server (``MCPServer.credential_mode``): the token is
     # the acting person's own, so a credential failure is theirs to fix.
     per_user: bool = False
+    # The connection is made for someone with no account (a public chat
+    # widget visitor): it reaches public addresses only, whatever the MCP
+    # server URL policy, and is never routed (``mcp_http_client_factory``).
+    public_only: bool = False
     # Whose failures the cross-run counters track on a ``per_user`` server (the
     # acting person's id, ``anonymous`` without one): one person's missing
     # account never opens the circuit for everyone. ``None`` = the server's.
@@ -1748,7 +1762,7 @@ class MCPConnection:
                             url=url,
                             headers=self.config.headers or {},
                             auth=self.config.auth,
-                            **_client_kwargs(route),
+                            **_client_kwargs(route, public_only=self.config.public_only),
                         )
                     )
                 elif self.config.transport == "streamable_http":
@@ -1763,7 +1777,7 @@ class MCPConnection:
                             url=url,
                             headers=self.config.headers or {},
                             auth=self.config.auth,
-                            **_client_kwargs(route),
+                            **_client_kwargs(route, public_only=self.config.public_only),
                         )
                     )
                 else:
