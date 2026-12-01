@@ -687,6 +687,7 @@ github:get_github_branch_protection
 github:get_github_branch_rules
 github:get_github_check_runs
 github:get_github_ci_status
+github:get_github_code_scanning_alert
 github:get_github_commit
 github:get_github_commit_status
 github:get_github_engineering_metrics
