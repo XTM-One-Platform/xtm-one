@@ -3568,7 +3568,10 @@ never shown as the presence frames' last "about 1 min left".
    `cpus_needed`), and `get_video_jobs` says it beside what the render
    measured (`said_of`). `video_studio_capabilities` gives each quality's
    pages, memory ceiling, hours, `max_ranges` and `max_duration_s` before any
-   render is asked (`render_preflight.limits`). Past
+   render is asked (`render_preflight.limits`): `max_duration_s` is the
+   smaller of `VIDEO_STUDIO_MAX_VIDEO_SECONDS` (2,700 s, 45 min: a long-form
+   film of up to `spec.MAX_SCENES` = 150 scenes, #3253) and what the worker
+   draws in time, its scene ranges included. Past
    `RENDER_DEADLINE_SECONDS` (4 h) on one worker, the render is drawn in
    scene ranges (`ranges_for`: as few as keep each within the 4 h, at most
    `VIDEO_STUDIO_RENDER_MAX_RANGES`, one a scene at most; see "Scene ranges

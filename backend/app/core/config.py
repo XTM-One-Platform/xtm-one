@@ -1663,9 +1663,10 @@ class Settings(BaseSettings):
     # on PATH.
     video_studio_ffmpeg_path: str = ""
     video_studio_ffprobe_path: str = ""
-    # The longest recording, and the longest video a render produces.
+    # The longest recording, and the longest video a render produces: 45 min,
+    # a long-form film drawn in scene ranges past one worker's wall (#3253).
     video_studio_max_take_seconds: int = 300
-    video_studio_max_video_seconds: int = 1200
+    video_studio_max_video_seconds: int = 2700
     # Renders and recordings one worker runs at a time (each holds Chromium
     # and ffmpeg); clips only wait on a provider, so more of them run. 0 = this
     # worker draws no whole render nor scene range: scene previews only.
