@@ -172,6 +172,16 @@ widened):
 - Limits and the readability guard are those of `work_item_ask.py` today,
   moved to a shared module (`decision_ask.py`) that `work_item_ask` re-exports,
   so the item contract does not move.
+- The guard holds after the platform completes a card (#3262). A CTEM gate
+  (`ctem:remediation:`, mobilize and validation keys) gets platform lines
+  from `_complete_case_ask` after `normalize_ask` checked the agent's text;
+  those lines are written readable (an exposure proof names its product and
+  day, never its reference or stored timestamp), and
+  `decision_ask.keep_composed_ask_readable` checks the composed card on create
+  and update: a platform context line a person cannot read is left off the
+  card and its full context, a platform option text falls back to the agent's
+  option of the same key or is dropped, and each change is returned as a
+  warning. The agent's own unreadable text is still refused.
 
 Per source:
 

@@ -69,6 +69,37 @@ def _clean(value: object) -> str:
     return " ".join(str(value or "").split())
 
 
+#: The products a validation provider is named by on a card (#3262).
+_PROVIDER_NAMES = {"openaev": "OpenAEV", "opencti": "OpenCTI", "opencrq": "OpenCRQ"}
+
+
+def _human_day(value: object) -> str:
+    """*value* (an ISO-8601 time) as a day a person reads, ``30 Nov 2026``; ``""`` when it is no date (#3262)."""
+    from datetime import datetime
+
+    text = _clean(value)
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return f"{moment.day} {moment:%b %Y}"
+
+
+def _proof_name(proof: Mapping[str, Any]) -> str:
+    """A conclusive exposure validation as a person reads it: its product and its day (#3262).
+
+    Never its reference or its stored timestamp: both are ids or machine text the
+    card refuses; the case page lists the validations with their references.
+    """
+    provider = _clean(proof.get("provider"))
+    name = _PROVIDER_NAMES.get(provider.casefold(), provider)
+    day = _human_day(proof.get("at"))
+    parts = [f"by {name}" if name else "", f"on {day}" if day else ""]
+    return " ".join(part for part in parts if part)
+
+
 def _running_text(running: Mapping[str, Any] | None, product_label: str | None) -> tuple[str, bool]:
     """The running versions in words, and whether any comparable version is known."""
     product = _clean(product_label) or "the product"
@@ -332,14 +363,13 @@ def _proof_lines(match: Mapping[str, Any]) -> list[str]:
             lines.append(f"{NONE_BELOW_FIXED_LEAD} no asset below the fixed version {fixed} per the asset inventory.")
     proofs = [p for p in match.get("exposure_proofs") or () if isinstance(p, Mapping)]
     if proofs:
-        named = [
-            " ".join(part for part in (_clean(p.get("provider")), _clean(p.get("ref"))) if part)
-            + (f" at {_clean(p.get('at'))}" if _clean(p.get("at")) else "")
-            for p in proofs[:MAX_PROOFS]
-        ]
-        more = len(proofs) - MAX_PROOFS
-        tail = f", {more} more" if more > 0 else ""
-        lines.append(f"{EXPOSURE_LEAD} conclusive exposure validation {', '.join(named)}{tail}.")
+        # Readable by construction (#3262): the product and the day, never the reference or the timestamp.
+        named = [name for name in (_proof_name(p) for p in proofs[:MAX_PROOFS]) if name]
+        more = len(proofs) - len(named)
+        noun = "validation" if len(proofs) == 1 else "validations"
+        tail = f", {more} more" if named and more > 0 else (f" ({len(proofs)})" if not named else "")
+        what = f" {', '.join(named)}" if named else ""
+        lines.append(f"{EXPOSURE_LEAD} conclusive exposure {noun}{what}{tail}.")
     return lines
 
 
