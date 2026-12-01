@@ -4875,6 +4875,9 @@ UNFINISHED_STOP_REASONS: frozenset[str] = frozenset(
         # The answer is still off its output schema after the corrective
         # re-prompt (structured_output.SCHEMA_VIOLATION_STOP_REASON, #2765).
         "schema_violation",
+        # The JSON answer only parsed after a repair that dropped part of it
+        # (structured_output.OUTPUT_INVALID_STOP_REASON, #3376).
+        "output_invalid",
     }
 )
 
