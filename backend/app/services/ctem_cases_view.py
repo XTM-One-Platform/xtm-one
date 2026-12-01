@@ -408,7 +408,12 @@ async def viewer_view(
     # A one-case read (#3164) reads only that case's signal members: the rest are never rendered.
     only = _signal_ids(members) if members else None
     async with timed("signals"):
-        signals = await signal_members(db, user_id, only=only) | await source_signal_members(db, seen, only=only)
+        signals = await signal_members(db, user_id, only=only)
+        # A list read whose viewer holds every case-bound signal needs no source match (#3164):
+        # a source signal member is a case-bound signal, already in the set (one to eight
+        # chunked queries over the seen issues saved on every list read).
+        if only is not None or not signals:
+            signals |= await source_signal_members(db, seen, only=only)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
 

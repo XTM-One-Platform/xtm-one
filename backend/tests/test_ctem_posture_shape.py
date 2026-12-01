@@ -12,6 +12,8 @@ import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from fastapi import Response
+
 from app.api.v1 import ctem_metrics
 from app.services.ctem_scoring import STAGE_KEYS
 from app.services.ctem_verticals import CTEM_VERTICALS
@@ -201,7 +203,7 @@ async def test_the_posture_route_schedules_a_rebuild_of_an_old_shape(monkeypatch
     posture_key, _ = ctem_metrics._posture_cache_keys("u-route", "cyber")
     client.store[posture_key] = json.dumps({"generated_at": datetime.now(UTC).isoformat()})
 
-    served = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    served = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
 
     assert served["generated_at"]  # the old copy is served this once
     assert scheduled == [("u-route", "cyber")]
@@ -248,22 +250,22 @@ async def test_a_profile_saved_after_the_posture_was_cached_rebuilds_it(monkeypa
     monkeypatch.setattr(ctem_metrics, "_with_context", _context)
     user = SimpleNamespace(id="u-profile", ctem_vertical="cyber")
 
-    first = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    first = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert first["exposed"] == "not_configured" and builds == 1
     # Served from the cache while the profile is unchanged.
-    await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert builds == 1 and rebuilds == []
 
     # A new profile version saves the assets and exposure.
     profile.update(version="org:2", assets=True)
-    served = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    served = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert served["refreshing"] is True, "a posture of the previous profile version must be rebuilt"
     assert rebuilds == [("u-profile", "cyber", "org:2")]
 
     # The rebuild (run in the background in production) lands the new posture.
     await ctem_metrics._build_and_cache(None, user, "cyber", client)
     assert builds == 2
-    rebuilt = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    rebuilt = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert rebuilt["exposed"] == "available"
     assert rebuilt["profile_version"] == "org:2"
     assert rebuilt["refreshing"] is False
