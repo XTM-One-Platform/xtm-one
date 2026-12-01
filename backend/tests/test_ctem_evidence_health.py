@@ -199,8 +199,14 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def _evaluate(db, row, *, created):
         return None
 
+    async def _close_first_measured(db: Any, **kw: Any) -> int:
+        return 0
+
+    from app.services import ctem_case_loop
+
     monkeypatch.setattr(ctem_signals, "record_signal", _record)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
     return recorded
 
 

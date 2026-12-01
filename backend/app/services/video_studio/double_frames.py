@@ -42,17 +42,33 @@ of two take frames (a scroll step, a page swap, a cut) is still judged.
 
 A run of such frames is one ``double_image`` finding with its time, its scene and the frame at its strongest blend,
 outside every blended transition, every declared transition in and the video's own fades; three frames of the
-same scene are compared, never across a cut.
+same scene are compared, never across a cut. A frame repeating the one before it (a 30 fps take in a 60 fps render
+shows each take frame twice) is folded into it: a frame is judged against the distinct pictures around it, the take's
+rate, never against its own repeat (:data:`REPEAT_LEVELS`, #3204). A mix that one neighbour moved by a shift and a
+push explains better (:data:`MOVED_WINS`: a move's first take frame, eased in by a pixel), a drift that shifts as well
+as pushes, and a change inside a small box (:data:`OVERLAY_BOX`: a caption pill fading over a still page) are one
+picture, excused and said (#3204 reopened).
+
+On the watch's grey copy a move of a fraction of its pixel and a small mix of two pictures are the same signal, so
+every frame read as a double image is read again at the render's own size before it is a finding
+(:func:`confirm`): a frame as sharp as its neighbours where they differ (:func:`sharpness`, :data:`SHARP_ONE`) is one
+sharp picture moved or pushed a little (a scroll's onset, a slow drift under a fading caption), excused and said;
+a blend of two pictures draws each at a share of its contrast and reads far softer (#3204 reopened again).
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from app.services.video_studio.render_checks import DOUBLE_IMAGE, WARN, Finding, clock
+
+logger = logging.getLogger(__name__)
 
 #: The scenes read: a recording's take frames are the only pictures that must never be two at once.
 READ_TYPES = frozenset({"recording"})
@@ -75,13 +91,41 @@ MAX_RESIDUAL = 0.25
 COHERENT = 0.45
 #: Under this share of the frame changing between the neighbours, what changes is an overlay, not the held picture.
 OVERLAY_AREA = 0.2
-#: A held frame drifting in: a push about the centre explains this share of the neighbours' change, moving their
-#: corners by at most this many pixels of the watch's grey copy (a scroll or a cut: under 0.01 explained).
+#: A held frame drifting in: a push about the centre and a shift explain this share of the neighbours' change,
+#: moving their corners by at most :data:`DRIFT_PIXELS` and the page by at most :data:`DRIFT_SHIFT` pixels of the
+#: watch's grey copy (a cut: under 0.1 explained; a scroll step of 2 px or more is no drift, #3204 reopened).
 DRIFT_EXPLAINED = 0.8
-DRIFT_PIXELS = 3.0
+DRIFT_PIXELS = 6.0
+DRIFT_SHIFT = 1.5
+#: The farthest a page is looked for when the frame is read as one neighbour moved (watch pixels).
+MOVE_REACH = 12.0
+#: A frame read as one neighbour moved (a shift and a push) leaving at most this share of what the best mix of the
+#: two leaves is one picture: a move's first take frame reads 0.2 to 0.6, a drawn blend of two take frames 7 and more
+#: (#3204 reopened).
+MOVED_WINS = 0.8
+#: Under this share of the frame, the box around everything that changes between the neighbours is an overlay (a
+#: caption pill, a badge) fading over a still page, whatever edges it draws (#3204 reopened): one caption giving way
+#: to the next draws edges of its own on both sides, yet the page outside the box is one held picture (#3204, v70).
+#: A page step, a scroll or a cut changes far more of the frame.
+OVERLAY_BOX = 0.08
+#: The share of the changing pixels left out on each side of that box (:func:`_box`).
+BOX_TRIM = 0.01
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
+MOVED_PICTURE = "one picture moved a little, not two pictures mixed"
+SHARP_PICTURE = "one sharp picture at full size, moved or pushed a fraction of a pixel, not two pictures mixed"
+#: The widest a frame read as a double image is read again at (:func:`confirm`): the render's own size up to this.
+CONFIRM_WIDTH = 1920
+#: A frame drawing at least this share of its neighbours' detail where they differ (:func:`sharpness`) is one sharp
+#: picture: a scroll's onset or a slow drift reads 0.9 to 1.05 at full size, a blend of two take frames 0.75 and less
+#: (an 18% mix 0.65 to 0.73, an even mix about 0.5), #3204 reopened again.
+SHARP_ONE = 0.85
+#: The most frames read as a double image read again at full size in one watch; the rest stay findings.
+MAX_CONFIRMED = 24
+#: The mean grey difference under which a frame is the picture before it shown again: a render at twice its take's
+#: rate shows each take frame on two frames (0.1 and less between them), while a page step reads 1 and more (#3204).
+REPEAT_LEVELS = 0.5
 #: Two double frames with at most this many watch frames between them are one run, one finding.
 RUN_GAP = 1
 #: What to change for a double image.
@@ -113,9 +157,16 @@ class Blend:
     #: share of the frame that differs (:func:`_coherence`).
     coherence: float | None = None
     area: float = 1.0
-    #: How much of the neighbours' change a push in about the centre explains, and the pixels it moves the corners
-    #: by (:func:`_zoom_fit`).
+    #: How much of the neighbours' change a push in about the centre and a shift explain, and the pixels the push
+    #: moves the corners by (:func:`_zoom_fit`).
     zoom: tuple[float, float] = (0.0, 0.0)
+    #: The pixels that shift moves the page by.
+    shift: float = 0.0
+    #: The share of the frame the box around the neighbours' change covers (:func:`_coherence`).
+    box: float = 1.0
+    #: What the frame read as one neighbour moved leaves, over what the mix leaves (:func:`_moved_against_mixed`;
+    #: ``None``: not read, the frame is no mix).
+    moved: float | None = None
 
     @property
     def mixed(self) -> bool:
@@ -127,16 +178,36 @@ class Blend:
     def excused(self) -> str | None:
         """Why a frame read as a mix is one picture (:data:`OVERLAY_FADE`, :data:`DRIFTING_HOLD`), else ``None``.
 
-        Never when both neighbours draw edges of their own (:attr:`share` read): an opacity change or a push of a few
-        pixels leaves one side at most with edges the other lacks, two take frames (a page step, a cut) leave both."""
-        if not self.mixed or self.share is not None:
+        A push about the centre that explains the change is a drifting hold whatever the edges say: a push of a pixel
+        or more gives both neighbours edges of their own, while a page step or a cut is never fitted by one scale
+        (#3136 reopened). An overlay fade never leaves both neighbours with edges of their own (:attr:`share` read):
+        two take frames (a page step, a cut) do. A render's frames also excuse a caption changeover
+        (:attr:`excused_in_render`)."""
+        if not self.mixed:
             return None
-        explained, moved = self.zoom
-        if explained >= DRIFT_EXPLAINED and moved <= DRIFT_PIXELS:
+        explained, pushed = self.zoom
+        if explained >= DRIFT_EXPLAINED and pushed <= DRIFT_PIXELS and self.shift <= DRIFT_SHIFT:
             return DRIFTING_HOLD
+        if self.moved is not None and self.moved <= MOVED_WINS:
+            return MOVED_PICTURE
+        if self.share is not None:
+            return None
+        if self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
+
+    @property
+    def excused_in_render(self) -> str | None:
+        """:attr:`excused`, and on a render's frames (:class:`DoubleWatch`) a change inside a small box
+        (:data:`OVERLAY_BOX`) whatever edges either side draws: one caption giving way to the next over a held picture
+        (#3204, v70). Kept off :attr:`excused` and :attr:`double`: a take's keyframe painted mid-fade inside a small box
+        is still a painted blend the transition pacing drops (``transition_pacing``, #10039)."""
+        why = self.excused
+        if why is None and self.mixed and self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
+        return why
 
     @property
     def double(self) -> bool:
@@ -177,8 +248,12 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     blend = float(((f - a) * diff).sum() / energy)
     rest = f - a - blend * diff
     residual = float(np.sqrt(float((rest * rest).sum()) / energy))
-    coherence, area = _coherence(a, b)
-    zoom = _zoom_fit(a, b)
+    coherence, area, box = _coherence(a, b)
+    explained, pushed, shift = _zoom_fit(a, b)
+    zoom = (explained, pushed)
+    low, high = BLEND_RANGE
+    moved = _moved_against_mixed(a, f, b, blend) if low < blend < high and residual < MAX_RESIDUAL else None
+    extra = {"shift": shift, "box": box, "moved": moved}
     first, second = _edges(a, EDGE_LEVELS), _edges(b, EDGE_LEVELS)
     only_first = first & ~binary_dilation(second, iterations=2)
     only_second = second & ~binary_dilation(first, iterations=2)
@@ -186,32 +261,59 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     if int(only_first.sum()) < MIN_OWN_EDGES or int(only_second.sum()) < MIN_OWN_EDGES:
         drawing = only_first if int(only_first.sum()) >= int(only_second.sum()) else only_second
         drawn = float(seen[drawing].mean()) if int(drawing.sum()) >= MIN_OWN_EDGES else None
-        return Blend(blend, residual, None, drawn, coherence, area, zoom)
+        return Blend(blend, residual, None, drawn, coherence, area, zoom, **extra)
     share = min(float(seen[only_first].mean()), float(seen[only_second].mean()))
-    return Blend(blend, residual, share, None, coherence, area, zoom)
+    return Blend(blend, residual, share, None, coherence, area, zoom, **extra)
 
 
-def _coherence(a: Any, b: Any) -> tuple[float | None, float]:
+def _coherence(a: Any, b: Any) -> tuple[float | None, float, float]:
     """How alike the edges of *a* and *b* run where the two differ (the normalised correlation of their gradients,
-    ``None`` when they differ nowhere an edge tells), and the share of the frame that differs: the same picture at
-    another opacity or pushed in a little reads near 1, two pictures (a scroll step, a cut) far under it."""
+    ``None`` when they differ nowhere an edge tells), the share of the frame that differs, and the share the box around
+    it covers: the same picture at another opacity or pushed in a little reads near 1, two pictures (a scroll step, a
+    cut) far under it; a caption fading over a still page changes inside a small box."""
     from scipy.ndimage import binary_dilation, gaussian_filter
 
     soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
     where = binary_dilation(np.abs(soft_b - soft_a) > EDGE_LEVELS, iterations=2)
     area = float(where.mean())
+    box = _box(where)
     if int(where.sum()) < MIN_OWN_EDGES:
-        return None, area
+        return None, area, box
     ay, ax = np.gradient(soft_a)
     by, bx = np.gradient(soft_b)
     ay, ax, by, bx = ay[where], ax[where], by[where], bx[where]
     norm = float(np.sqrt(float((ay * ay + ax * ax).sum()) * float((by * by + bx * bx).sum())))
-    return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area
+    return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area, box
 
 
-def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
-    """How much of the change from *a* to *b* a push in or out about the centre explains (the optical-flow fit of
-    one scale, the pixels an overlay changes left out), and the pixels that push moves the corners by."""
+def _box(where: Any) -> float:
+    """The share of the frame the box around the pixels *where* covers (0 when there are none), its edges at the
+    :data:`BOX_TRIM` quantiles: a few stray pixels (a pointer, the encoder's noise) far from a caption never stretch
+    its box over the frame (#3204, v70)."""
+    rows, cols = np.nonzero(where)
+    if not rows.size:
+        return 0.0
+    low, high = BOX_TRIM, 1.0 - BOX_TRIM
+    top, bottom = np.quantile(rows, [low, high])
+    left, right = np.quantile(cols, [low, high])
+    return float((bottom - top + 1) * (right - left + 1)) / float(where.size)
+
+
+def overlay_box(before: Any, after: Any) -> float | None:
+    """The share of the frame the box around everything that changes between *before* and *after* covers, ``None``
+    when they are not of one size."""
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
+    a, b = (np.asarray(x, dtype=np.float32) for x in (before, after))
+    if a.shape != b.shape:
+        return None
+    return _box(binary_dilation(np.abs(gaussian_filter(b, 1.0) - gaussian_filter(a, 1.0)) > EDGE_LEVELS, iterations=2))
+
+
+def _zoom_fit(a: Any, b: Any) -> tuple[float, float, float]:
+    """How much of the change from *a* to *b* a push in or out about the centre and a small shift explain (the
+    optical-flow fit of one scale and one translation, the pixels an overlay changes left out), the pixels that push
+    moves the corners by and the pixels the shift moves the page by."""
     from scipy.ndimage import binary_dilation, gaussian_filter
 
     soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
@@ -220,16 +322,15 @@ def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     yy -= height / 2
     xx -= width / 2
-    column = (gx * xx + gy * yy).ravel()
+    columns = np.stack([(gx * xx + gy * yy).ravel(), gy.ravel(), gx.ravel()], axis=1)
     target = (soft_a - soft_b).ravel()
     keep = np.ones(target.shape, dtype=bool)
-    scale = 0.0
+    fit = np.zeros(3)
     for _ in range(2):
-        weight = float((column[keep] * column[keep]).sum())
-        if weight <= 1e-6:
-            return 0.0, 0.0
-        scale = float((column[keep] * target[keep]).sum()) / weight
-        rest = (target - scale * column).reshape(a.shape)
+        if float((columns[keep] ** 2).sum()) <= 1e-6:
+            return 0.0, 0.0, 0.0
+        fit, *_ = np.linalg.lstsq(columns[keep], target[keep], rcond=None)
+        rest = (target - columns @ fit).reshape(a.shape)
         spread = max(1.0, float(np.sqrt(np.mean(rest.ravel()[keep] ** 2))))
         outliers = binary_dilation(np.abs(rest) > 4 * spread, iterations=3).ravel()
         if outliers.mean() > OVERLAY_AREA:
@@ -237,9 +338,58 @@ def _zoom_fit(a: Any, b: Any) -> tuple[float, float]:
         keep = ~outliers
     energy = float((target[keep] ** 2).sum())
     if energy <= 1e-6:
+        return 0.0, 0.0, 0.0
+    explained = 1.0 - float(((target - columns @ fit)[keep] ** 2).sum()) / energy
+    return explained, abs(float(fit[0])) * float(np.hypot(width / 2, height / 2)), float(np.hypot(fit[1], fit[2]))
+
+
+def _page_shift(a: Any, b: Any) -> tuple[float, float]:
+    """The whole-pixel shift taking *a* to *b* (phase correlation), ``(0, 0)`` past :data:`MOVE_REACH`."""
+    cross = np.fft.rfft2(b - b.mean()) * np.conj(np.fft.rfft2(a - a.mean()))
+    cross /= np.maximum(np.abs(cross), 1e-6)
+    peak = np.fft.irfft2(cross, s=a.shape)
+    dy, dx = np.unravel_index(int(np.argmax(peak)), peak.shape)
+    height, width = a.shape
+    dy = dy - height if dy > height // 2 else dy
+    dx = dx - width if dx > width // 2 else dx
+    if max(abs(dy), abs(dx)) > MOVE_REACH:
         return 0.0, 0.0
-    explained = 1.0 - float(((target - scale * column)[keep] ** 2).sum()) / energy
-    return explained, abs(scale) * float(np.hypot(width / 2, height / 2))
+    return float(dy), float(dx)
+
+
+def _moved_against_mixed(a: Any, f: Any, b: Any, blend: float) -> float | None:
+    """What *f* read as one of its neighbours moved (a shift and a push about the centre, fitted by optical flow from
+    the best whole-pixel shift) leaves, over what the mix of the two at *blend* leaves, on the frame inside the reach
+    of the move: a move's first take frame is one picture moved a pixel or so, which a mix of a held picture and a
+    farther one reads as a small blend (#3204 reopened). ``None`` when the frame is too small to tell."""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+
+    a, f, b = (gaussian_filter(np.asarray(x, dtype=np.float32), 1.0) for x in (a, f, b))
+    height, width = a.shape
+    margin = int(MOVE_REACH) + 2
+    if height <= 4 * margin or width <= 4 * margin:
+        return None
+    inner = (slice(margin, height - margin), slice(margin, width - margin))
+    mix = (f - a - blend * (b - a))[inner]
+    mixed = max(float(np.sqrt(np.mean(mix * mix))), 1e-3)
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    ry, rx = yy - height / 2, xx - width / 2
+    best = np.inf
+    for source in (a, b):
+        fit = np.array([*_page_shift(source, f), 0.0])
+        for _ in range(4):
+            where = [height / 2 + ry * (1 + fit[2]) - fit[0], width / 2 + rx * (1 + fit[2]) - fit[1]]
+            shown = map_coordinates(source, where, order=1, mode="nearest")
+            gy, gx = np.gradient(shown)
+            columns = np.stack([-gy[inner].ravel(), -gx[inner].ravel(), (gy * ry + gx * rx)[inner].ravel()], axis=1)
+            step, *_ = np.linalg.lstsq(columns, (f - shown)[inner].ravel(), rcond=None)
+            fit += step
+            if max(abs(fit[0]), abs(fit[1])) > MOVE_REACH or abs(fit[2]) > 0.2:
+                break
+        where = [height / 2 + ry * (1 + fit[2]) - fit[0], width / 2 + rx * (1 + fit[2]) - fit[1]]
+        rest = (f - map_coordinates(source, where, order=1, mode="nearest"))[inner]
+        best = min(best, float(np.sqrt(np.mean(rest * rest))))
+    return best / mixed
 
 
 @dataclass
@@ -252,34 +402,48 @@ class DoubleWatch:
     excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
-    _kept: list[tuple[int, Any, Any]] = field(default_factory=list)
+    #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
+    #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
+    _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
+    #: For each hit, the watch frames of the two pictures it was judged between: the last frame of the one before and
+    #: the first of the one after (:func:`confirm` reads the three again at full size).
+    around: dict[int, tuple[int, int]] = field(default_factory=dict)
 
     def feed(self, frame: Any, count: int, scene: dict) -> None:
         if scene.get("type") not in READ_TYPES:
             self._kept.clear()
             return
         scene_id = scene.get("id")
-        if self._kept and (self._kept[-1][0] != count - 1 or self._kept[-1][1] != scene_id):
+        if self._kept and (self._kept[-1][1] != count - 1 or self._kept[-1][2] != scene_id):
             # A frame not read, or another scene: never compared across it.
             self._kept.clear()
-        self._kept.append((count, scene_id, np.asarray(frame, dtype=np.float32)))
+        picture = np.asarray(frame, dtype=np.float32)
+        if self._kept and _repeats(self._kept[-1][3], picture):
+            # The same picture again: the render shows one take frame on several of its frames. A frame is judged
+            # against the distinct pictures around it, never against its own repeat (#3204).
+            first, _, kept_id, kept = self._kept[-1]
+            self._kept[-1] = (first, count, kept_id, kept)
+            return
+        self._kept.append((count, count, scene_id, picture))
         if len(self._kept) < 3:
             return
-        (_, _, before), (middle, _, current), (_, _, after) = self._kept[-3:]
+        (_, before_at, _, before), (middle, _, _, current), (after_at, _, _, after) = self._kept[-3:]
         del self._kept[0]
         read = read_blend(before, current, after)
         if read is None:
             return
-        if (why := read.excused) is not None:
+        if (why := read.excused_in_render) is not None:
             self.excused.append([middle, why])
             return
         if read.double:
             self.hits.append([middle, round(read.blend, 3), round(float(read.share or 0.0), 3)])
+            self.around[middle] = (before_at, after_at)
         elif self.appearing and read.one_sided:
             from app.services.video_studio.transition_pacing import appeared
 
             if appeared(before, after):
                 self.hits.append([middle, round(read.blend, 3), round(float(read.drawn or 0.0), 3)])
+                self.around[middle] = (before_at, after_at)
 
     def restore(self, hits: list | None) -> None:
         self.hits = [
@@ -296,6 +460,101 @@ class DoubleWatch:
     def kept_excused(self, at: int) -> list[list[Any]]:
         """The frames excused before watch frame *at* (a checkpoint's)."""
         return [item for item in self.excused if item[0] < at]
+
+    def restore_around(self, around: list[Any] | None) -> None:
+        self.around = {
+            int(a[0]): (int(a[1]), int(a[2])) for a in around or [] if isinstance(a, list | tuple) and len(a) == 3
+        }
+
+    def kept_around(self, at: int) -> list[list[int]]:
+        """The neighbours of the hits judged before watch frame *at* (a checkpoint's)."""
+        return [[middle, b, a] for middle, (b, a) in sorted(self.around.items()) if middle < at]
+
+
+#: Reads frames of the render's MP4 by number (counted from the MP4's start): ``{number: grey picture}``, a frame it
+#: could not read left out.
+FrameReader = Callable[[list[int]], Awaitable[dict[int, Any]]]
+
+
+def sharpness(before: Any, frame: Any, after: Any) -> float | None:
+    """How much of its neighbours' fine detail *frame* draws where the two differ: its Laplacian energy there over
+    the richer neighbour's, ``None`` when they differ nowhere an edge tells. One picture moved or pushed by a fraction
+    of a pixel reads about 1; a blend of two pictures halves the contrast of each and reads far under it. The richer
+    neighbour, not a mean of the two: an even mix of a sparse picture and a dense one draws about a quarter of their
+    summed detail, which a geometric mean lets reach :data:`SHARP_ONE` once one has 9 times the other's detail; over
+    the richer one it stays at 0.5 or less, so the frame must draw :data:`SHARP_ONE` of each neighbour's detail."""
+    from scipy.ndimage import binary_dilation, gaussian_filter, laplace
+
+    a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, frame, after))
+    if not a.shape == f.shape == b.shape:
+        return None
+    where = binary_dilation(np.abs(gaussian_filter(b, 1.0) - gaussian_filter(a, 1.0)) > EDGE_LEVELS, iterations=2)
+    if int(where.sum()) < MIN_OWN_EDGES:
+        return None
+
+    def detail(picture: Any) -> float:
+        return float((laplace(picture) ** 2)[where].mean())
+
+    theirs = max(detail(a), detail(b))
+    if theirs <= 1e-6:
+        return None
+    return detail(f) / theirs
+
+
+async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: float) -> int:
+    """Read each hit of *watch* again at the render's own size (*read*, the MP4 at *fps*; *watch* read it at
+    *rate*): a frame whose neighbours differ only inside a small box (:data:`OVERLAY_BOX`, a caption giving way to the
+    next over a held picture) is excused as an overlay (:data:`OVERLAY_FADE`), and one drawing :data:`SHARP_ONE` or
+    more of its neighbours' detail is one sharp picture, moved from its hits to its excused frames
+    (:data:`SHARP_PICTURE`). A hit restored from a checkpoint with no neighbours kept is
+    read between the watch frames on either side of it. At most :data:`MAX_CONFIRMED` hits are read; a hit whose
+    frames cannot be read stays a hit. Returns how many were excused."""
+    scale = max(float(fps), 1.0) / max(float(rate), 1.0)
+
+    def number(count: int) -> int:
+        return round(count * scale)
+
+    def neighbours(middle: int) -> tuple[int, int]:
+        # A hit kept by a watch of an older release, resumed from its checkpoint, carries no neighbours: the watch
+        # frames on either side of it are the distinct pictures around it, its rate the take's or under (#3204).
+        return watch.around.get(middle) or (middle - 1, middle + 1)
+
+    chosen = [hit for hit in watch.hits if int(hit[0]) > 0][:MAX_CONFIRMED]
+    if not chosen:
+        return 0
+    wanted = sorted({number(c) for hit in chosen for c in (*neighbours(int(hit[0])), int(hit[0]))})
+    try:
+        pictures = await read(wanted)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.info("Double-image watch: frames not read again at full size: %s", exc)
+        return 0
+    why: dict[int, str] = {}
+    for hit in chosen:
+        middle = int(hit[0])
+        before, after = neighbours(middle)
+        frames = [pictures.get(number(c)) for c in (before, middle, after)]
+        if any(picture is None for picture in frames):
+            continue
+        box = overlay_box(frames[0], frames[2])
+        if box is not None and box < OVERLAY_BOX:
+            why[middle] = OVERLAY_FADE
+            continue
+        measured = sharpness(*frames)
+        if measured is not None and measured >= SHARP_ONE:
+            why[middle] = SHARP_PICTURE
+    if why:
+        watch.hits = [hit for hit in watch.hits if int(hit[0]) not in why]
+        watch.excused.extend([middle, why[middle]] for middle in sorted(why))
+    return len(why)
+
+
+def _repeats(kept: Any, picture: Any) -> bool:
+    """Whether *picture* is *kept* shown again (under :data:`REPEAT_LEVELS` of mean grey difference)."""
+    if kept.shape != picture.shape:
+        return False
+    return float(np.abs(picture - kept).mean()) < REPEAT_LEVELS
 
 
 def excused(
@@ -343,10 +602,29 @@ def _excused(document: dict, start: float, end: float) -> bool:
     return False
 
 
-def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, shown: Any = None) -> list[Finding]:
+def _inside_excused(first: int, last: int, excused_frames: set[int]) -> bool:
+    """The run of hits *first* to *last* sits inside a span of excused frames: one is excused on each side of it,
+    within :data:`RUN_GAP` of it (the frames around it read as one picture, so it is one too)."""
+    reach = RUN_GAP + 1
+    before = any(first - step in excused_frames for step in range(1, reach + 1))
+    after = any(last + step in excused_frames for step in range(1, reach + 1))
+    return before and after
+
+
+def findings(
+    hits: list,
+    rate: float,
+    document: dict,
+    *,
+    offset: float = 0.0,
+    shown: Any = None,
+    excused: list[list[Any]] | None = None,
+) -> list[Finding]:
     """A ``double_image`` finding for each run of double frames (*hits*: :attr:`DoubleWatch.hits`, read at *rate*)
     nothing in *document* blends, timed in the MP4 (*offset*: where it starts in *document*), its scene the one its
-    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number and second."""
+    strongest frame shows (*shown*: ``frame_freeze.Shown``), with that frame's encoded number (counted from the
+    document's start, the preview's offset included) and its second in the MP4. A run inside a span of frames
+    excused (*excused*: :attr:`DoubleWatch.excused`) is no finding (#3136 reopened)."""
     from app.services.video_studio.frame_freeze import Shown
 
     if not hits:
@@ -359,11 +637,12 @@ def findings(hits: list, rate: float, document: dict, *, offset: float = 0.0, sh
             runs[-1].append(hit)
         else:
             runs.append([hit])
+    excused_frames = {int(item[0]) for item in excused or [] if isinstance(item, list | tuple) and item}
     out: list[Finding] = []
     for run in runs:
         first, last = int(run[0][0]), int(run[-1][0])
         start, end = first / rate, (last + 1) / rate
-        if _excused(document, start + offset, end + offset):
+        if _excused(document, start + offset, end + offset) or _inside_excused(first, last, excused_frames):
             continue
         strongest = max(run, key=lambda h: (min(h[1], 1 - h[1]), h[2]))
         count = int(strongest[0])

@@ -22,7 +22,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -580,18 +580,47 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     # Memoized for _PROFILE_STAMP_TTL seconds per worker (#3164): the stamp reads every asset
     # record and software of the store, seconds on a large estate, and every posture read
     # asked for it. A change to the inputs still rebuilds the posture, within that window.
+    # Past the window the held stamp is served and recomputed in the background (one at a
+    # time per worker, on its own session): only the first read of a worker waits on it
+    # (stamp 440 ms of a 2,032 ms cached posture read on ctem.one, 1 Dec 2026).
     now = time.monotonic()
     held = _profile_stamp_memo.get("stamp")
-    if held is not None and now - held[0] < _PROFILE_STAMP_TTL:
+    if held is not None:
+        if now - held[0] >= _PROFILE_STAMP_TTL:
+            _schedule_profile_stamp_refresh()
         return held[1]
     stamp = await posture_inputs_stamp(db)
     _profile_stamp_memo["stamp"] = (now, stamp)
     return stamp
 
 
-#: How long a worker reuses the posture inputs stamp (#3164).
+#: How long a worker serves the posture inputs stamp before recomputing it (#3164).
 _PROFILE_STAMP_TTL = 60.0
 _profile_stamp_memo: dict[str, tuple[float, str | None]] = {}
+_profile_stamp_tasks: set[asyncio.Task[None]] = set()
+
+
+def _schedule_profile_stamp_refresh() -> None:
+    """Recompute the held posture inputs stamp in the background, one refresh at a time (#3164)."""
+    if _profile_stamp_tasks:
+        return
+    task = asyncio.create_task(_refresh_profile_stamp())
+    _profile_stamp_tasks.add(task)
+    task.add_done_callback(_profile_stamp_tasks.discard)
+
+
+async def _refresh_profile_stamp() -> None:
+    """Recompute the posture inputs stamp on its own session; a failure keeps the held stamp."""
+    from app.services.ctem_posture_inputs import posture_inputs_stamp
+
+    started = time.monotonic()
+    try:
+        async with async_session() as db:
+            stamp = await posture_inputs_stamp(db)
+    except Exception as exc:  # the held stamp stays; the next read past the window retries
+        logger.info("CTEM posture inputs stamp refresh failed: %s", exc)
+        return
+    _profile_stamp_memo["stamp"] = (started, stamp)
 
 
 def _cached_is_fresh(payload: Any, *, profile_stamp: str | None) -> bool:
@@ -764,6 +793,7 @@ async def _refresh_posture_bg(user_id: str, vertical: str, profile_stamp: str | 
 
 @router.get("/posture")
 async def ctem_posture(
+    response: Response,
     vertical: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -779,29 +809,44 @@ async def ctem_posture(
     first build runs (it does not gate its render on the load) and swaps in the
     live data when it lands - so the user is never shown a blank screen, and a
     REFRESH keeps the existing live data on screen (the cached value stays until
-    the rebuild replaces it). ``/sync`` forces a rebuild.
+    the rebuild replaces it). ``/sync`` forces a rebuild. The ``Server-Timing``
+    header names the time of each phase and whether the cache answered (#3164).
     """
+    from app.services import ctem_cases_view as timing
+
     _require_xtm_one()
     vertical = _resolve_vertical(user, vertical)
+    phases = timing.start_timing()
 
     posture_key, _ = _posture_cache_keys(user.id, vertical)
-    client = await _redis_or_none()
-
-    cached = await _cache_get_json(client, posture_key)
+    async with timing.timed("cache"):
+        client = await _redis_or_none()
+        cached = await _cache_get_json(client, posture_key)
     if cached is not None:
-        profile_stamp = await _profile_stamp(db)
+        timing.mark("cache", "hit")
+        async with timing.timed("stamp"):
+            profile_stamp = await _profile_stamp(db)
         stale = not _cached_is_fresh(cached, profile_stamp=profile_stamp)
         if stale:
             # Stale-while-revalidate: serve the cached copy instantly and refresh
             # in the background so the user never waits on a live collection.
             # An older shape (#11662) or another organization profile version
             # is stale too: it is served this once.
+            timing.mark("cache", "stale")
             _schedule_posture_refresh(str(user.id), vertical, profile_stamp)
-        return {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        async with timing.timed("context"):
+            body = {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        response.headers["Server-Timing"] = timing.server_timing(phases)
+        return body
 
+    timing.mark("cache", "miss")
     logger.info("CTEM posture: cache miss — building live %s for user %s", vertical, user.id)
-    payload, _ = await _build_and_cache(db, user, vertical, client)
-    return {**await _with_context(db, payload), "refreshing": False}
+    async with timing.timed("build"):
+        payload, _ = await _build_and_cache(db, user, vertical, client)
+    async with timing.timed("context"):
+        body = {**await _with_context(db, payload), "refreshing": False}
+    response.headers["Server-Timing"] = timing.server_timing(phases)
+    return body
 
 
 def _posture_refreshing(posture_key: str, *, stale: bool) -> bool:
@@ -1304,13 +1349,20 @@ def _requested_override_ids(overrides: dict[str, str | None]) -> set[str]:
     }
 
 
-async def _build_agent_row(
-    db: AsyncSession,
+def _agent_key(agent_id: Any) -> str | None:
+    """Canonical id of an override value (any UUID spelling), None when it is not one."""
+    if not agent_id or not is_valid_uuid(str(agent_id)):
+        return None
+    return str(uuid.UUID(str(agent_id)))
+
+
+def _build_agent_row(
     key: str,
     label: str,
     default_agent: Agent | None,
     override_id: str | None,
     default_slug: str | None,
+    agents_by_id: dict[str, Agent],
 ) -> dict:
     """One row for the stage-agents config UI: the baseline default, the stored
     override and the effective agent.
@@ -1319,17 +1371,11 @@ async def _build_agent_row(
     agent is kept so the user can re-enable / change it); a stale id whose agent
     was deleted is dropped so the control reverts to "Default" - matching the
     delete-time cleanup so a deleted analyst never leaves a dangling selection.
+    *agents_by_id* holds every override candidate, read in one query.
     """
-    override_agent = None
-    override_exists = False
-    if override_id and is_valid_uuid(str(override_id)):
-        existing = (
-            await db.execute(select(Agent).where(Agent.id == override_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            override_exists = True
-            if existing.enabled:
-                override_agent = existing
+    existing = agents_by_id.get(_agent_key(override_id))
+    override_exists = existing is not None
+    override_agent = existing if (existing is not None and existing.enabled) else None
     effective = override_agent or default_agent
     return {
         "stage": key,
@@ -1342,60 +1388,91 @@ async def _build_agent_row(
     }
 
 
-async def _stage_agents_response(
-    db: AsyncSession, vertical: str, *, user: User | None
-) -> dict:
+async def _stage_agents_response(db: AsyncSession, vertical: str, *, user: User | None) -> dict:
     """Build the ``{vertical, stages, briefing}`` config payload.
 
     Platform scope (``user is None``): default = seeded analyst, override =
     platform default. User scope: default = the EFFECTIVE platform/seeded agent
     (what the user gets without overriding), override = the user's own pick.
+
+    Two agent reads in all (#3164): the seeded analysts by slug, then every
+    override candidate (platform and user) by id; the rows are resolved from
+    those maps instead of one query per stage and per tier.
     """
     ps = await get_platform_settings(db)
     platform_stage_map = getattr(ps, "ctem_stage_agent_ids", None)
     platform_brief_map = getattr(ps, "ctem_briefing_agent_ids", None)
     user_scope = user is not None
     user_stage_map = getattr(user, "ctem_stage_agent_ids", None) if user_scope else None
-    user_brief_map = (
-        getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+    user_brief_map = getattr(user, "ctem_briefing_agent_ids", None) if user_scope else None
+
+    platform_ids = {stage: _vertical_stage_override_id(platform_stage_map, vertical, stage) for stage in STAGE_KEYS}
+    user_ids = (
+        {stage: _vertical_stage_override_id(user_stage_map, vertical, stage) for stage in STAGE_KEYS}
+        if user_scope
+        else {}
     )
+    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    brief_override_user_id = _vertical_briefing_override_id(user_brief_map, vertical) if user_scope else None
+
+    seeded_slugs = [s for s in CTEM_STAGE_AGENT_SLUGS.values() if s] + [_BRIEFING_AGENT_SLUG]
+    seeded_by_slug = {
+        a.slug: a for a in (await db.execute(select(Agent).where(Agent.slug.in_(seeded_slugs)))).scalars()
+    }
+    candidate_ids = {
+        key
+        for cid in (*platform_ids.values(), *user_ids.values(), platform_brief_id, brief_override_user_id)
+        if (key := _agent_key(cid))
+    }
+    agents_by_id: dict[str, Agent] = {}
+    if candidate_ids:
+        agents_by_id = {
+            str(a.id): a
+            for a in (
+                await db.execute(select(Agent).where(Agent.id.in_([uuid.UUID(k) for k in candidate_ids])))
+            ).scalars()
+        }
+
+    def _enabled(agent_id: str | None) -> Agent | None:
+        agent = agents_by_id.get(_agent_key(agent_id))
+        return agent if (agent is not None and agent.enabled) else None
 
     stages: list[dict] = []
     for stage in STAGE_KEYS:
-        seeded = await _seeded_stage_agent(db, stage)
-        platform_id = _vertical_stage_override_id(platform_stage_map, vertical, stage)
+        slug = CTEM_STAGE_AGENT_SLUGS.get(stage)
+        seeded = seeded_by_slug.get(slug) if slug else None
+        platform_id = platform_ids[stage]
         if user_scope:
-            default_agent = await _load_enabled_agent(db, platform_id) or seeded
-            override_id = _vertical_stage_override_id(user_stage_map, vertical, stage)
+            default_agent = _enabled(platform_id) or seeded
+            override_id = user_ids[stage]
         else:
             default_agent = seeded
             override_id = platform_id
         stages.append(
-            await _build_agent_row(
-                db,
+            _build_agent_row(
                 stage,
                 stage_label(stage, vertical),
                 default_agent,
                 override_id,
-                CTEM_STAGE_AGENT_SLUGS.get(stage),
+                slug,
+                agents_by_id,
             )
         )
 
-    seeded_brief = await _briefing_agent(db)
-    platform_brief_id = _vertical_briefing_override_id(platform_brief_map, vertical)
+    seeded_brief = seeded_by_slug.get(_BRIEFING_AGENT_SLUG)
     if user_scope:
-        default_brief = await _load_enabled_agent(db, platform_brief_id) or seeded_brief
-        brief_override_id = _vertical_briefing_override_id(user_brief_map, vertical)
+        default_brief = _enabled(platform_brief_id) or seeded_brief
+        brief_override_id = brief_override_user_id
     else:
         default_brief = seeded_brief
         brief_override_id = platform_brief_id
-    briefing = await _build_agent_row(
-        db,
+    briefing = _build_agent_row(
         CTEM_BRIEFING_KEY,
         _BRIEFING_LABEL,
         default_brief,
         brief_override_id,
         _BRIEFING_AGENT_SLUG,
+        agents_by_id,
     )
 
     return {"vertical": vertical, "stages": stages, "briefing": briefing}
@@ -1763,6 +1840,19 @@ async def ctem_briefing(
     }
 
 
+def _generation_paused(assignment: Assignment, agent: Agent) -> dict[str, str] | None:
+    """The answer of a refresh whose generator cannot run, or ``None``.
+
+    A paused fleet (``paused_reason`` "fleet_pause") or a disabled analyst is an
+    expected state, not a server failure: the refresh answers ``paused`` with
+    the reason, the card keeps the stored artifact, and nothing is triggered.
+    """
+    if assignment.enabled and agent.enabled:
+        return None
+    reason = getattr(assignment, "paused_reason", None) if not assignment.enabled else None
+    return {"status": "paused", "reason": reason or "disabled"}
+
+
 @router.post("/briefing/refresh")
 async def refresh_my_briefing(
     vertical: str | None = Query(default=None),
@@ -1802,6 +1892,10 @@ async def refresh_my_briefing(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Briefing assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}
@@ -1964,6 +2058,10 @@ async def refresh_stage_assessment(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Stage assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}

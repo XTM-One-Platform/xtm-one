@@ -387,7 +387,7 @@ async def test_the_step_reports_every_route_and_survives_a_failed_one(monkeypatc
 
     out = await resync.resync(sessions=None, actor_id="admin-1", progress=_progress, windows={"vulnerability": 3})  # type: ignore[arg-type]
     # The inside-state routes read as the administrator who started the purge; the others as their sources.
-    assert actors == {"pir": None, "third_party": None, "github": "admin-1", "openaev_findings": None}
+    assert actors == {"pir": None, "third_party": None, "github": "admin-1", "openaev_findings": "admin-1"}
     routes = out["routes"]
     assert out["windows"]["vulnerability"] == 3
     assert routes["aikido"]["errors"] == ["RuntimeError: Aikido 503"]

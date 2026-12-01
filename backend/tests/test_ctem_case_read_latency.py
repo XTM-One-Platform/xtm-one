@@ -63,7 +63,7 @@ def slow_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         await asyncio.sleep(0.05)
         return view_of.ViewerView(open_ids={f"signal:{len(calls)}"})
 
-    async def no_signals(db: Any, user_id: str) -> set[str]:
+    async def no_signals(db: Any, user_id: str, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)

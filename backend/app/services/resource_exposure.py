@@ -97,6 +97,7 @@ from app.services.integration_credentials import (
     record_token_owner_on_transfer,
     requested_share_choice,
     users_seeing_integration,
+    withheld_integration_ids,
 )
 from app.services.variable_resolver import extract_variable_ids
 
@@ -218,11 +219,17 @@ HOLDS_INSTRUCTIONS = "instructions"
 _LENDS_NOTHING = frozenset({HOLDS_NONE, HOLDS_PLATFORM})
 
 #: Honest caveats a path carries, rendered as one sentence each by the UI.
-#: In a chat, people who cannot see an integration bound to an agent use their
-#: own connected integration of the same provider instead (the per-user
-#: fallback); the agent's runs, public link, channels and A2A partners act with
-#: the bound one.
+#: An agent binds an integration its owner holds through someone else's share:
+#: in a chat, people who cannot see it use their own connected integration of
+#: the same provider instead (the per-user fallback); the agent's runs, public
+#: link, channels and A2A partners act with the bound one.
 NOTE_CHAT_USES_OWN = "chat_uses_own_integration"
+#: The agent's owner withholds the integration from the people the agent is
+#: shared with (``Agent.integration_withholding``): their chats use their own
+#: integration of the provider instead, and the runs they start go without
+#: it; only what acts as the owner (the public link, anonymous channels, A2A
+#: partners) uses this one.
+NOTE_WITHHELD_THROUGH_AGENT = "withheld_through_agent"
 #: A variable resolves only for someone who can see it, or in a run acting as
 #: someone who can (the carrier's owner by default); other people's chats leave
 #: the placeholder as is.
@@ -244,6 +251,8 @@ NOTE_OWNER_LOST_ACCESS = "owner_lost_access"
 OPT_OUT_WITHHOLD_ACCOUNT = "withhold_connected_account"
 OPT_OUT_PER_USER = "per_user_binding"
 OPT_OUT_COMPANY_RESOURCE = "company_resource"
+#: Withhold the integration from the agent's audience (``Agent.integration_withholding``).
+OPT_OUT_WITHHOLD_THROUGH_AGENT = "withhold_through_agent"
 
 ENTITY_AGENT = "agent"
 ENTITY_ASSIGNMENT = "assignment"
@@ -381,6 +390,7 @@ _COPIED_FIELDS = (
     "channel_config",
     "integration_bindings",
     "integration_template_bindings",
+    "integration_withholding",
     "mcp_server_ids",
     "custom_tool_ids",
     *_ATTACHMENT_COLUMNS,
@@ -1799,22 +1809,31 @@ async def lent_audience(
 ) -> Audience:
     """Who acts with the resource's secret through *ref* (empty when nobody does).
 
-    The carrier's audience, except for an agent's chats on an integration:
+    The carrier's audience, except for an agent on an integration it does
+    not lend:
 
     * a ``per_user`` integration: its chats act with each person's
       own account, so of an agent's audience only the callers no account
       names (its public link, anonymous channels, A2A partners, MCP key
       holders, webhook callers), who act as its owner, use the holder's;
-    * an integration the agent only binds (:func:`_chat_uses_own`): a
-      chat turn of someone who cannot see it drops it, and whoever can see it
-      is already in its own audience, so the agent lends it to those callers
-      and to the people who can start one of its runs
-      (:meth:`AudienceResolver.run_starters`), not to its chat audience.
+    * an integration its owner withholds (:func:`_withheld_through_agent`):
+      only those callers use it;
+    * an integration the agent only binds and its owner holds through someone
+      else's share (:func:`_chat_uses_own`): a chat turn of someone who
+      cannot see it drops it, and whoever can see it is already in its own
+      audience, so the agent lends it to those callers and to the people who
+      can start one of its runs (:meth:`AudienceResolver.run_starters`), not
+      to its chat audience.
+
+    Any other integration an agent binds is its owner's own, lent to the
+    agent's whole audience on every path.
     """
     if not await path_usable(resolver.db, kind, resource, ref, secret):
         return Audience()
     audience = await resolver.carrier_audience(ref.kind, ref.entity, ref.parent)
     if _per_user(kind, resource) and ref.kind == PATH_AGENT:
+        return _callers(audience)
+    if _withheld_through_agent(kind, resource, ref):
         return _callers(audience)
     if _chat_uses_own(kind, resource, ref):
         return _callers(audience).merge(await resolver.run_starters(ref.entity))
@@ -1839,10 +1858,8 @@ def _callers(audience: Audience) -> Audience:
 _CHAT_SHADOWED_REASONS = frozenset({REASON_BINDING})
 
 
-def _chat_uses_own(kind: str, resource: Any, ref: Reference) -> bool:
-    """Whether *ref* is an agent that holds the integration only through its
-    bindings, which its chats use for the people who can see it and replace
-    with their own for everyone else."""
+def _binding_only(kind: str, resource: Any, ref: Reference) -> bool:
+    """Whether *ref* is an agent that holds the integration only through its bindings."""
     return (
         kind == RESOURCE_INTEGRATION
         and ref.kind == PATH_AGENT
@@ -1850,6 +1867,35 @@ def _chat_uses_own(kind: str, resource: Any, ref: Reference) -> bool:
         and bool(ref.reasons)
         and ref.reasons <= _CHAT_SHADOWED_REASONS
     )
+
+
+def _owner_lends(resource: Any, agent: Any) -> bool:
+    """Whether *agent* lends *resource* unless withheld: its owner's own
+    personal integration, on an agent that is not company-managed
+    (``integration_credentials.lent_integration_ids``)."""
+    owner = normalize_acting_user_id(getattr(agent, "user_id", None))
+    return (
+        owner is not None
+        and not getattr(agent, "is_company_managed", False)
+        and normalize_acting_user_id(getattr(resource, "user_id", None)) == owner
+        and not getattr(resource, "is_company_managed", False)
+    )
+
+
+def _withheld_through_agent(kind: str, resource: Any, ref: Reference) -> bool:
+    """Whether *ref* is an agent whose owner withholds the integration from
+    the people it is shared with (``Agent.integration_withholding``)."""
+    if not _binding_only(kind, resource, ref) or not _owner_lends(resource, ref.entity):
+        return False
+    return str(getattr(resource, "id", "")) in withheld_integration_ids(ref.entity)
+
+
+def _chat_uses_own(kind: str, resource: Any, ref: Reference) -> bool:
+    """Whether *ref* is an agent that holds the integration only through its
+    bindings while its owner holds it through someone else's share: its chats
+    use it for the people who can see it and replace it with their own for
+    everyone else."""
+    return _binding_only(kind, resource, ref) and not _owner_lends(resource, ref.entity)
 
 
 async def orphaned_agent_ids(db: AsyncSession, kind: str, resource: Any, refs: Iterable[Reference]) -> set[str]:
@@ -1931,6 +1977,8 @@ def path_notes(kind: str, resource: Any, ref: Reference, usable: bool, *, orphan
         notes.append(NOTE_OWNER_LOST_ACCESS)
     if _chat_uses_own(kind, resource, ref) and not (orphaned and _orphan_lends_nothing(ref)):
         notes.append(NOTE_CHAT_USES_OWN)
+    if _withheld_through_agent(kind, resource, ref) and not orphaned:
+        notes.append(NOTE_WITHHELD_THROUGH_AGENT)
     if kind == RESOURCE_INTEGRATION and REASON_PER_USER in ref.reasons:
         notes.append(NOTE_PER_USER_ACTING)
     if kind == RESOURCE_VARIABLE:
@@ -2428,7 +2476,9 @@ async def _reached(
     return reached
 
 
-def _opt_outs(kind: str, resource: Any, entity_type: str, actor_id: Any, actor_is_admin: bool) -> list[str]:
+def _opt_outs(
+    kind: str, resource: Any, entity_type: str, actor_id: Any, actor_is_admin: bool, agent: Any = None
+) -> list[str]:
     options: list[str] = []
     if kind in ATTACHED_ONLY_KINDS:
         return options
@@ -2443,6 +2493,11 @@ def _opt_outs(kind: str, resource: Any, entity_type: str, actor_id: Any, actor_i
     # per-user binding would pick: only an agent's audience is spared by it.
     if kind == RESOURCE_INTEGRATION and entity_type == ENTITY_AGENT:
         options.append(OPT_OUT_PER_USER)
+        # Only what the agent lends can be withheld from it: its owner's own
+        # personal integration (one held through a share, or bound by an
+        # editor, is not lent).
+        if agent is not None and not _per_user(kind, resource) and _owner_lends(resource, agent):
+            options.append(OPT_OUT_WITHHOLD_THROUGH_AGENT)
     if not secret["is_company"]:
         options.append(OPT_OUT_COMPANY_RESOURCE)
     return options
@@ -3014,7 +3069,14 @@ async def preview_change(
                     "gained": await after_resolver.serialize(gained),
                     "lost": await resolver.serialize(lost),
                     "notes": notes_by_resource.get((kind, resource_id), []),
-                    "opt_outs": _opt_outs(kind, subject, entity_type, actor_id, actor_is_admin),
+                    "opt_outs": _opt_outs(
+                        kind,
+                        subject,
+                        entity_type,
+                        actor_id,
+                        actor_is_admin,
+                        agent=(after or entity) if entity_type == ENTITY_AGENT else None,
+                    ),
                     # Bound agents whose owner the change takes this
                     # integration from: the caller may unbind them with it.
                     "orphaned_agents": await _orphan_summaries(db, orphans, actor_id, actor_is_admin),

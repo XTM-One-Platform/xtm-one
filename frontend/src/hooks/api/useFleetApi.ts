@@ -1749,16 +1749,20 @@ export interface FleetCapabilityWrite {
 
 /**
  * Write the fleet choice of a capability on every member slot of that type
- * (`PUT /fleets/{id}/capabilities/{capability}`, #1201). The caller says the refusal.
+ * (`PUT /fleets/{id}/capabilities/{capability}`, #1201). The caller says the refusal. The answer
+ * is the fleet's slots after the write: it replaces the cached read at once, so the next pick
+ * never toggles against a bound list from before this write (#3241).
  */
 export function useSetFleetCapability(fleetId: string) {
   const invalidate = useInvalidateFleet();
+  const qc = useQueryClient();
   return useMutation<FleetCapabilitySlots, Error, FleetCapabilityWrite>({
     mutationFn: ({ capability, integrationIds, overrideCustom }) =>
       api.put<FleetCapabilitySlots>(`/fleets/${fleetId}/capabilities/${encodeURIComponent(capability)}`, {
         integration_ids: integrationIds,
         override_custom: overrideCustom,
       }),
+    onSuccess: (slots) => qc.setQueryData([...KEY, "capability-slots", fleetId], slots),
     onSettled: invalidate,
     meta: OWN_ERROR_TOAST,
   });

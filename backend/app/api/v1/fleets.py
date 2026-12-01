@@ -56,7 +56,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -210,10 +210,12 @@ from app.services.fleet_views import (
     case_runs,
     fleet_automation_counts,
     fleet_card_facts,
+    fleet_reset_at,
     fleet_run_stats,
     fleet_tree,
     home_member_ids,
     recent_runs,
+    runs_since_reset,
 )
 from app.services.fleets import (
     MAX_SCOPE_ORGANIZATIONS,
@@ -447,6 +449,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
                 fleet_paused=facts[f.id].automations.fleet_paused,
             ),
             last_run_at=_iso(facts[f.id].last_run_at),
+            reset_at=_iso(fleet_reset_at(f)),
             health_starts=_health_starts(facts[f.id].health_starts),
             created_at=f.created_at.isoformat() if f.created_at else "",
             updated_at=f.updated_at.isoformat() if f.updated_at else "",
@@ -2963,7 +2966,9 @@ async def get_fleet_health(
     names = await _visible_agent_names(db, user, [m.agent_id for m in members], user_group_ids)
     automations = await fleet_automation_counts(db, fleet)
     # The About KPI row's 30-day figures (#10123): reads only, no run, no quota.
-    stats = await fleet_run_stats(db, [m.agent_id for m in members], run_scope=run_visible_filter(user.id))
+    stats = await fleet_run_stats(
+        db, [m.agent_id for m in members], run_scope=runs_since_reset(fleet, run_visible_filter(user.id))
+    )
     from app.services.coordination_scope import fleet_shared_states_clause
     from app.services.shared_state import visible_shared_state_hygiene_counts
 
@@ -3756,6 +3761,7 @@ async def get_fleet_run_estimate(
 
 @router.get("/setup/ctem-loop", response_model=FleetSetupStatusResponse)
 async def get_ctem_loop_setup_status(
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _gate: None = Depends(require_agentic_ai_licensed),
@@ -3767,26 +3773,32 @@ async def get_ctem_loop_setup_status(
     ``ready`` or ``todo`` from the platform as it is: the saved profile, the
     active module registrations, the loop fleet's capability slots, its
     autonomy level, gates and automations. Read only: no model call, no quota,
-    no write. ``resume_on`` names the step the flow opens on.
+    no write. ``resume_on`` names the step the flow opens on. The
+    ``Server-Timing`` header names the time of each read (#3164).
     """
     from app.agents.builtin_fleets import CTEM_LOOP_SLUG
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.core.config import settings as app_settings
     from app.models.platform_registration import PlatformRegistration
+    from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
     from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
-    from app.services.organization_context import current_version, parse_profile, software_count
+    from app.services.organization_context import cached_profile, current_version, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    row = await get_platform_settings(db)
-    saved = await current_version(db)
-    profile = parse_profile(saved.profile) if saved is not None else None
+    phases = view_of.start_timing()
+    async with view_of.timed("profile"):
+        row = await get_platform_settings(db)
+        saved = await current_version(db)
+        # Parsed once per saved version on this worker (#3164), not on every setup read.
+        profile = cached_profile(saved) if saved is not None else None
     # #1495: the software count is the Software entities' (synced or typed), the profile rows before any.
     # Counted without hydrating the asset records (#3164): they never change the software.
-    software = await software_count(db, saved)
+    async with view_of.timed("software"):
+        software = await software_count(db, saved)
     profile_facts = status_mod.ProfileFacts(
         saved=saved is not None,
         primary_assets=len(profile.primary_assets) if profile else 0,
@@ -3794,26 +3806,28 @@ async def get_ctem_loop_setup_status(
         ticketing_target=bool(profile and profile.ticketing.integration),
         scope_min_criticality=profile.prioritization_policy.scope_min_criticality if profile else "",
     )
-    modules = [
-        str(identifier)
-        for (identifier,) in (
-            await db.execute(
-                select(PlatformRegistration.platform_identifier)
-                .where(
-                    PlatformRegistration.platform_identifier.in_(status_mod.LOOP_MODULES),
-                    PlatformRegistration.status == "active",
+    async with view_of.timed("modules"):
+        modules = [
+            str(identifier)
+            for (identifier,) in (
+                await db.execute(
+                    select(PlatformRegistration.platform_identifier)
+                    .where(
+                        PlatformRegistration.platform_identifier.in_(status_mod.LOOP_MODULES),
+                        PlatformRegistration.status == "active",
+                    )
+                    .distinct()
                 )
-                .distinct()
-            )
-        ).all()
-    ]
-    fleet = (
-        await db.execute(select(Fleet).where(Fleet.is_builtin.is_(True), Fleet.slug == CTEM_LOOP_SLUG).limit(1))
-    ).scalar_one_or_none()
+            ).all()
+        ]
+        fleet = (
+            await db.execute(select(Fleet).where(Fleet.is_builtin.is_(True), Fleet.slug == CTEM_LOOP_SLUG).limit(1))
+        ).scalar_one_or_none()
     slots: dict[str, str] = status_mod.slot_summary(())
     fleet_facts = status_mod.LoopFleetFacts()
     if fleet is not None:
-        slot_view = await get_fleet_capability_slots(str(fleet.id), user=user, db=db, _gate=None)
+        async with view_of.timed("slots"):
+            slot_view = await get_fleet_capability_slots(str(fleet.id), user=user, db=db, _gate=None)
         # The Ecosystem step counts the customer's own tools: a built-in option
         # (#1201) fills a slot without connecting anything, so it is left out here.
         slots = status_mod.slot_summary(
@@ -3827,7 +3841,8 @@ async def get_ctem_loop_setup_status(
         gates = effective_gates(
             fleet.approval_gates, fleet.documentation, pins=fleet.approval_pins, customer=fleet.customer_gates
         )
-        counts = await fleet_automation_counts(db, fleet)
+        async with view_of.timed("automations"):
+            counts = await fleet_automation_counts(db, fleet)
         fleet_facts = status_mod.LoopFleetFacts(
             fleet_id=str(fleet.id),
             autonomy_level=level,
@@ -3839,6 +3854,7 @@ async def get_ctem_loop_setup_status(
     result = status_mod.setup_status(
         recorded=prompt.steps_of(row), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
     )
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
         version=prompt.SETUP_VERSION,
         fleet_id=fleet_facts.fleet_id,

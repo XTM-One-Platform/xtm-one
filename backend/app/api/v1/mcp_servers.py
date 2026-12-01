@@ -116,6 +116,7 @@ from app.services.vault import (
     secret_fields_writer_problem,
 )
 from app.services.vault.store import principal_from, vault_principal
+from app.services.widget_mcp_servers import widget_blocker
 from app.tools.mcp_destinations import (
     REMOTE_TRANSPORTS,
     MCPServerURLRefusedError,
@@ -286,6 +287,7 @@ def _to_response(
         investigation_tool_name=srv.investigation_tool_name,
         investigation_argument=srv.investigation_argument,
         relay_group_id=str(srv.relay_group_id) if srv.relay_group_id else None,
+        web_widget_blocker=widget_blocker(srv),
         is_company_managed=srv.is_company_managed,
         is_public_catalog=srv.is_public_catalog,
         shared_group_ids=srv.shared_group_ids,

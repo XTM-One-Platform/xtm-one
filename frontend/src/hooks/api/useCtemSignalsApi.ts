@@ -6,7 +6,7 @@
  * `ctem_signal_update` (dev-docs/ctem-loop-visibility.md section 5) invalidates
  * the `["ctem-signals"]` keys, so a recorded signal shows without a reload.
  */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { ctemCasesPollInterval, ctemCasesRetry } from "./useCtemCasesApi";
 
@@ -162,6 +162,91 @@ export function useCtemSignalList(
     },
     throwOnError: false,
   });
+}
+
+/** The counts the Signals table's Filters panel and state tabs draw (#3158), by the server on every match. */
+interface CtemSignalFacets {
+  trigger_path: Record<string, number>;
+  source: Record<string, number>;
+  state: Partial<Record<CtemSignalState, number>>;
+}
+
+export interface CtemSignalPage extends CtemSignalList {
+  facets?: CtemSignalFacets;
+}
+
+/** What the Signals page asks the server for one page (#3158): its state, filters, search, sort and page. */
+export interface CtemSignalPageQuery {
+  state: CtemSignalState | null;
+  triggerPaths: string[];
+  sources: string[];
+  q: string;
+  sort: { key: string; direction: "asc" | "desc" } | null;
+  offset: number;
+  limit: number;
+}
+
+/** The table's column keys and the API's sorts (`SIGNAL_SORTS` in backend/app/services/ctem_signals.py). */
+const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
+  subject: "subject",
+  path: "path",
+  source: "source",
+  state: "state",
+  first_seen: "first_seen",
+  last_seen: "last_seen",
+  case: "case",
+};
+
+/** The query string of one Signals page read (#3158), `view=row` (no decision record) and the facets asked. */
+function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "limit">, offset: number, limit: number, facets: boolean): string {
+  const params = new URLSearchParams({ view: "row", limit: String(limit), offset: String(offset) });
+  if (facets) params.set("facets", "true");
+  if (query.state) params.set("state", query.state);
+  for (const path of query.triggerPaths) params.append("trigger_path", path);
+  for (const source of query.sources) params.append("source_provider", source);
+  if (query.q.trim()) params.set("q", query.q.trim());
+  const sort = query.sort ? SIGNAL_SORT_OF_COLUMN[query.sort.key] : undefined;
+  if (sort && query.sort) {
+    params.set("sort", sort);
+    params.set("direction", query.sort.direction);
+  }
+  return params.toString();
+}
+
+/** How long a page of the Signals table stays fresh (#3158): a state tab visited again draws at once. */
+const SIGNAL_PAGE_STALE_MS = 30_000;
+
+/**
+ * One page of the Signals table read by the server (#3158), with its facet counts. Replaces the
+ * full read of every signal (#2767), which downloaded each signal's decision record (up to 75 KB)
+ * and re-read every page on each stream frame. The previous page stays drawn while the next one
+ * loads, a visited page is fresh for SIGNAL_PAGE_STALE_MS, and the coalesced `ctem_signal_update`
+ * frame refreshes the page on screen only (it is the one active query under ["ctem-signals", "page"]).
+ */
+export function useCtemSignalPage(query: CtemSignalPageQuery) {
+  const { offset, limit, ...rest } = query;
+  return useQuery<CtemSignalPage>({
+    queryKey: ["ctem-signals", "page", rest.state ?? "all", rest.triggerPaths, rest.sources, rest.q.trim(), rest.sort, offset, limit],
+    queryFn: () => api.get(`/ctem-signals?${signalPageParams(rest, offset, limit, true)}`),
+    placeholderData: keepPreviousData,
+    staleTime: SIGNAL_PAGE_STALE_MS,
+    retry: ctemCasesRetry,
+    refetchInterval: (q) => {
+      const floor = ctemCasesPollInterval(q.state.status, q.state.error);
+      return floor === false ? false : Math.max(floor, SIGNAL_FULL_READ_POLL_MS);
+    },
+    throwOnError: false,
+  });
+}
+
+/** Every signal the Signals table's filters keep, read 200 at a time for its CSV export (#3158). */
+export async function readEverySignal(query: Omit<CtemSignalPageQuery, "offset" | "limit">): Promise<CtemSignal[]> {
+  const out: CtemSignal[] = [];
+  for (let offset = 0; ; offset += 200) {
+    const page: CtemSignalList = await api.get(`/ctem-signals?${signalPageParams(query, offset, 200, false)}`);
+    out.push(...page.signals);
+    if (page.signals.length === 0 || out.length >= page.total) return out;
+  }
 }
 
 /**

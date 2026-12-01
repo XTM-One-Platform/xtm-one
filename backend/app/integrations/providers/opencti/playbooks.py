@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import weakref
 from typing import Any
 
@@ -578,6 +579,40 @@ def _graph_lock(base_url: str, playbook_id: str) -> asyncio.Lock:
     return lock
 
 
+# ``PlaybookAddNodeInput`` fields that create the node with the link from its
+# parent in one write. Recent OpenCTI requires them on every node but the entry
+# point; one that predates them refuses them as unknown input fields.
+_PARENT_INPUT_FIELDS = frozenset({"parentNodeId", "parentPortId"})
+_UNKNOWN_INPUT_FIELD_RE = re.compile(
+    r'field\s+["\\]*([A-Za-z_][A-Za-z0-9_]*)["\\]*\s+is not defined by type', re.IGNORECASE
+)
+
+
+def _refuses_parent_input(failure: str) -> bool:
+    """Whether *failure* is an OpenCTI refusing the parent fields of
+    ``PlaybookAddNodeInput`` as unknown: a validation failure, so nothing was
+    written and the node can be created the older way."""
+    fields = {m.group(1) for m in _UNKNOWN_INPUT_FIELD_RE.finditer(failure or "")}
+    return bool(fields & _PARENT_INPUT_FIELDS)
+
+
+def _parent_link_id(
+    graph: tuple[list[dict[str, Any]], list[dict[str, Any]]], parent_node_id: str, parent_port_id: str, node_id: str
+) -> str:
+    """The id of the link from *parent_node_id* (port *parent_port_id*) to
+    *node_id* in *graph*, empty when there is none."""
+    for link in graph[1]:
+        source = link.get("from") or {}
+        if (
+            source.get("id") == parent_node_id
+            and source.get("port") == parent_port_id
+            and (link.get("to") or {}).get("id") == node_id
+            and link.get("id")
+        ):
+            return str(link["id"])
+    return ""
+
+
 def _parentless_warning(graph: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> str:
     """A one-line warning naming the nodes no link points to, when there are
     several: the OpenCTI editor lays a playbook out as one tree and refuses to
@@ -815,6 +850,10 @@ def register(
     _reads_sent = 0
     _failed_write_reads = 0
     _lookup_lock = asyncio.Lock()
+    # Set once this platform refused the parent fields of ``playbookAddNode``
+    # (``_refuses_parent_input``): its later nodes are created then linked
+    # without asking again.
+    _add_node_parent_refused = False
 
     async def _component_schemas(
         *, retry_failed: bool = False
@@ -1129,18 +1168,42 @@ def register(
         lost += [f"link {link}" for link in link_ids if link and link not in link_known]
         if not lost:
             return "", graph
+        return _lost_message(playbook_id, lost), graph
+
+    def _lost_message(playbook_id: str, lost: list[str]) -> str:
         return (
             f"Error: OpenCTI answered the write, but {', '.join(lost)} is missing from "
             f"playbook {playbook_id} when read back: another edit of this playbook, "
             "outside this run, rewrote its definition at the same time. Read the graph "
             "with manage_opencti_playbook action='get' and redo the edit."
-        ), graph
+        )
+
+    async def _parented_node_answer(
+        playbook_id: str, created: str, parent_node_id: str, parent_port_id: str, filter_warning: str
+    ) -> str:
+        """The answer to a node OpenCTI created together with the link from its
+        parent (one write, so no orphan): read back with that link's id."""
+        lost, graph = await _read_back(playbook_id, [created, parent_node_id], [])
+        if lost:
+            return lost
+        link = _parent_link_id(graph, parent_node_id, parent_port_id, created) if graph else ""
+        if graph is not None and not link:
+            return _lost_message(
+                playbook_id, [f"the link from node {parent_node_id} (port {parent_port_id}) to node {created}"]
+            )
+        link_note = f", link_id: {link}" if link else ""
+        return (
+            f"Added node (node_id: {created}) under node {parent_node_id} "
+            f"(port {parent_port_id}{link_note}).{filter_warning}"
+        )
 
     async def _link_new_node(
         playbook_id: str, created: str, parent_node_id: str, parent_port_id: str, filter_warning: str
     ) -> str:
         """Link a node ``add_node`` just created under its parent, inside the
-        same locked edit; a refused link removes the node again (no orphan)."""
+        same locked edit, on an OpenCTI whose ``playbookAddNode`` takes no
+        parent (``_refuses_parent_input``); a refused link removes the node
+        again (no orphan)."""
         data, err = await _gql(
             "mutation AddLink($id: ID!, $input: PlaybookAddLinkInput!) {  playbookAddLink(id: $id, input: $input) }",
             {
@@ -1244,6 +1307,7 @@ def register(
         child_node_id: str = "",
         positions: str = "",
     ) -> str:
+        nonlocal _add_node_parent_refused
         action = (action or "").strip().lower()
         if not playbook_id:
             return "playbook_id is required."
@@ -1323,6 +1387,20 @@ def register(
             query = (
                 "mutation AddNode($id: ID!, $input: PlaybookAddNodeInput!) {  playbookAddNode(id: $id, input: $input) }"
             )
+            if parent_node_id and not _add_node_parent_refused:
+                # Recent OpenCTI creates the node and its parent link in one
+                # write and refuses a non-entry node without them; an older
+                # one refuses the fields, and the node is created then linked.
+                parented = {**_node_input(), "parentNodeId": parent_node_id, "parentPortId": parent_port_id}
+                data, err = await _gql(query, {"id": playbook_id, "input": parented})
+                if not err:
+                    created = str(data.get("playbookAddNode") or "")
+                    return await _parented_node_answer(
+                        playbook_id, created, parent_node_id, parent_port_id, filter_warning
+                    )
+                if not _refuses_parent_input(err):
+                    return err
+                _add_node_parent_refused = True
             data, err = await _gql(query, {"id": playbook_id, "input": _node_input()})
             if err:
                 return err
@@ -1604,7 +1682,8 @@ def register(
                 "parent_node_id + parent_port_id), 'update_positions' (positions: "
                 "{node_id: {x, y}} as a JSON string). A node left without a parent "
                 "link makes the playbook unviewable in the OpenCTI editor until it is "
-                "linked: give add_node a parent, or use insert_node. Call manage_opencti_playbook "
+                "linked, and recent OpenCTI refuses it: give add_node a parent (every node "
+                "but the entry), or use insert_node. Call manage_opencti_playbook "
                 "action='components' first to get valid component_id and port values, "
                 "and action='get' for the node and link ids. Every action requires "
                 "playbook_id. An id the playbook does not hold is refused. Edits on one "

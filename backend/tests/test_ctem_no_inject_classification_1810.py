@@ -15,6 +15,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -82,6 +83,10 @@ class _Session:
 
     def add(self, row: Any) -> None:
         self.added.append(row)
+
+    async def execute(self, _statement: Any) -> Any:
+        # A close reads the case's open items and timers (#3337): none here.
+        return SimpleNamespace(scalars=lambda: iter(()))
 
 
 @pytest.mark.asyncio

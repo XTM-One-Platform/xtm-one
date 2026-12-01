@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+from fastapi import Response
+
 from app.api.v1 import ctem_metrics
 from app.services import asset_reachability, ctem_metrics_collector
 from app.services import ctem_posture_inputs as inputs
@@ -179,21 +181,21 @@ async def test_a_new_profile_version_with_the_same_inputs_serves_the_cache(monke
     monkeypatch.setattr(ctem_metrics, "_with_context", _context)
     user = SimpleNamespace(id="u-inputs", ctem_vertical="cyber")
 
-    await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert builds == 1
     # Two saves of Owned domains: two new versions, same inputs.
     for version, domains in ((49, ["a.example", "b.example"]), (50, ["b.example"])):
         profile.update(version=version, owned_domains=domains)
-        served = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+        served = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
         assert served["refreshing"] is False and rebuilds == [] and builds == 1
 
     # An asset turns internet-facing: one rebuild, then fresh again.
     profile["assets"] = [{**ASSETS[1], "internet_facing": "yes"}]
-    served = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    served = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert served["refreshing"] is True and len(rebuilds) == 1
     await ctem_metrics._build_and_cache(None, user, "cyber", client)
     assert builds == 2
-    served = await ctem_metrics.ctem_posture(vertical=None, db=None, user=user)
+    served = await ctem_metrics.ctem_posture(Response(), vertical=None, db=None, user=user)
     assert served["refreshing"] is False and len(rebuilds) == 1
     posture_key, _ = ctem_metrics._posture_cache_keys("u-inputs", "cyber")
     assert json.loads(client.store[posture_key])["profile_version"] == await _stamp_of(None)

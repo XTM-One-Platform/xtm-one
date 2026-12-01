@@ -135,6 +135,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "query_file_json",
             "edit_file_content",
             "annotate_file",
+            "delete_conversation_file",
             "render_html_to_image",
         ),
     ),

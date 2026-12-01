@@ -45,7 +45,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1405,6 +1405,7 @@ async def _record_roi_on_done(db, item: WorkItem, *, previous_status: str | None
         agent_id=owner,
         payload=getattr(item, "payload", None),
         result=getattr(item, "result", None),
+        correlation_key=getattr(item, "correlation_key", None),
     )
 
 
@@ -1489,8 +1490,12 @@ def _filter_clauses(
     correlation_key_prefix: str | None = None,
     waiting_for: uuid.UUID | None = None,
     program_key: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list:
     """Build the WHERE clauses shared by list / count / bulk-delete.
+
+    ``correlation_keys`` keeps the items whose key is one of them, an exact
+    ``IN`` the key index serves (#3164); an empty collection matches nothing.
 
     ``waiting_for`` (a person's id) keeps the non-terminal items that wait
     for that person (:func:`_waits_for_person_clause`): the same population
@@ -1532,6 +1537,8 @@ def _filter_clauses(
     corr_prefix = normalize_correlation_key(correlation_key_prefix)
     if corr_prefix:
         clauses.append(WorkItem.correlation_key.like(f"{_like_literal(corr_prefix)}%", escape="\\"))
+    if correlation_keys is not None:
+        clauses.append(WorkItem.correlation_key.in_(sorted({str(k) for k in correlation_keys if k})))
     if search and search.strip():
         term = f"%{_like_literal(search.strip())}%"
         clauses.append(
@@ -2352,7 +2359,13 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
+        from app.services.decision_ask import keep_composed_ask_readable
+
+        written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -3094,10 +3107,14 @@ async def update_work_item(
                 item.claimed_by_run_id = None
                 item.claimed_at = None
         if ask is not None:
+            from app.services.decision_ask import keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
@@ -5999,8 +6016,12 @@ async def list_work_items(
     program_key: str | None = None,
     order: str | None = None,
     direction: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
+
+    ``correlation_keys`` keeps the items whose key is one of them (one
+    indexed read for a known set of keys, #3164).
 
     ``order`` (one of :data:`WORK_ITEM_TABLE_ORDERS`) with ``direction``
     (``asc`` / ``desc``) is the Operations table's column sort
@@ -6061,6 +6082,7 @@ async def list_work_items(
         correlation_key_prefix=correlation_key_prefix,
         waiting_for=_waiting_for(waiting_for_me, uid),
         program_key=program_key,
+        correlation_keys=correlation_keys,
     )
     clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:

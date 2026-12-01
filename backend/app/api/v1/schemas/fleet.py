@@ -424,8 +424,12 @@ class FleetResponse(BaseModel):
     #: The opt-in state of its automations (#9977 S2, the Fleets list card):
     #: the same counts as ``GET /fleets/{id}/health``.
     automations: FleetAutomationsResponse | None = None
-    #: The newest run of a home member the caller may see; ``null`` = never run.
+    #: The newest run of a home member the caller may see since the latest factory reset;
+    #: ``null`` = no run since (#3226).
     last_run_at: str | None = None
+    #: The fleet's latest factory reset (#3226, the ``value_measured_since`` mark of #2580):
+    #: runs, last run and value count from it; ``null`` = never reset.
+    reset_at: str | None = None
     #: The Platform Health fleet only (#974): what starts it and what it covers, from
     #: Settings > Platform Health; ``null`` on every other fleet.
     health_starts: FleetHealthStartsResponse | None = None

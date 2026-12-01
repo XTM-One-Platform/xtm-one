@@ -61,7 +61,7 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
-import { CaseTicketChip } from "./ctem/case-ticket";
+import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
@@ -856,6 +856,9 @@ export default function CtemCaseDetail() {
 
       {caseActions.dialogs}
       {caseDelete.dialog}
+
+      {/* #3174: a ticket gone from its system is relinked or recreated here, in the body, never in the header row. */}
+      <CaseTicketRelinkNotice tickets={kase.tickets} caseId={kase.id} caseOpen={isOpenCaseState(kase.state)} />
 
       {/* Why now, created, age, last change and due (#1176): the same explained score as the Cases list. */}
       <CaseAttentionNow c={kase} now={now} onChanged={() => void refetch()} />

@@ -154,6 +154,15 @@ class ProviderCatalogVariant(BaseModel):
     setup_guide: SetupGuide | None = None
 
 
+class ShippedDashboard(BaseModel):
+    """The ready-made dashboard a provider ships (``dashboard_integration_packs``), created from an integration."""
+
+    title: str | None = None
+    description: str | None = None
+    visualization_count: int = 0
+    tools: list[str] = []
+
+
 class ProviderCatalogItem(BaseModel):
     provider: str
     name: str
@@ -209,6 +218,9 @@ class ProviderCatalogItem(BaseModel):
     extra_field_inputs: dict[str, ExtraFieldInput] | None = None
     description: str | None = None
     logo: str | None = None
+    # The dashboard the provider ships, offered on the integration's page when the
+    # Dashboard Studio is on. Dropped by Pydantic if missing here.
+    shipped_dashboard: ShippedDashboard | None = None
     integration_types: list[str] = []
     available_events: list[ProviderEvent] = []
     available_tools: list[ProviderTool] = []

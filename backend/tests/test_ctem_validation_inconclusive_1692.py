@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,6 +28,10 @@ class _Session:
 
     def add(self, row: Any) -> None:
         self.added.append(row)
+
+    async def execute(self, _statement: Any) -> Any:
+        # A close reads the case's open items and timers (#3337): none here.
+        return SimpleNamespace(scalars=lambda: iter(()))
 
     def validation_events(self) -> list[CtemCaseEvent]:
         return [r for r in self.added if isinstance(r, CtemCaseEvent) and r.kind == "validation"]

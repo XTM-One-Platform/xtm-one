@@ -769,6 +769,7 @@ ce:
   - frontend/src/i18n
   - frontend/src/lib/commands
   - frontend/src/pages/dashboard
+  - frontend/src/pages/integration-detail/abliteration
   - frontend/src/pages/integration-detail/lmstudio
   - frontend/src/pages/integration-detail/opencrq
   - frontend/src/pages/integration-detail/openrouter

@@ -325,11 +325,14 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
             from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
 
             family = software_family(source)
-            if family and cve and family != source.strip().lower():
+            # #3188: a delivery naming no CVE id (no target_value, a message without it) is keyed on the
+            # vulnerability's STIX id, never on the relationship's own id (one signal per version).
+            subject = cve.upper() if cve else target
+            if family and subject and family != source.strip().lower():
                 evidence["software"] = [family]
                 evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
-            if family and cve:
-                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{cve.upper()}|{family}", "", "")
+            if family and subject:
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
                 pirs = _pir_matches(data, payload)
                 if pirs:
                     evidence["pir"] = pirs
@@ -524,6 +527,94 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     }
 
 
+#: #3208: the OpenAEV finding types whose value names a host, an IP or a URL (``ContractOutputType``).
+_HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "computer", "asset"})
+#: #3208: the OpenAEV finding types whose value is a secret: never stored, never named in a label.
+_SECRET_FINDING_TYPES = frozenset({"credentials"})
+#: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
+_RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
+
+
+def finding_meta(finding: Any) -> dict[str, Any]:
+    """#3208: the structured facts of a parsed OpenAEV finding the normalized event carries.
+
+    Its type, value and the labels of the assets OpenAEV attached it to, so the signal's
+    evidence names the hosts, IPs and assets the scope gate matches the inventory on. The
+    value is carried for a host, IP or URL type only: a credential's value is the secret.
+    """
+    meta: dict[str, Any] = {}
+    if finding.type:
+        meta["finding_type"] = finding.type
+    if finding.value and str(finding.type or "").strip().lower() in _HOST_FINDING_TYPES:
+        meta["finding_value"] = finding.value
+    if finding.asset_labels:
+        meta["finding_assets"] = list(finding.asset_labels)
+    return meta
+
+
+def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = ()) -> str:
+    """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it.
+
+    A secret type (a credential) is named by its type alone: its value never reaches the label.
+    """
+    prefix = kind.strip().upper()
+    value = "" if kind.strip().lower() in _SECRET_FINDING_TYPES else value.strip()
+    if prefix and value.upper().startswith(prefix):
+        prefix = ""
+    what = " ".join(p for p in (prefix, value) if p) or "Finding"
+    where = ", ".join(a for a in assets if a)
+    return f"{what} on {where}" if where else what
+
+
+def _host_part(part: str) -> tuple[str, str] | None:
+    """One part of a finding value as ``(evidence key, value)``: ``ips``, ``urls`` or ``hostnames``."""
+    import ipaddress
+
+    text = _RECORD_PREFIX.sub("", part.strip()).strip().rstrip(".")
+    if not text or " " in text:
+        return None
+    if "://" in text:
+        return "urls", text
+    candidates = [text]
+    if text.count(":") == 1:
+        # ``host:port`` or ``10.0.0.1:443`` (an IPv6 address has more than one colon).
+        candidates.append(text.split(":", 1)[0])
+    for candidate in candidates:
+        try:
+            return "ips", str(ipaddress.ip_address(candidate.strip("[]")))
+        except ValueError:
+            pass
+        if _HOSTNAME.match(candidate):
+            return "hostnames", candidate.lower()
+    return None
+
+
+def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
+    """#3208: the scope gate's asset keys of a normalized OpenAEV finding (pure).
+
+    A host, IP or URL value goes to ``hostnames`` / ``ips`` / ``urls`` (a composite
+    ``host | A: ip`` value gives both); the attached assets to ``assets``; a ``computer``
+    or ``asset`` value that is no host name is an asset name. A CVE, a credential or any
+    other type names no asset by its value.
+    """
+    out: dict[str, list[str]] = {}
+    kind = _text(meta.get("finding_type")).lower()
+    value = _text(meta.get("finding_value"))
+    if value and kind in _HOST_FINDING_TYPES:
+        for part in value.split("|"):
+            found = _host_part(part)
+            if found:
+                out.setdefault(found[0], []).append(found[1])
+        if not out and kind in {"computer", "asset"}:
+            out["assets"] = [value]
+    assets = meta.get("finding_assets")
+    for name in assets if isinstance(assets, list) else []:
+        if _text(name):
+            out.setdefault("assets", []).append(_text(name))
+    return {k: list(dict.fromkeys(v)) for k, v in out.items()}
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -545,6 +636,16 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     url = _text(meta.get("platform_url"))
     if url:
         evidence["platform_url"] = url
+    if kind == "finding":
+        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
+        # the reference and the dedupe key stay the finding id.
+        finding_type = _text(meta.get("finding_type"))
+        if finding_type:
+            evidence["finding_type"] = finding_type[:300]
+        # The value only for a host, IP or URL type: a credential's value is the secret.
+        if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
+            evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
+        evidence.update(finding_evidence(meta))
     return {
         "external_id": external_id,
         "ref": f"openaev {kind or 'object'} {external_id}",
@@ -816,6 +917,7 @@ async def note_event(
     verified: bool,
     session_factory: Any = None,
     integration_id: str | None = None,
+    replay: bool = False,
 ) -> bool:
     """Record the signal a webhook delivery carries, if any; never raises. ``True`` when one was recorded.
 
@@ -828,12 +930,14 @@ async def note_event(
     provider-level route): an integration an administrator took off the source records
     nothing for it (#2736). ``None``: no integration filter, as before. Every verified delivery
     of a named integration stamps its last delivery time, whatever it records (#2736).
+    *replay*: the purge resync replays the delivery (#3193); the evidence says so, the source key
+    stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
-    if integration_id:
+    if integration_id and not replay:
         from app.services.ctem_signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
@@ -912,6 +1016,9 @@ async def note_event(
             # provider says which one produced the signal (every one that saw it is merged, never doubled).
             if integration_id:
                 fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
+            if replay:
+                # #3193: a resync replay reads as one, never as a live delivery.
+                fields["evidence"][ctem_signals.REPLAY_EVIDENCE] = True
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=primary.id,

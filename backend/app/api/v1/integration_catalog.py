@@ -895,6 +895,50 @@ PROVIDER_CATALOG = {
             "notes": "This integration queries Mistral as an external model the agent can prompt and evaluate - it is independent of the platform's own LLM provider configuration. The built-in web search connector may incur additional Mistral charges.",
         },
     },
+    # --- Model API account: the organization, its spend, projects and keys ---
+    "abliteration": {
+        "name": "Abliteration",
+        "description": (
+            "OpenAI- and Anthropic-compatible models with customer-controlled policies. "
+            "Track the organization's prepaid balance, spend limits, daily costs and usage "
+            "per model, manage its projects' API keys and spend limits, review its policies, "
+            "and open the ready-made Abliteration dashboard in the Dashboard Studio."
+        ),
+        "logo": "/logos/abliteration.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        # The Admin API key (organization management) is the credential: the
+        # console, the read tools and the shipped dashboard all run on it.
+        "fields": ["api_key"],
+        "extra_fields": {
+            "project_api_key": "Project API key (optional - ak_..., the models and the credits)",
+        },
+        "setup_guide": {
+            "title": "Abliteration Setup",
+            "url": "https://abliteration.ai/console",
+            "steps": [
+                "Sign in to the Abliteration Console (abliteration.ai/console) as an owner or admin and select the organization.",
+                "Open Admin API keys > Create API key. Grant the permissions this integration uses (below) - at least billing:read for the usage and the dashboard - and copy the key, shown once. Paste it as the API key.",
+                "Optional: create a Project API key (it starts with 'ak_') and paste it in the Project API key field. It lists the models its project may use and the organization's credits; Abliteration refuses it on the Administration API.",
+                "Open the integration's Usage, Projects and Policies tabs, or create the Abliteration dashboard from its Overview tab.",
+            ],
+            "permissions": [
+                {"scope": "billing:read", "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)"},
+                {"scope": "organization:read", "description": "Read the organization's name (Test Connection)"},
+                {"scope": "spend_limits:read / spend_limits:write", "description": "Read, set and remove the organization's and the projects' monthly spend limits"},
+                {"scope": "projects:read", "description": "List the projects"},
+                {"scope": "project_api_keys:read / :create / :revoke", "description": "List, create and revoke the projects' API keys"},
+                {"scope": "policies:read", "description": "List the policies and their state"},
+            ],
+            "notes": (
+                "Grant only what you will use: a tab or a dashboard panel whose permission the key lacks "
+                "says which one is missing. Creating, revoking and changing spend limits is for the holder "
+                "of the account - an admin for a company-managed integration, its owner otherwise."
+            ),
+        },
+    },
     # --- Model gateway: the account behind the platform's OpenRouter LLM provider ---
     "openrouter": {
         "name": "OpenRouter",

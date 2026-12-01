@@ -1,15 +1,15 @@
 """A chat turn uses what its agent names, as its owner configured it.
 
-This PR checks an agent's binding where it is written (``binding_access``);
+An agent's binding is checked where it is written (``binding_access``);
 nothing re-checks it when a turn loads it. A turn by someone the owner shared
 the agent with runs the owner's MCP servers, custom tools, knowledge bases and
-channel bots, as on ``main``. The one check chat already made on ``main`` is
-unchanged: a fixed integration binding the chatting user cannot
-see, or whose personal OAuth token they may not use, is not used for them and
-falls back to their own or a company-wide integration of the same provider
-(``shadow_invisible_bindings``). What that leaves missing is now said on the
-reply (``unavailable_integrations_out``) and to the model, never a silent
-absence.
+channel bots. Sharing the agent also lends them the owner's personal
+integrations it binds (``lent_ids_for``), unless the owner withholds one: a
+withheld integration the chatting user cannot see, or whose personal OAuth
+token they may not use, is not used for them and falls back to their own or a
+company-wide integration of the same provider (``shadow_invisible_bindings``).
+What that leaves missing is said on the reply
+(``unavailable_integrations_out``) and to the model, never a silent absence.
 
 ``run_agent_chat`` and ``run_general_chat`` run against PostgreSQL with only
 the model and the non-database peripherals stubbed; what they hand the tool
@@ -177,19 +177,25 @@ def _stub_turn(monkeypatch) -> SimpleNamespace:
 _LLM = (SimpleNamespace(provider_name="fake"), "fake-model")
 
 
+def _withholding(w: dict, *ids: str) -> dict:
+    return {"integration_ids": list(ids), "set_by": w["users"]["owner"], "set_at": "2026-01-01T00:00:00+00:00"}
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("withheld", [False, True], ids=["lent", "withheld"])
 @pytest.mark.parametrize("grantee", ["group", "user"], ids=["group-member", "per-user-grantee"])
 @pytest.mark.parametrize(
     "from_session", [False, True], ids=["agent-list", "web-chat-session-selection"]
 )
 async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
-    monkeypatch, grantee, from_session
+    monkeypatch, grantee, from_session, withheld
 ):
     """Someone the owner shared the agent with - through a group or by name -
     chats with it: the turn runs the owner's private MCP server and channel
     bot and lists that bot's channels. The web chat sends the agent's servers
     back as the session selection; they are loaded the same way. The owner's
-    private integration still falls back to the member's own, as on main."""
+    private integration is lent to them; withheld, it falls back to the
+    member's own."""
     from app.services.agent_chat import run_agent_chat
 
     spies = _stub_turn(monkeypatch)
@@ -203,6 +209,7 @@ async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
                 w,
                 grantee,
                 integration_bindings={"notion": [w["owner_notion"]]},
+                integration_withholding=_withholding(w, w["owner_notion"]) if withheld else None,
                 channel_config=stored_channels,
                 mcp_server_ids=[w["owner_server"]],
                 custom_tool_ids=[w["owner_tool"]],
@@ -232,8 +239,10 @@ async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
         assert list(spies.knowledge.call_args.args[2]) == [w["owner_kb"]]
         assert spies.channels.await_args.args[1] == stored_channels
         assert spies.context.call_args.args[0] == stored_channels
-        assert dict(spies.integrations.await_args.args[1]) == {"notion": w["member_notion"]}
-        # The owner's integration was replaced by the member's own of the same
+        assert dict(spies.integrations.await_args.args[1]) == {
+            "notion": w["member_notion"] if withheld else w["owner_notion"]
+        }
+        # Lent, or withheld and replaced by the member's own of the same
         # provider: nothing the turn needs is missing, nothing is reported.
         assert notice == []
 
@@ -268,16 +277,21 @@ def _agent(w: dict, grantee: str, **bindings) -> Agent:
     )
 
 
-# (binding key in the seed, used for the grantee, what the reply says)
+# (binding key in the seed, withheld by the owner, used for the grantee, what the reply says)
 _INTEGRATION_CASES = {
-    "private-no-replacement": ("owner_jira", False, {"provider": "jira", "reason": "integration_not_visible"}),
-    "shared-token-not-shared": (
+    "private-lent": ("owner_jira", False, True, None),
+    "private-withheld-no-replacement": (
+        "owner_jira", True, False, {"provider": "jira", "reason": "integration_not_visible"},
+    ),
+    "shared-token-not-shared-lent": ("owner_slack_unshared", False, True, None),
+    "shared-token-not-shared-withheld": (
         "owner_slack_unshared",
+        True,
         False,
         {"provider": "slack", "reason": "oauth_credentials_not_shared", "name": "Owner Slack"},
     ),
-    "shared-token-consented": ("owner_hubspot_consented", True, None),
-    "company-managed": ("company_github", True, None),
+    "shared-token-consented-withheld": ("owner_hubspot_consented", True, True, None),
+    "company-managed": ("company_github", False, True, None),
 }
 
 
@@ -289,16 +303,17 @@ _INTEGRATION_CASES = {
 async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(
     monkeypatch, case, from_session
 ):
-    """Main's chat rule for integrations, from the grantee's
-    side: a consented token and a company-managed integration are used; the
-    owner's private one with nothing to replace it, and a shared one whose
-    connected account its owner never shared, are not - and the reply says
-    which, and why: the provider only for a row the grantee cannot
-    see, the name of one they can. The web chat sends the agent's bindings
-    back as the session selection: the same outcome."""
+    """The chat rule for integrations, from the grantee's side: what the agent
+    lends is used, whatever the integration's own sharing; a company-managed
+    integration, and a withheld one whose connected account its owner shared,
+    are used too. A withheld private one with nothing to replace it, and a
+    withheld shared one whose connected account its owner never shared, are
+    not - and the reply says which, and why: the provider only for a row the
+    grantee cannot see, the name of one they can. The web chat sends the
+    agent's bindings back as the session selection: the same outcome."""
     from app.services.agent_chat import run_agent_chat
 
-    key, used, said = _INTEGRATION_CASES[case]
+    key, withheld, used, said = _INTEGRATION_CASES[case]
     spies = _stub_turn(monkeypatch)
     async with scratch_database("chatbind", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
@@ -308,7 +323,12 @@ async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(
         }[key]
         notice: list = []
         async with db.sessions() as session:
-            agent = _agent(w, "group", integration_bindings={provider: [w[key]]})
+            agent = _agent(
+                w,
+                "group",
+                integration_bindings={provider: [w[key]]},
+                integration_withholding=_withholding(w, w[key]) if withheld else None,
+            )
             session.add(agent)
             await session.commit()
             with pytest.raises(_StopTurnError):

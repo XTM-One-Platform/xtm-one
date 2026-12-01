@@ -85,8 +85,31 @@ source), any interim scan offered inside it as non-closing. The card of such a
 case carries `never_measured_line` instead of the general line, and the
 platform moves a recommendation that sits on a non-closing option to the first
 option that closes the case (`closing_recommendation`), on every write of the
-card. The case is recognised by its platform title
-(`ctem_case_loop._CONTROL_DECAY_TITLES`).
+card. The case is recognised by its platform title, which ends with "for the
+first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
+
+First measurements are rolled up (#3202): a `never_measured` signal does not
+open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
+key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
+risk scenario its evidence names, else its scope's first risk scenario, else the
+first primary asset its scope reaches that is not the asset itself, else
+`unscoped`. The scenario comes first: a supporting asset registered as its own
+primary asset (a repository, a CI workflow) otherwise made a group of one, and a
+resync still opened one case per asset. One case per group,
+titled "Measure N assets of <group> for the first time (no test evidence yet)";
+each asset is a signal member, and a joining signal adds an asset and moves N.
+The evidence health pass closes the member of an asset OpenCRQ now reads in any
+state but `never_measured` (`close_first_measured`; an asset the pass did not
+read stays open); the last member closed resolves the case on a passing
+`first_measurement` validation reference, otherwise N is recounted. The sweep
+folds the per-asset first-measurement cases opened before the roll-up, and the
+roll-ups keyed on another group than the one their signals name today while still
+`new` with no ticket, into their group's case (`merge_first_measurement_cases`, a
+system `merge` event, idempotent; a case a person triaged is kept). Administrators
+run the same fold at once with `POST /api/v1/ctem-cases/first-measurements/repair`
+(`{"dry_run": true}` by default answers `before`, `merged` and `after` and writes
+nothing).
+`expired` and `attested_only` keep one case per asset (`restore_control:asset/<asset>`).
 
 A caller may name another lens than the default (a `has` relationship is the
 inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
@@ -389,7 +412,10 @@ user or a listener recorded under the same (guessable) key; it gets its own
 row, and the reconcile step merges what several recorders saw. A sighting of
 a known key by the same recorder moves `last_seen_at` to the later of the stored value and its own time, adds
 one to `seen_count`, merges its evidence into the stored one (#2543,
-`merge_evidence`, the stored row read under a row lock) and keeps its label;
+`merge_evidence`, the stored row read under a row lock) and takes the
+sighting's label when it carries one (`subject_label` is the incoming label, the
+stored one only when the sighting has none), so a label a source corrected
+reaches the row on its next sighting (#3217; a case title is never rewritten);
 recorder, state, decision and case stay as the first sighting and the next
 steps left them. The merge takes the latest sighting's facts, except that the
 PIR matches (`pir`) are merged by PIR id with the highest `score_at_delivery`
@@ -424,6 +450,48 @@ scores dropped first).
    `GET /api/v1/ctem-signals?state=&trigger_path=&lens=&limit=&offset=`
    (newest sighting first, `total`, `counts` by state),
    `GET /api/v1/ctem-signals/{id}`, `GET /api/v1/ctem-signals/paths`.
+
+### 4.1 The Signals list, paged on the server (#3158)
+
+The Signals page reads one page at a time; it never downloads every signal.
+
+- **Filters.** `trigger_path` and `source_provider` take several values
+  (repeat the parameter: any of them); `q` searches the subject label and
+  reference, the source key and product name, and the type label
+  (`search_condition`, case-insensitive); `sort` is one of `last_seen`
+  (default, newest first), `first_seen`, `subject`, `path`, `source`,
+  `state`, `case`, with `direction` `asc` or `desc`, the id last so a page
+  never repeats or skips a row.
+- **`view=row`.** The compact row (`to_row_dict`): no decision record and no
+  evidence body, about 1 KB instead of up to 75 KB. Its `decision` keeps the
+  keys the state chip and the reason sentence read (`reason_code`, `outcome`,
+  `reason_params`, `decided_at`, `incomplete`, `lookup_retry`,
+  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link`. The
+  JSON keys are read on the page's ids only, never on the rows an OFFSET
+  skips. The loop trace reads the whole record by id.
+- **`facets=true`.** `facets` beside the page (`signal_facets`, three
+  GROUP BY queries): `trigger_path` counts under every filter but the path,
+  `source` under every filter but the source (the faceted count of the
+  Filters panel: a value with count N keeps N rows), `state` under the base
+  filters alone (lens, case, since), so the state tabs keep their totals
+  whatever the table's filters.
+- **Indexes** (migration `u3158sigidx1`): `(organization_id, last_seen_at,
+  id)` read backward for the default order, `(organization_id,
+  first_seen_at, id)`, `(organization_id, source_provider)`,
+  `(organization_id, case_id)`.
+- **`/paths`.** Its per-source activity parses the evidence of every signal
+  (`activity_by_source`); `cached_activity_by_source` keeps it 60 s per
+  organization and reader.
+- **Browser.** `useCtemSignalPage`: one query per page, `keepPreviousData`
+  while the next loads, 30 s stale time so a visited tab draws at once; the
+  coalesced `ctem_signal_update` frame refetches the page on screen only.
+  Export CSV reads every row of the filters 200 at a time, on demand.
+
+Measured on 10,000 signals with a 60 KB decision record each (scratch
+PostgreSQL 17, 20 calls): one page of 25 compact rows p95 9 ms, at offset
+2,000 p95 10 ms; facets p95 7 ms (19 ms with a search); `/paths` source
+activity 13 ms uncached. The former full read of one state (2,500 rows, 13
+calls of 200) took 531 ms server side before any transfer.
 
 ## 4bis. Platform signal sources (#2434)
 
@@ -806,21 +874,41 @@ order:
      alerts of each GitHub organization, read with the integrations visible to
      the administrator who started the purge and the credential agents use for
      them (`resolve_token_holder`: their own account on a `per_user`
-     integration). The GitHub organizations are the holder's recorded
-     installations, else the ones its token reaches (#3157,
-     `token_organizations`: `GET /user/installations` account type
-     `Organization`, else `GET /user/orgs`); a route error names the
+     integration). A replay never reads wider than live intake (#3193,
+     `github_targets`): the GitHub targets are the integration's managed
+     webhooks (`extra_config.managed_webhooks`: an organization webhook reads
+     `GET /orgs/{org}/dependabot/alerts`, a repository webhook
+     `GET /repos/{owner}/{repo}/dependabot/alerts`), else the holder's recorded
+     installations, else, only when it has neither, the organizations its token
+     reaches (#3157, `token_organizations`: `GET /user/installations` account
+     type `Organization`, else `GET /user/orgs`); the route row names its
+     `scope` (`webhooks`, `installations` or `token`) and its `targets`. Every
+     replayed alert reaches `note_event` with `replay=True`: the evidence carries
+     `xtm_replay: true` (dropped by the next live sighting, `merge_evidence`), the
+     source key stays `github:listener` for the exclusions, and the integration's
+     last delivery time is not stamped. A route error names the
      integration (the provider once when the name is the provider's) and "the
      purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener
      source (`openaev_findings`, no age limit by default), read through
-     `POST /api/findings/search` with the integration owner's credential and fed
+     `POST /api/findings/search` with the purge starter's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
-     a second resync adds nothing); skipped with its reason when that source is
+     a second resync adds nothing; #3208: it also carries `finding_type`,
+     `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
+     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on,
+     and a live `finding_created` delivery gets the same fields from one
+     `GET /api/findings/{id}` read with the owner's credential,
+     `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
+     label; `finding_value` is carried and stored for a host, IP or URL type only:
+     a `credentials` value is the secret, never stored nor named in the label); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
-     "the integration owner's credential" (a refused token: the owner must
-     re-authorize it, agents use their own, #3157) and the other routes go on;
+     "the purge starter's credential" (#3157) and the other routes go on; like
+     the GitHub and Aikido routes it reads as the administrator who started the
+     purge (`openaev_connection`, the holder agents use for them), never as the
+     integration's owner: on a platform-managed integration the owner may be the
+     local bootstrap account, which has no OpenAEV user (#3196). A refused token
+     says OpenAEV did not accept the purge starter; nothing is to re-authorize;
    - the attack surface (5, 6, 7) and evidence health (9, 12) passes, once each,
      their outcome reported (recorded, off in the profile, skipped and why, the
      error, or nothing to raise).
@@ -898,7 +986,10 @@ holds the actor, the resync choice and the counts per step.
 consider per module, before the module checks; null when unreadable), the
 confirmation word, the resync routes with their
 default windows (`resync_routes`, each with `selectable`; `resync_max_days`,
-`resync_units`) and the running or last job.
+`resync_units`) and the running or last job. Its `Server-Timing` header names
+the time of each read (`job`, `counts`, `artifacts`; #3164); the signal count
+leaves out the signals of hand-made cases through uncorrelated `IN` subqueries,
+read once, never a correlated `EXISTS` per signal.
 `POST /api/v1/ctem-signals/purge` `{confirm, resync, resync_windows?, resync_sources?, module_artifacts?, keep_manual?}`
 (administrators): 422 without the word `PURGE` or on a window it refuses, 409
 while a job runs, else 202 with the job's first status (its `windows` filled
@@ -948,6 +1039,29 @@ stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
 `interrupted`, `not_reached`, the routes run). A resume cut again ends `failed`
 with the union of the finished routes in `counts.paths`, so it resumes again on
 what is left.
+
+**Resync chosen routes, no purge (#3217).** After a fix to how a route's
+deliveries are parsed or decided ships, the signals already recorded keep their
+old evidence and decision until they are seen again. `POST
+/api/v1/ctem-signals/resync` `{routes, sources?, confirm}` (administrators; the
+tool `resume_ctem_signal_resync` with `routes` instead of `job_id`,
+`always_ask`) replays those routes now and deletes nothing: the word `RESYNC`
+(422), `routes` one or more `ROUTE_KEYS` entries (422 on an unknown one),
+`sources` `{route: {window, unit}}` for a chosen route only, as the purge dialog
+(`ctem_signal_purge.routes_plan`: every other route and pass is in `skip`).
+`start_routes_resync` takes the job lock (409 `BUSY_DETAIL` while a purge or a
+resync runs, and a purge is refused while it runs) and runs `run_routes_resync`
+in the background as a job with `kind` `resync` and `routes`, read by `GET
+/purge` as any job: steps `pause` and `purge` `skipped`, no held signal raised
+again, intake live, the heartbeat as in a purge, the refused signals replayed
+at the end. Each replayed entity is a sighting of its known signal (same dedupe
+key, no new row): evidence merged, label refreshed, and a `to_validate` or
+`watchlist` row decided again by the gate (`RE_DECIDED_ON_SIGHTING`), so a
+`subject_unresolved` finding whose host the inventory now holds turns
+`in_scope`. `steps.resync.counts` adds `before`, `after` and `moved`: the
+signals by `state/reason_code` before and after the replay, and their change.
+One `audit_logs` row with action `resync_routes` (actor, routes, counts). Such a
+job is never resumable (it deleted nothing): run the resync again.
 
 **A lock left by an older build (#3140).** A job lock or pause valued `1` was
 written by a build before #3129: it has no liveness key. It is read live only

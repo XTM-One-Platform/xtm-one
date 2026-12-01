@@ -131,6 +131,17 @@ export function useCreateCustomDashboard() {
   });
 }
 
+/** The dashboard an integration's provider ships, created for the caller and reading through that integration. */
+export function useCreateDashboardFromIntegration() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (integrationId: string) =>
+      api.post<CustomDashboard>(`/custom-dashboards/from-integration/${encodeURIComponent(integrationId)}`),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => void invalidateDashboards(qc),
+  });
+}
+
 /** A dashboard of the caller's from a file (an XTM One pack, an OpenCTI or OpenAEV export), with what the
  *  conversion changed or left out. */
 export function useImportCustomDashboard() {

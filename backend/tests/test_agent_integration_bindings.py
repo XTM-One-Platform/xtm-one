@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import true
 
-from app.services import integration_credentials, integration_tools
+from app.services import agent_chat, integration_credentials, integration_tools
 from tests import app_sources
 
 _OWNER = uuid.uuid4()
@@ -33,7 +33,9 @@ def _agent(**overrides) -> SimpleNamespace:
         "user_id": _OWNER,
         "integration_bindings": {"github": [_OWN_ID], "jira": [_LENT_ID]},
         "integration_template_bindings": [],
-        "integration_lending": {"integration_ids": [_LENT_ID]},
+        # github withheld by the owner, jira lent; shared with the colleague's group.
+        "integration_withholding": {"integration_ids": [_OWN_ID]},
+        "shared_group_ids": ["g1"],
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -322,3 +324,94 @@ def test_only_an_evaluation_hands_a_turn_prebuilt_tools_and_the_turn_checks_them
     chat = dict(app_sources.modules())["services/agent_chat.py"]
     assert _calls(chat, "prebuilt_tools_refusal")
     assert _calls(chat, "resolve_agent_integration_bindings")
+
+
+def test_a_run_s_consult_or_transfer_acts_as_its_person_or_as_no_one():
+    """The run's person, never the calling agent's id; a run with no person
+    hands the turn no one, never the consulted agent's owner's own run."""
+    from app.services.assignment_engine import _delegated_turn_identity
+
+    person = uuid.uuid4()
+    assert _delegated_turn_identity(person) == (str(person), False)
+    assert _delegated_turn_identity(None) == ("", True)
+
+
+def test_every_turn_an_assignment_run_hands_down_takes_that_identity():
+    """Each ``run_agent_chat`` call of the run (its consult and its transfer)
+    passes the user and ``for_no_one`` that ``_delegated_turn_identity`` gave."""
+    import inspect
+    import textwrap
+
+    from app.services import assignment_engine
+
+    run = ast.parse(textwrap.dedent(inspect.getsource(assignment_engine.execute_assignment_run)))
+    from_helper: set[str] = set()
+    for node in ast.walk(run):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and _call_name(node.value) == "_delegated_turn_identity"
+        ):
+            from_helper.update(element.id for element in node.targets[0].elts)
+    calls = _calls(run, "run_agent_chat")
+    assert len(calls) == 2
+    for call in calls:
+        for_no_one = next(keyword.value for keyword in call.keywords if keyword.arg == "for_no_one")
+        assert isinstance(call.args[1], ast.Name) and call.args[1].id in from_helper
+        assert isinstance(for_no_one, ast.Name) and for_no_one.id in from_helper
+
+
+def test_a_platform_health_turn_with_no_person_hands_down_no_one():
+    """Whoever started it (a task, a chat turn), never the peer owner's own
+    turn; a person's turn, or another agent's turn with no person, hands down
+    what it is."""
+    from app.services.agent_chat import hands_down_no_one
+
+    health = SimpleNamespace(health_role="orchestrator", is_company_managed=True)
+    other = SimpleNamespace(health_role=None, is_company_managed=True)
+    person = str(uuid.uuid4())
+
+    assert hands_down_no_one(health, "", for_no_one=False)
+    assert not hands_down_no_one(health, person, for_no_one=False)
+    assert not hands_down_no_one(other, "", for_no_one=False)
+    assert hands_down_no_one(other, "", for_no_one=True)
+
+
+def test_every_turn_a_chat_turn_hands_down_takes_its_hand_down_identity():
+    """Its consult and its transfer both pass what ``hands_down_no_one`` gave."""
+    import inspect
+    import textwrap
+
+    run = ast.parse(textwrap.dedent(inspect.getsource(agent_chat.run_agent_chat)))
+    handed = [
+        keyword.value
+        for call in _calls(run, "_run_helper_turn")
+        for keyword in call.keywords
+        if keyword.arg == "for_no_one"
+    ]
+    assert len(handed) == 2
+    assert all(isinstance(value, ast.Name) and value.id == "_hands_down_no_one" for value in handed)
+
+
+def test_a_run_resolves_its_integrations_in_a_savepoint_and_builds_them_outside_one():
+    """A failed resolution query rolls back to it, so the run goes on without
+    the tools in a transaction it can still use. The build stays outside: an
+    inline token refresh commits the run's session, which a savepoint cannot
+    survive."""
+    import inspect
+    import textwrap
+
+    from app.services import assignment_engine
+
+    run = ast.parse(textwrap.dedent(inspect.getsource(assignment_engine.execute_assignment_run)))
+    in_savepoint: set[str] = set()
+    for node in ast.walk(run):
+        if isinstance(node, ast.AsyncWith) and any(
+            isinstance(item.context_expr, ast.Call) and _call_name(item.context_expr) == "begin_nested"
+            for item in node.items
+        ):
+            in_savepoint.update(
+                _call_name(inner) for inner in ast.walk(node) if isinstance(inner, ast.Call)
+            )
+    assert "resolve_run_integration_bindings" in in_savepoint
+    assert "build_integration_tools" not in in_savepoint

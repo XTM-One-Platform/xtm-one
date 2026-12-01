@@ -9,9 +9,10 @@
 # worker running the checkout's backend sources with hot reload, a Vite dev
 # server (http://localhost:3100) in place of the built frontend, and
 # PostgreSQL, Redis and Silo published on the host for the tests. The
-# platform migrates the database on startup. Rebuild (`--build`) after a
-# change to backend/pyproject.toml or backend/uv.lock; frontend dependencies
-# install on every start.
+# platform migrates the database on startup. The platform's host port is
+# published by platform-proxy, a TCP forwarder started with it. Rebuild
+# (`--build`) after a change to backend/pyproject.toml or backend/uv.lock;
+# frontend dependencies install on every start.
 #
 # No container name is pinned, so each checkout or git worktree is a compose
 # project of its own, with its own database, Redis and bucket. To run two at
@@ -97,8 +98,14 @@ services:
       - "8100"
       - --timeout-graceful-shutdown
       - "3"
-    ports: !override
-      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_PLATFORM_PORT:-8100}:8100"
+    # No host port of its own: platform-proxy publishes the API. The base file
+    # publishes 4000, and only a tag can drop that entry: !override would carry
+    # the DEV_* variables, which podman-compose leaves unsubstituted in a tagged
+    # value, while !reset carries none.
+    ports: !reset []
+    depends_on:
+      platform-proxy:
+        condition: service_started
     healthcheck: !override
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/api/health/ready')"]
       interval: 5s
@@ -136,7 +143,7 @@ services:
 
   # Vite dev server with HMR, proxying the API to the platform.
   frontend:
-    image: docker.io/library/node:24.21.0-alpine3.24@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1
+    image: &dev-node-image docker.io/library/node:24.21.0-alpine3.24@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1
     restart: unless-stopped
     working_dir: /app
     command: ["sh", "-c", "corepack enable && yarn install --immutable && exec yarn dev"]
@@ -156,6 +163,28 @@ services:
       # Linux packages, kept apart from a node_modules installed on the host.
       - frontend-node-modules:/app/node_modules
       - frontend-cache:/cache
+
+  # Publishes the platform's API on the host (DEV_PLATFORM_PORT): a TCP
+  # forwarder to platform:8100, started with the platform.
+  platform-proxy:
+    image: *dev-node-image
+    restart: unless-stopped
+    command:
+      - node
+      - -e
+      - |
+        const net = require("net");
+        net.createServer((client) => {
+          const upstream = net.connect(8100, "platform");
+          client.pipe(upstream).pipe(client);
+          client.on("close", () => upstream.destroy());
+          upstream.on("close", () => client.destroy());
+          client.on("error", () => {});
+          upstream.on("error", () => {});
+        }).listen(8100);
+        process.on("SIGTERM", () => process.exit(0));
+    ports:
+      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_PLATFORM_PORT:-8100}:8100"
 
   postgres:
     container_name: !reset null

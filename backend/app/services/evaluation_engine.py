@@ -178,11 +178,14 @@ if TYPE_CHECKING:
 async def _execution_deadline(
     db: AsyncSession, evaluation_id: str, *, waves: int = 1
 ) -> datetime:
-    """Wall-clock deadline for an evaluation's orchestration execution.
+    """First wall-clock deadline for an evaluation's orchestration execution.
 
-    The evaluation's own budget (``timeout_seconds`` covers the whole job)
-    plus a grace margin, so the reconciler does not fall back to the generic
-    10-minute ``worker_job_timeout`` and dead-letter a long evaluation.
+    The evaluation's idle budget (``timeout_seconds``: how long it may go
+    without finishing an entry) plus a grace margin, so the reconciler does
+    not fall back to the generic 10-minute ``worker_job_timeout``. Every
+    entry a run finishes moves it out again (:func:`_push_deadline_on_progress`):
+    it bounds an evaluation that stopped progressing, never the length of one
+    that keeps finishing entries.
 
     A missing evaluation row (deleted since the caller's lookup) gets
     ``now + orchestration_grace_seconds``, never ``None``: no deadline would
@@ -205,6 +208,50 @@ async def _execution_deadline(
         seconds=(evaluation.timeout_seconds or 3600) * max(waves, 1)
         + settings.orchestration_grace_seconds
     )
+
+
+async def _push_deadline_on_progress(lease: "RunLease | None", idle_seconds: int | None) -> None:
+    """Move the execution's deadline out to a whole idle budget from now: one of its entries just finished.
+
+    The deadline stops an evaluation that no longer progresses, not one that
+    is long: a launch whose runs keep finishing entries runs to its end
+    whatever its size, while one where nothing finishes for
+    ``timeout_seconds`` is dead-lettered (its runs failed, resumable with
+    :func:`resume_failed_runs`). Each finished entry gives
+    ``timeout_seconds`` plus the grace from now; never moves the deadline in.
+
+    In a session of its own, after the entry's commit: the end-of-entry
+    transaction holds the run lock, and the execution is always locked
+    before the run. Best effort: a failure keeps the deadline it had and is
+    logged, never raised; a lease lost meanwhile is the next entry's check.
+    """
+    if lease is None:
+        return
+    from datetime import timedelta
+
+    from app.core.config import settings
+    from app.core.database import async_session
+    from app.services.orchestration_engine import extend_deadline
+    from app.services.orchestration_reconciler import follow_deadline
+
+    target = datetime.now(UTC) + timedelta(
+        seconds=(idle_seconds or 3600) + settings.orchestration_grace_seconds
+    )
+    try:
+        async with async_session() as session:
+            deadline_at = await extend_deadline(
+                session, execution_id=lease[0], worker_id=lease[1], deadline_at=target
+            )
+            await session.commit()
+    except Exception as exc:
+        logger.warning(
+            "Evaluation execution %s: deadline not moved out after a finished entry: %s",
+            lease[0],
+            format_exception_message(exc),
+        )
+        return
+    if deadline_at is not None:
+        follow_deadline(lease[0], deadline_at)
 
 
 async def stage_evaluation_execution(
@@ -275,6 +322,68 @@ async def enqueue_evaluation(
         await session.commit()
 
     await notify_orchestration_wake()
+
+
+async def resume_failed_runs(
+    db: AsyncSession, evaluation_id: str, run_ids: Sequence[uuid.UUID]
+) -> tuple[list[EvaluationRun], "OrchestrationExecution | None"]:
+    """Put the failed runs among *run_ids* back to ``pending`` under one new execution, to finish their entries.
+
+    A failed run keeps what it did: every result stays and its entry is
+    skipped, the run keeps its ``started_at`` and the settings it was stamped
+    with, as a run resumed after a worker stop (:func:`_settled_entries`).
+    Every entry without a result runs again: the episodes of those entries
+    (the one an abandoned execution cut, a callback that failed or timed
+    out) are deleted. ``error``, ``completed_at`` and ``duration_seconds`` are
+    cleared; the run's end writes them again.
+
+    Runs are locked first (run, then episode, the global order), so a run no
+    longer ``failed`` by then (a resume clicked twice) is left alone. Answers
+    ``(the runs resumed, the execution staged for them)``, ``([], None)`` when
+    none was failed. Flushes, never commits: the caller commits and wakes the
+    reconciler, as with :func:`stage_evaluation_execution`.
+    """
+    eid = uuid.UUID(str(evaluation_id))
+    locked = (
+        await db.execute(
+            select(EvaluationRun)
+            .where(EvaluationRun.evaluation_id == eid, EvaluationRun.id.in_(list(run_ids)))
+            .order_by(EvaluationRun.id)
+            .with_for_update()
+        )
+    ).scalars().all()
+    runs = [run for run in locked if run.status == "failed"]
+    if not runs:
+        return [], None
+    resumed_ids = [run.id for run in runs]
+    has_result = (
+        select(EvaluationResult.id)
+        .where(
+            EvaluationResult.run_id == EvaluationEpisode.run_id,
+            EvaluationResult.entry_id == EvaluationEpisode.entry_id,
+        )
+        .exists()
+    )
+    await db.execute(
+        delete(EvaluationEpisode).where(
+            EvaluationEpisode.run_id.in_(resumed_ids), ~has_result
+        )
+    )
+    execution = await stage_evaluation_execution(db, str(eid))
+    for run in runs:
+        run.status = "pending"
+        run.error = None
+        run.completed_at = None
+        run.duration_seconds = None
+        run.owner_execution_id = execution.id
+    await db.flush()
+    logger.info(
+        "Evaluation %s: %d failed run(s) resumed from their finished entries under execution %s",
+        eid,
+        len(runs),
+        execution.id,
+    )
+    return runs, execution
 
 
 #: The rescore payload key holding each run's status before the rescore set it ``"running"``:
@@ -3436,7 +3545,7 @@ async def execute_evaluation_run(
         # starts or resumes, as at launch.
         from app.services.evaluation.launch import owner_refusal
 
-        if (refused := await owner_refusal(db, evaluation)) is not None:
+        if (refused := await owner_refusal(db, evaluation, run=run)) is not None:
             run.status = "failed"
             run.error = refused
             run.completed_at = datetime.now(UTC)
@@ -3779,8 +3888,9 @@ async def execute_evaluation_run(
             else None
         )
 
-        # A flow subject's runs share the evaluation's timeout (#8257).
-        flow_deadline = time.monotonic() + float(evaluation.timeout_seconds or 3600)
+        # The evaluation's idle budget: how long it may go without finishing an
+        # entry. Read once: a failed entry's rollback expires ``evaluation``.
+        idle_seconds = int(evaluation.timeout_seconds or 3600)
         for entry_idx, _entry in enumerate(entries, 1):
             entry_record = entry_records[entry_idx - 1]
             entry_id = entry_record["id"]
@@ -3941,9 +4051,9 @@ async def execute_evaluation_run(
                             entry_id=entry_id,
                             input_prompt=input_prompt,
                             owner_id=evaluation.user_id,
-                            # What is left of the evaluation's timeout, never a
-                            # full one per entry: the execution's deadline is one.
-                            timeout_seconds=max(flow_deadline - time.monotonic(), 1.0),
+                            # One idle budget per entry: past it, the execution's
+                            # deadline would end the evaluation anyway.
+                            timeout_seconds=float(idle_seconds),
                             is_cancelled=lambda: _evaluation_run_cancelled_out_of_band(db, run_uuid),
                             case_ref=sandbox_case_ref(run_uuid, entry_id),
                         )
@@ -4222,6 +4332,7 @@ async def execute_evaluation_run(
                     )
                     run.completed_entries = completed_result.scalar() or 0
                     await db.commit()
+                    await _push_deadline_on_progress(lease, idle_seconds)
                     continue
 
                 # The in-memory timeline, for the same flush race; the rescore and
@@ -4626,6 +4737,8 @@ async def execute_evaluation_run(
             else:
                 run.completed_entries = entry_idx
             await db.commit()
+            # A finished entry is progress: the evaluation's deadline moves out.
+            await _push_deadline_on_progress(lease, idle_seconds)
 
         # AFTER the loop too: the in-loop probe runs at the TOP of each
         # iteration, so it never sees a cancel landing during the LAST entry.

@@ -843,6 +843,28 @@ def _reset_attachment_cache():
 
 
 @pytest.fixture(autouse=True)
+def _forget_ctem_read_memos():
+    """Empty the per-worker memos of the CTEM reads around every test (#3164).
+
+    ``ctem_case_routing`` keeps the catch-up backlog order and ``ctem_metrics`` the
+    posture inputs stamp for a few seconds per worker; a test's fake database
+    would otherwise answer the next test's read.
+    """
+
+    def forget() -> None:
+        routing = sys.modules.get("app.services.ctem_case_routing")
+        if routing is not None:
+            routing._backlog_memo.clear()
+        metrics = sys.modules.get("app.api.v1.ctem_metrics")
+        if metrics is not None:
+            metrics._profile_stamp_memo.clear()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the inventory read behind an OpenAEV asset-group id out of the unit suite (#2714).
 

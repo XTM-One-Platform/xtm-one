@@ -345,7 +345,9 @@ async def _supporting_rows(db: AsyncSession, row: CtemSignal, key: str) -> tuple
         return hit
     refs, keys, keys_only = await _reach_inputs(db, row)
     index = await _supporting_index(db, row.organization_id, key, refs)
-    rows = index.supporting(refs, keys, key, keys_only=keys_only)
+    # #3198: on a threat path a one-word label never supports a multi-word title by one of its words.
+    threat = row.trigger_path in gate.THREAT_PATHS
+    rows = index.supporting(refs, keys, key, keys_only=keys_only, titles_by_word=not threat)
     truncated = bool(index.truncated)
     _supporting_keep(cache_key, rows, truncated)
     return rows, truncated
@@ -585,7 +587,7 @@ async def _with_cve_software(
     from app.services import ctem_cve_software
 
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or gate.resolve(profile, facts, primary_assets).resolved:
+    if not cves or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
@@ -636,7 +638,7 @@ async def _with_threat_software(
     from app.services import ctem_cve_software, ctem_threat_software
 
     threat_id = threat_opencti_id(facts)
-    if not threat_id or gate.resolve(profile, facts, primary_assets).resolved:
+    if not threat_id or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
@@ -661,7 +663,18 @@ async def _with_threat_software(
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
 
 
-def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
+async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> gate.Resolution:
+    """:func:`ctem_scope_gate.resolve` in a worker thread (#3164).
+
+    The resolve is pure and CPU-bound: matching a signal's software references against a
+    large profile and inventory index held the web event loop 2.5 s and more per call while
+    the signal inbox pass ran (ctem.one e45ec92, loop watchdog), and every concurrent read
+    (cases list, case detail, posture) stalled with it. The thread hands the loop back.
+    """
+    return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+
+
+async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
     """#2829: the CVEs whose fixed version OpenCTI is read for, ``[]`` when none is needed.
 
     Only a version-checked signal (``new_vulnerability``) naming a CVE, whose evidence carries
@@ -671,7 +684,7 @@ def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> 
     if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
         return []
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or not gate.version_not_verified(facts, gate.resolve(profile, facts, primary_assets)):
+    if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
         return []
     return cves
 
@@ -696,7 +709,7 @@ async def _with_cve_fixes(
     """
     from app.services import ctem_cve_software
 
-    cves = _needs_fixes(profile, facts, primary_assets)
+    cves = await _needs_fixes(profile, facts, primary_assets)
     if not cves:
         return facts
 
@@ -1029,13 +1042,18 @@ async def evaluate(
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
-    decision = gate.decide(
-        profile,
-        facts,
-        related=await related_signals(db, row),
-        scenarios=scenarios,
-        primary_assets=primary_assets,
-        today=at.date(),
+    related = await related_signals(db, row)
+    # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
+    decision = await asyncio.to_thread(
+        partial(
+            gate.decide,
+            profile,
+            facts,
+            related=related,
+            scenarios=scenarios,
+            primary_assets=primary_assets,
+            today=at.date(),
+        )
     )
     decision.record["decided_at"] = at.isoformat()
     _count_lookup_attempts(decision.record, row.decision)

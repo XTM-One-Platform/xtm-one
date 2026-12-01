@@ -371,6 +371,44 @@ async def test_provider_connectivity(
             "message": f"{name} is connected ({' + '.join(checks_done)} verified)",
         }
 
+    # Abliteration: the Admin API key on /v1/organization (organization:read)
+    # - a 403 still proves the key authenticated, it only lacks that
+    # permission - and the Project API key, when one is set, on /v1/credits.
+    if provider == "abliteration":
+        from app.integrations.providers import abliteration
+
+        admin_key = (token or "").strip()
+        project_key = str(extra.get(abliteration.PROJECT_KEY_FIELD) or "").strip()
+        if not admin_key:
+            return {"status": "error", "message": "Missing Admin API key"}
+        verified: list[str] = []
+        notes: list[str] = []
+        for label, call in (
+            ("Admin API key", lambda: abliteration.get_organization(admin_key)),
+            ("Project API key", lambda: abliteration.get_credits(project_key)),
+        ):
+            if label == "Project API key" and not project_key:
+                continue
+            try:
+                await call()
+            except abliteration.AbliterationError as exc:
+                if exc.kind == "forbidden":
+                    notes.append("the Admin API key lacks organization:read")
+                elif exc.kind in ("auth", "project_key_required"):
+                    return {
+                        "status": "error",
+                        "message": f"The {label} was refused - it may be invalid, revoked or expired",
+                    }
+                else:
+                    return {"status": "error", "message": f"{name}: {exc.public_message}"}
+            except Exception:
+                # The endpoint never raises; the reason goes to the log only.
+                logger.warning("Abliteration connectivity check of the %s failed", label, exc_info=True)
+                return {"status": "error", "message": f"{name} connection failed"}
+            verified.append(label)
+        message = f"{name} is connected ({' + '.join(verified)} verified)"
+        return {"status": "ok", "message": message + (f"; {'; '.join(notes)}" if notes else "")}
+
     # CrowdSec uses two independent x-api-key credentials: the CTI API key
     # (api_key_enc -> ``token``) and an optional Service API key
     # (extra_config.service_api_key). Validate whichever is configured - the

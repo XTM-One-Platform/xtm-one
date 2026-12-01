@@ -74,6 +74,7 @@ def test_build_tools_surface_is_complete_and_unique():
         "list_github_secret_scanning_alerts",
         "list_github_repository_security_advisories",
         "get_github_repository_security_advisory",
+        "get_github_code_scanning_alert",
         "manage_github_release",
         # Org/enterprise membership & role governance tools.
         "get_github_org_membership",
@@ -1503,6 +1504,116 @@ async def test_security_alert_404_preserves_error_and_adds_hint():
         assert original in result
         assert hint in result
         assert "no alerts found" not in result
+
+
+# ---------------------------------------------------------------------------
+# Code scanning alerts of a pull request or ref, and one alert by number (#3359)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_code_scanning_list_reads_the_pull_request_ref_and_says_when_more_pages_exist():
+    fn = _get_fn(_executor(), "list_github_code_scanning_alerts")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured["url"] = url
+        captured["params"] = kwargs.get("params") or {}
+        alert = {
+            "number": 42,
+            "state": "open",
+            "rule": {"description": "SQL injection", "security_severity_level": "high"},
+            "tool": {"name": "CodeQL"},
+            "most_recent_instance": {"location": {"path": "src/a.py", "start_line": 7}},
+        }
+        link = '<https://api.github.com/repositories/1/code-scanning/alerts?page=2>; rel="next"'
+        return _mock_response([alert], headers={"Link": link}), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", pr_number=10172)
+
+    assert captured["url"].endswith("/repos/octo/repo/code-scanning/alerts")
+    assert captured["params"]["ref"] == "refs/pull/10172/head"
+    assert captured["params"]["page"] == 1
+    assert "on refs/pull/10172/head" in result
+    assert "#42 [HIGH] SQL injection (CodeQL) at src/a.py:7 [open]" in result
+    assert "page=2" in result
+
+
+@pytest.mark.asyncio
+async def test_code_scanning_list_names_the_default_branch_and_refuses_a_bad_ref():
+    fn = _get_fn(_executor(), "list_github_code_scanning_alerts")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured["params"] = kwargs.get("params") or {}
+        return _mock_response([]), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo")
+    assert "ref" not in captured["params"]
+    assert "the default branch" in result
+
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "invalid ref" in await fn(repo="octo/repo", ref="main..evil")
+        assert "not both" in await fn(repo="octo/repo", ref="main", pr_number=3)
+        req.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_code_scanning_alert_renders_state_most_recent_instance_and_instances():
+    fn = _get_fn(_executor(), "get_github_code_scanning_alert")
+    calls: list = []
+    alert = {
+        "number": 42,
+        "state": "fixed",
+        "fixed_at": "2026-12-01T10:00:00Z",
+        "created_at": "2026-11-30T10:00:00Z",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "html_url": "https://github.com/octo/repo/security/code-scanning/42",
+        "rule": {"id": "py/sql-injection", "description": "SQL injection", "severity": "error"},
+        "tool": {"name": "CodeQL", "version": "2.20.0"},
+        "most_recent_instance": {
+            "ref": "refs/pull/10172/head",
+            "commit_sha": "abc123",
+            "state": "fixed",
+            "location": {"path": "src/a.py", "start_line": 7, "end_line": 9},
+            "message": {"text": "user input reaches a query"},
+        },
+    }
+    instances = [{"ref": "refs/pull/10172/head", "commit_sha": f"sha{i}", "state": "open"} for i in range(12)]
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        calls.append((url, kwargs.get("params")))
+        return _mock_response(instances if url.endswith("/instances") else alert), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", alert_number=42, ref="refs/pull/10172/head")
+
+    assert calls[0][0].endswith("/repos/octo/repo/code-scanning/alerts/42")
+    assert calls[1][0].endswith("/repos/octo/repo/code-scanning/alerts/42/instances")
+    assert calls[1][1]["ref"] == "refs/pull/10172/head"
+    assert "Code scanning alert #42 in octo/repo: fixed" in result
+    assert "Fixed: 2026-12-01T10:00:00Z" in result
+    assert "ref refs/pull/10172/head; commit abc123; state fixed; src/a.py:7-9" in result
+    assert "sha9" in result and "sha10" not in result
+    assert "more instances exist" in result
+
+
+@pytest.mark.asyncio
+async def test_get_code_scanning_alert_404_says_not_found_or_not_enabled():
+    fn = _get_fn(_executor(), "get_github_code_scanning_alert")
+    not_found = "GitHub API error (404): Not Found"
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 404), not_found)),
+    ):
+        result = await fn(repo="octo/repo", alert_number=7)
+    assert not_found in result
+    assert "alert not found or code scanning not enabled" in result
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "positive alert number" in await fn(repo="octo/repo", alert_number=0)
+        req.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

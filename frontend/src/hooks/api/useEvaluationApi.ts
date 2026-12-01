@@ -83,20 +83,23 @@ async function authorizedApiFetch(path: string, init: RequestInit = {}): Promise
 // Evaluation CRUD
 // ---------------------------------------------------------------------------
 
-/** Search agents across the platform for the evaluation agent pickers (admin-only,
- *  no per-user filtering). The server filters and caps results at 10.
+/** Search the agents an evaluation may run, for the evaluation agent pickers
+ *  (admin-only): the ones its owner may evaluate - their own, shared with them,
+ *  company-managed. With *evaluationId*, that evaluation's owner's; without
+ *  (a new evaluation), the caller's. The server filters and caps results at 10.
  *
  *  `throwOnError: false`: the picker says a failed search in its list
  *  rather than handing the page to its ErrorBoundary. It is the only reader. */
-export function useEvaluationAgents(search?: string, excludeIds?: string[]) {
+export function useEvaluationAgents(search?: string, excludeIds?: string[], evaluationId?: string) {
   const params = new URLSearchParams();
   if (search) params.set("search", search);
   if (excludeIds?.length) params.set("exclude_ids", excludeIds.join(","));
+  if (evaluationId) params.set("evaluation_id", evaluationId);
   const qs = params.toString();
   return useQuery<
     { id: string; name: string; slug: string | null; icon: string; is_company_managed: boolean; enabled: boolean }[]
   >({
-    queryKey: ["evaluation-agents", search ?? "", excludeIds ?? []],
+    queryKey: ["evaluation-agents", search ?? "", excludeIds ?? [], evaluationId ?? ""],
     queryFn: () => api.get(`/evaluations/agents/all${qs ? `?${qs}` : ""}`),
     throwOnError: false,
   });
@@ -796,6 +799,20 @@ export function useReplayEvaluationRun(options?: { onSuccess?: (newRun: Evaluati
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
       options?.onSuccess?.(newRun);
+    },
+  });
+}
+
+/** Finishes failed runs where they stopped (`POST /evaluations/{id}/resume-runs`): the same runs, back to pending. */
+export function useResumeEvaluationRuns() {
+  const qc = useQueryClient();
+  return useMutation<EvaluationRun[], Error, { evaluationId: string; runIds: string[] }>({
+    mutationFn: ({ evaluationId, runIds }) =>
+      api.post(`/evaluations/${evaluationId}/resume-runs`, { run_ids: runIds }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["evaluation-run"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
     },
   });
 }

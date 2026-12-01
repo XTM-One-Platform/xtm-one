@@ -96,7 +96,7 @@ in one line (section 7.3).
 
 | Source | What counts as an open issue | Read |
 |---|---|---|
-| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
+| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223, or a signal of the case is a repository dependency finding, trigger path `code_flaw` or a language ecosystem `evidence.purl`, #3244, whose `installed_version` is also the version match's running version when no asset reports the package); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
 | OpenAEV | A finding of type `cve` on an asset or asset group, not older than the validation window | `/api/findings/search`, per-user credentials |
 
 Without a tech stack in the profile, OpenCTI contributes nothing (no case from
@@ -238,8 +238,18 @@ An upgrade proposal never asserts the hosts are vulnerable without a version
 compared. `ctem_version_match.version_match` states three facts: the running
 versions (from `running_versions` below, or `unknown: no asset reports
 <product>`), the affected range (`unknown: OpenCTI holds no affected versions`
-until a source gives one) and the fixed version (the case's, or `unknown`);
-`blind` is true when the running version or the affected range is unknown.
+until a source gives one) and the fixed version (the case's, or `unknown`).
+`blind` is true when the running version is unknown, or when the affected range
+is unknown and the running versions do not decide against the fixed version
+(#3245): an asset below the fixed release is vulnerable to the advisory it
+fixes (`fixed_comparison` `below`, the card line "Vulnerable by version: N
+asset(s) below the fixed version ..."), and every asset compared at or above it,
+none uncompared, clears it (`none_below`, "Not below the fixed version"). A
+conclusive exposure validation of the case is served as `exposure_proofs` and
+named on the card ("Exposure proven: ..."); a card that carries one never says
+the hosts are not known to be vulnerable, blind or not. The platform completion
+(`match_for_case`) completes the inventory with the validated running versions
+(#2980) and passes the case's validations.
 `get_ctem_case` answers it as `version_match` on an upgrade case (`null`
 otherwise), and the Remediation Coordinator's `actions` carry it.
 
@@ -424,7 +434,65 @@ concurrently: the audit trail and the gate records on the request's session,
 the inventory reads (`running_versions`, `affected_assets`) and the settings
 reads (`ticketing`, `owner_fleet`) each on a session of their own. Its
 `Server-Timing` header names each group (`details-trail`, `details-inventory`,
-`details-settings`) beside the total `details` phase.
+`details-settings`) beside the total `details` phase. The gate records and
+the other open decisions read the viewer's work items once, every `ctem:`
+item naming the case (`ctem_case_gate_records_view._items_by_key`, at most 5
+per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
+session of its own, were about 0.6 s of `details-trail` on ctem.one).
+
+**The case read after a generation bump (#3164).** An older generation's view
+answers a case read when it judged every product member of the case: read,
+marked unavailable, or refused to the viewer by a product that answered
+(`ViewerView.judges`). A Restricted member no longer sends the read to a
+scoped source read. When no view answers, the scoped view of the case
+(`read_case_view`) is kept in Redis under
+`ctem:cases:case-view:<user>:<vertical>:<generation>:<members digest>` for
+`VIEW_TTL_SECONDS`, so the next read of the same case answers it
+(`Server-Timing` phase `cache-case-hit`) while the whole view builds. It
+answers that case read only: the list and the visibility reads never take it.
+`cache-case-hit` shows only on that path: a read the cached view (`cache-hit`)
+or an older view (`cache-stale`) answers never reaches it.
+
+**The case read's signals and details (#3164).** A one-case read
+(`viewer_view(members=...)`) reads only the signal members of that case
+(`signal_members(only=...)`, `source_signal_members(only=...)`), never every
+case-bound signal of the organization; a list read still reads them all. The
+details of `GET /ctem-cases/{id}` run side by side, each on its own session:
+the trail, the inventory, the ticketing target, the owner fleet and the
+validation scopes (`Server-Timing` phase `details-scopes`). The validation
+scopes and the fleet setup read the saved profile through `cached_profile`,
+parsed once per saved version on a worker.
+
+**Background work off the read (#3164).** The whole-view build a case read
+starts (from a scoped, kept or older view) waits
+`CASE_READ_BUILD_DELAY_SECONDS` before it begins, so it never holds the web
+loop while that read's detail phases run (a cold case read took 10.9 s on a
+7k-signal deployment, each details phase 4 to 6 s). A list read starts the
+page-open recompute check (`ctem_cases_refresh.start_refresh_on_open`) on a
+session of its own and does not wait on it: the check never changes the
+answer, and the open list re-reads on the recompute frame.
+
+**List cache-hit path (#3164).** The catch-up places a list or case read
+names (`ctem_case_routing.catch_up_places`, phase `catch-up`) come from the
+backlog order a worker keeps `BACKLOG_READ_TTL_SECONDS` (20 s): the order
+moves on the hourly sweep and on an ask, so a place a few seconds late is
+still the place; a pass with its own `now` reads it fresh. A list read whose
+viewer holds every case-bound signal (`signal_members` not empty) skips the
+source signal match (phase `signals`): a source signal member is a
+case-bound signal already in that set.
+
+**Posture timing (#3164).** `GET /ctem-metrics/posture` names its phases in
+`Server-Timing`: `cache` (the Redis read), `cache-hit`, `cache-stale` or
+`cache-miss`, `stamp` (the posture inputs stamp, memoized per worker: past
+60 s the held stamp is served and recomputed in the background on its own
+session, so only a worker's first read waits on it),
+`build` (a cold build) and `context` (the organization context scores).
+
+**Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
+`Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It
+filters the cases by visibility alone (`visible_members`, no list row built)
+and reads the history as four columns (`ctem_cases_store.measure_events_of`:
+case, kind, value, time), never whole event rows.
 
 **Leaving the scope.** At every recompute (`ctem_cases_store.apply_recompute`)
 an upgrade case with a known fixed version, open or resolved, is checked
@@ -849,8 +917,10 @@ then the existing AI assessment and facts grid unchanged.
 - One full list, no state tabs and no "Act on this first" band (#1503):
   quick filter chips above the table (`QuickFilterChips`), each with its
   count and in the URL: the scope (`?state=`: Open by default, Waiting for
-  decision, Closed, All) and the toggles (`?c_q=`: Mine, Unassigned, Overdue,
-  Critical and high). A case Waiting for decision says what it waits on, who
+  decision, Closed, All) and the toggles (`?c_quick=`: Mine, Unassigned, Overdue,
+  Critical and high; never `c_q`, the table's own search key under its `c_`
+  prefix, #3319: a link that still carries the toggles in `c_q` is moved to
+  `c_quick` once). A case Waiting for decision says what it waits on, who
   and since when (the "Waits on" column; `waiting_on` on each list row: the
   newest unanswered waiting gate, `ctem_case_audit.open_wait`). One derivation
   of who (#2452): `waiting_on.by` is the person the gate names (a user id),
@@ -1225,13 +1295,15 @@ context: every figure 0.
 | `list_ctem_cases` | filters (state, owner, priority), paging (max 50); returns the API's case rows and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092) |
 | `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
-| `update_ctem_case` | owner, due date, note, state with `reason`; `resolved` needs `evidence`; `accepted_risk` refused for an agent (a person accepts risk). Answers a compact result (#2092): id, title, state, owner, due date, `changed`, `unchanged` and `history_written`, never the whole case; a gate decision identical to the newest one of its key is not recorded again (`unchanged: ["gate"]`); a committed write never answers an error; a move from an open state into `accepted_risk`, `resolved` or `mitigated_watching` (this tool, the single PATCH or the bulk endpoint) cancels every open work item and armed timer of the case, `needs_human` cleared, the result naming the transition and who made it, through `ctem_case_delete.cancel_case_work`, the helper a delete and a retired-asset resolve use (an agent's close keeps the item its run holds); a gate `answered` on a closed case is refused, nothing written (#2494) |
+| `update_ctem_case` | owner, due date, note, state with `reason`; `resolved` needs `evidence`; `accepted_risk` refused for an agent (a person accepts risk). Answers a compact result (#2092): id, title, state, owner, due date, `changed`, `unchanged` and `history_written`, never the whole case; a gate decision identical to the newest one of its key is not recorded again (`unchanged: ["gate"]`); a committed write never answers an error; a move from an open state into `accepted_risk`, `resolved` or `mitigated_watching` (this tool, the single PATCH or the bulk endpoint) cancels every open work item and armed timer of the case, `needs_human` cleared, the result naming the transition and who made it, through `ctem_case_delete.cancel_case_work`, the helper a delete and a retired-asset resolve use (an agent's close keeps the item its run holds); a gate `answered` on a closed case is refused, nothing written (#2494). The loop's own close does the same (#3337): a passing validation that moves an open case into `resolved` or `mitigated_watching` (`ctem_case_loop.record_validation`, so a rescan closed at source and a first measurement booked too) and a case resolved at opening on its inventory call `ctem_cases_store.cancel_on_close` (actor `system`, the result naming the platform); a failed re-test that reopens files fresh items; `pending_decisions` answers `[]` for a case in a closed state |
 | `record_ctem_case_validation` | a validation or re-test reference (provider, ref, result, kind, mitigation_only) through `ctem_case_loop.record_validation`: passed or not_exposed resolves (mitigated, watching when mitigation only), failed reopens, the events raised after the commit; answers compactly (#2473): id, title, state after the write, `state_changed` (with `previous_state` and `resolution_kind` when it moved), the `validation` entry recorded with its index and the `history_written` events, never the case re-read |
 | `record_ctem_case_ticket` | a ticket reference (integration, key, url, status) through `ctem_case_loop.record_ticket`: one entry per `(integration, key)` updated in place, a `ticket` event on change, never a state move; answers compactly (#2473): id, title, state, `state_changed`, the `ticket` recorded and the `history_written` events |
 | `decide_ctem_case_remediation` | the remediation decision (CTEM-17, gate B, key `ctem.remediation.decision`): options with figures and the recommendation; rules in `services/ctem_remediation_decision.py` (see 9ter) |
 | `merge_ctem_cases` | #2037: folds duplicate cases of one fix (`case_ids`) into `target_id` through `ctem_cases_store.merge_cases`, the rules of `POST /ctem-cases/merge`: every case named must be one the acting person sees and acts on (a view right is refused), the agent is the actor of each `merge` event; the survivor keeps its state, owner and SLA and takes the keys, members, history and signals, so a recompute maps them to it and no case reopens. The seeded loop orchestrators merge a duplicate into the case a person holds, else the oldest, and never delete it: `delete_ctem_cases` frees the fix key, so a case whose signals still match reopens at the next reconcile with a new SLA |
 
 Product spelling (#2037): an upgrade key of the same version whose product matches an open case's key once the vendor is set apart (`upgrade:-/minio@latest` and `upgrade:minio/minio@latest`, `upgrade:-/microsoft windows@latest` and `upgrade:microsoft/windows@latest`) joins that open case and adds its key there, in the recompute (`ctem_cases.same_product_key`, `_alias_owner`) and when a signal looks for its case (`ctem_case_loop._open_case_for_key`). Two known vendors that differ, two vendor-less names that differ, or another version never match; a closed case never takes an alias.
+
+Dependency upgrades of one package (#3197): a signal whose fix is `upgrade:<repository>/<package>@<version>` (a Dependabot alert) or `upgrade:-/<package>@<version>` (a source naming the package and its fix) also carries the key's prefix (`CaseFix.family`). When no open case holds its exact key, `ctem_case_loop._open_case_for_family` joins the open upgrade case holding a key of the same prefix whatever its version, under the prefix's advisory lock: the case keeps every key, its `fixed_version` and title move to the highest comparable version with a system `retargeted` event (from the old version, to the new key), never lower; a version that cannot be compared moves nothing (a readable one replaces an unreadable one). The earliest SLA and the most urgent severity win, as for any join. Two repositories or two packages stay two cases. Open duplicates written before this rule are not merged by the sweep (`duplicate_groups` pairs equal canonical keys only): they are folded with `merge_ctem_cases`, and every later alert joins the oldest open one.
 
 Manual exposure (#2700): a `relevant_threat` signal (remediation `manual`) on a CVE keys on its exposure, `manual:vulnerability/<cve>:<products>:<assets>` from `evidence.cve`, `evidence.products` / `software` and `evidence.assets` (and the other asset keys), so two subject spellings of one exposure meet; its former subject key stays an alias. Before it opens a case, `ctem_case_loop._exposure_case` joins the open patch case of the CVE (`patch:vulnerability/<cve>`), else an open upgrade case of one of its products (label or upgrade key, version and publisher set aside) whose running assets include every asset the signal names, and adds its key there; the usual join rule then keeps the most urgent severity and the earliest SLA. An asset or a product no open case holds still opens a manual case.
 

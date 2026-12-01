@@ -35,6 +35,7 @@ import {
   useSetAgentTags,
   useEvaluationFamilies,
   useCancelEvaluationRun,
+  useResumeEvaluationRuns,
   useDeleteEvaluationRun,
   useDeleteAllEvaluationRuns,
   exportEvaluation,
@@ -151,7 +152,7 @@ import {
   seriesEncoding,
 } from "@/lib/constants";
 import type { HeadlineDef, SeriesEncoding } from "@/lib/constants";
-import type { CorrelationKey, EvaluationExternalSubject, EvaluationFamily, EvaluationPlaceboConfig, ExtractorSpec, FamilyInfo, FieldScoringOverrides, HeadlineTrendKey, LinkedDataset } from "@/types";
+import type { CorrelationKey, EvaluationExternalSubject, EvaluationFamily, EvaluationRun, EvaluationPlaceboConfig, ExtractorSpec, FamilyInfo, FieldScoringOverrides, HeadlineTrendKey, LinkedDataset } from "@/types";
 import { FIELD_SCORING_MODES, type FieldScoringMode } from "@/types";
 import {
   LineChart,
@@ -1065,6 +1066,7 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
     { refetchInterval: REFETCH_INTERVAL_FAST },
   );
   const cancelRun = useCancelEvaluationRun();
+  const resumeRuns = useResumeEvaluationRuns();
   const deleteRun = useDeleteEvaluationRun();
   const deleteAll = useDeleteAllEvaluationRuns();
   const triggerFromRuns = useTriggerEvaluationFromRuns();
@@ -1106,6 +1108,31 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
       toast({
         title: t_i18n("Failed to re-run full selected runs"),
         description: error instanceof Error ? error.message : t_i18n("Unable to re-run full selected runs"),
+        variant: "error",
+        durationMs: 10000,
+      });
+    }
+  };
+
+  // A failed run of a batch finishes where it stopped; placebo and imported runs never run on their own.
+  const resumableRunIds = (batchRuns: EvaluationRun[]) =>
+    batchRuns
+      .filter((r) => r.status === "failed" && !r.placebo_comparison_id && r.execution_mode !== "imported")
+      .map((r) => r.id);
+
+  const handleResumeBatch = async (runIds: string[]) => {
+    if (runIds.length === 0) return;
+    try {
+      const resumed = await resumeRuns.mutateAsync({ evaluationId, runIds });
+      toast({
+        title: t_i18n("Runs resumed"),
+        description: t_i18n("{count, plural, one {# run} other {# runs}} queued.", { count: resumed.length }),
+        variant: "success",
+      });
+    } catch (error) {
+      toast({
+        title: t_i18n("Failed to resume runs"),
+        description: error instanceof Error ? error.message : t_i18n("Unable to resume runs"),
         variant: "error",
         durationMs: 10000,
       });
@@ -1314,6 +1341,18 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
                         />
                       </div>
                     </div>
+                  )}
+                  {!anyRunning && resumableRunIds(batch.runs).length > 0 && (
+                    <Tip content={aiOff ? aiReason : t_i18n(EVALUATION_TERMS.resumeBatch)} wrap="auto">
+                      <button aria-label={t_i18n("Resume the failed runs of this batch")}
+                        className="h-6 w-6 flex items-center justify-center rounded-sm text-accent hover:bg-elevation-hover transition-colors disabled:opacity-50"
+                        disabled={resumeRuns.isPending || aiOff}
+                        aria-busy={resumeRuns.isPending || undefined}
+                        onClick={() => handleResumeBatch(resumableRunIds(batch.runs))}
+                      >
+                        {resumeRuns.isPending ? <Spinner size="sm" tone="inherit" label={t_i18n("Resuming...")} /> : <Play className="h-3.5 w-3.5" />}
+                      </button>
+                    </Tip>
                   )}
                   {anyRunning && (
                     <Tip content={t_i18n("Cancel all runs in this batch")}>
@@ -2875,6 +2914,7 @@ function ConfigTab({
         editing={editing}
         onAdd={handleAddAgent}
         onRemove={handleRemoveAgent}
+        evaluationId={evaluation.id}
       />
 
       {/* Bare models (#2508): the entry alone, handed to a model */}

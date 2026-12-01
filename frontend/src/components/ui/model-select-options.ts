@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo } from "react";
+import { Icon } from "@filigran/design-system";
+import { createElement, useMemo } from "react";
 
 import type { SelectOption } from "@/components/ui/searchable-select";
 import { useFormatter } from "@/i18n";
@@ -9,6 +10,39 @@ import { modelChoiceValue, modelOptionLabel, parseModelChoice, providerDisplayNa
 import type { AvailableModel, LLMProvider } from "@/types";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
+type FormatDate = (iso: string) => string;
+
+/** A retiring model warns in its row (when, and for what) and in the field once picked (when). */
+function retirementOption(
+  m: AvailableModel,
+  selectedLabel: string,
+  t_i18n: Translate,
+  formatDate: FormatDate,
+): Pick<SelectOption, "description" | "icon" | "selectedLabel"> {
+  if (!m.deprecated) return { selectedLabel };
+  const date = m.retires_at ? formatDate(m.retires_at) : null;
+  const replacement = m.replacement;
+  const description =
+    date && replacement
+      ? t_i18n("Retires on {date}, replaced by {replacement}", { date, replacement })
+      : date
+        ? t_i18n("Retires on {date}", { date })
+        : replacement
+          ? t_i18n("Being retired, replaced by {replacement}", { replacement })
+          : t_i18n("Being retired by its provider");
+  return {
+    description,
+    icon: createElement(Icon, {
+      name: "triangle-alert",
+      size: 16,
+      className: "shrink-0 text-feedback-warning-primary",
+      "aria-label": description,
+    }),
+    selectedLabel: date
+      ? t_i18n("{model}, retires on {date}", { model: selectedLabel, date })
+      : t_i18n("{model}, being retired", { model: selectedLabel }),
+  };
+}
 
 /**
  * The options of a model picker, for `SearchableSelect`.
@@ -27,11 +61,12 @@ export function modelSelectOptions(
   providers: LLMProvider[] | null | undefined,
   value: string | null | undefined,
   t_i18n: Translate,
+  formatDate: FormatDate = (iso) => iso.slice(0, 10),
 ): SelectOption[] {
   const offerings: SelectOption[] = options.map((m) => ({
     value: modelChoiceValue(m.model, m.provider_id),
     label: m.model,
-    selectedLabel: modelOptionLabel(m, providers),
+    ...retirementOption(m, modelOptionLabel(m, providers), t_i18n, formatDate),
     group: providerDisplayName(m.provider, m.provider_id, providers),
     keywords: [m.provider, PROVIDER_DISPLAY_NAMES[m.provider]],
   }));
@@ -57,6 +92,10 @@ export function useModelSelectOptions(
   providers: LLMProvider[] | null | undefined,
   value: string | null | undefined,
 ): SelectOption[] {
-  const { t_i18n } = useFormatter();
-  return useMemo(() => modelSelectOptions(options ?? [], providers, value, t_i18n), [options, providers, value, t_i18n]);
+  const { t_i18n, intl } = useFormatter();
+  return useMemo(() => {
+    // The gateway dates a retirement at 00:00 UTC: read in UTC, or a western zone shows the day before.
+    const formatDate = (iso: string) => intl.formatDate(new Date(iso), { dateStyle: "medium", timeZone: "UTC" });
+    return modelSelectOptions(options ?? [], providers, value, t_i18n, formatDate);
+  }, [options, providers, value, t_i18n, intl]);
 }

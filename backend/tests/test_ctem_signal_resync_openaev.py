@@ -63,7 +63,9 @@ def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None
     assert (row.trigger_path, row.lens, row.source) == ("new_exposure", "outside", "finding_created")
     # Keyed on the OpenAEV finding id, as the live delivery, so a second resync adds nothing.
     assert fields["external_id"] == "f-1" and fields["ref"] == "openaev finding f-1"
-    assert fields["label"] == "CVE CVE-2026-0001 on host-1"
+    # #3208: the CVE is named once, and the attached asset is evidence the scope gate reads.
+    assert fields["label"] == "CVE-2026-0001 on host-1"
+    assert fields["evidence"]["assets"] == ["host-1"]
     assert fields["evidence"]["platform_url"] == "https://aev.example"
 
 
@@ -168,7 +170,7 @@ async def test_a_refused_token_is_one_error_line_and_the_next_source_goes_on(mon
     # #3157: the error names the integration (its id when its name is unread) and whose credential it used.
     (error,) = out["errors"]
     assert error.startswith("OpenAEV 11111111-1111-1111-1111-111111111111: ")
-    assert "integration owner's token was refused" in error
+    assert "OpenAEV refused the purge starter's token" in error and "re-authorize" not in error
     assert out["read"] == 1 and out["recorded"] == 1
 
 

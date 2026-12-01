@@ -33,10 +33,14 @@ class _FakeOpenCTI:
     way they do on the platform.
     """
 
-    def __init__(self, nodes=None, links=None):
+    def __init__(self, nodes=None, links=None, takes_parent=False):
         self.definition = json.dumps({"nodes": nodes or [], "links": links or []})
         self.calls: list[tuple[str, dict | None]] = []
         self.counter = 0
+        # Recent OpenCTI: playbookAddNode takes parentNodeId/parentPortId,
+        # writes the node and its parent link in one patch and refuses a
+        # non-entry node without them. An older one refuses the fields.
+        self.takes_parent = takes_parent
 
     def _new_id(self, prefix):
         self.counter += 1
@@ -61,9 +65,31 @@ class _FakeOpenCTI:
         read = json.loads(self.definition)
         await asyncio.sleep(0)
         if "playbookAddNode" in query:
+            inp = dict(variables["input"])
+            parent, port = inp.pop("parentNodeId", None), inp.pop("parentPortId", None)
+            if not self.takes_parent and (parent or port):
+                return {}, (
+                    "GraphQL error in 'AddNode': Variable \"$input\" got invalid value "
+                    '{ name: "A" }; Field "parentNodeId" is not defined by type '
+                    '"PlaybookAddNodeInput". [GRAPHQL_VALIDATION_FAILED]'
+                )
+            if self.takes_parent and inp["component_id"] != ENTRY:
+                if not parent:
+                    return {}, (
+                        "GraphQL error in 'AddNode': Playbook node needs a parent: only the entry "
+                        "point has none, give parentNodeId and parentPortId [FUNCTIONAL_ERROR]"
+                    )
+                if port not in ("out", "unmatch"):
+                    return {}, (
+                        "GraphQL error in 'AddNode': Playbook link must leave an out port of "
+                        "its source node [FUNCTIONAL_ERROR]"
+                    )
             node_id = self._new_id("node")
-            node = dict(variables["input"], id=node_id)
-            read["nodes"].append(node)
+            read["nodes"].append(dict(inp, id=node_id))
+            if parent:
+                read["links"].append(
+                    {"id": self._new_id("link"), "from": {"id": parent, "port": port}, "to": {"id": node_id}}
+                )
             result = {"playbookAddNode": node_id}
         elif "playbookAddLink" in query:
             known = {n["id"] for n in read["nodes"]}
@@ -125,8 +151,9 @@ async def _edit(executor, **arguments):
     return result.content
 
 
-def _seeded():
+def _seeded(takes_parent=False):
     return _FakeOpenCTI(
+        takes_parent=takes_parent,
         nodes=[
             {
                 "id": "entry",
@@ -373,6 +400,121 @@ async def test_add_node_with_an_unknown_parent_or_half_a_parent_writes_nothing(m
     assert "unknown node id 'ghost'" in unknown
     assert half.startswith("Error: parent_node_id and parent_port_id go together")
     assert fake.mutations("playbookAddNode") == []
+
+
+# ── add_node with a parent on recent and older OpenCTI ─────────────────────
+
+
+async def test_recent_opencti_creates_the_node_with_its_parent_in_one_write(monkeypatch):
+    """OpenCTI 7.261127.0 refuses a non-entry node created without its parent:
+    the parent goes in playbookAddNode itself, and no link is added after."""
+    fake = _seeded(takes_parent=True)
+    executor = _build(monkeypatch, fake)
+    out = await _edit(
+        executor,
+        action="add_node",
+        name="A",
+        component_id="PLAYBOOK_LOGGING_COMPONENT",
+        parent_node_id="log",
+        parent_port_id="out",
+    )
+    assert out == "Added node (node_id: node-1) under node log (port out, link_id: link-2)."
+    sent = fake.mutations("playbookAddNode")
+    assert len(sent) == 1
+    assert sent[0]["input"]["parentNodeId"] == "log"
+    assert sent[0]["input"]["parentPortId"] == "out"
+    assert fake.mutations("playbookAddLink") == []
+    assert {"id": "link-2", "from": {"id": "log", "port": "out"}, "to": {"id": "node-1"}} in fake.graph()["links"]
+
+
+async def test_recent_opencti_refusing_the_parent_port_writes_nothing(monkeypatch):
+    fake = _seeded(takes_parent=True)
+    executor = _build(monkeypatch, fake)
+    out = await _edit(
+        executor,
+        action="add_node",
+        name="A",
+        component_id="PLAYBOOK_LOGGING_COMPONENT",
+        parent_node_id="log",
+        parent_port_id="nope",
+    )
+    assert is_error_shaped_result(out)
+    assert "must leave an out port" in out
+    assert len(fake.mutations("playbookAddNode")) == 1
+    assert fake.mutations("playbookAddLink") == []
+    assert fake.mutations("playbookDeleteNode") == []
+    assert {n["id"] for n in fake.graph()["nodes"]} == {"entry", "log"}
+
+
+async def test_recent_opencti_parent_link_lost_on_read_back_is_reported(monkeypatch):
+    fake = _seeded(takes_parent=True)
+    original = fake.__call__
+
+    async def _drop_links(client, base_url, headers, query, variables=None):
+        result = await original(client, base_url, headers, query, variables)
+        if "playbookAddNode" in query:
+            graph = fake.graph()
+            graph["links"] = [link for link in graph["links"] if link["id"] == "l-1"]
+            fake.definition = json.dumps(graph)
+        return result
+
+    monkeypatch.setattr(playbooks_mod, "_graphql", _drop_links)
+    executor = CallableToolExecutor()
+    playbooks_mod.register("https://demo.opencti.io", {}, executor)
+    out = await _edit(
+        executor,
+        action="add_node",
+        name="A",
+        component_id="PLAYBOOK_LOGGING_COMPONENT",
+        parent_node_id="log",
+        parent_port_id="out",
+    )
+    assert is_error_shaped_result(out)
+    assert "the link from node log (port out) to node node-1 is missing from playbook pb-1" in out
+
+
+async def test_older_opencti_creates_then_links_and_stops_sending_the_parent(monkeypatch):
+    """An OpenCTI that predates the parent fields refuses them at validation
+    (nothing written): the node is created then linked, and the next node of
+    the run goes straight to that path."""
+    fake = _seeded()
+    executor = _build(monkeypatch, fake)
+    first = await _edit(
+        executor,
+        action="add_node",
+        name="A",
+        component_id="PLAYBOOK_LOGGING_COMPONENT",
+        parent_node_id="log",
+        parent_port_id="out",
+    )
+    second = await _edit(
+        executor,
+        action="add_node",
+        name="B",
+        component_id="PLAYBOOK_LOGGING_COMPONENT",
+        parent_node_id="node-1",
+        parent_port_id="out",
+    )
+    assert first == "Added node (node_id: node-1) under node log (port out, link_id: link-2)."
+    assert second == "Added node (node_id: node-3) under node node-1 (port out, link_id: link-4)."
+    with_parent = [v for v in fake.mutations("playbookAddNode") if "parentNodeId" in v["input"]]
+    assert len(with_parent) == 1
+    assert len(fake.mutations("playbookAddNode")) == 3
+    assert len(fake.mutations("playbookAddLink")) == 2
+
+
+def test_only_an_unknown_parent_field_reads_as_an_older_opencti():
+    refuses = playbooks_mod._refuses_parent_input
+    assert refuses('Field "parentNodeId" is not defined by type "PlaybookAddNodeInput".')
+    # graphql-js 15 leaves the type unquoted; an HTTP 400 body is JSON-escaped.
+    assert refuses('Field "parentPortId" is not defined by type PlaybookAddNodeInput.')
+    assert refuses('{\\"message\\":\\"Field \\"parentNodeId\\" is not defined by type \\"PlaybookAddNodeInput\\".\\"}')
+    # Recent OpenCTI naming the fields in a functional refusal is not one.
+    assert not refuses(
+        "Playbook node needs a parent: only the entry point has none, give parentNodeId and parentPortId"
+    )
+    assert not refuses('Field "configuration" is not defined by type "PlaybookAddNodeInput".')
+    assert not refuses("")
 
 
 def test_parentless_warning_is_silent_on_a_single_tree():

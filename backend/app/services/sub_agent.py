@@ -5478,8 +5478,43 @@ async def update_assignment_run(
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
                 _publish_delegated_run_ended_after_commit(db, wr, status, error)
+            if wr.assignment_id is None and status == "completed" and previous_status != status:
+                # A delegated member run counts its units too (#3251): only the engine wrote them before.
+                await _record_delegated_run_roi(db, wr)
     except Exception as e:
         logger.warning("Failed to update AssignmentRun %s: %s", assignment_run_id, format_exception_message(e))
+
+
+async def _record_delegated_run_roi(db: AsyncSession, run: Any) -> None:
+    """The ROI record of a delegated child run that completed (#3251). Best effort, never raises.
+
+    Resolved as an assignment run's is (agent, legacy ``x-xtm-roi`` of a JSON-output agent,
+    home fleet), without an assignment: a member's built-in unit counts whoever delegated to it.
+    """
+    try:
+        from app.models.agent import Agent
+        from app.services.fleet_runs import home_fleet_defaults
+        from app.services.roi_records import record_run_units, resolve_declaration
+
+        if run.agent_id is None:
+            return
+        async with db.begin_nested():
+            agent = (
+                await db.execute(select(Agent.output_format, Agent.output_schema).where(Agent.id == run.agent_id))
+            ).first()
+            if agent is None:
+                return
+            fleet_id = (await home_fleet_defaults(db, run.agent_id)).fleet_id
+            schema = (
+                agent.output_schema if agent.output_format == "json" and isinstance(agent.output_schema, dict) else None
+            )
+            declaration = await resolve_declaration(db, agent_id=run.agent_id, output_schema=schema, fleet_id=fleet_id)
+        if declaration is not None:
+            await record_run_units(db, run=run, fleet_id=fleet_id, declaration=declaration)
+    except Exception as exc:  # accounting never fails a run
+        logger.warning(
+            "ROI record of delegated run %s not written: %s", getattr(run, "id", None), format_exception_message(exc)
+        )
 
 
 def _publish_delegated_run_ended_after_commit(db: AsyncSession, run: Any, status: str, error: str | None) -> None:

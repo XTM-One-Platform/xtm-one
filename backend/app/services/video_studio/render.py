@@ -1959,7 +1959,9 @@ def tail_findings(
 ) -> list[render_checks.Finding]:
     """A ``voice_segment`` failure (``data.cause`` ``tail``) for each high-band burst the stem still plays after a
     narration's last word (#3088): a hiss, a breath or the next sentence's first sound, at its time in the MP4, refusing
-    the render like a narration that failed its check. A preview grades its own scene's."""
+    the render like a narration that failed its check; and one (``data.cause`` ``cut_word``) for each narration whose
+    kept span stops inside its still-sounding last word (#3149), its cut measured or stated as a lower bound. A
+    preview grades its own scene's."""
     findings: list[render_checks.Finding] = []
     for placement in stem.placements if stem is not None else ():
         if scene_id is not None and placement.scene_id != scene_id:
@@ -1980,6 +1982,32 @@ def tail_findings(
                     {"cause": "tail", "ms": burst.milliseconds, "over_db": burst.over_db},
                 )
             )
+        trim = placement.trim
+        if trim is None or not trim.cuts_word:
+            continue
+        # #3149: the kept span stops inside a still-sounding last word (its final "s", "t" or "k" dropped): a finding
+        # that refuses the render, never a facts line of the report.
+        start = placement.first / stem.rate
+        cut_at, word_ends = start + trim.kept_to, start + trim.kept_to + trim.cut_into_word_ms / 1000
+        if span is not None and (word_ends < span[0] or cut_at > span[0] + span[1]):
+            continue
+        measure = f"at least {trim.cut_into_word_ms} ms" if trim.cut_is_lower_bound else f"{trim.cut_into_word_ms} ms"
+        findings.append(
+            render_checks.Finding(
+                render_checks.VOICE_SEGMENT,
+                max(0.0, cut_at - offset),
+                max(0.0, word_ends - offset),
+                placement.scene_id,
+                f"its narration is cut {measure} inside its last word, which still sounds on the take (a final "
+                "consonant dropped)",
+                render_checks.FAIL,
+                {
+                    "cause": "cut_word",
+                    "ms": trim.cut_into_word_ms,
+                    "lower_bound": trim.cut_is_lower_bound,
+                },
+            )
+        )
     return findings
 
 
@@ -2289,7 +2317,7 @@ async def check_render(
             logger.info("Video render %s: the frozen-picture watch's place taken back from the store", render_id)
         checkpoint = frame_freeze.Checkpoint(
             place,
-            f"{watch_key}|{fps}|{size[0]}x{size[1]}|{offset}",
+            frame_freeze.checkpoint_key(watch_key, fps=fps, size=size, offset=offset),
             functools.partial(render_segments.keep_check_place, render_id) if render_id is not None else None,
         )
     try:

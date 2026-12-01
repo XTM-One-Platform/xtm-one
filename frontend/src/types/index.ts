@@ -608,6 +608,10 @@ export interface AvailableModel {
   provider_id?: string;
   /** Its provider is restricted to some groups and users. */
   access_restricted?: boolean;
+  /** Its provider is retiring it: still served until `retires_at` (RFC 3339), when known. */
+  deprecated?: boolean;
+  retires_at?: string | null;
+  replacement?: string | null;
 }
 
 /** The image and speech models generation runs on for the caller; `null` when none can. */
@@ -1240,13 +1244,14 @@ export type ResourceExposurePathKind = ExposurePathKind | "prompt" | "custom_too
 
 type ResourceExposureNote =
   | "chat_uses_own_integration"
+  | "withheld_through_agent"
   | "variable_resolves_for_viewers_and_runs"
   | "account_not_shared"
   | "share_consent_refused"
   | "owner_lost_access"
   | "per_user_resolves_to_acting_user";
 
-type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource";
+type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource" | "withhold_through_agent";
 
 export interface ResourceAudience extends ExposureAudience {
   a2a_partners: boolean;
@@ -1566,9 +1571,19 @@ export interface ProviderCatalogVariant {
   setup_guide?: SetupGuide | null;
 }
 
+/** The dashboard an integration provider ships (`dashboard_integration_packs`). */
+interface ShippedIntegrationDashboard {
+  title: string | null;
+  description: string | null;
+  visualization_count: number;
+  tools: string[];
+}
+
 export interface ProviderCatalogItem {
   provider: string;
   name: string;
+  /** The ready-made dashboard the provider ships, created from one of its integrations in the Dashboard Studio. */
+  shipped_dashboard?: ShippedIntegrationDashboard | null;
   category: "integration" | "channel";
   integration_category: string;
   auth_type: string;
@@ -2197,10 +2212,14 @@ export interface Agent {
   can_view_chats?: boolean;
   tags: string[];
   integration_bindings: Record<string, string[]> | null;
-  /** The owner's personal integrations lent through this agent to the people
-   *  it is shared with (their chats with it only); null lends nothing.
-   *  Written with `lent_integration_ids` on PUT /agents/{id}, owner only. */
-  integration_lending?: { integration_ids: string[]; set_by: string; set_at: string } | null;
+  /** The owner's personal integrations this agent withholds from the people
+   *  it is shared with; it lends every other one it binds, on every path.
+   *  null withholds nothing. Written with `withheld_integration_ids` on
+   *  PUT /agents/{id}; lending one again is the owner's alone. */
+  integration_withholding?: { integration_ids: string[]; set_by: string | null; set_at: string } | null;
+  /** What it lends the requesting viewer in a chat ({id, provider}, never the
+   *  name): sent by GET /agents/{id}; the chat picker lists it. */
+  lent_integrations?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */
@@ -2276,8 +2295,9 @@ export interface Agent {
   llm_provider: string | null;
   llm_provider_id: string | null;
   llm_model: string | null;
-  /** "routing" = runs on the platform routing model, ignoring the fields above. */
-  llm_model_source?: "routing" | null;
+  /** "routing" = runs on the platform routing model, ignoring the fields above;
+   *  "decision" = each turn asks the decision model one choice question (`config.decision`). */
+  llm_model_source?: "routing" | "decision" | null;
   /** LLM temperature override (0.0–2.0). null = provider default. */
   temperature: number | null;
   /** Reasoning effort for thinking/reasoning models. null = platform default. */
@@ -2324,6 +2344,8 @@ export interface Agent {
   web_suggested_prompts: string[] | null;
   /** Whether a visitor of the public widget may attach files to a message. Off by default. */
   web_uploads_enabled: boolean;
+  /** The agent's MCP servers a visitor of the public widget may call. Empty by default. */
+  web_mcp_server_ids?: string[];
   assignment_count: number;
   chat_query_count: number;
   /** Its home fleet, read-only; null = the playground. Membership is written on the fleet. */
@@ -3707,6 +3729,9 @@ export interface MCPToolInfo {
 
 export type MCPCredentialMode = "shared" | "per_user";
 
+/** Why a public chat widget may not call an MCP server (`services/widget_mcp_servers.py`). */
+export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential" | "address";
+
 export interface MCPServer {
   id: string;
   user_id: string | null;
@@ -3767,6 +3792,9 @@ export interface MCPServer {
   /** The relay group a remote server is reached through; null =
    *  directly. Never set on a stdio server. */
   relay_group_id?: string | null;
+  /** Why a public chat widget may not call this server; null when it may
+   *  (a remote server at a public address, with no authentication, header, relay group or URL credential). */
+  web_widget_blocker?: MCPServerWebWidgetBlocker | null;
   tool_count: number | null;
   tools_discovered_at: string | null;
   call_count: number;
@@ -12844,7 +12872,8 @@ export type NotificationKind =
   | "run_action_request"
   | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
-  | "dashboard_alert";
+  | "dashboard_alert"
+  | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */
 export interface NotificationItem {
@@ -13366,6 +13395,131 @@ export interface FlowActivateResult {
 }
 
 // ── OpenRouter console (`/integrations/:id/openrouter/...`) ─────────────────
+
+// --- Abliteration console (`/integrations/:id/abliteration/...`) ---
+
+/** A part of the Abliteration console the API refused (a missing Admin API key permission names it). */
+export interface AbliterationConsoleError {
+  code: string;
+  message: string;
+}
+
+export type AbliterationStanding = "good" | "payment_required" | "past_due" | "blocked";
+
+export interface AbliterationSpendLimit {
+  scope: "organization" | "project" | null;
+  project_id: string | null;
+  amount_usd: number | null;
+  period: string;
+  status: string | null;
+  alert_threshold_percent: number | null;
+  updated_at: string | null;
+}
+
+export interface AbliterationOverview {
+  organization: { id: string | null; name: string | null; created_at: string | null } | null;
+  organization_error: AbliterationConsoleError | null;
+  balance: { available_usd: number; reserved_usd: number; owed_usd: number; standing_status: AbliterationStanding | null } | null;
+  balance_error: AbliterationConsoleError | null;
+  spend_limit: AbliterationSpendLimit | null;
+  spend_limit_error: AbliterationConsoleError | null;
+  month_to_date_usd: number | null;
+  month_to_date_error: AbliterationConsoleError | null;
+  credits: { total_credits_usd: number; total_usage_usd: number; remaining_usd: number } | null;
+  credits_error: AbliterationConsoleError | null;
+  has_project_key: boolean;
+  can_manage_account: boolean;
+}
+
+export interface AbliterationSeries {
+  name: string;
+  points: { x: string; y: number }[];
+}
+
+export type AbliterationCostGroup = "total" | "project" | "line_item";
+
+export interface AbliterationCosts {
+  days: number;
+  group_by: AbliterationCostGroup;
+  total_usd: number;
+  series: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationUsageRow {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AbliterationUsage {
+  days: number;
+  total_requests: number;
+  total_input_tokens: number;
+  total_cached_input_tokens: number;
+  total_output_tokens: number;
+  rows: AbliterationUsageRow[];
+  daily: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationProject {
+  id: string;
+  name: string | null;
+  status: "active" | "archived" | "suspended" | null;
+  created_at: string | null;
+  archived_at: string | null;
+  spend_limit: AbliterationSpendLimit | null;
+  cost_usd: number;
+}
+
+export interface AbliterationProjects {
+  days: number;
+  projects: AbliterationProject[];
+  truncated: boolean;
+  limits_error: AbliterationConsoleError | null;
+  costs_error: AbliterationConsoleError | null;
+}
+
+export interface AbliterationApiKey {
+  id: string;
+  name: string | null;
+  redacted_value: string | null;
+  status: "active" | "revoked" | "expired" | "suspended" | null;
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  permissions: string[];
+  project_id: string | null;
+  project_name: string | null;
+}
+
+export interface AbliterationPolicy {
+  id: string;
+  name: string | null;
+  description: string | null;
+  state: "draft" | "monitoring" | "enforcing" | "paused" | null;
+  current_version: number | null;
+  has_unpublished_changes: boolean;
+  updated_at: string | null;
+}
+
+export interface AbliterationModel {
+  id: string;
+  name: string | null;
+  context_length: number | null;
+  max_output_length: number | null;
+  input_modalities: string[];
+  supported_features: string[];
+  prompt_per_million: number | null;
+  completion_per_million: number | null;
+  cached_input_per_million: number | null;
+  is_ready: boolean;
+  available: boolean;
+}
 
 export type OpenRouterLimitReset = "daily" | "weekly" | "monthly";
 

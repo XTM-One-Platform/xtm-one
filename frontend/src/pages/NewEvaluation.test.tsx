@@ -225,7 +225,7 @@ describe("NewEvaluation", () => {
   it.each([
     ["What each execution mode runs", "LLM Only sends only the agent's persona"],
     ["What each run mode does", "Parallel starts a launch's runs together"],
-    ["What the execution timeout covers", "one launch of this evaluation may take, all its runs together"],
+    ["What the execution timeout covers", "How long a launch may go without finishing an entry"],
     ["What an output family decides", "The shape every entry's expected answer takes."],
     ["How the performance tolerance scores runs", "(of the gap between the best and worst runs when the best is 0 or less) scores 100"],
     ["How the sub-score weights count", "each of the LLM judge's sub-scores counts in an entry's Judge Quality"],

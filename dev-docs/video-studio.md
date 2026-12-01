@@ -3568,7 +3568,10 @@ never shown as the presence frames' last "about 1 min left".
    `cpus_needed`), and `get_video_jobs` says it beside what the render
    measured (`said_of`). `video_studio_capabilities` gives each quality's
    pages, memory ceiling, hours, `max_ranges` and `max_duration_s` before any
-   render is asked (`render_preflight.limits`). Past
+   render is asked (`render_preflight.limits`): `max_duration_s` is the
+   smaller of `VIDEO_STUDIO_MAX_VIDEO_SECONDS` (2,700 s, 45 min: a long-form
+   film of up to `spec.MAX_SCENES` = 150 scenes, #3253) and what the worker
+   draws in time, its scene ranges included. Past
    `RENDER_DEADLINE_SECONDS` (4 h) on one worker, the render is drawn in
    scene ranges (`ranges_for`: as few as keep each within the 4 h, at most
    `VIDEO_STUDIO_RENDER_MAX_RANGES`, one a scene at most; see "Scene ranges
@@ -4752,7 +4755,14 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   the take's speech level and over its 2.5-10 kHz band), silent outside,
   faded equal-power (in 8 ms, out 30 ms). A heard edge word that is not the
   text's own, or no words, keeps the voiced frames instead: never inside the
-  voice. The segment keeps its length and its place (the words keep their
+  voice. Past the last voiced frame such a take still keeps the speech energy
+  contiguous with it across a short closure, as past a heard last word (#3205):
+  a final unvoiced "s", "t" or "k" is kept, a leaked onset after a pause is
+  not. A whole render records the words heard in each take it plays
+  (`drawing.takes.<scene>.words` and `words_digest`), and a splice placing
+  that take again (`voice_check.place_kept`) keeps them for the very sound
+  they were heard in, when the narration's check record now places another
+  take. The segment keeps its length and its place (the words keep their
   time, pace reads the trimmed voice); the take on disk, and so the voice
   cache, is never changed. A segment without its text (a caller that gives
   none) is placed whole with the 10 ms edge fades, as before.
@@ -4916,6 +4926,26 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   take all three, a recording `zoom` or `hold` (its cursor and address bar
   would jump back in a loop). A clip too short to loop (under 0.3 s) drifts
   like `zoom`.
+- **Double images read again at full size** (`double_frames.confirm`). On
+  the 192-pixel grey copy a move of a fraction of its pixel (a scroll easing
+  in, a slow drift under a fading caption) and a small mix of two pictures are
+  the same linear signal. Each frame the copy reads as a `double_image` is
+  read again, with the two pictures it was judged between
+  (`DoubleWatch.around`, kept in the checkpoint as `doubles_around`), at the
+  render's own size up to `CONFIRM_WIDTH` (`frame_freeze.full_size_frames`,
+  `encoder.extract_frames`; at most `MAX_CONFIRMED` hits a watch). A frame
+  drawing `SHARP_ONE` (0.85) or more of its richer neighbour's Laplacian detail
+  where they differ (`double_frames.sharpness`; never a mean of the two, which an
+  even mix of a sparse and a dense picture passes) is one sharp picture, excused as
+  `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
+  0.75 and under. A hit whose frames cannot be read again stays a finding
+  (`QUALITY_REPORT_VERSION` 68). A hit restored from a checkpoint with no
+  `doubles_around` (kept by an older release) is read between the watch
+  frames on either side of it, never skipped; and a render's watch checkpoint
+  is keyed by the checks' version (`frame_freeze.checkpoint_key`, ending
+  `|v<QUALITY_REPORT_VERSION>`), so a render relaunched across a deploy that
+  changed the checks watches its MP4 again from the start rather than
+  resuming what the older checks judged (`QUALITY_REPORT_VERSION` 69, #3204).
 - **A watch that never holds the render.** The watch judges the MP4
   one `WINDOW_SECONDS` (10 s) window at a time, each within a wall-clock
   budget (`frame_freeze.window_budget`: `WINDOW_BUDGET_SECONDS`, 60 s, never

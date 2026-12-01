@@ -55,6 +55,46 @@ def test_software_family_drops_the_version() -> None:
     assert pa.software_family("") == ""
 
 
+def test_a_bracketed_repeat_of_the_version_is_dropped() -> None:
+    # #3188: OpenCTI names the software with its version repeated in brackets.
+    assert pa.software_family("google chrome 105.0.5176.1 (105.0.5176.1)") == "google chrome"
+    assert pa.software_family("Google Chrome 6.0.460.0 (6.0.460.0)") == "google chrome"
+    assert pa.software_family("google chrome [105.0.5176.1]") == "google chrome"
+    assert pa.software_family("windows 11") == "windows 11"
+    assert pa.software_family("Microsoft Edge (Chromium-based)") == "microsoft edge (chromium-based)"
+    assert pa._name_tokens("google chrome 105.0.5176.1 (105.0.5176.1)") == ("google", "chrome")
+
+
+def test_bracketed_versions_are_one_signal() -> None:
+    keys: set[str] = set()
+    for n, version in enumerate(("14.0.835.156", "78.0.3882.3", "6.0.460.0", "105.0.5176.1")):
+        delivery = _relationship("0", n)
+        delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = (
+            f"google chrome {version} ({version})"
+        )
+        fields = listeners._opencti_signal(_row(), delivery)
+        assert fields is not None
+        assert fields["evidence"]["software"] == ["google chrome"]
+        keys.add(fields["dedupe_key"])
+    assert len(keys) == 1
+
+
+def test_a_delivery_without_the_cve_id_keys_on_the_vulnerability() -> None:
+    # #3188: no target_value and a message without the CVE id: never the relationship's own key.
+    keys: set[str] = set()
+    for n in range(20):
+        delivery = _relationship(f"{n}.0.{n}.1", n)
+        del delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["target_value"]
+        delivery["_opencti_event"] = {"message": "creates a relation `has` from `google chrome` to `a vulnerability`"}
+        fields = listeners._opencti_signal(_row(), delivery)
+        assert fields is not None
+        assert fields["evidence"]["software"] == ["google chrome"]
+        assert f"internal-{n}" not in fields["dedupe_key"]
+        assert "vulnerability--0001|google chrome" in fields["dedupe_key"]
+        keys.add(fields["dedupe_key"])
+    assert len(keys) == 1
+
+
 def test_two_thousand_versions_are_one_signal() -> None:
     keys: set[str] = set()
     versions: list[str] = []

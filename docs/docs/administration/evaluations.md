@@ -64,7 +64,7 @@ From `Evaluations`, select `New Evaluation`. The `Create Evaluation` page has fi
 
 1. `Settings`: the name, a description and how the agents run (see [Choose how the agents run](#choose-how-the-agents-run)).
 2. `Scoring`: the output family, the LLM judge and how the scores are computed (see [Choose how it scores](#choose-how-it-scores)).
-3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score.
+3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score. An evaluation runs as its owner, with what each agent carries (its integrations, knowledge bases, skills), so it takes only agents its owner can use like anyone else: their own, those shared with them or their groups, and company-managed ones. Being an administrator does not widen that list. If an agent stops being shared with the owner, the evaluation no longer runs until the agent is removed from it or shared again; a copy needs every agent shared with whoever copies it.
 4. `Models`: `Use agent's own model` runs each agent on its configured model; add models to run each agent on them too. A disabled model stays on the evaluation but is skipped until you enable it. The models offered are those of the evaluation owner's providers, also when an administrator edits it. A saved model none of them offers any more is marked `Unavailable`, here and in the `Run` menu, where it cannot be selected: a run that includes it is refused, so remove it or configure a provider that serves it. A disabled model is left out of runs, but stays marked. Copying an evaluation makes you its owner: a model none of your providers offers is kept, marked `Unavailable`, and the copy says so.
 5. `Datasets`: link datasets of the evaluation's output family, or with none yet. `New Dataset` creates one here with the output family chosen in `Scoring`. You can link more later from the evaluation's `Dataset` tab.
 
@@ -154,7 +154,7 @@ In both modes, a run measures the model it names: every model call of the evalua
 ### Run mode and timeout
 
 - `Run Mode`: `Parallel`, the default, starts a launch's runs together, a limited number at a time; `Sequential` runs them one after another.
-- `Execution Timeout (s)`: how long one launch may take, all its runs together (3600 by default).
+- `Execution Timeout (s)`: how long a launch may go without finishing an entry (3600 by default). Every finished entry restarts the count, so a launch that keeps progressing runs to its end, however many runs and entries it has. Past it, its runs fail and can be resumed.
 
 ### Prediction reuse
 
@@ -231,6 +231,7 @@ Some entries are measured but left out of the scores, and the run says how many 
     An entry the run's figures leave out (a platform error or a judge failure) is left out here too; an answer the scorer could not read counts as everything missing.
 - **Review a STIX bundle**: on a `STIX Bundle` entry, `Review bundle` (on an entry's line in a run), `Review bundles` (on an entry's line in `Compare`) or an entry of `Compare models` or `Compare evaluations` opens the expected bundle against the answers, object by object as the scorer compares them: by type, on the report text, side by side, as a relationship graph and as a knowledge graph. An object named differently from the expected one (another name or alias, an ATT&CK id, a defanged value) is shown next to it as a near-miss; it still counts as missed and spurious in the score.
 - `Re-run full`, on a completed run, and `Replay`, on a failed or cancelled one, start a new run with the same versions and pinned dataset versions. `Re-run full` never reuses answers; `Replay` follows `Prediction Reuse`. The original run is not changed.
+- `Resume`, on a failed run, or the play button of a batch for all its failed runs, finishes the same run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. A placebo comparison's run and a run of imported answers cannot be resumed.
 - `Re-score` scores a run's stored answers again with the current scoring settings and replaces its scores. The agents do not run again; the judge, when on, calls its model again.
 - **Tags** label an evaluation, its agents and its runs. A run's tags merge the three: the run's win over the agent's, which win over the evaluation's.
 - `Search Runs`, on the `Evaluations` page, finds runs across every evaluation by a minimum score on any of the three scores, by tag, or baselines only.

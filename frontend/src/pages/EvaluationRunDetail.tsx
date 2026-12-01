@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { FlaskConical, Bot, Cpu, ChevronDown, ChevronRight, Clock, Zap, Brain, Wrench, Copy, Check, Paperclip, Scale, Download, RotateCcw, AlertTriangle, Hash, StopCircle, ExternalLink, Repeat, History, Tag, BarChart3, Plus, X, Star, Gavel, Hourglass, Workflow } from "lucide-react";
+import { FlaskConical, Bot, Cpu, ChevronDown, ChevronRight, Clock, Zap, Play, Brain, Wrench, Copy, Check, Paperclip, Scale, Download, RotateCcw, AlertTriangle, Hash, StopCircle, ExternalLink, Repeat, History, Tag, BarChart3, Plus, X, Star, Gavel, Hourglass, Workflow } from "lucide-react";
 import { Icon, Slider, Spinner } from "@filigran/design-system";
 import { useState, useCallback, useMemo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -28,6 +28,7 @@ import {
   useRunParams,
   useReplayJudgeResult,
   useReplayEvaluationRun,
+  useResumeEvaluationRuns,
   useRescoreRun,
   useResultMetrics,
   useRunMetricsAggregate,
@@ -2371,6 +2372,7 @@ export default function EvaluationRunDetail() {
   const aiOff = useAiActionDisabled();
   const aiOffReason = useAiDisabledReason();
   const rescoreRun = useRescoreRun();
+  const resumeRun = useResumeEvaluationRuns();
   const { toast } = useToast();
 
   if (isLoading) return <PageSkeleton cards={4} />;
@@ -2389,6 +2391,8 @@ export default function EvaluationRunDetail() {
   const statusConfig = EVALUATION_STATUS_CONFIG[run.status];
   const StatusIcon = statusConfig?.icon;
   const replayBlocked = !run.can_replay;
+  // A placebo comparison's run and a run of imported answers never run on their own.
+  const resumeBlocked = replayBlocked || !!run.placebo_comparison_id || run.execution_mode === "imported";
   const replayBlockReason =
     run.replay_block_reason ||
     t_i18n("Replay impossible: missing version snapshots.");
@@ -2806,6 +2810,31 @@ export default function EvaluationRunDetail() {
               <p className="content-compact text-feedback-error-primary/70 mt-0.5 break-words">{run.error}</p>
             )}
           </div>
+          {!resumeBlocked && (
+            <Tip content={aiOffReason ?? t_i18n(EVALUATION_TERMS.resume)} wrap="auto">
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 border-feedback-error-primary/30 text-feedback-error-primary hover:bg-feedback-error-primary/10 hover:text-feedback-error-primary"
+                disabled={resumeRun.isPending || aiOff}
+                onClick={async () => {
+                  try {
+                    await resumeRun.mutateAsync({ evaluationId: run.evaluation_id, runIds: [run.id] });
+                    toast({ title: t_i18n("Run resumed"), variant: "success" });
+                  } catch (error) {
+                    toast({
+                      title: t_i18n("Failed to resume runs"),
+                      description: error instanceof Error ? error.message : t_i18n("Unable to resume runs"),
+                      variant: "error",
+                    });
+                  }
+                }}
+              >
+                <Play className={cn("h-3.5 w-3.5 mr-1.5", resumeRun.isPending && "animate-pulse")} />
+                {resumeRun.isPending ? t_i18n("Resuming...") : t_i18n("Resume")}
+              </Button>
+            </Tip>
+          )}
           <Tip content={aiOffReason ?? (replayBlocked ? replayBlockReason : t_i18n(EVALUATION_TERMS.replay))} wrap="auto">
             <Button
               variant="outline"

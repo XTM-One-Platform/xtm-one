@@ -46,7 +46,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 # ── Limits ────────────────────────────────────────────────────────────────
 
-MAX_SCENES = 60
+#: The most scenes a video holds: an end-to-end product film runs 80 to 120 (issue #3253).
+MAX_SCENES = 150
 MAX_STEPS = 200
 MAX_OVERLAYS_PER_SCENE = 12
 MAX_NARRATION_CHARS = 1500

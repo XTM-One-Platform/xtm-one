@@ -22,9 +22,10 @@ const data = vi.hoisted(() => ({
   allKbs: [{ id: "kb-ws", managed_by_workspace: "ws-1" }, { id: "kb-2" }],
   bindableKbs: [{ id: "kb-2" }],
   builtinToolsReady: true,
+  agentDetail: { data: { lent_integrations: [] } as unknown, isFetched: true },
 }));
 
-vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: data.agents }) }));
+vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: data.agents }), useAgent: () => data.agentDetail }));
 vi.mock("@/hooks/api/useAuthApi", () => ({ useMe: () => ({ data: { id: "u-1" } }) }));
 vi.mock("@/hooks/api/useCustomToolApi", () => ({ useCustomTools: () => ({ data: [] }) }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: data.integrations }) }));
@@ -62,6 +63,7 @@ beforeEach(() => {
   localStorage.clear();
   data.builtinToolsReady = true;
   data.agents = [{ id: "agent-1", name: "Analyst" }];
+  data.agentDetail = { data: { lent_integrations: [] }, isFetched: true };
 });
 
 describe("useSessionTools", () => {
@@ -171,6 +173,30 @@ describe("useSessionTools", () => {
     expect(result.current.requestFields("agent-1").integration_ids).toEqual(["int-1", "int-2"]);
     // Never a workspace's own knowledge base, which no binding route takes.
     expect(result.current.requestFields("agent-1").knowledge_base_ids).toEqual(["kb-2"]);
+  });
+
+  it("enables nothing before the agent detail has answered what it lends", () => {
+    data.agentDetail = { data: undefined, isFetched: false };
+    const { result } = setup();
+    act(() => result.current.pickerProps.onDisableAll());
+    act(() => result.current.pickerProps.onEnableAll());
+    expect(result.current.toolCount).toBe(0);
+  });
+
+  it("enables all once the agent detail failed, lending nothing", () => {
+    data.agentDetail = { data: undefined, isFetched: true };
+    const { result } = setup();
+    act(() => result.current.pickerProps.onDisableAll());
+    act(() => result.current.pickerProps.onEnableAll());
+    expect(result.current.requestFields("agent-1").integration_ids).toEqual(["int-1", "int-2"]);
+  });
+
+  it("keeps what the agent lends on with Enable all", () => {
+    data.agentDetail = { data: { lent_integrations: [{ id: "lent-1", provider: "github" }] }, isFetched: true };
+    const { result } = setup();
+    act(() => result.current.pickerProps.onDisableAll());
+    act(() => result.current.pickerProps.onEnableAll());
+    expect(result.current.requestFields("agent-1").integration_ids).toEqual(["lent-1", "int-1", "int-2"]);
   });
 
   it("enables nothing before the built-in tools registry is known", () => {

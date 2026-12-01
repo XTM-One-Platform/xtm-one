@@ -230,11 +230,20 @@ def test_a_first_word_that_starts_unvoiced_keeps_its_onset() -> None:
     assert first + round(narration_tail.FADE_IN_SECONDS * RATE) <= round((lead + narration_tail.FRAME_SECONDS) * RATE)
 
 
-def test_a_take_without_known_words_is_kept_to_its_voiced_frames() -> None:
-    take, _start, end = _take(_sibilant(0.2, seed=3, level=0.2))
+def test_a_take_without_known_words_keeps_its_unvoiced_end_and_drops_a_leaked_onset() -> None:
+    # #3205 reopened: a final "s" glued to the voice is kept as the heard path keeps it, never cut at the voice.
+    glued = _sibilant(0.16, seed=3, level=0.3)
+    take, _start, end = _take(np.concatenate([glued, _silence(0.3)]))
     _first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
-    assert last / RATE <= end + narration_tail.WORD_REACH_SECONDS + 1e-3
-    assert last / RATE < end + 0.2
+    release_end = end + len(glued) / RATE
+    assert last - round(narration_tail.FADE_OUT_SECONDS * RATE) >= round(
+        (release_end - narration_tail.FRAME_SECONDS) * RATE
+    )
+    # A sound after a pause (the next sentence's onset) is still dropped.
+    leaked = np.concatenate([_silence(0.06), _sibilant(0.15, seed=24, level=0.35), _silence(0.2)])
+    take, _start, end = _take(leaked)
+    _first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
+    assert last / RATE <= end + narration_tail.FADE_OUT_SECONDS + narration_tail.FRAME_SECONDS + 1e-3
 
 
 def test_a_last_word_heard_wrong_never_cuts_into_the_voice() -> None:

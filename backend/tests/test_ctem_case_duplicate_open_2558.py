@@ -294,6 +294,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
     monkeypatch.setattr(case_opening, "may_open_waiting", may_open)
     monkeypatch.setattr(loop, "open_waiting", open_waiting)
     monkeypatch.setattr(loop, "merge_open_duplicates", merge)
+    monkeypatch.setattr(loop, "merge_first_measurement_cases", zero)
     monkeypatch.setattr(loop, "announce_unannounced", zero)
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", zero)
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", zero)

@@ -61,6 +61,7 @@ import {
   type FleetSlotIntegration,
 } from "@/hooks/api/useFleetApi";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { cn } from "@/lib/utils";
 
 import {
@@ -75,6 +76,7 @@ import {
   TYPE_STATE_VARIANTS,
   blockedFixPath,
   builtinValue,
+  capabilitiesSharingIntegration,
   capabilityIcon,
   customMembers,
   firstBlocked,
@@ -82,6 +84,8 @@ import {
   isBuiltinValue,
   multiChannelSelection,
   overwritableCustomMembers,
+  partiallyBoundIds,
+  removedIntegrationId,
   toggledIds,
   typeCounts,
   typeEditable,
@@ -107,7 +111,7 @@ export function FleetCapabilitySlotsCard({
    */
   inSetup?: boolean;
 }) {
-  const { t_i18n, t_text } = useFormatter();
+  const { t_i18n, t_text, intl } = useFormatter();
   const { toast } = useToast();
   const { data, isLoading, error, refetch } = useFleetCapabilitySlots(fleet.id);
   const [expanded, setOpen] = useState(CAPABILITIES_OPEN_BY_DEFAULT);
@@ -144,8 +148,46 @@ export function FleetCapabilitySlotsCard({
       return next;
     });
 
+  /**
+   * An unbind that also clears other capabilities asks first (#3241): a binding is stored per
+   * provider on the agent, so an integration typed for several capabilities serves all of them,
+   * and removing it from one row removes it from the others those members share.
+   */
+  const confirmSharedRemoval = (
+    type: FleetCapabilityType,
+    memberIds: readonly string[],
+    bound: readonly FleetSlotIntegration[],
+    ids: readonly string[],
+  ): Promise<boolean> | null => {
+    const removed = removedIntegrationId(integrationIds(bound), ids);
+    if (!removed) return null;
+    const others = capabilitiesSharingIntegration(types, type.capability, memberIds, removed);
+    if (others.length === 0) return null;
+    const integration = bound.find((item) => item.integration_id === removed);
+    const values = {
+      integration: integration ? integrationName(integration) : removed,
+      capabilities: formatList(
+        others.map((other) => t_text(other.label)),
+        intl.locale,
+      ),
+    };
+    return confirm({
+      title: t_i18n("Remove {integration} from {capabilities} too?", values),
+      description: t_i18n(
+        "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.",
+        values,
+      ),
+      confirmLabel: t_i18n("Remove it everywhere"),
+      cancelLabel: t_i18n("Keep it"),
+      variant: "warning",
+    });
+  };
+
   // The fleet choice: every editable member of the type, a custom one only once the person confirms.
   const chooseForType = async (type: FleetCapabilityType, ids: string[]) => {
+    const writable = type.members.filter((member) => member.can_edit).map((member) => member.member_id);
+    const asked = confirmSharedRemoval(type, writable, type.choice, ids);
+    if (asked && !(await asked)) return;
     const custom = overwritableCustomMembers(type);
     const overrideCustom =
       custom.length > 0 &&
@@ -161,8 +203,14 @@ export function FleetCapabilitySlotsCard({
       }));
     setType.mutate({ capability: type.capability, integrationIds: ids, overrideCustom }, { onError: refused });
   };
-  const chooseForMember = (type: FleetCapabilityType, member: FleetCapabilityTypeMember, ids: string[]) =>
-    setMember.mutate({ memberId: member.member_id, capability: type.capability, integrationIds: ids }, { onError: refused });
+  // A member write that unbinds nothing shared goes out at once; one that does waits for the answer.
+  const chooseForMember = (type: FleetCapabilityType, member: FleetCapabilityTypeMember, ids: string[]) => {
+    const write = () =>
+      setMember.mutate({ memberId: member.member_id, capability: type.capability, integrationIds: ids }, { onError: refused });
+    const asked = confirmSharedRemoval(type, [member.member_id], member.bound, ids);
+    if (!asked) write();
+    else void asked.then((confirmed) => confirmed && write());
+  };
 
   const builtinChip = (type: FleetCapabilityType) =>
     type.builtin && (
@@ -192,13 +240,16 @@ export function FleetCapabilitySlotsCard({
    * holds several integrations of one kind (Jira and ServiceNow, two EDRs). The built-in option,
    * when the capability has one, is the first row, checked and locked; removing a chip unbinds
    * that integration alone. Every picker is the same 240 px box with no control outside it
-   * (UX r1 B1 of #1209): a member cleared of every chip has no integration.
+   * (UX r1 B1 of #1209): a member cleared of every chip has no integration. On the fleet choice of
+   * a Partial row, an integration some members still lack reads unchecked and a pick binds it on
+   * all of them, never an unbind (#3241).
    */
   const picker = (
     type: FleetCapabilityType,
     bound: readonly FleetSlotIntegration[],
     onPick: (ids: string[]) => void,
     label: string,
+    partial: readonly string[] = [],
   ) => {
     const builtin = builtinValue(type);
     const builtinLabel = type.builtin ? t_text(type.builtin.label) : "";
@@ -219,9 +270,10 @@ export function FleetCapabilitySlotsCard({
           ...type.candidates.map(channel),
         ]}
         sort={false}
-        selected={multiChannelSelection(type, bound)}
+        selected={multiChannelSelection(type, bound).filter((value) => !partial.includes(value))}
         onToggle={(value) => {
-          if (!isBuiltinValue(value)) onPick(toggledIds(current, value));
+          if (isBuiltinValue(value)) return;
+          onPick(partial.includes(value) ? current : toggledIds(current, value));
         }}
         disabled={busy}
         placeholder={t_i18n("Choose an integration")}
@@ -318,6 +370,7 @@ export function FleetCapabilitySlotsCard({
         type.choice,
         (ids) => void chooseForType(type, ids),
         t_i18n("Fleet choice for {capability}", { capability: t_text(type.label) }),
+        partiallyBoundIds(type),
       );
     // A connected integration of the type the members cannot take is named with why and how to
     // fix it, never hidden behind "Connect one" (#1373).

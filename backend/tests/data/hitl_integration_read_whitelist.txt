@@ -10,6 +10,13 @@
 # this lists what each WOULD contribute, which is what review needs to see.
 # No count in this header: it made every two tool PRs conflict on one line.
 
+abliteration:abliteration_get_account
+abliteration:abliteration_get_daily_costs
+abliteration:abliteration_get_daily_usage
+abliteration:abliteration_get_usage_by_model
+abliteration:abliteration_list_policies
+abliteration:abliteration_list_project_api_keys
+abliteration:abliteration_list_projects
 abusech:get_abusech_ioc
 abusech:list_abusech_recent_iocs
 abusech:list_abusech_recent_malware
@@ -680,6 +687,7 @@ github:get_github_branch_protection
 github:get_github_branch_rules
 github:get_github_check_runs
 github:get_github_ci_status
+github:get_github_code_scanning_alert
 github:get_github_commit
 github:get_github_commit_status
 github:get_github_engineering_metrics

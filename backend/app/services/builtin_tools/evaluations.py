@@ -28,7 +28,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from app.api.v1.helpers import (
     agent_tool_admin_bypass,
@@ -121,26 +121,25 @@ async def _three_tier_trigger_refusal(
             )
         )
     ).all()
-    # Its subjects, agents and flows (#8257), each in the caller's tiers.
-    for model, noun, ids in (
-        (Agent, "agents", {link.agent_id for link in links if link.agent_id is not None}),
-        (Flow, "flows", {link.flow_id for link in links if link.flow_id is not None}),
-    ):
-        if not ids:
-            continue
-        seen = (
-            await db.execute(
-                select(func.count())
-                .select_from(model)
-                .where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
-            )
-        ).scalar_one()
-        if seen < len(ids):
-            return (
-                f"Error: this evaluation runs {noun} outside your own, group-shared "
-                "and company-managed ones, which an agent may not start while "
-                "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
-            )
+    # Its subjects, agents and flows, each in the caller's tiers (the rule
+    # an evaluation's own launch applies to its owner).
+    from app.services.evaluation.launch import hidden_subjects
+
+    hidden = await hidden_subjects(
+        db,
+        user_id,
+        agent_ids={link.agent_id for link in links if link.agent_id is not None},
+        flow_ids={link.flow_id for link in links if link.flow_id is not None},
+        group_ids=group_ids,
+    )
+    if hidden:
+        # Agents come first: the first one names which kind is outside.
+        noun = "agents" if "agent" in hidden[0].split("'", 1)[0] else "flows"
+        return (
+            f"Error: this evaluation runs {noun} outside your own, group-shared "
+            "and company-managed ones, which an agent may not start while "
+            "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
+        )
     return None
 
 

@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
+    CLOSED_STATES,
     INCONCLUSIVE_RESULT,
     OPEN_STATES,
     REMEDIATION_KINDS,
@@ -94,12 +95,32 @@ _TITLES: dict[str, str] = {
 #: The action a ``control_decay`` signal asks for, by its evidence state (#2069): a control never
 #: measured has nothing to restore. Titled on the asset name; the reason stays on the signal.
 #: ``never_measured`` says nothing about a missing control, only that no test evidence exists yet:
-#: the action is a first measurement of the asset (#2352).
+#: the action is a first measurement (#2352), rolled up per group (#3202, :func:`first_measurement_fix`).
 _CONTROL_DECAY_TITLES: dict[str, str] = {
-    "never_measured": "Measure {asset} for the first time (no test evidence yet)",
     "attested_only": "Measure the control on {asset} (attested only)",
     "expired": "Re-test the control on {asset}",
 }
+#: The evidence state of an asset OpenCRQ never measured (#2352, #3202).
+NEVER_MEASURED = "never_measured"
+#: The key of a first-measurement roll-up case (#3202): one case per group, every never-measured asset a member.
+FIRST_MEASUREMENT_PREFIX = "restore_control:first_measurement/"
+#: The key of a per-asset ``control_decay`` case (``expired``, ``attested_only``, the per-asset cases before #3202).
+PER_ASSET_CONTROL_PREFIX = "restore_control:asset/"
+#: The group of a never-measured signal whose scope names no primary asset and no risk scenario.
+UNSCOPED_GROUP = "unscoped"
+#: Longest group name a roll-up title carries: the title keeps its never_measured tail.
+_GROUP_MAX = 150
+#: The tail every first-measurement title ends with (``ctem_control_measurement.NEVER_MEASURED_TITLE_TAIL``).
+_FIRST_MEASUREMENT_TAIL = "for the first time (no test evidence yet)"
+_FIRST_MEASUREMENT_TITLE = re.compile(
+    r"^Measure \d+ assets? of (?P<group>.+) for the first time \(no test evidence yet\)$", re.DOTALL
+)
+#: Why the sweep folded a per-asset first-measurement case into its group case (#3202).
+FIRST_MEASUREMENT_MERGE_REASON = "first measurements rolled up per group (#3202)"
+#: The validation kind written when every asset of a first-measurement case was measured (#3202).
+FIRST_MEASUREMENT_KIND = "first_measurement"
+#: Most per-asset first-measurement cases one sweep folds (#3202): the rest waits for the next sweep.
+FIRST_MEASUREMENT_MERGE_BATCH = 500
 
 #: Most signals the sweep opens cases for in one pass.
 SWEEP_BATCH = 500
@@ -129,6 +150,9 @@ class CaseFix:
     fixed_versions: dict[str, str] = field(default_factory=dict)
     #: Other spellings of the same key an open case may already hold (#2558): the signal joins it.
     aliases: tuple[str, ...] = ()
+    #: The ``upgrade:<repository>/<package>@`` (or ``upgrade:-/<package>@``) prefix of a dependency upgrade
+    #: (#3197): an open upgrade case of the same prefix is joined whatever fixed version it names.
+    family: str = ""
 
 
 @dataclass
@@ -187,20 +211,24 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     if kind == "patch" and package and fixed and repository:
         # A dependency alert on one repository (a Dependabot alert, #1331): the upgrade is
         # made in that repository, so the case keys and titles on it too.
+        family = f"upgrade:{_norm(repository)}/{_norm(package)}@"
         return CaseFix(
-            key=_bounded_key(f"upgrade:{_norm(repository)}/{_norm(package)}@{_norm(fixed)}"),
+            key=_bounded_key(f"{family}{_norm(fixed)}"),
             kind="upgrade",
             title=f"Upgrade {package} to {fixed} in {repository}"[:COLUMN_MAX],
             fixed_version=fixed,
+            family=family if len(family) < COLUMN_MAX else "",
         )
     if kind == "patch" and package and fixed:
         # A source that names the package and the version that fixes it (an Aikido dependency
         # issue, CTEM-25): the upgrade case keys and titles on that version.
+        family = f"upgrade:-/{_norm(package)}@"
         return CaseFix(
-            key=_bounded_key(f"upgrade:-/{_norm(package)}@{_norm(fixed)}"),
+            key=_bounded_key(f"{family}{_norm(fixed)}"),
             kind="upgrade",
             title=f"Upgrade {package} to {fixed}"[:COLUMN_MAX],
             fixed_version=fixed,
+            family=family if len(family) < COLUMN_MAX else "",
         )
     if signal.subject_kind == "software" and kind == "patch":
         legacy = _bounded_key(f"upgrade:-/{_norm(signal.subject_ref)}@latest")
@@ -247,12 +275,103 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return _with_product_fixes(
             CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:COLUMN_MAX], aliases=aliases), evidence
         )
-    decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     asset = (signal.subject_ref or "").strip()
+    if path == "control_decay" and str(evidence.get("state") or "") == NEVER_MEASURED and asset:
+        # #3202: a first measurement is one action for every never-measured asset of a group.
+        return first_measurement_fix(signal)
+    decay = _CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
     if decay and asset:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+def first_measurement_group(signal: Any) -> str:
+    """The group a never-measured signal rolls up into (#3202, pure).
+
+    The OpenCRQ risk scenario its evidence names (the scenario the evidence health pass
+    read it in), else the first risk scenario of its scope, else the first primary asset
+    its scope reaches that is not the asset itself, else :data:`UNSCOPED_GROUP`.
+
+    The scenario comes first (#3202 reopened): a supporting asset registered as a primary
+    asset of its own (a repository, a CI workflow) named a group of one, so a resync of a
+    large inventory still opened one case per asset. A pass reads at most
+    ``ctem_evidence_health.MAX_SCENARIOS`` scenarios, which bounds the roll-ups.
+    """
+    decision = getattr(signal, "decision", None)
+    scope = decision.get("scope") if isinstance(decision, dict) else None
+    scope = scope if isinstance(scope, dict) else {}
+    evidence = getattr(signal, "evidence", None)
+    evidence = evidence if isinstance(evidence, dict) else {}
+    own = {_norm(getattr(signal, "subject_ref", None) or ""), _norm(getattr(signal, "subject_label", None) or "")}
+    names: list[object] = [evidence.get("risk_scenario")]
+    names.extend(s.get("name") or s.get("id") for s in scope.get("risk_scenarios") or () if isinstance(s, dict))
+    names.extend(
+        s.get("name")
+        for s in scope.get("sources") or ()
+        if isinstance(s, dict) and s.get("from") == "primary_asset" and _norm(s.get("name") or "") not in own
+    )
+    for name in names:
+        text = " ".join(str(name or "").split()) if isinstance(name, str) else ""
+        if text:
+            return text[:_GROUP_MAX]
+    return UNSCOPED_GROUP
+
+
+def first_measurement_title(group: str, assets: int) -> str:
+    """``Measure <N> asset(s) of <group> for the first time (no test evidence yet)`` (#3202, pure)."""
+    count = max(int(assets), 1)
+    noun = "asset" if count == 1 else "assets"
+    return f"Measure {count} {noun} of {group[:_GROUP_MAX]} {_FIRST_MEASUREMENT_TAIL}"
+
+
+def first_measurement_key(group: str) -> str:
+    """The key of the first-measurement case of *group* (#3202, pure)."""
+    return _bounded_key(f"{FIRST_MEASUREMENT_PREFIX}{_norm(group)}")
+
+
+def first_measurement_fix(signal: Any) -> CaseFix:
+    """The roll-up fix of a never-measured ``control_decay`` signal (#3202, pure).
+
+    One case per group (:func:`first_measurement_group`), each never-measured asset a
+    signal member; the title counts the assets still waiting and is kept current as
+    signals join or are measured (:func:`retitle_first_measurement`).
+    """
+    group = first_measurement_group(signal)
+    return CaseFix(key=first_measurement_key(group), kind="restore_control", title=first_measurement_title(group, 1))
+
+
+def is_first_measurement_case(case: Any) -> bool:
+    """Whether *case* is a first-measurement case, per asset (before #3202) or rolled up (pure)."""
+    if getattr(case, "trigger_path", None) != "control_decay":
+        return False
+    return str(getattr(case, "title", "") or "").strip().endswith(_FIRST_MEASUREMENT_TAIL)
+
+
+async def retitle_first_measurement(db: AsyncSession, case: CtemCase, group: str | None = None) -> None:
+    """Count the assets a first-measurement roll-up still waits on in its title (#3202).
+
+    *group* names the group of a case whose title does not carry it yet (a per-asset case
+    turned into its group's case); any other case keeps the group its title names, and a
+    case that is not a roll-up is left as is. The count is the case's open members.
+    """
+    found = _FIRST_MEASUREMENT_TITLE.match(case.title or "")
+    label = group or (found.group("group") if found else None)
+    if not label:
+        return
+    from sqlalchemy import func
+
+    await db.flush()
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(CtemCaseIssue)
+            .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))
+        )
+    ).scalar_one()
+    title = first_measurement_title(label, int(count or 0))
+    if title != case.title:
+        case.title = title
 
 
 def signal_cve(signal: Any) -> str:
@@ -582,6 +701,54 @@ async def _open_case_for_key(
     return None
 
 
+async def _open_case_for_family(
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, fix: CaseFix, *, now: datetime
+) -> CtemCase | None:
+    """The open upgrade case of *fix*'s repository and package under another fixed version, joined (#3197).
+
+    Two dependency alerts on one package of one repository that name different patched
+    versions are one fix: upgrading to the higher version fixes both. The case keeps every
+    key it receives, and its ``fixed_version`` and title move to the highest comparable
+    version (never lowered; a version that cannot be compared leaves them as they are).
+    ``None`` when *fix* has no family or no open case holds a key of it.
+    """
+    if not fix.family:
+        return None
+    from app.services.ctem_fixed_version import compare_versions, parse_version
+
+    # The oldest open case of the family is joined, so duplicates opened before #3197 resolve the same way on every pass.
+    candidates = sorted(
+        await _open_cases(db, organization_id, vertical),
+        key=lambda c: rules.as_utc(getattr(c, "created_at", None)) or datetime.max.replace(tzinfo=UTC),
+    )
+    for case in candidates:
+        if case.remediation_kind != "upgrade" or not any(k.startswith(fix.family) for k in case.keys or []):
+            continue
+        if fix.key not in (case.keys or []):
+            case.keys = [*(case.keys or []), fix.key]
+        held, offered = case.fixed_version or "", fix.fixed_version or ""
+        higher = compare_versions(offered, held)
+        if higher is None:
+            # Only a readable version replaces an unreadable one; an unreadable offer never moves the target.
+            higher = 1 if parse_version(offered) is not None and parse_version(held) is None else 0
+        if higher > 0:
+            case.fixed_version = offered
+            case.title = fix.title
+            db.add(
+                _event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "retargeted",
+                    now,
+                    from_value=held[:COLUMN_MAX] or None,
+                    to_value=fix.key[:COLUMN_MAX],
+                    reason="a higher fixed version of the same package in the same repository (#3197)",
+                )
+            )
+        return case
+    return None
+
+
 def _case_products(case: Any) -> set[str]:
     """The folded product names an upgrade case stands for: its label, and each upgrade key's product (#2700)."""
     names = {_fold(getattr(case, "product_label", None))}
@@ -670,8 +837,13 @@ async def open_from_signal(
         return None
     severity, hours, scenarios = severity_of(decision)
     # #2558: the lookup and the insert under the key's lock, so two openings of one fix meet.
+    if fix.family:
+        # #3197: two fixed versions of one package in one repository meet on the family's lock first.
+        await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+    if case is None and fix.family:
+        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now)
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
@@ -736,6 +908,9 @@ async def open_from_signal(
             case.fixed_versions = dict(fix.fixed_versions)
             case.fixed_version = case.fixed_version or fix.fixed_version
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
+        # #3202: the roll-up title counts the assets the joining signal adds.
+        await retitle_first_measurement(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
@@ -767,6 +942,10 @@ async def _resolved_on_inventory(
     evidence = f"{rules.FIXED_IN_INVENTORY}: {assets} asset(s) on {case.fixed_version} or later"
     db.add(_transition(case, "resolved", now, reason="not affected at opening", evidence=evidence[:500]))
     case.resolution_kind = "fixed"
+    from app.services.ctem_cases_store import cancel_on_close
+
+    # A case closed by the loop waits on nobody (#3337); a case resolved at opening rarely has any work yet.
+    await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
     if events is not None:
         events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, "open"))
         events.frame(case, "state", now)
@@ -978,10 +1157,16 @@ async def record_validation(
     asset_count: int | None = None,
     scope_label: str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
+    actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    A pass that moves an open case into ``resolved`` or ``mitigated_watching`` closes
+    it as a person's close does (#3337): its open ``ctem:`` items and armed timers are
+    cancelled (``ctem_cases_store.cancel_on_close``, *actor_kind* ``user``, ``agent``
+    or ``system``), an item a run holds kept for that run.
 
     ``running_versions`` (#2980): the ``{asset, product, version}`` the check read on the
     hosts, kept on the entry (:func:`running_version_rows`); a conclusive exposure or
@@ -1095,6 +1280,7 @@ async def record_validation(
         )
     )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
+    state_before = case.state
     if result in rules.PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
     elif result in rules.PASSING_RESULTS:
@@ -1107,6 +1293,11 @@ async def record_validation(
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
             if events is not None:
                 events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, at))
+        if state_before in OPEN_STATES and case.state in CLOSED_STATES:
+            # The loop's own close waits on nobody, as a person's close (#3337).
+            from app.services.ctem_cases_store import cancel_on_close
+
+            await cancel_on_close(db, case, state=case.state, actor=actor, actor_kind=actor_kind, now=now)
     elif result == "failed" and case.state in ("resolved", "mitigated_watching"):
         db.add(
             _transition(case, case_status.reopen_target(case), now, reason=f"re-test failed: {evidence}", actor=actor)
@@ -1878,6 +2069,220 @@ async def close_signal_members(
     return closed
 
 
+def _first_measured_asset_ids(signal: CtemSignal) -> list[str]:
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    return [str(i) for i in evidence.get("opencrq_asset_ids") or () if str(i or "").strip()]
+
+
+async def close_first_measured(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    measured_asset_ids: set[str],
+    provider: str = "opencrq",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Close the first-measurement members whose asset OpenCRQ has now measured (#3202); how many closed.
+
+    *measured_asset_ids*: the supporting assets the evidence health pass read in a state
+    other than ``never_measured`` (a first measurement booked, the #2461 contract). An asset
+    the pass did not read stays open: absence is not a measurement. The member of the
+    asset's never-measured signal closes on its case; a roll-up case whose last member
+    closes resolves on a passing ``first_measurement`` reference (:func:`record_validation`),
+    one with members left is retitled with the count still waiting. The caller commits.
+    """
+    if not measured_asset_ids:
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.trigger_path == "control_decay",
+                    CtemSignal.dedupe_key.like(f"control_decay:{provider}:asset:%:{NEVER_MEASURED}:%"),
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    touched: dict[uuid.UUID, list[str]] = {}
+    closed = 0
+    for signal in signals:
+        assets = _first_measured_asset_ids(signal)
+        if not assets or not set(assets) <= measured_asset_ids or signal.case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == signal.case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        member.open = False
+        closed += 1
+        db.add(
+            _event(
+                signal.case_id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                reason=f"first measurement booked in OpenCRQ: {signal.subject_ref}"[:300],
+            )
+        )
+        touched.setdefault(signal.case_id, []).append(str(signal.subject_ref or ""))
+    for case_id, names in touched.items():
+        await db.flush()
+        case = await locked_case(db, case_id)
+        if case is None or case.state not in OPEN_STATES:
+            continue
+        still_open = (
+            await db.execute(
+                select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True)).limit(1)
+            )
+        ).first()
+        if still_open is None:
+            await record_validation(
+                db,
+                case,
+                provider=provider,
+                kind=FIRST_MEASUREMENT_KIND,
+                ref=f"first-measurement:{now.date().isoformat()}",
+                result="passed",
+                note=f"every asset measured for the first time ({len(names)} in this pass)",
+                events=events,
+                now=now,
+            )
+        else:
+            await retitle_first_measurement(db, case)
+            if events is not None:
+                events.verticals.add(case.vertical)
+                events.frame(case, "issue_closed", now)
+    return closed
+
+
+async def merge_first_measurement_cases(
+    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+) -> int:
+    """Fold every open per-asset first-measurement case into its group's roll-up case (#3202); how many folded.
+
+    The repair of the cases opened before the roll-up: each open ``control_decay`` case
+    titled as a first measurement and keyed per asset is grouped by its never-measured
+    signal (:func:`first_measurement_group`). The group's open roll-up case takes it
+    (``ctem_cases_store.merge_cases``: keys, members, history and signals move, a system
+    ``merge`` event, no notification); with none, the oldest per-asset case of the group
+    becomes the roll-up. The per-asset keys are dropped from the roll-up, so a later
+    ``expired`` or ``attested_only`` signal of one asset opens its own case. Idempotent:
+    a second sweep finds no per-asset first-measurement case. The caller commits.
+    """
+    from app.services import ctem_cases_store as store
+
+    now = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemCase).where(
+                    CtemCase.vertical == vertical,
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.trigger_path == "control_decay",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows = [c for c in rows if is_first_measurement_case(c)]
+    if not rows:
+        return 0
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in rows])))).scalars().all()
+    # The group of each case: the one most of its never-measured signals name today (#3202 reopened).
+    votes: dict[uuid.UUID, dict[str, int]] = {}
+    for signal in signals:
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        if signal.case_id is not None and evidence.get("state") == NEVER_MEASURED:
+            tally = votes.setdefault(signal.case_id, {})
+            group = first_measurement_group(signal)
+            tally[group] = tally.get(group, 0) + 1
+    group_of = {case_id: max(sorted(tally), key=lambda g: tally[g]) for case_id, tally in votes.items()}
+
+    def in_place(case: CtemCase) -> bool:
+        group = group_of.get(case.id)
+        return group is not None and first_measurement_key(group) in (case.keys or [])
+
+    # A roll-up already keyed on the group its signals name today is a survivor; every other
+    # first-measurement case is folded: a per-asset case (before #3206), or a roll-up of a
+    # group of one its own primary asset named (#3202 reopened) while untouched (new, no ticket).
+    roll_ups: dict[tuple[uuid.UUID, str], CtemCase] = {}
+    for case in rows:
+        if in_place(case):
+            roll_ups.setdefault((case.organization_id, first_measurement_key(group_of[case.id])), case)
+    per_asset = [
+        c
+        for c in rows
+        if c.id in group_of
+        and not in_place(c)
+        and (
+            not any(str(k).startswith(FIRST_MEASUREMENT_PREFIX) for k in c.keys or [])
+            or (c.state == "new" and not c.tickets)
+        )
+    ][:FIRST_MEASUREMENT_MERGE_BATCH]
+    if not per_asset:
+        return 0
+    by_group: dict[tuple[uuid.UUID, str], list[CtemCase]] = {}
+    for case in per_asset:
+        by_group.setdefault((case.organization_id, group_of[case.id]), []).append(case)
+    merged = 0
+    for (organization_id, group), cases in by_group.items():
+        key = first_measurement_key(group)
+        cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
+        survivor = roll_ups.get((organization_id, key))
+        others = cases if survivor is not None else cases[1:]
+        survivor = survivor or cases[0]
+        try:
+            async with db.begin_nested():
+                await hold_key_lock(db, organization_id, vertical, key)
+                if others:
+                    await store.merge_cases(
+                        db,
+                        organization_id=organization_id,
+                        vertical=vertical,
+                        target_id=survivor.id,
+                        source_ids=[c.id for c in others],
+                        actor=rules.SYSTEM_ACTOR,
+                        reason=FIRST_MEASUREMENT_MERGE_REASON,
+                        now=now,
+                    )
+                # The per-asset keys and the keys of the groups folded away leave the roll-up.
+                keys = [
+                    k
+                    for k in survivor.keys or []
+                    if not str(k).startswith((PER_ASSET_CONTROL_PREFIX, FIRST_MEASUREMENT_PREFIX))
+                ]
+                survivor.keys = [key, *keys]
+                await retitle_first_measurement(db, survivor, group)
+        except Exception:
+            logger.warning(
+                "CTEM first-measurement cases of %s not rolled up; the next sweep retries", group, exc_info=True
+            )
+            continue
+        roll_ups[(organization_id, key)] = survivor
+        merged += len(others)
+        if events is not None:
+            events.verticals.add(vertical)
+            events.frame(survivor, "merge", now)
+    return merged
+
+
 def breached(case: CtemCase, now: datetime) -> bool:
     """True the first time an open case is past its SLA (the escalation is raised once)."""
     due = rules.as_utc(case.sla_due_at)
@@ -1961,6 +2366,8 @@ async def sweep(
             events.frame(case, "sla_breached", now)
     if writer:
         counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
+        # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
+        counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
     counts["announced"] = await announce_unannounced(db, events=events, now=now)
     # #1736: an open case no gate and no reminder waits on is raised once per stall window.
     from app.services.ctem_case_stall import sweep_stalled

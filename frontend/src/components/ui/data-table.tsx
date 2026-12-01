@@ -422,6 +422,17 @@ export interface DataTableProps<T> {
    */
   facetGrid?: boolean;
   /**
+   * Server mode with `facetGrid` (#3158): the counts the Filters panel draws, per filter key then
+   * value, computed by the API on every match (the other filters and the search applied), so they
+   * are complete whatever the page. Omitted in server mode = no faceted panel (the stack).
+   */
+  facetCounts?: Record<string, Record<string, number>>;
+  /**
+   * Server mode (#3158): every row the filters, the search and the sort keep, read on demand by
+   * Export (the page alone otherwise). Omitted = the rows given are exported.
+   */
+  exportRows?: () => Promise<T[]>;
+  /**
    * The row's own action (open its page or its detail): the whole row is the target, by
    * pointer and by keyboard (focusable, Enter), never a link drawn in a cell (#12070).
    */
@@ -626,6 +637,8 @@ function DataTableView<T>({
   selection,
   storageKey,
   server,
+  facetCounts: serverFacetCounts,
+  exportRows,
   onStateChange,
   externalFilterCount = 0,
   toolbarFilterActive = false,
@@ -798,13 +811,14 @@ function DataTableView<T>({
     : pageOf(shown, state.page, state.pageSize);
   const filterCount = activeFilterCount(state.filters) + externalFilterCount;
   // The faceted panel (#2556): its counts over the rows the search keeps, and its chips.
-  const faceted = facetGrid && filtersInPill && !server;
+  const faceted = facetGrid && filtersInPill && (!server || !!serverFacetCounts);
   const facetCounts = useMemo(() => {
     if (!faceted) return null;
+    if (server) return serverFacetCounts ?? null;
     const searched =
       searchFields && state.search.trim() ? rows.filter((row) => matchesSearch(searchFields(row), state.search)) : rows;
     return facetValueCounts(searched, filters, state.filters);
-  }, [faceted, rows, filters, state.filters, state.search, searchFields]);
+  }, [faceted, server, serverFacetCounts, rows, filters, state.filters, state.search, searchFields]);
   // The groups the panel draws (a filter with no option draws none): its column count.
   const facetGroupCount = filterOptions.filter((options) => options.length > 0).length;
   const filterChips = faceted
@@ -814,7 +828,9 @@ function DataTableView<T>({
         state.filters,
       )
     : [];
-  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0;
+  // A toolbar filter the page draws (a Status pill, a quick toggle) narrows the list too: no row
+  // under it is "no match", never the empty state (UX round 1 on #3324, B1).
+  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0 || toolbarFilterActive;
   // "Clear all filters" shows when a filter or the page's own search narrows the list
   // (standard v2: a search, tag or pill; never the scope alone, UX round 1 on #10920, B2).
   // The table's own search and a toolbar filter count too (UX round 1 on #1004, B1).
@@ -841,11 +857,11 @@ function DataTableView<T>({
     else update({ search: "", filters: {} });
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
     if (!exportName) return;
     const exported = columns.filter((column) => column.csv);
     const csv = toCsv(
-      shown,
+      exportRows ? await exportRows() : shown,
       exported.map((column) => ({ header: t_i18n(column.csvHeader ?? column.header), value: column.csv! })),
     );
     saveBlobAs(csvBlob(csv), csvFilename(exportName));
@@ -1547,7 +1563,7 @@ function DataTableView<T>({
                   size="sm"
                   className={cn(TOOLBAR_CONTROL_HEIGHT, compactToolbar ? "w-8 px-0" : "gap-1.5")}
                   aria-label={compactToolbar ? t_i18n("Export CSV") : undefined}
-                  onClick={exportCsv}
+                  onClick={() => void exportCsv()}
                   disabled={isLoading || shown.length === 0}
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden />

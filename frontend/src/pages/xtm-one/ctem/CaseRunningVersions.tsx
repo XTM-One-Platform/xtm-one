@@ -39,6 +39,8 @@ const SOURCE_GLYPHS: Record<string, { icon: IconName; label: string }> = {
   csv: { icon: "file-text", label: "CSV import" },
   manual: { icon: "pencil", label: "Manual" },
   api: { icon: "code-xml", label: "API" },
+  // A version a conclusive validation read on the hosts (#2980, #3316).
+  validation: { icon: "circle-check", label: "Validation" },
 };
 
 const STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string> = {
@@ -53,7 +55,9 @@ const STATUS_RANK: Record<NonNullable<CtemCaseRunningVersion["status"]>, number>
 const FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform";
 
 /** The name a source is read under: a CTEM product, an integration, a glyph source, an agent, else its key. */
-export function versionSourceName(raw: string): string {
+export function versionSourceName(raw: string | null | undefined): string {
+  // A row served without its source never breaks the page (#3316).
+  if (!raw) return "Unknown";
   if (raw.startsWith("agent:")) return "Agent";
   // A module under a pre-rename key (openbas, opengrc) reads under its current name (#1357).
   const source = pivotModuleOf(raw) ?? raw;
@@ -64,7 +68,7 @@ export function versionSourceName(raw: string): string {
 export function SourceMark({ source: raw }: { source: string }) {
   const { t_i18n } = useFormatter();
   // The module's canonical emblem, the one SourceBadge draws (#1357), whatever key the inventory used.
-  const source = pivotModuleOf(raw) ?? raw;
+  const source = (raw ? pivotModuleOf(raw) : null) ?? raw ?? "";
   const name = t_i18n(versionSourceName(source));
   const glyph: { icon: IconName } | undefined = source.startsWith("agent:") ? { icon: "bot" } : SOURCE_GLYPHS[source];
   // Inside a routed row the row link is the single tab stop (#12070); elsewhere the mark keeps its own (UX r1 B1 on #1361).
@@ -90,6 +94,11 @@ export function SourceMark({ source: raw }: { source: string }) {
   );
 }
 
+/** A row's sources, its named sources only: a row served without them reads as none, never a crash (#3316). */
+function sourcesOf(row: CtemCaseRunningVersion): string[] {
+  return (row.sources ?? []).filter((s): s is string => typeof s === "string" && s.length > 0);
+}
+
 export function CaseRunningVersions({
   productLabel,
   fixedVersion,
@@ -107,6 +116,13 @@ export function CaseRunningVersions({
   // A per-platform map alone (no generic version) is a known fix too (#1572).
   const hasFix = Boolean(fixed) || byPlatform.length > 0;
   const withPlatform = rows.some((r) => r.platform);
+  // Versions a validation read are not compared with the fixed version: no count is served, so none is said (#3316).
+  const compared = versions?.assets_below_fixed != null || versions?.assets_on_fixed != null;
+  // No row carries a status (validated versions only): no dead Status column, no filter matching nothing (UX r1 B2 on #3318).
+  const withStatus = hasFix && rows.some((r) => r.status);
+  const allSources = [...new Set(rows.flatMap(sourcesOf))];
+  // Every row read by a validation and none by the inventory: the summary says so (UX r1 B1 on #3318).
+  const validationOnly = allSources.length > 0 && allSources.every((s) => s === "validation");
 
   const columns: DataTableColumn<CtemCaseRunningVersion>[] = [
     {
@@ -150,7 +166,7 @@ export function CaseRunningVersions({
       csv: (r) => r.asset_count,
       firstSort: "desc",
     },
-    ...(hasFix
+    ...(withStatus
       ? [
           {
             key: "status",
@@ -173,27 +189,26 @@ export function CaseRunningVersions({
       header: "Sources",
       cell: (r) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          {r.sources.map((s) => (
+          {sourcesOf(r).map((s) => (
             <SourceMark key={s} source={s} />
           ))}
         </span>
       ),
-      csv: (r) => r.sources.map(versionSourceName).join("; "),
+      csv: (r) => sourcesOf(r).map(versionSourceName).join("; "),
       hideable: true,
       // The last column takes the free width: the others hug their content (#2750).
       headerClassName: "w-full",
     },
   ];
 
-  const allSources = [...new Set(rows.flatMap((r) => r.sources))];
   const filters: DataTableFilter<CtemCaseRunningVersion>[] = [
     {
       key: "source",
       label: "Source",
-      values: (r) => r.sources,
+      values: sourcesOf,
       options: allSources.map((s) => ({ value: s, label: t_i18n(versionSourceName(s)) })),
     },
-    ...(hasFix
+    ...(withStatus
       ? [
           {
             key: "status",
@@ -222,11 +237,17 @@ export function CaseRunningVersions({
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {versions ? (
           <p data-testid="ctem-case-running-versions-summary">
-            {t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
-              product,
-              assets: versions.asset_count,
-              versions: versions.version_count,
-            })}
+            {validationOnly
+              ? t_i18n("A conclusive validation read {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                  product,
+                  assets: versions.asset_count,
+                  versions: versions.version_count,
+                })
+              : t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                  product,
+                  assets: versions.asset_count,
+                  versions: versions.version_count,
+                })}
           </p>
         ) : (
           <p className="text-default-secondary" data-testid="ctem-case-running-versions-none">
@@ -234,7 +255,7 @@ export function CaseRunningVersions({
           </p>
         )}
 
-        {hasFix && versions ? (
+        {hasFix && versions && compared ? (
           <ul className="space-y-0.5" data-testid="ctem-case-running-versions-against-fixed">
             {byPlatform.length > 0 ? (
               <>
@@ -314,7 +335,7 @@ export function CaseRunningVersions({
             rows={rows}
             columns={columns}
             rowKey={(r) => `${r.version}|${r.platform ?? ""}`}
-            searchFields={(r) => [r.version, r.platform ?? "", ...r.sources.map((s) => t_i18n(versionSourceName(s)))]}
+            searchFields={(r) => [r.version, r.platform ?? "", ...sourcesOf(r).map((s) => t_i18n(versionSourceName(s)))]}
             filters={filters}
             defaultSort={{ key: "assets", direction: "desc" }}
             defaultPageSize={10}

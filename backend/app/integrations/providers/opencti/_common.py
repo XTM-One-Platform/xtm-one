@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -352,6 +353,7 @@ _SDO_INLINE_FIELDS = """
         x_opencti_cvss_base_severity x_opencti_cvss_attack_vector
         x_opencti_epss_score x_opencti_epss_percentile
         x_opencti_cisa_kev x_opencti_cwe x_opencti_score
+        x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact
     }
     ... on Individual {
         name description x_opencti_aliases contact_information
@@ -443,6 +445,50 @@ _SDO_ENTITY_FIELDS = _BASE_FIELDS + _SDO_INLINE_FIELDS
 
 # SCO-only: for stixCyberObservables queries
 _SCO_ENTITY_FIELDS = _BASE_FIELDS + _SCO_INLINE_FIELDS
+
+# Selections of the fragments above that a supported OpenCTI may not have yet,
+# each spelled exactly as it is in the fragment. An OpenCTI that predates one
+# refuses the whole document ("Cannot query field"), so ``_graphql`` sends the
+# query again without the selection that names the refused field, and keeps
+# leaving it out for that platform for ``_NEWER_SELECTION_RETRY_SECONDS``.
+_NEWER_SCHEMA_SELECTIONS: tuple[str, ...] = (
+    # Vulnerability SSVC decision points: OpenCTI 7.2609xx, not in the 7.260811 LTS.
+    "x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact",
+)
+_NEWER_SELECTION_RETRY_SECONDS = 3600.0
+# base URL -> selection -> monotonic time OpenCTI last refused it.
+_refused_selections: dict[str, dict[str, float]] = {}
+_UNKNOWN_FIELD_RE = re.compile(r'cannot query field\s+["\\]*([A-Za-z_][A-Za-z0-9_]*)', re.IGNORECASE)
+
+
+def _without_selection(query: str, selection: str) -> str:
+    """*query* with every occurrence of *selection* removed."""
+    return query.replace(selection, " ")
+
+
+def _known_refused_selections(base_url: str, query: str) -> str:
+    """*query* without the newer selections this platform refused recently."""
+    refused = _refused_selections.get(base_url) or {}
+    now = time.monotonic()
+    for selection, at in refused.items():
+        if now - at < _NEWER_SELECTION_RETRY_SECONDS and selection in query:
+            query = _without_selection(query, selection)
+    return query
+
+
+def _drop_refused_selection(base_url: str, query: str, failure: str) -> str | None:
+    """*query* without the newer selection *failure* refuses, or ``None``.
+
+    ``None`` when the failure names no unknown field of a newer selection the
+    query carries: the failure is then the caller's to report. A validation
+    failure means OpenCTI ran nothing, so sending a mutation again is safe.
+    """
+    fields = {m.group(1) for m in _UNKNOWN_FIELD_RE.finditer(failure or "")}
+    for selection in _NEWER_SCHEMA_SELECTIONS:
+        if selection in query and fields & set(selection.split()):
+            _refused_selections.setdefault(base_url, {})[selection] = time.monotonic()
+            return _without_selection(query, selection)
+    return None
 
 # Relationship fragment with from/to entity resolution
 _RELATIONSHIP_FIELDS = """
@@ -1271,7 +1317,11 @@ async def _graphql(
     ``add_opencti_label`` makes three GraphQL calls, and a bare ``"GraphQL
     error: You are not allowed to do this."`` left the analyst no way to tell
     which step was refused.
+
+    A query carrying a selection of :data:`_NEWER_SCHEMA_SELECTIONS` that the
+    platform does not know yet is sent again without it.
     """
+    query = _known_refused_selections(base_url, query)
     operation, root_field = _operation_names(query)
     # Unattended runs and background CTEM builds carry a capability probe: a
     # document the acting user's role cannot pass is never sent, or OpenCTI
@@ -1354,10 +1404,17 @@ async def _graphql(
         message = _context_failure_message(
             errors, status, headers, draft_id, operation, root_field, query, "error", identity_refused=reminted
         )
+        if (older := _drop_refused_selection(base_url, query, _format_graphql_errors(errors))) is not None:
+            logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
+            return await _graphql(client, base_url, headers, older, variables, live=configuration)
         logger.warning(
             "OpenCTI %s | query preview: %.120s", message, query.strip()[:120]
         )
         return {}, message
+    # OpenCTI may answer a validation failure with an HTTP 400 rather than a 200.
+    if err and (older := _drop_refused_selection(base_url, query, err)) is not None:
+        logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
+        return await _graphql(client, base_url, headers, older, variables, live=configuration)
     return data, err
 
 
@@ -1575,6 +1632,17 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append(f"  EPSS: {entity['x_opencti_epss_score']}")
     if entity.get("x_opencti_cisa_kev"):
         lines.append("  CISA KEV: Yes")
+    ssvc = [
+        f"{label} {entity[key]}"
+        for label, key in (
+            ("Exploitation", "x_opencti_ssvc_exploitation"),
+            ("Automatable", "x_opencti_ssvc_automatable"),
+            ("Technical Impact", "x_opencti_ssvc_technical_impact"),
+        )
+        if entity.get(key)
+    ]
+    if ssvc:
+        lines.append(f"  SSVC: {', '.join(ssvc)}")
     # List fields
     for field in (
         "aliases",

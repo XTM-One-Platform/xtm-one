@@ -324,6 +324,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     # web
     "_check_public_widget": "web",
     "_check_public_widget_uploads": "web",
+    "_check_public_widget_mcp_servers": "web",
     "_check_cors": "web",
     "_check_content_security_policy": "web",
     # integrations

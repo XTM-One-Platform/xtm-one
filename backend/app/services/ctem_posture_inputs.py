@@ -165,7 +165,12 @@ async def posture_inputs_stamp(db: AsyncSession | None) -> str | None:
         else:
             assets = list(raw.get("assets_exposure") or [])
             groups = list(raw.get("asset_groups") or [])
-        software = await software_store.matcher_software(db, organization_id) if organization_id is not None else []
+        # The fingerprint hashes vendor, product, cpe and versions: the OS families join is skipped (#3164).
+        software = (
+            await software_store.matcher_software(db, organization_id, os_families=False)
+            if organization_id is not None
+            else []
+        )
     except Exception as exc:  # an unreadable profile reads as none, never a 500
         logger.info("CTEM posture inputs unreadable: %s", format_exception_message(exc))
         return None

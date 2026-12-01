@@ -5138,6 +5138,13 @@ async def receive_assignment_webhook(
                     integration_id=str(integration_id),
                     verified=_signed_with_webhook_secret(integration.extra_config_enc),
                 )
+                # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
+                await ctem_openaev_events.stamp_finding_facts(
+                    event_key,
+                    payload,
+                    integration_id=str(integration_id),
+                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                )
             # A change in exposure the CTEM loop listens to (#826): a provisioned
             # OpenCTI trigger delivers here; the signal is recorded once per object,
             # from a delivery verified against a configured webhook secret only.
