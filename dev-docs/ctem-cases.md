@@ -96,7 +96,7 @@ in one line (section 7.3).
 
 | Source | What counts as an open issue | Read |
 |---|---|---|
-| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
+| OpenCTI | A Vulnerability related by `has` to a Software observable matching the organization tech stack (the match already used by the tailored KEV, `ctem_metrics_collector._stack_matches`: CPE equal, else the product name when nothing known on both sides contradicts it (`ctem_product_identity.conflict`: vendors, a side's vendor being its `vendor` or else the vendor its CPE names, #1693; two CPEs naming another vendor:product; a stack entry with a language-package purl against an OpenCTI Software that is another package, an OS or hardware CPE, or an application CPE not of that ecosystem; an OS-only product against software whose assets all report another OS family; a field unknown on either side never rejects, so a name-only entry still matches by name, #2036; the case's running versions leave out a language package row (`pkg:maven`, `pkg:pypi`, ...) of a repository unless the vulnerable OpenCTI Software is itself a language package, signal `evidence.case_fix.language_package`, #2223, or a signal of the case is a repository dependency finding, trigger path `code_flaw` or a language ecosystem `evidence.purl`, #3244, whose `installed_version` is also the version match's running version when no asset reports the package); a CVE OpenCTI links to several stack products is one issue, so one case, per product), and passing the prioritization policy of #11543 when one is set | GraphQL, per-user credentials (as the posture) |
 | OpenAEV | A finding of type `cve` on an asset or asset group, not older than the validation window | `/api/findings/search`, per-user credentials |
 
 Without a tech stack in the profile, OpenCTI contributes nothing (no case from
@@ -238,8 +238,18 @@ An upgrade proposal never asserts the hosts are vulnerable without a version
 compared. `ctem_version_match.version_match` states three facts: the running
 versions (from `running_versions` below, or `unknown: no asset reports
 <product>`), the affected range (`unknown: OpenCTI holds no affected versions`
-until a source gives one) and the fixed version (the case's, or `unknown`);
-`blind` is true when the running version or the affected range is unknown.
+until a source gives one) and the fixed version (the case's, or `unknown`).
+`blind` is true when the running version is unknown, or when the affected range
+is unknown and the running versions do not decide against the fixed version
+(#3245): an asset below the fixed release is vulnerable to the advisory it
+fixes (`fixed_comparison` `below`, the card line "Vulnerable by version: N
+asset(s) below the fixed version ..."), and every asset compared at or above it,
+none uncompared, clears it (`none_below`, "Not below the fixed version"). A
+conclusive exposure validation of the case is served as `exposure_proofs` and
+named on the card ("Exposure proven: ..."); a card that carries one never says
+the hosts are not known to be vulnerable, blind or not. The platform completion
+(`match_for_case`) completes the inventory with the validated running versions
+(#2980) and passes the case's validations.
 `get_ctem_case` answers it as `version_match` on an upgrade case (`null`
 otherwise), and the Remediation Coordinator's `actions` carry it.
 
@@ -440,6 +450,41 @@ scoped source read. When no view answers, the scoped view of the case
 `VIEW_TTL_SECONDS`, so the next read of the same case answers it
 (`Server-Timing` phase `cache-case-hit`) while the whole view builds. It
 answers that case read only: the list and the visibility reads never take it.
+`cache-case-hit` shows only on that path: a read the cached view (`cache-hit`)
+or an older view (`cache-stale`) answers never reaches it.
+
+**The case read's signals and details (#3164).** A one-case read
+(`viewer_view(members=...)`) reads only the signal members of that case
+(`signal_members(only=...)`, `source_signal_members(only=...)`), never every
+case-bound signal of the organization; a list read still reads them all. The
+details of `GET /ctem-cases/{id}` run side by side, each on its own session:
+the trail, the inventory, the ticketing target, the owner fleet and the
+validation scopes (`Server-Timing` phase `details-scopes`). The validation
+scopes and the fleet setup read the saved profile through `cached_profile`,
+parsed once per saved version on a worker.
+
+**Background work off the read (#3164).** The whole-view build a case read
+starts (from a scoped, kept or older view) waits
+`CASE_READ_BUILD_DELAY_SECONDS` before it begins, so it never holds the web
+loop while that read's detail phases run (a cold case read took 10.9 s on a
+7k-signal deployment, each details phase 4 to 6 s). A list read starts the
+page-open recompute check (`ctem_cases_refresh.start_refresh_on_open`) on a
+session of its own and does not wait on it: the check never changes the
+answer, and the open list re-reads on the recompute frame.
+
+**List cache-hit path (#3164).** The catch-up places a list or case read
+names (`ctem_case_routing.catch_up_places`, phase `catch-up`) come from the
+backlog order a worker keeps `BACKLOG_READ_TTL_SECONDS` (20 s): the order
+moves on the hourly sweep and on an ask, so a place a few seconds late is
+still the place; a pass with its own `now` reads it fresh. A list read whose
+viewer holds every case-bound signal (`signal_members` not empty) skips the
+source signal match (phase `signals`): a source signal member is a
+case-bound signal already in that set.
+
+**Posture timing (#3164).** `GET /ctem-metrics/posture` names its phases in
+`Server-Timing`: `cache` (the Redis read), `cache-hit`, `cache-stale` or
+`cache-miss`, `stamp` (the posture inputs stamp, memoized 60 s per worker),
+`build` (a cold build) and `context` (the organization context scores).
 
 **Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in
 `Server-Timing` (`cases`, `visible`, `history`, `observed`, `summarize`). It

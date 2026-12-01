@@ -289,6 +289,7 @@ async def _backfill_work_items(
         WorkItem.owner_agent_id,
         WorkItem.payload,
         WorkItem.result,
+        WorkItem.correlation_key,
         WorkItem.completed_at,
         WorkItem.updated_at,
     ).where(WorkItem.status == "done", WorkItem.owner_agent_id.in_(resolver.agent_ids))
@@ -307,10 +308,17 @@ async def _backfill_work_items(
             declaration = await resolver.of(db, item.owner_agent_id, None, work_item=True)
             if declaration is None or declaration.count_mode != COUNT_PER_WORK_ITEM:
                 continue
-            unit = declaration.unit[:64]
             # The declaration's selector (#10412): an item that does not match counts 0,
             # and its existing record is recounted to 0 (its review kept).
-            units = roi_records.units_of_work_item(declaration, payload=item.payload, result=item.result)
+            if (declaration.count_path or "").strip() == roi_records.SELECT_CTEM_CASE_DECIDED:
+                # The case's own type, from its state, once per case (#3251).
+                unit, units = await roi_records.units_of_ctem_case_item(
+                    db, declaration, work_item_id=item.id, correlation_key=item.correlation_key
+                )
+                unit = unit[:64]
+            else:
+                unit = declaration.unit[:64]
+                units = roi_records.units_of_work_item(declaration, payload=item.payload, result=item.result)
             if item.id in existing:
                 await _recount(db, existing[item.id], unit, units, result, dry_run=dry_run)
                 continue

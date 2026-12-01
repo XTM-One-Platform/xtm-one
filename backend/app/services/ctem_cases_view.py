@@ -298,13 +298,16 @@ async def _redis() -> Any | None:
 SIGNAL_SOURCE = "signal"
 
 
-async def signal_members(db: Any, user_id: str) -> set[str]:
+async def signal_members(db: Any, user_id: str, *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members *user_id* may read: every case-bound signal for an
     administrator or a CTEM view or decide right (``services/ctem_access.py``), else none
     (#2441: no CTEM without a right, the rule of ``GET /ctem-signals``).
 
     A case opened from a signal with no product issue (a path without a CVE) is
     then visible to whoever sees the signal that opened it, never to nobody.
+
+    With *only* (the signal ids of the one case a read renders, #3164), only those are read:
+    the same rule, never every case-bound signal of the organization for one case.
     """
     from app.services import ctem_access
 
@@ -313,6 +316,10 @@ async def signal_members(db: Any, user_id: str) -> set[str]:
     except (ValueError, TypeError):
         user = None
     query = select(CtemSignal.id).where(CtemSignal.case_id.is_not(None))
+    if only is not None:
+        if not only:
+            return set()
+        query = query.where(CtemSignal.id.in_(only))
     whole = bool(getattr(user, "is_admin", False)) or (
         user is not None and await ctem_access.group_right(db, user_id) is not None
     )
@@ -398,10 +405,30 @@ async def viewer_view(
     if members:
         view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
+    # A one-case read (#3164) reads only that case's signal members: the rest are never rendered.
+    only = _signal_ids(members) if members else None
     async with timed("signals"):
-        signals = await signal_members(db, user_id) | await source_signal_members(db, seen)
+        signals = await signal_members(db, user_id, only=only)
+        # A list read whose viewer holds every case-bound signal needs no source match (#3164):
+        # a source signal member is a case-bound signal, already in the set (one to eight
+        # chunked queries over the seen issues saved on every list read).
+        if only is not None or not signals:
+            signals |= await source_signal_members(db, seen, only=only)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
+
+
+def _signal_ids(members: list[str]) -> list[uuid.UUID]:
+    """The signal ids among *members* (``signal:<uuid>``), sorted; a malformed id is left out."""
+    prefix = f"{SIGNAL_SOURCE}:"
+    ids: set[uuid.UUID] = set()
+    for member in members:
+        if member.startswith(prefix):
+            try:
+                ids.add(uuid.UUID(member[len(prefix) :]))
+            except ValueError:
+                continue
+    return sorted(ids)
 
 
 async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: list[str]) -> ViewerView:
@@ -536,14 +563,15 @@ _DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 _SEEN_CHUNK = 900
 
 
-async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
+async def source_signal_members(db: Any, seen: set[str], *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members a source reader recorded for issues this viewer sees (#1529).
 
     A signal of an OpenCTI or OpenAEV issue is recorded by the system; it is
     as visible as its issue (``evidence.source_issue``), never more. The issue
     ids are matched in SQL (#1986), not by loading every case-bound signal's evidence.
+    With *only* (one case's signal ids, #3164), only those signals are matched.
     """
-    if not seen:
+    if not seen or (only is not None and not only):
         return set()
     from app.services.ctem_source_signals import SOURCE_PATHS
 
@@ -557,6 +585,8 @@ async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
                 CtemSignal.source_provider.in_(tuple(SOURCE_PATHS)),
                 issue.in_(wanted[start : start + _SEEN_CHUNK]),
             )
+            if only is not None:
+                query = query.where(CtemSignal.id.in_(only))
             out.update(f"{SIGNAL_SOURCE}:{signal_id}" for signal_id in (await db.execute(query)).scalars())
     except Exception:
         logger.info("CTEM cases: source signal members unreadable", exc_info=True)
@@ -776,14 +806,39 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
     raise ViewRebuildingError()
 
 
-def _revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None] | None:
-    """Build the view of *generation* in the background, once per view key on this worker."""
+#: How long the whole-view build a case read starts waits before it begins (#3164): the build of a
+#: 7k-signal view held the web loop while the same read's detail phases ran (ctem.one 281ee49, cold
+#: case read 10.9 s, each details phase 4 to 6 s); it now starts once that read has answered.
+CASE_READ_BUILD_DELAY_SECONDS = 3.0
+#: The wake-up of each build still in its case-read delay, by view key (a list read starts it at once).
+_build_wakes: dict[str, asyncio.Event] = {}
+
+
+def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 0.0) -> asyncio.Task[None] | None:
+    """Build the view of *generation* in the background, once per view key on this worker.
+
+    *delay* (a case read, #3164) holds the start of the build so the read that started it
+    answers first; a list read waiting on the build passes none, and a call with no delay
+    wakes a build still in its delay, so the list's bounded wait never covers the sleep.
+    """
     key = _view_key(user_id, vertical, generation)
     if key in _revalidations:
+        if delay <= 0 and (wake := _build_wakes.get(key)) is not None:
+            wake.set()
         return _revalidations[key]
+    wake = asyncio.Event()
+    if delay > 0:
+        _build_wakes[key] = wake
 
     async def build() -> None:
         _timings.set(None)  # the request that started it has answered: its timings are closed
+        if delay > 0:
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass
+            finally:
+                _build_wakes.pop(key, None)
         client = await _redis()
         lock = _build_lock_key(user_id, vertical, generation)
         if not await _take_build_lock(client, lock):
@@ -860,7 +915,7 @@ async def _product_view(
             stale = await _stale_view(client, user_id, vertical, generation, members)
             if stale is not None:
                 mark("cache", "stale")
-                _revalidate(user_id, vertical, generation)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return stale
             key = _view_key(user_id, vertical, generation)
             if _build_locks.get(key) is None or key in _revalidations:
@@ -870,12 +925,12 @@ async def _product_view(
                 kept = await _cached_case_view(client, case_key)
                 if kept is not None:
                     mark("cache", "case-hit")
-                    _revalidate(user_id, vertical, generation)
+                    _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                     return kept
                 mark("cache", "scoped")
                 scoped = await _case_view(db, client, user_id, vertical, members)
                 await _keep_case_view(client, case_key, scoped)
-                _revalidate(user_id, vertical, generation)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return scoped
         elif stale_ok:
             return await _list_view(client, user_id, vertical, generation)

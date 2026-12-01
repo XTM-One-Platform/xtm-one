@@ -62,7 +62,7 @@ def reads(monkeypatch):
         calls.append(user_id)
         return view_of.ViewerView(open_ids={f"signal:{len(calls)}"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
@@ -103,7 +103,7 @@ async def test_forget_view_still_drops_the_callers_view_after_a_bump(redis, read
 @pytest.fixture
 def revalidations(monkeypatch):
     started: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g: started.append((u, v, g)))
+    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: started.append((u, v, g)))
     return started
 
 
@@ -117,10 +117,10 @@ def judged(monkeypatch):
         issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, unavailable={"openaev:b"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
-    async def source_signal_members(db, seen):
+    async def source_signal_members(db: Any, seen: Any, **_kw: Any) -> set[str]:
         return set()
 
     async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
@@ -201,7 +201,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         return view_of.ViewerView(missing=["openaev"], reasons={"openaev": "timeout"})
 
-    async def none(db: Any, *a: Any) -> set[str]:
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
@@ -252,7 +252,7 @@ async def test_a_restricted_member_the_older_view_judged_answers_from_it(
         calls.append(f"case:{user_id}")
         return view_of.ViewerView()
 
-    async def none(db: Any, *a: Any) -> set[str]:
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
@@ -314,7 +314,7 @@ async def test_a_list_read_with_no_view_waits_briefly_then_says_it_is_rebuilding
 
     tasks: list[asyncio.Task[None]] = []
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         tasks.append(asyncio.create_task(slow()))
         return tasks[-1]
 
@@ -346,7 +346,7 @@ def test_a_list_read_gives_up_waiting_for_the_build_within_two_seconds() -> None
 async def test_a_list_read_with_no_view_answers_the_build_that_finished_in_the_wait(
     redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[Any]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[Any]:
         client = redis
         return asyncio.create_task(view_of._build_view(None, client, user_id, vertical, generation))
 
@@ -366,7 +366,7 @@ async def test_a_list_read_answers_the_view_another_pod_writes_during_the_wait(
     async def nothing() -> None:
         return None
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         return asyncio.create_task(nothing())
 
     async def other_pod() -> None:

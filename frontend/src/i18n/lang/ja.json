@@ -22623,5 +22623,8 @@
   "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "このエージェントの共有先には保留されています。共有先のチャットは各自のものを使用し、共有先が開始する実行ではこれを使用しません。これを使用するのは公開リンク、匿名チャネル、A2A パートナーのみです。",
   "This agent lends the integration again to the people it is shared with": "このエージェントは、この連携を共有先に再び貸し出します",
   "Not shared: an integration could not be withheld": "共有されていません: 連携を保留できませんでした",
-  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "何も共有されていません。もう一度試すか、先にエージェントの設定で保留してください。"
+  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "何も共有されていません。もう一度試すか、先にエージェントの設定で保留してください。",
+  "Remove {integration} from {capabilities} too?": "{capabilities} からも {integration} を外しますか?",
+  "Remove it everywhere": "すべてから外す",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} は各エージェントに一度だけ紐付けられるため、{capabilities} にも使われます。ここで外すと、そちらからも外れます。"
 }

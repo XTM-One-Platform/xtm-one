@@ -104,9 +104,12 @@ MOVE_REACH = 12.0
 #: (#3204 reopened).
 MOVED_WINS = 0.8
 #: Under this share of the frame, the box around everything that changes between the neighbours is an overlay (a
-#: caption pill, a badge) fading over a still page, whatever edges it draws, when one neighbour draws no edge of its
-#: own there (a box swapped for another inside it is still judged, #3204 reopened).
+#: caption pill, a badge) fading over a still page, whatever edges it draws (#3204 reopened): one caption giving way
+#: to the next draws edges of its own on both sides, yet the page outside the box is one held picture (#3204, v70).
+#: A page step, a scroll or a cut changes far more of the frame.
 OVERLAY_BOX = 0.08
+#: The share of the changing pixels left out on each side of that box (:func:`_box`).
+BOX_TRIM = 0.01
 #: Why a frame read as a mix is excused: what the quality report says.
 OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, badge)"
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
@@ -178,7 +181,8 @@ class Blend:
         A push about the centre that explains the change is a drifting hold whatever the edges say: a push of a pixel
         or more gives both neighbours edges of their own, while a page step or a cut is never fitted by one scale
         (#3136 reopened). An overlay fade never leaves both neighbours with edges of their own (:attr:`share` read):
-        two take frames (a page step, a cut) do."""
+        two take frames (a page step, a cut) do. A render's frames also excuse a caption changeover
+        (:attr:`excused_in_render`)."""
         if not self.mixed:
             return None
         explained, pushed = self.zoom
@@ -193,6 +197,17 @@ class Blend:
         if self.area < OVERLAY_AREA and self.coherence is not None and self.coherence >= COHERENT:
             return OVERLAY_FADE
         return None
+
+    @property
+    def excused_in_render(self) -> str | None:
+        """:attr:`excused`, and on a render's frames (:class:`DoubleWatch`) a change inside a small box
+        (:data:`OVERLAY_BOX`) whatever edges either side draws: one caption giving way to the next over a held picture
+        (#3204, v70). Kept off :attr:`excused` and :attr:`double`: a take's keyframe painted mid-fade inside a small box
+        is still a painted blend the transition pacing drops (``transition_pacing``, #10039)."""
+        why = self.excused
+        if why is None and self.mixed and self.box < OVERLAY_BOX:
+            return OVERLAY_FADE
+        return why
 
     @property
     def double(self) -> bool:
@@ -261,8 +276,7 @@ def _coherence(a: Any, b: Any) -> tuple[float | None, float, float]:
     soft_a, soft_b = gaussian_filter(a, 1.0), gaussian_filter(b, 1.0)
     where = binary_dilation(np.abs(soft_b - soft_a) > EDGE_LEVELS, iterations=2)
     area = float(where.mean())
-    rows, cols = np.nonzero(where)
-    box = float((rows.max() - rows.min() + 1) * (cols.max() - cols.min() + 1)) / float(where.size) if rows.size else 0.0
+    box = _box(where)
     if int(where.sum()) < MIN_OWN_EDGES:
         return None, area, box
     ay, ax = np.gradient(soft_a)
@@ -270,6 +284,30 @@ def _coherence(a: Any, b: Any) -> tuple[float | None, float, float]:
     ay, ax, by, bx = ay[where], ax[where], by[where], bx[where]
     norm = float(np.sqrt(float((ay * ay + ax * ax).sum()) * float((by * by + bx * bx).sum())))
     return (float((ay * by + ax * bx).sum()) / norm if norm > 1e-6 else None), area, box
+
+
+def _box(where: Any) -> float:
+    """The share of the frame the box around the pixels *where* covers (0 when there are none), its edges at the
+    :data:`BOX_TRIM` quantiles: a few stray pixels (a pointer, the encoder's noise) far from a caption never stretch
+    its box over the frame (#3204, v70)."""
+    rows, cols = np.nonzero(where)
+    if not rows.size:
+        return 0.0
+    low, high = BOX_TRIM, 1.0 - BOX_TRIM
+    top, bottom = np.quantile(rows, [low, high])
+    left, right = np.quantile(cols, [low, high])
+    return float((bottom - top + 1) * (right - left + 1)) / float(where.size)
+
+
+def overlay_box(before: Any, after: Any) -> float | None:
+    """The share of the frame the box around everything that changes between *before* and *after* covers, ``None``
+    when they are not of one size."""
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
+    a, b = (np.asarray(x, dtype=np.float32) for x in (before, after))
+    if a.shape != b.shape:
+        return None
+    return _box(binary_dilation(np.abs(gaussian_filter(b, 1.0) - gaussian_filter(a, 1.0)) > EDGE_LEVELS, iterations=2))
 
 
 def _zoom_fit(a: Any, b: Any) -> tuple[float, float, float]:
@@ -394,7 +432,7 @@ class DoubleWatch:
         read = read_blend(before, current, after)
         if read is None:
             return
-        if (why := read.excused) is not None:
+        if (why := read.excused_in_render) is not None:
             self.excused.append([middle, why])
             return
         if read.double:
@@ -465,20 +503,26 @@ def sharpness(before: Any, frame: Any, after: Any) -> float | None:
 
 async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: float) -> int:
     """Read each hit of *watch* again at the render's own size (*read*, the MP4 at *fps*; *watch* read it at
-    *rate*): a frame drawing :data:`SHARP_ONE` or more of its neighbours' detail is one sharp picture, moved from its
-    hits to its excused frames (:data:`SHARP_PICTURE`). At most :data:`MAX_CONFIRMED` hits are read; a hit whose frames
-    cannot be read stays a hit. Returns how many were excused."""
+    *rate*): a frame whose neighbours differ only inside a small box (:data:`OVERLAY_BOX`, a caption giving way to the
+    next over a held picture) is excused as an overlay (:data:`OVERLAY_FADE`), and one drawing :data:`SHARP_ONE` or
+    more of its neighbours' detail is one sharp picture, moved from its hits to its excused frames
+    (:data:`SHARP_PICTURE`). A hit restored from a checkpoint with no neighbours kept is
+    read between the watch frames on either side of it. At most :data:`MAX_CONFIRMED` hits are read; a hit whose
+    frames cannot be read stays a hit. Returns how many were excused."""
     scale = max(float(fps), 1.0) / max(float(rate), 1.0)
 
     def number(count: int) -> int:
         return round(count * scale)
 
-    chosen = [hit for hit in watch.hits if int(hit[0]) in watch.around][:MAX_CONFIRMED]
+    def neighbours(middle: int) -> tuple[int, int]:
+        # A hit kept by a watch of an older release, resumed from its checkpoint, carries no neighbours: the watch
+        # frames on either side of it are the distinct pictures around it, its rate the take's or under (#3204).
+        return watch.around.get(middle) or (middle - 1, middle + 1)
+
+    chosen = [hit for hit in watch.hits if int(hit[0]) > 0][:MAX_CONFIRMED]
     if not chosen:
         return 0
-    wanted = sorted(
-        {number(c) for hit in chosen for c in (watch.around[int(hit[0])][0], int(hit[0]), watch.around[int(hit[0])][1])}
-    )
+    wanted = sorted({number(c) for hit in chosen for c in (*neighbours(int(hit[0])), int(hit[0]))})
     try:
         pictures = await read(wanted)
     except asyncio.CancelledError:
@@ -486,20 +530,24 @@ async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: fl
     except Exception as exc:
         logger.info("Double-image watch: frames not read again at full size: %s", exc)
         return 0
-    sharp: set[int] = set()
+    why: dict[int, str] = {}
     for hit in chosen:
         middle = int(hit[0])
-        before, after = watch.around[middle]
+        before, after = neighbours(middle)
         frames = [pictures.get(number(c)) for c in (before, middle, after)]
         if any(picture is None for picture in frames):
             continue
+        box = overlay_box(frames[0], frames[2])
+        if box is not None and box < OVERLAY_BOX:
+            why[middle] = OVERLAY_FADE
+            continue
         measured = sharpness(*frames)
         if measured is not None and measured >= SHARP_ONE:
-            sharp.add(middle)
-    if sharp:
-        watch.hits = [hit for hit in watch.hits if int(hit[0]) not in sharp]
-        watch.excused.extend([middle, SHARP_PICTURE] for middle in sorted(sharp))
-    return len(sharp)
+            why[middle] = SHARP_PICTURE
+    if why:
+        watch.hits = [hit for hit in watch.hits if int(hit[0]) not in why]
+        watch.excused.extend([middle, why[middle]] for middle in sorted(why))
+    return len(why)
 
 
 def _repeats(kept: Any, picture: Any) -> bool:

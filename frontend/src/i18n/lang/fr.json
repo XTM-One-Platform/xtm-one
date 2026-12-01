@@ -22623,5 +22623,8 @@
   "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Retenue pour les personnes avec qui cet agent est partagé : leurs conversations utilisent la leur, et les exécutions qu'elles lancent s'en passent ; seuls son lien public, ses canaux anonymes et ses partenaires A2A utilisent celle-ci.",
   "This agent lends the integration again to the people it is shared with": "Cet agent prête à nouveau l'intégration aux personnes avec qui il est partagé",
   "Not shared: an integration could not be withheld": "Non partagé : une intégration n'a pas pu être retenue",
-  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "Rien n'a été partagé. Réessayez, ou retenez-la d'abord dans les paramètres de l'agent."
+  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "Rien n'a été partagé. Réessayez, ou retenez-la d'abord dans les paramètres de l'agent.",
+  "Remove {integration} from {capabilities} too?": "Retirer aussi {integration} de {capabilities} ?",
+  "Remove it everywhere": "Retirer partout",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} est liée une seule fois sur chaque agent, elle sert donc aussi {capabilities}. La retirer ici la retire aussi là."
 }

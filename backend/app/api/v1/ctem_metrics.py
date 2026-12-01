@@ -22,7 +22,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -764,6 +764,7 @@ async def _refresh_posture_bg(user_id: str, vertical: str, profile_stamp: str | 
 
 @router.get("/posture")
 async def ctem_posture(
+    response: Response,
     vertical: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -779,29 +780,44 @@ async def ctem_posture(
     first build runs (it does not gate its render on the load) and swaps in the
     live data when it lands - so the user is never shown a blank screen, and a
     REFRESH keeps the existing live data on screen (the cached value stays until
-    the rebuild replaces it). ``/sync`` forces a rebuild.
+    the rebuild replaces it). ``/sync`` forces a rebuild. The ``Server-Timing``
+    header names the time of each phase and whether the cache answered (#3164).
     """
+    from app.services import ctem_cases_view as timing
+
     _require_xtm_one()
     vertical = _resolve_vertical(user, vertical)
+    phases = timing.start_timing()
 
     posture_key, _ = _posture_cache_keys(user.id, vertical)
-    client = await _redis_or_none()
-
-    cached = await _cache_get_json(client, posture_key)
+    async with timing.timed("cache"):
+        client = await _redis_or_none()
+        cached = await _cache_get_json(client, posture_key)
     if cached is not None:
-        profile_stamp = await _profile_stamp(db)
+        timing.mark("cache", "hit")
+        async with timing.timed("stamp"):
+            profile_stamp = await _profile_stamp(db)
         stale = not _cached_is_fresh(cached, profile_stamp=profile_stamp)
         if stale:
             # Stale-while-revalidate: serve the cached copy instantly and refresh
             # in the background so the user never waits on a live collection.
             # An older shape (#11662) or another organization profile version
             # is stale too: it is served this once.
+            timing.mark("cache", "stale")
             _schedule_posture_refresh(str(user.id), vertical, profile_stamp)
-        return {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        async with timing.timed("context"):
+            body = {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        response.headers["Server-Timing"] = timing.server_timing(phases)
+        return body
 
+    timing.mark("cache", "miss")
     logger.info("CTEM posture: cache miss — building live %s for user %s", vertical, user.id)
-    payload, _ = await _build_and_cache(db, user, vertical, client)
-    return {**await _with_context(db, payload), "refreshing": False}
+    async with timing.timed("build"):
+        payload, _ = await _build_and_cache(db, user, vertical, client)
+    async with timing.timed("context"):
+        body = {**await _with_context(db, payload), "refreshing": False}
+    response.headers["Server-Timing"] = timing.server_timing(phases)
+    return body
 
 
 def _posture_refreshing(posture_key: str, *, stale: bool) -> bool:
@@ -1795,6 +1811,19 @@ async def ctem_briefing(
     }
 
 
+def _generation_paused(assignment: Assignment, agent: Agent) -> dict[str, str] | None:
+    """The answer of a refresh whose generator cannot run, or ``None``.
+
+    A paused fleet (``paused_reason`` "fleet_pause") or a disabled analyst is an
+    expected state, not a server failure: the refresh answers ``paused`` with
+    the reason, the card keeps the stored artifact, and nothing is triggered.
+    """
+    if assignment.enabled and agent.enabled:
+        return None
+    reason = getattr(assignment, "paused_reason", None) if not assignment.enabled else None
+    return {"status": "paused", "reason": reason or "disabled"}
+
+
 @router.post("/briefing/refresh")
 async def refresh_my_briefing(
     vertical: str | None = Query(default=None),
@@ -1834,6 +1863,10 @@ async def refresh_my_briefing(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Briefing assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}
@@ -1996,6 +2029,10 @@ async def refresh_stage_assessment(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Stage assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}

@@ -2317,7 +2317,7 @@ async def check_render(
             logger.info("Video render %s: the frozen-picture watch's place taken back from the store", render_id)
         checkpoint = frame_freeze.Checkpoint(
             place,
-            f"{watch_key}|{fps}|{size[0]}x{size[1]}|{offset}",
+            frame_freeze.checkpoint_key(watch_key, fps=fps, size=size, offset=offset),
             functools.partial(render_segments.keep_check_place, render_id) if render_id is not None else None,
         )
     try:

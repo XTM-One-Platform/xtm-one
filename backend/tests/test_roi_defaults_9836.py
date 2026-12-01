@@ -123,6 +123,20 @@ async def test_a_custom_agent_or_another_subject_has_no_default():
     assert await roi_api._declaration_default(custom_agent, "agent", uuid.uuid4()) is None
     assert await roi_api._declaration_default(_AgentDb(None), "agent", uuid.uuid4()) is None
     assert await roi_api._declaration_default(_AgentDb(None), "fleet", uuid.uuid4()) is None
+    # A person's fleet with the built-in slug ships nothing (#3251).
+    forked = _AgentDb(SimpleNamespace(is_builtin=False, slug="ctem-loop"))
+    assert await roi_api._declaration_default(forked, "fleet", uuid.uuid4()) is None
+
+
+async def test_the_builtin_ctem_loop_fleet_ships_its_case_declaration() -> None:
+    """The CTEM loop counts its decided cases by type out of the box (#3251)."""
+    loop = _AgentDb(SimpleNamespace(is_builtin=True, slug="ctem-loop"))
+    assert await roi_api._declaration_default(loop, "fleet", uuid.uuid4()) == {
+        "unit": "ctem_case_decided",
+        "count_mode": "per_work_item",
+        "count_path": "ctem_case_decided",
+        "units_per_count": 1,
+    }
 
 
 async def test_an_uncustomized_builtin_agent_answers_its_shipped_declaration(monkeypatch):

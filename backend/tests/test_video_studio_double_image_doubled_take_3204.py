@@ -197,7 +197,7 @@ def test_a_slow_steady_drift_raises_no_double_image() -> None:
 
 
 def test_the_quality_report_version_is_bumped() -> None:
-    assert quality.QUALITY_REPORT_VERSION >= 68
+    assert quality.QUALITY_REPORT_VERSION >= 70
 
 
 # Reopened again: on the watch's 192 px grey copy a move of a fraction of its pixel and a small mix are one signal, so
@@ -310,3 +310,153 @@ def test_the_neighbours_of_a_hit_survive_a_checkpoint() -> None:
     other = double_frames.DoubleWatch()
     other.restore_around(watch.kept_around(10))
     assert other.around == {5: (4, 7)}
+
+
+# Reopened a third time: a fresh 60 fps render relaunched across a deploy resumed its frame watch from a checkpoint an
+# earlier release kept, its double images with no neighbours, so they were never read again at full size.
+
+
+def _resumed(take: list[np.ndarray], repeat: int) -> double_frames.DoubleWatch:
+    """*take* watched as :func:`_confirmed` does, its hits then kept by a release that kept no neighbours and
+    restored into a new watch, which reads them again at full size."""
+    rng = np.random.default_rng(32043)
+    render = [
+        np.clip(p + rng.normal(0.0, 0.8, p.shape), 0, 255).astype(np.float32) for p in take for _ in range(repeat)
+    ]
+    first = double_frames.DoubleWatch()
+    for count, frame in enumerate(render[::repeat]):
+        first.feed(_small(frame), count, SCENE)
+    resumed = double_frames.DoubleWatch()
+    resumed.restore(first.kept(len(take)))
+    resumed.restore_around(None)
+
+    async def read(numbers: list[int]) -> dict[int, np.ndarray]:
+        return {n: render[n] for n in numbers if 0 <= n < len(render)}
+
+    asyncio.run(double_frames.confirm(resumed, read, rate=30.0, fps=30.0 * repeat))
+    return resumed
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_scroll_onset_restored_with_no_neighbours_is_still_read_at_full_size(repeat: int) -> None:
+    watch = _resumed(_onset_full(), repeat)
+    assert watch.hits == []
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_true_blend_restored_with_no_neighbours_stays_a_double_image(repeat: int) -> None:
+    take = [_big(0.0)] * 4 + [_big(12.0 * k) for k in range(1, 8)]
+    at = 7
+    take[at] = 0.5 * take[at - 1] + 0.5 * take[at + 1]
+    watch = _resumed(take, repeat)
+    assert [int(hit[0]) for hit in watch.hits] == [at]
+
+
+def test_a_watch_kept_by_another_version_of_the_checks_is_never_resumed(tmp_path, monkeypatch) -> None:
+    from app.services.video_studio import frame_freeze
+
+    key = frame_freeze.checkpoint_key("the drawing", fps=60, size=(1920, 1080), offset=0.0)
+    assert key.endswith(f"|v{quality.QUALITY_REPORT_VERSION}")
+    frame_freeze.Checkpoint(tmp_path / "frame-watch.json", key).save({"frame": 300})
+    assert frame_freeze.Checkpoint(tmp_path / "frame-watch.json", key).load() == {"key": key, "frame": 300}
+    monkeypatch.setattr(quality, "QUALITY_REPORT_VERSION", quality.QUALITY_REPORT_VERSION + 1)
+    newer = frame_freeze.checkpoint_key("the drawing", fps=60, size=(1920, 1080), offset=0.0)
+    assert frame_freeze.Checkpoint(tmp_path / "frame-watch.json", newer).load() is None
+
+
+# Reopened a fourth time (v69): at a caption changeover one caption fades out while the next fades in over a held
+# page. Both neighbours draw text of their own inside the caption box, so the overlay excuse, which wanted one side
+# without edges of its own, was skipped; the full-size read then measured the caption band, not one sharp picture.
+
+PILL = (slice(BIG_H - 64, BIG_H - 16), slice(BIG_W // 4, 3 * BIG_W // 4))
+
+
+def _two_captions(first: float, second: float) -> np.ndarray:
+    """The held page at full size with a dark caption pill burned in at the bottom, caption A's text at opacity
+    *first* and caption B's, on other glyphs, at *second*."""
+    out = _big(0.0)
+    shown = max(first, second)
+    out[PILL] = (1 - 0.7 * shown) * out[PILL] + 0.7 * shown * 20.0
+    for seed, alpha in ((1, first), (2, second)):
+        rng = np.random.default_rng(seed)
+        text = np.zeros((BIG_H, BIG_W), dtype=bool)
+        for row in (BIG_H - 56, BIG_H - 36):
+            x = PILL[1].start + 8
+            while x < PILL[1].stop - 12:
+                width = int(rng.integers(3, 14))
+                text[row : row + 10, x : x + width] = True
+                x += width + int(rng.integers(3, 9))
+        out[text] = (1 - alpha) * out[text] + alpha * 235.0
+    return np.asarray(gaussian_filter(out, 0.6))
+
+
+def _changeover() -> list[np.ndarray]:
+    """A held page: caption A on screen, fading out while caption B fades in, then caption B held."""
+    steps = [(1.0, 0.0), (1.0, 0.0), (0.8, 0.0), (0.55, 0.0), (0.35, 0.1), (0.15, 0.3), (0.0, 0.55), (0.0, 0.8)]
+    return [_two_captions(a, b) for a, b in steps] + [_two_captions(0.0, 1.0)] * 3
+
+
+def test_a_caption_changeover_is_an_overlay_on_the_grey_copy() -> None:
+    rng = np.random.default_rng(32044)
+    before, middle, after = (
+        _encoded(_small(_two_captions(a, b)), rng, 0.5) for a, b in ((1.0, 0.0), (0.4, 0.4), (0.0, 1.0))
+    )
+    read = double_frames.read_blend(before, middle, after)
+    assert read is not None and read.box < double_frames.OVERLAY_BOX
+    assert not read.one_sided
+    if read.mixed:
+        assert read.excused_in_render == double_frames.OVERLAY_FADE
+
+
+def test_a_box_painted_mid_fade_in_a_take_is_still_a_painted_blend() -> None:
+    """The changeover excuse is the render watch's alone: a take's keyframe painted mid-fade inside a small box stays a
+    blend the transition pacing drops (#10039), so :attr:`Blend.double` keeps it."""
+    from tests.test_video_studio_transition_discrete_cut_10039 import _page
+
+    before = _page(False, False).mean(axis=2)
+    after = before.copy()
+    after[200:260, 300:600] = 255.0
+    middle = 0.5 * before + 0.5 * after
+    read = double_frames.read_blend(before, middle, after)
+    assert read is not None and read.box < double_frames.OVERLAY_BOX and read.share is not None
+    assert read.excused is None and read.double
+    assert read.excused_in_render == double_frames.OVERLAY_FADE
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_caption_changeover_over_a_held_picture_raises_no_double_image(repeat: int) -> None:
+    _, watch = _confirmed(_changeover(), repeat)
+    assert watch.hits == []
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_caption_changeover_restored_with_no_neighbours_raises_no_double_image(repeat: int) -> None:
+    assert _resumed(_changeover(), repeat).hits == []
+
+
+def test_a_hit_whose_neighbours_differ_inside_a_caption_box_is_excused_at_full_size() -> None:
+    """The full-size read alone, on the watch-frame fallback (no neighbours kept): caption A giving way to caption B,
+    the middle frame an even mix of the two, is an overlay over a held picture, not two pictures."""
+    render = [_two_captions(1.0, 0.0), _two_captions(0.5, 0.5), _two_captions(0.0, 1.0)]
+    watch = double_frames.DoubleWatch(hits=[[1, 0.5, 1.0]])
+
+    async def read(numbers: list[int]) -> dict[int, np.ndarray]:
+        return {n: render[n] for n in numbers if 0 <= n < len(render)}
+
+    assert asyncio.run(double_frames.confirm(watch, read, rate=30.0, fps=30.0)) == 1
+    assert watch.hits == []
+    assert watch.excused == [[1, double_frames.OVERLAY_FADE]]
+
+
+@pytest.mark.parametrize("repeat", [1, 2], ids=["30fps", "60fps"])
+def test_a_drawn_blend_of_the_page_under_a_caption_stays_a_double_image(repeat: int) -> None:
+    """A caption held over a page that steps: the page drawn as an even mix of two take frames is still two pictures."""
+    take = [_big(0.0)] * 4 + [_big(12.0 * k) for k in range(1, 8)]
+    for k, picture in enumerate(take):
+        cap = picture.copy()
+        cap[PILL] = 0.3 * cap[PILL] + 0.7 * 20.0
+        take[k] = cap
+    at = 7
+    take[at] = 0.5 * take[at - 1] + 0.5 * take[at + 1]
+    _, watch = _confirmed(take, repeat)
+    assert [int(hit[0]) for hit in watch.hits] == [at]

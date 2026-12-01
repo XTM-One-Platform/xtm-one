@@ -218,8 +218,12 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
 #: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened). 68: each
 #: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
-#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again).
-QUALITY_REPORT_VERSION = 68
+#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again). 69:
+#: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
+#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed). 70: a
+#: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
+#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover).
+QUALITY_REPORT_VERSION = 70
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -1376,7 +1380,10 @@ LOADING_SPAN_TOLERANCE_SECONDS = 0.3
 def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     """What recording *scene* plays of *take*'s page still loading (``page_settle.loading_spans``), read on the
     scene's own time map (its trim, its speed, its idle handling): ``(output seconds, the spans it meets, the last
-    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`."""
+    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`. A click's own navigation
+    (``LoadingSpan.navigation``: its page settled within ``page_settle.NAVIGATION_SETTLE_SECONDS``) the scene plays
+    whole - from before the click to past the settled page - is moving between screens, not a page left loading: it
+    is not counted. One the scene starts or ends inside still is."""
     from app.services.video_studio.page_settle import loading_spans
     from app.services.video_studio.spec import IdleCompression
     from app.services.video_studio.timeline import build_time_map, kept_end, map_inverse
@@ -1388,6 +1395,12 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     start = float(getattr(scene, "trim_start", 0.0) or 0.0)
     end = kept_end(take, scene)
     end = float(take.duration) if end is None else min(float(end), float(take.duration))
+    # A navigation the scene plays from its click to its settled page is the move between screens.
+    navigations = [span for span in spans if span.navigation]
+    played = [span for span in navigations if span.start >= start and span.end <= end]
+    spans = [span for span in spans if not any(span.start >= n.start and span.end <= n.end for n in played)]
+    if not spans:
+        return None
     points = build_time_map(
         duration=float(take.duration),
         trim_start=start,

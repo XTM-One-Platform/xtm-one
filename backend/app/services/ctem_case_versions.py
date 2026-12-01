@@ -1178,17 +1178,99 @@ def package_case_rows(soft: Any, case_id: uuid.UUID | None) -> list[ColumnElemen
 
     A repository's ``pkg:maven/io.minio/minio`` is the MinIO SDK, not the MinIO server a
     CVE affects: such a row counts as a running version only when a signal of the case says
-    the vulnerable OpenCTI Software is itself a language package
-    (``evidence.case_fix.language_package``, written by ``ctem_source_signals``). Package
-    CVEs still reach repositories through ``ctem_dependency_matches`` (purl match).
+    the case is about a language package: the vulnerable OpenCTI Software is itself a package
+    (``evidence.case_fix.language_package``, written by ``ctem_source_signals``), or the signal
+    is a repository dependency finding (trigger path ``code_flaw``: the OpenCTI purl match of
+    ``ctem_dependency_matches``, GitLab, Dependabot) or names a language ecosystem purl in its
+    evidence (#3244). A server or OS case, with none of those signals, still leaves the rows out.
     """
     if case_id is None:
         return []
     from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
 
     flag = CtemSignal.evidence["case_fix"]["language_package"].astext
-    is_package_case = select(CtemSignal.id).where(CtemSignal.case_id == case_id, flag == "true").limit(1).exists()
+    purl = func.lower(CtemSignal.evidence["purl"].astext)
+    package_purl = or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
+    names_package = or_(flag == "true", CtemSignal.trigger_path == DEPENDENCY_TRIGGER_PATH, package_purl)
+    is_package_case = select(CtemSignal.id).where(CtemSignal.case_id == case_id, names_package).limit(1).exists()
     return [or_(~language_package_row(soft), is_package_case)]
+
+
+#: The trigger path of a repository dependency finding (#3244): its case is a language package case.
+DEPENDENCY_TRIGGER_PATH = "code_flaw"
+#: The ``sources`` entry of a running version read from the case's own signals (#3244).
+SIGNAL_SOURCE = "signal"
+
+
+def signal_running_versions(
+    evidences: Iterable[Mapping[str, Any]],
+    *,
+    product_label: str | None,
+    fixed_version: str | None,
+    fixed_versions_by_platform: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """The running versions the case's own signals report (``installed_version``), pure (#3244).
+
+    The fallback of the version match when the inventory answers nothing: each signal
+    evidence with an ``installed_version`` is one running version on its repository (its
+    ``repository``, else its first asset), source ``signal``. The signals are the case's own,
+    so they name its product. ``None`` when no signal reports a version.
+    """
+    rows: list[dict[str, Any]] = []
+    for index, evidence in enumerate(evidences):
+        if not isinstance(evidence, Mapping):
+            continue
+        version = str(evidence.get("installed_version") or "").strip()
+        if not version or version == UNKNOWN:
+            continue
+        assets = [str(a) for a in evidence.get("assets") or () if a]
+        holder = str(evidence.get("repository") or "").strip() or (assets[0] if assets else f"signal {index + 1}")
+        rows.append(
+            {
+                "vendor": "",
+                "product": product_label,
+                "version": version,
+                "asset_ids": [holder],
+                "sources": [SIGNAL_SOURCE],
+            }
+        )
+    if not rows:
+        return None
+    answer = running_versions(
+        rows,
+        product_label=product_label,
+        fixed_version=fixed_version,
+        fixed_versions_by_platform=fixed_versions_by_platform,
+    )
+    if answer is not None:
+        answer["version_source"] = SIGNAL_SOURCE
+    return answer
+
+
+async def signal_versions_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """:func:`signal_running_versions` over the signals of an upgrade *case* (one read), else ``None``.
+
+    A read that fails answers ``None``: the version match never fails on it.
+    """
+    case_id = getattr(case, "id", None)
+    if getattr(case, "remediation_kind", None) != "upgrade" or case_id is None:
+        return None
+    from app.models.ctem_signal import CtemSignal
+
+    try:
+        async with db.begin_nested():
+            result = await db.execute(select(CtemSignal.evidence).where(CtemSignal.case_id == case_id))
+            evidences = [e for (e,) in result.all() if isinstance(e, Mapping)]
+    except Exception:  # the signals never break a case read
+        logger.info("CTEM case signal versions unavailable", exc_info=True)
+        return None
+    return signal_running_versions(
+        evidences,
+        product_label=case.product_label,
+        fixed_version=case.fixed_version,
+        fixed_versions_by_platform=_case_platform_fixes(case),
+    )
 
 
 async def _read_asset_rows(

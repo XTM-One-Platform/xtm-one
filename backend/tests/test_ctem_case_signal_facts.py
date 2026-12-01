@@ -79,17 +79,17 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["signal_reads"].append(list(ids))
         return [_late_signal()] if "s-late" in ids else []
 
-    async def signal_members(db: Any, user_id: str) -> set[str]:
+    async def signal_members(db: Any, user_id: str, **_kw: Any) -> set[str]:
         return {"signal:s-late"}
 
-    async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
+    async def source_signal_members(db: Any, seen: set[str], **_kw: Any) -> set[str]:
         return set()
 
     async def signal_details(db: Any, signals: set[str]) -> dict[str, dict[str, Any]]:
         return {}
 
     monkeypatch.setattr(view_of, "_redis", _redis)
-    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g: None)
+    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: None)
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
     monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)

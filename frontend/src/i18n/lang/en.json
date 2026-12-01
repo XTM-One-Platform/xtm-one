@@ -22623,5 +22623,8 @@
   "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.": "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.",
   "This agent lends the integration again to the people it is shared with": "This agent lends the integration again to the people it is shared with",
   "Not shared: an integration could not be withheld": "Not shared: an integration could not be withheld",
-  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "Nothing was shared. Try again, or withhold it from the agent's settings first."
+  "Nothing was shared. Try again, or withhold it from the agent's settings first.": "Nothing was shared. Try again, or withhold it from the agent's settings first.",
+  "Remove {integration} from {capabilities} too?": "Remove {integration} from {capabilities} too?",
+  "Remove it everywhere": "Remove it everywhere",
+  "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too.": "{integration} is bound once on each agent, so it also serves {capabilities}. Removing it here removes it there too."
 }

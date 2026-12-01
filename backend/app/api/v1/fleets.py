@@ -3785,7 +3785,7 @@ async def get_ctem_loop_setup_status(
     from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
-    from app.services.organization_context import current_version, parse_profile, software_count
+    from app.services.organization_context import cached_profile, current_version, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
@@ -3793,7 +3793,8 @@ async def get_ctem_loop_setup_status(
     async with view_of.timed("profile"):
         row = await get_platform_settings(db)
         saved = await current_version(db)
-        profile = parse_profile(saved.profile) if saved is not None else None
+        # Parsed once per saved version on this worker (#3164), not on every setup read.
+        profile = cached_profile(saved) if saved is not None else None
     # #1495: the software count is the Software entities' (synced or typed), the profile rows before any.
     # Counted without hydrating the asset records (#3164): they never change the software.
     async with view_of.timed("software"):

@@ -274,8 +274,8 @@ async def list_ctem_cases(
     # older than the interval gets one in the background; the list re-reads on its frame.
     from app.services import ctem_cases_refresh as refresh
 
-    async with view_of.timed("refresh"):
-        await refresh.refresh_on_open(db, organization_id=primary.id, user_id=str(user.id), vertical=vertical)
+    # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
+    refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
     async with view_of.timed("cases"):
         cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
     view = await list_view(db, str(user.id), vertical)
@@ -852,16 +852,15 @@ async def get_ctem_case(
         raise HTTPException(status_code=404, detail="Case not found")
     (case, _, events), rendered = shown
     async with view_of.timed("details"):
-        trail, inventory, settings_of = await asyncio.gather(
+        trail, inventory, settings_of, scopes = await asyncio.gather(
             _trail_of(db, case, rendered, user.id),
             _inventory_of(case, rendered, events),
             _settings_of(case),
+            _scopes_of(case, rendered),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
-    from app.services import ctem_validation_scopes
-
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
-    body["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
+    body["validation_scopes"] = scopes
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
@@ -930,13 +929,32 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
 
 
 async def _settings_of(case: Any) -> dict[str, Any]:
-    """The ticketing target and the owner fleet of the case, on a session of their own."""
-    async with view_of.timed("details-settings"), detail_session() as db:
-        return {
-            "ticketing": await ticketing.ticketing_target(db),
+    """The ticketing target and the owner fleet of the case, each on a session of its own (#3164)."""
+
+    async def _ticketing() -> dict[str, Any]:
+        async with detail_session() as db:
+            return await ticketing.ticketing_target(db)
+
+    async def _owner() -> dict[str, Any]:
+        async with detail_session() as db:
             # The fleet that runs the case (#1390): {slug, name, active}; active false = no active fleet owns it.
-            "owner_fleet": await case_routing.owner_view(db, case),
-        }
+            return await case_routing.owner_view(db, case)
+
+    async with view_of.timed("details-settings"):
+        target, owner = await asyncio.gather(_ticketing(), _owner())
+    return {"ticketing": target, "owner_fleet": owner}
+
+
+async def _scopes_of(case: Any, rendered: dict[str, Any]) -> dict[str, Any] | None:
+    """The validation scopes of the case (#3052), on a session of their own, beside the other details (#3164).
+
+    They read the case's own assets (``rendered``), never the copies the inventory read enriches:
+    only their count matters, and the inventory read never adds or removes one.
+    """
+    from app.services import ctem_validation_scopes
+
+    async with view_of.timed("details-scopes"), detail_session() as db:
+        return await ctem_validation_scopes.for_case(db, case, rendered)
 
 
 @router.delete("/{case_id}")
