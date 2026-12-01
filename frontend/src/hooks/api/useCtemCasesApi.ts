@@ -443,8 +443,8 @@ export interface CtemCaseRunningVersion {
   /** The version string, or "unknown" when a source reports the product without one. */
   version: string;
   asset_count: number;
-  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api. */
-  sources: string[];
+  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api, validation (a conclusive validation read it, #2980). Read as possibly absent (#3316). */
+  sources?: string[];
   /** Against the fixed version, when one is known. */
   status?: "below_fixed" | "fixed" | "not_comparable";
   /** The asset's os_family (#1572); null when the inventory does not know it. */

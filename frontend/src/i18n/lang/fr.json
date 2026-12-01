@@ -20907,6 +20907,7 @@
   "Platform sync": "Synchronisation de plateforme",
   "Agent or partner": "Agent ou partenaire",
   "CSV import": "Import CSV",
+  "A conclusive validation read {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Une validation concluante a relevé {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
   "The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "L'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
   "Asset count": "Nombre d'actifs",
   "Versions not listed": "Versions non listées",

@@ -267,13 +267,19 @@ def exposure_proofs(validations: Any) -> list[dict[str, str]]:
     ]
 
 
+VALIDATION_SOURCE = "validation"
+"""The source of a running version a conclusive validation read (#2980), as the case page lists it."""
+
+
 def with_validated_versions(running: Mapping[str, Any] | None, validations: Any) -> dict[str, Any] | None:
     """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
 
     The inventory's answer is kept as is; the validated rows are served under ``validated``
     and, when the inventory knows no version, become ``versions`` (one per version, its asset
-    count, ``source`` ``validation``), so :func:`version_match` is no longer blind on the
-    running side. ``None`` stays ``None`` when no validation read a version.
+    count, ``sources`` ``["validation"]``), so :func:`version_match` is no longer blind on the
+    running side. Those rows and the totals keep the shape ``ctem_case_versions.for_case``
+    serves (``sources`` a list, ``version_count``, ``more_versions``): the case page reads
+    every row's ``sources`` (#3316). ``None`` stays ``None`` when no validation read a version.
     """
     read = validated_versions(validations)
     if not read:
@@ -286,9 +292,13 @@ def with_validated_versions(running: Mapping[str, Any] | None, validations: Any)
         for row in read:
             assets.setdefault(row["version"], set()).add(row["asset"] or f"{row['provider']}:{row['ref']}")
         out["versions"] = [
-            {"version": version, "asset_count": len(names), "source": "validation"} for version, names in assets.items()
+            {"version": version, "asset_count": len(names), "sources": [VALIDATION_SOURCE]}
+            for version, names in assets.items()
         ]
         out["asset_count"] = len({name for names in assets.values() for name in names})
+        out["version_count"] = len(out["versions"])
+        out["more_versions"] = 0
+        out["sources"] = [VALIDATION_SOURCE]
     return out
 
 
