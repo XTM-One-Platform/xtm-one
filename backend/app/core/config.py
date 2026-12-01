@@ -173,6 +173,48 @@ def parse_trusted_origins(v: object, env_var_name: str, example: str) -> list[st
     return list(dict.fromkeys(parsed))
 
 
+def parse_host_proxies(v: object, env_var_name: str) -> dict[str, str]:
+    """Parse comma-separated ``host=proxy_url`` pairs into ``{host: proxy_url}``.
+
+    The host is an exact name, in the ASCII form httpx connects to (lowercase,
+    IDNA): no scheme, port, path or wildcard. The proxy is an ``http`` or
+    ``https`` URL with a host. A malformed entry RAISES, like
+    :func:`parse_trusted_origins`: a host the operator meant to route and that
+    is silently absent would be connected to directly instead.
+    """
+    if v is None or v == "":
+        return {}
+    example = "api.internal.example=http://proxy.internal.example:3128"
+    if isinstance(v, dict):
+        raw = [f"{host}={proxy}" for host, proxy in v.items()]
+    elif isinstance(v, str):
+        raw = v.split(",")
+    elif isinstance(v, list | tuple):
+        raw = [str(item) for item in v]
+    else:
+        raise ValueError(f"{env_var_name} must be comma-separated host=proxy_url pairs, e.g. {example}")
+    parsed: dict[str, str] = {}
+    for item in raw:
+        entry = str(item).strip()
+        if not entry:
+            continue
+        host, separator, proxy = (part.strip() for part in entry.partition("="))
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            host = ""
+        if not separator or not host or any(char in host for char in ":/*@?#[] "):
+            raise ValueError(f"{env_var_name} entry {entry!r} is not host=proxy_url, e.g. {example}")
+        parts = urlsplit(proxy)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            # The proxy URL may carry credentials: only the host is named.
+            raise ValueError(
+                f"{env_var_name} entry for {host!r} needs an http or https proxy URL with a host, e.g. {example}"
+            )
+        parsed[host] = proxy
+    return parsed
+
+
 #: Bounds on the certificates an administrator adds to the web fetch trust
 #: store: far above a real private CA chain, low enough to keep the PEM a
 #: setting rather than a bundle.
@@ -2140,6 +2182,19 @@ class Settings(BaseSettings):
     # Also in Settings > Access and security (validated the same way at save): the
     # variable, when set, wins and locks the field.
     mcp_server_trusted_origins: Annotated[list[str], NoDecode] = []
+
+    # Hosts the platform reaches through an HTTP proxy of their own, and only
+    # them (``app.core.egress.host_proxy_mounts``): a service reachable only
+    # through a forwarding proxy, while every other request keeps its usual
+    # path (direct, or HTTP(S)_PROXY). The platform never resolves these
+    # names, the proxy does: list only hosts whose proxy restricts where it
+    # connects. Used by every client ``egress_client`` builds (integrations,
+    # OAuth token requests); the web page fetches (web_fetch, knowledge base
+    # crawl) never go through a proxy.
+    #
+    # Comma-separated host=proxy_url pairs, exact host names:
+    #   OUTBOUND_HOST_PROXIES=api.internal.example=http://proxy.internal.example:3128
+    outbound_host_proxies: Annotated[dict[str, str], NoDecode] = {}
 
     # Treat real loopback as confirmed encrypted
     # (``core/utils.py::is_secure_transport``). A deployment federated with
@@ -4154,6 +4209,11 @@ class Settings(BaseSettings):
         # Same normalisation and refusal of a malformed entry: it widens the
         # MCP server URL policy.
         return parse_trusted_origins(v, "MCP_SERVER_TRUSTED_ORIGINS", "http://mcp.internal:8080")
+
+    @field_validator("outbound_host_proxies", mode="before")
+    @classmethod
+    def _parse_outbound_host_proxies(cls, v: object) -> dict[str, str]:
+        return parse_host_proxies(v, "OUTBOUND_HOST_PROXIES")
 
     @field_validator("mcp_server_url_policy")
     @classmethod
