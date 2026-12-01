@@ -483,7 +483,9 @@ case-bound signal already in that set.
 
 **Posture timing (#3164).** `GET /ctem-metrics/posture` names its phases in
 `Server-Timing`: `cache` (the Redis read), `cache-hit`, `cache-stale` or
-`cache-miss`, `stamp` (the posture inputs stamp, memoized 60 s per worker),
+`cache-miss`, `stamp` (the posture inputs stamp, memoized per worker: past
+60 s the held stamp is served and recomputed in the background on its own
+session, so only a worker's first read waits on it),
 `build` (a cold build) and `context` (the organization context scores).
 
 **Loop measures (#3164).** `GET /ctem-cases/measures` names its reads in

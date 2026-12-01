@@ -580,18 +580,47 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     # Memoized for _PROFILE_STAMP_TTL seconds per worker (#3164): the stamp reads every asset
     # record and software of the store, seconds on a large estate, and every posture read
     # asked for it. A change to the inputs still rebuilds the posture, within that window.
+    # Past the window the held stamp is served and recomputed in the background (one at a
+    # time per worker, on its own session): only the first read of a worker waits on it
+    # (stamp 440 ms of a 2,032 ms cached posture read on ctem.one, 1 Dec 2026).
     now = time.monotonic()
     held = _profile_stamp_memo.get("stamp")
-    if held is not None and now - held[0] < _PROFILE_STAMP_TTL:
+    if held is not None:
+        if now - held[0] >= _PROFILE_STAMP_TTL:
+            _schedule_profile_stamp_refresh()
         return held[1]
     stamp = await posture_inputs_stamp(db)
     _profile_stamp_memo["stamp"] = (now, stamp)
     return stamp
 
 
-#: How long a worker reuses the posture inputs stamp (#3164).
+#: How long a worker serves the posture inputs stamp before recomputing it (#3164).
 _PROFILE_STAMP_TTL = 60.0
 _profile_stamp_memo: dict[str, tuple[float, str | None]] = {}
+_profile_stamp_tasks: set[asyncio.Task[None]] = set()
+
+
+def _schedule_profile_stamp_refresh() -> None:
+    """Recompute the held posture inputs stamp in the background, one refresh at a time (#3164)."""
+    if _profile_stamp_tasks:
+        return
+    task = asyncio.create_task(_refresh_profile_stamp())
+    _profile_stamp_tasks.add(task)
+    task.add_done_callback(_profile_stamp_tasks.discard)
+
+
+async def _refresh_profile_stamp() -> None:
+    """Recompute the posture inputs stamp on its own session; a failure keeps the held stamp."""
+    from app.services.ctem_posture_inputs import posture_inputs_stamp
+
+    started = time.monotonic()
+    try:
+        async with async_session() as db:
+            stamp = await posture_inputs_stamp(db)
+    except Exception as exc:  # the held stamp stays; the next read past the window retries
+        logger.info("CTEM posture inputs stamp refresh failed: %s", exc)
+        return
+    _profile_stamp_memo["stamp"] = (started, stamp)
 
 
 def _cached_is_fresh(payload: Any, *, profile_stamp: str | None) -> bool:
