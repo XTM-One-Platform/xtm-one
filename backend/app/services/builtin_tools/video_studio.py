@@ -4319,6 +4319,51 @@ def build_video_studio_tools(
         )
         return _result(render_cleanup.answer_text(outcome), error=refused_only)
 
+    async def _delete_recordings(
+        recording_ids: Any = None,
+        select: Any = None,
+        older_than_hours: Any = None,
+        dry_run: Any = False,
+    ) -> ToolResult:
+        from app.services.audit import log_audit
+        from app.services.file_cleanup import purge_storage_objects
+        from app.services.video_studio import recording_cleanup
+
+        try:
+            ask = recording_cleanup.Ask.parse(
+                recording_ids=recording_ids, select=select, older_than_hours=older_than_hours, dry_run=dry_run
+            )
+        except recording_cleanup.CleanupError as exc:
+            return _result(f"{exc} Nothing was deleted.", error=True)
+        try:
+            async with async_session() as session:
+                user = await _user(session, user_id)
+                if user is None:
+                    return _result("No user to delete recordings for. Nothing was deleted.", error=True)
+                outcome = await recording_cleanup.run(session, user, ask)
+                if outcome.deleted:
+                    await log_audit(
+                        session,
+                        user=user,
+                        action="delete",
+                        entity_type="video_take",
+                        entity_id=None,
+                        entity_name=f"{outcome.deleted} recording(s)",
+                        summary=f"Deleted {outcome.deleted} recording(s) through an agent",
+                        details={
+                            "recording_ids": [i.recording_id for i in outcome.items if i.action == "delete"],
+                            "via_agent": True,
+                        },
+                    )
+                await session.commit()
+        except Exception as exc:
+            logger.error("delete_video_recordings failed: %s", format_exception_message(exc), exc_info=True)
+            return _result("Failed to delete the recordings. Nothing was deleted.", error=True)
+        if outcome.storage_keys:
+            await purge_storage_objects(outcome.storage_keys)
+        refused_only = not ask.dry_run and not outcome.deleted and bool(outcome.refused or outcome.unknown)
+        return _result(recording_cleanup.answer_text(outcome), error=refused_only)
+
     async def _delete_video(video_id: str = "", confirm: Any = False, **_kw: object) -> ToolResult:
         """Delete a video the user OWNS, for good: the Studio's Delete, through the same service.
 
@@ -5317,6 +5362,7 @@ def build_video_studio_tools(
         ("share_video", _share_video),
         ("set_video_public_link", _set_public_link),
         ("delete_video_renders", _delete_renders),
+        ("delete_video_recordings", _delete_recordings),
         ("delete_video", _delete_video),
         ("render_video", _render),
         ("render_video_scene", _render_scene),
@@ -7151,6 +7197,24 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     },
                 },
                 "required": ["video_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="delete_video_recordings",
+            description=(
+                "Delete your rejected takes with their files: recording_ids, or select: unplaced (your ready recordings "
+                "no video places, not kept, older than older_than_hours). Refused by id: a take a video places, one "
+                "recording, one a repair uses. dry_run lists and deletes nothing. Unplaced takes also go after 24 h."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "recording_ids": {"type": "array", "items": {"type": "string"}},
+                    "select": {"type": "string", "enum": ["unplaced"]},
+                    "older_than_hours": {"type": "number"},
+                    "dry_run": {"type": "boolean"},
+                },
             },
             source=_SOURCE,
         ),

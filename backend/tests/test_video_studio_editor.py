@@ -273,10 +273,11 @@ def test_a_save_stamps_what_it_drops_so_the_retention_counts_from_then():
 
 
 def test_media_kept_forever_are_never_expired_but_failed_ones_are_still_purged(monkeypatch):
+    monkeypatch.setattr(settings, "video_studio_unplaced_recording_hours", 0)
     monkeypatch.setattr(settings, "video_studio_media_retention_days", 0)
     monkeypatch.setattr(settings, "video_studio_unused_media_retention_days", 0)
     db = _RecordingDB()
-    assert asyncio.run(retention.sweep(db)) == {"purged": 0, "expired": 0, "in_use": 0}
+    assert asyncio.run(retention.sweep(db)) == {"purged": 0, "unplaced": 0, "expired": 0, "in_use": 0}
     # The videos an older replica left unindexed, then the two failed-media reads: nothing ready is looked at.
     assert [str(s.compile()).count("status IN") for s in db.statements] == [0, 1, 1]
     assert "asset_refs IS NULL" in str(db.statements[0].compile())
@@ -306,6 +307,7 @@ class _SweepDB:
 
 def test_a_failed_shot_no_video_uses_is_deleted_and_one_a_video_uses_stays(monkeypatch):
     """A failed shot made nothing: it is not kept as media, unless a scene shows it failed."""
+    monkeypatch.setattr(settings, "video_studio_unplaced_recording_hours", 0)
     monkeypatch.setattr(settings, "video_studio_media_retention_days", 0)
     monkeypatch.setattr(settings, "video_studio_unused_media_retention_days", 0)
     poster = uuid.uuid4()
@@ -323,7 +325,7 @@ def test_a_failed_shot_no_video_uses_is_deleted_and_one_a_video_uses_stays(monke
 
     monkeypatch.setattr("app.services.video_studio.assets.delete_files", delete_files)
     counts = asyncio.run(retention.sweep(db))
-    assert counts == {"purged": 2, "expired": 0, "in_use": 0}
+    assert counts == {"purged": 2, "unplaced": 0, "expired": 0, "in_use": 0}
     assert db.deleted == [lost, unused] and db.committed
     assert str(poster) in {str(file_id) for file_id in removed if file_id}
 
@@ -341,6 +343,7 @@ class _ReadyDB(_SweepDB):
 
 def test_a_recording_a_video_uses_is_never_expired_however_long_the_video_is_left_alone(monkeypatch):
     """The retention is for media no video uses; a video left alone keeps its recordings and shots."""
+    monkeypatch.setattr(settings, "video_studio_unplaced_recording_hours", 0)
     monkeypatch.setattr(settings, "video_studio_media_retention_days", 30)
     monkeypatch.setattr(settings, "video_studio_unused_media_retention_days", 14)
     now = datetime(2026, 12, 1, tzinfo=UTC)
@@ -356,7 +359,7 @@ def test_a_recording_a_video_uses_is_never_expired_however_long_the_video_is_lef
 
     monkeypatch.setattr("app.services.video_studio.assets.delete_files", delete_files)
     counts = asyncio.run(retention.sweep(db, now=now))
-    assert counts == {"purged": 0, "expired": 1, "in_use": 1}
+    assert counts == {"purged": 0, "unplaced": 0, "expired": 1, "in_use": 1}
     # The one in a video keeps its files and counts from now; the one no video uses goes.
     assert placed.expired_at is None and placed.file_id == kept_file and placed.last_used_at == now
     assert dropped.expired_at == now and dropped.file_id is None

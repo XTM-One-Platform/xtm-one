@@ -9822,7 +9822,13 @@ stopped or `VIDEO_STUDIO_UNUSED_MEDIA_RETENTION_DAYS` after it was made when no
 save ever named it; `keep` exempts one. `last_used_at` is when to look, not
 the verdict: `save_spec` stamps the spec it stores and the one it replaces, a
 successful render the spec it drew, `DELETE /projects/{id}` the video's last
-spec. The hourly cleanup loop runs the sweep (bounded batches); before
+spec. A ready recording no save names and not kept is deleted, row and files,
+`VIDEO_STUDIO_UNPLACED_RECORDING_HOURS` (24) after it was made
+(`_purge_unplaced`, `unplaced` in the counts): the takes an agent rejected.
+`recording_cleanup.py` is `delete_video_recordings`: the caller's recordings by
+id or `select: unplaced` older than `older_than_hours`, `dry_run`, refusing by id
+a take a video places, one still recording and one a repair is made from;
+audited. The hourly cleanup loop runs the sweep (bounded batches); before
 deleting, it checks that no video needs the asset (`_referenced`, the media
 reference index below, every video, the person's or not) and stamps one a
 video uses instead (`in_use` in its counts). `GET /assets` answers `in_use` / `expires_at: null` for an asset

@@ -1818,6 +1818,10 @@ class Settings(BaseSettings):
     # "Keep" on a recording or a shot exempts it. 0 = kept forever.
     video_studio_media_retention_days: int = 30
     video_studio_unused_media_retention_days: int = 14
+    # A ready recording no video places, not kept, is deleted (row and files)
+    # this many hours after it was made: the takes an agent rejected while it
+    # iterates on a scene. 0 = left to the retention above.
+    video_studio_unplaced_recording_hours: int = 24
     # The editor's figure stills: a still is deleted this many days
     # after it was drawn; one a video still shows is drawn again by the next
     # save or preview that finds it missing. 0 = kept forever.
