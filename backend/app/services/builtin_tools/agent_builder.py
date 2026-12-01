@@ -5226,6 +5226,8 @@ def build_agent_builder_tool(
                 *(
                     ["  • LLM model source: platform routing model"]
                     if _g("llm_model_source", None) == "routing"
+                    else ["  • LLM model source: decision model (answers config.decision's labels only)"]
+                    if _g("llm_model_source", None) == "decision"
                     else []
                 ),
                 f"  • LLM model: {_g('llm_model', None) or 'Inherit (platform/user default)'}",
@@ -5967,16 +5969,16 @@ def build_agent_builder_tool(
                     )
             # Refused before anything is written, like the REST body's Literal.
             _model_source = (llm_model_source or "").strip().lower()
-            if _model_source not in ("", "routing", "none", "clear"):
+            if _model_source not in ("", "routing", "decision", "none", "clear"):
                 return (
                     "Invalid llm_model_source: use 'routing' to run the agent on "
-                    "the platform routing model, or 'none' to return it to its "
-                    "own model."
+                    "the platform routing model, 'decision' to make it a decision "
+                    "agent, or 'none' to return it to its own model."
                 )
-            # On the routing model the agent keeps no model of its own, so a
-            # model passed with it would be dropped once written;
+            # On the routing or decision source the agent keeps no model of its
+            # own, so a model passed with it would be dropped once written;
             # 'none'/'clear' empties a field and agrees with the source.
-            if _model_source == "routing":
+            if _model_source in ("routing", "decision"):
                 _own_model = [
                     _name
                     for _name, _val in (
@@ -5987,9 +5989,14 @@ def build_agent_builder_tool(
                     if (_val or "").strip().lower() not in ("", "none", "clear")
                 ]
                 if _own_model:
+                    _runs_on = (
+                        "the platform routing model"
+                        if _model_source == "routing"
+                        else "a decision model (config.decision.model, or the platform's)"
+                    )
                     return (
-                        "llm_model_source 'routing' runs the agent on the platform "
-                        "routing model, which keeps no model of its own: leave "
+                        f"llm_model_source '{_model_source}' runs the agent on "
+                        f"{_runs_on}, which keeps no model of its own: leave "
                         f"{', '.join(_own_model)} empty, or leave llm_model_source "
                         "empty to pick the agent's own model."
                     )
@@ -6148,7 +6155,9 @@ def build_agent_builder_tool(
             # so a chosen model is never ignored behind it. On the routing
             # model the agent keeps no model of its own.
             if _model_source:
-                agent.llm_model_source = "routing" if _model_source == "routing" else None
+                agent.llm_model_source = (
+                    _model_source if _model_source in ("routing", "decision") else None
+                )
                 updated.append("llm_model_source")
             elif (
                 getattr(agent, "llm_model_source", None)
@@ -6810,6 +6819,21 @@ def build_agent_builder_tool(
                             return _refusal
                     setattr(agent, _jf_name, _jv)
                     updated.append(_jf_name)
+
+            # A decision agent decides between config.decision's labels: the
+            # REST update's check, refused before anything is committed.
+            if {"config", "llm_model_source"} & set(updated):
+                from app.services.decision_agent import (
+                    DecisionConfigError,
+                    is_decision_agent,
+                    parse_decision_config,
+                )
+
+                if is_decision_agent(agent):
+                    try:
+                        parse_decision_config(agent.config)
+                    except DecisionConfigError as exc:
+                        return f"Error: {exc}"
 
             # shared_group_permissions — per-group access map. The pair goes
             # through ``normalize_group_grants``, the REST routes' writer:
@@ -14762,9 +14786,12 @@ def build_agent_builder_tool(
                             "'routing' runs the agent on the platform routing "
                             "model (the administrator's lightweight model) and "
                             "drops its own model - for a narrow, repeated "
-                            "decision a small model handles well; 'none' returns "
-                            "it to its own model. Choosing llm_model also leaves "
-                            "the routing model."
+                            "decision a small model handles well; 'decision' "
+                            "makes it a decision agent: each turn asks a decision "
+                            "model (CLM) to pick one of config.decision.choices "
+                            "and answers that decision alone as JSON, with no "
+                            "tools and no LLM loop; 'none' returns it to its own "
+                            "model. Choosing llm_model also leaves the routing model."
                         ),
                         "default": "",
                     },

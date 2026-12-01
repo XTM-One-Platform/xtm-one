@@ -459,7 +459,7 @@ class AgentResponse(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -575,7 +575,7 @@ class CreateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -694,21 +694,27 @@ class CreateAgentRequest(BaseModel):
 
 
 def _refuse_routing_with_own_model[B: BaseModel](body: B) -> B:
-    """A body putting the agent on the routing model names no model of its own.
+    """A body putting the agent on a model source names no model of its own.
 
-    The routing source keeps the agent's own model empty, so a model sent with
-    it would be validated, then dropped without a word: a 422 instead. Null and
-    empty values are not a model; the source left out of an update keeps the
-    stored one, which a model picked alone replaces.
+    The routing and decision sources keep the agent's own model empty, so a
+    model sent with one would be validated, then dropped without a word: a 422
+    instead. Null and empty values are not a model; the source left out of an
+    update keeps the stored one, which a model picked alone replaces.
     """
-    if getattr(body, "llm_model_source", None) != LLM_MODEL_SOURCE_ROUTING:
+    source = getattr(body, "llm_model_source", None)
+    if not source:
         return body
     own = [name for name in _OWN_MODEL_FIELDS if getattr(body, name, None)]
     if own:
+        where = (
+            "the platform routing model"
+            if source == LLM_MODEL_SOURCE_ROUTING
+            else "a decision model (config.decision.model, or the platform's)"
+        )
         raise ValueError(
-            "llm_model_source 'routing' runs the agent on the platform routing "
-            f"model, which keeps no model of its own: leave {', '.join(own)} "
-            "empty, or leave llm_model_source out to pick the agent's own model."
+            f"llm_model_source '{source}' runs the agent on {where}, which keeps "
+            f"no model of its own: leave {', '.join(own)} empty, or leave "
+            "llm_model_source out to pick the agent's own model."
         )
     return body
 
@@ -815,7 +821,7 @@ class UpdateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.

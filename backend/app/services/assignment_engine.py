@@ -4718,6 +4718,20 @@ async def execute_assignment_run(
             # Refused before it executed: no ``run.failed``.
             return
 
+        # A decision agent answers one choice question per turn and has no
+        # chat model to run an assignment's loop with.
+        from app.services.decision_agent import (
+            DECISION_AGENT_RUNS_NO_ASSIGNMENT,
+            is_decision_agent,
+        )
+
+        if is_decision_agent(agent):
+            run.status = "failed"
+            run.error = DECISION_AGENT_RUNS_NO_ASSIGNMENT
+            _record_failure_cause(run, FailureCause.AGENT_UNAVAILABLE, "decision_agent")
+            await db.commit()
+            return
+
         # ── Resume of an attempt lost to a rollout ───────────────
         # A run left running, or handed back by its stopping worker, is
         # resumed from its checkpoint: after a loss without a word at most

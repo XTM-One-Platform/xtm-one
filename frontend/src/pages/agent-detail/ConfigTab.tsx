@@ -29,6 +29,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { SharedBanner } from "@/components/ui/shared-banner";
 import { AgentToolScopeLoader } from "./config/AgentToolScopeLoader";
 import { GeneralSection } from "./config/GeneralSection";
+import { configWithDecision, decisionDraftErrors, decisionDraftFromConfig, DECISION_MODEL_SOURCE, type DecisionDraft } from "./config/decision-config";
 import { IntentsSection } from "./config/IntentsSection";
 import { ToolingSection } from "./config/ToolingSection";
 import { prunedLiveWrites, type LiveWritesMode } from "./config/LiveWritesControl";
@@ -55,7 +56,7 @@ import { builtinAllowedPayload, readsOtherAgentsTraces, sameBuiltinAllowed, scop
 import { normalizeScopeEnforcement, withScopeEnforcement } from "@/lib/element-scope";
 import { withBoundEntities } from "@/lib/entity-list-scope";
 import { explicitHandoverTypes, runsEveryHandoverType, withHandoverType } from "@/lib/handover-types";
-import { agentModelChoice, isEntityShared, parseModelChoice, resolvesPerUser, ROUTING_MODEL_CHOICE, toggleArrayItem } from "@/lib/utils";
+import { agentModelChoice, DECISION_MODEL_CHOICE, isEntityShared, parseModelChoice, resolvesPerUser, ROUTING_MODEL_CHOICE, toggleArrayItem } from "@/lib/utils";
 import { isToolScopeKeyActive, toolScopeKey } from "@/lib/tool-scope";
 import { CHANNEL_ROUTING_ICON_KEY, EXTERNAL_CHANNEL_TYPES, COPY_FEEDBACK_DELAY, MAX_ITERATIONS_DEFAULT, clampMaxIterations, isCoordinationBuiltinTool } from "@/lib/constants";
 import { accessDraft, normalizeAccess, sameAccess, type Access as CoordinationAccessDraft } from "@/lib/coordination-access";
@@ -196,17 +197,23 @@ export function ConfigTab({
   // The picker carries `<provider_id>::<model>`, so the saved reference is the
   // config the admin actually selected. Deriving it from the model id instead
   // picks an arbitrary one of the configs advertising it.
-  // `ROUTING_MODEL_CHOICE` runs the agent on the platform routing model.
+  // `ROUTING_MODEL_CHOICE` runs the agent on the platform routing model,
+  // `DECISION_MODEL_CHOICE` makes it a decision agent: both keep its own model empty.
   const [llmChoice, setLlmChoice] = useState(agentModelChoice(agent));
   const onRoutingModel = llmChoice === ROUTING_MODEL_CHOICE;
+  const onDecisionModel = llmChoice === DECISION_MODEL_CHOICE;
+  const onPlatformModel = onRoutingModel || onDecisionModel;
   const llmModel = useMemo(
-    () => (onRoutingModel ? "" : parseModelChoice(llmChoice).model),
-    [llmChoice, onRoutingModel],
+    () => (onPlatformModel ? "" : parseModelChoice(llmChoice).model),
+    [llmChoice, onPlatformModel],
   );
   const llmProviderId = useMemo(
-    () => (onRoutingModel ? null : parseModelChoice(llmChoice).providerId),
-    [llmChoice, onRoutingModel],
+    () => (onPlatformModel ? null : parseModelChoice(llmChoice).providerId),
+    [llmChoice, onPlatformModel],
   );
+  // A decision agent's labels (`config.decision`), saved with the General card.
+  const [decisionDraft, setDecisionDraft] = useState<DecisionDraft>(() => decisionDraftFromConfig(agent.config));
+  const decisionErrors = useMemo(() => (onDecisionModel ? decisionDraftErrors(decisionDraft) : []), [onDecisionModel, decisionDraft]);
   const [outputFormat, setOutputFormat] = useState(agent.output_format || "markdown");
   const [outputSchema, setOutputSchema] = useState<Record<string, unknown> | null>(agent.output_schema || null);
   const [temperature, setTemperature] = useState<number | null>(agent.temperature);
@@ -578,6 +585,8 @@ export function ConfigTab({
 
   // ---- Per-section save handlers ----
   const handleSaveGeneral = async () => {
+    // The labels editor shows why; the server would refuse the same draft.
+    if (decisionErrors.length > 0) return;
     const payload = buildGeneralUpdatePayload();
 
     if (Object.keys(payload).length === 1) {
@@ -980,7 +989,7 @@ export function ConfigTab({
   // ---- Start / Cancel editing (resets local state from agent) ----
   const startEditingGeneral = () => {
     setName(agent.name); setIcon(agent.icon); setDescription(agent.description || "");
-    setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent));
+    setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent)); setDecisionDraft(decisionDraftFromConfig(agent.config));
     setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false);
     setHumanInTheLoop(agent.human_in_the_loop); setHitlPrompt(agent.human_in_the_loop_prompt);
     setGeneralCommitMessage("");
@@ -988,7 +997,7 @@ export function ConfigTab({
   };
   const cancelEditingGeneral = () => {
     setName(agent.name); setIcon(agent.icon); setDescription(agent.description || "");
-    setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent));
+    setSlug(agent.slug || ""); setTags(agent.tags || []); setLlmChoice(agentModelChoice(agent)); setDecisionDraft(decisionDraftFromConfig(agent.config));
     setTemperature(agent.temperature); setReasoningEffort(agent.reasoning_effort); setOrganizationContextMode(agent.organization_context_mode ?? "inherit"); setMaxIterations(agent.max_iterations); setPersona(agent.persona || ""); setOutputFormat(agent.output_format || "markdown"); setOutputSchema(agent.output_schema || null); setDisableChat(agent.disable_chat); setHideRuns(agent.hide_runs); setHideActivity(agent.hide_activity_from_non_admins ?? false);
     setHumanInTheLoop(agent.human_in_the_loop); setHitlPrompt(agent.human_in_the_loop_prompt);
     setGeneralCommitMessage("");
@@ -1199,7 +1208,8 @@ export function ConfigTab({
     tags: string[];
     llm_model: string | null;
     llm_provider_id: string | null;
-    llm_model_source: "routing" | null;
+    llm_model_source: "routing" | "decision" | null;
+    config: Record<string, unknown> | null;
     temperature: number | null;
     reasoning_effort: string | null;
     organization_context_mode: OrganizationContextMode;
@@ -1222,7 +1232,9 @@ export function ConfigTab({
     tags,
     llm_model: llmModel || null,
     llm_provider_id: llmProviderId,
-    llm_model_source: onRoutingModel ? "routing" : null,
+    llm_model_source: onRoutingModel ? "routing" : onDecisionModel ? DECISION_MODEL_SOURCE : null,
+    // A decision agent's config with its edited labels, every other key as stored.
+    config: onDecisionModel ? configWithDecision(agent.config, decisionDraft) : agent.config ?? null,
     temperature,
     reasoning_effort: reasoningEffort || null,
     organization_context_mode: organizationContextMode,
@@ -1246,6 +1258,8 @@ export function ConfigTab({
     llm_model: a.llm_model,
     llm_provider_id: a.llm_provider_id,
     llm_model_source: a.llm_model_source ?? null,
+    // Normalized the way the current draft is, so an untouched decision agent is not dirty.
+    config: a.llm_model_source === DECISION_MODEL_SOURCE ? configWithDecision(a.config, decisionDraftFromConfig(a.config)) : a.config ?? null,
     temperature: a.temperature,
     reasoning_effort: a.reasoning_effort,
     organization_context_mode: a.organization_context_mode ?? "inherit",
@@ -1273,6 +1287,7 @@ export function ConfigTab({
       llm_model: "llm_model",
       llm_provider_id: "llm_provider_id",
       llm_model_source: "llm_model_source",
+      config: "config",
       temperature: "temperature",
       reasoning_effort: "reasoning_effort",
       organization_context_mode: "organization_context_mode",
@@ -1480,6 +1495,9 @@ export function ConfigTab({
           setTags={setTags}
           llmChoice={llmChoice}
           setLlmChoice={setLlmChoice}
+          decisionDraft={decisionDraft}
+          setDecisionDraft={setDecisionDraft}
+          decisionErrors={decisionErrors}
           temperature={temperature}
           setTemperature={setTemperature}
           reasoningEffort={reasoningEffort}

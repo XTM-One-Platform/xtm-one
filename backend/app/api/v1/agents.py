@@ -467,6 +467,19 @@ async def list_agents(
     ]
 
 
+def _check_decision_config(source: str | None, config: dict | None) -> None:
+    """A 422 when a decision agent's ``config.decision`` cannot drive it."""
+    from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION
+    from app.services.decision_agent import DecisionConfigError, parse_decision_config
+
+    if source != LLM_MODEL_SOURCE_DECISION:
+        return
+    try:
+        parse_decision_config(config)
+    except DecisionConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 async def _lock_providers_for_model_choice(
     db: AsyncSession, body: CreateAgentRequest | UpdateAgentRequest
 ) -> bool:
@@ -515,6 +528,7 @@ async def create_agent(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     await _lock_providers_for_model_choice(db, body)
+    _check_decision_config(body.llm_model_source, body.config)
     # Load template from DB if specified
     template: AgentTemplate | None = None
     if body.template_slug:
@@ -2057,6 +2071,8 @@ async def update_agent(
         agent.llm_provider = None
         agent.llm_provider_id = None
         agent.llm_model = None
+    if body.model_fields_set & {"llm_model_source", "config"}:
+        _check_decision_config(agent.llm_model_source, agent.config)
 
     # wait_policy: null or {} clears the override (inherit the platform).
     if "wait_policy" in body.model_fields_set:

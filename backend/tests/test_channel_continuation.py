@@ -1467,6 +1467,7 @@ async def test_a_web_turn_of_a_slack_conversation_is_its_linked_agents_as_in_sla
         enabled=True,
         disable_chat=False,
         skip_llm=False,
+        llm_model_source=None,
         is_company_managed=True,
         memory_persistent_enabled=False,
     )
