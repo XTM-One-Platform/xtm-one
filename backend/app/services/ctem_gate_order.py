@@ -132,14 +132,19 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     )
 
 
-async def pending_decisions(case_id: str, *, user_id: str) -> list[dict[str, Any]]:
+async def pending_decisions(case_id: str, *, user_id: str, state: str | None = None) -> list[dict[str, Any]]:
     """The open decisions *case_id* waits on that *user_id* may read (#2782), oldest first.
 
     One ``{work_item_id, key, title, deadline}`` per open ``needs_human`` item keyed
     ``ctem:<x>:<case id>``, read with the user's own work-item visibility. Never
     raises: an unreadable list answers ``[]``, so a case read never fails on it.
+    A case in a closed *state* waits on nobody and answers ``[]`` (#3337).
     """
+    from app.models.ctem_case import CLOSED_STATES
     from app.services import work_item as work_item_service
+
+    if state in CLOSED_STATES:
+        return []
 
     try:
         found = await work_item_service.list_work_items(

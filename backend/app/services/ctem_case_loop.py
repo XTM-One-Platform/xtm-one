@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
+    CLOSED_STATES,
     INCONCLUSIVE_RESULT,
     OPEN_STATES,
     REMEDIATION_KINDS,
@@ -941,6 +942,10 @@ async def _resolved_on_inventory(
     evidence = f"{rules.FIXED_IN_INVENTORY}: {assets} asset(s) on {case.fixed_version} or later"
     db.add(_transition(case, "resolved", now, reason="not affected at opening", evidence=evidence[:500]))
     case.resolution_kind = "fixed"
+    from app.services.ctem_cases_store import cancel_on_close
+
+    # A case closed by the loop waits on nobody (#3337); a case resolved at opening rarely has any work yet.
+    await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
     if events is not None:
         events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, "open"))
         events.frame(case, "state", now)
@@ -1152,10 +1157,16 @@ async def record_validation(
     asset_count: int | None = None,
     scope_label: str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
+    actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    A pass that moves an open case into ``resolved`` or ``mitigated_watching`` closes
+    it as a person's close does (#3337): its open ``ctem:`` items and armed timers are
+    cancelled (``ctem_cases_store.cancel_on_close``, *actor_kind* ``user``, ``agent``
+    or ``system``), an item a run holds kept for that run.
 
     ``running_versions`` (#2980): the ``{asset, product, version}`` the check read on the
     hosts, kept on the entry (:func:`running_version_rows`); a conclusive exposure or
@@ -1269,6 +1280,7 @@ async def record_validation(
         )
     )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
+    state_before = case.state
     if result in rules.PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
     elif result in rules.PASSING_RESULTS:
@@ -1281,6 +1293,11 @@ async def record_validation(
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
             if events is not None:
                 events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, at))
+        if state_before in OPEN_STATES and case.state in CLOSED_STATES:
+            # The loop's own close waits on nobody, as a person's close (#3337).
+            from app.services.ctem_cases_store import cancel_on_close
+
+            await cancel_on_close(db, case, state=case.state, actor=actor, actor_kind=actor_kind, now=now)
     elif result == "failed" and case.state in ("resolved", "mitigated_watching"):
         db.add(
             _transition(case, case_status.reopen_target(case), now, reason=f"re-test failed: {evidence}", actor=actor)

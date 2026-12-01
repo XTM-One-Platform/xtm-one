@@ -425,7 +425,8 @@ class CloseSession(FakeSession):
         self.case = case
 
     async def execute(self, _statement):
-        value = self.reads.pop(0)
+        # Past the planned reads: the close's read of the case's open items and timers (#3337), none.
+        value = self.reads.pop(0) if self.reads else _Rows()
         if isinstance(value, _Rows):
             return SimpleNamespace(scalars=lambda: value)
         return SimpleNamespace(scalar_one_or_none=lambda: value, first=lambda: value)

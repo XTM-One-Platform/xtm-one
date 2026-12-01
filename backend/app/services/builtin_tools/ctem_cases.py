@@ -459,7 +459,9 @@ async def case_read_extra(
     if place is not None:
         extra["catch_up"] = place
     # The open decisions the case waits on, whatever their key (#2782): the agent sees what the page shows.
-    extra["pending_decisions"] = await ctem_gate_order.pending_decisions(str(case.id), user_id=user_id)
+    extra["pending_decisions"] = await ctem_gate_order.pending_decisions(
+        str(case.id), user_id=user_id, state=getattr(case, "state", None)
+    )
     from app.services import ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
@@ -1090,6 +1092,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     running_versions=running_versions if isinstance(running_versions, list) else None,
                     **_validation_scope(scope),
                     actor=agent_id,
+                    actor_kind="agent",
                     events=pending,
                 )
                 await db.commit()
