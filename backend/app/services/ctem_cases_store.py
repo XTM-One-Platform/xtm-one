@@ -728,6 +728,8 @@ async def cancel_on_close(
         timer_outcome=CLOSED_TIMER_OUTCOME.format(case_id=case.id, state=state),
         now=now,
         keep_held=actor_kind != "user",
+        # The close is the decision: its cancelled loop item counts (#3251).
+        count_decision=True,
     )
     return len(items)
 

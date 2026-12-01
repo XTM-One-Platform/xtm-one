@@ -146,6 +146,8 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         item_result=CANCELLED_ITEM_RESULT.format(case_id=case.id, evidence=evidence, subject=subject[:200]),
         timer_outcome=CANCELLED_TIMER_OUTCOME.format(case_id=case.id, evidence=evidence),
         now=now,
+        # A resolve on a retired asset closes the case: its loop item counts (#3251).
+        count_decision=True,
     )
     return len(items)
 
