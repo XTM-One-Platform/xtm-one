@@ -1380,7 +1380,10 @@ LOADING_SPAN_TOLERANCE_SECONDS = 0.3
 def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     """What recording *scene* plays of *take*'s page still loading (``page_settle.loading_spans``), read on the
     scene's own time map (its trim, its speed, its idle handling): ``(output seconds, the spans it meets, the last
-    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`."""
+    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`. A click's own navigation
+    (``LoadingSpan.navigation``: its page settled within ``page_settle.NAVIGATION_SETTLE_SECONDS``) the scene plays
+    whole - from before the click to past the settled page - is moving between screens, not a page left loading: it
+    is not counted. One the scene starts or ends inside still is."""
     from app.services.video_studio.page_settle import loading_spans
     from app.services.video_studio.spec import IdleCompression
     from app.services.video_studio.timeline import build_time_map, kept_end, map_inverse
@@ -1392,6 +1395,12 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     start = float(getattr(scene, "trim_start", 0.0) or 0.0)
     end = kept_end(take, scene)
     end = float(take.duration) if end is None else min(float(end), float(take.duration))
+    # A navigation the scene plays from its click to its settled page is the move between screens.
+    navigations = [span for span in spans if span.navigation]
+    played = [span for span in navigations if span.start >= start and span.end <= end]
+    spans = [span for span in spans if not any(span.start >= n.start and span.end <= n.end for n in played)]
+    if not spans:
+        return None
     points = build_time_map(
         duration=float(take.duration),
         trim_start=start,
