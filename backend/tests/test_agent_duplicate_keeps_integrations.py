@@ -292,6 +292,8 @@ def test_every_skipped_copy_field_is_identity_ownership_or_activation():
         # Visitor uploads on the public widget: activation state,
         # re-allowed on the copy's own widget.
         "web_uploads_enabled",
+        # MCP servers on the public widget: activation state too.
+        "web_mcp_server_ids",
         "web_token",
         # The owner's choice to withhold their personal integrations from the
         # people the agent is shared with: an ownership/sharing grant, never

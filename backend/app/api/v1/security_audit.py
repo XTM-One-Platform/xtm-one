@@ -2659,6 +2659,49 @@ async def _check_public_widget_uploads(db: AsyncSession, findings: list[AuditFin
     return SimpleNamespace(web_uploads_enabled=len(names))
 
 
+async def _check_public_widget_mcp_servers(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """Which public chat widgets let a visitor call MCP servers the owner allowed one by one."""
+    from app.services.widget_mcp_servers import allowed_widget_server_ids
+
+    rows = (
+        await db.execute(
+            select(Agent.name, Agent.mcp_server_ids, Agent.web_mcp_server_ids)
+            .where(
+                Agent.enabled.is_(True),
+                Agent.web_enabled.is_(True),
+                func.json_array_length(Agent.web_mcp_server_ids) > 0,
+            )
+            .order_by(Agent.name)
+        )
+    ).all()
+    names = [
+        row.name
+        for row in rows
+        if allowed_widget_server_ids(
+            SimpleNamespace(mcp_server_ids=row.mcp_server_ids, web_mcp_server_ids=row.web_mcp_server_ids)
+        )
+    ]
+    if names:
+        findings.append(
+            AuditFinding(
+                id="web.public_widget_mcp_servers_on",
+                category="web",
+                severity="info",
+                title=f"{len(names)} public chat widget(s) let visitors call MCP servers",
+                description=(
+                    f"{_listed(names)}: anyone who can open the embedding page may have the agent call the "
+                    "MCP servers its owner allowed on the widget, without an account. Only a remote server "
+                    "with no authentication, no stored header, no relay group and no credential in its URL "
+                    "qualifies, checked again on every turn; each call is made from the platform's network."
+                ),
+                recommendation=(
+                    "Keep only public, read-only servers there (Agents > the agent > Configuration > Web "
+                    "Exposure > MCP servers on the widget), and scope each one to the tools visitors need."
+                ),
+            )
+        )
+
+
 async def _check_model_output_guard(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """What the connected prompt guard does with the model's answers.
 
@@ -6225,6 +6268,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_teams_graph_notifications(db, findings)
     await _check_public_widget(db, findings)
     widget_uploads = await _check_public_widget_uploads(db, findings)
+    await _check_public_widget_mcp_servers(db, findings)
     await _check_prompt_guards(db, findings)
     await _check_model_output_guard(db, findings)
     await _check_nova_semantic_calibration(db, findings)

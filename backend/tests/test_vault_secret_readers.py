@@ -44,6 +44,10 @@ STORED_READS: dict[str, str] = {
     "services/github_token_installations.py:token_candidate": (
         "only checks a token is stored (a reference counts); the lookup reveals it in _reveal_token"
     ),
+    "services/widget_mcp_servers.py:_stores_headers": (
+        "only checks an MCP server stores headers (a reference counts as one, so the server stays off the "
+        "public widget); never uses them, the MCP runtime reveals them in build_mcp_runtime"
+    ),
     "services/openrouter_llm_provider.py:_stored_key": (
         "copies the OpenRouter integration's key into the LLM provider config it feeds: a reference "
         "stays a reference, which the LLM router resolves"

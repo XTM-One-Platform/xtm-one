@@ -1933,6 +1933,20 @@ async def update_agent(
             )
         agent.hide_activity_from_non_admins = body.hide_activity_from_non_admins
 
+    # The MCP servers the public widget may call: checked against the
+    # agent's servers as saved; a server the agent no longer uses leaves the
+    # list with it.
+    if "web_mcp_server_ids" in body.model_fields_set:
+        from app.services.widget_mcp_servers import checked_widget_server_ids
+
+        agent.web_mcp_server_ids = await checked_widget_server_ids(
+            db, body.web_mcp_server_ids, agent_mcp_server_ids=agent.mcp_server_ids
+        )
+    elif "mcp_server_ids" in body.model_fields_set and agent.web_mcp_server_ids:
+        from app.services.widget_mcp_servers import allowed_widget_server_ids
+
+        agent.web_mcp_server_ids = allowed_widget_server_ids(agent)
+
     # Organization notes (#914): only a built-in carries them, appended after
     # its seeded persona at prompt time; any other agent edits its persona.
     if "customer_notes" in body.model_fields_set:
@@ -2620,6 +2634,7 @@ async def update_agent(
             "is_company_managed": agent.is_company_managed,
             "catalog_include_personal_tools": agent.catalog_include_personal_tools,
             "web_uploads_enabled": agent.web_uploads_enabled,
+            "web_mcp_server_ids": list(agent.web_mcp_server_ids or []),
             "disable_chat": agent.disable_chat,
             "allow_self_fanout": agent.allow_self_fanout,
             "human_in_the_loop": agent.human_in_the_loop,
@@ -4672,6 +4687,7 @@ def _to_response(
         web_token=a.web_token if can_manage else None,
         web_suggested_prompts=a.web_suggested_prompts or [],
         web_uploads_enabled=bool(getattr(a, "web_uploads_enabled", False)),
+        web_mcp_server_ids=[str(i) for i in (getattr(a, "web_mcp_server_ids", None) or [])],
         assignment_count=assignment_count,
         chat_query_count=chat_query_count,
         created_at=a.created_at.isoformat(),

@@ -899,6 +899,14 @@ class Agent(Base):
         Boolean, default=False, server_default=text("false")
     )
 
+    # The agent's MCP servers a visitor of the public widget may call, by
+    # UUID string (``services/widget_mcp_servers.py``). Empty for every widget
+    # until its owner allows one; only a server with no credential qualifies,
+    # checked on save and on every widget turn.
+    web_mcp_server_ids: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

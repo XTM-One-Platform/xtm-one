@@ -2344,6 +2344,8 @@ export interface Agent {
   web_suggested_prompts: string[] | null;
   /** Whether a visitor of the public widget may attach files to a message. Off by default. */
   web_uploads_enabled: boolean;
+  /** The agent's MCP servers a visitor of the public widget may call. Empty by default. */
+  web_mcp_server_ids?: string[];
   assignment_count: number;
   chat_query_count: number;
   /** Its home fleet, read-only; null = the playground. Membership is written on the fleet. */
@@ -3727,6 +3729,9 @@ export interface MCPToolInfo {
 
 export type MCPCredentialMode = "shared" | "per_user";
 
+/** Why a public chat widget may not call an MCP server (`services/widget_mcp_servers.py`). */
+export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential";
+
 export interface MCPServer {
   id: string;
   user_id: string | null;
@@ -3787,6 +3792,9 @@ export interface MCPServer {
   /** The relay group a remote server is reached through; null =
    *  directly. Never set on a stdio server. */
   relay_group_id?: string | null;
+  /** Why a public chat widget may not call this server; null when it may
+   *  (a remote server with no authentication, header, relay group or URL credential). */
+  web_widget_blocker?: MCPServerWebWidgetBlocker | null;
   tool_count: number | null;
   tools_discovered_at: string | null;
   call_count: number;
