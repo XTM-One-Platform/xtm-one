@@ -106,6 +106,62 @@ def test_a_shimmer_at_the_pages_own_frames_is_still_motion(tmp_path):
     assert not window.get("discrete")
 
 
+def _text_page(seed: int) -> np.ndarray:
+    """A list page of text marks laid out by *seed*: two seeds are two contents swapped in place (a discrete change)."""
+    page = np.full((VIEW[1], VIEW[0], 3), 240, dtype=np.uint8)
+    page[0:40, :] = (40, 52, 80)
+    rng = np.random.default_rng(seed)
+    for y in range(70, 330, 40):
+        x = 30
+        while x < 600:
+            width = int(rng.integers(20, 60))
+            page[y : y + 14, x : x + width] = (30, 30, 40)
+            x += width + int(rng.integers(8, 16))
+    return page
+
+
+def _bell_list_load(tmp_path, *, held_back: float) -> list[dict]:
+    """The bell list of the #3372 retest: its placeholder held about 0.9 s, then the list, no count of the page's own
+    frames (the window told by the screencast's rate), the worker's quota holding *held_back* seconds back over it."""
+    times = [0.9, 1.1, 2.0, 3.2]
+    # Three held states, so no plain cut (discrete_cut): the page before, the loading list held 0.9 s, the list.
+    before, loading, rows = _text_page(3), _text_page(5), _text_page(7)
+    reader = _keyframes(tmp_path, [before, loading, rows, rows], times)
+    events = [{"step": 25, "action": "click", "ok": True, "motion": [[1.0, 3.0, "span.MuiSkeleton-root"]]}]
+    transition_pacing.pace_transitions(reader, times, events, fps=30, writer=_Kept())
+    scroll_pacing.mark_quota(events, [[0.0, 4.0, held_back]], fps=30)
+    return events
+
+
+def test_a_held_list_swap_at_the_screencast_rate_is_not_synthesised(tmp_path):
+    events = _bell_list_load(tmp_path, held_back=0.0)
+    [window] = events[0]["motion"]
+    assert window["paced"] and window["held_not_blended"] and window["held_states"] is True
+    assert window.get("page_limited") is None and window["screencast_rate"] == window["painted"]
+    assert window["quota_held_back"] == 0.0
+    assert scroll_pacing.held_swap_kept(window)
+    assert scroll_pacing.synthesised_transitions(events, fps=30) == []
+
+
+def test_a_held_list_swap_the_quota_starved_is_still_synthesised(tmp_path):
+    events = _bell_list_load(tmp_path, held_back=0.6)
+    [window] = events[0]["motion"]
+    assert window["held_states"] is True and not scroll_pacing.held_swap_kept(window)
+    [found] = scroll_pacing.synthesised_transitions(events, fps=30)
+    assert found["step"] == 25 and found["cause"].startswith("starved")
+
+
+def test_a_shimmer_at_the_screencast_rate_is_still_synthesised(tmp_path):
+    times = [0.9, *[1.0 + k / 12 for k in range(1, 24)], 3.2]
+    pictures = [_list_page("empty"), *[_list_page(f"placeholder:{20 * k}") for k in range(1, 24)], _list_page("rows")]
+    reader = _keyframes(tmp_path, pictures, times)
+    events = [{"step": 25, "action": "click", "ok": True, "motion": [[1.0, 3.0, "ul.list"]]}]
+    transition_pacing.pace_transitions(reader, times, events, fps=30, writer=_Kept())
+    scroll_pacing.mark_quota(events, [[0.0, 4.0, 0.0]], fps=30)
+    [window] = events[0]["motion"]
+    assert not window.get("held_states") and not window.get("discrete")
+
+
 def test_held_steps_reads_a_few_held_states_and_refuses_a_new_picture_every_frame():
     a, b, c = (_list_page(s).mean(axis=2) for s in ("empty", "placeholder", "rows"))
     assert transition_pacing.held_steps([a, b, b, c], [1.0, 1.1, 1.5, 2.0])

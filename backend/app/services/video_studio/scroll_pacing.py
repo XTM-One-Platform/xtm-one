@@ -3128,6 +3128,23 @@ def page_limited_kept(entry: Any) -> bool:
     )
 
 
+def held_swap_kept(entry: Any) -> bool:
+    """Whether a paced transition is a content swap held then cut at the page's own pace, kept under the synthesised
+    gate (#3372 retest): its keyframes a few held states and nothing moving (``held_states``,
+    ``transition_pacing.held_steps``: a placeholder, then the list), held, never blended, delivered at the
+    screencast's rate with the worker's quota holding nothing back over it (``screencast_rate``, ``quota_held_back``
+    measured and 0) and no starved window overlapping it. A starved capture or an unread quota is no proof the page
+    paused on its own: still said."""
+    return (
+        isinstance(entry, dict)
+        and bool(entry.get("held_states"))
+        and bool(entry.get("held_not_blended"))
+        and isinstance(entry.get("quota_held_back"), int | float)
+        and float(entry["quota_held_back"]) <= 0.0
+        and not entry.get("starved_window")
+    )
+
+
 def mark_quota(
     events: Sequence[dict[str, Any]] | None,
     held_back: Any,
@@ -3230,7 +3247,9 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
     :data:`SYNTHESISED_SHARE_MAX` drawn from keyframes rather than captured: ``{step, t, painted, share, held}``, one
     each - ``share`` the frames not painted by the page (``1 - painted / fps``), ``held`` the frames held, not
     blended (a discrete change cut in, or a zoom whose keyframes were not registered). A transition held then cut is
-    said whatever its painted rate. A discrete change cut with no state between (``discrete``,
+    said whatever its painted rate, unless its keyframes are a few held states the page delivered with the quota
+    holding nothing back (:func:`held_swap_kept`, #3372: a list replacing its placeholder). A discrete change cut with
+    no state between (``discrete``,
     ``transition_pacing.discrete_cut``: an icon swapped) moved nothing between its two pictures: never said. Nor is a
     transition the page itself drew under the rate, held at its own frames, its quota holding nothing back there
     (:func:`page_limited_kept`, #10970): page-limited, no recorder could capture more."""
@@ -3244,7 +3263,7 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
         for entry in [*(event.get("scrolls") or []), *(event.get("motion") or [])]:
             if not (isinstance(entry, dict) and entry.get("paced") and counts(entry)) or entry.get("discrete"):
                 continue
-            if one_repaint(entry) or page_limited_kept(entry) or probe_kept(entry):
+            if one_repaint(entry) or page_limited_kept(entry) or probe_kept(entry) or held_swap_kept(entry):
                 continue
             painted = float(entry.get("painted") or 0.0)
             share = round(max(0.0, 1.0 - painted / rate), 4)

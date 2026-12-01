@@ -760,6 +760,11 @@ save at the quality the video is made for, below), and a browser zoom
   (`held_steps`: placeholder, then the list), is marked `discrete`, so
   `scroll_pacing.synthesised_transitions` never judges it; a shimmer, a new
   picture every frame, stays motion. Scroll and canvas gates are unchanged.
+  The same held states where the page's frames were not counted (#3372 retest:
+  the window told only by the screencast's rate) mark the window `held_states`;
+  `scroll_pacing.held_swap_kept` keeps it out of `synthesised_transitions` once
+  `mark_quota` reads the worker's quota held nothing back over it
+  (`quota_held_back` 0, no `starved_window`). A starved one is still refused.
   **A take asking for a worker class (`worker_class.py`, #10959).** Every
   recording worker says its class in its presence record (`recording_class`,
   with `recording_gpu`): the GPU model its WebGL renderer names, lower-cased

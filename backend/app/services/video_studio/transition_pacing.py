@@ -412,6 +412,10 @@ def _pace_window(
     # motion was drawn from keyframes (#3372). A shimmer, a scroll or a fade, a new picture every frame, is not.
     greys = [reader.grey(i) for i in anchors] if stepped or page_held else []
     cut = bool(greys) and (discrete_cut(greys) or (page_held and held_steps(greys, at)))
+    # The same few held states where the page's frames were not counted (#3372 retest: a list swapped in after its
+    # placeholder, delivered at the screencast's rate): said, so the gate keeps it once the worker's quota is read to
+    # have held nothing back there (``scroll_pacing.held_swap_kept``). A starved capture misses frames of a motion.
+    held_states = bool(greys) and not cut and stepped and held_steps(greys, at)
     held = 0
     drawn: list[tuple[float, str]] = []
     for n in range(math.ceil(start * fps - 1e-6), math.floor(end * fps + 1e-6) + 1):
@@ -439,6 +443,8 @@ def _pace_window(
         kept.update({"held": held, "held_not_blended": True})
     if cut:
         kept["discrete"] = True
+    elif held_states:
+        kept["held_states"] = True
     if limited is not None:
         kept["page_limited"] = limited
     elif page_drew is not None:
