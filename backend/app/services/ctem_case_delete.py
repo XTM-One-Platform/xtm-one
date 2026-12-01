@@ -252,6 +252,24 @@ async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
     )
 
 
+async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
+    """The ROI record of each case loop item a close cancelled (#3251), best effort."""
+    from app.services.roi_records import ctem_case_id_of, record_work_item_units
+
+    for item in items:
+        owner = getattr(item, "owner_agent_id", None)
+        key = getattr(item, "correlation_key", None)
+        if owner is None or ctem_case_id_of(key) is None:
+            continue
+        await record_work_item_units(
+            db,
+            work_item_id=item.id,
+            agent_id=owner,
+            correlation_key=key,
+            cancelled_by_close=True,
+        )
+
+
 async def cancel_case_work(
     db: AsyncSession,
     case: Any,
@@ -260,6 +278,7 @@ async def cancel_case_work(
     timer_outcome: str,
     now: datetime,
     keep_held: bool = False,
+    count_decision: bool = False,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
 
@@ -270,7 +289,9 @@ async def cancel_case_work(
     run holds (claimed or in progress) to that run: an agent that closes the case from
     the run answering one of its gates completes that item itself. A cancelled item
     that waited on a grouped decision leaves that group's card, and a group left with
-    no live case is closed (#2816).
+    no live case is closed (#2816). *count_decision* (a close, never a delete): the
+    case's ``<key>:case:<id>`` loop item it cancelled writes its ROI record, so a case
+    taken to a decision counts even when its item ends cancelled (#3251).
     """
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
@@ -285,6 +306,8 @@ async def cancel_case_work(
         item.needs_human = False
         item.completed_at = now
         item.result = item_result.strip()
+    if count_decision:
+        await _record_decisions(db, items)
     groups = [
         str(g)
         for i in items

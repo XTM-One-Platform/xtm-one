@@ -485,6 +485,7 @@ async def record_work_item_units(
     payload: Any = None,
     result: str | None = None,
     correlation_key: str | None = None,
+    cancelled_by_close: bool = False,
 ) -> RoiRunRecord | None:
     """Write the ``per_work_item`` record of a work item that reached ``done``.
 
@@ -493,8 +494,15 @@ async def record_work_item_units(
     (:func:`units_of_work_item`, #10412); one record per work item, a second
     call writes nothing. Best effort in its own savepoint: a failure is logged and never
     fails the completion.
+
+    *cancelled_by_close*: the CTEM case loop item a close of its case cancelled
+    (``ctem_case_delete.cancel_case_work``, #3251). It counts under the
+    ``ctem_case_decided`` selector only, from the case state; under any other
+    selector a cancelled item never counts.
     """
     if agent_id is None:
+        return None
+    if cancelled_by_close and ctem_case_id_of(correlation_key) is None:
         return None
     try:
         from app.models.agent import Agent
@@ -513,7 +521,10 @@ async def record_work_item_units(
         if declaration is None or declaration.count_mode != COUNT_PER_WORK_ITEM:
             return None
         unit = declaration.unit
-        if (declaration.count_path or "").strip() == SELECT_CTEM_CASE_DECIDED:
+        ctem_selector = (declaration.count_path or "").strip() == SELECT_CTEM_CASE_DECIDED
+        if cancelled_by_close and not ctem_selector:
+            return None
+        if ctem_selector:
             # The case's own type, from its state (#3251).
             async with db.begin_nested():
                 unit, units = await units_of_ctem_case_item(
