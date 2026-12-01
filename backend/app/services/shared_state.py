@@ -364,11 +364,19 @@ def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted
             candidates.append((stamp if isinstance(stamp, str) else "", name, index))
     candidates.sort()
     cut: dict[str, set[int]] = {}
-    for _stamp, name, index in candidates:
-        if excess <= 0:
+    position = 0
+    while True:
+        # Each drop is estimated as the item and its ", " separator; the drop
+        # that empties a list saves no separator, so the size is measured again
+        # after each pass and the next oldest items go until it really fits (#3342).
+        while excess > 0 and position < len(candidates):
+            _stamp, name, index = candidates[position]
+            position += 1
+            excess -= value_size(value[name][index]) + 2
+            cut.setdefault(name, set()).add(index)
+        excess = value_size(_without_indexes(value, cut)) - hard
+        if excess <= 0 or position >= len(candidates):
             break
-        excess -= value_size(value[name][index]) + 2
-        cut.setdefault(name, set()).add(index)
     if excess > 0:
         raise ValueError(
             "the archive cannot hold these items under the hard limit of "
@@ -380,6 +388,14 @@ def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted
             evicted.extend(item for i, item in enumerate(value[name]) if i in indexes)
         value[name] = [item for i, item in enumerate(value[name]) if i not in indexes]
     return trimmed + sum(len(indexes) for indexes in cut.values())
+
+
+def _without_indexes(value: dict[str, Any], cut: dict[str, set[int]]) -> dict[str, Any]:
+    """*value* with the items at the *cut* indexes of each list left out, key order kept."""
+    return {
+        name: [item for i, item in enumerate(items) if i not in cut[name]] if name in cut else items
+        for name, items in value.items()
+    }
 
 
 def _trim_archive_lists(value: dict[str, object], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
