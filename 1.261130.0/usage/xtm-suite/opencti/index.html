@@ -4149,6 +4149,7 @@
 <p>The built-in <code>CTI STIX Transformer</code> does not rewrite the bundle it receives: it describes only the changes your instruction asks for, and XTM One applies them to the incoming bundle. Every value the instruction does not touch (a report's name, a long description) leaves the step exactly as it came in, and a large bundle costs no more to transform than a small one. When the validation finds a value of an incoming object that changed, it reports it, so a change nobody asked for does not pass unnoticed. A custom transformer agent gets the same behaviour with the <code>output_mode</code> setting <code>patch</code> in its configuration.</p>
 <p>In that mode the agent's tools receive the incoming bundle as <code>$input</code>, and any part of it by path: <code>$input.objects[3].description</code> (a key, then a position in a list), <code>$input.objects[0].extensions["extension-definition--UUID"].content</code> (a key holding a dash, dot, colon or space, in quoted brackets). A path that does not match the bundle stops the tool call with a message naming the part that did not match, so a placeholder never reaches OpenCTI as text.</p>
 <p>An agent a playbook step calls also gets <code>$input</code> whenever the step's message carries a STIX bundle, even without that setting: the bundle the playbook sends with the instructions is the input. An agent that must never see its input this way sets <code>input_reference</code> to <code>false</code> in its configuration. A search text that happens to read <code>$input</code> is never taken for the placeholder.</p>
+<p>A <strong>decision agent</strong> bound to <code>cti.stix_transformer</code> and set to answer with a label on the bundle is a cheap filter in a playbook: in <code>Transform with AI agent</code>, it asks a decision model which of its labels fits the entity and adds that label (for example <code>decay-still_malicious</code> or <code>decay-uncertain</code>) to the entity, leaving the rest of the bundle as it came. A <code>Match knowledge</code> step on the label then routes each entity: the clear cases go straight to ingestion, the uncertain ones to an agent that investigates. Each entity costs one classifier call instead of an agent run, which keeps a playbook over thousands of entities affordable. See <a href="../../agents/">Agents</a>.</p>
 <p>A large input (over 100,000 characters) is not sent to the model: the platform replaces it in the message by a short summary (its size, its object count and the counts by type) and the agent works on it through <code>$input</code>, or reads it whole in the code interpreter at <code>attachments/input.json</code>. A bundle of several million characters therefore fits the model's context window and is not re-sent at every step.</p>
 <p>Results and failures of playbook-triggered runs are visible in XTM One under <a href="../../work-history/"><code>Operations</code></a>, which is where to look when a playbook step did not produce what you expected.</p>
 <h2 id="using-opencti-from-xtm-one">Using OpenCTI from XTM One</h2>
@@ -4234,7 +4235,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 18, 2026 19:41:36 UTC"><span class="timeago" datetime="2026-11-18T19:41:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 18, 2026 19:41:36 UTC">2026-11-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 11:44:55 UTC"><span class="timeago" datetime="2026-12-01T11:44:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 11:44:55 UTC">2026-12-01</span>
   </span>
 
     
@@ -4261,6 +4262,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
+          
+          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
+        </a>
       
         <a href="https://github.com/davidloiret" class="md-author" title="@davidloiret">
           
