@@ -348,3 +348,70 @@ def test_a_blank_policy_variable_is_unset_and_a_typo_stops_startup():
     assert (blank.mcp_server_url_policy, blank.mcp_server_trusted_origins) == ("permissive", [])
     with pytest.raises(ValueError, match="MCP_SERVER_URL_POLICY must be one of"):
         Settings(mcp_server_url_policy="strict")
+
+
+# ---------------------------------------------------------------------------
+# The public-only rule: connections made for someone with no account
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "problem"),
+    [
+        ("https://docs.example.com/mcp/", None),
+        ("https://93.184.216.34/mcp", None),
+        ("http://10.0.0.5/mcp", "private address"),
+        ("http://192.168.1.20:8080/mcp", "private address"),
+        ("http://127.0.0.1/mcp", "loopback address"),
+        ("http://[::1]/mcp", "loopback address"),
+        ("http://0x7f000001/mcp", "loopback address"),
+        ("http://localhost:8000/mcp", "local name"),
+        ("http://mcp.localhost/mcp", "local name"),
+        ("http://intranet-mcp/mcp", "local name"),
+        ("ftp://docs.example.com/mcp", "not a valid MCP server URL"),
+        ("", "no URL"),
+    ],
+)
+def test_public_host_problem_reads_the_url_alone(url, problem, dns):
+    _policy("permissive")
+    assert mcp_destinations.public_host_problem(url) == problem
+    assert dns["calls"] == []
+
+
+@pytest.mark.parametrize(
+    ("answers", "problem"),
+    [
+        (["93.184.216.34"], None),
+        (["10.0.0.5"], "private address"),
+        (["93.184.216.34", "10.0.0.5"], "private address"),
+        (["127.0.0.1"], "loopback address"),
+        ([], "does not resolve"),
+    ],
+)
+async def test_public_url_problem_needs_every_resolved_address_public(answers, problem, dns):
+    # Whatever the platform policy: the most permissive one here.
+    _policy("permissive")
+    if answers:
+        dns["docs.example.com"] = answers
+    assert await mcp_destinations.public_url_problem("https://docs.example.com/mcp/") == problem
+
+
+async def test_a_public_only_client_refuses_on_the_connected_address_whatever_the_policy(dns):
+    _policy("permissive", "http://docs.example.com")
+    dns["docs.example.com"] = ["10.0.0.5"]
+    async with mcp_destinations.public_only_client() as client:
+        assert client._trust_env is False
+        with pytest.raises(httpx.ConnectError, match="This MCP server URL is not allowed"):
+            await client.get("http://docs.example.com/mcp")
+    assert dns["calls"] == [("docs.example.com", 80)]
+
+
+async def test_a_public_only_client_never_uses_the_environment_proxy(dns, monkeypatch):
+    _policy("permissive")
+    dns["docs.example.com"] = ["127.0.0.1"]
+    async with _listener() as proxy:
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.port}")
+        async with mcp_destinations.public_only_client() as client:
+            with pytest.raises(httpx.ConnectError, match="This MCP server URL is not allowed"):
+                await client.get("http://docs.example.com/mcp")
+    assert proxy.requests == []

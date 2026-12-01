@@ -3730,7 +3730,7 @@ export interface MCPToolInfo {
 export type MCPCredentialMode = "shared" | "per_user";
 
 /** Why a public chat widget may not call an MCP server (`services/widget_mcp_servers.py`). */
-export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential";
+export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential" | "address";
 
 export interface MCPServer {
   id: string;
@@ -3793,7 +3793,7 @@ export interface MCPServer {
    *  directly. Never set on a stdio server. */
   relay_group_id?: string | null;
   /** Why a public chat widget may not call this server; null when it may
-   *  (a remote server with no authentication, header, relay group or URL credential). */
+   *  (a remote server at a public address, with no authentication, header, relay group or URL credential). */
   web_widget_blocker?: MCPServerWebWidgetBlocker | null;
   tool_count: number | null;
   tools_discovered_at: string | null;

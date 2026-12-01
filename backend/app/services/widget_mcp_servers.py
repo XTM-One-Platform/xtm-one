@@ -16,15 +16,18 @@
 A widget visitor has no account, so by default (SEC-1) the widget calls no MCP
 server. The agent's owner may allow some of the agent's own servers, one by one
 (``Agent.web_mcp_server_ids``), and only a server that holds nothing a visitor
-could borrow qualifies (:func:`widget_blocker`): a remote server, reached
-directly from the platform, with no OAuth account, no stored header and no
-credential in its URL - a public, unauthenticated MCP server such as a
-documentation search.
+could borrow qualifies (:func:`widget_blocker`): a remote server at a public
+address, reached directly from the platform, with no OAuth account, no stored
+header and no credential in its URL - a public, unauthenticated MCP server
+such as a documentation search.
 
-The rule is checked when the list is saved (:func:`checked_widget_server_ids`)
-and again on every widget turn (:func:`widget_server_ids_to_load`): a server
-that gains a header, an OAuth account or a relay group after it was allowed is
-left out of the widget until it holds none again.
+The rule is checked when the list is saved (:func:`checked_widget_server_ids`,
+which also resolves the host: every address must be public) and again on every
+widget turn (:func:`widget_server_ids_to_load`): a server that gains a header,
+an OAuth account or a relay group after it was allowed is left out of the
+widget until it holds none again. The widget's connection to an allowed server
+is held to public addresses too, on the address it connects to
+(``MCPServerRuntime.public_only``), whatever the MCP server URL policy.
 """
 
 from __future__ import annotations
@@ -38,15 +41,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import redact_secret_text
-from app.tools.mcp_destinations import REMOTE_TRANSPORTS
+from app.tools.mcp_destinations import REMOTE_TRANSPORTS, public_host_problem, public_url_problem
 
 #: Why a server cannot be allowed on a public widget; ``None`` when it can.
 #: ``transport``: a stdio server runs a process on the platform;
 #: ``oauth``: it carries an OAuth account; ``headers``: it sends stored
 #: headers (an API key, a token); ``relay``: it is reached through a relay
 #: group, from a private network; ``url_credential``: its URL carries a
-#: credential.
-WidgetBlocker = Literal["transport", "oauth", "headers", "relay", "url_credential"]
+#: credential; ``address``: its host is not a public address (a private or
+#: loopback address, a local name, or a name resolving to one).
+WidgetBlocker = Literal["transport", "oauth", "headers", "relay", "url_credential", "address"]
 
 
 def _stores_headers(srv: Any) -> bool:
@@ -76,6 +80,8 @@ def widget_blocker(srv: Any) -> WidgetBlocker | None:
     url = getattr(srv, "url", None) or ""
     if redact_secret_text(url) != url:
         return "url_credential"
+    if public_host_problem(url) is not None:
+        return "address"
     return None
 
 
@@ -126,13 +132,16 @@ async def checked_widget_server_ids(
         srv = servers.get(sid)
         if srv is None:
             raise HTTPException(status_code=404, detail=f"MCP server {sid} not found")
-        if (blocker := widget_blocker(srv)) is not None:
+        blocker = widget_blocker(srv)
+        if blocker is None and await public_url_problem(srv.url) is not None:
+            blocker = "address"
+        if blocker is not None:
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"MCP server '{srv.name}' cannot be allowed on the public widget ({blocker}): "
-                    "only a remote server with no authentication, no stored header, no relay "
-                    "group and no credential in its URL can"
+                    "only a remote server at a public address, with no authentication, no stored "
+                    "header, no relay group and no credential in its URL can"
                 ),
             )
     return ids

@@ -2691,8 +2691,9 @@ async def _check_public_widget_mcp_servers(db: AsyncSession, findings: list[Audi
                 description=(
                     f"{_listed(names)}: anyone who can open the embedding page may have the agent call the "
                     "MCP servers its owner allowed on the widget, without an account. Only a remote server "
-                    "with no authentication, no stored header, no relay group and no credential in its URL "
-                    "qualifies, checked again on every turn; each call is made from the platform's network."
+                    "at a public address, with no authentication, no stored header, no relay group and no "
+                    "credential in its URL qualifies, checked again on every turn, and each connection "
+                    "reaches public addresses only."
                 ),
                 recommendation=(
                     "Keep only public, read-only servers there (Agents > the agent > Configuration > Web "

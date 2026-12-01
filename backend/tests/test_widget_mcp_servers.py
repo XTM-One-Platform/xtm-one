@@ -9,6 +9,7 @@ every widget turn.
 from __future__ import annotations
 
 import json
+import socket
 import uuid
 from types import SimpleNamespace
 
@@ -24,9 +25,24 @@ from app.services.widget_mcp_servers import (
     widget_blocker,
     widget_server_ids_to_load,
 )
+from app.tools import mcp_destinations
+from app.tools.mcp_client import MCPServerRuntime, mcp_http_client_factory
 from tests.test_public_chat_hardening import _FakeDB, _make_public_agent, _make_tool, _patch_chat_pipeline
 
 DOCS_URL = "https://filigran.io/docs/mcp/"
+
+#: What the stand-in resolver answers: name -> addresses.
+_DNS = {"filigran.io": ["93.184.216.34"], "mcp.internal.example": ["10.0.0.5"]}
+
+
+@pytest.fixture(autouse=True)
+def _dns(monkeypatch):
+    async def _resolve(host: str, port: int) -> list:
+        if host not in _DNS:
+            raise socket.gaierror(socket.EAI_NONAME, "unknown")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in _DNS[host]]
+
+    monkeypatch.setattr(mcp_destinations, "_resolve", _resolve)
 
 
 def _server(**overrides) -> SimpleNamespace:
@@ -75,6 +91,10 @@ def test_a_public_unauthenticated_remote_server_qualifies():
         ({"relay_group_id": uuid.uuid4()}, "relay"),
         ({"url": "https://mcp.example.com/mcp?api_key=sk-1234567890abcdef"}, "url_credential"),
         ({"url": "https://user:secret@mcp.example.com/mcp"}, "url_credential"),
+        ({"url": "http://10.0.0.5/mcp"}, "address"),
+        ({"url": "http://127.0.0.1:8000/mcp"}, "address"),
+        ({"url": "http://localhost:8000/mcp"}, "address"),
+        ({"url": "http://intranet-mcp/mcp"}, "address"),
     ],
 )
 def test_a_server_holding_a_credential_or_a_network_position_does_not(overrides, blocker):
@@ -127,6 +147,17 @@ async def test_saving_a_server_with_a_credential_is_refused():
     assert "'GitHub'" in refused.value.detail and "(oauth)" in refused.value.detail
 
 
+@pytest.mark.parametrize("url", ["https://mcp.internal.example/mcp", "https://unknown.example/mcp"])
+async def test_saving_a_server_whose_name_is_not_public_now_is_refused(url):
+    srv = _server(url=url, name="Internal")
+    with pytest.raises(HTTPException) as refused:
+        await checked_widget_server_ids(
+            _FakeDB({"MCPServer": [srv]}), [str(srv.id)], agent_mcp_server_ids=[str(srv.id)]
+        )
+    assert refused.value.status_code == 400
+    assert "'Internal'" in refused.value.detail and "(address)" in refused.value.detail
+
+
 async def test_saving_something_that_is_not_a_server_id_is_refused():
     with pytest.raises(HTTPException) as refused:
         await checked_widget_server_ids(_FakeDB(), ["not-an-id"], agent_mcp_server_ids=[])
@@ -163,6 +194,26 @@ async def test_the_widget_calls_an_allowed_server_without_the_tools_opt_in(monke
     (runtime,) = recorder["mcp_runtimes"]
     assert runtime.url == DOCS_URL and runtime.server_id == str(srv.id)
     assert "mcp_tool" in recorder["loop_tool_names"]
+    # Reached for a visitor with no account: public addresses only, and its
+    # failures counted apart from the agent's other conversations.
+    assert runtime.public_only is True
+    assert runtime.failure_key == f"{srv.id}:user:public-widget"
+
+
+async def test_a_public_only_connection_is_never_routed_and_reaches_public_addresses_only():
+    import httpx
+
+    from app.core import security_options
+    from app.core.egress import EgressRoute
+
+    with pytest.raises(ValueError, match="never routed"):
+        mcp_http_client_factory(EgressRoute(group_id="g", source_type="mcp_server", source_id="s"), public_only=True)
+    # The most permissive platform policy: the connection is still held to public addresses.
+    security_options.publish_stored({"mcp_server_url_policy": "permissive", "mcp_server_trusted_origins": []})
+    async with mcp_http_client_factory(None, public_only=True)() as client:
+        with pytest.raises(httpx.ConnectError, match="This MCP server URL is not allowed"):
+            await client.get("http://mcp.internal.example/mcp")
+    assert MCPServerRuntime(name="x", transport="streamable_http").public_only is False
 
 
 async def test_the_widget_keeps_the_agent_tool_scope_on_an_allowed_server(monkeypatch):
