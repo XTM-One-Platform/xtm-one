@@ -95,11 +95,20 @@ def test_a_syntax_only_repair_is_still_delivered_clean():
     [
         ('{"a": 1}', '{"a": 1}', False),
         ('{"a": [1, 2,]}', '{"a": [1, 2]}', False),
+        ('{"\\u0061": 1,}', '{"a": 1}', False),
+        ('{"a": "' + "\\u00e9" * 40 + '",}', json.dumps({"a": "\u00e9" * 40}, ensure_ascii=False), False),
         ('{"a": "' + "x" * 200 + '", "b": [1, 2, 3', '{"a": "xx"}', True),
     ],
 )
 def test_lossy_repair_error(raw, delivered, lossy):
     assert (lossy_repair_error(raw, delivered) is not None) is lossy
+
+
+def test_an_escaped_key_repaired_losslessly_is_delivered_clean():
+    delivery = deliver_json_answer_checked('{"\\u0061": 1,}', "json", None, log_context="t")
+    assert json.loads(delivery.content) == {"a": 1}
+    assert delivery.stop_reason is None
+    assert delivery.schema_errors == []
 
 
 def test_the_note_names_output_invalid():

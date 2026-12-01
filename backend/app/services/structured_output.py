@@ -787,6 +787,23 @@ OUTPUT_INVALID_STOP_REASON = "output_invalid"
 REPAIR_KEPT_RATIO = 0.85
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _canonical_strings(source: str) -> str:
+    """``source`` with every double-quoted JSON string written the way
+    ``json.dumps(..., ensure_ascii=False)`` writes it: ``"\\u0061"`` and
+    ``"a"`` are one spelling, so a lossless repair is compared with what the
+    model meant, not with how it escaped it. A string that does not decode is
+    left as written."""
+
+    def _redump(match: re.Match[str]) -> str:
+        try:
+            return json.dumps(json.loads(match.group(0)), ensure_ascii=False)
+        except ValueError:
+            return match.group(0)
+
+    return _JSON_STRING_RE.sub(_redump, source)
 
 
 def _invented_key(value: Any, source: str) -> str | None:
@@ -819,6 +836,7 @@ def lossy_repair_error(raw_output: str, delivered: str) -> str | None:
     source = _outer_fence_body(raw_output.strip()) or _outermost_block(raw_output) or raw_output
     if _parses_as_payload(source.strip()):
         return None
+    source = _canonical_strings(source)
     source_size = len(_WHITESPACE_RE.sub("", source))
     try:
         compact = json.dumps(json.loads(delivered), separators=(",", ":"), ensure_ascii=False)
