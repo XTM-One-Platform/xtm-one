@@ -4,14 +4,13 @@ import { REGULAR_USER_PASSWORD, regularUserEmail } from './constants';
 import { LoginPage } from './model/login.page';
 
 // ---------------------------------------------------------------------------
-// A shared agent bound to its owner's personal integration (issue #8824).
+// A shared agent bound to its owner's personal integration.
 //
-// The settings page explains what the people it is shared with get and lets
-// the owner use the integration through the agent only (lent_integration_ids,
-// an agent-scoped grant): the warning then collapses to one green line that
-// survives a reload, and Review reopens every choice. The backend contract
-// (owner only, nothing listed or bindable outside the agent) is covered by
-// backend/tests/test_agent_integration_lending.py.
+// Sharing the agent lends the integration to the people it is shared with; the
+// settings page lists it with one switch. Turning it off withholds it
+// (withheld_integration_ids), which survives a reload. An editor who is not the
+// owner may withhold it but never lend it again. The backend contract is
+// covered by backend/tests/test_agent_integration_withholding.py.
 // ---------------------------------------------------------------------------
 
 const stamp = Date.now();
@@ -66,27 +65,40 @@ test.describe.serial('Personal integrations on a shared agent', () => {
     }).catch(() => undefined);
   });
 
-  test('the owner uses the integration through the agent, the warning collapses and Review reopens it', async ({ page }) => {
-    await page.goto(`/agents/${agentId}/config`);
-    const banner = page.getByTestId('personal-integrations-banner');
-    await expect(banner).toBeVisible({ timeout: 15_000 });
-    await expect(banner).not.toContainText('recommended');
+  async function withheldIds(): Promise<string[]> {
+    let ids: string[] = [];
+    await withAdmin(async (apiCtx, headers) => {
+      const agent = await (await ok(await apiCtx.get(`/api/v1/agents/${agentId}`, { headers }), 'read agent')).json();
+      ids = agent.integration_withholding?.integration_ids ?? [];
+    });
+    return ids;
+  }
 
-    await banner.getByRole('button', { name: 'Use my integrations through this agent' }).click();
+  test('the owner withholds the integration, it stays withheld after a reload, and lends it again', async ({ page }) => {
+    await page.goto(`/agents/${agentId}/config`);
     const lent = page.getByTestId('personal-integrations-lent');
     await expect(lent).toBeVisible({ timeout: 15_000 });
-    await expect(lent).toContainText('Personal integrations used through this agent: 1');
+    const row = lent.getByTestId('personal-integration-row');
+    await expect(row).toHaveCount(1);
+    const toggle = row.getByRole('switch');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(row).not.toContainText('withheld');
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 });
+    await expect(row).toContainText('withheld: they use their own');
+    await expect.poll(withheldIds, { timeout: 15_000 }).toEqual([integrationId]);
 
     await page.reload();
-    await expect(page.getByTestId('personal-integrations-lent')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('personal-integrations-banner')).toHaveCount(0);
+    const reloaded = page.getByTestId('personal-integration-row').getByRole('switch');
+    await expect(reloaded).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 });
 
-    await page.getByTestId('personal-integrations-lent').getByRole('button', { name: 'Review' }).click();
-    await expect(page.getByTestId('personal-integrations-banner')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Stop using my integrations through this agent' })).toBeVisible();
+    await reloaded.click();
+    await expect(reloaded).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
+    await expect.poll(withheldIds, { timeout: 15_000 }).toEqual([]);
   });
 
-  test('an editor who cannot read the owner\'s integration still sees the agent\'s state', async ({ page }) => {
+  test('an editor who is not the owner withholds the integration but cannot lend it again', async ({ page }) => {
     await page.context().clearCookies();
     await page.goto('/login');
     await page.evaluate(() => window.localStorage.clear());
@@ -96,7 +108,15 @@ test.describe.serial('Personal integrations on a shared agent', () => {
     await page.goto(`/agents/${agentId}/config`);
     const lent = page.getByTestId('personal-integrations-lent');
     await expect(lent).toBeVisible({ timeout: 15_000 });
-    await expect(lent).toContainText('Personal integrations used through this agent: 1');
-    await expect(lent.getByRole('button', { name: 'Review' })).toHaveCount(0);
+    const row = lent.getByTestId('personal-integration-row');
+    await expect(row).toHaveCount(1);
+    const toggle = row.getByRole('switch');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(toggle).toBeEnabled();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 });
+    await expect(toggle).toBeDisabled();
+    await expect.poll(withheldIds, { timeout: 15_000 }).toEqual([integrationId]);
   });
 });
