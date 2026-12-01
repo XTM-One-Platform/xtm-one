@@ -54,6 +54,7 @@ from app.services.branding import get_cached_branding
 from app.services.chat_turn_stream import slim_frame
 from app.services.content_safety import wrap_memory
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT, scan_user_input
+from app.services.widget_mcp import usable_on_widget, widget_mcp_server_ids
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -2289,8 +2290,9 @@ async def _run_public_agent_turn(
         if integ_defs:
             composite.add_tools(integ_defs, integ_exec)
 
-    # MCP tools (batch-fetch to avoid N+1) — same explicit opt-in (SEC-1)
-    mcp_ids = (agent.mcp_server_ids or []) if allow_tools else []
+    # MCP tools (batch-fetch to avoid N+1) — the same opt-in (SEC-1), or the
+    # servers the owner allowed one by one, still without credentials.
+    mcp_ids = (agent.mcp_server_ids or []) if allow_tools else widget_mcp_server_ids(agent)
     if mcp_ids:
         try:
             # A binary result belongs to the widget conversation and to no
@@ -2301,7 +2303,7 @@ async def _run_public_agent_turn(
             mcp_uuids = [uuid.UUID(m) for m in mcp_ids]
             r = await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_uuids)))
             for srv in r.scalars():
-                if srv.enabled:
+                if srv.enabled and (allow_tools or await usable_on_widget(srv)):
                     try:
                         runtime = await build_mcp_runtime(srv)
                     except SecretUnavailableError:

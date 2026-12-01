@@ -67,12 +67,21 @@ A visitor who comes back with the same browser finds their last conversation aga
 
 Conversations use the agent's persona and its knowledge bases. A widget conversation is more limited than a chat in XTM One:
 
-- **No integrations, MCP servers or custom tools.** The agent cannot act with the tools and credentials it uses elsewhere, so a visitor can never drive them.
+- **No integrations or custom tools, and only the MCP servers you allow.** The agent cannot act with the tools and credentials it uses elsewhere, so a visitor can never drive them. See [Let the agent use an MCP server](#let-the-agent-use-an-mcp-server).
 - **No approvals.** A visitor cannot approve a tool call. If the agent requires approval for a tool, the turn stops with an error instead of waiting.
 - **No downloadable files.** The agent cannot generate files for the visitor; file generation stays available in authenticated chat.
 - **No agent memory.** What the agent remembers from its other conversations is never used on the widget.
 
 A message that looks like an attempt to take control of the agent is refused with a polite answer. If an administrator has connected a prompt guard, it can also check visitors' messages and the agent's answers. See [Configuration](../deployment/configuration.md#security-feature-flags).
+
+## Let the agent use an MCP server
+
+The widget calls none of the agent's MCP servers until you allow them one by one. In the `Web Exposure` card, under `MCP servers on the widget`, turn on each server visitors may use, such as a public documentation server.
+
+Only a server that sends no credential and is on the public internet can be allowed: a remote server (SSE or Streamable HTTP) with no headers, no OAuth, no relay and no secret in its URL, whose address is public. A server that uses credentials is listed but cannot be turned on, and one that gains credentials or moves to a private address later stops being called on the widget.
+
+!!! warning "Visitors drive the server"
+    Anyone who can open a page with the widget can make the agent call every tool of an allowed server. Allow only read-only servers. If the agent requires approval for a tool, a call to it ends the turn with an error.
 
 ## Let visitors attach files
 

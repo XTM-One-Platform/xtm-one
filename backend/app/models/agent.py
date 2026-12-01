@@ -899,6 +899,12 @@ class Agent(Base):
         Boolean, default=False, server_default=text("false")
     )
 
+    # The agent's MCP servers its owner allows on the public widget, each one
+    # sending no credential (``services/widget_mcp.py``). NULL: none.
+    web_mcp_server_ids: Mapped[list | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

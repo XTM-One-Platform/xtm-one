@@ -116,6 +116,7 @@ from app.services.vault import (
     secret_fields_writer_problem,
 )
 from app.services.vault.store import principal_from, vault_principal
+from app.services.widget_mcp import public_widget_eligible
 from app.tools.mcp_destinations import (
     REMOTE_TRANSPORTS,
     MCPServerURLRefusedError,
@@ -269,6 +270,7 @@ def _to_response(
         has_env=srv.env_enc is not None and srv.env_enc != "",
         url=redact_secret_text(srv.url),
         has_headers=srv.headers_enc is not None and srv.headers_enc != "",
+        public_widget_eligible=public_widget_eligible(srv),
         auth_mode=srv.auth_mode,
         credential_mode=srv.credential_mode or "shared",
         my_oauth_status=my_oauth_status,

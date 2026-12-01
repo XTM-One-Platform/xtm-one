@@ -2344,6 +2344,8 @@ export interface Agent {
   web_suggested_prompts: string[] | null;
   /** Whether a visitor of the public widget may attach files to a message. Off by default. */
   web_uploads_enabled: boolean;
+  /** The agent's MCP servers allowed on the public widget; each sends no credential. */
+  web_mcp_server_ids?: string[];
   assignment_count: number;
   chat_query_count: number;
   /** Its home fleet, read-only; null = the playground. Membership is written on the fleet. */
@@ -3738,6 +3740,8 @@ export interface MCPServer {
   has_env: boolean;
   url: string | null;
   has_headers: boolean;
+  /** Sends no credential (remote, no headers, no OAuth, no relay): an agent may offer it on its public widget. */
+  public_widget_eligible?: boolean;
   /** The headers / environment values read from a vault, and their recent failures. */
   vault_secrets?: VaultSecretStatus | null;
   auth_mode: "headers" | "oauth";

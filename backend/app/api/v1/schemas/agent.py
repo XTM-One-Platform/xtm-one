@@ -495,6 +495,7 @@ class AgentResponse(BaseModel):
     web_token: str | None = None
     web_suggested_prompts: list[str] | None = None
     web_uploads_enabled: bool = False
+    web_mcp_server_ids: list[str] = Field(default_factory=list)
     assignment_count: int = 0
     chat_query_count: int = 0
     created_at: str
@@ -856,6 +857,8 @@ class UpdateAgentRequest(BaseModel):
     web_enabled: bool | None = None
     web_suggested_prompts: list[str] | None = None
     web_uploads_enabled: bool | None = None
+    # The agent's MCP servers allowed on the public widget (credential-free only).
+    web_mcp_server_ids: list[str] | None = None
     commit_message: str | None = Field(default=None, max_length=500)
 
     _fit_columns = column_length_validator(Agent, *_AGENT_COLUMN_FIELDS)

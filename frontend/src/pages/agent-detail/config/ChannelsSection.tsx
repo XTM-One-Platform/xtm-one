@@ -50,9 +50,9 @@ import { useFormatter } from "@/i18n";
 import {
   CHANNEL_ICONS, CHANNEL_TYPE_LABELS, CHANNEL_ROUTING_ICON_KEY,
   EXTERNAL_CHANNEL_TYPES, providerLogoSrc } from "@/lib/constants";
-import type { Agent, ChannelBot, ChannelConfig, ChannelEntry, AllowedChannel } from "@/types";
+import type { Agent, ChannelBot, ChannelConfig, ChannelEntry, AllowedChannel, MCPServer } from "@/types";
 import type { ToolScopeDialogConfig } from "./ToolingSection";
-import { Spinner } from "@filigran/design-system";
+import { Icon, Spinner } from "@filigran/design-system";
 
 type ChannelsSectionProps = {
   agent: Agent;
@@ -62,6 +62,9 @@ type ChannelsSectionProps = {
   // Web Exposure
   onWebToggle: (enabled: boolean) => void;
   onWebUploadsToggle: (enabled: boolean) => void;
+  /** The agent's MCP servers, offered one by one on the widget. */
+  webMcpServers: MCPServer[];
+  onWebMcpToggle: (serverId: string, enabled: boolean) => void;
   embedDialogOpen: boolean;
   setEmbedDialogOpen: (v: boolean) => void;
   snippetCopied: boolean;
@@ -103,6 +106,8 @@ export function ChannelsSection({
   isAdmin,
   onWebToggle,
   onWebUploadsToggle,
+  webMcpServers,
+  onWebMcpToggle,
   embedDialogOpen,
   setEmbedDialogOpen,
   snippetCopied,
@@ -194,6 +199,31 @@ export function ChannelsSection({
                   {t_i18n("Anyone who can open a page with the widget can send files, without an account. Leave it off unless visitors need it.")}
                 </p>
               </SettingsSwitchField>
+
+              {/* MCP servers on the widget */}
+              {webMcpServers.length > 0 && (
+                <div className="border-t border-elevation-subtle-soft pt-4 space-y-3">
+                  <div>
+                    <p className="content-base font-medium flex items-center gap-1.5">
+                      <Icon name="server" size={16} className="h-3.5 w-3.5 shrink-0 text-accent" /> {t_i18n("MCP servers on the widget")}
+                    </p>
+                    <p className="content-caption text-default-secondary mt-0.5">
+                      {t_i18n("Visitors can make the agent call these servers. Only a remote server with no headers, no OAuth and no relay can be allowed.")}
+                    </p>
+                  </div>
+                  {webMcpServers.map((srv) => (
+                    <SettingsSwitchField
+                      key={srv.id}
+                      id={`agent-${agent.id}-web-mcp-${srv.id}`}
+                      label={srv.name}
+                      helper={srv.public_widget_eligible ? undefined : t_i18n("Uses credentials, a local command, a relay or a private address: not available on the widget.")}
+                      checked={!!srv.public_widget_eligible && (agent.web_mcp_server_ids ?? []).includes(srv.id)}
+                      onCheckedChange={(enabled) => onWebMcpToggle(srv.id, enabled)}
+                      disabled={!canManage || isPending || !srv.public_widget_eligible}
+                    />
+                  ))}
+                </div>
+              )}
 
               {/* Suggested Prompts */}
               <div className="border-t border-elevation-subtle-soft pt-4 space-y-3">

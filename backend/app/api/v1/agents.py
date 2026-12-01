@@ -244,6 +244,7 @@ from app.services.skill_package_bindings import (
     reconcile_agent_skill_package_bindings,
 )
 from app.services.wait_settings import checked_wait_policy_override
+from app.services.widget_mcp import validate_web_mcp_server_ids, widget_mcp_server_ids
 
 
 def _sanitize_handover_for_storage(
@@ -1924,6 +1925,19 @@ async def update_agent(
         if value is not None:
             setattr(agent, field, value)
 
+    # MCP servers on the public widget: the agent's own, sending no credential.
+    if body.web_mcp_server_ids is not None:
+        agent.web_mcp_server_ids = (
+            await validate_web_mcp_server_ids(
+                db,
+                body.web_mcp_server_ids,
+                bound_ids=agent.mcp_server_ids,
+                stored_ids=getattr(agent, "web_mcp_server_ids", None),
+            )
+        ) or None
+    elif "mcp_server_ids" in body.model_fields_set and getattr(agent, "web_mcp_server_ids", None):
+        agent.web_mcp_server_ids = widget_mcp_server_ids(agent) or None
+
     # Hide the activity from non-admins (#11624): an administrator's switch.
     if body.hide_activity_from_non_admins is not None:
         if not user.is_admin:
@@ -2620,6 +2634,7 @@ async def update_agent(
             "is_company_managed": agent.is_company_managed,
             "catalog_include_personal_tools": agent.catalog_include_personal_tools,
             "web_uploads_enabled": agent.web_uploads_enabled,
+            "web_mcp_server_ids": widget_mcp_server_ids(agent),
             "disable_chat": agent.disable_chat,
             "allow_self_fanout": agent.allow_self_fanout,
             "human_in_the_loop": agent.human_in_the_loop,
@@ -4672,6 +4687,7 @@ def _to_response(
         web_token=a.web_token if can_manage else None,
         web_suggested_prompts=a.web_suggested_prompts or [],
         web_uploads_enabled=bool(getattr(a, "web_uploads_enabled", False)),
+        web_mcp_server_ids=widget_mcp_server_ids(a),
         assignment_count=assignment_count,
         chat_query_count=chat_query_count,
         created_at=a.created_at.isoformat(),

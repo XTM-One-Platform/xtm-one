@@ -179,6 +179,8 @@ class MCPServerResponse(BaseModel):
     has_env: bool = False  # True if env vars are configured (secrets not exposed)
     url: str | None = None
     has_headers: bool = False
+    #: Sends no credential, so an agent may offer it on its public web widget.
+    public_widget_eligible: bool = False
 
     # OAuth
     auth_mode: str = "headers"
