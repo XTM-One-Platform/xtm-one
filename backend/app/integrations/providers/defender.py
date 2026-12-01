@@ -761,8 +761,10 @@ def build_tools(
         if not access_token:
             return _auth_error(_GRAPH_SCOPE)
 
-        # A plain call (no window, no page token, text, one page of count) is
-        # today's single GET and today's text; anything else is an export.
+        # A plain call (no window, no page token, text, one page of count)
+        # follows Graph's @odata.nextLink like an export (#3345: Graph applies
+        # $filter page by page and may answer a short page with a link); only
+        # the $skip read past a page without a link is kept for exports.
         plain = not (created_after or created_before or page_token or output == "json" or count > _INCIDENTS_PAGE_SIZE)
         params: dict[str, Any] | None = None
         query: dict[str, Any]
@@ -773,11 +775,9 @@ def build_tools(
         else:
             url = _INCIDENTS_URL
             # /security/incidents supports $filter, $top, $skip, $expand and
-            # $count, not $orderby: an export leaves it out (Graph serves the
-            # newest first) so Graph keeps answering its next pages.
+            # $count, not $orderby: no call sends it (Graph serves the newest
+            # first; a plain call sorts its text client-side).
             query = {"$top": min(count, _INCIDENTS_PAGE_SIZE)}
-            if plain:
-                query["$orderby"] = "createdDateTime desc"
             if filters:
                 query["$filter"] = " and ".join(filters)
             if output == "json":
@@ -822,7 +822,7 @@ def build_tools(
                     next_page = _incidents_page_url(query, offset)
                 else:
                     next_page = None
-                if plain or len(incidents) >= count or not next_page:
+                if len(incidents) >= count or not next_page:
                     break
                 url, params = next_page, None
 
@@ -866,9 +866,11 @@ def build_tools(
                 f"Tags: {tags} | Created: {_dt(inc.get('createdDateTime'))}"
             )
 
-        text = format_entity_list(incidents, _fmt, noun="incident")
         if plain:
-            return text
+            # Newest first, as the dropped $orderby asked; an export keeps Graph's order.
+            incidents.sort(key=lambda inc: str(inc.get("createdDateTime") or ""), reverse=True)
+        text = format_entity_list(incidents, _fmt, noun="incident")
+        # Every mode says when the read stopped before Graph was exhausted.
         if next_page:
             text += f"\nMore incidents remain: call again with page_token={next_page}"
         elif cut:
