@@ -55,6 +55,9 @@ class _Db:
     async def commit(self):
         self.commits += 1
 
+    async def flush(self):
+        return None
+
     def add(self, row):
         self.added.append(row)
 
