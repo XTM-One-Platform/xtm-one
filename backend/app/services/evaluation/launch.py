@@ -146,9 +146,22 @@ SUBJECT_NOT_VISIBLE = (
 )
 
 
-def subject_not_visible(names: Sequence[str]) -> str:
+@dataclass(frozen=True)
+class HiddenSubject:
+    """An agent or flow outside someone's three tiers: its *kind* and how it is named."""
+
+    kind: str  # "agent" or "flow"
+    label: str
+
+    def __str__(self) -> str:
+        return self.label
+
+
+def subject_not_visible(names: Sequence[HiddenSubject | str]) -> str:
     """:data:`SUBJECT_NOT_VISIBLE`, naming the agents and flows its owner cannot see."""
-    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(names)}." if names else SUBJECT_NOT_VISIBLE
+    if not names:
+        return SUBJECT_NOT_VISIBLE
+    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(str(n) for n in names)}."
 
 
 async def hidden_subjects(
@@ -158,8 +171,8 @@ async def hidden_subjects(
     agent_ids: Iterable[uuid.UUID] = (),
     flow_ids: Iterable[uuid.UUID] = (),
     group_ids: list[str] | None = None,
-) -> list[str]:
-    """The names of the agents and flows among these that are outside
+) -> list[HiddenSubject]:
+    """The agents and flows among these that are outside
     *user_id*'s three tiers, agents first, each in name order; empty when all
     are in them.
 
@@ -170,7 +183,7 @@ async def hidden_subjects(
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
-    names: list[str] = []
+    names: list[HiddenSubject] = []
     for model, label, ids in ((Agent, "agent", set(agent_ids)), (Flow, "flow", set(flow_ids))):
         if not ids:
             continue
@@ -187,7 +200,8 @@ async def hidden_subjects(
         if not hidden_ids:
             continue
         rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
-        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
+        found = sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
+        names += [HiddenSubject(label, name) for name in found]
     return names
 
 

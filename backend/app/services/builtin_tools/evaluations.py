@@ -133,8 +133,7 @@ async def _three_tier_trigger_refusal(
         group_ids=group_ids,
     )
     if hidden:
-        # Agents come first: the first one names which kind is outside.
-        noun = "agents" if "agent" in hidden[0].split("'", 1)[0] else "flows"
+        noun = "agents" if any(subject.kind == "agent" for subject in hidden) else "flows"
         return (
             f"Error: this evaluation runs {noun} outside your own, group-shared "
             "and company-managed ones, which an agent may not start while "
