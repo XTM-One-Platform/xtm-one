@@ -6,8 +6,9 @@ from app.services import roi
 
 
 def test_catalog_has_the_ctem_units_with_ordered_minutes():
-    # 20 units of #8990 plus the posture fleet and indicator decay units of #9836 R2.
-    assert len(roi.CTEM_BASELINES) == 27
+    # 20 units of #8990 plus the posture fleet and indicator decay units of #9836 R2,
+    # plus one CTEM case type taken to a decision per trigger path and the catch-all (#3251).
+    assert len(roi.CTEM_BASELINES) == 27 + 13
     for b in roi.CTEM_BASELINES:
         assert b.manual_min_low <= b.manual_min_likely <= b.manual_min_high
         assert 0 <= b.review_min < b.manual_min_likely

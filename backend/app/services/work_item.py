@@ -1397,6 +1397,7 @@ async def _record_roi_on_done(db, item: WorkItem, *, previous_status: str | None
         agent_id=owner,
         payload=getattr(item, "payload", None),
         result=getattr(item, "result", None),
+        correlation_key=getattr(item, "correlation_key", None),
     )
 
 

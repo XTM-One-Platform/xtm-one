@@ -220,6 +220,102 @@ CTEM_BASELINES: tuple[Baseline, ...] = (
     _b("investment_case_written", "Control investment case written", "Risk", "Risk manager", 45, 90, 180, 15),
 )
 
+#: The catalog units a CTEM case of each trigger path goes through, from triage to the decision (#3251).
+#: A case taken to a decision replaces their sum: low, likely, high and review each added up.
+CTEM_CASE_STEPS: dict[str, tuple[str, ...]] = {
+    "new_vulnerability": (
+        "threat_report_triaged",
+        "cve_assessed",
+        "exploitability_validated",
+        "remediation_ticket_drafted",
+        "retest_cycle",
+    ),
+    "relevant_threat": (
+        "threat_report_triaged",
+        "ttp_extraction",
+        "simulation_result_analysed",
+        "exploitability_validated",
+        "remediation_ticket_drafted",
+    ),
+    "code_flaw": ("exploitability_validated", "exposure_prioritized", "remediation_ticket_drafted", "retest_cycle"),
+    "proven_exploitable": (
+        "simulation_result_analysed",
+        "exposure_prioritized",
+        "remediation_ticket_drafted",
+        "retest_cycle",
+    ),
+    "new_exposure": (
+        "exposure_inventory_refreshed",
+        "exposure_prioritized",
+        "remediation_ticket_drafted",
+        "retest_cycle",
+    ),
+    "stale_asset": ("exposure_inventory_refreshed", "ctem_scope_reviewed", "remediation_ticket_drafted"),
+    "surface_drift": (
+        "exposure_inventory_refreshed",
+        "exposure_prioritized",
+        "remediation_ticket_drafted",
+        "validation_reviewed",
+    ),
+    "mitigation_regression": (
+        "simulation_result_analysed",
+        "validation_reviewed",
+        "remediation_ticket_drafted",
+        "retest_cycle",
+    ),
+    "control_decay": ("validation_reviewed", "mobilization_plan", "remediation_ticket_drafted", "retest_cycle"),
+    "credential_leak": ("ioc_batch_enriched", "exposure_prioritized", "remediation_ticket_drafted", "retest_cycle"),
+    "third_party_event": (
+        "threat_report_triaged",
+        "ctem_scope_reviewed",
+        "mobilization_plan",
+        "remediation_ticket_drafted",
+    ),
+    "blind_spot": ("validation_reviewed", "detection_rule_written", "remediation_ticket_drafted"),
+}
+
+#: The case type as the unit name says it, when it differs from the trigger path's words.
+_CASE_TYPE_NAMES: dict[str, str] = {"new_vulnerability": "Vulnerability", "relevant_threat": "Threat"}
+
+#: Unit of a CTEM case taken to a decision whose trigger path has no unit of its own (#3251).
+CTEM_CASE_UNIT = "ctem_case_decided"
+
+
+def ctem_case_unit(trigger_path: str | None) -> str:
+    """The unit a CTEM case of *trigger_path* counts under once decided (#3251)."""
+    return f"{CTEM_CASE_UNIT}_{trigger_path}" if trigger_path in CTEM_CASE_STEPS else CTEM_CASE_UNIT
+
+
+def _case_baseline(unit: str, name: str, steps: tuple[str, ...]) -> Baseline:
+    by_unit = {b.unit: b for b in CTEM_BASELINES}
+    rows = [by_unit[s] for s in steps]
+    return _b(
+        unit,
+        name,
+        "CTEM loop",
+        "Exposure analyst",
+        sum(r.manual_min_low for r in rows),
+        sum(r.manual_min_likely for r in rows),
+        sum(r.manual_min_high for r in rows),
+        sum(r.review_min for r in rows),
+        minutes_source="Sum of the catalog units the case goes through (" + ", ".join(steps) + "); " + _ASSUMED,
+    )
+
+
+#: One unit per CTEM case type taken to a decision (#3251), counted by the CTEM loop fleet.
+CTEM_CASE_BASELINES: tuple[Baseline, ...] = (
+    *(
+        _case_baseline(
+            ctem_case_unit(path),
+            f"{_CASE_TYPE_NAMES.get(path, path.replace('_', ' ').capitalize())} case taken to a decision",
+            steps,
+        )
+        for path, steps in CTEM_CASE_STEPS.items()
+    ),
+    _case_baseline(CTEM_CASE_UNIT, "CTEM case taken to a decision (other type)", CTEM_CASE_STEPS["new_vulnerability"]),
+)
+CTEM_BASELINES = CTEM_BASELINES + CTEM_CASE_BASELINES
+
 # ── Corporate catalog: Copilot mode's built-ins (mode split S1, issue #9550) ──
 #
 # Analyst item research:corporate-roi-baselines, 7 Nov 2026. Minutes are desk
