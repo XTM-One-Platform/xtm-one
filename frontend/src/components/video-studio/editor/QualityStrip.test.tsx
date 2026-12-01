@@ -114,4 +114,50 @@ describe("QualityStrip", () => {
     fireEvent.click(button);
     expect(fix).not.toHaveBeenCalled();
   });
+
+  // Issue #3357: a pace advisory kept on purpose is dismissed; a finding that holds the render never is.
+  const LONG_TAKE: VideoQualityFinding = {
+    ...SHOT_FAILED,
+    scene_id: "take",
+    scene_type: "recording",
+    kind: "pace",
+    severity: "advisory",
+    message: "it lasts 52.0 s, over 45 s: say less over it, or keep it as one take (dismiss this advisory)",
+  };
+
+  it("offers Dismiss on a pace advisory and never on a finding that holds the render", () => {
+    const dismiss = vi.fn();
+    renderWithProviders(
+      <QualityStrip report={report({ findings: [SHOT_FAILED, LONG_TAKE] })} onOpenScene={() => undefined} onDismiss={dismiss} />,
+    );
+    fireEvent.click(screen.getByText("Quality check: 2 things the audience would see"));
+    const buttons = screen.getAllByTestId("video.editor.quality.dismiss");
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(dismiss).toHaveBeenCalledWith(LONG_TAKE);
+  });
+
+  it("leaves a dismissed advisory out of the strip and of the primed fix", () => {
+    const fix = vi.fn();
+    renderWithProviders(
+      <QualityStrip
+        report={report({ findings: [SHOT_FAILED, LONG_TAKE] })}
+        onOpenScene={() => undefined}
+        onFixWithAssistant={fix}
+        onDismiss={() => undefined}
+        isDismissed={(finding) => finding.scene_id === "take"}
+      />,
+    );
+    fireEvent.click(screen.getByText("Quality check: 1 thing the audience would see"));
+    expect(screen.queryByText(/over 45 s/)).toBeNull();
+    fireEvent.click(screen.getByTestId("video.editor.quality.fix"));
+    expect(fix.mock.calls[0][0]).not.toContain("over 45 s");
+  });
+
+  it("shows nothing once every finding is a dismissed advisory", () => {
+    renderWithProviders(
+      <QualityStrip report={report({ findings: [LONG_TAKE] })} onOpenScene={() => undefined} isDismissed={() => true} />,
+    );
+    expect(screen.queryByTestId("video.editor.quality")).toBeNull();
+  });
 });

@@ -144,7 +144,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 495,450 for the CTEM administrator functions of the ctem group (#2830: purge read
 #: and start, a pass now, evaluate, counts, and the reason_code filter of list_ctem_signals,
 #: +2,115, opt-in on the agent, total 495,389 on 28 Nov 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 495_450
+#: Raised to 495,500 for the video spec's quality field on create_video (#3357: dismissed advisories and the
+#: longest scene, +138, total 495,484 on 1 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 495_500
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -182,7 +184,8 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # send_decision_card (#1156: 39,107 on 22 Nov 2026); 39,450 with list_my_notifications
     # (#2198: 39,401 on 25 Nov 2026).
     "coordination": 39_450,
-    "video_studio": 89_500,
+    # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026).
+    "video_studio": 89_700,
 }
 
 #: Where the readout keeps the baseline it measures the delta against,

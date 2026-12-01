@@ -2787,6 +2787,34 @@ class TemplateScenes(_Strict):
 #: What a video reference is a picture of: a recurring prop or character its AI shots must keep.
 REFERENCE_KINDS = ("prop", "character")
 
+#: The quality findings an author may dismiss (``quality.dismissed``): advice only, never a finding the audience
+#: would see go wrong (``dense``, ``overloaded``), which no dismissal hides (``quality_dismiss``, issue #3357).
+DISMISSIBLE_FINDING_KINDS = ("pace", "demo_narration", "demo_camera", "demo_speed")
+MAX_DISMISSED_FINDINGS = 200
+
+
+class DismissedFinding(_Strict):
+    """An advisory its author saw and keeps on purpose: ``{kind: pace, scene_id: s07}``.
+
+    ``signature`` is written by the save (``quality_dismiss.stamp``): what the scene's take, trims and narration
+    were when it was dismissed. A scene changed since makes the advisory count again.
+    """
+
+    kind: Literal["pace", "demo_narration", "demo_camera", "demo_speed"]
+    scene_id: str = Field(pattern=SCENE_ID_PATTERN)
+    signature: str | None = Field(None, max_length=64)
+
+
+class QualitySettings(_Strict):
+    """``quality``: what the author decided about the save's quality check."""
+
+    #: The advisories dismissed (:class:`DismissedFinding`): left out of the strip, the save's answer and the
+    #: primed fix prompt while their scene is unchanged.
+    dismissed: list[DismissedFinding] = Field(default_factory=list, max_length=MAX_DISMISSED_FINDINGS)
+    #: The longest a scene runs before the pace advisory names it; unset, 45 s for a demo (mostly recordings),
+    #: 20 s otherwise (``pace.longest_scene_bound``).
+    longest_scene_seconds: float | None = Field(None, ge=5.0, le=600.0)
+
 
 class VideoReference(_Strict):
     """A recurring prop or character of the video, as a picture: what its AI shots are held to.
@@ -2847,6 +2875,8 @@ class VideoSpec(_Strict):
     #: The recurring props and characters its AI shots must keep (:class:`VideoReference`): a clip scene names
     #: those it is held to in ``consistency``.
     references: list[VideoReference] = Field(default_factory=list, max_length=MAX_REFERENCES)
+    #: The author's decisions on the quality check (:class:`QualitySettings`): advisories dismissed, the longest scene.
+    quality: QualitySettings | None = None
 
     @field_validator("template_id")
     @classmethod

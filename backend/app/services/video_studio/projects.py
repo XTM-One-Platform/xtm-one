@@ -1022,6 +1022,10 @@ async def save_spec(
     with *via* and the *summary* lines of the edit.
     """
     authored = templates.keep_look(authored_spec(raw), project.spec if project is not None else None)
+    # Each advisory dismissed is signed with its scene as it is, so a change to that scene brings it back (#3357).
+    from app.services.video_studio import quality_dismiss
+
+    authored = quality_dismiss.stamp(authored, project.spec if project is not None else None)
     # Every video narrates with the platform's speech model and one of its voices (#3006).
     from app.services.video_studio import voice as voice_providers
 

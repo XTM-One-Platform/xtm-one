@@ -1471,6 +1471,7 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     Each finding names the scene and the change that fixes it.
     """
     from app.services.video_studio.frame_freeze import FROZEN_SECONDS
+    from app.services.video_studio.quality_dismiss import Dismissed
     from app.services.video_studio.spec import design_size
     from app.services.video_studio.timeline import narration_speed
 
@@ -1478,6 +1479,8 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     planned_at = {scene.get("id"): index for index, scene in enumerate(scenes.planned)}
     frame = design_size(spec.format.aspect_ratio)
     findings: list[QualityFinding] = []
+    # The advisories the author dismissed, their scene unchanged since (issue #3357): never a dense or overloaded one.
+    dismissed = Dismissed(authored)
 
     def add(
         scene_id: str | None,
@@ -1489,7 +1492,7 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         insert: str | None = None,
         data: dict | None = None,
     ) -> None:
-        if scene_id in planned_at:
+        if scene_id in planned_at and not dismissed.hides(scene_id, kind, severity):
             findings.append(
                 scenes.finding(
                     planned_at[scene_id], kind, severity, message, content=True, clip_id=clip_id, insert=insert, data=data

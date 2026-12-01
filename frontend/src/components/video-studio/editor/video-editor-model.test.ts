@@ -30,8 +30,10 @@ import {
 import {
   bedStep,
   blankScene,
+  canDismiss,
   coverRect,
   customizeBookend,
+  dismissFinding,
   duckGainAt,
   duplicateScene,
   ensureSceneIds,
@@ -44,6 +46,7 @@ import {
   holdMedia,
   holdsForBed,
   insertPlane,
+  isDismissPending,
   mapTime,
   mergePatch,
   motionCompositionPatch,
@@ -472,4 +475,19 @@ test("a clip scene's sound choice is explained only when the scene left it to th
   assert.equal(sceneSoundReason({ plays: false, reason: "silent" }), "silent");
   assert.equal(sceneSoundReason({ plays: true, reason: "scene" }), null);
   assert.equal(sceneSoundReason(undefined), null);
+});
+
+test("a pace advisory dismissed is written once into quality.dismissed, a dense finding is never dismissible", () => {
+  const base = spec();
+  assert.equal(canDismiss({ kind: "pace", severity: "advisory", scene_id: "a" }), true);
+  assert.equal(canDismiss({ kind: "pace", severity: "dense", scene_id: "a" }), false);
+  assert.equal(canDismiss({ kind: "text_overlap", severity: "advisory", scene_id: "a" }), false);
+  const once = dismissFinding(base, "pace", "a");
+  assert.deepEqual(once.quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+  assert.equal(isDismissPending(once, "pace", "a"), true);
+  assert.equal(dismissFinding(once, "pace", "a"), once);
+  // A signed entry whose scene changed since is dismissed again, unsigned, for the save to sign anew.
+  const signed: EditorSpec = { ...base, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "abc" }] } };
+  assert.equal(isDismissPending(signed, "pace", "a"), false);
+  assert.deepEqual(dismissFinding(signed, "pace", "a").quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
 });

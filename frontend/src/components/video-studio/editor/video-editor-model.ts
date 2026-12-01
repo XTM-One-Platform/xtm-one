@@ -539,6 +539,42 @@ export function videoMedia(spec: EditorSpec | null | undefined): { takes: Set<st
   return { takes, clips };
 }
 
+// ── Quality advisories dismissed ──────────────────────────────────────────
+
+/** The advisories an author may dismiss (`spec.DISMISSIBLE_FINDING_KINDS`): advice, never a finding that holds the render. */
+const DISMISSIBLE_FINDING_KINDS: readonly string[] = ["pace", "demo_narration", "demo_camera", "demo_speed"];
+
+interface DismissedFinding {
+  kind: string;
+  scene_id: string;
+  signature?: string;
+}
+
+function dismissedOf(spec: EditorSpec): DismissedFinding[] {
+  const quality = spec.quality as { dismissed?: DismissedFinding[] } | undefined;
+  return Array.isArray(quality?.dismissed) ? quality.dismissed : [];
+}
+
+/** Whether a finding of this kind and severity offers a dismiss: an advisory of a dismissible kind on a scene. */
+export function canDismiss(finding: { kind: string; severity: string; scene_id: string | null }): boolean {
+  return finding.severity === "advisory" && !!finding.scene_id && DISMISSIBLE_FINDING_KINDS.includes(finding.kind);
+}
+
+/** Whether the draft dismissed this advisory since the last save: unsigned, the check has not read it yet, so the
+ * strip hides it now. A signed one is the check's to say: the advisory it shows came back with a changed scene. */
+export function isDismissPending(spec: EditorSpec, kind: string, sceneId: string | null): boolean {
+  return !!sceneId && dismissedOf(spec).some((entry) => entry.kind === kind && entry.scene_id === sceneId && !entry.signature);
+}
+
+/** The spec with this advisory dismissed (`quality.dismissed`, issue #3357): a signed entry a changed scene outlived
+ * is dismissed again unsigned; the spec itself when it already is pending. */
+export function dismissFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  if (isDismissPending(spec, kind, sceneId)) return spec;
+  const quality = (spec.quality as Record<string, unknown> | undefined) ?? {};
+  const others = dismissedOf(spec).filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return { ...spec, quality: { ...quality, dismissed: [...others, { kind, scene_id: sceneId }] } };
+}
+
 // ── Undo / redo ───────────────────────────────────────────────────────────
 
 export interface History<T> {

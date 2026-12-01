@@ -27,9 +27,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * check is switched off; without a browser on the server, only the pictures'
  * and the sound's findings. `Fix with my assistant` hands the findings
  * to the studio rail as a primed message, like the deck's layout check.
+ * An advisory of a pace or demo kind can be dismissed (`Dismiss`): seen and
+ * kept on purpose, it leaves the strip and the primed message, and the save
+ * signs it so the check says it again once its scene changes (issue #3357).
  */
 import { useState } from "react";
-import { ChevronDown, ScanEye, Sparkles } from "lucide-react";
+import { ChevronDown, ScanEye, Sparkles, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
@@ -37,6 +40,8 @@ import { useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { VideoQualityFinding, VideoQualityReport } from "@/types";
+
+import { canDismiss } from "./video-editor-model";
 
 /** @i18n-keys */
 const SEVERITY_LABELS = { overloaded: "Unreadable", dense: "Hard to read", advisory: "Could be better" } as const;
@@ -66,17 +71,23 @@ export function QualityStrip({
   report,
   onOpenScene,
   onFixWithAssistant,
+  onDismiss,
+  isDismissed,
 }: {
   report: VideoQualityReport | undefined;
   onOpenScene: (sceneId: string) => void;
   /** Open the studio rail with this message in its composer (editors only). Absent: no button. */
   onFixWithAssistant?: (message: string) => void;
+  /** Dismiss an advisory (editors only): written into the draft's `quality.dismissed`. Absent: no action. */
+  onDismiss?: (finding: VideoQualityFinding) => void;
+  /** Whether the draft already dismissed this finding: left out until the next check. */
+  isDismissed?: (finding: VideoQualityFinding) => boolean;
 }) {
   const { t_i18n } = useFormatter();
   const aiOffReason = useAiDisabledReason();
   const [open, setOpen] = useState(false);
   // A report whose layout was not measured still carries the pictures' and the sound's findings.
-  const findings = report ? report.findings : [];
+  const findings = (report ? report.findings : []).filter((f) => !(isDismissed && canDismiss(f) && isDismissed(f)));
   if (!findings.length) return null;
   const blocking = findings.some((f) => f.severity !== "advisory");
   return (
@@ -126,6 +137,7 @@ export function QualityStrip({
               <FindingRow
                 finding={finding}
                 onOpenScene={onOpenScene}
+                onDismiss={onDismiss && canDismiss(finding) ? () => onDismiss(finding) : undefined}
                 label={t_i18n((finding.group === "content" ? CONTENT_SEVERITY_LABELS : SEVERITY_LABELS)[finding.severity])}
               />
             </li>
@@ -140,10 +152,13 @@ function FindingRow({
   finding,
   label,
   onOpenScene,
+  onDismiss,
 }: {
   finding: VideoQualityFinding;
   label: string;
   onOpenScene: (sceneId: string) => void;
+  /** Present on a dismissible advisory: the row's `Dismiss` action. */
+  onDismiss?: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const where =
@@ -151,11 +166,12 @@ function FindingRow({
       ? t_i18n("Template scene")
       : t_i18n("Scene {n}", { n: finding.scene_index + 1 });
   return (
+    <div className="flex items-start gap-1">
     <button
       type="button"
       disabled={!finding.scene_id}
       onClick={() => finding.scene_id && onOpenScene(finding.scene_id)}
-      className="flex w-full items-start gap-2 rounded-sm px-1 py-0.5 text-left hover:bg-elevation-hover disabled:cursor-default"
+      className="flex min-w-0 flex-1 items-start gap-2 rounded-sm px-1 py-0.5 text-left hover:bg-elevation-hover disabled:cursor-default"
     >
       <span
         className={cn(
@@ -170,5 +186,20 @@ function FindingRow({
         {finding.label ? <span className="text-default-secondary"> - {finding.label}</span> : null}: {finding.message}
       </span>
     </button>
+    {onDismiss && (
+      <Tip content={t_i18n("Keep this scene as it is: the check says it again once the scene changes")}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-5 shrink-0 gap-1 px-1.5 text-[10px] text-default-secondary"
+          onClick={onDismiss}
+          data-testid="video.editor.quality.dismiss"
+        >
+          <X className="h-3 w-3" />
+          {t_i18n("Dismiss")}
+        </Button>
+      </Tip>
+    )}
+    </div>
   );
 }
