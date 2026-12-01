@@ -2555,7 +2555,11 @@ async def _check_mix(checks: render_checks.Checks, mix: MixInputs) -> None:
             if spans:
                 samples = audio_qc._from_f32(await encoder.decode_mono(mix.stem.path, rate=audio_qc.ANALYSIS_RATE))
                 texts = {line.scene_id: line.text for line in mix.media.lines}
-                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds)
+                # A scene said in cues is paced cue by cue, the silence laid between its cues left out (#3387).
+                cued = {
+                    sid: cues for sid, cues in (getattr(mix.plan, "narration_cues", None) or {}).items() if sid in spans
+                }
+                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds, cues=cued)
         music_end = loop = None
         if mix.music is not None and mix.bed_blocks:
             gain = 20.0 * math.log10(mix.music.volume) if mix.music.volume > 0 else -120.0

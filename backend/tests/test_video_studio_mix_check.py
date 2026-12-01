@@ -199,6 +199,67 @@ def test_the_pace_is_read_on_the_voiced_seconds_of_the_stem():
     assert pace.voiced[0] == pytest.approx(2.0, abs=0.06) and pace.speed == 1.0
 
 
+def _cued_stem(rate: int, length: float, voiced: list[tuple[float, float]]) -> np.ndarray:
+    t = np.arange(round(rate * length)) / rate
+    stem = np.zeros_like(t, dtype=np.float32)
+    for a, b in voiced:
+        on = (t >= a) & (t < b)
+        stem[on] = (0.3 * np.sin(2 * np.pi * 220 * t[on])).astype(np.float32)
+    return stem
+
+
+def _placed(text: str, start: float, end: float):
+    from app.services.video_studio.narration_cues import PlacedCue
+
+    return PlacedCue(0, text, None, start, start, end)
+
+
+_TEN = "one two three four five six seven eight nine ten"
+
+
+def test_a_scene_said_in_spaced_cues_is_paced_cue_by_cue_without_the_silence_between_them():
+    # #3387: 4 cues of 10 words, each said in 3.6 s (about 167 wpm), laid 15 s apart over a 70 s scene.
+    rate = 16000
+    starts = [2.0, 17.0, 32.0, 47.0]
+    stem = _cued_stem(rate, 70.0, [(s, s + 3.6) for s in starts])
+    cues = [_placed(_TEN, s, s + 3.6) for s in starts]
+    [pace] = mix_check.narration_pace(
+        stem, rate, {"demo": (2.0, 50.6)}, {"demo": " ".join([_TEN] * 4)}, {}, cues={"demo": cues}
+    )
+    assert [cue.number for cue in pace.cues] == [1, 2, 3, 4]
+    assert all(cue.wpm == pytest.approx(166.7, abs=4.0) for cue in pace.cues)
+    assert pace.seconds == pytest.approx(14.4, abs=0.3) and pace.wpm == pytest.approx(166.7, abs=4.0)
+    report = mix_check.analyse(
+        _blocks(lambda _t: -16.0, 70.0), duration=70.0, scenes=[("demo", 0.0, 70.0)], paces=[pace]
+    )
+    assert not {"pace_slow", "pace_fast"} & set(_codes(report))
+    [row] = report.scenes
+    assert [c["cue"] for c in row["cues"]] == [1, 2, 3, 4]
+    # Read the old way, first to last voiced run, the same take was 40 words in 48.6 s: a false slow pace.
+    [whole] = mix_check.narration_pace(stem, rate, {"demo": (2.0, 50.6)}, {"demo": " ".join([_TEN] * 4)}, {})
+    assert whole.wpm < mix_check.SLOW_WPM and whole.cues == ()
+
+
+def test_a_slow_cue_still_warns_and_names_the_cue():
+    rate = 16000
+    # Cue 3 says its 10 words in 7 s (about 86 wpm); the others at a normal pace.
+    said = [(2.0, 5.6), (17.0, 20.6), (32.0, 39.0), (47.0, 50.6)]
+    stem = _cued_stem(rate, 70.0, said)
+    cues = [_placed(_TEN, a, b) for a, b in said]
+    [pace] = mix_check.narration_pace(
+        stem, rate, {"demo": (2.0, 50.6)}, {"demo": " ".join([_TEN] * 4)}, {"demo": 0.6}, cues={"demo": cues}
+    )
+    report = mix_check.analyse(
+        _blocks(lambda _t: -16.0, 70.0), duration=70.0, scenes=[("demo", 0.0, 70.0)], paces=[pace]
+    )
+    [slow] = [p for p in report.problems if p.code == "pace_slow"]
+    assert slow.scene_id == "demo" and slow.at == pytest.approx(32.0, abs=0.06)
+    assert slow.message.startswith(
+        "cue 3 of the narration is read at 86 words a minute (10 words in 7.0 s at speed 0.6)"
+    )
+    assert "under 110" in slow.message and "tighten the cue" in slow.message
+
+
 def test_a_scene_without_words_has_no_pace():
     assert mix_check.narration_pace(np.zeros(16000, dtype=np.float32), 16000, {"a": (0.0, 1.0)}, {"a": ""}, {}) == []
 
