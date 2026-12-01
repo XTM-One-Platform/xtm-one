@@ -205,11 +205,12 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "shared_group_permissions": "Paired with shared_group_ids.",
         "shared_user_ids": "Sharing grants are re-granted deliberately, never inherited.",
         "shared_user_permissions": "Paired with shared_user_ids.",
-        "integration_lending": (
-            "The source owner's choice to lend their personal integrations to the "
-            "people the agent is shared with; the copy is private to its creator, "
-            "who lends their own deliberately (#8824)."
+        "integration_withholding": (
+            "The source owner's choice to withhold their personal integrations from "
+            "the people the agent is shared with; the copy is private to its creator, "
+            "who decides about their own."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read.",
         "access_restricted": (
             "Only meaningful on a company-managed agent, which a copy never is."
         ),
@@ -469,10 +470,11 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "integration_bindings, which do not travel: an imported agent has no "
             "bound integration for it to narrow."
         ),
-        "integration_lending": (
+        "integration_withholding": (
             "Integration UUIDs and a user id of the source instance, and the "
-            "exporting owner's grant: never travels (#8824)."
+            "exporting owner's choice: never travels."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read: never travels.",
         "integration_signatures": (
             "Keyed by integration UUIDs of the source instance, like "
             "integration_bindings: each binding of the imported agent inherits "
@@ -844,10 +846,11 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "refused unless the installer may use it. Any other integration "
             "of the source never travels."
         ),
-        "integration_lending": (
-            "The publisher's lending of their own integrations to the people "
-            "the agent is shared with: never the installer's grant (#8824)."
+        "integration_withholding": (
+            "The publisher's withholding of their own integrations from the people "
+            "the agent is shared with: never the installer's choice."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read: never travels.",
         "integration_read_only": (
             "Re-keyed with integration_bindings (``carried_read_only``): "
             "a kept binding stays read-only, and the installer's choice for a "

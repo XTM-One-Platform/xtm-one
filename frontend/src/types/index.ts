@@ -1244,13 +1244,14 @@ export type ResourceExposurePathKind = ExposurePathKind | "prompt" | "custom_too
 
 type ResourceExposureNote =
   | "chat_uses_own_integration"
+  | "withheld_through_agent"
   | "variable_resolves_for_viewers_and_runs"
   | "account_not_shared"
   | "share_consent_refused"
   | "owner_lost_access"
   | "per_user_resolves_to_acting_user";
 
-type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource";
+type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource" | "withhold_through_agent";
 
 export interface ResourceAudience extends ExposureAudience {
   a2a_partners: boolean;
@@ -2211,10 +2212,14 @@ export interface Agent {
   can_view_chats?: boolean;
   tags: string[];
   integration_bindings: Record<string, string[]> | null;
-  /** The owner's personal integrations lent through this agent to the people
-   *  it is shared with (their chats with it only); null lends nothing.
-   *  Written with `lent_integration_ids` on PUT /agents/{id}, owner only. */
-  integration_lending?: { integration_ids: string[]; set_by: string; set_at: string } | null;
+  /** The owner's personal integrations this agent withholds from the people
+   *  it is shared with; it lends every other one it binds, on every path.
+   *  null withholds nothing. Written with `withheld_integration_ids` on
+   *  PUT /agents/{id}; lending one again is the owner's alone. */
+  integration_withholding?: { integration_ids: string[]; set_by: string | null; set_at: string } | null;
+  /** What it lends the requesting viewer in a chat ({id, provider}, never the
+   *  name): sent by GET /agents/{id}; the chat picker lists it. */
+  lent_integrations?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */
@@ -12858,7 +12863,8 @@ export type NotificationKind =
   | "run_action_request"
   | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
-  | "dashboard_alert";
+  | "dashboard_alert"
+  | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */
 export interface NotificationItem {

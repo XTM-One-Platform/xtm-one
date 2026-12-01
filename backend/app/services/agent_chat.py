@@ -751,12 +751,12 @@ async def _load_pipeline_tool_unbound(
 
         # The pinned integration is the agent's own binding: the owner, and
         # everyone the agent is shared with, load it as bound (sharing an agent
-        # lends what it binds; maintainer decision of 2026-09-27, #2568). Anyone
-        # else - an administrator evaluating an agent nobody shared with them
-        # (#683) - loads it only when they may use it as a direct binding
-        # (visible to them, or lent by the agent); otherwise the fallback below
-        # picks one of theirs.
-        from app.services.integration_credentials import normalize_acting_user_id
+        # lends what it binds), unless the owner withholds it. Anyone else -
+        # an administrator evaluating an agent nobody shared with them - and a
+        # withheld pin load it only when the person may use it as a direct
+        # binding (visible to them, or lent by the agent); otherwise the
+        # fallback below picks one of theirs.
+        from app.services.integration_credentials import normalize_acting_user_id, withheld_integration_ids
 
         _acting = normalize_acting_user_id(user_id)
         _owner = normalize_acting_user_id(getattr(agent, "user_id", None))
@@ -765,9 +765,11 @@ async def _load_pipeline_tool_unbound(
             from app.api.v1.helpers import get_user_group_ids
 
             _acting_groups = await get_user_group_ids(db, _acting)
-            _shared_pin = _agent_shared_with(agent, _acting, _acting_groups)
+            _shared_pin = _agent_shared_with(agent, _acting, _acting_groups) and str(
+                integ.id
+            ) not in withheld_integration_ids(agent)
             if not _shared_pin:
-                from app.services.integration_credentials import lent_integration_ids
+                from app.services.integration_credentials import lent_ids_for
                 from app.services.integration_tools import shadow_invisible_bindings
 
                 _pinned = {provider: str(integ.id)}
@@ -777,7 +779,7 @@ async def _load_pipeline_tool_unbound(
                     {},
                     acting_user_id=str(_acting),
                     user_group_ids=_acting_groups,
-                    lent_ids=lent_integration_ids(agent),
+                    lent_ids=await lent_ids_for(db, agent, _acting, _acting_groups),
                     lent_owner_id=_owner,
                 )
                 if not _pinned:
@@ -887,8 +889,7 @@ async def _load_pipeline_tool_unbound(
                 reason=(
                     "the pipeline tool ref's pinned integration, for the owner's own run"
                     if _owner_run_pin
-                    else "the pipeline tool ref's pinned integration, lent with the agent shared with the person "
-                    "(maintainer decision of 2026-09-27)"
+                    else "the pipeline tool ref's pinned integration, lent with the agent shared with the person"
                     if _shared_pin
                     else "the pinned integration the person may use, else one picked through template_candidate_filter"
                 ),
@@ -5520,7 +5521,7 @@ async def run_agent_chat(
         # restricted to what the chatting user may see and use.
         if session_integration_ids is not None and not is_anonymous_user:
             from app.services.integration_credentials import (
-                lent_integration_ids,
+                lent_ids_for,
                 resolve_session_integration_bindings,
                 session_integrations_withheld,
             )
@@ -5530,7 +5531,7 @@ async def run_agent_chat(
                 user_id,
                 session_integration_ids,
                 refused=_unshared_oauth_bindings,
-                lent_ids=lent_integration_ids(agent),
+                lent_ids=await lent_ids_for(db, agent, user_id),
                 lent_owner_id=agent.user_id,
                 # A company-managed agent uses company-managed integrations
                 # only, in every run type: a person's own integration named in

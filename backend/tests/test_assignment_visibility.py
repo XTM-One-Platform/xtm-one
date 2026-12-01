@@ -540,7 +540,12 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("services/integration_credentials.py", "lendable_integration_ids"): (
         "the agent owner's own personal rows the agent binds (user_id is the owner), "
-        "what integration_lending='true' lends; lists nothing to a caller (#2719)"
+        "what the agent lends unless withheld; lists nothing to a caller (#2719)"
+    ),
+    ("services/integration_credentials.py", "lent_integrations_for"): (
+        "the agent owner's own personal rows the agent lends a viewer it is shared with "
+        "(user_id is the owner), named to that viewer's chat picker by id and provider; "
+        "lists nothing to a caller without an account"
     ),
     ("services/fleet_health_signals.py", "_lending_findings"): (
         "which bound rows a shared member's owner could lend (personal, owned by the "

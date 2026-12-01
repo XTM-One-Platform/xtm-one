@@ -1,11 +1,12 @@
-"""Integration lending from the agent tools (#2719).
+"""Integration lending from the agent tools.
 
-The owner's switch "Use my integrations through this agent"
-(``Agent.integration_lending``, #8824) is set by ``update_agent`` /
-``create_agent`` (``integration_lending``), read by ``get_agent`` and
-``list_agents``, and reported by ``get_fleet_health``
-(``shared_agent_without_lending``). A consulted, delegated or transferred run
-resolves the called agent's bindings with the called agent's own lending.
+Sharing an agent lends its owner's personal integrations it binds unless the
+owner withholds them (``Agent.integration_withholding``): ``update_agent`` /
+``create_agent`` set it (``integration_lending``: 'false' withholds them all,
+'true' none), ``get_agent`` and ``list_agents`` read it, and
+``get_fleet_health`` reports a withheld one (``shared_agent_without_lending``).
+A consulted, delegated or transferred run resolves the called agent's
+bindings with the called agent's own lending.
 """
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ import pytest
 from app.services import fleet_health_signals as signals
 from app.services.builtin_tools import agent_builder
 from app.services.integration_credentials import (
-    LENT_INTEGRATION_NOT_OWNED_DETAIL,
     PER_USER_CREDENTIAL_MODE,
+    WITHHELD_INTEGRATION_RELEND_DETAIL,
     lendable_integration_ids,
 )
 
@@ -50,19 +51,19 @@ class _SequencedDB:
         return _Result(self._answers.pop(0) if self._answers else [])
 
 
-def _agent(owner, bindings, lending=None, **extra):
+def _agent(owner, bindings, withholding=None, **extra):
     return SimpleNamespace(
         id=uuid.uuid4(),
         user_id=owner,
         integration_bindings=bindings,
-        integration_lending=lending,
+        integration_withholding=withholding,
         shared_group_ids=extra.get("groups"),
         shared_user_ids=extra.get("people"),
         is_company_managed=extra.get("company", False),
     )
 
 
-# ── What 'true' lends ─────────────────────────────────────────────────────
+# ── What 'false' withholds ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -86,81 +87,85 @@ async def test_lendable_ids_of_an_agent_without_bindings_read_nothing():
 
 
 @pytest.mark.asyncio
-async def test_true_lends_every_lendable_binding_with_its_audit_trail():
+async def test_false_withholds_every_lendable_binding_with_its_audit_trail():
     owner = uuid.uuid4()
     mine = uuid.uuid4()
     agent = _agent(owner, {"grafana": [str(mine)]})
-    # 1: lendable rows; 2: the ownership check of checked_integration_lending.
-    db = _SequencedDB([(mine, "shared")], [mine])
+    db = _SequencedDB([(mine, "shared")])
 
-    error = await agent_builder._apply_integration_lending(db, agent, owner, "true", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(db, agent, owner, "false")
 
     assert error is None
-    assert agent.integration_lending["integration_ids"] == [str(mine)]
-    assert agent.integration_lending["set_by"] == str(owner)
-    assert agent.integration_lending["set_at"]
+    assert agent.integration_withholding["integration_ids"] == [str(mine)]
+    assert agent.integration_withholding["set_by"] == str(owner)
+    assert agent.integration_withholding["set_at"]
 
 
 @pytest.mark.asyncio
-async def test_a_non_owner_is_refused_and_nothing_is_written():
+async def test_an_editor_may_withhold():
     owner, editor = uuid.uuid4(), uuid.uuid4()
-    agent = _agent(owner, {"grafana": [str(uuid.uuid4())]})
-    db = _SequencedDB()
-
-    error = await agent_builder._apply_integration_lending(db, agent, editor, "true", bindings_changed=False)
-
-    assert error == LENT_INTEGRATION_NOT_OWNED_DETAIL
-    assert agent.integration_lending is None
-    assert db.calls == 0
-
-
-@pytest.mark.asyncio
-async def test_false_stops_lending():
-    owner = uuid.uuid4()
-    lent = str(uuid.uuid4())
-    agent = _agent(owner, {"grafana": [lent]}, {"integration_ids": [lent], "set_by": str(owner)})
+    mine = uuid.uuid4()
+    agent = _agent(owner, {"grafana": [str(mine)]})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB(), agent, owner, "false", bindings_changed=False
+        _SequencedDB([(mine, "shared")]), agent, editor, "false"
     )
 
-    assert error is None and agent.integration_lending is None
+    assert error is None
+    assert agent.integration_withholding["set_by"] == str(editor)
 
 
 @pytest.mark.asyncio
-async def test_blank_leaves_lending_unchanged():
+async def test_true_lends_again_for_the_owner_only():
+    owner, editor = uuid.uuid4(), uuid.uuid4()
+    held = str(uuid.uuid4())
+    stored = {"integration_ids": [held], "set_by": str(owner), "set_at": "2026-11-27T00:00:00+00:00"}
+    agent = _agent(owner, {"grafana": [held]}, dict(stored))
+
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, editor, "true")
+    assert error == WITHHELD_INTEGRATION_RELEND_DETAIL
+    assert agent.integration_withholding == stored
+
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "true")
+    assert error is None and agent.integration_withholding is None
+
+
+@pytest.mark.asyncio
+async def test_blank_leaves_withholding_unchanged():
     owner = uuid.uuid4()
-    lent = str(uuid.uuid4())
-    stored = {"integration_ids": [lent], "set_by": str(owner), "set_at": "2026-11-27T00:00:00+00:00"}
-    agent = _agent(owner, {"grafana": [lent]}, dict(stored))
+    held = str(uuid.uuid4())
+    stored = {"integration_ids": [held], "set_by": str(owner), "set_at": "2026-11-27T00:00:00+00:00"}
+    agent = _agent(owner, {"grafana": [held]}, dict(stored))
 
-    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "", bindings_changed=False)
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "")
 
-    assert error is None and agent.integration_lending == stored
+    assert error is None and agent.integration_withholding == stored
 
 
 @pytest.mark.asyncio
-async def test_a_binding_change_keeps_only_the_lent_ids_still_bound():
+async def test_a_binding_change_keeps_every_withheld_id():
+    """An id stays withheld when its binding goes: rebinding it never lends it."""
     owner = uuid.uuid4()
     kept, gone = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = _agent(owner, {"grafana": [kept]}, {"integration_ids": [kept, gone], "set_by": str(owner)})
+    stored = {"integration_ids": [kept, gone], "set_by": str(owner)}
+    agent = _agent(owner, {"grafana": [kept]}, dict(stored))
 
-    await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "", bindings_changed=True)
+    await agent_builder._apply_integration_lending(_SequencedDB(), agent, owner, "")
 
-    assert agent.integration_lending["integration_ids"] == [kept]
+    assert agent.integration_withholding == stored
 
 
 @pytest.mark.asyncio
-async def test_true_with_nothing_lendable_is_refused():
+async def test_false_with_nothing_lendable_is_refused():
     owner = uuid.uuid4()
     agent = _agent(owner, {"grafana": [str(uuid.uuid4())]})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB([]), agent, owner, "true", bindings_changed=False
+        _SequencedDB([]), agent, owner, "false"
     )
 
-    assert error == agent_builder.INTEGRATION_LENDING_NOTHING_TO_LEND
-    assert agent.integration_lending is None
+    assert error == agent_builder.INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
+    assert agent.integration_withholding is None
 
 
 @pytest.mark.asyncio
@@ -169,7 +174,7 @@ async def test_a_value_other_than_true_or_false_is_refused():
     agent = _agent(owner, {})
 
     error = await agent_builder._apply_integration_lending(
-        _SequencedDB(), agent, owner, "maybe", bindings_changed=False
+        _SequencedDB(), agent, owner, "maybe"
     )
 
     assert error == agent_builder.INTEGRATION_LENDING_VALUE_ERROR
@@ -186,10 +191,10 @@ def test_both_tools_declare_the_field():
 
 
 @pytest.mark.asyncio
-async def test_a_shared_member_bound_to_its_owners_unlent_integration_is_a_finding():
+async def test_a_shared_member_withholding_its_owners_integration_is_a_finding():
     owner = uuid.uuid4()
     mine = uuid.uuid4()
-    member = _agent(owner, {"grafana": [str(mine)]}, groups=["g1"])
+    member = _agent(owner, {"grafana": [str(mine)]}, {"integration_ids": [str(mine)]}, groups=["g1"])
     db = _SequencedDB([member], [(mine, owner, None, None)])
 
     [finding] = await signals._lending_findings(db, [member.id])
@@ -203,7 +208,7 @@ async def test_a_shared_member_bound_to_its_owners_unlent_integration_is_a_findi
 async def test_a_lending_or_unshared_member_is_no_finding():
     owner = uuid.uuid4()
     mine = str(uuid.uuid4())
-    lending = _agent(owner, {"grafana": [mine]}, {"integration_ids": [mine]}, people=["u1"])
+    lending = _agent(owner, {"grafana": [mine]}, None, people=["u1"])
     private = _agent(owner, {"grafana": [str(uuid.uuid4())]})
     db = _SequencedDB([lending, private])
 
@@ -216,7 +221,7 @@ async def test_a_colleagues_integration_on_a_shared_member_is_no_finding():
     """Only the owner's own rows can be lent: another person's is not this finding."""
     owner = uuid.uuid4()
     theirs = uuid.uuid4()
-    member = _agent(owner, {"grafana": [str(theirs)]}, groups=["g1"])
+    member = _agent(owner, {"grafana": [str(theirs)]}, {"integration_ids": [str(theirs)]}, groups=["g1"])
     db = _SequencedDB([member], [(theirs, uuid.uuid4(), None, None)])
 
     assert await signals._lending_findings(db, [member.id]) == []
@@ -227,7 +232,7 @@ async def test_an_integration_shared_with_the_whole_audience_is_no_finding():
     """The people the member is shared with already hold the row: nothing to lend."""
     owner = uuid.uuid4()
     mine = uuid.uuid4()
-    member = _agent(owner, {"grafana": [str(mine)]}, groups=["g1"], people=["u1"])
+    member = _agent(owner, {"grafana": [str(mine)]}, {"integration_ids": [str(mine)]}, groups=["g1"], people=["u1"])
     db = _SequencedDB([member], [(mine, owner, ["g1", "g2"], ["u1"])])
 
     assert await signals._lending_findings(db, [member.id]) == []
@@ -238,7 +243,7 @@ async def test_an_integration_shared_with_part_of_the_audience_is_a_finding():
     """A person the row is not shared with still runs without it."""
     owner = uuid.uuid4()
     mine = uuid.uuid4()
-    member = _agent(owner, {"grafana": [str(mine)]}, groups=["g1"], people=["u1"])
+    member = _agent(owner, {"grafana": [str(mine)]}, {"integration_ids": [str(mine)]}, groups=["g1"], people=["u1"])
     db = _SequencedDB([member], [(mine, owner, ["g1"], None)])
 
     [finding] = await signals._lending_findings(db, [member.id])
@@ -263,7 +268,7 @@ async def test_a_consulted_agent_keeps_its_own_lent_binding_for_the_chatting_per
 
     owner, person = uuid.uuid4(), uuid.uuid4()
     grafana = str(uuid.uuid4())
-    desk = _agent(owner, {"grafana": [grafana]}, {"integration_ids": [grafana]}, groups=["g1"])
+    desk = _agent(owner, {"grafana": [grafana]}, None, groups=["g1"])
     desk.integration_template_bindings = []
     desk.name = "desk"
 
@@ -271,7 +276,7 @@ async def test_a_consulted_agent_keeps_its_own_lent_binding_for_the_chatting_per
         return None
 
     async def _groups(*_a, **_k):
-        return []
+        return ["g1"]  # the desk is shared with the person's group
 
     monkeypatch.setattr("app.services.integration_credentials.drop_orphaned_bindings", _no_orphans)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
@@ -284,7 +289,70 @@ async def test_a_consulted_agent_keeps_its_own_lent_binding_for_the_chatting_per
 
 
 @pytest.mark.asyncio
-async def test_the_same_desk_without_lending_withholds_the_owners_binding(monkeypatch):
+async def test_the_same_desk_withholding_it_drops_the_owners_binding(monkeypatch):
+    from app.services import integration_tools
+
+    owner, person = uuid.uuid4(), uuid.uuid4()
+    grafana = str(uuid.uuid4())
+    desk = _agent(owner, {"grafana": [grafana]}, {"integration_ids": [grafana]}, groups=["g1"])
+    desk.integration_template_bindings = []
+    desk.name = "desk"
+
+    async def _no_orphans(*_a, **_k):
+        return None
+
+    async def _groups(*_a, **_k):
+        return []
+
+    async def _filter(*_a, **_k):
+        from sqlalchemy import false
+
+        return false()
+
+    monkeypatch.setattr("app.services.integration_credentials.drop_orphaned_bindings", _no_orphans)
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
+    monkeypatch.setattr(integration_tools, "template_candidate_filter", _filter)
+    db = _SequencedDB([], [], [])
+
+    resolved = await integration_tools.resolve_agent_integration_bindings(db, desk, str(person))
+
+    assert "grafana" not in resolved.bindings
+
+
+@pytest.mark.asyncio
+async def test_true_from_an_editor_keeps_an_unbound_withheld_id():
+    """Only a bound id counts as lent again: an editor's 'true' with one
+    withheld id no longer bound is no 403, and that id stays withheld."""
+    owner, editor = uuid.uuid4(), uuid.uuid4()
+    gone = str(uuid.uuid4())
+    agent = _agent(owner, {"grafana": [str(uuid.uuid4())]}, {"integration_ids": [gone]})
+
+    error = await agent_builder._apply_integration_lending(_SequencedDB(), agent, editor, "true")
+
+    assert error is None
+    assert agent.integration_withholding["integration_ids"] == [gone]
+
+
+@pytest.mark.asyncio
+async def test_false_adds_to_what_is_already_withheld():
+    """An id withheld before and not lendable now (no longer the owner's) is
+    kept withheld: withholding everything never lends one again."""
+    owner, editor = uuid.uuid4(), uuid.uuid4()
+    mine, theirs = uuid.uuid4(), str(uuid.uuid4())
+    agent = _agent(owner, {"grafana": [str(mine)], "jira": [theirs]}, {"integration_ids": [theirs]})
+
+    error = await agent_builder._apply_integration_lending(
+        _SequencedDB([(mine, "shared")]), agent, editor, "false"
+    )
+
+    assert error is None
+    assert agent.integration_withholding["integration_ids"] == sorted([str(mine), theirs])
+
+
+@pytest.mark.asyncio
+async def test_a_desk_not_shared_with_the_person_lends_them_nothing(monkeypatch):
+    """Reaching an agent without its share (an administrator evaluating it, a
+    handover from someone else's agent) lends nothing: sharing is the grant."""
     from app.services import integration_tools
 
     owner, person = uuid.uuid4(), uuid.uuid4()

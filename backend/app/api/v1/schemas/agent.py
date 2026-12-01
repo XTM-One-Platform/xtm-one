@@ -391,8 +391,13 @@ class AgentResponse(BaseModel):
     fleet: AgentFleetRef | None = None
     tags: list[str] = []
     integration_bindings: dict[str, list[str]] | None = None
-    #: ``Agent.integration_lending``: {integration_ids, set_by, set_at}.
-    integration_lending: dict | None = None
+    #: ``Agent.integration_withholding``: {integration_ids, set_by, set_at},
+    #: the owner's integrations it does not lend to the people it is shared with.
+    integration_withholding: dict | None = None
+    #: What it lends the requesting viewer in a chat ({id, provider}, never the
+    #: name): its owner's connected personal integrations it binds and does
+    #: not withhold, that the viewer cannot see. ``None`` on list responses.
+    lent_integrations: list[dict] | None = None
     #: The owner's personal integrations this shared agent binds that not every
     #: one of its groups and people gets otherwise ({id, name, provider}), for a
     #: viewer who may edit it: an editor cannot read the owner's rows.
@@ -766,10 +771,11 @@ class UpdateAgentRequest(BaseModel):
     access_restricted: bool | None = None
     tags: list[str] | None = None
     integration_bindings: dict[str, list[str]] | None = None
-    #: The owner's personal integrations this agent lends to the people it is
-    #: shared with (used through this agent only); ``[]`` lends nothing.
-    #: Owner only, each id bound by the agent.
-    lent_integration_ids: list[str] | None = None
+    #: The integrations this agent withholds from the people it is shared with
+    #: (it lends every other one it binds, through this agent only); ``[]``
+    #: withholds nothing. Each id bound by the agent; lending one again is the
+    #: owner's alone.
+    withheld_integration_ids: list[str] | None = None
     integration_template_bindings: list[str] | None = None
     mcp_server_ids: list[str] | None = None
     custom_tool_ids: list[str] | None = None
