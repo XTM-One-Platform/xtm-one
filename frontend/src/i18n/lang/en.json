@@ -22663,7 +22663,7 @@
   "Label these object types": "Label these object types",
   "The STIX object types whose objects get the label, for example \"indicator\", at most 20. Empty labels the first object of the bundle: the base element of the playbook.": "The STIX object types whose objects get the label, for example \"indicator\", at most 20. Empty labels the first object of the bundle: the base element of the playbook.",
   "Empty: the first object of the bundle, the base element of the playbook.": "Empty: the first object of the bundle, the base element of the playbook.",
-  "Add an object type\u2026": "Add an object type\u2026",
+  "Add an object type…": "Add an object type…",
   "Answer format: {mode}": "Answer format: {mode}",
   "Label prefix: {prefix}": "Label prefix: {prefix}",
   "Labelled object types: {types}": "Labelled object types: {types}",

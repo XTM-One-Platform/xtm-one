@@ -15,7 +15,7 @@
 
 An agent whose ``llm_model_source`` is ``"decision"`` never chats and holds no
 tools: each turn hands its input to a decision model (CLM, the models of
-Settings > AI Models > Decision Model) with the agent's persona as the question
+Settings > AI and models > Models) with the agent's persona as the question
 and the labels of ``config["decision"]`` as the choices, and answers the
 decision alone, as JSON::
 
@@ -245,19 +245,23 @@ async def turns_skip_chat_model(db: AsyncSession, agent_id: Any) -> bool:
     """Whether *agent_id*'s turns never reach a chat model: a ``skip_llm``
     pipeline or a decision agent. Their conversations need no compaction and
     no memory management, which would each resolve a chat model for nothing."""
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION
     from app.models.agent import Agent
 
-    row = (
+    # One boolean, read like the single ``skip_llm`` column it replaces.
+    skips = (
         await db.execute(
-            select(Agent.skip_llm, Agent.llm_model_source).where(Agent.id == agent_id)
+            select(
+                or_(
+                    Agent.skip_llm.is_(True),
+                    Agent.llm_model_source == LLM_MODEL_SOURCE_DECISION,
+                ).label("skip_llm")
+            ).where(Agent.id == agent_id)
         )
-    ).one_or_none()
-    if row is None:
-        return False
-    return bool(row[0]) or row[1] == LLM_MODEL_SOURCE_DECISION
+    ).scalar_one_or_none()
+    return bool(skips)
 
 
 def decision_output_schema(choices: dict[str, str] | list[str]) -> dict[str, Any]:
@@ -307,8 +311,8 @@ async def run_decision_turn(
         model, provider_id = await decision_model(db)
     if not model:
         return _error(
-            "No decision model is set: an administrator picks one in Settings > AI Models > "
-            "Decision Model, or the agent names one in config.decision.model.",
+            "No decision model is set: an administrator sets the Decision Model in "
+            "Settings > AI and models > Models, or the agent names one in config.decision.model.",
             model_called=False,
         )
 
