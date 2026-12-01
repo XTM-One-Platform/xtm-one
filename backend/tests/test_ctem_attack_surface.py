@@ -148,6 +148,26 @@ def test_an_unknown_host_gives_one_path_7_signal() -> None:
     assert found[0].evidence["previous_pass_at"] == PREVIOUS.at.isoformat()
 
 
+def test_a_new_host_the_purge_rearmed_raises_again_on_an_identical_pass() -> None:
+    """#2578: after a purge, the same new host comes back once, though the provider dates it before
+    the previous pass (a deleted baseline row was withheld known_to_provider and never raised again)."""
+    old = NOW - timedelta(days=30)
+    host = [_obs("dev.corp.example", "203.0.113.20", 22, reads=[READ], known_since=old)]
+    shop = {"shop.corp.example": _base("shop.corp.example", 443)}
+    # Without the mark (the row deleted, as before #2578): withheld.
+    withheld: dict[str, str] = {}
+    assert _diff(host, shop, previous=PREVIOUS, statuses=COMPLETE, withheld=withheld) == []
+    assert withheld == {"dev.corp.example": "known_to_provider"}
+    # With the mark the purge leaves: raised once.
+    rearmed = {**shop, "dev.corp.example": _base("dev.corp.example", 22, signalled=(surface.REARM_NEW_HOST,))}
+    found = _diff(host, rearmed, previous=PREVIOUS, statuses=COMPLETE)
+    assert [(f.trigger_path, f.host, f.detail) for f in found] == [("surface_drift", "dev.corp.example", "new_host")]
+    # The pass that saw the host again drops the mark: the next identical pass raises nothing more.
+    assert surface._still_holding([surface.REARM_NEW_HOST], host[0]) == []
+    held = {**shop, "dev.corp.example": _base("dev.corp.example", 22, signalled=(found[0].dedupe_key,))}
+    assert _diff(host, held, previous=PREVIOUS, statuses=COMPLETE) == []
+
+
 def test_hosts_a_truncated_previous_read_missed_join_the_baseline_silently() -> None:
     """Pass 1 read 3 hosts on a truncated DNS page, pass 2 reads 41 completely: no new host."""
     known = [f"h{i}.corp.example" for i in range(3)]
@@ -319,7 +339,7 @@ async def test_the_shodan_reader_pages_dns_and_search_up_to_the_bound(monkeypatc
             return {"more": True, "data": [{"subdomain": f"d{page}", "type": "A", "value": f"203.0.113.{page}"}]}
         matches = [
             {"ip_str": f"198.51.100.{page}", "port": 1000 + i, "hostnames": [f"s{page}.corp.example"]}
-            for i in range(surface._SHODAN_SEARCH_PAGE_SIZE)
+            for i in range(100)
         ]
         return {"total": 10_000, "matches": matches}
 
@@ -355,6 +375,122 @@ async def test_the_shodan_reader_stops_when_the_read_is_complete(monkeypatch: py
     assert len(calls) == 2
     assert surface.read_statuses(reader.coverage) == {"shodan|corp.example": "complete"}
     assert observed[0].known_since == datetime(2026, 10, 1, tzinfo=UTC)
+
+
+class _Resp:
+    def __init__(self, status: int, body: Any = None) -> None:
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self._body = body
+
+    def json(self) -> Any:
+        return self._body
+
+
+class _Client:
+    async def __aenter__(self) -> _Client:
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
+
+def _shodan_http(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[str]:
+    """Shodan answered by *answer(path, params)* -> (status, body), through the real ``_get``."""
+    from app.core import egress
+    from app.integrations import http
+
+    calls: list[str] = []
+
+    async def _safe_request(client: Any, method: str, url: str, provider: str, action: str, **kw: Any) -> Any:
+        path = url.removeprefix(surface._SHODAN_URL)
+        calls.append(path)
+        status, body = answer(path, kw.get("params") or {})
+        resp = _Resp(status, body)
+        if resp.is_success:
+            return resp, None
+        err = f"Error: Shodan HTTP {status} while trying to {action}"
+        return (resp, err) if kw.get("expected_statuses") is not None else (None, err)
+
+    monkeypatch.setattr(http, "safe_request", _safe_request)
+    monkeypatch.setattr(egress, "egress_client", lambda **kw: _Client())
+    return calls
+
+
+def _two_domains(fail_status: int) -> Any:
+    """empty.example answers *fail_status* on every query; corp.example has one host."""
+
+    def _answer(path: str, params: dict[str, Any]) -> tuple[int, Any]:
+        if path.endswith("/empty.example") or "empty.example" in str(params.get("query")):
+            return fail_status, {"error": "No information available for that domain."}
+        if path.startswith("/dns/domain/"):
+            return 200, {"data": [{"subdomain": "langfuse", "type": "A", "value": "203.0.113.20"}]}
+        if "corp.example" in str(params.get("query")):
+            return 200, {
+                "total": 1,
+                "matches": [{"ip_str": "203.0.113.20", "port": 443, "hostnames": ["langfuse.corp.example"]}],
+            }
+        return 200, {"total": 0, "matches": []}
+
+    return _answer
+
+
+@pytest.mark.asyncio
+async def test_a_domain_shodan_has_no_dns_data_for_is_an_empty_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2613: a 404 on /dns/domain is an empty read of that domain, the other domain is still read."""
+
+    def _answer(path: str, params: dict[str, Any]) -> tuple[int, Any]:
+        if path == "/dns/domain/empty.example":
+            return 404, {"error": "No information available for that domain."}
+        return _two_domains(200)(path, params)
+
+    _shodan_http(monkeypatch, _answer)
+    reader = surface.ShodanSurfaceReader("k")
+    observed = await reader.observe(["empty.example", "corp.example"], [])
+    assert [o.host for o in observed] == ["langfuse.corp.example"]
+    statuses = surface.read_statuses(reader.coverage)
+    assert statuses == {"shodan|empty.example": "empty", "shodan|corp.example": "complete"}
+    assert surface.unread_scopes(reader.coverage) == []
+
+
+@pytest.mark.asyncio
+async def test_a_5xx_on_one_scope_leaves_only_that_scope_unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    _shodan_http(monkeypatch, _two_domains(503))
+    reader = surface.ShodanSurfaceReader("k")
+    observed = await reader.observe(["empty.example", "corp.example"], ["198.51.100.0/24"])
+    assert [o.host for o in observed] == ["langfuse.corp.example"]
+    statuses = surface.read_statuses(reader.coverage)
+    assert statuses == {
+        "shodan|empty.example": "failed",
+        "shodan|corp.example": "complete",
+        "shodan|198.51.100.0/24": "empty",
+    }
+    assert surface.unread_scopes(reader.coverage) == ["empty.example"]
+    failed = [c.as_dict() for c in reader.coverage if c.failed]
+    assert {c["kind"] for c in failed} == {"dns", "search"} and all("503" in c["error"] for c in failed)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_credential_or_every_query_failing_still_fails_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _shodan_http(monkeypatch, lambda path, params: (401, {"error": "Invalid API key"}))
+    with pytest.raises(surface.SurfaceCredentialError):
+        await surface.ShodanSurfaceReader("k").observe(["corp.example", "other.example"], [])
+    calls = _shodan_http(monkeypatch, lambda path, params: (503, None))
+    with pytest.raises(surface.SurfaceReadError):
+        await surface.ShodanSurfaceReader("k").observe(["corp.example"], ["198.51.100.0/24"])
+    assert len(calls) == 3  # every scope was tried before the pass failed
+
+
+def test_a_host_under_an_unread_scope_is_not_aged_into_unseen() -> None:
+    profile = _profile(owned_domains=["corp.example", "empty.example"])
+    old = {
+        "www.empty.example": _base("www.empty.example", 443, days_ago=30),
+        "old.corp.example": _base("old.corp.example", 443, days_ago=30),
+    }
+    found = _diff([], old, profile, previous=PREVIOUS, statuses=COMPLETE, unread=["empty.example"])
+    assert [(f.host, f.detail) for f in found] == [("old.corp.example", "unseen")]
 
 
 # The shape of a Search ASM Entities hit, as Google documents it for its SecOps integration
@@ -520,6 +656,29 @@ async def test_an_empty_pass_list_names_the_first_step_the_schedule_stops_at(mon
     assert (await surface.why_no_pass(object(), None)).startswith("no pass has completed yet")  # type: ignore[arg-type]
 
 
+@pytest.mark.asyncio
+async def test_the_no_pass_reason_is_a_code_the_screen_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2634, UX round 1 on #2654 (B1): the code beside the sentence, never a config key on screen."""
+    profiles: list[Any] = []
+
+    async def _current(_db: Any, _org: Any) -> Any:
+        return None, profiles[-1]
+
+    async def _unreadable(_db: Any, _profile: Any) -> Any:
+        return "the integration cannot be read"
+
+    monkeypatch.setattr(oc, "current_profile", _current)
+    monkeypatch.setattr(surface, "reader_for", _unreadable)
+    profiles.append(_profile())
+    assert (await surface.no_pass_reason(object(), None))[0] == "pass_off"  # type: ignore[arg-type]
+    profiles.append(_profile(attack_surface={"enabled": True}, owned_domains=[], address_ranges=[]))
+    assert (await surface.no_pass_reason(object(), None))[0] == "no_scope"  # type: ignore[arg-type]
+    profiles.append(_profile(attack_surface={"enabled": True}))
+    assert (await surface.no_pass_reason(object(), None))[0] == "no_provider"  # type: ignore[arg-type]
+    profiles.append(_profile(attack_surface={"enabled": True, "integration": "i-1"}))
+    assert await surface.no_pass_reason(object(), None) == ("provider_unreadable", "the integration cannot be read")  # type: ignore[arg-type]
+
+
 def test_a_repaired_signal_carries_its_dates() -> None:
     """#2331: the dry run names each signal with the dates an operator checks it against."""
     seen = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
@@ -555,15 +714,26 @@ def test_every_connected_provider_is_either_read_or_named_with_its_reason() -> N
 class _SlotRedis:
     def __init__(self) -> None:
         self.keys: set[str] = set()
+        self.ttl: dict[str, int | None] = {}
+        self.counts: dict[str, int] = {}
 
     async def set(self, key: str, value: str, nx: bool = False, ex: int | None = None) -> bool | None:
         if nx and key in self.keys:
             return None
         self.keys.add(key)
+        self.ttl[key] = ex
         return True
 
     async def delete(self, key: str) -> None:
         self.keys.discard(key)
+        self.counts.pop(key, None)
+
+    async def incr(self, key: str) -> int:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return self.counts[key]
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        return True
 
 
 class _TickDb:
@@ -614,8 +784,14 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
 
 
+SLOT = "ctem:attack-surface:pass"
+#: The pass's kept run record (#3059), written beside the slot.
+RUN = "ctem:pass-run:attack_surface"
+
+
 @pytest.mark.asyncio
-async def test_a_skipped_pass_gives_the_cadence_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_skipped_pass_keeps_the_slot_for_a_backoff_not_the_cadence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2613: a skipped pass is retried after a backoff, never at the next tick."""
     redis = _SlotRedis()
     _patch_tick(monkeypatch, redis)
 
@@ -625,11 +801,12 @@ async def test_a_skipped_pass_gives_the_cadence_slot_back(monkeypatch: pytest.Mo
     monkeypatch.setattr(surface, "reader_for", _no_reader)
     result = await surface.scheduled_pass(_tick_db())
     assert result is not None and str(result["skipped"]).startswith("no credential")
-    assert redis.keys == set()
+    assert redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == surface._BACKOFF_FIRST_SECONDS
+    assert await surface.scheduled_pass(_tick_db()) is None  # the next tick does not retry
 
 
 @pytest.mark.asyncio
-async def test_a_failed_provider_read_gives_the_cadence_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_failed_provider_read_backs_off_and_the_backoff_grows(monkeypatch: pytest.MonkeyPatch) -> None:
     redis = _SlotRedis()
     _patch_tick(monkeypatch, redis)
 
@@ -643,7 +820,15 @@ async def test_a_failed_provider_read_gives_the_cadence_slot_back(monkeypatch: p
     monkeypatch.setattr(surface, "run_pass", _fail)
     db = _tick_db()
     assert await surface.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
-    assert db.rollbacks == 1 and redis.keys == set()
+    assert db.rollbacks == 1 and redis.ttl[SLOT] == 300
+    await surface.release_pass_slot()  # the backoff ends
+    assert await surface.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
+    assert redis.ttl[SLOT] == 600
+
+
+def test_the_backoff_doubles_and_never_passes_the_cadence_window() -> None:
+    assert [surface.backoff_seconds(n, 24) for n in (1, 2, 3)] == [300, 600, 1200]
+    assert surface.backoff_seconds(30, 1) == 3600
 
 
 @pytest.mark.asyncio
@@ -660,8 +845,10 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
     monkeypatch.setattr(surface, "reader_for", _reader)
     monkeypatch.setattr(surface, "run_pass", _ok)
     db = _tick_db()
+    redis.counts["ctem:attack-surface:failures"] = 3
     assert await surface.scheduled_pass(db) == {"new_exposure": 0}
-    assert db.commits == 1 and redis.keys == {"ctem:attack-surface:pass"}
+    assert db.commits == 1 and redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == 24 * 3600
+    assert "ctem:attack-surface:failures" not in redis.counts
     assert await surface.scheduled_pass(db) is None
 
 
@@ -713,3 +900,62 @@ async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPat
     assert [r["recorded_by"] for r in recorded] == [ctem_signals.SYSTEM_ACTOR]
     assert recorded[0]["signal"].lens == "outside"
     assert recorded[0]["signal"].subject_kind == "asset"
+
+
+@pytest.mark.asyncio
+async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_the_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2613 acceptance: one owned domain Shodan has no DNS data for no longer stops the pass."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services import ctem_scope_gate_store, ctem_signals
+
+    recorded: list[Any] = []
+
+    async def _record(db: Any, **kw: Any) -> Any:
+        recorded.append(kw["signal"])
+        return object(), True
+
+    async def _evaluate(db: Any, row: Any, *, created: bool) -> None:
+        return None
+
+    known = SimpleNamespace(
+        host="shop.corp.example", ports=[], last_seen_at=NOW, signalled=[], ip="203.0.113.10", dns_target=""
+    )
+
+    async def _baseline(db: Any, organization_id: Any) -> dict[str, Any]:
+        return {"shop.corp.example": known}
+
+    async def _previous(db: Any, organization_id: Any) -> Any:
+        return surface.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
+
+    def _answer(path: str, params: dict[str, Any]) -> tuple[int, Any]:
+        if path == "/dns/domain/opencrq.example":
+            return 404, {"error": "No information available for that domain."}
+        return _two_domains(200)(path, params)
+
+    class _Db:
+        def __init__(self) -> None:
+            self.rows: list[Any] = []
+
+        def add(self, row: Any) -> None:
+            self.rows.append(row)
+
+        async def flush(self) -> None:
+            pass
+
+    _shodan_http(monkeypatch, _answer)
+    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(surface, "_baseline", _baseline)
+    monkeypatch.setattr(surface, "_previous_pass", _previous)
+    db = _Db()
+    profile = _profile(owned_domains=["opencrq.example", "corp.example"], address_ranges=[])
+    result = await surface.run_pass(
+        db, organization_id=uuid.uuid4(), profile=profile, reader=surface.ShodanSurfaceReader("k"), now=NOW
+    )
+    assert result["statuses"] == {"shodan|opencrq.example": "empty", READ: "complete"}
+    assert [(s.trigger_path, s.subject_ref) for s in recorded] == [("surface_drift", "langfuse.corp.example")]
+    assert any(type(r).__name__ == "CtemSurfacePass" for r in db.rows)

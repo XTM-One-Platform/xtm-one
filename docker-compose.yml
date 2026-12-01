@@ -134,6 +134,7 @@ x-app-environment: &app-environment
   # connections too.
   MCP_SERVER_URL_POLICY: ${MCP_SERVER_URL_POLICY:-}
   MCP_SERVER_TRUSTED_ORIGINS: ${MCP_SERVER_TRUSTED_ORIGINS:-}
+  OUTBOUND_HOST_PROXIES: ${OUTBOUND_HOST_PROXIES:-}
   # Custom tool and code interpreter sandbox - see .env.sample. With the
   # opensandbox profile, CUSTOM_TOOL_SANDBOX=opensandbox and
   # OPENSANDBOX_API_KEY in .env are enough: the domain defaults to the

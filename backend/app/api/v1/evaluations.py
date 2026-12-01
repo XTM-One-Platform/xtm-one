@@ -22,6 +22,7 @@ import logging
 import time
 import uuid
 import zipfile
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -62,19 +63,23 @@ from app.api.v1.helpers import (
     parse_path_id,
     parse_uuid,
     require_admin_for_company_managed,
+    user_visible_filter,
     user_visible_query,
     validation_detail,
     wants_access_restriction,
 )
 from app.api.v1.schemas.evaluation import (
     EVALUATION_EXECUTION_MODES,
+    EVALUATION_RUN_MODES,
     AddAgentsRequest,
     AgentTagsResponse,
     AlwaysAskToolsResponse,
+    AnswerSheetEntry,
     BaselineResponse,
     BundleReviewResponse,
     BundleReviewsRequest,
     CreateEvaluationRequest,
+    CreateExternalSubjectRequest,
     EvaluationChartResponse,
     EvaluationComparisonResponse,
     EvaluationDetailResponse,
@@ -86,6 +91,7 @@ from app.api.v1.schemas.evaluation import (
     EvaluationRunResponse,
     ExtractorSampleResultResponse,
     FamilyInfoResponse,
+    ImportAnswersRequest,
     ImportedAgentSettings,
     MetricCatalogEntry,
     MetricResponse,
@@ -110,6 +116,7 @@ from app.api.v1.schemas.evaluation import (
     RescoreResponse,
     ResumeEvaluationEpisodeRequest,
     ResumeEvaluationEpisodeResponse,
+    ResumeEvaluationRunsRequest,
     RunDiffResponse,
     RunMetricsAggregateResponse,
     RunParamsResponse,
@@ -122,6 +129,7 @@ from app.api.v1.schemas.evaluation import (
     TriggerEvaluationFromRunsRequest,
     TriggerEvaluationRequest,
     UpdateEvaluationRequest,
+    UpdateExternalSubjectRequest,
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
@@ -132,11 +140,10 @@ from app.llm.provider_access import ProviderRouting
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import (
-    SUBJECT_AGENT,
-    SUBJECT_FLOW,
     Evaluation,
     EvaluationAgent,
     EvaluationEpisode,
+    EvaluationExternalSubject,
     EvaluationPlaceboComparison,
     EvaluationResult,
     EvaluationResultTrace,
@@ -148,6 +155,7 @@ from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.aggregation import counts_in_headlines
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
+from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
 from app.services.evaluation.dataset_family_compatibility import (
     check_family_compatibility,
@@ -173,7 +181,9 @@ from app.services.evaluation.launch import (
     check_launchable,
     check_models_served,
     check_runs_served,
+    check_runs_subjects_visible,
     family_gate_error,
+    hidden_subjects,
     plan_launch,
 )
 from app.services.evaluation.metric_package import (
@@ -209,7 +219,13 @@ from app.services.evaluation.settings import (
     evaluation_agent_settings,
     evaluation_settings,
 )
-from app.services.evaluation.subjects import link_of, subject_id, subject_label
+from app.services.evaluation.subjects import (
+    external_subject_of,
+    link_of,
+    subject_id,
+    subject_kind_of,
+    subject_label,
+)
 from app.services.evaluation.tags import (
     merge_effective_tags,
     strip_reserved_keys,
@@ -361,6 +377,46 @@ def _unavailable_model_warnings(response: dict) -> list[str]:
     ]
 
 
+#: Why an evaluation may not take an agent or flow its owner cannot see.
+SUBJECT_NOT_VISIBLE_TO_OWNER = (
+    "An evaluation runs only its owner's own agents and flows, those shared with them "
+    "and company-managed ones: its owner cannot see one of these."
+)
+
+#: Why a Platform Health evaluation is not copied.
+SANDBOX_SUBJECT_NOT_COPIED = (
+    "A Platform Health evaluation runs Platform Health's own sandbox copies of its agents, "
+    "which no one else may run: it cannot be copied. Create an evaluation of the agents themselves."
+)
+
+
+async def _refuse_hidden_subjects(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    agent_ids: Iterable[uuid.UUID] = (),
+    flow_ids: Iterable[uuid.UUID] = (),
+) -> None:
+    """422, naming them, when an evaluation run as *owner_id* would link an
+    agent or flow outside that person's three tiers (``hidden_subjects``).
+    The caller passes the evaluation's owner, else - an ownerless one - the
+    person linking: no one adds an agent they could not evaluate themselves."""
+    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    if names:
+        raise HTTPException(
+            status_code=422, detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(names)}."
+        )
+
+
+async def _require_runs_subjects_visible(db: AsyncSession, evaluation, runs) -> None:
+    """409 when a launch copying *runs* would run an agent or flow the
+    evaluation's owner cannot see (``check_runs_subjects_visible``)."""
+    try:
+        await check_runs_subjects_visible(db, evaluation, runs)
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+
 async def _require_launchable(db: AsyncSession, evaluation) -> None:
     """The checks of every launch that runs an agent: family, callback secret, datasets."""
     try:
@@ -500,6 +556,25 @@ async def _build_evaluation_response(
         {"id": str(r.id), "name": r.name, "tags": r.tags or None, "is_baseline": bool(r.is_baseline)}
         for r in flow_rows
     ]
+    # External subjects (#2508), the bare models the evaluation defines.
+    external_rows = await db.execute(
+        select(EvaluationExternalSubject, EvaluationAgent.tags, EvaluationAgent.is_baseline)
+        .join(EvaluationAgent, EvaluationAgent.external_subject_id == EvaluationExternalSubject.id)
+        .where(EvaluationAgent.evaluation_id == evaluation.id)
+        .order_by(EvaluationAgent.created_at)
+    )
+    external_subjects = [
+        {
+            "id": str(subject.id),
+            "kind": subject.kind,
+            "name": subject.name,
+            "system_prompt": subject.system_prompt,
+            "temperature": subject.temperature,
+            "tags": tags or None,
+            "is_baseline": bool(is_baseline),
+        }
+        for subject, tags, is_baseline in external_rows.all()
+    ]
 
     dataset_count_result = await db.execute(
         select(func.count()).where(
@@ -569,6 +644,7 @@ async def _build_evaluation_response(
         "agent_ids": [a["id"] for a in agents],
         "agents": agents,
         "flows": flows,
+        "external_subjects": external_subjects,
         "agent_extractors": await load_agent_extractors(db, evaluation.id) or None,
         "entry_count": entry_count,
         "dataset_count": dataset_count,
@@ -787,7 +863,8 @@ async def _build_run_response(
         "evaluation_name": evaluation_name,
         "agent_id": str(run.agent_id) if run.agent_id else None,
         "flow_id": str(run.flow_id) if run.flow_id else None,
-        "subject_kind": SUBJECT_FLOW if run.flow_id is not None else SUBJECT_AGENT,
+        "external_subject_id": str(external) if (external := external_subject_of(run)) else None,
+        "subject_kind": subject_kind_of(run),
         "agent_name": subject.name if subject else "",
         "agent_slug": subject.slug if subject else "",
         "agent_user_name": subject.owner_name if subject else None,
@@ -885,6 +962,7 @@ def _exported_settings(evaluation: Evaluation) -> dict:
         model_ids=evaluation.model_ids or [],
         disabled_model_ids=evaluation.disabled_model_ids or [],
         execution_mode=_runnable_execution_mode(evaluation.execution_mode),
+        run_mode=_runnable_run_mode(evaluation.run_mode),
         apply_prompt_guards=bool(evaluation.apply_prompt_guards),
         require_tool_approval=bool(evaluation.require_tool_approval),
     )
@@ -916,6 +994,11 @@ async def _build_evaluation_export_bundle(
     if any(link.flow_id is not None for link in links):
         # A package carries agents, not flows (#8257).
         raise HTTPException(status_code=422, detail="An evaluation with a flow subject cannot be exported.")
+    if any(link.external_subject_id is not None for link in links):
+        # Nor the bare models an evaluation defines (#2508).
+        raise HTTPException(
+            status_code=422, detail="An evaluation with a bare-model subject cannot be exported."
+        )
     linked_agent_ids = [link.agent_id for link in links]
 
     agents_bundle: list[dict] = []
@@ -1622,6 +1705,7 @@ async def search_runs(
                 evaluation_id=str(run.evaluation_id),
                 agent_id=str(run.agent_id) if run.agent_id else None,
                 flow_id=str(run.flow_id) if run.flow_id else None,
+                external_subject_id=str(external) if (external := external_subject_of(run)) else None,
                 model_id=run.model_id,
                 status=run.status,
                 score=run.score,
@@ -2410,12 +2494,22 @@ async def replay_run(
     if not evaluation:
         raise HTTPException(status_code=404, detail="Evaluation not found")
     _refuse_comparison_runs([original])
+    _refuse_imported_runs([original])
     await _require_launchable(db, evaluation)
+    await _require_runs_subjects_visible(db, evaluation, [original])
     # A saved model no provider would answer is refused up front, as the Run
     # button does, instead of a run created to fail.
     try:
         await check_runs_served(
-            db, evaluation, [(original.agent_id, original.model_id, original.is_default_model)]
+            db,
+            evaluation,
+            [
+                (
+                    original.agent_id or external_subject_of(original),
+                    original.model_id,
+                    original.is_default_model,
+                )
+            ],
         )
     except LaunchRefusedError as refused:
         raise _http_refusal(refused) from None
@@ -2457,6 +2551,7 @@ async def replay_run(
         evaluation_id=original.evaluation_id,
         agent_id=original.agent_id,
         flow_id=original.flow_id,
+        external_subject_id=external_subject_of(original),
         flow_version_number=original.flow_version_number if original.flow_id else None,
         model_id=original.model_id,
         is_default_model=original.is_default_model,
@@ -2877,6 +2972,8 @@ async def list_evaluation_available_models(
     user's evaluation would be offered models its save refuses (a run's model is
     decided on the owner's providers).
     """
+    from app.api.v1.settings import _mark_retirements
+    from app.llm.identity import set_llm_caller
     from app.llm.router import get_available_models, is_chat_capable_model
     from app.services.evaluation_engine import evaluation_owner_id, owner_model_routing
 
@@ -2885,11 +2982,15 @@ async def list_evaluation_available_models(
         db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
     )
     routing = await owner_model_routing(db, evaluation_owner_id(evaluation))
-    return [
-        AvailableModelItem(**m)
-        for m in await get_available_models(db, routing=routing)
-        if is_chat_capable_model(m.get("model"))
-    ]
+    set_llm_caller(user.id, user.email)
+    return await _mark_retirements(
+        db,
+        [
+            AvailableModelItem(**m)
+            for m in await get_available_models(db, routing=routing)
+            if is_chat_capable_model(m.get("model"))
+        ],
+    )
 
 
 @router.get("/agents/all")
@@ -2899,15 +3000,27 @@ async def list_all_agents_for_evaluations(
     exclude_ids: str | None = Query(
         None, description="Comma-separated agent IDs to exclude"
     ),
-    _user: User = Depends(require_admin),
+    evaluation_id: str | None = Query(None, description="The evaluation edited: its owner's agents"),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Search agents across the platform (admin-only, no per-user filtering).
+    """Search the agents an evaluation may run, for the evaluation agent pickers.
 
-    Used by the evaluation agent pickers so admins can benchmark any agent,
-    whoever owns it. Results are limited (default 10, max 50) and can be
-    filtered by a search term and an exclusion list.
+    Its owner's three tiers, with no admin bypass (``hidden_subjects``):
+    their own agents, those shared with them and company-managed ones - the
+    rule ``POST /{id}/agents`` applies. With *evaluation_id*, that
+    evaluation's owner (the caller for an ownerless one); without, the
+    caller, who owns the evaluation being created. Results are limited
+    (default 10, max 50) and can be filtered by a search term and an
+    exclusion list.
     """
+    picker_user_id = user.id
+    if evaluation_id:
+        edited = await _get_user_evaluation(
+            db, user.id, evaluation_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
+        )
+        picker_user_id = edited.user_id or user.id
+    user_group_ids = await get_user_group_ids(db, picker_user_id)
     query = select(
         Agent.id,
         Agent.name,
@@ -2915,7 +3028,11 @@ async def list_all_agents_for_evaluations(
         Agent.icon,
         Agent.is_company_managed,
         Agent.enabled,
-    ).where(Agent.enabled.is_(True), hidden_rows_excluded(Agent))
+    ).where(
+        Agent.enabled.is_(True),
+        hidden_rows_excluded(Agent),
+        user_visible_filter(Agent, picker_user_id, user_group_ids),
+    )
 
     if search:
         q = f"%{search.strip()}%"
@@ -3029,8 +3146,9 @@ async def create_evaluation(
     await db.flush()
 
     if body.agent_ids:
-        for aid_str in body.agent_ids:
-            aid = parse_uuid(aid_str, label="Agent ID")
+        agent_uuids = [parse_uuid(aid_str, label="Agent ID") for aid_str in body.agent_ids]
+        await _refuse_hidden_subjects(db, user.id, agent_ids=agent_uuids)
+        for aid in agent_uuids:
             db.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=aid))
 
     # Per-agent prediction extractors, validated against the family and
@@ -3097,16 +3215,15 @@ async def copy_evaluation(
     source = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
 
     settings = evaluation_settings(source)
-    model_ids, disabled_model_ids = _normalize_model_config(
-        source.model_ids, source.disabled_model_ids
-    )
     settings.update(
-        # No trigger (FR-023): a copy starts nothing on its own until it is given one.
-        trigger_config={},
-        model_ids=model_ids,
-        disabled_model_ids=disabled_model_ids,
         execution_mode=_runnable_execution_mode(source.execution_mode),
+        run_mode=_runnable_run_mode(source.run_mode),
     )
+    # Checked as a create: a value stored before its rule existed is refused,
+    # naming the field, never copied.
+    settings = _settings_checked_as_created(settings)
+    # No trigger (FR-023): a copy starts nothing on its own until it is given one.
+    settings["trigger_config"] = {}
     copy = Evaluation(
         user_id=user.id,
         is_company_managed=False,
@@ -3118,22 +3235,67 @@ async def copy_evaluation(
     db.add(copy)
     await db.flush()
 
-    # Each agent with its extractor, tags and baseline flag in this evaluation.
-    for link in await load_evaluation_agents(db, source.id):
+    # Each agent with its extractor, tags and baseline flag in this evaluation,
+    # and each flow subject, which takes no extractor.
+    agent_links = await load_evaluation_agents(db, source.id)
+    flow_links = list(
+        (
+            await db.execute(
+                select(EvaluationAgent).where(
+                    EvaluationAgent.evaluation_id == source.id, EvaluationAgent.flow_id.is_not(None)
+                )
+            )
+        ).scalars()
+    )
+    # A Platform Health evaluation runs its sandbox copies (agents and flows),
+    # which no one else may run.
+    for model, ids in (
+        (Agent, [link.agent_id for link in agent_links if link.agent_id is not None]),
+        (Flow, [link.flow_id for link in flow_links if link.flow_id is not None]),
+    ):
+        if ids and await db.scalar(
+            select(func.count()).select_from(model).where(model.id.in_(ids), model.is_sandbox.is_(True))
+        ):
+            raise HTTPException(status_code=422, detail=SANDBOX_SUBJECT_NOT_COPIED)
+    # The copy runs as its new owner: every subject must be one they may evaluate.
+    await _refuse_hidden_subjects(
+        db,
+        user.id,
+        agent_ids=[link.agent_id for link in agent_links if link.agent_id is not None],
+        flow_ids=[link.flow_id for link in flow_links if link.flow_id is not None],
+    )
+    for link in agent_links:
         db.add(
             EvaluationAgent(
                 evaluation_id=copy.id, agent_id=link.agent_id, **evaluation_agent_settings(link)
             )
         )
-    # And each flow subject (#8257), which takes no extractor.
-    for flow_link in (
+    for flow_link in flow_links:
+        db.add(EvaluationAgent(evaluation_id=copy.id, flow_id=flow_link.flow_id, **evaluation_agent_settings(flow_link)))
+    # And each external subject (#2508): the copy's own, as the evaluation defines it.
+    for external_link, source_subject in (
         await db.execute(
-            select(EvaluationAgent).where(
-                EvaluationAgent.evaluation_id == source.id, EvaluationAgent.flow_id.is_not(None)
+            select(EvaluationAgent, EvaluationExternalSubject)
+            .join(EvaluationExternalSubject, EvaluationExternalSubject.id == EvaluationAgent.external_subject_id)
+            .where(EvaluationAgent.evaluation_id == source.id)
+        )
+    ).all():
+        copied_subject = EvaluationExternalSubject(
+            evaluation_id=copy.id,
+            kind=source_subject.kind,
+            name=source_subject.name,
+            system_prompt=source_subject.system_prompt,
+            temperature=source_subject.temperature,
+        )
+        db.add(copied_subject)
+        await db.flush()
+        db.add(
+            EvaluationAgent(
+                evaluation_id=copy.id,
+                external_subject_id=copied_subject.id,
+                **evaluation_agent_settings(external_link),
             )
         )
-    ).scalars():
-        db.add(EvaluationAgent(evaluation_id=copy.id, flow_id=flow_link.flow_id, **evaluation_agent_settings(flow_link)))
 
     ds_rows_result = await db.execute(
         select(EvaluationDataset)
@@ -3246,6 +3408,15 @@ def _runnable_execution_mode(stored: str | None) -> str:
     return stored if stored in EVALUATION_EXECUTION_MODES else "llm_only"
 
 
+def _runnable_run_mode(stored: str | None) -> str:
+    """The mode a stored ``run_mode`` runs in, as a copy and an export write it.
+
+    Any value but ``sequential`` runs in parallel. Written as such, a copy and
+    an import accept it, since both refuse any other value.
+    """
+    return stored if stored in EVALUATION_RUN_MODES else "parallel"
+
+
 def _imported_execution_mode(evaluation_data: object) -> str:
     """The mode of an imported evaluation: Full Loop when absent, a 422 for any other value."""
     mode = evaluation_data.get("execution_mode") if isinstance(evaluation_data, dict) else None
@@ -3262,9 +3433,9 @@ def _imported_execution_mode(evaluation_data: object) -> str:
 def _validated_settings(body: CreateEvaluationRequest) -> dict:
     """Every setting of *body*, checked and normalised as create stores them.
 
-    Create and import both call it, so a package is refused as a request
-    would be (FR-114). The trigger config is left to the caller: create
-    encrypts the secret it is sent, an import has none.
+    Create, import and copy all call it, so a package or a copied row is
+    refused as a request would be (FR-114). The trigger config is left to the
+    caller: create encrypts the secret it is sent, an import and a copy have none.
     """
     bad_scorers = invalid_keys(body.scorer_selection)
     if bad_scorers:
@@ -3281,6 +3452,7 @@ def _validated_settings(body: CreateEvaluationRequest) -> dict:
         field_scoring_overrides=normalize_field_scoring_overrides(body.field_scoring_overrides),
         tags=strip_reserved_keys(body.tags),
         placebo_config=body.placebo_config.model_dump(mode="json") if body.placebo_config else None,
+        sub_score_weights=body.sub_score_weights.stored() if body.sub_score_weights else None,
     )
     return settings
 
@@ -3311,9 +3483,20 @@ def _imported_settings(evaluation_data: dict, execution_mode: str) -> dict:
         apply_prompt_guards=evaluation_data.get("apply_prompt_guards") is True,
         require_tool_approval=evaluation_data.get("require_tool_approval") is True,
     )
+    return _settings_checked_as_created(raw)
+
+
+def _settings_checked_as_created(raw: dict) -> dict:
+    """*raw* settings, checked and normalised by create's own schema and checks.
+
+    Import and copy both call it, so neither stores a value a create would
+    refuse: that value is a 422 naming the field. A missing key, or ``null``
+    on a setting that cannot be null, takes create's default.
+    """
+    raw = {field: value for field, value in raw.items() if value is not None or field in CLEARED_BY_NULL}
     try:
-        # The name is checked and made unique by the import itself.
-        body = CreateEvaluationRequest.model_validate({**raw, "name": "Imported Evaluation"})
+        # The name is the caller's: a placeholder only satisfies the schema.
+        body = CreateEvaluationRequest.model_validate({**raw, "name": "Checked Evaluation"})
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=validation_detail(exc, root="evaluation")) from None
     settings = _validated_settings(body)
@@ -3954,6 +4137,7 @@ _UPDATED_APART: frozenset[str] = frozenset(
         "evaluation_instructions",
         "tags",
         "placebo_config",
+        "sub_score_weights",
     }
 )
 
@@ -4076,6 +4260,10 @@ async def update_evaluation(
     # payload or null clears them.
     if "tags" in changed:
         evaluation.tags = strip_reserved_keys(body.tags)
+
+    # The judge's weights, stored as sent: `null` brings back 0.20 each.
+    if "sub_score_weights" in changed:
+        evaluation.sub_score_weights = body.sub_score_weights.stored() if body.sub_score_weights else None
 
     # The placebo method: `null` removes it. Its targets are checked
     # against the mode on the row as this update leaves it, when the update
@@ -4452,8 +4640,11 @@ async def add_agents(
     )
     require_admin_for_company_managed(evaluation, user)
 
-    for aid_str in body.agent_ids:
-        aid = parse_uuid(aid_str, label="Agent ID")
+    agent_uuids = [parse_uuid(aid_str, label="Agent ID") for aid_str in body.agent_ids]
+    # An ownerless evaluation (Platform Health's, a seeded one) takes only
+    # agents the person adding them may evaluate themselves.
+    await _refuse_hidden_subjects(db, evaluation.user_id or user.id, agent_ids=agent_uuids)
+    for aid in agent_uuids:
         existing = await db.execute(
             select(EvaluationAgent).where(
                 EvaluationAgent.evaluation_id == evaluation.id,
@@ -4498,6 +4689,201 @@ async def remove_agent(
     await db.commit()
 
 
+async def _get_linked_external_subject_or_404(
+    db: AsyncSession, evaluation_id: uuid.UUID, subject_id: uuid.UUID
+) -> tuple[EvaluationAgent, EvaluationExternalSubject]:
+    """The link and the external subject (#2508), or 404 when the evaluation does not link it."""
+    found = (
+        await db.execute(
+            select(EvaluationAgent, EvaluationExternalSubject)
+            .join(EvaluationExternalSubject, EvaluationExternalSubject.id == EvaluationAgent.external_subject_id)
+            .where(
+                EvaluationAgent.evaluation_id == evaluation_id,
+                EvaluationAgent.external_subject_id == subject_id,
+            )
+        )
+    ).one_or_none()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Subject is not linked to this evaluation")
+    return found[0], found[1]
+
+
+@router.post("/{evaluation_id}/external-subjects", response_model=EvaluationResponse)
+async def add_external_subject(
+    evaluation_id: str,
+    body: CreateExternalSubjectRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Add a bare model (#2508): each entry's prompt and files handed to a model, nothing else.
+
+    It runs once per model of the evaluation, beside the agents.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    require_admin_for_company_managed(evaluation, user)
+
+    system_prompt = body.system_prompt if body.system_prompt and body.system_prompt.strip() else None
+    subject = EvaluationExternalSubject(
+        evaluation_id=evaluation.id,
+        kind=body.kind,
+        name=body.name.strip() or body.name,
+        system_prompt=system_prompt,
+        temperature=body.temperature,
+    )
+    db.add(subject)
+    await db.flush()
+    db.add(EvaluationAgent(evaluation_id=evaluation.id, external_subject_id=subject.id))
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Added {subject.kind.replace('_', ' ')} subject {subject.name}",
+        details={"external_subject_id": str(subject.id), "kind": subject.kind},
+    )
+    await db.commit()
+    return await _build_evaluation_response(
+        db, evaluation, caller_can_manage=can_manage(user, evaluation, user_group_ids)
+    )
+
+
+@router.patch("/{evaluation_id}/external-subjects/{subject_id}", response_model=EvaluationResponse)
+async def update_external_subject(
+    evaluation_id: str,
+    subject_id: str,
+    body: UpdateExternalSubjectRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Rename an external subject. What shapes its answers is fixed at creation."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    require_admin_for_company_managed(evaluation, user)
+    sid = parse_path_id(subject_id, not_found_detail="Subject is not linked to this evaluation")
+    _, subject = await _get_linked_external_subject_or_404(db, evaluation.id, sid)
+    subject.name = body.name.strip() or body.name
+    await db.commit()
+    return await _build_evaluation_response(
+        db, evaluation, caller_can_manage=can_manage(user, evaluation, user_group_ids)
+    )
+
+
+@router.delete(
+    "/{evaluation_id}/external-subjects/{subject_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def remove_external_subject(
+    evaluation_id: str,
+    subject_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Remove an external subject from the evaluation, as an agent is removed: its runs stay."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    require_admin_for_company_managed(evaluation, user)
+    sid = safe_uuid(subject_id)
+    if sid is None:
+        return
+    await db.execute(
+        delete(EvaluationAgent).where(
+            EvaluationAgent.evaluation_id == evaluation.id,
+            EvaluationAgent.external_subject_id == sid,
+        )
+    )
+    await db.commit()
+
+
+@router.get(
+    "/{evaluation_id}/external-subjects/{subject_id}/answer-sheet",
+    response_model=list[AnswerSheetEntry],
+)
+async def get_answer_sheet(
+    evaluation_id: str,
+    subject_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The entries an import of answers can answer (#2508): each prompt and the names of its files."""
+    from app.services.evaluation.imported_answers import answer_sheet
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    sid = parse_path_id(subject_id, not_found_detail="Subject is not linked to this evaluation")
+    await _get_linked_external_subject_or_404(db, evaluation.id, sid)
+    return await answer_sheet(db, evaluation)
+
+
+@router.post(
+    "/{evaluation_id}/external-subjects/{subject_id}/answers",
+    response_model=EvaluationRunResponse,
+)
+async def import_external_answers(
+    evaluation_id: str,
+    subject_id: str,
+    body: ImportAnswersRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Import answers collected outside the platform (#2508) as one run, and score it.
+
+    Nothing runs: the stored answers are scored in the background as a rescore
+    scores them (the judge calls its model, hence the AI gate). The run reads
+    ``running`` until then.
+    """
+    from app.services.evaluation.imported_answers import ImportedAnswer, ImportRefusedError, import_answers
+    from app.services.orchestration_engine import notify_orchestration_wake
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    require_admin_for_company_managed(evaluation, user)
+    sid = parse_path_id(subject_id, not_found_detail="Subject is not linked to this evaluation")
+    _, subject = await _get_linked_external_subject_or_404(db, evaluation.id, sid)
+    _require_runnable_family(evaluation)
+    await _require_dataset_families_set(db, evaluation)
+    answers: list[ImportedAnswer] = []
+    for item in body.answers:
+        dataset_id = safe_uuid(item.dataset_id)
+        if dataset_id is None:
+            raise HTTPException(status_code=422, detail=f"Not a dataset id: {item.dataset_id}")
+        answers.append(ImportedAnswer(dataset_id, item.position, item.answer))
+    try:
+        run = await import_answers(db, evaluation, subject, label=body.label.strip() or body.label, answers=answers)
+    except ImportRefusedError as refused:
+        await db.rollback()
+        raise HTTPException(status_code=refused.status_code, detail=refused.detail) from None
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Imported {len(answers)} answers for {subject.name}",
+        details={"external_subject_id": str(subject.id), "run_id": str(run.id), "label": run.model_id},
+    )
+    await db.commit()
+    await notify_orchestration_wake()
+    await db.refresh(run)
+    return await _build_run_response(db, run)
+
+
 async def _get_linked_agent_or_404(
     db: AsyncSession, evaluation_id: uuid.UUID, agent_id: uuid.UUID
 ) -> EvaluationAgent:
@@ -4537,10 +4923,16 @@ async def set_baseline(
     )
     require_admin_for_company_managed(evaluation, user)
 
+    if body.agent_id is not None and body.external_subject_id is not None:
+        raise HTTPException(status_code=422, detail="Name one baseline: an agent or an external subject")
     target_id: uuid.UUID | None = None
+    target_external_id: uuid.UUID | None = None
     if body.agent_id is not None:
         target_id = parse_uuid(body.agent_id, label="Agent ID")
         await _get_linked_agent_or_404(db, evaluation.id, target_id)
+    elif body.external_subject_id is not None:
+        target_external_id = parse_uuid(body.external_subject_id, label="Subject ID")
+        await _get_linked_external_subject_or_404(db, evaluation.id, target_external_id)
 
     # Clear any existing baseline first so the partial unique index never sees
     # two baseline rows during the re-point.
@@ -4552,12 +4944,14 @@ async def set_baseline(
         )
         .values(is_baseline=False)
     )
-    if target_id is not None:
+    if target_id is not None or target_external_id is not None:
         await db.execute(
             update(EvaluationAgent)
             .where(
                 EvaluationAgent.evaluation_id == evaluation.id,
-                EvaluationAgent.agent_id == target_id,
+                EvaluationAgent.agent_id == target_id
+                if target_id is not None
+                else EvaluationAgent.external_subject_id == target_external_id,
             )
             .values(is_baseline=True)
         )
@@ -4572,6 +4966,8 @@ async def set_baseline(
         summary=(
             f"Set baseline agent to {target_id}"
             if target_id is not None
+            else f"Set baseline subject to {target_external_id}"
+            if target_external_id is not None
             else "Cleared baseline agent"
         ),
     )
@@ -4579,6 +4975,9 @@ async def set_baseline(
     return {
         "evaluation_id": str(evaluation.id),
         "baseline_agent_id": str(target_id) if target_id is not None else None,
+        "baseline_external_subject_id": (
+            str(target_external_id) if target_external_id is not None else None
+        ),
     }
 
 
@@ -4686,6 +5085,13 @@ def _refuse_comparison_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...
     """
     if any(run.placebo_comparison_id is not None for run in runs):
         raise HTTPException(status_code=422, detail=COMPARISON_RUN_REFUSAL)
+
+
+def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...]) -> None:
+    """A run of imported answers (#2508) never runs again: 422. Its answers were
+    produced outside the platform; only importing new ones scores new ones."""
+    if any(getattr(run, "execution_mode", None) == IMPORTED_ANSWERS_EXECUTION_MODE for run in runs):
+        raise HTTPException(status_code=422, detail=IMPORTED_ANSWERS_NOT_RUN)
 
 
 def _launch_concurrency(evaluation: Evaluation) -> int:
@@ -5026,6 +5432,8 @@ async def trigger_evaluation_from_runs(
             detail="Baseline run(s) not found in this evaluation: " + ", ".join(missing),
         )
     _refuse_comparison_runs(baseline_runs)
+    _refuse_imported_runs(baseline_runs)
+    await _require_runs_subjects_visible(db, evaluation, baseline_runs)
 
     # Every saved model no provider would answer, refused up front as the Run
     # button does.
@@ -5033,7 +5441,10 @@ async def trigger_evaluation_from_runs(
         await check_runs_served(
             db,
             evaluation,
-            [(run.agent_id, run.model_id, run.is_default_model) for run in baseline_runs],
+            [
+                (run.agent_id or external_subject_of(run), run.model_id, run.is_default_model)
+                for run in baseline_runs
+            ],
         )
     except LaunchRefusedError as refused:
         raise _http_refusal(refused) from None
@@ -5103,6 +5514,7 @@ async def trigger_evaluation_from_runs(
             evaluation_id=evaluation.id,
             agent_id=baseline.agent_id,
             flow_id=baseline.flow_id,
+            external_subject_id=external_subject_of(baseline),
             flow_version_number=baseline.flow_version_number if baseline.flow_id else None,
             model_id=baseline.model_id,
             is_default_model=baseline.is_default_model,
@@ -5159,6 +5571,107 @@ async def trigger_evaluation_from_runs(
     return [
         await _build_run_response(db, r, missing_snapshots=[]) for r in runs
     ]
+
+
+@router.post("/{evaluation_id}/resume-runs", response_model=list[EvaluationRunResponse])
+async def resume_evaluation_runs(
+    evaluation_id: str,
+    body: ResumeEvaluationRunsRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Finish failed runs where they stopped (``resume_failed_runs``).
+
+    Unlike "Re-run full", no run is created: each failed run goes back to
+    ``pending`` under one new execution, keeps its results, and runs only the
+    entries left without one, with the versions and settings it started
+    with. A run that is no longer failed is left as it is; ``409`` when none
+    of the selected runs is.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    await _require_launchable(db, evaluation)
+
+    run_ids = list(
+        dict.fromkeys(str(parse_uuid(rid, label="Run ID")) for rid in body.run_ids or [])
+    )
+    if not run_ids:
+        raise HTTPException(status_code=400, detail="No runs selected")
+    selected = (
+        await db.execute(
+            select(EvaluationRun).where(
+                EvaluationRun.evaluation_id == evaluation.id,
+                EvaluationRun.id.in_([uuid.UUID(rid) for rid in run_ids]),
+            )
+        )
+    ).scalars().all()
+    by_id = {str(run.id): run for run in selected}
+    missing = [rid for rid in run_ids if rid not in by_id]
+    if missing:
+        raise HTTPException(
+            status_code=404,
+            detail="Run(s) not found in this evaluation: " + ", ".join(missing),
+        )
+    failed = [run for run in selected if run.status == "failed"]
+    if not failed:
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    _refuse_comparison_runs(failed)
+    _refuse_imported_runs(failed)
+    await _require_runs_subjects_visible(db, evaluation, failed)
+    try:
+        await check_runs_served(
+            db,
+            evaluation,
+            [
+                (run.agent_id or external_subject_of(run), run.model_id, run.is_default_model)
+                for run in failed
+            ],
+        )
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+    # A run resumes on its own versions, which must still resolve, as for a replay.
+    from app.services.evaluation_engine import (
+        batch_compute_run_replayability,
+        resume_failed_runs,
+    )
+
+    missing_snapshots = await batch_compute_run_replayability(db, failed)
+    missing_by_run = [
+        f"{run.id} ({', '.join(gone)})"
+        for run in failed
+        if (gone := missing_snapshots.get(run.id))
+    ]
+    if missing_by_run:
+        raise HTTPException(
+            status_code=409,
+            detail="Resume impossible: missing version snapshots for run(s) "
+            + "; ".join(missing_by_run),
+        )
+
+    resumed, _execution = await resume_failed_runs(
+        db, str(evaluation.id), [run.id for run in failed]
+    )
+    if not resumed:
+        # Resumed by another request between the read above and the lock.
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    await log_audit(
+        db,
+        user=user,
+        action="trigger",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Resumed {len(resumed)} failed run(s) from their finished entries",
+    )
+    await db.commit()
+    from app.services.orchestration_engine import notify_orchestration_wake
+
+    await notify_orchestration_wake()
+    return [await _build_run_response(db, run, missing_snapshots=[]) for run in resumed]
 
 
 @router.post(
@@ -5589,6 +6102,7 @@ async def get_chart_data(
                     "run_id": str(run.id),
                     "agent_id": str(run.agent_id) if run.agent_id else None,
                     "flow_id": str(run.flow_id) if run.flow_id else None,
+                    "external_subject_id": str(external) if (external := external_subject_of(run)) else None,
                     "model_id": run.model_id,
                     "x": x,
                     "y": y,

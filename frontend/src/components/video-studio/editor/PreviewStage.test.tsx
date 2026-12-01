@@ -73,14 +73,14 @@ function fakeCompositor() {
   };
 }
 
-function mount(first: VideoPreview, playhead = createPlayhead(), previewing = false) {
+function mount(first: VideoPreview, playhead = createPlayhead(), previewing = false, transport: TransportState = TRANSPORT) {
   const compositor = fakeCompositor();
   const onSourceLost = vi.fn();
-  const stage = (preview: VideoPreview) => (
+  const stage = (preview: VideoPreview, current: TransportState = transport) => (
     <PreviewStage
       preview={preview}
       playhead={playhead}
-      transport={TRANSPORT}
+      transport={current}
       onTransport={() => {}}
       stateLabel={() => "Being made"}
       previewing={previewing}
@@ -92,7 +92,12 @@ function mount(first: VideoPreview, playhead = createPlayhead(), previewing = fa
   const frame = view.container.querySelector("iframe") as HTMLIFrameElement;
   Object.defineProperty(frame, "contentWindow", { value: { __xtm: compositor } });
   fireEvent.load(frame);
-  return { compositor, onSourceLost, update: (preview: VideoPreview) => view.rerender(stage(preview)) };
+  return {
+    compositor,
+    onSourceLost,
+    update: (preview: VideoPreview) => view.rerender(stage(preview)),
+    play: (preview: VideoPreview) => view.rerender(stage(preview, { ...transport, playing: true })),
+  };
 }
 
 const settle = () => act(async () => {});
@@ -163,6 +168,75 @@ describe("PreviewStage across the editor's plans", () => {
     const row = screen.getByTestId("video.editor.stageChips");
     expect(within(row).getByTestId("video.editor.insertsApproximate").textContent).toContain("Preview approximate: insert compositing");
     expect(within(row).getByText("Updating the preview")).toBeTruthy();
+  });
+
+  it("plays the music from the first frame on a cold first play: the start waits for the bed being prepared", async () => {
+    // The animation frames and the clock are the test's.
+    let now = 0;
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    const played = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue(undefined);
+    const step = (ms: number) =>
+      act(() => {
+        now += ms;
+        const due = frames.splice(0);
+        for (const callback of due) callback(now);
+      });
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan({ music: bed("1") }), playhead);
+      await settle();
+      const music = screen.getByTestId("video.editor.music") as HTMLAudioElement;
+      // Cold cache: the bed has no data yet (readyState 0) when Play is pressed.
+      play(plan({ music: bed("1") }));
+      await settle();
+      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      expect(screen.getByTestId("video.editor.musicLoading").textContent).toContain("Loading the music");
+      step(500);
+      expect(playhead.get()).toBe(0);
+      expect(played).not.toHaveBeenCalled();
+      // The bed is ready: the video and the music start together, from the first frame.
+      Object.defineProperty(music, "readyState", { configurable: true, value: 4 });
+      fireEvent.canPlay(music);
+      step(16);
+      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
+      expect(played).toHaveBeenCalled();
+      expect(music.currentTime).toBe(0);
+      expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
+      step(500);
+      expect(playhead.get()).toBeCloseTo(0.5, 5);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("starts without a bed that never gets ready, and says so when it fails", async () => {
+    let now = 0;
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue(undefined);
+    try {
+      const { compositor, play } = mount(plan({ music: bed("1") }));
+      await settle();
+      play(plan({ music: bed("1") }));
+      await settle();
+      // Past the hold, the video plays on its own; the bed would join once it can.
+      act(() => {
+        now += 4001;
+        for (const callback of frames.splice(0)) callback(now);
+      });
+      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
+      fireEvent.error(screen.getByTestId("video.editor.music"));
+      expect(screen.getByTestId("video.editor.musicFailed").textContent).toContain("The music could not be loaded");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("asks for a new plan when the compositor loses a source", async () => {

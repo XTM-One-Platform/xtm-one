@@ -22,11 +22,15 @@ decided without the case in front of them. The platform defines those keys
 the case itself:
 
 * :func:`case_id_of`: the case id of an item, from ``payload.case_id`` first,
-  else from its correlation key (the last segment, a UUID). Pure.
+  else from any ``ctem:`` correlation key whose last segment is a UUID, inside
+  the gate catalog or not (``ctem:evidence:<case id>``, #2876): the rule the
+  case side already reads its decisions by (``ctem_gate_order.pending_decisions``,
+  ``ctem_case_gate_records.other_key``). Pure.
 * :func:`with_case_link`: the ask a decision card carries, with "Open the case"
   as its first link and any agent link to the same case dropped. Every card
   surface (Teams, Outlook, Slack, Google Chat, the email) reads ``ask.links``.
-* :func:`readable_case`: ``{id, title, state, path}`` for the item dialog when
+* :func:`readable_case`: ``{id, title, state, priority, severity, sla_due_at, path}``
+  for the item dialog when
   the reader sees the case under the case page's own rule, else ``None``: no
   link that answers 404.
 """
@@ -39,16 +43,20 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
+
 logger = logging.getLogger(__name__)
 
-#: The work item key prefixes that name a CTEM case: the shared gates and every key of the two seeded fleets.
-CTEM_CASE_KEY_PREFIXES: tuple[str, ...] = (
-    "ctem:review:",
-    "ctem:validation:",
-    "ctem:remediation:",
-    "ctem:f1:",
-    "ctem:f2:",
+#: The work item key prefixes of the gate catalog: every gate key of the two seeded fleets
+#: (``builtin_agents.CTEM_F1_GATE_PREFIXES`` / ``CTEM_F2_GATE_PREFIXES``, the single source)
+#: and every other key of those fleets. Since #2876 any ``ctem:`` key ending in a case id names
+#: its case (:data:`CTEM_KEY_PREFIX`); the catalog stays the documented set of gate keys.
+CTEM_CASE_KEY_PREFIXES: tuple[str, ...] = tuple(
+    dict.fromkeys((*CTEM_F1_GATE_PREFIXES, *CTEM_F2_GATE_PREFIXES, "ctem:f1:", "ctem:f2:"))
 )
+
+#: Every CTEM decision key starts with it: ``ctem:<what it decides>:<case id>``.
+CTEM_KEY_PREFIX = "ctem:"
 
 #: The ``kind`` of the derived case link in ``ask.links``: its button is worded from the catalog.
 CASE_LINK_KIND = "ctem_case"
@@ -69,18 +77,24 @@ def _uuid(value: object) -> uuid.UUID | None:
 def case_id_of(correlation_key: object, payload: object = None) -> uuid.UUID | None:
     """The CTEM case *correlation_key* / *payload* name, ``None`` for any other item.
 
-    ``payload.case_id`` wins when it is a UUID; else a key under one of
-    :data:`CTEM_CASE_KEY_PREFIXES` whose last ``:`` segment is a UUID
-    (``ctem:f1:state``, a fleet's own state key, names none).
+    ``payload.case_id`` wins when it is a UUID; else a ``ctem:`` key with at
+    least one segment between the prefix and a last ``:`` segment that is a UUID,
+    whether or not it is a gate of :data:`CTEM_CASE_KEY_PREFIXES`
+    (``ctem:evidence:<case id>``, #2876). ``ctem:f1:state``, a fleet's own state
+    key, names none. Whether the case exists and the reader sees it is
+    :func:`readable_case`'s check.
     """
     if isinstance(payload, dict):
         found = _uuid(payload.get("case_id")) if payload.get("case_id") else None
         if found is not None:
             return found
-    key = str(correlation_key or "")
-    if not key.startswith(CTEM_CASE_KEY_PREFIXES):
+    key = str(correlation_key or "").strip()
+    if not key.startswith(CTEM_KEY_PREFIX):
         return None
-    return _uuid(key.rsplit(":", 1)[-1])
+    head, _, last = key.rpartition(":")
+    if len(head) <= len(CTEM_KEY_PREFIX):
+        return None
+    return _uuid(last)
 
 
 def case_path(case_id: uuid.UUID) -> str:
@@ -133,7 +147,10 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
 
 
 async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None = None) -> dict[str, Any] | None:
-    """``{id, title, state, path}`` of the case *item* names when *user* may read it, else ``None``.
+    """``{id, title, state, priority, severity, sla_due_at, path}`` of the case *item* names, else ``None``.
+
+    Answered when *user* may read the case; priority, severity and SLA due date
+    are the case page's own values (#2876), ``None`` when the case has none.
 
     The case page's own rule decides (``ctem_cases.visible_case``): a reader who
     sees none of its issues gets no link. Outside XTM One mode, for an item that
@@ -157,5 +174,8 @@ async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None
         "id": str(case_id),
         "title": str(rendered.get("title") or ""),
         "state": rendered.get("state"),
+        "priority": rendered.get("priority"),
+        "severity": rendered.get("severity"),
+        "sla_due_at": rendered.get("sla_due_at"),
         "path": case_path(case_id),
     }

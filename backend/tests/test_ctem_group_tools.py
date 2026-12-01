@@ -38,11 +38,20 @@ from app.services.builtin_tools import (
     offers_ctem_tools,
 )
 from app.services.builtin_tools.ctem import TRIAGE_TOOL
+from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES
 from app.services.builtin_tools.ctem_repair import PASSES_TOOL
+from app.services.builtin_tools.ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
-ALL = (*CTEM_SIGNAL_TOOL_NAMES, TRIAGE_TOOL, *CTEM_CASE_TOOL_NAMES, PASSES_TOOL)
+ALL = (
+    *CTEM_SIGNAL_TOOL_NAMES,
+    TRIAGE_TOOL,
+    *CTEM_CASE_TOOL_NAMES,
+    PASSES_TOOL,
+    *CTEM_ADMIN_TOOL_NAMES,
+    STAGE_ASSESSMENT_TOOL,
+)
 
 
 @pytest.fixture
@@ -91,11 +100,12 @@ def test_no_function_is_offered_twice(xtm_one: None) -> None:
     names = [d.name for d in wired[0]]
     assert len(names) == len(set(names))
     assert {"update_ctem_case", "record_ctem_signal", TRIAGE_TOOL, "get_ctem_case"} <= set(names)
-    # A built-in agent carrying both suites by slug gains the triage tool and the passes read.
+    # A built-in agent carrying both suites by slug gains the triage tool, the passes read and the
+    # administrator functions (#2830), and the stage assessment read (#2936).
     orchestrator = _agent("ctem-vuln-prioritization-orchestrator", builtin=True)
     wired = ctem_tools_for(orchestrator, ["ctem"], user_id=str(uuid.uuid4()))
     assert wired is not None
-    assert [d.name for d in wired[0]] == [TRIAGE_TOOL, PASSES_TOOL]
+    assert [d.name for d in wired[0]] == [TRIAGE_TOOL, PASSES_TOOL, *CTEM_ADMIN_TOOL_NAMES, STAGE_ASSESSMENT_TOOL]
 
 
 class _Db:
@@ -153,7 +163,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(
         helpers, "agent_tool_admin_bypass", lambda u: bool(getattr(u, "is_admin", False)) and not state.strict
     )
+
+    async def _count(_db: Any, **_kw: Any) -> int:
+        return 1
+
     monkeypatch.setattr(signals, "select_signals", _select)
+    monkeypatch.setattr(signals, "count_selected", _count)
     monkeypatch.setattr(scope_gate, "triage", _triage)
     return state
 
@@ -180,7 +195,14 @@ async def test_triage_reaches_the_organization_with_decide(world: SimpleNamespac
     world.db = _Db(user)
     world.level = level
     answer = json.loads(await _call(str(person), action="dismiss", state="pending"))
-    assert answer == {"matched": 1, "counts": {"changed": 1, "skipped": 0}}
+    assert answer == {
+        "matched": 1,
+        "handled": 1,
+        "total": 1,
+        "counts": {"changed": 1, "skipped": 0},
+        "next_cursor": None,
+        "truncated": False,
+    }
     assert world.selected[0]["recorded_by"] is None
     _count, kw = world.triaged[0]
     assert kw["action"] == "dismiss" and kw["actor"] == "Decider" and kw["evaluator_id"] == person
@@ -225,4 +247,16 @@ async def test_triage_checks_its_arguments_before_any_read(world: SimpleNamespac
     assert "ids must be" in await _call(person, action="dismiss", ids=["not-a-uuid"])
     assert "either ids or a filter" in await _call(person, action="dismiss")
     assert "either ids or a filter" in await _call(person, action="dismiss", ids=[str(uuid.uuid4())], state="pending")
+    assert "cursor must be" in await _call(person, action="recheck", state="pending", cursor="page-2")
     assert world.selected == []
+
+
+async def test_triage_by_filter_reads_one_page_after_the_cursor(world: SimpleNamespace) -> None:
+    # #2838: a page of `limit` rows by id after the cursor, never the whole selection in one call.
+    person = uuid.uuid4()
+    world.db = _Db(SimpleNamespace(id=person, is_admin=False, name="Decider"))
+    world.level = "decide"
+    after = str(uuid.uuid4())
+    await _call(str(person), action="recheck", state="to_validate", limit=50, cursor=after)
+    selected = world.selected[0]
+    assert selected["limit"] == 51 and selected["by_id"] is True and str(selected["after"]) == after

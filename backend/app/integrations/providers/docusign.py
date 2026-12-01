@@ -10,7 +10,7 @@ Hosts: ``account-d.docusign.com`` (demo) / ``account.docusign.com``
 ``/oauth/userinfo``) for the REST API.
 
 Endpoints used:
-  - /oauth/userinfo - the accounts of the token, their base_uri
+  - /oauth/userinfo - the signed-in user, the accounts of the token, their base_uri
   - /oauth/token - the JWT Grant
   - /v2.1/accounts/{accountId}/envelopes - create, list
   - /v2.1/accounts/{accountId}/envelopes/{id} - status, send, void
@@ -234,9 +234,10 @@ async def jwt_grant_token(
 
 async def resolve_account(
     environment: str, access_token: str, account_id: str = ""
-) -> tuple[dict[str, str] | None, str | None]:
-    """``{account_id, account_name, base_url}`` of *account_id* (or the default
-    account) for *access_token*, from ``/oauth/userinfo``; cached per token."""
+) -> tuple[dict[str, Any] | None, str | None]:
+    """``{account_id, account_name, base_url, user_id, user_name, user_email,
+    other_accounts}`` of *account_id* (or the default account) for
+    *access_token*, from ``/oauth/userinfo``; cached per token."""
     cache_key = app_token_cache_key("docusign-account", environment, account_id, access_token)
     cached = get_cached_app_token(cache_key)
     if cached:
@@ -254,7 +255,10 @@ async def resolve_account(
         )
     if err:
         return None, err
-    accounts = [a for a in (resp.json() or {}).get("accounts", []) if isinstance(a, dict)]
+    info = resp.json() or {}
+    if not isinstance(info, dict):
+        info = {}
+    accounts = [a for a in info.get("accounts", []) if isinstance(a, dict)]
     chosen = None
     wanted = (account_id or "").strip().lower()
     if wanted:
@@ -276,6 +280,13 @@ async def resolve_account(
         "account_id": str(chosen.get("account_id", "")),
         "account_name": str(chosen.get("account_name", "")),
         "base_url": f"{base_uri}/restapi/v2.1/accounts/{quote(str(chosen.get('account_id', '')), safe='')}",
+        "base_uri": base_uri,
+        "user_id": str(info.get("sub", "")),
+        "user_name": str(info.get("name", "")),
+        "user_email": str(info.get("email", "")),
+        "other_accounts": [
+            f"{a.get('account_name', '?')} ({a.get('account_id', '?')})" for a in accounts if a is not chosen
+        ],
     }
     set_cached_app_token(cache_key, json.dumps(account), 3600)
     return account, None
@@ -314,9 +325,20 @@ async def validate_connection(token: str) -> tuple[bool, str]:
     if err:
         return False, err
     name = (resp.json() or {}).get("accountName") or account["account_name"]
+    user = signed_in_user(account)
     return True, (
-        f"DocuSign is connected: account '{name}' ({account['account_id']}, {fields['environment']})."
+        f"DocuSign is connected{f' as {user}' if user else ''}: account '{name}' "
+        f"({account['account_id']}, {fields['environment']})."
     )
+
+
+def signed_in_user(account: dict) -> str:
+    """``name (email)`` of the user ``/oauth/userinfo`` names, or ``""``."""
+    name = str(account.get("user_name") or "").strip()
+    email = str(account.get("user_email") or "").strip()
+    if name and email:
+        return f"{name} ({email})"
+    return name or email
 
 
 # ---------------------------------------------------------------------------
@@ -341,35 +363,185 @@ def build_document(document_id: int, filename: str, data: bytes) -> dict[str, st
     }
 
 
-def build_tabs(anchor_tabs: list[dict] | None) -> dict[str, list[dict]]:
-    """DocuSign ``tabs`` from ``[{anchor_string, type, x_offset, y_offset, page?}]``.
+#: DocuSign ``tabs`` of one recipient: ``{signHereTabs: [tab, ...], ...}``.
+_Tabs = dict[str, list[dict[str, Any]]]
+#: tabLabel prefix of a tab whose anchor keeps one occurrence (pruned after create).
+_OCCURRENCE_LABEL = "xtm_occurrence"
 
-    Without anchors the envelope is free-form: the signer places the fields.
+
+def _tab_entry(tab: dict[str, Any], item: int, document_count: int) -> tuple[str, dict[str, Any], int, str | None]:
+    """``(tabs key, DocuSign tab, occurrence or 0, error)`` of one ``anchor_tabs`` item.
+
+    A tab is placed either on an anchor string or at an absolute position
+    (document, page, x, y), never both and never neither.
     """
-    tabs: dict[str, list[dict]] = {}
-    for tab in anchor_tabs or []:
-        if not isinstance(tab, dict) or not str(tab.get("anchor_string", "")).strip():
-            continue
-        key = _TAB_KEYS.get(str(tab.get("type", "sign_here")).strip().lower(), "signHereTabs")
-        entry: dict[str, Any] = {
-            "anchorString": str(tab["anchor_string"]).strip(),
+    key = _TAB_KEYS.get(str(tab.get("type", "sign_here")).strip().lower(), "signHereTabs")
+    anchor = str(tab.get("anchor_string") or "").strip()
+    absolute = any(tab.get(k) is not None for k in ("document", "x", "y"))
+    if anchor and absolute:
+        return (
+            key,
+            {},
+            0,
+            (
+                f"Error: anchor tab {item} has both an anchor_string and a position "
+                "(document, x, y): give one of the two."
+            ),
+        )
+    entry: dict[str, Any]
+    occurrence = 0
+    if anchor:
+        entry = {
+            "anchorString": anchor,
             "anchorUnits": "pixels",
             "anchorXOffset": str(int(tab.get("x_offset", 0) or 0)),
             "anchorYOffset": str(int(tab.get("y_offset", 0) or 0)),
             "anchorIgnoreIfNotPresent": "false",
         }
+        if tab.get("anchor_match_whole_word"):
+            entry["anchorMatchWholeWord"] = "true"
+        if tab.get("anchor_case_sensitive"):
+            entry["anchorCaseSensitive"] = "true"
         if tab.get("page"):
             entry["pageNumber"] = str(int(tab["page"]))
-        if key == "textTabs" and tab.get("value") is not None:
-            entry["value"] = str(tab["value"])
-        tabs.setdefault(key, []).append(entry)
-    return tabs
+        if tab.get("anchor_occurrence") is not None:
+            occurrence = int(tab["anchor_occurrence"] or 0)
+            if occurrence < 1:
+                return key, {}, 0, f"Error: anchor tab {item}: anchor_occurrence starts at 1."
+            entry["tabLabel"] = f"{_OCCURRENCE_LABEL}_{item}"
+    elif absolute:
+        if any(tab.get(k) is None for k in ("x", "y")):
+            return key, {}, 0, f"Error: anchor tab {item}: an absolute position needs x and y."
+        document = int(tab.get("document") or 1)
+        page = int(tab.get("page") or 1)
+        if not 1 <= document <= document_count or page < 1:
+            return (
+                key,
+                {},
+                0,
+                (
+                    f"Error: anchor tab {item}: document is 1 to {document_count} "
+                    "(its place in file_ids) and page starts at 1."
+                ),
+            )
+        entry = {
+            "documentId": str(document),
+            "pageNumber": str(page),
+            "xPosition": str(int(tab["x"])),
+            "yPosition": str(int(tab["y"])),
+        }
+    else:
+        return (
+            key,
+            {},
+            0,
+            (f"Error: anchor tab {item} has neither an anchor_string nor a position (document, page, x, y)."),
+        )
+    if key == "textTabs" and tab.get("value") is not None:
+        entry["value"] = str(tab["value"])
+    return key, entry, occurrence, None
+
+
+def _recipient_index(recipient: Any, signers: list[Any]) -> int | None:
+    """0-based signer index named by an email or a 1-based position; None: unknown."""
+    if isinstance(recipient, int) and not isinstance(recipient, bool):
+        return recipient - 1 if 1 <= recipient <= len(signers) else None
+    wanted = str(recipient).strip()
+    if wanted.isdigit():
+        return _recipient_index(int(wanted), signers)
+    for index, signer in enumerate(signers):
+        if isinstance(signer, dict) and str(signer.get("email", "")).strip().lower() == wanted.lower():
+            return index
+    return None
+
+
+def build_signer_tabs(
+    anchor_tabs: list[dict[str, Any]] | None, signers: list[Any], document_count: int
+) -> tuple[list[_Tabs], dict[str, int], str | None]:
+    """Per-signer DocuSign ``tabs`` from the tool's ``anchor_tabs``.
+
+    Returns ``(one tabs dict per signer, {tabLabel: occurrence}, error)``. A
+    tab with a ``recipient`` (signer email or 1-based index) goes to that
+    signer alone; without one it goes to every signer. Without tabs the
+    envelope is free-form: the signers place the fields.
+    """
+    per_signer: list[_Tabs] = [{} for _ in signers or []]
+    occurrences: dict[str, int] = {}
+    for item, tab in enumerate(anchor_tabs or [], start=1):
+        if not isinstance(tab, dict):
+            return [], {}, f"Error: anchor tab {item} is not an object."
+        key, entry, occurrence, err = _tab_entry(tab, item, document_count)
+        if err:
+            return [], {}, err
+        if occurrence:
+            occurrences[entry["tabLabel"]] = occurrence
+        targets = range(len(per_signer))
+        if tab.get("recipient") not in (None, ""):
+            index = _recipient_index(tab["recipient"], list(signers or []))
+            if index is None:
+                return (
+                    [],
+                    {},
+                    (
+                        f"Error: anchor tab {item}: recipient '{tab['recipient']}' is neither a "
+                        f"signer email nor a signer position (1 to {len(per_signer)})."
+                    ),
+                )
+            targets = range(index, index + 1)
+        for index in targets:
+            per_signer[index].setdefault(key, []).append(dict(entry))
+    return per_signer, occurrences, None
+
+
+def occurrence_tab_deletions(
+    recipients: dict[str, Any], occurrences: dict[str, int]
+) -> tuple[list[tuple[str, _Tabs]], list[str]]:
+    """The tabs to delete so each occurrence-pinned anchor keeps one field per signer.
+
+    DocuSign places an anchor tab at every match of its anchor string; the
+    matches of one tab are ordered by document, page, then top to bottom and
+    left to right, and only the asked occurrence is kept. Returns
+    ``([(recipientId, {tabs key: [{tabId}]})], problems)``.
+    """
+    deletions: list[tuple[str, _Tabs]] = []
+    problems: list[str] = []
+    for signer in recipients.get("signers", []) if isinstance(recipients, dict) else []:
+        if not isinstance(signer, dict):
+            continue
+        doomed: _Tabs = {}
+        for label, occurrence in occurrences.items():
+            found = [
+                (key, tab)
+                for key, tabs in (signer.get("tabs") or {}).items()
+                if isinstance(tabs, list)
+                for tab in tabs
+                if isinstance(tab, dict) and tab.get("tabLabel") == label
+            ]
+            if not found:
+                continue
+            if len(found) < occurrence:
+                problems.append(
+                    f"anchor tab {label.rsplit('_', 1)[-1]}: occurrence {occurrence} asked, "
+                    f"{len(found)} found for {signer.get('email', '?')}"
+                )
+                continue
+            found.sort(
+                key=lambda kt: tuple(
+                    int(float(kt[1].get(f) or 0)) for f in ("documentId", "pageNumber", "yPosition", "xPosition")
+                )
+            )
+            for position, (key, tab) in enumerate(found, start=1):
+                if position != occurrence:
+                    doomed.setdefault(key, []).append({"tabId": tab.get("tabId")})
+        if doomed:
+            deletions.append((str(signer.get("recipientId", "")), doomed))
+    return deletions, problems
 
 
 def build_recipients(
     signers: list[dict],
     carbon_copies: list[dict] | None,
-    tabs: dict[str, list[dict]],
+    signer_tabs: list[_Tabs],
     *,
     embedded: bool,
 ) -> tuple[dict[str, list[dict]], str | None]:
@@ -392,6 +564,7 @@ def build_recipients(
             entry["roleName"] = str(signer["role"])[:100]
         if embedded:
             entry["clientUserId"] = email
+        tabs = signer_tabs[index - 1] if index <= len(signer_tabs) else {}
         if tabs:
             entry["tabs"] = tabs
         out_signers.append(entry)
@@ -405,12 +578,36 @@ def build_recipients(
         name = str(cc.get("name", "")).strip()
         email = str(cc.get("email", "")).strip()
         if name and email:
-            ccs.append(
-                {"recipientId": str(index), "name": name, "email": email, "routingOrder": str(index)}
-            )
+            order = int(cc.get("routing_order") or index)
+            ccs.append({"recipientId": str(index), "name": name, "email": email, "routingOrder": str(order)})
     if ccs:
         recipients["carbonCopies"] = ccs
     return recipients, None
+
+
+_TAB_TYPES = {key: name for name, key in _TAB_KEYS.items()}
+
+
+def _fmt_tabs(recipient: dict[str, Any]) -> list[str]:
+    """One line per tab of a recipient read with ``include_tabs=true``."""
+    lines: list[str] = []
+    tabs = recipient.get("tabs")
+    for key, items in tabs.items() if isinstance(tabs, dict) else []:
+        if not isinstance(items, list):
+            continue
+        kind = _TAB_TYPES.get(key, key.removesuffix("Tabs"))
+        for tab in items:
+            if not isinstance(tab, dict):
+                continue
+            line = (
+                f"      tab: {kind}, document {tab.get('documentId', '?')}, "
+                f"page {tab.get('pageNumber', '?')}, x {tab.get('xPosition', '?')}, "
+                f"y {tab.get('yPosition', '?')}"
+            )
+            if tab.get("anchorString"):
+                line += f", anchor '{tab['anchorString']}'"
+            lines.append(line)
+    return lines
 
 
 def _fmt_recipient(r: dict) -> str:
@@ -460,7 +657,9 @@ def format_envelope(
             items = [r for r in recipients.get(kind, []) if isinstance(r, dict)]
             if items:
                 lines.append(f"  {label}:")
-                lines.extend(f"    - {_fmt_recipient(r)}" for r in items)
+                for r in items:
+                    lines.append(f"    - {_fmt_recipient(r)}")
+                    lines.extend(_fmt_tabs(r))
     if documents:
         lines.append("  Documents:")
         lines.extend(
@@ -713,38 +912,42 @@ def build_tools(
         status: str,
         embedded: bool,
         file_context: FileContext | None,
-    ) -> tuple[dict | None, str | None]:
+    ) -> tuple[dict[str, Any] | None, dict[str, int], str | None]:
         subject = (email_subject or "").strip()
         if not subject:
-            return None, "Error: email_subject is required."
+            return None, {}, "Error: email_subject is required."
         ids = [str(f).strip() for f in (file_ids or []) if str(f).strip()]
         if not ids:
-            return None, (
-                "Error: file_ids must name at least one PDF or Word file of the conversation."
-            )
+            return None, {}, ("Error: file_ids must name at least one PDF or Word file of the conversation.")
         if len(ids) > _MAX_DOCUMENTS:
-            return None, f"Error: at most {_MAX_DOCUMENTS} documents per envelope."
+            return None, {}, f"Error: at most {_MAX_DOCUMENTS} documents per envelope."
         documents: list[dict] = []
         for index, file_id in enumerate(ids, start=1):
             piped = await read_pipe_file(
                 file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="DocuSign"
             )
             if isinstance(piped, str):
-                return None, piped
+                return None, {}, piped
             data, filename, content_type = piped
             if not _is_document(filename, content_type):
-                return None, (
-                    f"Error: '{filename}' ({content_type}) is not a PDF or Word document - "
-                    "DocuSign envelopes take PDF, DOC or DOCX files."
+                return (
+                    None,
+                    {},
+                    (
+                        f"Error: '{filename}' ({content_type}) is not a PDF or Word document - "
+                        "DocuSign envelopes take PDF, DOC or DOCX files."
+                    ),
                 )
             documents.append(build_document(index, filename, data))
-        tabs = build_tabs(anchor_tabs)
-        recipients, err = build_recipients(signers, carbon_copies, tabs, embedded=embedded)
+        signer_tabs, occurrences, err = build_signer_tabs(anchor_tabs, list(signers or []), len(documents))
         if err:
-            return None, err
+            return None, {}, err
+        recipients, err = build_recipients(signers, carbon_copies, signer_tabs, embedded=embedded)
+        if err:
+            return None, {}, err
         wanted = (status or "sent").strip().lower()
         if wanted not in ("created", "sent"):
-            return None, "Error: status must be 'created' (a draft) or 'sent'."
+            return None, {}, "Error: status must be 'created' (a draft) or 'sent'."
         payload: dict[str, Any] = {
             "emailSubject": subject[:100],
             "documents": documents,
@@ -753,7 +956,31 @@ def build_tools(
         }
         if (email_message or "").strip():
             payload["emailBlurb"] = email_message.strip()[:10000]
-        return payload, None
+        return payload, occurrences, None
+
+    async def _keep_occurrences(envelope_id: str, occurrences: dict[str, int]) -> list[str]:
+        """Delete the anchor matches an ``anchor_occurrence`` does not keep (draft only)."""
+        eid = quote(envelope_id, safe="")
+        placed, err = await _call(
+            "get",
+            f"envelopes/{eid}/recipients",
+            f"read the tabs of {envelope_id}",
+            params={"include_tabs": "true"},
+            read=True,
+        )
+        if err:
+            return [err.splitlines()[0]]
+        deletions, problems = occurrence_tab_deletions(placed or {}, occurrences)
+        for recipient_id, tabs in deletions:
+            _, err = await _call(
+                "delete",
+                f"envelopes/{eid}/recipients/{quote(recipient_id, safe='')}/tabs",
+                f"remove the extra anchor matches of recipient {recipient_id}",
+                body=tabs,
+            )
+            if err:
+                problems.append(err.splitlines()[0])
+        return problems
 
     async def _signing_urls(envelope_id: str, recipients: dict, return_url: str) -> list[str]:
         lines: list[str] = []
@@ -793,7 +1020,7 @@ def build_tools(
         """Send files of the conversation to signers as a DocuSign envelope."""
         if embedded and not (return_url or "").strip():
             return "Error: embedded signing needs a return_url."
-        payload, err = await _envelope_payload(
+        payload, occurrences, err = await _envelope_payload(
             file_ids,
             email_subject,
             email_message,
@@ -806,17 +1033,46 @@ def build_tools(
         )
         if err or payload is None:
             return ToolResult(tool_call_id="", content=err or "Error", is_error=True)
+        wanted = payload["status"]
+        if occurrences:
+            # The extra anchor matches are removed while the envelope is a draft.
+            payload["status"] = "created"
         data, err = await _call("post", "envelopes", "create the envelope", body=payload)
         if err:
             return err
         envelope_id = str(data.get("envelopeId", ""))
+        state = (data or {}).get("status", payload["status"])
+        problems: list[str] = []
+        if occurrences and envelope_id:
+            problems = await _keep_occurrences(envelope_id, occurrences)
+            if problems:
+                state = "created (kept as a draft: anchor_occurrence not applied cleanly)"
+            elif wanted == "sent":
+                sent, err = await _call(
+                    "put",
+                    f"envelopes/{quote(envelope_id, safe='')}",
+                    f"send envelope {envelope_id}",
+                    body={"status": "sent"},
+                )
+                if err:
+                    problems.append(err.splitlines()[0])
+                    state = "created (kept as a draft: the send failed)"
+                else:
+                    state = (sent or {}).get("status", "sent")
         lines = [
-            f"Envelope {envelope_id} {data.get('status', payload['status'])}: "
+            f"Envelope {envelope_id} {state}: "
             f"'{payload['emailSubject']}' to {len(payload['recipients']['signers'])} signer(s), "
             f"{len(payload['documents'])} document(s).",
             f"Web link: {_web_link(environment, envelope_id)}",
         ]
-        if not build_tabs(anchor_tabs):
+        lines.extend(f"  Problem: {p}" for p in problems)
+        if occurrences and not problems:
+            lines.append(
+                "anchor_occurrence applied: check the fields with get_docusign_envelope before sending."
+                if wanted == "created"
+                else "anchor_occurrence applied before sending."
+            )
+        if not anchor_tabs:
             lines.append(
                 "No anchor tabs given: the signers place their signature themselves (free-form signing)."
             )
@@ -844,7 +1100,11 @@ def build_tools(
         if err:
             return err
         recipients, r_err = await _call(
-            "get", f"envelopes/{eid}/recipients", f"read the recipients of {envelope_id}", read=True
+            "get",
+            f"envelopes/{eid}/recipients",
+            f"read the recipients of {envelope_id}",
+            params={"include_tabs": "true"},
+            read=True,
         )
         documents, d_err = await _call(
             "get", f"envelopes/{eid}/documents", f"read the documents of {envelope_id}", read=True
@@ -971,6 +1231,28 @@ def build_tools(
             return err
         return f"Envelope {envelope_id} resent to {', '.join(str(p['email']) for p in pending)}."
 
+    # ── Identity ─────────────────────────────────────────────────────────
+
+    async def get_docusign_user() -> str:
+        """The user and account the connection acts as, from /oauth/userinfo."""
+        access, err = await _access_token(fields)
+        if err or not access:
+            return err or "Error: no DocuSign credential."
+        account, err = await resolve_account(environment, access, fields["account_id"])
+        if err or account is None:
+            return err or "Error: no DocuSign account."
+        lines = [
+            f"Signed in as: {signed_in_user(account) or '(no name or email in /oauth/userinfo)'}"
+            + (f", user id {account['user_id']}" if account.get("user_id") else ""),
+            f"Account: {account.get('account_name') or '?'} ({account.get('account_id') or '?'}), "
+            f"{environment}, base URI {account.get('base_uri') or '?'}",
+            f"Auth: {'JWT Grant' if fields['mode'] == 'jwt' else 'OAuth'}",
+        ]
+        others = account.get("other_accounts") or []
+        if others:
+            lines.append(f"Other accounts of this user: {', '.join(others)}")
+        return "\n".join(lines)
+
     # ── Templates ────────────────────────────────────────────────────────
 
     async def list_docusign_templates(search_text: str = "", count: int = 50) -> str:
@@ -1054,14 +1336,10 @@ def build_tools(
         ("resend_docusign_envelope", resend_docusign_envelope),
         ("list_docusign_templates", list_docusign_templates),
         ("create_docusign_envelope_from_template", create_docusign_envelope_from_template),
+        ("get_docusign_user", get_docusign_user),
     ):
         executor.register(name, fn)
 
-    person = {
-        "type": "object",
-        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
-        "required": ["name", "email"],
-    }
     signer = {
         "type": "object",
         "properties": {
@@ -1078,16 +1356,43 @@ def build_tools(
     anchor_tab = {
         "type": "object",
         "properties": {
+            "recipient": {
+                "type": "string",
+                "description": "Signer email or position in signers ('2'); omitted: every signer",
+            },
             "anchor_string": {
                 "type": "string",
-                "description": "Text of the document the field is anchored to, e.g. '/sig1/'",
+                "description": "Text of the document the field is anchored to, e.g. '/sig1/'; or give x and y",
             },
+            "anchor_occurrence": {
+                "type": "integer",
+                "description": "Keep only this match of the anchor (1 first); omitted: every match",
+            },
+            "anchor_match_whole_word": {"type": "boolean", "default": False},
+            "anchor_case_sensitive": {"type": "boolean", "default": False},
             "type": {"type": "string", "enum": sorted(_TAB_KEYS), "default": "sign_here"},
             "x_offset": {"type": "integer", "default": 0},
             "y_offset": {"type": "integer", "default": 0},
+            "document": {
+                "type": "integer",
+                "description": "Absolute placement: document position in file_ids (default 1)",
+            },
             "page": {"type": "integer"},
+            "x": {"type": "integer", "description": "Absolute placement: pixels from the left"},
+            "y": {"type": "integer", "description": "Absolute placement: pixels from the top"},
         },
-        "required": ["anchor_string"],
+    }
+    carbon_copy = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "email": {"type": "string"},
+            "routing_order": {
+                "type": "integer",
+                "description": "When the copy is sent; default: after the signers",
+            },
+        },
+        "required": ["name", "email"],
     }
     envelope_id = {"type": "string", "description": "Envelope id (a GUID)"}
     status = {
@@ -1103,7 +1408,8 @@ def build_tools(
                 "Send one to ten PDF or Word files of the conversation (their file_ids, forwarded byte for "
                 "byte) to named signers for e-signature as one DocuSign envelope, with an email subject and "
                 "message, optional carbon copies and optional anchor tabs (a sign_here, date_signed, full_name, "
-                "title or text field placed on an anchor string of the document); without anchor tabs the "
+                "title or text field for one signer or all, on an anchor string or at document, page, x, y); "
+                "without anchor tabs the "
                 "signers place their signature themselves. Returns the envelope id, its status, the DocuSign "
                 "web link and, when embedded is true with a return_url, a signing URL per signer."
             ),
@@ -1119,7 +1425,7 @@ def build_tools(
                     "email_subject": {"type": "string"},
                     "email_message": {"type": "string"},
                     "signers": {"type": "array", "items": signer, "minItems": 1},
-                    "carbon_copies": {"type": "array", "items": person},
+                    "carbon_copies": {"type": "array", "items": carbon_copy},
                     "anchor_tabs": {"type": "array", "items": anchor_tab},
                     "status": status,
                     "embedded": {"type": "boolean", "default": False},
@@ -1269,6 +1575,15 @@ def build_tools(
                 },
                 "required": ["template_id", "template_roles"],
             },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="get_docusign_user",
+            description=(
+                "Read who the DocuSign connection acts as: the signed-in user (name, email, user id), the "
+                "account used (name, id, environment, base URI), the auth mode and the user's other accounts."
+            ),
+            input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
         ),
     ]

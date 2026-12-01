@@ -170,6 +170,80 @@ async def read_take_frames(path: str, frames: set[int], *, src_fps: float, size:
     return out
 
 
+def take_frame_at(scene: dict, seconds: float) -> int:
+    """The take frame *scene* (a planned recording scene) shows at *seconds* of its document
+    (``compositor_page.takeTime``, as :func:`shown_frames` maps it)."""
+    src_fps = max(float(scene.get("src_fps") or 0.0), 1.0)
+    last_take = max(int(scene.get("src_frames") or 1) - 1, 0)
+    take_t = map_time(scene.get("time_map") or [], max(0.0, seconds - float(scene.get("start") or 0.0)))
+    return min(max(round(take_t * src_fps), 0), last_take)
+
+
+def cause_of(pictures: dict[int, Any], take_frame: int) -> str | None:
+    """``source_take`` when the take's own frame *take_frame* is a blend of the two around it (the watch's reading,
+    content drawn on one side included), ``drawing`` when it is not (the blend was made further down the drawing path:
+    a retime, a camera move, a hold), ``None`` when the three frames were not read."""
+    from app.services.video_studio.double_frames import read_blend
+
+    before, frame, after = (pictures.get(take_frame + step) for step in (-1, 0, 1))
+    if before is None or frame is None or after is None:
+        return None
+    read = read_blend(before, frame, after)
+    return "source_take" if read is not None and (read.double or read.one_sided) else "drawing"
+
+
+async def attribute_causes(
+    found: list[Finding],
+    document: dict,
+    *,
+    sources: dict,
+    offset: float = 0.0,
+    read: Callable[..., Any] | None = None,
+) -> list[Finding]:
+    """*found* with each ``double_image`` finding of a recording scene given its cause (issue #3105): ``data.cause``
+    ``source_take`` or ``drawing`` (:func:`cause_of`) and the message saying it. A finding read on the take's own
+    frames (``data.take_frame``, :func:`findings`) is the source take's. Its take frames are read from *sources*
+    (``take/<scene id>`` -> ``FrameSource``) by *read* (:func:`read_take_frames`); one that cannot be read keeps no
+    cause. *offset*: where the MP4 starts in *document*."""
+    import dataclasses
+
+    reader = read or read_take_frames
+    scenes = {str(scene.get("id") or ""): scene for scene in document.get("scenes") or []}
+    out: list[Finding] = []
+    for finding in found:
+        scene = scenes.get(str(finding.scene_id or ""))
+        if finding.kind != DOUBLE_IMAGE or finding.data.get("cause") or scene is None or scene.get("type") not in READ_TYPES:
+            out.append(finding)
+            continue
+        cause = "source_take" if finding.data.get("take_frame") is not None else None
+        take_frame = finding.data.get("take_frame")
+        if cause is None:
+            source = sources.get(f"take/{finding.scene_id}")
+            at = finding.data.get("frame_at", finding.at)
+            if source is not None and at is not None:
+                take_frame = take_frame_at(scene, float(at) + offset)
+                size = (int(scene.get("src_w") or 16), int(scene.get("src_h") or 9))
+                wanted = {frame for frame in (take_frame - 1, take_frame, take_frame + 1) if frame >= 0}
+                pictures = await reader(source.path, wanted, src_fps=float(source.fps or 1.0), size=size)
+                cause = cause_of(pictures, take_frame)
+        if cause is None:
+            out.append(finding)
+            continue
+        words = (
+            f"cause: the source take (take frame {take_frame} is itself a blend; record it again or repair it)"
+            if cause == "source_take"
+            else f"cause: the drawing path (take frame {take_frame} reads clean; report the render with this frame)"
+        )
+        out.append(
+            dataclasses.replace(
+                finding,
+                message=f"{finding.message} ({words})",
+                data={**finding.data, "cause": cause, "take_frame": take_frame},
+            )
+        )
+    return out
+
+
 async def findings(
     document: dict,
     *,

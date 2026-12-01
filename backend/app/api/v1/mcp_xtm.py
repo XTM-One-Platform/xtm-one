@@ -229,6 +229,10 @@ XTM_MCP_READ_TOOLS: frozenset[str] = frozenset(
         "get_health_cycle",
         # The Platform Health page, read in the caller's role scope (#2199).
         "get_platform_health",
+        # CTEM reads (#2911), offered to a caller with a CTEM right in XTM One mode.
+        "list_ctem_cases",
+        "get_ctem_case",
+        "list_ctem_signals",
     }
 )
 
@@ -411,6 +415,14 @@ async def _build_xtm_tools(
         from app.services.builtin_tools.flow_lab import build_flow_lab_tools
 
         composite.add_tools(*build_flow_lab_tools(user_id, read_only=True))
+
+    # CTEM reads (#2911): a case and its signals for an agent of another instance,
+    # to a caller with a CTEM right in XTM One mode; no CTEM write is offered here.
+    from app.services.builtin_tools.ctem import ctem_mcp_read_tools
+
+    ctem_reads = await ctem_mcp_read_tools(db, user)
+    if ctem_reads is not None:
+        composite.add_tools(*ctem_reads)
 
     # A read-only API key keeps the read list; the executor is scoped to it too.
     definitions = mcp_tools_for_key(user, composite.all_tools, XTM_MCP_READ_TOOLS)

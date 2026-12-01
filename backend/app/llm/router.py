@@ -1302,12 +1302,31 @@ def choose_provider_config(
     return max(listing or defaults or candidates, key=_config_recency_key)
 
 
+async def gateway_marked_fallback(
+    configs: Iterable[LLMProviderConfig], platform_settings: object
+) -> tuple[LLMProviderConfig, str] | None:
+    """The fallback model the first AI Gateway of *configs* marks, while none is set (#2596).
+
+    Read before :func:`resolve_configured_fallback`, which is sync, and passed to it as ``marked``.
+    A gateway that cannot be built (an unreadable vault key) marks none: it never fails the call.
+    """
+    if getattr(platform_settings, "fallback_model", None):
+        return None
+    try:
+        listed = await gateway_default(configs, "fallback")
+    except Exception as exc:
+        logger.warning("Gateway fallback model not read: %s", format_exception_message(exc))
+        return None
+    return (listed[0], listed[2]) if listed else None
+
+
 def resolve_configured_fallback(
     configs: list[LLMProviderConfig],
     platform_settings: object,
     *,
     current_model: str | None,
     routing: ProviderRouting | None = None,
+    marked: tuple[LLMProviderConfig, str] | None = None,
 ) -> tuple[str | None, LLMProviderConfig | None]:
     """Resolve the admin-configured fallback model and its owning config.
 
@@ -1333,8 +1352,16 @@ def resolve_configured_fallback(
     their usable configs, a provider granted to them first, and a model only
     other teams' providers offer is no fallback for them (not a
     misconfiguration, so not logged).
+
+    With nothing configured, *marked* (:func:`gateway_marked_fallback`) answers,
+    on the gateway that marks it.
     """
     configured = getattr(platform_settings, "fallback_model", None)
+    if not configured and marked is not None:
+        owner, model = marked
+        if model == current_model or (routing is not None and routing.is_reserved(model)):
+            return None, None
+        return model, owner
     if not configured or configured == current_model:
         return None, None
     if routing is not None:
@@ -1406,6 +1433,24 @@ def resolve_configured_fallback(
     return configured, owner
 
 
+async def platform_fallback_for(
+    db: AsyncSession, *, current_model: str | None, user_id: object = None
+) -> tuple[str | None, LLMProviderConfig | None]:
+    """:func:`resolve_configured_fallback` among the providers *user_id* may use, the gateway's mark included."""
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    configs = list((await db.execute(select_provider_configs())).scalars().all())
+    routing = await provider_routing(db, user_id, configs)
+    ps = await get_platform_settings(db)
+    return resolve_configured_fallback(
+        routing.usable,
+        ps,
+        current_model=current_model,
+        routing=routing,
+        marked=await gateway_marked_fallback(routing.team_first, ps),
+    )
+
+
 async def resolve_fallback_model_provider(
     db: AsyncSession,
     *,
@@ -1428,14 +1473,7 @@ async def resolve_fallback_model_provider(
     Never raises: a downgrade that cannot be prepared simply does not happen.
     """
     try:
-        from app.api.v1.platform_settings_helpers import get_platform_settings
-
-        configs = list((await db.execute(select_provider_configs())).scalars().all())
-        routing = await provider_routing(db, user_id, configs)
-        ps = await get_platform_settings(db)
-        model_id, owner = resolve_configured_fallback(
-            routing.usable, ps, current_model=current_model, routing=routing
-        )
+        model_id, owner = await platform_fallback_for(db, current_model=current_model, user_id=user_id)
         if not model_id or owner is None:
             return None
         return await _cached_provider(owner), model_id
@@ -2262,7 +2300,11 @@ async def get_llm_for_user(
     # which is why the wrapper is also created when there is no separate
     # fallback provider chain.
     configured_fallback_model, fallback_model_config = resolve_configured_fallback(
-        all_configs, ps, current_model=effective_model, routing=routing
+        all_configs,
+        ps,
+        current_model=effective_model,
+        routing=routing,
+        marked=await gateway_marked_fallback(routing.team_first, ps),
     )
 
     # A model whose declines another model of the same provider answers
@@ -3637,6 +3679,39 @@ async def get_embedding_provider(
     )
 
 
+async def get_image_fallback_provider(
+    db: AsyncSession,
+    *,
+    user_id: object = None,
+    provider_id: object = None,
+    model: str,
+) -> tuple[BaseLLMProvider, str]:
+    """The provider and model of the image fallback (``PlatformSettings.image_fallback_model``, #3020).
+
+    Its provider config by id, else the newest config that lists *model*
+    among its image models. :class:`ValueError` when none is configured,
+    :class:`ProviderNotUsableError` when the person may not use it.
+    """
+    configs = list((await db.execute(select_provider_configs())).scalars().all())
+    if provider_id:
+        config = next((c for c in configs if str(c.id) == str(provider_id)), None)
+        if config is None:
+            raise ValueError("The image fallback's provider is no longer configured.")
+        await ensure_not_excluded(db, config, "Image generation", user_id)
+        return await _cached_provider(config), model
+    for config in reversed(configs):
+        try:
+            provider = await _cached_provider(config)
+            listed = await asyncio.wait_for(provider.list_image_models(), timeout=15)
+        except Exception as exc:
+            logger.info("Image models of %s not listed: %s", config.provider, format_exception_message(exc))
+            continue
+        if model in listed:
+            await ensure_not_excluded(db, config, "Image generation", user_id)
+            return provider, model
+    raise ValueError(f"No configured provider serves the image fallback {model}.")
+
+
 async def get_image_provider(
     db: AsyncSession,
     *,
@@ -4267,6 +4342,9 @@ class SpeechTarget:
     #: The admin's voice when this is the admin's model; ``None`` lets the
     #: caller's voice, else the provider's first voice, speak.
     voice: str | None = None
+    #: ``(a voice of another model, the voice of this one that speaks for it)``: a stored video's foreign voice
+    #: (``video_studio.voice.VOICE_COUNTERPARTS``, #3006).
+    replaces: tuple[str, str] | None = None
 
 
 def _speech_refusal(routing, config: LLMProviderConfig) -> ProviderNotUsableError:

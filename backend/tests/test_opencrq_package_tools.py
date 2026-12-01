@@ -6,6 +6,7 @@ executor dispatch smoke (early-return validation paths only — no network).
 
 import contextlib
 import json
+import re
 from unittest.mock import patch
 
 import jsonschema
@@ -1870,6 +1871,64 @@ async def test_what_if_rows_skip_the_latest_run_read() -> None:
     with _recorded_trpc(opencrq_crq, answers) as calls:
         await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1")
     assert "crqIndicators.getLatestRun" not in [c["procedure"] for c in calls]
+
+
+def _what_if_rows(count: int) -> dict[str, object]:
+    """*count* what-if rows, row N with ALE reduction 1000 - N, so the sort keeps c-1 first."""
+    return {
+        "crqIndicators.getWhatIfResults": [
+            {"controlId": f"c-{n}", "aleReductionMean": 1000 - n} for n in range(1, count + 1)
+        ],
+        "controlCapabilities.getControlCapabilities": [
+            {"id": f"c-{n}", "externalId": f"EXT-{n}", "name": f"Control {n}"} for n in range(1, count + 1)
+        ],
+    }
+
+
+def _shown(out: str) -> list[str]:
+    return re.findall(r"\(id: (c-\d+)\)", out)
+
+
+async def test_what_if_pages_past_the_first_25_rows() -> None:
+    with _recorded_trpc(opencrq_crq, _what_if_rows(51)):
+        first = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1")
+        second = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1", offset=25)
+        last = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1", offset=50)
+    assert _shown(first) == [f"c-{n}" for n in range(1, 26)]
+    assert "Control upgrade what-if results (51," in first
+    assert "Showing 1-25 of 51; call again with offset=25" in first
+    assert _shown(second) == [f"c-{n}" for n in range(26, 51)]
+    assert "Showing 26-50 of 51; call again with offset=50" in second
+    assert _shown(last) == ["c-51"]
+    assert "Showing 51-51 of 51." in last and "call again" not in last
+
+
+async def test_what_if_under_one_page_has_no_footer() -> None:
+    with _recorded_trpc(opencrq_crq, _what_if_rows(3)):
+        out = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1")
+    assert _shown(out) == ["c-1", "c-2", "c-3"]
+    assert "Showing" not in out and "offset" not in out
+
+
+async def test_what_if_control_filter_returns_the_row_whatever_its_rank() -> None:
+    with _recorded_trpc(opencrq_crq, _what_if_rows(51)):
+        by_id = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1", control_id="c-40")
+        by_external = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1", control_id="EXT-40")
+        missing = await _run("get_opencrq_crq_what_if", risk_scenario_id="s-1", control_id="nope")
+    assert _shown(by_id) == ["c-40"] and _shown(by_external) == ["c-40"]
+    assert "No what-if row for control nope among the 51 rows." in missing
+
+
+async def test_what_if_limit_is_clamped_to_100() -> None:
+    executor, tools = _build()
+    schema = next(t for t in tools if t.name == "get_opencrq_crq_what_if").input_schema
+    assert schema["properties"]["limit"]["maximum"] == 100
+    # The handler itself, past the schema check, so the clamp is what bounds the page.
+    handler = executor._handlers["get_opencrq_crq_what_if"]
+    with _recorded_trpc(opencrq_crq, _what_if_rows(150)):
+        out = await handler(risk_scenario_id="s-1", tenant_id="t-1", limit=500)
+    assert len(_shown(out)) == 100
+    assert "Showing 1-100 of 150; call again with offset=100" in out
 
 
 async def test_simulation_with_family_enqueues_the_family_recompute() -> None:

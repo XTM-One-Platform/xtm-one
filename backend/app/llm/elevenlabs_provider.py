@@ -102,6 +102,8 @@ _PLAN_STYLES = 50
 PHONEME_MODELS = frozenset({"eleven_flash_v2", "eleven_turbo_v2", "eleven_monolingual_v1"})
 #: The pronunciation dictionaries one request may refer to.
 _MAX_DICTIONARIES = 3
+#: The speech models that speak English only and take no ``language_code``.
+_MONOLINGUAL_MODELS = frozenset({"eleven_monolingual_v1", "eleven_english_sts_v2"})
 
 
 @dataclass(frozen=True)
@@ -265,6 +267,9 @@ class ElevenLabsProvider(BaseLLMProvider):
             body["previous_text"] = request.previous_text[-_CONTEXT_CHARS:]
         if request.next_text:
             body["next_text"] = request.next_text[:_CONTEXT_CHARS]
+        if request.language and self.speech_takes_language(request.model):
+            # Pinned, a foreign word keeps the voice's phonetics: the model never switches language mid-line.
+            body["language_code"] = request.language
         if request.lexicons:
             body["pronunciation_dictionary_locators"] = [
                 {"pronunciation_dictionary_id": dictionary, "version_id": version}
@@ -281,6 +286,10 @@ class ElevenLabsProvider(BaseLLMProvider):
             )
         _raise_for(response)
         return SpeechResult(response.content, "audio/mpeg", voice, notes)
+
+    def speech_takes_language(self, model: str) -> bool:
+        """The multilingual ElevenLabs models take ``language_code``; the English-only v1 does not."""
+        return model.lower().rsplit("/", 1)[-1] not in _MONOLINGUAL_MODELS
 
     async def list_music_models(self) -> list[str]:
         return list(_MUSIC_MODELS)

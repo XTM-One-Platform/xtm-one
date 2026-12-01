@@ -57,16 +57,20 @@ from ._common import (
     _simulation_state_lines,
     _validate_filter_group,
     asset_group_member_ids_lines,
+    asset_group_not_found,
     count_scenario_injects,
     describe_filter_group,
     fmt_asset_group_members,
     inject_targets_line,
+    inventory_group_source_id,
+    is_not_found_error,
     mirror_content_targets,
     scoped_safe_request,
     stored_targets_line,
     tool_client,
     ui_tenant_id,
 )
+from .injects import honour_asked_targets
 from .read_scope import area_scope, count_text, with_scope
 
 logger = logging.getLogger(__name__)
@@ -368,6 +372,13 @@ _SCENARIO_UPDATE_FIELDS = (
 )
 
 
+def _findings_timeout_hint(err: str, scope: str, narrower: str) -> str:
+    """Name the scope a timed-out findings search used and a narrower one (#2594)."""
+    if "timed out" not in err:
+        return err
+    return f"Error: OpenAEV timed out searching findings scoped to {scope}. Retry narrower: {narrower}."
+
+
 def register_core(
     base_url: str, headers: dict[str, str], executor: CallableToolExecutor
 ) -> list[ToolDefinition]:
@@ -491,7 +502,13 @@ def register_core(
         members_page: int = 0,
         member_search: str = "",
     ) -> str:
-        """An asset group with its dynamic filter and its members, paged."""
+        """An asset group with its dynamic filter and its members, paged.
+
+        An inventory id of a group synced from OpenAEV is read as that group's OpenAEV id (#2714).
+        """
+        requested = str(group_id or "").strip()
+        resolved = await inventory_group_source_id(requested)
+        group_id = resolved or requested
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
                 client,
@@ -502,12 +519,17 @@ def register_core(
                 headers=hdrs,
             )
         if err:
-            return err
+            return asset_group_not_found(err, requested) if is_not_found_error(err) and not resolved else err
         resp = _require_response(resp)
         data = resp.json()
         if not data:
-            return f"Asset group '{group_id}' not found."
+            return asset_group_not_found("empty answer", requested)
         out = _fmt_asset_group(data)
+        if resolved:
+            out = (
+                f"Read as OpenAEV asset group {resolved}: '{requested}' is its XTM One inventory id "
+                f"(pass the source_id next time).\n{out}"
+            )
         size = max(0, min(int(members_limit), ASSET_GROUP_MEMBERS_MAX))
         if size == 0:
             return out
@@ -1131,8 +1153,16 @@ def register_core(
         asset_group_ids: list[str] | None = None,
         content: str = "",
         expectations: list[str] | None = None,
+        keep_tag_rule_targets: bool = False,
     ) -> str:
-        """Add an inject (action step) to a scenario."""
+        """Add an inject (action step) to a scenario.
+
+        OpenAEV adds the asset groups of the tag rules matching the scenario's
+        tags to a created inject. When the caller asked for assets or asset
+        groups and the inject stores more, the exact lists are written back
+        through the inject update route and read back (xtm-one #2973), unless
+        *keep_tag_rule_targets* keeps OpenAEV's widened targets.
+        """
         body: dict[str, Any] = {
             "inject_title": title,
             "inject_description": description,
@@ -1209,8 +1239,38 @@ def register_core(
         data = resp.json()
         iid = data.get("inject_id", "unknown")
         lines = [f"Inject added to scenario {scenario_id}: [{title}] (Inject ID: {iid})"]
-        lines += [t for t in (targets_note, inject_targets_line(data), expectations_note) if t]
+        asked_assets = list(body["inject_assets"])
+        asked_groups = list(body["inject_asset_groups"])
+        honour_note = ""
+        if iid != "unknown":
+            data, honour_note = await honour_asked_targets(
+                _scoped_call,
+                f"/api/scenarios/{scenario_id}/injects/{iid}",
+                data,
+                asked_assets,
+                asked_groups,
+                keep_tag_rule_targets,
+            )
+        lines += [
+            t
+            for t in (
+                targets_note,
+                inject_targets_line(data, asked_assets, asked_groups),
+                honour_note,
+                expectations_note,
+            )
+            if t
+        ]
         return "\n".join(lines)
+
+    async def _scoped_call(method: str, path: str, action: str, body: dict[str, Any] | None) -> tuple[Any, str | None]:
+        """One scoped OpenAEV call of the inject write-back (xtm-one #2973)."""
+        async with tool_client(hdrs, timeout=30) as client:
+            if body is None:
+                return await scoped_safe_request(client, method, f"{base_url}{path}", _PROVIDER, action, headers=hdrs)
+            return await scoped_safe_request(
+                client, method, f"{base_url}{path}", _PROVIDER, action, headers=hdrs, json=body
+            )
 
     # ── 19. Search injector contracts ─────────────────────────────────
 
@@ -1401,8 +1461,11 @@ def register_core(
     ) -> str:
         """Search for security findings or list all.
 
-        Pass ``simulation_id`` to scope the search to ONE run's simulation (the
-        ``finding_simulation`` backend filter key). On a busy tenant an UNSCOPED
+        Pass ``simulation_id`` to scope the search to ONE run's simulation: it goes
+        to OpenAEV's per-simulation route (``/api/findings/exercises/{id}/search``),
+        whose distinct search stays inside that simulation, so a text search does
+        not scan every occurrence of the value across the tenant (#2594). On a busy
+        tenant an UNSCOPED
         search can surface, PROOF-cite, or promote ANOTHER run's finding, so the
         autonomous orchestrator should always pass its run's simulation id when it
         verifies what a step produced.
@@ -1415,7 +1478,9 @@ def register_core(
         simulation_id = (simulation_id or "").strip()
         inject_id = (inject_id or "").strip()
         filter_group = None
-        if simulation_id:
+        # Inject route: the simulation stays a body filter on top of it. Simulation
+        # alone: the per-simulation route scopes the search itself (#2594).
+        if simulation_id and inject_id:
             filter_group = {
                 "mode": "and",
                 "filters": [
@@ -1429,13 +1494,24 @@ def register_core(
         # Route through _api so a long autonomous run keeps its JWT fresh (WS2); the
         # distinct flag rides as a query param and the idempotent read opts into the
         # transient-5xx retry.
-        path = f"/api/findings/injects/{quote(inject_id, safe='')}/search" if inject_id else "/api/findings/search"
+        if inject_id:
+            path = f"/api/findings/injects/{quote(inject_id, safe='')}/search"
+            action, used = "search findings of inject", f"inject {inject_id}"
+            narrower = "a more specific search text or a lower limit"
+        elif simulation_id:
+            path = f"/api/findings/exercises/{quote(simulation_id, safe='')}/search"
+            action, used = "search findings of simulation", f"simulation {simulation_id}"
+            narrower = "inject_id"
+        else:
+            path = "/api/findings/search"
+            action, used = "search findings", "the whole tenant"
+            narrower = "simulation_id or inject_id"
         resp, err = await _api(
             base_url,
             hdrs,
             "post",
             path,
-            "search findings of inject" if inject_id else "search findings",
+            action,
             params={"distinct": "true"},
             json=_search_body(
                 size=min(limit, 50), text_search=search, filter_group=filter_group
@@ -1443,7 +1519,7 @@ def register_core(
             retry_transient=True,
         )
         if err:
-            return err
+            return _findings_timeout_hint(err, used, narrower)
         resp = _require_response(resp)
         data = resp.json()
         items = data.get("content", [])
@@ -1804,7 +1880,7 @@ def register_core(
                 "properties": {
                     "group_id": {
                         "type": "string",
-                        "description": "The asset group's ID",
+                        "description": "The OpenAEV asset group ID (list_asset_groups: a row's source_id)",
                     },
                     "members_limit": {
                         "type": "integer",
@@ -2255,6 +2331,11 @@ def register_core(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Target asset group IDs",
+                    },
+                    "keep_tag_rule_targets": {
+                        "type": "boolean",
+                        "description": "Keep the asset groups OpenAEV's tag rules add beyond the asked targets",
+                        "default": False,
                     },
                     "content": {
                         "type": "string",

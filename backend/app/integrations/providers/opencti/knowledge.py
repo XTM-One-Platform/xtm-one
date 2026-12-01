@@ -83,6 +83,8 @@ from ._common import (
     format_bulk_outcome,
 )
 from .access import _refuse_unapplied
+from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest, text_field
+from .draft_scope import not_found_message
 from .markings import resolve_markings
 from .workflow import (
     WORKFLOW_FILTER_KEY,
@@ -298,6 +300,37 @@ def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinit
     not spell.
     """
     return any(tool.name == _DOWNLOAD_FILE_TOOL for tool in surface or ())
+
+
+#: The most objects one ``get_opencti_container_full`` page holds; the rest
+#: of a larger container is read by cursor (``after``).
+_CONTAINER_PAGE_MAX = 1000
+
+
+def _container_page_summary(
+    *,
+    shown: int,
+    total: int,
+    first: int,
+    after: str | None,
+    next_cursor: str | None,
+    type_filter: list[str] | None,
+) -> str:
+    """The closing line of a ``get_opencti_container_full`` page.
+
+    It names the next call when OpenCTI has more objects: the cursor, and
+    a larger ``limit`` only while the limit is under the page maximum, so
+    the hint never asks for a value the tool refuses.
+    """
+    scope = f" of type {', '.join(type_filter)}" if type_filter else ""
+    if next_cursor is None:
+        if not after and shown >= total:
+            return f"\nTotal objects{scope}: {total}"
+        if after:
+            return f"\n(Showing {shown} objects{scope}: the last page of {total}.)"
+        return f"\n(Showing {shown} of {total} objects{scope}.)"
+    larger = f", limit={_CONTAINER_PAGE_MAX} for fewer pages" if first < _CONTAINER_PAGE_MAX else ""
+    return f'\n(Showing {shown} of {total} objects{scope}. Next page: call again with after="{next_cursor}"{larger}.)'
 
 
 def _container_full_description(file_download_offered: bool) -> str:
@@ -952,6 +985,28 @@ mutation DeleteDraft($id: ID!) {
     draftWorkspaceDelete(id: $id)
 }
 """
+
+# OpenCTI's DraftStatus enum holds open and validated
+# (modules/draftWorkspace/draftStatuses.ts); "all" reads both (#3170).
+_DRAFT_LIST_STATUSES = ("open", "validated", "all")
+_DRAFT_LIST_LIMIT = 100
+
+_DRAFT_LIST_QUERY = """
+query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
+    draftWorkspaces(
+        first: $first, filters: $filters, search: $search,
+        orderBy: created_at, orderMode: desc
+    ) {
+        edges { node { id name draft_status created_at creators { id name } } }
+    }
+}
+"""
+
+
+def _draft_status_filter(status: str) -> dict[str, Any]:
+    """The ``draftWorkspaces`` filter group of one status; none for ``all``."""
+    filters = [] if status == "all" else [{"key": "draft_status", "values": [status]}]
+    return {"mode": "and", "filters": filters, "filterGroups": []}
 
 
 # A label or a marking is a ref relation, written through the ``relationAdd`` /
@@ -1994,7 +2049,7 @@ def register_knowledge(
         if err:
             return err
         if not entity:
-            return f"Entity '{entity_id}' not found."
+            return not_found_message(f"Entity '{entity_id}'", headers)
         return "\n".join([_format_entity(entity, base_url, full_text=True), *custom])
 
     # ── 3. Get relationship by ID ────────────────────────────────────
@@ -2007,7 +2062,7 @@ def register_knowledge(
         if err:
             return err
         if not rel:
-            return f"Relationship '{relationship_id}' not found."
+            return not_found_message(f"Relationship '{relationship_id}'", headers)
         return "\n".join([_format_relationship(rel, base_url, full_text=True), *custom])
 
     # ── 4. List STIX domain objects ───────────────────────────────────
@@ -2538,6 +2593,35 @@ def register_knowledge(
             "value": [_custom_field_edit_value(definition, values)],
         }, None
 
+    async def _stored_updated_at(client: Any, root: str, object_id: str) -> str | None:
+        """The object's ``updated_at`` before a field patch, None when it cannot be read.
+
+        OpenCTI drops an edit input equal to the stored value and returns the
+        element untouched (``rebuildAndMergeInputFromExistingData``), so an
+        ``updated_at`` that did not move across the patch is a write that
+        changed nothing.
+        """
+        data, err = await _graphql(
+            client,
+            base_url,
+            headers,
+            f"query StoredUpdatedAt($id: String!) {{ {root}(id: $id) {{ updated_at }} }}",
+            {"id": object_id},
+        )
+        if err:
+            return None
+        stamp = (data.get(root) or {}).get("updated_at")
+        return str(stamp) if stamp else None
+
+    def _patch_answer(key: str, target: str, before: str | None, result: dict[str, Any]) -> str:
+        """``Updated`` for a write that moved ``updated_at``, ``No change`` for one OpenCTI skipped."""
+        after = result.get("updated_at")
+        if before and after and str(after) == before:
+            return (
+                f"No change: '{key}' already holds this value on {target}. OpenCTI skipped the write; do not repeat it."
+            )
+        return f"Updated '{key}' on {target}."
+
     async def update_opencti_field(
         entity_id: str,
         key: str,
@@ -2547,7 +2631,7 @@ def register_knowledge(
         query = """
         mutation UpdateSDO($id: ID!, $input: [EditInput]!) {
             stixDomainObjectEdit(id: $id) {
-                fieldPatch(input: $input) { id entity_type }
+                fieldPatch(input: $input) { id entity_type updated_at }
             }
         }
         """
@@ -2555,6 +2639,7 @@ def register_knowledge(
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
+            before = await _stored_updated_at(client, "stixCoreObject", entity_id)
             data, err = await _graphql(
                 client,
                 base_url,
@@ -2567,8 +2652,9 @@ def register_knowledge(
             )
         if err:
             return err
-        result = data.get("stixDomainObjectEdit", {}).get("fieldPatch", {})
-        return f"Updated '{key}' on [{result.get('entity_type', '?')}] {result.get('id', entity_id)}."
+        result = (data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {}
+        target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
+        return _patch_answer(key, target, before, result)
 
     # ── 11. Update relationship field(s) ─────────────────────────────
 
@@ -2581,7 +2667,7 @@ def register_knowledge(
         query = """
         mutation UpdateRel($id: ID!, $input: [EditInput]!) {
             stixCoreRelationshipEdit(id: $id) {
-                fieldPatch(input: $input) { id entity_type }
+                fieldPatch(input: $input) { id entity_type updated_at }
             }
         }
         """
@@ -2589,6 +2675,7 @@ def register_knowledge(
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
+            before = await _stored_updated_at(client, "stixCoreRelationship", relationship_id)
             data, err = await _graphql(
                 client,
                 base_url,
@@ -2601,8 +2688,8 @@ def register_knowledge(
             )
         if err:
             return err
-        result = data.get("stixCoreRelationshipEdit", {}).get("fieldPatch", {})
-        return f"Updated '{key}' on relationship {result.get('id', relationship_id)}."
+        result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
+        return _patch_answer(key, f"relationship {result.get('id', relationship_id)}", before, result)
 
     # ── 12. Delete entity ────────────────────────────────────────────
 
@@ -3140,13 +3227,22 @@ def register_knowledge(
     async def get_opencti_container_full(
         container_id: str,
         limit: int = 200,
+        after: str | None = None,
+        types: list[str] | None = None,
+        compact: bool = False,
     ) -> str | ToolResult:
         """Fetch a container and resolve all entities and relationships.
 
+        The objects come by page of at most ``_CONTAINER_PAGE_MAX``: ``after``
+        (the cursor a previous page named) reads the next one, ``types``
+        keeps the objects of those types, ``compact`` drops the object
+        descriptions so a whole page fits the tool-output cap.
+
         The container also comes back structured: its own scalar fields, the
         object count, ``entities`` and ``relationships`` (each record as
-        OpenCTI answered it), so a ``to_workset`` JSON split on either list
-        stores one workset item per object.
+        OpenCTI answered it), ``next_cursor`` and ``has_more``, so a
+        ``to_workset`` JSON split on either list stores one workset item per
+        object.
         """
         # Compact from/to resolution for relationship endpoints
         ft = (
@@ -3230,9 +3326,9 @@ def register_knowledge(
         )
         # Objects connection block (reused for each container type)
         oc = (
-            "objects(first: $first) { edges { node { "
+            "objects(first: $first, after: $after, types: $types) { edges { node { "
             + nd
-            + " } } pageInfo { globalCount } }"
+            + " } } pageInfo { endCursor hasNextPage globalCount } }"
         )
         # Author resolution
         cb = (
@@ -3246,7 +3342,7 @@ def register_knowledge(
             "} } }"
         )
         query = (
-            "query ContainerFull($id: String!, $first: Int) { "
+            "query ContainerFull($id: String!, $first: Int, $after: ID, $types: [String]) { "
             "stixDomainObject(id: $id) { "
             "id entity_type standard_id created_at "
             "... on Report { name description report_types published "
@@ -3270,20 +3366,26 @@ def register_knowledge(
             + cb + " " + fi + " " + oc + " } "
             "} }"
         )
-        first = min(max(limit, 1), 1000)
+        first = min(max(limit, 1), _CONTAINER_PAGE_MAX)
+        type_filter = [t for t in (types or []) if t] or None
         async with _client(headers, timeout=60) as client:
             data, err = await _graphql(
                 client,
                 base_url,
                 headers,
                 query,
-                {"id": container_id, "first": first},
+                {
+                    "id": container_id,
+                    "first": first,
+                    "after": after or None,
+                    "types": type_filter,
+                },
             )
         if err:
             return err
         sdo = data.get("stixDomainObject")
         if not sdo:
-            return f"Container {container_id} not found."
+            return not_found_message(f"Container {container_id}", headers)
         etype = sdo.get("entity_type", "Unknown")
         if etype not in container_types:
             return (
@@ -3366,11 +3468,10 @@ def register_knowledge(
         if not isinstance(obj_data, dict):
             obj_data = {}
         edges = obj_data.get("edges", [])
-        total = (obj_data.get("pageInfo") or {}).get(
-            "globalCount",
-            len(edges),
-        )
+        page_info = obj_data.get("pageInfo") or {}
+        total = page_info.get("globalCount", len(edges))
         nodes = [e["node"] for e in edges if e.get("node")]
+        next_cursor = page_info.get("endCursor") if page_info.get("hasNextPage") else None
 
         # Separate entities from relationships
         ent_list: list[dict] = []
@@ -3407,7 +3508,7 @@ def register_knowledge(
                 or ent.get("content")
                 or ""
             )
-            if ed:
+            if ed and not compact:
                 ed = clip_text(ed, LISTING_CONTAINER_ITEM_TEXT_LIMIT, _entity_read_call(ent))
                 line += f"\n    Description: {ed}"
             lines.append(line)
@@ -3427,7 +3528,7 @@ def register_knowledge(
             )
             line += f"\n    From: [{fr.get('entity_type', '?')}] {fn} (ID: {fr.get('id', 'N/A')})"
             line += f"\n    To: [{to.get('entity_type', '?')}] {tn} (ID: {to.get('id', 'N/A')})"
-            if rel.get("description"):
+            if rel.get("description") and not compact:
                 rd = clip_text(
                     rel["description"],
                     LISTING_CONTAINER_ITEM_TEXT_LIMIT,
@@ -3437,12 +3538,16 @@ def register_knowledge(
             lines.append(line)
 
         # ── Summary ──
-        if total > first:
-            lines.append(
-                f"\n(Showing {len(nodes)} of {total} objects. Increase limit to see more.)"
+        lines.append(
+            _container_page_summary(
+                shown=len(nodes),
+                total=total,
+                first=first,
+                after=after,
+                next_cursor=next_cursor,
+                type_filter=type_filter,
             )
-        else:
-            lines.append(f"\nTotal objects: {total}")
+        )
         structured = {
             "id": sdo_id,
             "entity_type": etype,
@@ -3450,6 +3555,8 @@ def register_knowledge(
             "standard_id": sdo.get("standard_id"),
             "total_objects": total,
             "shown_objects": len(nodes),
+            "next_cursor": next_cursor,
+            "has_more": next_cursor is not None,
             "entities": ent_list,
             "relationships": rel_list,
         }
@@ -3646,6 +3753,128 @@ def register_knowledge(
             )
         if create_observables:
             lines.append("  Observables created from pattern: Yes")
+        return "\n".join(lines)
+
+    # ── 19bis. Write collected indicators server side (#2686) ────────────
+
+    async def _container_marking_ids(container_id: str) -> tuple[list[str], str | None]:
+        """The marking definition ids a container carries, or why they could not be read."""
+        query = """
+        query ContainerMarkings($id: String!) {
+            container(id: $id) { id objectMarking { id } }
+        }
+        """
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, {"id": container_id})
+        if err:
+            return [], err
+        container = data.get("container") or {}
+        if not container:
+            return [], f"Error: container '{container_id}' not found."
+        return [str(m["id"]) for m in container.get("objectMarking") or [] if m.get("id")], None
+
+    async def create_opencti_indicators_from_collected(
+        items: Any = None,
+        pattern_type: str = "",
+        x_opencti_score: int | None = None,
+        x_opencti_detection: bool | None = None,
+        x_opencti_main_observable_type: str = "",
+        mode: str = "create",
+        match_field: str = "source_indicator_ids",
+        field_map: dict[str, str] | None = None,
+        object_marking: list[str] | None = None,
+        container_id: str = "",
+        output_key: str = "",
+    ) -> str:
+        """Write one indicator per collected item, verbatim, with no model copy step.
+
+        ``items`` is the collected list itself (the platform fills it from
+        the collected list ``output_key`` names, e.g. ``$collected.rules``: the model never types an item's text).
+        ``mode="create"`` creates one indicator per item; ``mode="update"``
+        patches the existing indicator(s) the item names in ``match_field``.
+        ``field_map`` maps an indicator field (name, description, pattern,
+        pattern_type) to the item key holding it. Markings come from
+        ``object_marking``, else from ``container_id``'s markings.
+        """
+        del output_key  # consumed by the platform to fill ``items``
+        records = collected_records(items)
+        if records is None:
+            return (
+                "Error: 'items' must be the collected list: pass output_key (e.g. 'rules') "
+                "so the platform reads the collected list output_key names (e.g. $collected.rules), never a typed list."
+            )
+        if not records:
+            return "Error: the collected list holds no item."
+        if mode not in ("create", "update"):
+            return "Error: mode is 'create' or 'update'."
+        fmap = {"name": "name", "description": "description", "pattern": "pattern", "pattern_type": "pattern_type"}
+        fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
+        markings = list(object_marking or [])
+        if not markings and container_id:
+            markings, err = await _container_marking_ids(container_id)
+            if err:
+                return err
+        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        for index, item in enumerate(records):
+            name = text_field(item, fmap["name"])
+            description = text_field(item, fmap["description"])
+            pattern = text_field(item, fmap["pattern"])
+            ptype = pattern_type or text_field(item, fmap["pattern_type"])
+            digest = pattern_digest(pattern)
+            if mode == "create":
+                if not pattern or not ptype:
+                    counts["failed"] += 1
+                    lines.append(f"[{index}] failed: no {'pattern' if not pattern else 'pattern_type'} on the item")
+                    continue
+                answer = await create_opencti_indicator(
+                    name=name,
+                    pattern=pattern,
+                    pattern_type=ptype,
+                    description=description,
+                    x_opencti_score=x_opencti_score,
+                    x_opencti_detection=x_opencti_detection,
+                    x_opencti_main_observable_type=x_opencti_main_observable_type,
+                    object_marking=markings or None,
+                )
+                created_id = indicator_id_of(answer)
+                if created_id is None:
+                    counts["failed"] += 1
+                    lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
+                    continue
+                counts["created"] += 1
+                lines.append(f"[{index}] created {created_id}; pattern sha256 {digest}")
+                continue
+            targets = match_targets(item.get(match_field))
+            if not targets:
+                counts["failed"] += 1
+                lines.append(f"[{index}] failed: the item carries no '{match_field}'")
+                continue
+            for target in targets:
+                outcomes: list[str] = []
+                for field, value in (("name", name), ("description", description), ("pattern", pattern)):
+                    if not value:
+                        continue
+                    answer = await update_opencti_field(entity_id=target, key=field, value=value)
+                    if answer.startswith("No change"):
+                        outcomes.append("unchanged")
+                    elif answer.startswith("Updated"):
+                        outcomes.append("updated")
+                    else:
+                        outcomes.append("failed")
+                        lines.append(f"[{index}] {target} {field} failed: {answer.splitlines()[0][:200]}")
+                for marking in markings:
+                    answer = await add_opencti_marking(entity_id=target, marking_definition_id=marking)
+                    if not answer.startswith("Marking definition "):
+                        outcomes.append("failed")
+                        lines.append(f"[{index}] {target} marking {marking} failed: {answer.splitlines()[0][:200]}")
+                if "failed" in outcomes:
+                    counts["failed"] += 1
+                    continue
+                state = "updated" if "updated" in outcomes else "unchanged"
+                counts[state] += 1
+                lines.append(f"[{index}] {state} {target}; pattern sha256 {digest}")
+        lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
         return "\n".join(lines)
 
     # ── 20. Create container ─────────────────────────────────────────
@@ -5249,6 +5478,7 @@ def register_knowledge(
         get_opencti_container_full,
     )
     executor.register("create_opencti_indicator", create_opencti_indicator)
+    executor.register("create_opencti_indicators_from_collected", create_opencti_indicators_from_collected)
     executor.register("create_opencti_container", create_opencti_container)
     executor.register("create_opencti_entity", create_opencti_entity)
     executor.register("get_opencti_schema_attributes", get_opencti_schema_attributes)
@@ -5464,33 +5694,55 @@ def register_knowledge(
 
     executor.register("get_opencti_draft_info", get_opencti_draft_info)
 
-    async def list_opencti_drafts() -> str:
-        """List all open draft workspaces available to the user."""
-        query = """
-            query DraftWorkspaces {
-                draftWorkspaces(filters: { mode: and, filters: [{ key: "draft_status", values: ["open"] }], filterGroups: [] }) {
-                    edges { node { id name draft_status } }
-                }
-            }
+    async def list_opencti_drafts(status: str = "open", search: str = "") -> str:
+        """List the draft workspaces of one status (open by default, validated,
+        or all), optionally matching *search*: id, name, status, creator and
+        creation date of each, newest first (#3170).
         """
+        wanted = (status or "open").strip().lower()
+        if wanted not in _DRAFT_LIST_STATUSES:
+            return (
+                f"Error: `status` must be one of {', '.join(_DRAFT_LIST_STATUSES)}; got `{status}`. Nothing was read."
+            )
+        variables: dict[str, Any] = {"first": _DRAFT_LIST_LIMIT, "filters": _draft_status_filter(wanted)}
+        if (search or "").strip():
+            variables["search"] = search.strip()
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
-                client, base_url, headers, query, {},
+                client,
+                base_url,
+                headers,
+                _DRAFT_LIST_QUERY,
+                variables,
             )
         if err:
             return f"❌ Could not list drafts: {err}"
         edges = (data.get("draftWorkspaces") or {}).get("edges") or []
+        scope = "" if wanted == "all" else f"{wanted} "
+        matching = f" matching '{search.strip()}'" if (search or "").strip() else ""
         if not edges:
-            return "No open drafts found. You can create one with `create_opencti_draft`."
-        lines = ["Open drafts:", ""]
+            hint = " You can create one with `create_opencti_draft`." if wanted == "open" else ""
+            return f"No {scope}drafts found{matching}.{hint}"
+        lines = [f"{len(edges)} {scope}draft(s){matching}:", ""]
         for edge in edges:
-            node = edge.get("node", {})
+            node = edge.get("node") or {}
             did = node.get("id", "")
-            name = node.get("name", "Untitled")
+            name = node.get("name") or "Untitled"
             url = f"{base_url}/dashboard/data/import/draft/{did}"
-            lines.append(f"- **{name}** → [Open draft]({url}) (id: `{did}`)")
-        lines.append("")
-        lines.append("Present these drafts to the user WITH their links. Ask which one to use.")
+            creators = (
+                ", ".join(str(c.get("name")) for c in node.get("creators") or [] if c and c.get("name")) or "unknown"
+            )
+            created = node.get("created_at") or "unknown"
+            lines.append(
+                f"- **{name}** → [Open draft]({url}) (id: `{did}`, status: "
+                f"{node.get('draft_status') or 'unknown'}, creator: {creators}, created: {created})"
+            )
+        if len(edges) >= _DRAFT_LIST_LIMIT:
+            lines.append("")
+            lines.append(f"Only the newest {_DRAFT_LIST_LIMIT} are shown: narrow with `search`.")
+        if wanted == "open":
+            lines.append("")
+            lines.append("Present these drafts to the user WITH their links. Ask which one to use.")
         return "\n".join(lines)
 
     executor.register("list_opencti_drafts", list_opencti_drafts)
@@ -5532,14 +5784,15 @@ def register_knowledge(
             )
         async with _client(headers, timeout=30) as client:
             node, err = await _read_draft(client, did)
-            if err:
-                return err
+            if err or node is None:
+                return err or f"Error: draft `{did}` could not be read. Nothing was changed."
             name = node.get("name") or "Untitled Draft"
+            status = str(node.get("draft_status") or "unknown").lower()
             _, err = await _graphql(
                 client, base_url, headers, _DRAFT_DELETE_MUTATION, {"id": did}
             )
             if err:
-                return f"Error: draft '{name}' (`{did}`) was not deleted: {err}"
+                return f"Error: draft '{name}' (`{did}`, status `{status}`) was not deleted: {err}"
             check, check_err = await _graphql(
                 client, base_url, headers, _DRAFT_READ_QUERY, {"id": did}
             )
@@ -5551,7 +5804,9 @@ def register_knowledge(
                 f"Error: OpenCTI accepted the deletion of draft '{name}' (`{did}`) "
                 "but still lists it; read it again with get_opencti_draft_info."
             )
-        return f"✅ Draft '{name}' (`{did}`) deleted: it no longer exists in OpenCTI."
+        return (
+            f"✅ Draft '{name}' (`{did}`, status `{status}` before deletion) deleted: it no longer exists in OpenCTI."
+        )
 
     executor.register("delete_opencti_draft", delete_opencti_draft)
 
@@ -6000,12 +6255,23 @@ def register_knowledge(
             name="list_opencti_drafts",
             priority=0,
             description=(
-                "List all open draft workspaces. Use this to find existing open drafts "
-                "the user can choose from instead of creating a new one."
+                "List draft workspaces with id, name, status, creator and creation date, "
+                "newest first. Open drafts by default (to pick one instead of creating a "
+                "new one); status validated or all finds a validated draft to delete."
             ),
             input_schema={
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": list(_DRAFT_LIST_STATUSES),
+                        "description": "Draft status to list (default open).",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Text the draft name must match (optional).",
+                    },
+                },
                 "required": [],
             },
             source="integration:opencti",
@@ -6025,7 +6291,8 @@ def register_knowledge(
                     if gated_draft_validation
                     else "Allowed on a draft created in this run (create_opencti_draft). "
                 )
-                + "Answers the draft's name and confirms it no longer exists."
+                + "Open or validated drafts alike. Answers the draft's name and status "
+                "and confirms it no longer exists."
             ),
             input_schema={
                 "type": "object",
@@ -6830,8 +7097,83 @@ def register_knowledge(
                         ),
                         "default": 200,
                     },
+                    "after": {
+                        "type": "string",
+                        "description": "Cursor of the next page, as the previous answer names it.",
+                    },
+                    "types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": 'Only the objects of these types, e.g. ["Indicator"].',
+                    },
+                    "compact": {
+                        "type": "boolean",
+                        "description": "Leave out object descriptions (type, name, ID only).",
+                        "default": False,
+                    },
                 },
                 "required": ["container_id"],
+            },
+            source="integration:opencti",
+        ),
+        # 19bis. Write collected indicators server side (#2686)
+        ToolDefinition(
+            name="create_opencti_indicators_from_collected",
+            priority=0,
+            description=(
+                "Write one indicator per item of a collect_task_results list, verbatim, "
+                "in one call: the platform reads the collected list output_key names (e.g. $collected.rules) server side, so "
+                "no item text is typed. mode 'create' creates one indicator per item "
+                "(name, description, pattern taken from the item); mode 'update' patches "
+                "the existing indicator(s) each item names in match_field (default "
+                "source_indicator_ids), to repair a draft. Markings: object_marking, else "
+                "the markings of container_id. Answers per item: index, id, created / "
+                "updated / unchanged / failed with the reason, and the pattern's sha256 prefix."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "output_key": {
+                        "type": "string",
+                        "description": "The collected list to write, e.g. 'rules' for $collected.rules.",
+                        # The loop fills ``items`` from the collected list output_key names (e.g. $collected.rules).
+                        "x-collected-items": "items",
+                    },
+                    "pattern_type": {
+                        "type": "string",
+                        "description": "Pattern language for every item (else the item's pattern_type).",
+                        "default": "",
+                    },
+                    "x_opencti_score": {"type": "integer", "description": "OpenCTI score 0-100."},
+                    "x_opencti_detection": {"type": "boolean", "description": "Flag as detection rules."},
+                    "x_opencti_main_observable_type": {
+                        "type": "string",
+                        "description": "Main observable type for non-STIX detections.",
+                        "default": "",
+                    },
+                    "mode": {"type": "string", "enum": ["create", "update"], "default": "create"},
+                    "match_field": {
+                        "type": "string",
+                        "description": "update mode: the item key naming the indicator id(s) to patch.",
+                        "default": "source_indicator_ids",
+                    },
+                    "field_map": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                        "description": "Indicator field -> item key, when the item names it otherwise.",
+                    },
+                    "object_marking": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Marking definition ids for every item.",
+                    },
+                    "container_id": {
+                        "type": "string",
+                        "description": "Inherit this container's markings when object_marking is empty.",
+                        "default": "",
+                    },
+                },
+                "required": ["output_key"],
             },
             source="integration:opencti",
         ),

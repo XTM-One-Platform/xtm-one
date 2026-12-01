@@ -32,10 +32,21 @@ what it gates, what it keeps and what turning it off removes are in
 
 ## Capture: a recording
 
+Browser tabs. A take records one browser context and follows its tabs: a
+step that opens a tab (a `target=_blank` link, `window.open`) is followed,
+the screencast moving to that tab on the take's clock, its event logging
+`tab_opened`, `tabs` (titles) and `tab_index`. `switch_tab` brings a tab back
+to front as it was left, with no reload (`tab` index, `url_contains` or
+`title_contains`); `close_tab` closes the tab in front and records the tab
+before it. The checks read a tab step as a navigation (`page_settle`), the
+camera stays wide over it, and a `window` frame draws a tab strip above its
+address bar (`plan_tab_track`). A take of one tab logs and plans what it did
+before.
+
 `record_take` drives a `TakeScript` (`spec.py`): a start URL, up to 200 steps
 (`goto`, `click`, `double_click`, `right_click`, `type`, `press`, `hover`,
 `drag`, `wheel`, `scroll`, `select`, `wait`, `wait_for`, `highlight`, `pause`,
-`marker`), a viewport (1600x900) and
+`marker`, `switch_tab`, `close_tab`), a viewport (1600x900) and
 a pixel ratio (1, 1.5, 2 default: a recording is sharp on a screen
 insert of a 4K render - 1.5 is the balance for a 1080p video, 1 the smoothest
 capture; a recording too small for its quad fails the render as a `soft
@@ -3557,7 +3568,10 @@ never shown as the presence frames' last "about 1 min left".
    `cpus_needed`), and `get_video_jobs` says it beside what the render
    measured (`said_of`). `video_studio_capabilities` gives each quality's
    pages, memory ceiling, hours, `max_ranges` and `max_duration_s` before any
-   render is asked (`render_preflight.limits`). Past
+   render is asked (`render_preflight.limits`): `max_duration_s` is the
+   smaller of `VIDEO_STUDIO_MAX_VIDEO_SECONDS` (2,700 s, 45 min: a long-form
+   film of up to `spec.MAX_SCENES` = 150 scenes, #3253) and what the worker
+   draws in time, its scene ranges included. Past
    `RENDER_DEADLINE_SECONDS` (4 h) on one worker, the render is drawn in
    scene ranges (`ranges_for`: as few as keep each within the 4 h, at most
    `VIDEO_STUDIO_RENDER_MAX_RANGES`, one a scene at most; see "Scene ranges
@@ -4729,6 +4743,36 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   overlap is a planning defect, never cut or crossfaded). The mix takes it
   as one input (`encoder.VoiceTrack`, `pan` to both channels, no `adelay`, no
   `aresample`); the per-narration `adelay` / `amix` graph is gone.
+- **Each take kept to its own words** (`narration_tail.py`, #3088). A speech
+  model given the neighbouring narrations as context may start saying the
+  next one: the take ends with ~150 ms of the next sentence's first sibilant,
+  or a breath or hiss after its last word, and the scene used to end on it,
+  cut hard. `render.build_stem` now hands each segment its text and the words
+  its voice check heard in the take placed (`SpokenSegment.heard_words`, only
+  when they belong to that very take); `stitch` keeps the segment from its
+  first word to its last plus the decaying voiced energy after it (at most
+  `WORD_REACH_SECONDS`; a frame is voiced when its 150-2500 Hz band is near
+  the take's speech level and over its 2.5-10 kHz band), silent outside,
+  faded equal-power (in 8 ms, out 30 ms). A heard edge word that is not the
+  text's own, or no words, keeps the voiced frames instead: never inside the
+  voice. Past the last voiced frame such a take still keeps the speech energy
+  contiguous with it across a short closure, as past a heard last word (#3205):
+  a final unvoiced "s", "t" or "k" is kept, a leaked onset after a pause is
+  not. A whole render records the words heard in each take it plays
+  (`drawing.takes.<scene>.words` and `words_digest`), and a splice placing
+  that take again (`voice_check.place_kept`) keeps them for the very sound
+  they were heard in, when the narration's check record now places another
+  take. The segment keeps its length and its place (the words keep their
+  time, pace reads the trimmed voice); the take on disk, and so the voice
+  cache, is never changed. A segment without its text (a caller that gives
+  none) is placed whole with the 10 ms edge fades, as before.
+- **The tail gate** (`narration_tail.tail_bursts`, `render.tail_findings`). On
+  each segment as placed, a 2.5-10 kHz run of at least 60 ms, 10 dB over the
+  take's high-band floor and over its own low band (no voice under it),
+  after the last word plus 120 ms, is a `voice_segment` failure with
+  `data.cause` `tail`, at its time and scene: it refuses the render like a
+  narration that failed its check. Speech-to-text never transcribes a lone
+  sibilant, so the voice check alone passed these takes.
 - **The rendered sound** (`audio_qc.py`). The final AAC is demuxed
   (`encoder.demux_audio`) and decoded with the stem at 16 kHz mono float -
   about 38 MB per track per 10 minutes, so some 80 MB for the two, plus
@@ -4882,6 +4926,26 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   take all three, a recording `zoom` or `hold` (its cursor and address bar
   would jump back in a loop). A clip too short to loop (under 0.3 s) drifts
   like `zoom`.
+- **Double images read again at full size** (`double_frames.confirm`). On
+  the 192-pixel grey copy a move of a fraction of its pixel (a scroll easing
+  in, a slow drift under a fading caption) and a small mix of two pictures are
+  the same linear signal. Each frame the copy reads as a `double_image` is
+  read again, with the two pictures it was judged between
+  (`DoubleWatch.around`, kept in the checkpoint as `doubles_around`), at the
+  render's own size up to `CONFIRM_WIDTH` (`frame_freeze.full_size_frames`,
+  `encoder.extract_frames`; at most `MAX_CONFIRMED` hits a watch). A frame
+  drawing `SHARP_ONE` (0.85) or more of its richer neighbour's Laplacian detail
+  where they differ (`double_frames.sharpness`; never a mean of the two, which an
+  even mix of a sparse and a dense picture passes) is one sharp picture, excused as
+  `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
+  0.75 and under. A hit whose frames cannot be read again stays a finding
+  (`QUALITY_REPORT_VERSION` 68). A hit restored from a checkpoint with no
+  `doubles_around` (kept by an older release) is read between the watch
+  frames on either side of it, never skipped; and a render's watch checkpoint
+  is keyed by the checks' version (`frame_freeze.checkpoint_key`, ending
+  `|v<QUALITY_REPORT_VERSION>`), so a render relaunched across a deploy that
+  changed the checks watches its MP4 again from the start rather than
+  resuming what the older checks judged (`QUALITY_REPORT_VERSION` 69, #3204).
 - **A watch that never holds the render.** The watch judges the MP4
   one `WINDOW_SECONDS` (10 s) window at a time, each within a wall-clock
   budget (`frame_freeze.window_budget`: `WINDOW_BUDGET_SECONDS`, 60 s, never
@@ -6338,6 +6402,43 @@ content findings of `quality.py` (`QUALITY_REPORT_VERSION` 53):
   slows by time-stretching (`TIME_STRETCHING_MODELS`: `tts-1`, `tts-1-hd`) gets
   an advisory `synthetic_voice` whatever the template. Records kept before the
   release carry no timbre and say nothing until the narration is checked again.
+- **`accent_drift`** (issue #3087, report v61): a narration said in another
+  accent than the rest of the video while every word is heard right (0 % words
+  wrong). The narration check keeps the placed take's voiceprint
+  (`perceptual.voiceprint`: the centred mean log energy of its voiced frames in
+  24 log-spaced bands, 100 Hz to 7 kHz) and the language the speech-to-text
+  heard it in (`voice_check.narration_voices`). A narration whose voiceprint is
+  over 0.12 (cosine distance) from the video's median one, or over 0.04 and 4
+  median absolute deviations past the median distance (3 voiceprints at least),
+  drifts; so does one heard in another language than `voiceover.language` (else
+  the narration's language, else the language most narrations were heard in).
+  The finding names the scene and its start time, blocking (`dense`) on a
+  brand film or product demo, advice elsewhere. At save, two advisories of the
+  same kind: the voice chosen labelled with another accent in the voice
+  catalogue (`quality.voice_accent` reads its description) than
+  `voiceover.accent` or the template's `voiceover.accent`; and each word of an
+  English narration written with letters English does not use (Hélène, Dupré)
+  that no `pronunciations` entry says. Records kept before the release carry no
+  voiceprint and say nothing until the narration is checked again.
+  Since report v62 (#3087 reopened): a narration under
+  `perceptual.MIN_SPREAD_SECONDS` (4 s, its check's `duration`) is judged by
+  the 0.12 ceiling alone, never by the spread rule (a voiceprint of a
+  1.7 s "Meet Marguerite." moves 0.07 from the median without any accent
+  switch). The fix the finding advises (`quality.drift_fix`) changes the take:
+  when the narration language is already pinned (named or read as English) it
+  advises a new take, a `pronunciations` `say` reading or a rewording, never
+  `voiceover.language` again (the same pin replays the same cached take). Every
+  content report, render and scene preview carries one fact line
+  (`quality.accent_fact` / `quality.accent_line`): `Narration language pinned:
+  <code or none>. Accent: passed, N narrations compared.` (or the finding
+  count); `preview_voiceover` says it pins no language and compares nothing.
+- **Language pinning** (issue #3087): `voice.narration_language` is
+  `voiceover.language` (ISO 639-1), else `en` when the narrations are English
+  (common English words over 12 % of 12 words or more), else unset. Each
+  `voice.Line` carries it and `voice._request` pins it on a model that takes
+  one (`LLMProvider.speech_takes_language`: ElevenLabs' multilingual models,
+  sent as `language_code`); the cache digest takes `language:<code>` only
+  then, so every other model keeps its cached takes.
 - **`texture_noise`** (issue #10083, report v56): each ready AI shot's three
   kept frames are read on an 8x8 grid (`perceptual.noise_map`). Noise is the
   spatially uncorrelated residual, never fine detail: per pixel the smallest

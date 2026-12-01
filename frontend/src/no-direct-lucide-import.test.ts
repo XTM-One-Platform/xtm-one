@@ -53,7 +53,7 @@ const PENDING: Record<string, number> = {
   "src/components/fleets": 25,
   "src/components/integrations": 5,
   "src/components/investigation": 9,
-  "src/components/layout": 10,
+  "src/components/layout": 9,
   "src/components/memory": 1,
   "src/components/presentation": 24,
   "src/components/report": 2,

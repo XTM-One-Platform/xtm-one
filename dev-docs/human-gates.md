@@ -43,7 +43,7 @@ false whatever is stored, and a built-in member of a built-in fleet never gets
 an in-run approval card (`hitl_whitelist.seeded_fleet_member`). A seeded gate
 that waits is one decision item between steps; the agent reads the answer and
 decides the next state itself. The CTEM loop fleets (#916,
-CTEM-34) declare one key per loop stage (`ctem.validation.non_readonly`,
+CTEM-34) declare one key per loop stage (`ctem.scoping.not_relevant`, #2798, `ctem.validation.non_readonly`,
 `ctem.analyst_review`, `ctem.remediation.decision`, `ctem.mobilize`,
 `ctem.production_change`, `ctem.accept_risk`, `ctem.close_without_retest`);
 out of the box two gates wait per case, the OpenAEV validation (one decision
@@ -107,7 +107,8 @@ widened):
 ```
 {
   "question": str,                       # one sentence, required
-  "context"?: str,                       # 2 to 4 plain lines (#776)
+  "context"?: str,                       # 2 to 4 plain lines (#776), the card shows 800 characters
+  "context_full"?: str,                  # platform-written: the whole context when the card cut it, up to 8000
   "options"?: [{"key", "label", "effect"?, "kind"?, "keeps_waiting"?}],
   "recommendation"?: option key,
   "deadline"?: ISO-8601 UTC,
@@ -116,6 +117,23 @@ widened):
 }
 ```
 
+- `context_full` is never lost evidence: when the agent's context, or the
+  context a platform line (a CTEM version match, a control measurement, the
+  hosts in scope, a scenario that is not playable) leads, does not fit the
+  card's 800 characters, the card shows the cut text and every card surface
+  folds the whole text under "Full context"; the write result says the context
+  was cut and that the rest lives in `ask.context_full` (`decision_ask.cut_warnings`).
+  A context that fits carries no `context_full`.
+- One deadline per work-item decision (#2924): a `due_at` earlier than
+  `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
+  `ask.deadline` at the create or update write
+  (`decision_ask.ask_with_due_deadline`), so the `decisions` row is re-asked
+  with it and every card surface and `get_work_item` show it. A later
+  `due_at` keeps `ask.deadline` and the write answers a warning naming it. An
+  ask-only write whose `ask.deadline` is later than the stored `due_at` is
+  brought back to `due_at` with a warning too: extending it takes a later
+  `due_at` in the same write. An ask with no deadline keeps the `due_at`
+  fallback of the waiting list.
 - `kind` on an option is new and optional: `approve`, `approve_always`,
   `reject`, `consent` or absent. It drives the push actions and the button
   tones; it never changes what the answer does (the source does).
@@ -133,10 +151,16 @@ widened):
   item keeps waiting. The same keeps_waiting option sent again with the same
   words is a repeat: nothing is written, no second note. Such an item no
   longer waits for the person: the "Waiting for me" filter, its count and the
-  notice leave it out (`_answered_keeps_waiting_clause` in
-  `_waits_for_person_clause`), and the list row drops its "Waiting for you"
-  badge and the person part of "Waits for" (`waitsForReader`,
-  `answeredKeepsWaiting`).
+  notice leave it out (`answered_keeps_waiting_clause` in
+  `_waits_for_person_clause`), the "Waiting for you" inbox
+  (`GET /decisions/waiting`, `decision_inbox.waiting_for`) leaves its open
+  decision row out with the same clause, so the view and the count read one
+  source of truth, and the list row drops its "Waiting for you" badge and the
+  person part of "Waits for" (`waitsForReader`, `answeredKeepsWaiting`). The
+  decision row itself stays open. A new ask (an ask that differs from the
+  stored one while the item still waits for a person) or a new gate
+  (`needs_human` set again) drops `payload.answer`: the earlier answer no
+  longer stands and the item waits for the person again everywhere.
 - A work item that reaches `done` or `cancelled` (`complete_work_item`,
   `update_work_item` status) no longer waits for a person (#1719): its
   `needs_human` and ask are cleared in the same write, its open decision is
@@ -148,6 +172,16 @@ widened):
 - Limits and the readability guard are those of `work_item_ask.py` today,
   moved to a shared module (`decision_ask.py`) that `work_item_ask` re-exports,
   so the item contract does not move.
+- The guard holds after the platform completes a card (#3262). A CTEM gate
+  (`ctem:remediation:`, mobilize and validation keys) gets platform lines
+  from `_complete_case_ask` after `normalize_ask` checked the agent's text;
+  those lines are written readable (an exposure proof names its product and
+  day, never its reference or stored timestamp), and
+  `decision_ask.keep_composed_ask_readable` checks the composed card on create
+  and update: a platform context line a person cannot read is left off the
+  card and its full context, a platform option text falls back to the agent's
+  option of the same key or is dropped, and each change is returned as a
+  warning. The agent's own unreadable text is still refused.
 
 Per source:
 
@@ -252,6 +286,34 @@ writes `decision` only from slice 4 on.
 The three current endpoints stay as they are and call the same dispatch, so
 legacy clients, the Teams card answer and runs paused before the change keep
 answering.
+
+**Decision delegation (#2878).** An administrator may let one named agent
+answer, on their behalf, the decisions of one fleet or one workspace
+(`decision_delegations`, `services/decision_delegation.py`, routes
+`/api/v1/decisions/delegations`). Default off: no row, no delegation. A fleet
+delegation covers the work items of the fleet's workspace and the work items
+and paused runs of its home members; a workspace delegation covers its work
+items and the paused runs of the home members of the fleets it hosts. Only an
+agent holding an active delegation is offered `answer_decision_as_delegate`
+(decision id, option key, text), which answers through this router as the
+delegating administrator, under the surface `delegate`, so the recipient rule
+above still applies. The answer text and the work item's answer stamp read
+"answered by agent X on behalf of Y" (a tool approval keeps its rejection
+reason alone, the audit row names the agent), and an audit row
+`decision_delegate_answer` names both. Grant and revoke are audited; a revoked
+delegation, an administrator who no longer is one, or a decision outside the
+scope answers nothing. A delegation never changes a fleet's autonomy level or
+its pins.
+
+An answer given on a person's behalf names its real actor (#2891):
+`answer_decision(..., acting_as=...)` carries it to every engine. A work item
+stores it as `payload.answer.actor` and its note reads "ANSWERED by <actor> on
+behalf of <person>"; a paused run's `human_input_history` entry carries
+`actor`; a flow run's Ask-user park stores it as `waiting.actor` next to
+`responded_by`. The boot handoff (#2871) acts as `system:boot-handoff:<key>`, the
+delegate as `agent <name>`, the same component its audit row names. A click
+carries no actor; the decision row still records the person by id, so the
+recipient rule and the resume are unchanged.
 
 ## 7. F. Long waits (decided: F3)
 
@@ -592,8 +654,16 @@ is the button's description). The recommended tile is accented and carries a
 small "Recommended" pill; there is no separate column. An effect is clamped
 to 3 lines; "Show more" shows under the tile, outside the button, only when
 the clamp actually cuts the text (measured on the rendered span and followed
-on resize, never a character count). A leading "Recommended:" an agent wrote
-into an effect is dropped at render; the ask guard refuses it (S1). With options, free text folds behind
+on resize, never a character count). The card is the only place that marks
+the recommendation, from `ask.recommendation`: the ask guard refuses a
+'recommended' marker in an option label or effect (`(recommended)`,
+`[Recommended]`, a leading `Recommended:`, a trailing `- recommended`; the word
+in a sentence stays), and the backend renderers (tool text, Teams, Slack,
+Google Chat, WhatsApp, answer links) and the web `DecisionCard`
+(`withoutRecommendedMark`: work item detail, Waiting for you, case page,
+decision link page; label, effect and the recorded answer) drop such a marker
+from an ask stored before the guard, so a card never shows two recommendations
+(#2799, #2895). With options, free text folds behind
 "Answer differently"; without options it stays open. The header holds the
 question, who asks (the owner agent, named when the reader may see it), the
 sources (`ask.links`) and the deadline. After the answer, every surface and
@@ -754,7 +824,11 @@ the same target answers the message already there. To check that a decision
 reached the person's bell, the coordination tool `list_my_notifications(limit)`
 (`services/notification_feed_tool.py`, #2198) answers `notification_feed.build_feed`
 for the person the run acts for: the bell's entries, order and read state, nothing
-marked read, never another person's. A test item reaches only
+marked read, never another person's. `dismiss_my_notifications(ids)` (#2994, same
+module) marks entries of that bell read through `notification_feed.save_read_state`,
+the write of the bell's own dismiss route: only ids on the current bell, never a
+decision (a decision kind, a `work_item:` id or an entry awaiting its answer), each
+write audit-logged (`entity_type` notification, the agent and the ids). A test item reaches only
 `WORK_ITEM_NOTIFY_TEST_RECIPIENTS` or `48:notes`. An item that waits for a
 person (not done or cancelled, `needs_human`, an ask with a question and two
 options) but has no open `decisions` row (parked by a bulk write, or its row

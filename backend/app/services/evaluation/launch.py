@@ -32,14 +32,22 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationPlaceboComparison, EvaluationRun
+from app.models.evaluation import (
+    EXTERNAL_KIND_BARE_MODEL,
+    Evaluation,
+    EvaluationAgent,
+    EvaluationExternalSubject,
+    EvaluationPlaceboComparison,
+    EvaluationRun,
+)
+from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.constants import MODEL_INDEPENDENT
 from app.services.evaluation.fanout import evaluation_has_runs, resolve_effective_models
@@ -129,15 +137,70 @@ OWNER_CANNOT_RUN = (
 )
 
 
-async def owner_refusal(db: AsyncSession, evaluation: Evaluation) -> str | None:
+#: Why an evaluation running an agent or flow its owner cannot see does not
+#: launch; :func:`subject_not_visible` names them after it.
+SUBJECT_NOT_VISIBLE = (
+    "This evaluation's owner can no longer see every agent or flow it runs: an evaluation runs only "
+    "its owner's own, those shared with them and company-managed ones. Remove the others from it, "
+    "or ask their owners to share them."
+)
+
+
+def subject_not_visible(names: Sequence[str]) -> str:
+    """:data:`SUBJECT_NOT_VISIBLE`, naming the agents and flows its owner cannot see."""
+    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(names)}." if names else SUBJECT_NOT_VISIBLE
+
+
+async def hidden_subjects(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    agent_ids: Iterable[uuid.UUID] = (),
+    flow_ids: Iterable[uuid.UUID] = (),
+    group_ids: list[str] | None = None,
+) -> list[str]:
+    """The names of the agents and flows among these that are outside
+    *user_id*'s three tiers, agents first, each in name order; empty when all
+    are in them.
+
+    No admin bypass: evaluating an agent acts with what it carries, which its
+    owner lends by sharing it, so an administrator evaluates the ones shared
+    with them like anyone else uses them. *group_ids*, when the caller has
+    them, saves reading them again.
+    """
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    names: list[str] = []
+    for model, label, ids in ((Agent, "agent", set(agent_ids)), (Flow, "flow", set(flow_ids))):
+        if not ids:
+            continue
+        if group_ids is None:
+            group_ids = await get_user_group_ids(db, user_id)
+        visible = set(
+            (
+                await db.execute(
+                    select(model.id).where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
+                )
+            ).scalars().all()
+        )
+        hidden_ids = ids - visible
+        if not hidden_ids:
+            continue
+        rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
+        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
+    return names
+
+
+async def owner_refusal(db: AsyncSession, evaluation: Evaluation, *, run: EvaluationRun | None = None) -> str | None:
     """Why *evaluation*'s owner may not run it now, or ``None``.
 
     Its runs act as its owner, whoever starts them (a schedule, an approval,
-    another admin's trigger): evaluations are an administrators' tool, so an
-    owner demoted or deactivated since stops them - at launch, when a run
-    starts or resumes, and when a callback resumes an episode. An ownerless
-    evaluation (Platform Health's, behind its own consent gate) has no owner
-    to check.
+    another admin's trigger, a replay): an owner demoted or deactivated since,
+    or one who no longer sees what it runs, stops them. At launch every agent
+    and flow it links is checked; when a *run* starts or resumes (a callback
+    included), that run's own agent or flow, so unsharing one subject stops
+    its runs and leaves the others' running. An ownerless evaluation
+    (Platform Health's, behind its own consent gate) has no owner to check.
     """
     owner_id = getattr(evaluation, "user_id", None)
     if owner_id is None:
@@ -145,7 +208,39 @@ async def owner_refusal(db: AsyncSession, evaluation: Evaluation) -> str | None:
     owner = (await db.execute(select(User.role, User.is_active).where(User.id == owner_id))).one_or_none()
     if owner is None or owner.role != "admin" or not owner.is_active:
         return OWNER_CANNOT_RUN
-    return None
+    if run is not None:
+        agent_ids = [run.agent_id] if run.agent_id is not None else []
+        flow_ids = [run.flow_id] if run.flow_id is not None else []
+    else:
+        links = (
+            await db.execute(
+                select(EvaluationAgent.agent_id, EvaluationAgent.flow_id).where(
+                    EvaluationAgent.evaluation_id == evaluation.id
+                )
+            )
+        ).all()
+        agent_ids = [link.agent_id for link in links if link.agent_id is not None]
+        flow_ids = [link.flow_id for link in links if link.flow_id is not None]
+    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    return subject_not_visible(names) if names else None
+
+
+async def check_runs_subjects_visible(db: AsyncSession, evaluation: Evaluation, runs: Iterable[Any]) -> None:
+    """Refuse (409) a launch that copies *runs* (a replay, a re-run from runs)
+    when the evaluation's owner cannot see one of their agents or flows: a
+    past run may name a subject the evaluation no longer links."""
+    owner_id = getattr(evaluation, "user_id", None)
+    if owner_id is None:
+        return
+    runs = list(runs)
+    names = await hidden_subjects(
+        db,
+        owner_id,
+        agent_ids={r.agent_id for r in runs if getattr(r, "agent_id", None) is not None},
+        flow_ids={r.flow_id for r in runs if getattr(r, "flow_id", None) is not None},
+    )
+    if names:
+        raise LaunchRefusedError(subject_not_visible(names), status_code=409)
 
 
 async def check_owner_may_run(db: AsyncSession, evaluation: Evaluation) -> None:
@@ -189,11 +284,13 @@ async def check_runs_served(
     evaluation: Evaluation,
     runs: Iterable[tuple[uuid.UUID | None, str, bool]],
 ) -> None:
-    """:func:`check_models_served` for runs given as ``(agent_id, model_id, is_default_model)``.
+    """:func:`check_models_served` for runs given as ``(subject_id, model_id, is_default_model)``.
 
-    Checks neither an agent's own default model nor a model-independent
-    (``skip_llm``) agent's run, as the engine does not when the run starts, nor
-    a flow subject's run (``agent_id`` None, #8257), whose models are per node.
+    *subject_id* is the run's agent or external subject (#2508), None for a
+    flow subject's run (#8257), whose models are per node and never checked.
+    Checks neither a default model (an agent's own, or one a bare model took
+    from the agents) nor a model-independent (``skip_llm``) agent's run, as the
+    engine does not when the run starts.
     """
     pending = [
         (agent_id, model_id)
@@ -221,7 +318,8 @@ async def check_runs_served(
 
 @dataclass(slots=True)
 class LaunchPlan:
-    """The runs a launch creates: per agent, its default model and its models; one per flow."""
+    """The runs a launch creates: per agent, its default model and its models; one per flow;
+    per bare model, one per model."""
 
     agent_ids: list[uuid.UUID]
     skip_llm_agent_ids: set[uuid.UUID]
@@ -229,6 +327,12 @@ class LaunchPlan:
     entry_count: int
     #: The flow subjects (#8257), each one run on ``MODEL_INDEPENDENT``.
     flow_ids: list[uuid.UUID] = field(default_factory=list)
+    #: The external subjects (#2508), each one run per model of ``external_models``.
+    external_subject_ids: list[uuid.UUID] = field(default_factory=list)
+    #: ``(model_id, is_default_model)``: the launch's models, then the agents'
+    #: default models a bare model also runs on, so each agent's run reads beside
+    #: the same model bare.
+    external_models: list[tuple[str, bool]] = field(default_factory=list)
 
 
 async def plan_launch(
@@ -243,18 +347,38 @@ async def plan_launch(
 
     Refuses a launch with no subject, no model for its agents, no entry or a
     model no provider of the owner offers, before any run exists. A flow
-    subject (#8257) needs no model: it runs once, on its nodes' own models.
+    subject (#8257) needs no model: it runs once, on its nodes' own models. A
+    bare model (#2508) runs on *model_ids* and, when *use_default*, on each
+    agent's default model; with neither, on the platform default.
     """
     links = (
         await db.execute(
-            select(EvaluationAgent.agent_id, EvaluationAgent.flow_id).where(
-                EvaluationAgent.evaluation_id == evaluation.id
-            )
+            select(
+                EvaluationAgent.agent_id, EvaluationAgent.flow_id, EvaluationAgent.external_subject_id
+            ).where(EvaluationAgent.evaluation_id == evaluation.id)
         )
     ).all()
     agent_ids = [link.agent_id for link in links if link.agent_id is not None]
     flow_ids = [link.flow_id for link in links if link.flow_id is not None]
-    if not agent_ids and not flow_ids:
+    linked_external = [link.external_subject_id for link in links if link.external_subject_id is not None]
+    # Imported answers are never run: each import is a run of its own.
+    external_subject_ids = (
+        list(
+            (
+                await db.execute(
+                    select(EvaluationExternalSubject.id).where(
+                        EvaluationExternalSubject.id.in_(linked_external),
+                        EvaluationExternalSubject.kind == EXTERNAL_KIND_BARE_MODEL,
+                    )
+                )
+            ).scalars()
+        )
+        if linked_external
+        else []
+    )
+    if not agent_ids and not flow_ids and not external_subject_ids:
+        if linked_external:
+            raise LaunchRefusedError("Nothing to run: imported answers are scored when they are imported.")
         raise LaunchRefusedError("No agents in this evaluation")
     if agent_ids and not use_default and not model_ids:
         raise LaunchRefusedError("No models configured")
@@ -300,6 +424,26 @@ async def plan_launch(
     if agent_ids and not evaluation_has_runs(agent_ids, skip_llm_agent_ids, agent_model_map):
         raise LaunchRefusedError("No models could be resolved")
 
+    external_models: list[tuple[str, bool]] = []
+    if external_subject_ids:
+        external_models = [(mid, False) for mid in dict.fromkeys(model_ids)]
+        if use_default:
+            listed = set(model_ids)
+            defaults = dict.fromkeys(
+                default_mid
+                for aid, (default_mid, _) in agent_model_map.items()
+                if default_mid and aid not in skip_llm_agent_ids and default_mid not in listed
+            )
+            external_models += [(mid, True) for mid in defaults]
+            if not external_models:
+                from app.llm.router import get_platform_default_model
+
+                platform_default = await get_platform_default_model(db)
+                if platform_default:
+                    external_models = [(platform_default, True)]
+        if not external_models:
+            raise LaunchRefusedError("No models configured")
+
     await check_models_served(
         db,
         evaluation,
@@ -312,7 +456,18 @@ async def plan_launch(
         ),
         routing=routing,
     )
-    return LaunchPlan(agent_ids, skip_llm_agent_ids, agent_model_map, entry_count, flow_ids)
+    await check_models_served(
+        db, evaluation, (mid for mid, is_default in external_models if not is_default), routing=routing
+    )
+    return LaunchPlan(
+        agent_ids,
+        skip_llm_agent_ids,
+        agent_model_map,
+        entry_count,
+        flow_ids,
+        external_subject_ids,
+        external_models,
+    )
 
 
 def active_model_ids(evaluation: Evaluation) -> list[str]:
@@ -344,9 +499,10 @@ async def add_launch_runs(
     only: a launch with a flow subject is refused.
 
     Each flow subject (#8257) gets one run on ``MODEL_INDEPENDENT``, stamped with
-    the flow's version, which the run stamps again when it starts.
+    the flow's version, which the run stamps again when it starts. Each
+    external subject (#2508) gets one run per model of ``plan.external_models``;
+    a placebo launch with one is refused too.
     """
-    from app.models.flow import Flow
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning
 
@@ -410,8 +566,24 @@ async def add_launch_runs(
                 )
                 db.add(run)
                 runs.append(run)
+        for external_subject_id in plan.external_subject_ids:
+            for model_id, is_default in plan.external_models:
+                run = EvaluationRun(
+                    evaluation_id=evaluation.id,
+                    external_subject_id=external_subject_id,
+                    model_id=model_id,
+                    is_default_model=is_default,
+                    status="pending",
+                    trigger_reason=trigger_reason,
+                    total_entries=plan.entry_count,
+                    pinned_dataset_versions=pinned or None,
+                    tags=dict(tags) if tags else None,
+                    owner_execution_id=owner_execution_id,
+                )
+                db.add(run)
+                runs.append(run)
         return runs
-    if plan.flow_ids:
+    if plan.flow_ids or plan.external_subject_ids:
         raise LaunchRefusedError("A placebo comparison applies to agents only.")
     comparison_row, planned = comparison
     started = datetime.now(UTC)

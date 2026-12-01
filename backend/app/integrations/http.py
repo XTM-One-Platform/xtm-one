@@ -426,6 +426,15 @@ def _extract_error_detail(resp: httpx.Response) -> str:
     return redact_secrets(detail)[:_ERROR_DETAIL_MAX_CHARS]
 
 
+def provider_error_detail(resp: httpx.Response) -> str:
+    """The provider's own words on a failed response, for a caller that quotes a 5xx body.
+
+    ``format_http_error`` answers a 5xx with a generic outage line; a provider
+    whose 5xx is a deterministic refusal of the request quotes this instead.
+    """
+    return _extract_error_detail(resp)
+
+
 def _collect_field_errors(errors: dict[str, Any]) -> list[str]:
     """``field: reason`` of a field-keyed ``errors`` map.
 

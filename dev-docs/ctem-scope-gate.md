@@ -14,13 +14,32 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 
 - After a signal is first recorded, by the API, the agent tool or a listener.
   A new sighting of a known signal re-runs it only when the signal is
-  unmatched (`to_validate`). A failure leaves the signal `new`; it never
-  refuses the signal.
+  unmatched (`to_validate`) or on the watchlist (`watchlist`, #2581:
+  `RE_DECIDED_ON_SIGHTING`), so a rising EPSS, a new KEV flag or an asset now
+  internet-facing can confirm a watchlist signal and open its case; a
+  discarded signal (gate or person) is not decided again by a sighting. A
+  failure is retried once with local reads only
+  (no OpenCTI or OpenCRQ call); a second failure leaves the signal `new`; it
+  never refuses the signal. A remote read on this path never commits the
+  gate's session (it decides inside a savepoint) and is bounded in time. The
+  bulk CVE prefetch (`prepare_cve_reads`, no savepoint open) still hands the
+  pooled connection back during its OpenCTI reads.
+- Every 90 seconds, on its own Redis slot (`ctem:signals:recheck-new`), never
+  the hourly case sweep's (#2530): the signals still `new` past a 10-minute
+  grace (a record-time failure, a case-delete release whose background
+  re-decision was lost), oldest first, each in its own savepoint, 500 per
+  batch committed one by one, batch after batch until a short batch or a
+  20-second budget (`drain_new` over `recheck_new`): a backlog of thousands
+  drains in minutes and nothing waits "for reconcile" for good. This path
+  never opens a case; the case sweep keeps its cadence.
 - After a profile change (assets, groups, primary assets, owned domains, tech
   stack, shipped products): the autonomous tick decides again the unmatched
   signals last decided before the newest profile version, 500 per tick
-  (`recheck_parked`). A signal it confirms opens its case at the next case
-  sweep, grouped by case key, never one case per host.
+  (`recheck_parked`), only those seen within the unmatched retention window
+  (#2726, `ctem_signal_unmatched_days`, 30 by default; 0 takes every one): an
+  older one is left as it is and decided again at its next sighting. A signal
+  it confirms opens its case at the next case sweep, grouped by case key,
+  never one case per host.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or
@@ -28,7 +47,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `dry_run: true` (route and `triage_ctem_signals`, #2341) runs the same
   selection and decisions, answers `signals` (id, state before and after,
   `changed`, `unchanged` or `skipped`) with the counts, and rolls back: nothing
-  is written and no `ctem_signal.triaged` event is raised. An
+  is written and no `ctem_signal.triaged` event is raised. Each call is one
+  page (#2838, route and tool): at most `limit` signals (at most 2000; default
+  200 on the tool, 2000 on the route the Signals page posts once) after `cursor`, oldest id first, decided within a 60 s deadline; the
+  answer carries `total` (the whole selection), `matched` (the signals
+  decided, deferred ones excluded, as the Signals page reports it), `handled`,
+  `next_cursor` (pass it back; `null` at the end) and `truncated`, so a held
+  backlog larger than one page is walked page by page and never cut silently.
+  A page the deadline stops counts the rest under `deferred` and its cursor
+  resumes after the last signal decided. An
   administrator also has `POST /api/v1/ctem-signals/add-to-inventory`: one
   profile version declares the subjects of the selected unmatched signals (a
   host an asset, a software a tech stack product, an identity its email domain
@@ -37,13 +64,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   (`hosted_under` in the reconcile record) and goes to the watchlist with an
   unknown criticality, never to a case of its own.
 - On demand, by an administrator: `POST /api/v1/ctem-signals/{id}/evaluate`
-  (one signal) and `POST /api/v1/ctem-signals/evaluate` (every signal not yet
-  in a case, at most 2,000, newest first), after a policy change or a change
+  (one signal) and `POST /api/v1/ctem-signals/evaluate` (the signals not yet
+  in a case, one page per call, oldest id first after `cursor`, within a 60 s
+  deadline, optionally one gated `state`; the caller loops on `next_cursor`,
+  #2882), after a policy change or a change
   of an asset's criticality. A watchlist signal re-enters the gate this way.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.
 - A signal in `case_opened` is never moved back: the case step owns it.
+- Retention (#2581, #2726, `ctem-signals.md` section 6quater): a gate-discarded
+  signal not seen for 30 days, a watchlist signal not seen for 90 days and an
+  unmatched signal not seen for 30 days are deleted by the hourly retention
+  pass; a later sighting records the signal again and this gate decides it as a first sighting. A signal a person
+  dismissed (`dismissed_by_user`) or in a case is never deleted.
 
 ## 2. Reconcile
 
@@ -56,6 +90,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    id), asset groups, primary assets (by name or `opencrq_asset_id`), and the
    tech stack for software (a product name, or the product part of a CPE),
    which adds the assets that run that product.
+   **Named assets** (#2701): when the evidence's asset keys (`assets`,
+   `asset`, `hostnames`, `urls`, `ips`) name an asset (by name, external id
+   or hostname), an asset group or a primary asset, those are the whole
+   reach. The software still labels the case and version-checks the named
+   assets, but adds no asset, shipped repository or primary asset of its
+   own; `reconcile.scope` reads `evidence_assets` and the loop trace's
+   supporting list follows the same named assets. Without asset evidence
+   the product expansion is unchanged (`reconcile.scope` is `null`).
    **Threat subjects** (#1720, a campaign, an intrusion set, a malware): the
    software they reach is read from the evidence lists `targets`, `uses`,
    `targeted_software`, `targeted_products`, from `relationships`
@@ -71,13 +113,79 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    is related to by `has` (name and CPE) joins the software references
    (`reconcile.cve_software`). `reconcile.cve_lookup` says how the read went
    (`read`, `no reader`, `no OpenCTI access`, `OpenCTI did not answer`;
-   `null` when not needed). The case recompute, which holds signal row
+   since #2542 never `null`: `not needed` when the evidence resolved the
+   subject, `not applicable` when the signal names no CVE, `not read` when
+   needed but not taken by that pass). The case recompute, which holds signal row
    locks (#1953), decides without this read; the bulk re-decide passes
    (`evaluate_open`, `recheck_parked`, `recheck_held`, `triage`) take it up
    front with `prepare_cve_reads`, before any row is written, and decide with
    `remote_reads=False` from the session cache. `record_ctem_signal` names the
    evidence keys the gate reads and answers a `hint` when the gate left the
    signal `subject_unresolved` and its evidence holds none of them.
+   **Threat subjects read from OpenCTI** (#2523): the OpenCTI listener records a
+   threat (`intrusion-set`, `threat-actor`, `threat-actor-group`, `campaign`,
+   `malware`) from the event payload alone, so its evidence holds none of the
+   lists above. A threat that resolves to nothing on its evidence has its
+   OpenCTI id (the source external id, else `evidence.stix_id`) read with the
+   recorder's own access, as the CVE read: the Software it `targets` or `uses`
+   (the threat as source) and the Software that `has` each Vulnerability it
+   targets (at most 50) join the software references
+   (`reconcile.threat_software`, name and CPE, at most 200).
+   `reconcile.threat_lookup` says how the read went, with the CVE read's values
+   (`not applicable` for a signal that is no OpenCTI threat). The read is bounded (200 relations, 15 s), cached
+   per session, reader and threat id, never raises, and follows the CVE read's
+   paths: the record-time gate reads inside its savepoint without releasing the
+   connection, the bulk passes (the hourly `recheck_new` included) take it up
+   front in `prepare_cve_reads` with the connection released (#2516). The loop
+   trace's Reconcile step lists `software_refs` as "Software tried" when the
+   decision is `subject_unresolved`.
+   **The fixed version read from OpenCTI** (#2829): the OpenCTI listener writes
+   no `fixed_version`, and a software reference that names no version
+   (`Firefox`, `7-Zip`) is verified only against the CVE's fix (#2747). A
+   `new_vulnerability` signal whose evidence names no fix and that reached
+   inventory software with no running version proven has its CVEs read in
+   OpenCTI with the recorder's own access, on the same paths, bounds and cache
+   as the CVE read: the versions of the Software that `remediates` each
+   vulnerability (one per release branch, the #2777 per-branch semantics),
+   else the version a Course of Action names as a plain upgrade. They feed
+   `reach(..., fixed_version=...)`. The decision records
+   `reconcile.fixed_versions`, `reconcile.fixed_version_source` (`evidence`,
+   `opencti_remediates`, `course_of_action`, `none`) and `reconcile.fix_lookup`
+   (`null` when not taken). With no fix known anywhere the signal stays
+   `version_not_verified` as before; a fix read that failed marks the held
+   decision `incomplete` and `recheck_lookup_failed` retries it, and a
+   `version_not_verified` decision with no `fixed_version_source` (taken by a
+   build before #2829) is decided once more by that pass, so held signals need
+   no purge. A reference naming exact versions only (an old affected-version
+   CPE such as `google chrome 6.0.425.0`) that no installed version matches
+   also falls back to the fix (#3044): below it the hop is verified, at or
+   above it not; a range reference never does. Every `version_not_verified`
+   decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
+   pass decides once more any one recorded under an older rule, so a change to
+   the version check reaches the held backlog, 500 per pass, oldest first.
+   **A read that did not answer is retried** (#2542): an unresolved decision
+   whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
+   `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
+   decisions taken while it kept failing) and `lookup_retry` (`scheduled`, or
+   `exhausted` after 6 attempts); the Signals page reads "OpenCTI software not
+   read, will retry" instead of a final Unmatched. A failed read is never cached
+   as an answer (`_session_cached` keeps only `read` answers), so one miss does
+   not decide the other signals of the same threat or CVE list for good. Within
+   one bulk prefetch (`prepare_cve_reads`) a failure is met once per key: the
+   rows sharing that threat id or CVE list reuse it instead of paying one
+   OpenCTI timeout each, and the next prefetch reads the key again. The
+   prefetch of `_decide_again` stops 5 s before the pass deadline
+   (`DECIDE_RESERVE_SECONDS`, always reading the first row) and only the rows it
+   read are decided, the rest counted `deferred`, so a slow OpenCTI never leaves
+   a pass that decided nothing (#3044). On its own background pass (`lookup
+   retry`, after `new-signal recheck`, its own budget, #3044),
+   `recheck_lookup_failed` decides again, 500 per call, the
+   `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
+   a build before #2542, carrying a failed lookup, such as the #2523 window),
+   once their backoff ran out (5 min after the first decision, doubling to 80
+   min), reads prefetched by `prepare_cve_reads` with no row lock held and each
+   row in its own savepoint. After the cap the failed state stays visible and a
+   manual Recheck still decides it again.
    **Shipped products** (`shipped_products`, what the organization ships,
    apart from the tech stack it runs): a software reference or a CPE of the
    evidence (`software`, `cpe`; the OpenCTI vulnerability listener copies
@@ -124,7 +232,7 @@ Then, in order, each check stops at the first that fails, with its reason:
 | Check | Outcome when it fails |
 |---|---|
 | An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
-| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min` (an unscored value passes, noted) | watchlist, the score and minimum named |
+| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |
 | `min_primary_asset_criticality` | watchlist |
 | `require_risk_scenario`: a risk scenario holds the subject | watchlist, or "OpenCRQ not read" with why |
@@ -132,11 +240,25 @@ Then, in order, each check stops at the first that fails, with its reason:
 
 All pass: outcome `case`, state `confirmed`, with a severity.
 
+#3164: the store (`ctem_scope_gate_store`) runs the pure, CPU-bound `gate.resolve` (through `resolve_off_loop`, for the CVE software, threat software and fixed-version checks) and `gate.decide` in a worker thread, never on the web event loop: on a large profile and inventory one resolve held the loop 2.5 s while the signal inbox pass recorded signals, and every concurrent read (cases list, case detail, posture) stalled with it.
+
 ### 3.1 Primary assets reached through the inventory (#1591, S3)
 
 `services/ctem_primary_assets.py` reads, once per organization and decision pass, the inventory assets that reach a primary asset through `organization_primary_asset_links` (sources `manual`, `opencrq`, `rule`; a removed link reaches nothing): directly, or as a member of a linked asset group. For each it keeps what the asset runs: its own software list, its OS family (Intune, Defender) and the installed software endpoint sources report (`organization_asset_software`). A signal's software (names, CPEs, matched tech stack products) or subject key reaching such an asset adds the primary asset to `primary_assets` with its chain (`scope.sources[].chain`: software, asset, through, through_kind, source, roles) and to `reconcile.primary_assets`; `reconcile.inventory_links_read` says the index was read. The legacy name list (`asset_names`) is still read for one release.
 
-Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default.
+#2832: a scope with no primary asset criticality on a signal whose asset an OpenCRQ link should reach is a link-placement gap, not a gate defect: the gate reads the primary asset's criticality as soon as a link reaches the asset (a placed `opencrq` link on a device gives a `surface_drift` signal on it the primary asset's criticality). The OpenCRQ link sync (`organization_context_opencrq_links`, see `dev-docs/asset-model.md`) places a supporting asset by its OpenCRQ id on any record, its name, derived name, identity hostname / FQDN keys and the hostname / FQDN / URL its OpenCRQ detail names, and reports each unplaced one with its id, reason and the keys tried (`links.unplaced`). Once a sync writes links, `recheck_held` decides again the signals held by `primary_asset_below_policy`: no purge is needed. A name-only threat hop (#2780) still sets no criticality.
+
+#2711: a software reference that is one joined package name (`mail-mcp-bridge 1.3.0`, `xcode_mcp_server`) names an inventory label only by its full name; a long title (more than `LONG_TITLE_WORDS` = 3 name words, versions left out) by its full name, its words after the vendor, or a run of two words or more at its start (vendor and product), the label compared with its version kept (`Windows Server 2022` does not open `Windows Server 2019 Standard Edition`) and a bare family or generic label (`Microsoft Windows`, `Client`) by the full name alone (#2628, #2685); never by one of its words (`Mail`, `mcp`, `analytics`), in the device and the repository branches alike, so such a word match is never `version_verified` either (`reference_names` in `ctem_primary_assets.py`). A `reach` hop's `software` is the inventory label the asset runs; the software reference that named it is in `reference`.
+
+#2711 (reopened after the 28 Nov 2026 reset retest): a reference's version range (`hermes-agent >= 0.21.6, < 0.23.2`) is not part of its name, so the package is still compared by its full name; an inventory label that is one joined package name (`hermes-estree`, `@apollo/server-gateway-interface`) is never reduced to one of its words in the reverse direction either (`label_names`), a distribution package of the product itself (`openssl-libs`, `python3-requests`) excepted, and only for the product part it packages (`requests` names `python3-requests`, `Python` never names `python-dateutil`). A hop is `version_verified` only when an installed row of the label reports a version that is the one the reference names or inside its range (`version_in_reference`): `FFmpeg 8.0` verifies 8.0 and 8.0.2, never 9.0; a label that names the release itself (`Microsoft SharePoint Server 2019`) keeps the former rule.
+
+#2747: a reference that names no version (`Firefox`, `VirtualBox`, `Orion`, the usual shape of the software OpenCTI links to a CVE) is no longer verified by any versioned row. It is compared with the CVE's fixed version the signal evidence carries (`fixed_version`, else `case_fix.fixed_version`, read by `evidence_fixed_version` in `ctem_scope_gate.py` and passed to `reach`): an installed version below the fix verifies the hop, one at or above it does not. With no fixed version, nothing is compared and the hop is not `version_verified`, so a name-only reach goes `to_validate` with `version_not_verified` and KEV does not make it proven (#2685): a KEV CVE no longer opens a P1 case on a version nobody placed.
+
+#2685: a bare generic product word (`GENERIC_PRODUCT_WORDS`: `client`, `agent`, `server`, `updater`...) as a CVE software reference names only an equal label, is never `version_verified`, and never reaches a code repository through its SBOM rows; a CPE whose product is such a word (`cpe:2.3:a:trueconf:client:...`) names only a label that also names its vendor. KEV proves exploitation in the wild (`exploited_in_wild`), not that the organization runs the product: a reach by a software name alone (no versioned row, no asset key, no typed software row) is never `proven` by the KEV flag.
+
+#2679 (reopened after the 28 Nov 2026 reset retest): `gateway` is a generic product word, and a one-word reference that only closes a longer reference of the same CVE (`Gateway` beside `Panabit Smart Application Gateway`, `tail_refs`) reaches nothing on its own: `JetBrains Gateway`, a `Gateway` app and `@apollo/server-gateway-interface` stay out.
+
+Every path decides with the same index and the same OpenCRQ read: a `system` signal recorded by a listener reads OpenCRQ with the owner of the enabled OpenCRQ primary-asset sync. The per-signal path (`evaluate_after_record`, called in a loop by intake such as `record_matches`) builds the index once per session and organization and the OpenCRQ read once per session and reader, kept 5 minutes in `session.info`; the batch paths pass theirs in. `recheck_held` filters the held reasons in SQL before its batch limit, so watchlist rows held for another reason never starve them. After a sync that wrote links or changed a device's software, `recheck_held` decides again the watchlist signals held by `primary_asset_below_policy`, `criticality_unknown` or `below_scope_threshold` (500 per call, idempotent); the case sweep then opens one case per fix key. `scope.threshold_source` says whether `scope_min_criticality` is the policy's or the default: `policy` only when the policy sets a value other than the default, since a stored profile is dumped with its defaults and every reloaded policy marks the field as set.
 
 OpenCRQ Dependency Rule links come through `assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId` (field `source: rule`, `ruleId`) and are stored with source `rule`; an OpenCRQ supporting asset is matched to an inventory record by its OpenCRQ id, then by name or device hostname.
 
@@ -177,8 +299,8 @@ Stored as `decision` on the signal (version 1), with the state:
 ```json
 {
   "version": 1,
-  "inputs": {"trigger_path", "lens", "subject": {"kind", "ref"}, "source_provider", "verdict", "cves", "related_signals": [{"id", "lens", "provider", "verdict"}]},
-  "reconcile": {"keys", "assets", "asset_groups", "primary_assets_named", "products", "lenses", "confidence", "proven", "contradicted_by"},
+  "inputs": {"trigger_path", "lens", "subject": {"kind", "ref"}, "source_provider", "verdict", "cves", "related_signals": ["<id>", ... at most 10], "related_signals_total"},
+  "reconcile": {"keys", "assets", "asset_groups", "primary_assets_named", "products", "lenses", "confidence", "proven", "exploited_in_wild", "contradicted_by"},
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",

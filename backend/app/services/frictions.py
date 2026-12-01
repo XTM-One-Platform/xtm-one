@@ -1081,6 +1081,41 @@ async def _full_work_item_ref(ref: str, *, user_id: str | None) -> str:
 #: and closing a harness friction with one dropped the defect out of tracking (#1686).
 HARNESS_REFUSED_DISPOSITIONS: tuple[str, ...] = ("skill_edit", "prompt_edit")
 
+#: The pickup states (``work_item_context.PICKUP_STATES``) of an open item no inbox will ever take:
+#: its owner has no work-item inbox (``manual``) or none whose filters take it (``filtered_out``).
+#: A harness friction disposed to such an item left the ledger as handled while nobody held it (#3093).
+UNDRAINED_PICKUP_STATES: tuple[str, ...] = ("manual", "filtered_out")
+
+
+async def _undrained_item_state(item: dict[str, Any]) -> str | None:
+    """The pickup state of *item* when no inbox will take it, else ``None``.
+
+    ``None`` too for an item without owner, a finished or scheduled one, one
+    waiting for a person (``needs_human``: the person's answer moves it), or
+    when the state cannot be read: the disposition is then left as written.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
+    from app.services import work_item_context
+
+    if (
+        not item.get("owner_agent_id")
+        or item.get("needs_human")
+        or item.get("scheduled")
+        or item.get("status") in WORK_ITEM_TERMINAL_STATUSES
+    ):
+        return None
+    state = await work_item_context.new_item_pickup_state(item)
+    return state if state in UNDRAINED_PICKUP_STATES else None
+
+
+def _undrained_item_message(item_id: str, state: str) -> str:
+    why = (
+        "its owner has no work-item inbox"
+        if state == "manual"
+        else "its owner's work-item inbox filters do not take it"
+    )
+    return f"no inbox takes work item {item_id} ({why}), so nothing will act on it"
+
 
 async def dispose_friction(
     friction_id: str,
@@ -1116,6 +1151,7 @@ async def dispose_friction(
             f"a harness friction is fixed in the platform, not by a {disposition}: dispose it work_item "
             "(the item that carries the fix) or shared_state (the gaps register key), or classify it again"
         )
+    warning: str | None = None
     if disposition == "work_item":
         from app.services.work_item import get_work_item
 
@@ -1126,6 +1162,15 @@ async def dispose_friction(
                 f"work item {ref} not found: give the id, or its first 8+ characters, of an item you can read"
             )
         ref = str(item.get("id") or ref)
+        undrained = await _undrained_item_state(item)
+        if undrained is not None:
+            message = _undrained_item_message(ref, undrained)
+            if friction_class == "harness":
+                raise ValueError(
+                    f"{message}: dispose this harness friction to an item whose owner has a work-item "
+                    "inbox, or shared_state with the gaps register key; the friction stays undisposed"
+                )
+            warning = f"{message}: hand it to an owner with a work-item inbox, or it is never done"
     aid = safe_uuid(str(agent_id)) if agent_id else None
     uid = safe_uuid(str(user_id)) if user_id else None
     fid = await _full_friction_id(friction_id, agent_id=aid, user_id=uid, supervised_agent_ids=supervised_agent_ids)
@@ -1147,4 +1192,7 @@ async def dispose_friction(
         row.disposed_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(row)
-        return serialize_friction(row)
+        out = serialize_friction(row)
+    if warning:
+        out["warning"] = warning
+    return out

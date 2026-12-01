@@ -89,6 +89,11 @@ class MusicResult:
     #: Seconds into :attr:`audio` where the continuation of :attr:`MusicRequest.continue_from` starts: the clip's
     #: length for a provider that replays it first, 0 for one that answers with the new music alone.
     continues_at: float = 0.0
+    #: The platform's music fallback that composed it when the model asked could not (#3020); ``None`` for that model.
+    served_model: str | None = None
+    #: The fallback's provider config (its id) and provider name, written on the track with :attr:`served_model`.
+    served_provider_id: str | None = None
+    served_provider: str | None = None
 
 
 def clamp_seconds(value: float | None) -> float:

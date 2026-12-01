@@ -128,6 +128,7 @@ opencrq:preview_opencrq_dependency_rule
 opencrq:search_opencrq_cves
 opencrq:search_opencrq_mitre_techniques
 opencti:get_opencti_container_full
+opencti:get_opencti_data_completeness
 opencti:get_opencti_data_health
 opencti:get_opencti_draft_info
 opencti:get_opencti_entity
@@ -155,6 +156,7 @@ opencti:list_opencti_playbook_states
 opencti:list_opencti_relationships
 opencti:list_opencti_stream_consumers
 opencti:list_opencti_subtypes
+opencti:list_opencti_vocabulary
 opencti:query_opencti_activity
 opencti:query_opencti_catalog
 opencti:query_opencti_pir_entities

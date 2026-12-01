@@ -116,36 +116,6 @@ async function acceptTerms(): Promise<void> {
 }
 
 /**
- * Answer the first-login organization setup proposal (#9173) over the API.
- *
- * On a fresh XTM One database the first administrator to sign in gets a
- * modal dialog proposing the organization profile setup; it covers the app
- * shell, so the sign-in below would never see the Dashboard link. The answer
- * is recorded once per instance and the dialog never comes back; the first
- * answer wins, so a re-run answers the recorded state unchanged.
- */
-async function answerOrganizationSetupPrompt(): Promise<void> {
-  const email = process.env.E2E_USER_EMAIL;
-  const password = process.env.E2E_USER_PASSWORD;
-  const ctx = await request.newContext({ baseURL: SELF.origin });
-  try {
-    const login = await ctx.post('/api/v1/auth/login', { data: { email, password } });
-    expect(login.ok(), `admin login: ${login.status()}`).toBeTruthy();
-    const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
-    const answered = await ctx.post('/api/v1/organization-context/setup-prompt', {
-      headers,
-      data: { outcome: 'dismissed' },
-    });
-    expect(
-      answered.ok(),
-      `answering the organization setup proposal: ${answered.status()} ${await answered.text()}`,
-    ).toBeTruthy();
-  } finally {
-    await ctx.dispose();
-  }
-}
-
-/**
  * Prove the A2A wire answers before two hundred specs assume it does.
  *
  * Partner discovery is the right probe: it needs no exposure and no
@@ -182,7 +152,6 @@ setup('the deployment is ready, licensed, past the terms gate and answering on t
   await waitForReady();
   await assertLicensed();
   await acceptTerms();
-  await answerOrganizationSetupPrompt();
   await assertWireReachable();
 });
 

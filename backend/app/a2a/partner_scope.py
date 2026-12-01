@@ -25,13 +25,19 @@ anonymous caller. ``agent_chat._turn_trace_tool_ids`` and
 The A2A executor opens the scope around its run, so every in-process hop of
 the task (a consult, a transfer) inherits it with the asyncio context. A
 background delegation crosses to the worker, so its execution payload carries
-``PARTNER_TASK_PAYLOAD_KEY`` and the sub-agent adapter reopens the scope.
+``PARTNER_TASK_PAYLOAD_KEY`` and the sub-agent adapter reopens the scope. An
+assignment run the task starts records the same keys on its ``trigger_payload``
+(``partner_scoped_payload``) and the assignment adapter reopens the scope.
 
 The scope also carries the partner principal that sent the task (its exposure
 and OAuth client), so the one read the anonymous builder lends a partner task,
 the run history of that same partner's own tasks (``a2a.partner_runs``), is
 scoped by the partner and never by the run-as identity's reach. A delegation
 carries it under ``PARTNER_PRINCIPAL_PAYLOAD_KEY``.
+
+Nor does a partner task drive the run-as identity's enrolled machines: the
+``computer_use`` suite is withheld (``withhold_runner_tools``), whatever the
+agent carries. No exposure opts in.
 """
 
 from __future__ import annotations
@@ -41,28 +47,56 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.tools.base import CompositeToolExecutor
 
 #: Sub-agent execution payload key: the delegating run answered a partner's task.
 PARTNER_TASK_PAYLOAD_KEY = "a2a_partner_task"
 #: Sub-agent execution payload key: the partner principal that sent that task.
 PARTNER_PRINCIPAL_PAYLOAD_KEY = "a2a_partner_principal"
+#: Why a partner task has no ``computer_use`` function, as the model is told.
+RUNNERS_WITHHELD_REASON = "an external A2A partner's task never drives an enrolled machine"
 
 
 @dataclass(frozen=True)
 class PartnerPrincipal:
     """The partner a task answers: the exposure it reached and the OAuth client it
-    authenticated as. Task reads are already scoped to this pair."""
+    authenticated as. Task reads are already scoped to this pair. *task_id* names
+    the partner task, for the audit row of each read the opt-in lends (#2638)."""
 
     exposure_id: uuid.UUID
     client_id: str
+    task_id: uuid.UUID | None = None
 
     def as_payload(self) -> dict[str, str]:
-        return {"exposure_id": str(self.exposure_id), "client_id": self.client_id}
+        payload = {"exposure_id": str(self.exposure_id), "client_id": self.client_id}
+        if self.task_id is not None:
+            payload["task_id"] = str(self.task_id)
+        return payload
 
 
 _PARTNER_TASK: ContextVar[bool] = ContextVar("a2a_partner_task", default=False)
 _PARTNER_PRINCIPAL: ContextVar[PartnerPrincipal | None] = ContextVar("a2a_partner_principal", default=None)
+
+
+def _register_listener_resets() -> None:
+    """Keep the scope off the event bus (#2841).
+
+    An event a partner task raises (a work item it cancels, a signal it records)
+    is heard by listeners that start internal work: platform-event assignment
+    runs, flows, task watches. That work reacts to the event; it is not a hop of
+    the task, so it runs outside the scope, its audit and builder surface its own.
+    The task's own hops (a consult, a transfer, a delegation, an assignment it
+    starts with ``delegate_to_assignment``) never go through the bus and keep it."""
+    from app.services.event_bus import reset_for_listeners
+
+    reset_for_listeners(_PARTNER_TASK, False)
+    reset_for_listeners(_PARTNER_PRINCIPAL, None)
+
+
+_register_listener_resets()
 
 
 @contextlib.contextmanager
@@ -99,6 +133,27 @@ def partner_principal_payload() -> dict[str, str] | None:
     return partner.as_payload() if partner is not None else None
 
 
+def partner_scoped_payload(payload: dict | None) -> dict | None:
+    """*payload* as an assignment run records it: the current partner-task scope, and only that.
+
+    An assignment run started while answering a partner's task (``delegate_to_assignment``,
+    then whatever that run chains) records the scope on its ``trigger_payload``, and the
+    assignment worker reopens it (``queued_partner_task``, ``queued_partner_principal``).
+    The scope keys a caller's payload carries (a webhook body, a flow's data) are
+    dropped first: a principal named there would lend that partner's run history."""
+    if payload is not None and (PARTNER_TASK_PAYLOAD_KEY in payload or PARTNER_PRINCIPAL_PAYLOAD_KEY in payload):
+        payload = {
+            k: v for k, v in payload.items() if k not in (PARTNER_TASK_PAYLOAD_KEY, PARTNER_PRINCIPAL_PAYLOAD_KEY)
+        }
+    if not in_partner_task():
+        return payload
+    return {
+        **(payload or {}),
+        PARTNER_TASK_PAYLOAD_KEY: True,
+        PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload(),
+    }
+
+
 def queued_partner_principal(payload: Any) -> PartnerPrincipal | None:
     """The partner a queued sub-agent task answers, read back from its payload.
 
@@ -115,9 +170,31 @@ def queued_partner_principal(payload: Any) -> PartnerPrincipal | None:
         return None
     if not isinstance(client_id, str) or not client_id:
         return None
-    return PartnerPrincipal(exposure_id=exposure_id, client_id=client_id)
+    try:
+        task_id = uuid.UUID(str(value["task_id"])) if value.get("task_id") else None
+    except ValueError:
+        task_id = None
+    return PartnerPrincipal(exposure_id=exposure_id, client_id=client_id, task_id=task_id)
 
 
 def queued_partner_task(payload: Any) -> bool:
     """Whether a queued sub-agent task was delegated by a run answering a partner's task."""
     return isinstance(payload, Mapping) and payload.get(PARTNER_TASK_PAYLOAD_KEY) is True
+
+
+def withhold_runner_tools(composite: CompositeToolExecutor) -> bool:
+    """Withhold the ``computer_use`` suite from a partner's task, and say whether it did.
+
+    The suite drives the run-as identity's enrolled machines (shell, files,
+    screenshots, input), a reach an external caller is never lent. Outside a
+    partner task nothing is recorded and the answer is ``False``: the builder
+    wires the suite as usual."""
+    if not in_partner_task():
+        return False
+    from app.services.builtin_tools import build_computer_use_tools
+
+    defs, _ = build_computer_use_tools(
+        user_id=None, is_admin=False, user_group_ids=[], agent_runner_ids=[], agent_runner_labels=[]
+    )
+    composite.withhold([d.name for d in defs], RUNNERS_WITHHELD_REASON)
+    return True

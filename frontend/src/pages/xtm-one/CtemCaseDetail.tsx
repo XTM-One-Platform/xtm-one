@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./ctem/case-icons";
-import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
+import { DataTable, TOOLBAR_CONTROL_HEIGHT, rowLinesOf, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DateFilterInput } from "@/components/ui/date-filter-input";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
@@ -33,6 +33,9 @@ import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import {
   CTEM_CASE_LIST_KEY,
   cachedCaseSummary,
+  ctemCaseMaxCvss,
+  ctemCaseClosedLine,
+  isClosedCaseState,
   isOpenCaseState,
   isRestrictedIssue,
   useCtemCase,
@@ -55,9 +58,10 @@ import { CaseAuditTrail } from "./ctem/CaseAuditTrail";
 import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline";
 import { isNotFoundError } from "@/lib/api";
 import { exactCount, formatCount } from "@/lib/number-format";
+import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
-import { CaseTicketChip } from "./ctem/case-ticket";
+import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
@@ -67,21 +71,26 @@ import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOu
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
+import { CaseRisk } from "./ctem/CaseRisk";
 import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
 import { CaseMobilization } from "./ctem/CaseMobilization";
-import { CaseWaitingGates } from "./ctem/CaseWaitingGates";
+import { CaseClosure, CaseScoping } from "./ctem/CasePhaseSections";
 import { APPLIED_CHANGE_KIND_LABEL, appliedChangeKindLabel, isAppliedChangeKind } from "./ctem/case-mobilization";
 import { CaseRunningVersions } from "./ctem/CaseRunningVersions";
 import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
+import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
+import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
-import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
+import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
+import { caseCatchUp } from "./ctem/case-catch-up";
 import { CaseWorkCard } from "./ctem/CaseWorkCard";
+import { CaseDecisionDialogProvider } from "./ctem/CaseDecisionDialog";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useAssignments } from "@/hooks/api/useAssignmentApi";
 import { useAgents } from "@/hooks/api/useAgentApi";
@@ -89,7 +98,9 @@ import { usePlatformRegistrations } from "@/hooks/api/usePlatformApi";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { CaseAttentionNow } from "./ctem/CaseAttentionNow";
-import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
+import { CaseOwnerWhy } from "./ctem/CaseOwnerWhy";
+import { owningTeam } from "./ctem/case-owner-why";
+import { CASE_STATE_LABEL, CaseOwner, CaseOwnerTeam, CaseStateChip, CaseToValidateChip } from "./ctem/cases-shared";
 import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entity-page-header";
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { caseActionDef, caseHeaderActions, type CaseActionId } from "./ctem/case-actions";
@@ -205,18 +216,22 @@ type DialogKind = "start" | "resolve" | "accept" | "reopen" | "split" | null;
  * the remediating Software, else the course of action, else "unknown"; a declared version OpenCTI
  * holds no Software of is named, never guessed.
  */
+function issueVersionCaption(issue: CtemCaseVisibleIssue, t: (key: string, values?: Record<string, string | number>) => string): string | null {
+  if (issue.not_affected || issue.source !== "opencti") return null;
+  const unknownDeclared = issue.declared_version_known === false ? issue.installed_version : null;
+  return issue.fixed_version && issue.fixed_by
+    ? t("Matched on Software {software}", { software: issue.fixed_by })
+    : issue.fixed_version && issue.course_of_action_name
+      ? t("Named by {courseOfAction}", { courseOfAction: issue.course_of_action_name })
+      : unknownDeclared
+        ? t("Version {version} not known to OpenCTI", { version: unknownDeclared })
+        : null;
+}
+
 function IssueVersion({ issue }: { issue: CtemCaseVisibleIssue }) {
   const { t_i18n } = useFormatter();
   if (issue.not_affected || issue.source !== "opencti") return null;
-  const unknownDeclared = issue.declared_version_known === false ? issue.installed_version : null;
-  const secondary =
-    issue.fixed_version && issue.fixed_by
-      ? t_i18n("Matched on Software {software}", { software: issue.fixed_by })
-      : issue.fixed_version && issue.course_of_action_name
-        ? t_i18n("Named by {courseOfAction}", { courseOfAction: issue.course_of_action_name })
-        : unknownDeclared
-          ? t_i18n("Version {version} not known to OpenCTI", { version: unknownDeclared })
-          : null;
+  const secondary = issueVersionCaption(issue, t_i18n);
   return (
     <span className="flex min-w-0 flex-col" data-testid="ctem-case-issue-version">
       <span>{issue.fixed_version ?? t_i18n("Unknown")}</span>
@@ -273,7 +288,17 @@ export default function CtemCaseDetail() {
     [agenticLicensed, assignments.data, assignments.isError, agents.data, caseRuns, kase],
   );
   // What the loop waits on between runs: its open gate, else the stage the case reached.
-  const loopWait = useMemo(() => caseLoopWait({ state: kase?.state, gates: kase?.gates }), [kase]);
+  const loopWait = useMemo(
+    () =>
+      caseLoopWait({
+        state: kase?.state,
+        gates: kase?.gates,
+        otherDecisions: kase?.other_decisions,
+        // A New case's place in the catch-up backlog, or its spent asks (#2811).
+        catchUp: kase ? caseCatchUp(kase) : undefined,
+      }),
+    [kase],
+  );
   const loopState = useMemo(() => ({ sources: caseSources(registrations) }), [registrations]);
   const moduleUrls = useModuleBaseUrls();
   const update = useUpdateCtemCase(id);
@@ -314,6 +339,8 @@ export default function CtemCaseDetail() {
   const actorIds = useMemo(() => {
     const ids = new Set<string>();
     if (kase?.owner_user_id) ids.add(kase.owner_user_id);
+    // The other asset group owners the owner explanation names (#2571).
+    for (const c of kase?.owner_contributors ?? []) if (isUserId(c.user_id)) ids.add(c.user_id);
     for (const e of kase?.history ?? []) {
       if (/^[0-9a-f-]{36}$/i.test(e.actor)) ids.add(e.actor);
       // A gate answered by a person names them by id in its reason.
@@ -432,7 +459,7 @@ export default function CtemCaseDetail() {
         {e.kind === "applied_change" && isAppliedChangeKind(e.to) && (
           <span className="font-medium" data-testid="ctem-case-applied-change-event">{t_i18n(APPLIED_CHANGE_KIND_LABEL[e.to])}</span>
         )}
-        {e.evidence && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "threat_package" && e.kind !== "applied_change" && (
+        {e.evidence && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -532,15 +559,29 @@ export default function CtemCaseDetail() {
 
   const ownerName = personName(kase.owner_user_id);
   const restricted = kase.restricted_count;
+  // A closed case works none of its members: those still open at source are shown apart (#2675).
+  const caseClosed = isClosedCaseState(kase.state);
   // A member seen without its details makes KEV, CVSS and asset counts unknown, never computed (UX round 1 on #1931, B1).
   const aggregatesRestricted = kase.aggregates_restricted === true;
   const withoutDetails = kase.members_without_details ?? 0;
+  const maxCvss = ctemCaseMaxCvss(kase);
   const aggregatesSubtitle = aggregatesRestricted
     ? t_i18n("Unknown: {count, plural, one {# open issue} other {# open issues}} not readable with details", { count: withoutDetails })
     : t_i18n("On the issues you can see");
   // The Re-test column exists only when a member carries the OpenAEV lifecycle,
   // so an older case looks the same as before (UX round 1 on #962, B1).
   const showRetest = hasRetestData(kase.issues ?? []);
+  // The table takes the two-line height only when a row draws a second line (Sam, 28 Nov 2026:
+  // CVE rows with no caption sat at 56 px next to the 40 px rows of Affected assets). A signal's
+  // path caption, a Fixed version caption, a Not affected caption or a re-test date is a second line.
+  const issueRowLines = rowLinesOf(
+    issueRows,
+    (r) =>
+      !isRestrictedIssue(r.issue) &&
+      (isSignalIssue(r.issue)
+        ? signalCaption(r.issue, t_i18n) !== null
+        : issueVersionCaption(r.issue, t_i18n) !== null || notAffectedOf(r) !== undefined || (showRetest && Boolean(r.issue.last_tested_at))),
+  );
 
   const columns: DataTableColumn<IssueRow>[] = [
     {
@@ -558,7 +599,7 @@ export default function CtemCaseDetail() {
               {r.issue.lens && <ToneBadge tone="neutral" className="shrink-0">{t_i18n(signalLensLabel(r.issue.lens))}</ToneBadge>}
               {r.issue.source_provider && (
                 <ToneBadge tone="neutral" className="shrink-0" data-testid="ctem-case-issue-signal-source">
-                  {t_i18n("From {source}", { source: signalProviderName(r.issue.source_provider) })}
+                  {signalSourcePhrase(r.issue.source_provider, t_i18n)}
                 </ToneBadge>
               )}
               {/* A signal from OpenCTI, OpenAEV or OpenCRQ opens its object in the module (#1357),
@@ -599,7 +640,7 @@ export default function CtemCaseDetail() {
     {
       // The kind of a signal member in the CSV (#1936): its trigger path, empty for a product issue.
       key: "trigger_path",
-      header: "Trigger path",
+      header: "Signal type",
       cell: () => null,
       csv: (r) => (isRestrictedIssue(r.issue) || !isSignalIssue(r.issue) ? "" : (signalPathLabel(r.issue, t_i18n) ?? "")),
       exportOnly: true,
@@ -764,7 +805,14 @@ export default function CtemCaseDetail() {
       });
   };
 
+  // The platform group owning the case as a team (#2577), shown next to its lead (#2586).
+  const ownerTeam = owningTeam(kase.owner_basis, kase.owner_group_id);
+  // Decided once per case from its whole data (UX r1 B1 on #2758); it also lifts the Affected assets cap (UX r2 B4).
+  const pairable = pairVersionsAndAssets(kase);
+
   return (
+    // Every "Open the decision" of the page opens over the case, never on the Work items screen (#3021).
+    <CaseDecisionDialogProvider caseId={kase.id}>
     <div className="space-y-6">
       {/* The app's standard entity header (#1367, Sam 23 Nov 2026: no band with a surface and a border): the
           back link, the title, state, priority and owner on its meta row, the actions on the title line. */}
@@ -775,8 +823,12 @@ export default function CtemCaseDetail() {
           <>
             <CaseStateChip state={kase.state} />
             <CaseUrgencyChip severity={kase.severity} priority={kase.priority} />
-            <CaseToValidateChip unverified={kase.version_unverified} />
-            <CaseOwner name={ownerName} />
+            <CaseToValidateChip unverified={kase.version_unverified} state={kase.state} />
+            <span className="flex min-w-0 items-center gap-1">
+              <CaseOwner name={ownerName} />
+              <CaseOwnerTeam name={ownerTeam?.name} />
+              <CaseOwnerWhy basis={kase.owner_basis} contributors={kase.owner_contributors} personName={personName} team={ownerTeam} />
+            </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
@@ -805,6 +857,9 @@ export default function CtemCaseDetail() {
       {caseActions.dialogs}
       {caseDelete.dialog}
 
+      {/* #3174: a ticket gone from its system is relinked or recreated here, in the body, never in the header row. */}
+      <CaseTicketRelinkNotice tickets={kase.tickets} caseId={kase.id} caseOpen={isOpenCaseState(kase.state)} />
+
       {/* Why now, created, age, last change and due (#1176): the same explained score as the Cases list. */}
       <CaseAttentionNow c={kase} now={now} onChanged={() => void refetch()} />
 
@@ -825,42 +880,56 @@ export default function CtemCaseDetail() {
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <StatCard
           icon={IssuesGlyph}
-          label={t_i18n("Open issues")}
-          value={kase.open_issue_count}
+          label={caseClosed ? t_i18n("Open at source") : t_i18n("Open issues")}
+          value={caseClosed ? (kase.open_at_source_count ?? 0) : kase.open_issue_count}
           subtitle={
-            restricted > 0
-              ? t_i18n("{count, plural, one {# restricted} other {# restricted}}", { count: restricted })
-              : aggregatesRestricted
-                ? t_i18n("{count, plural, one {# without details} other {# without details}}", { count: withoutDetails })
-                : t_i18n("All visible to you")
+            caseClosed
+              ? t_i18n(ctemCaseClosedLine(kase.state, kase.resolution_kind) ?? "Case closed")
+              : restricted > 0
+                ? t_i18n("{count, plural, one {# restricted} other {# restricted}}", { count: restricted })
+                : aggregatesRestricted
+                  ? t_i18n("{count, plural, one {# without details} other {# without details}}", { count: withoutDetails })
+                  : t_i18n("All visible to you")
           }
         />
         <StatCard icon={KevGlyph} label={t_i18n("KEV")} value={formatCount(intl.locale, kase.kev_count)} subtitle={aggregatesSubtitle} />
         <StatCard
           icon={ScoreGlyph}
           label={t_i18n("Max CVSS")}
-          value={formatCount(intl.locale, kase.max_cvss)}
-          subtitle={aggregatesSubtitle}
+          value={formatCount(intl.locale, maxCvss.value)}
+          // The card agrees with the issues of the page; "-" always says why (#2630, UX round 1 on #2645, B1).
+          subtitle={
+            maxCvss.basis === "not_scored"
+              ? t_i18n("Not scored")
+              : maxCvss.basis === "facts_unread"
+                ? t_i18n("Unknown: CVE facts not readable for you")
+                : aggregatesSubtitle
+          }
         />
         <StatCard
           icon={AssetsGlyph}
           label={t_i18n("Assets")}
           value={formatCount(intl.locale, kase.asset_count)}
-          subtitle={
-            aggregatesRestricted || kase.primary_asset_count == null
-              ? aggregatesSubtitle
-              : t_i18n("{count, plural, one {# primary asset} other {# primary assets}}", { count: kase.primary_asset_count })
-          }
+          subtitle={aggregatesRestricted ? aggregatesSubtitle : (primaryAssetsLine(kase, t_i18n) ?? aggregatesSubtitle)}
         />
       </div>
 
-      {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
-      {kase.remediation_kind === "upgrade" && (
-        <CaseRunningVersions productLabel={kase.product_label} fixedVersion={kase.fixed_version} versions={kase.running_versions} />
+      {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
+          no row when neither card renders, so the page keeps no empty spacing slot. */}
+      {versionsOrAssetsRender(kase) && (
+        <CaseVersionsAssetsRow pairable={pairable}>
+          {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
+          {kase.remediation_kind === "upgrade" && (
+            <CaseRunningVersions productLabel={kase.product_label} fixedVersion={kase.fixed_version} versions={kase.running_versions} />
+          )}
+
+          {/* The assets the visible issues name, each with the version it runs from the inventory (#1176 slice 3b). */}
+          <CaseAffectedAssets data={kase.affected_assets} paired={pairable} />
+        </CaseVersionsAssetsRow>
       )}
 
-      {/* The assets the visible issues name, each with the version it runs from the inventory (#1176 slice 3b). */}
-      <CaseAffectedAssets data={kase.affected_assets} />
+      {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
+      <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
@@ -868,20 +937,21 @@ export default function CtemCaseDetail() {
         </p>
       )}
 
-      {/* Every waiting decision, whoever works the case (#2464), first: a gate no section owns is answered here. */}
-      <CaseWaitingGates state={kase.state} gates={kase.gates} history={kase.history} personName={personName} />
-
-      {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
-        <CaseWorkCard
-          work={work}
-          wait={loopWait}
-          loopFleetId={loopFleet?.id ?? null}
-          onStart={primaryKind === "start" ? () => open("start") : undefined}
-        />
-      )}
-
       <CaseLoopProvider value={loopState}>
+        {/* Origin of the case first, then who works it now (#2956). */}
         <CaseOpenedBy caseId={kase.id} history={kase.history} />
+
+        {kase.state !== "resolved" && kase.state !== "accepted_risk" && (
+          <CaseWorkCard
+            work={work}
+            wait={loopWait}
+            loopFleetId={loopFleet?.id ?? null}
+            onStart={primaryKind === "start" ? () => open("start") : undefined}
+          />
+        )}
+
+        {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
+        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
 
         <CaseExploitation entries={kase.exploitation} />
 
@@ -895,7 +965,11 @@ export default function CtemCaseDetail() {
 
         <CaseTreatmentPlan plan={kase.treatment_plan} />
 
+        <CaseRisk risk={kase.risk} />
+
         <CaseMobilization history={kase.history} tickets={kase.tickets} gates={kase.gates} personName={personName} />
+
+        <CaseClosure state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
       <Card>
@@ -909,9 +983,9 @@ export default function CtemCaseDetail() {
             framed={false}
             rows={issueRows}
             columns={columns}
-            // One row height for the table (UX round 1 B1 on #1945): a signal row holds its chips
-            // and its path caption, so every row takes the two-line height.
-            rowLines={2}
+            // One row height for the table (UX round 1 B1 on #1945): two lines when any row holds
+            // a caption (a signal's path, a fixed version source, a re-test date), else one.
+            rowLines={issueRowLines}
             rowKey={(r) => r.key}
             selection={{
               selected: picked,
@@ -1063,5 +1137,6 @@ export default function CtemCaseDetail() {
         </DialogContent>
       </Dialog>
     </div>
+    </CaseDecisionDialogProvider>
   );
 }

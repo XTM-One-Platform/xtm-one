@@ -11,7 +11,8 @@ Models: `models/dataset.py`, `dataset_version.py`, `evaluation.py`, `evaluation_
 ```
 datasets ─┬─ dataset_entries
           └─ dataset_versions ── dataset_version_entries
-evaluations ─┬─ evaluation_agents ──> agents
+evaluations ─┬─ evaluation_agents ──> agents | flows | evaluation_external_subjects
+             ├─ evaluation_external_subjects
              ├─ evaluation_datasets ──> datasets
              ├─ evaluation_placebo_comparisons
              └─ evaluation_runs ─┬─ evaluation_results ─┬─ evaluation_metrics
@@ -32,11 +33,12 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `dataset_entries` | `expected_answer` NOT NULL. `position` unique per dataset (`uq_dataset_entries_position`): an append takes `max + 1` under a row lock on the dataset. `output_schema` overrides the dataset's. |
 | `dataset_versions` | Unique `(dataset_id, version_number)`. `content_hash`, `entry_count`, frozen `output_schema` and `label_vocabulary`. |
 | `dataset_version_entries` | Frozen copy of one entry. `entry_id` FK SET NULL: the snapshot outlives the entry. |
-| `evaluations` | Visibility column set. `family` NULL: saved, never run. `timeout_seconds` CHECK ≥ 60. `reuse_default` CHECK `off`/`on` (ORM default `on`, server default `off`). `scorer_selection`: NULL or a list holding `"judge"` = judge on, `[]` = off. `overall_quality_metrics` / `overall_performance_metrics`: NULL inherits all, `[]` selects none. `enabled` pauses the schedule and on-agent-change launches only. `placebo_config`: [placebo](../agent-placebo-evaluation.md). |
-| `evaluation_agents` | The evaluation's subjects: an agent or a flow (`flow_id`, #8257), exactly one (`ck_evaluation_agents_one_subject`). Unique `(evaluation_id, agent_id)`, partial unique `(evaluation_id, flow_id)`. `is_baseline`, at most one per evaluation (partial unique `uq_eval_agent_baseline`). `output_extractor`, `tags`. A flow subject: `dev-docs/health-evaluation.md`. |
+| `evaluations` | Visibility column set. `family` NULL: saved, never run. `timeout_seconds` CHECK ≥ 60: the idle budget, how long a launch may go without finishing an entry (below, Deadline). `reuse_default` CHECK `off`/`on` (ORM default `on`, server default `off`). `scorer_selection`: NULL or a list holding `"judge"` = judge on, `[]` = off. `overall_quality_metrics` / `overall_performance_metrics`: NULL inherits all, `[]` selects none. `enabled` pauses the schedule and on-agent-change launches only. `placebo_config`: [placebo](../agent-placebo-evaluation.md). |
+| `evaluation_external_subjects` | A subject the evaluation defines itself (#2508). `kind` `bare_model` or `imported_answers` (`EXTERNAL_SUBJECT_KINDS`, checked on write, no DB CHECK). `name`, `system_prompt` (NULL: no system message), `temperature` (NULL: 1.0, `BARE_MODEL_DEFAULT_TEMPERATURE`), both a bare model's only and fixed at creation: a run records no snapshot of them. Cascades with the evaluation; outlives its link, as an agent does. |
+| `evaluation_agents` | The evaluation's subjects: an agent, a flow (`flow_id`, #8257) or an external subject (`external_subject_id`, #2508), exactly one (`ck_evaluation_agents_one_subject`). Unique `(evaluation_id, agent_id)`, partial unique `(evaluation_id, flow_id)` and `(evaluation_id, external_subject_id)`. `is_baseline`, at most one per evaluation (partial unique `uq_eval_agent_baseline`). `output_extractor`, `tags`. A flow subject: `dev-docs/health-evaluation.md`. |
 | `evaluation_datasets` | Unique `(evaluation_id, dataset_id)`. `position` unique per evaluation, appended under a lock on the evaluation row. |
 | `evaluation_result_traces` | `trace_id` without FK. `trace_role` CHECK `agent`/`judge`/`auxiliary`. Unique `(result_id, trace_id)` and `(result_id, trace_order)`. |
-| `evaluation_episodes` | One per run and entry, unique `(run_id, entry_id)`. `correlation_id` unique, `eval:{run_id}:{entry_id}`. `entry_id` FK CASCADE on `dataset_entries`. `first_turn_details` (JSONB): `version_entry_id` and the first turn's `execution_details` without judge and quality, from which a resume builds the result (§12). |
+| `evaluation_episodes` | One per run and entry, unique `(run_id, entry_id)`. `correlation_id` unique, `eval:{run_id}:{entry_id}`. `entry_id` FK CASCADE on `dataset_entries`. `idempotency_key` is the latest accepted callback key, `superseded_idempotency_keys` (JSONB list) the ones before it. `first_turn_details` (JSONB): `version_entry_id` and the first turn's `execution_details` without judge and quality, from which a resume builds the result (§12). |
 | `evaluation_run_params` | Unique `(run_id, key)`; `source` CHECK `auto`/`evaluation`/`manual` (§13). |
 
 **Legacy columns**: `evaluations.quality_weight` (ignored on write, never served); `evaluations.quality_source` (only `judge`: create and update refuse `f1`, a stored, imported or copied row may hold it, and is then read as `judge`: the pages, both run comparisons and the persona loop show and compare Judge Quality, and a new run logs `quality_source` `judge`; the agent tools' evaluation summary serves the stored setting as it is); `speed_score`, `overall_score`, `f1_score` on runs and results, never written by scoring, and `f1_score` neither shown by the pages nor served by the agent tools. A result's `f1_score` is cleared only when a resumed callback replaces the answer it scored.
@@ -45,8 +47,8 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 
 | Column | Rule |
 |---|---|
-| `agent_id`, `flow_id`, `flow_version_number` | The subject: an agent, or a flow (#8257), exactly one (`ck_evaluation_runs_one_subject`); a flow's version is stamped when the run starts. |
-| `model_id` | The model, or `model-independent` for a `skip_llm` agent or a flow: one run, `is_default_model` false. |
+| `agent_id`, `flow_id`, `external_subject_id`, `flow_version_number` | The subject: an agent, a flow (#8257) or an external subject (#2508), exactly one (`ck_evaluation_runs_one_subject`); a flow's version is stamped when the run starts. Read through `services/evaluation/subjects.py`. |
+| `model_id` | The model, or `model-independent` for a `skip_llm` agent or a flow: one run, `is_default_model` false. A bare model runs on each launch model, and, with `use_agent_default_model`, on each agent's default model (`is_default_model` true, not checked as served); with neither, on the platform default. |
 | `owner_execution_id` | The execution that last made the run `pending` or `running`, written in that transaction. No FK. Read only through `services/evaluation/run_ownership.py`. |
 | `trigger_reason` | `manual` (Run, API, agent tool, replay, bulk "Re-run full"), `schedule`, `persona_improvement`, `concierge` (`run_health_evaluation`, formerly `run_concierge_evaluation`, #8257), `import` (or the exported run's reason). `on_agent_change` is staged by an agent update but creates no run (open: #3566). |
 | `metric_suite_version`, `scorer_selection` | What produced the stored scores; a rescore restamps both. |
@@ -64,6 +66,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `pending` | `running` | Its execution starts it. |
 | `running` | `pending` | Its worker stops (a deploy, a restart): paused at the next entry boundary (`_pause_for_the_stop`), or, when the stop cut an entry, put back by the next attempt taken back on the stopping worker's word (`_resume_runs_cut_by_a_stop`). A resumed run keeps its `started_at` and skips the entries it stored a result for. |
 | `pending`, `running` | `failed` | From `pending`: the engine gate off (`EVALUATION` off and not a health launch); agentic AI unavailable past the hold (`services/ai_hold.py`). From either: agent or evaluation gone; model no longer served; a pinned snapshot missing; its placebo could not be built; no entry counted in any headline; a callback entry failed or timed out; the execution dead-lettered; an attempt abandoned by a worker gone without a word (crash, out-of-memory kill) reclaimed; the stranded sweep. |
+| `failed` | `pending` | Resume (`resume_failed_runs`, `POST /{id}/resume-runs`): under one new execution, the run keeps its results, `started_at` and stamped settings; the episodes of its entries without a result are deleted, so only those run again; `error`, `completed_at`, `duration_seconds` are cleared. |
 | `pending`, `running` | `cancelled` | Cancel or emergency stop; never ever rewritten afterwards. |
 | `running` | `completed` | Every entry processed and one counted; a callback run once every episode is terminal. |
 | `completed`, `failed`, `cancelled` | `running`, then the previous status | Rescore: the payload's `previous_statuses` holds each run's status, given back on success and on failure (failure text in `rescore_error`). |
@@ -78,6 +81,8 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 - A resumed run keeps its `started_at`. Once its settings were stamped (`execution_mode` set), it keeps them (mode, judge selection, prompt guards, tool approval), whatever the evaluation was edited to; a run cut during its setup reads them from the evaluation as a fresh run. A flow run resumes only on the flow version it started on (`flow_version_number`, written with the settings: the launch's stamp of a run cut in its setup is not checked); edited during the pause, it is failed ("The flow changed while the run was paused"). `metric_suite_version` is re-stamped: it names the suite of the release that scored the run's last entries; a rescore re-scores every entry under one suite.
 - Bounded per run: a run's first resume is its baseline; after it, a cut with no new result since the last resume, in an entry that had run at least `STOP_RESUME_MIN_WORK_SECONDS` (300; its open episode's start to the stop, so queue and hold time never count; for a take-back, the stop is the gone worker's last word, not the take-back after the restart or the lease wait), counts as stalled (`stop_resumes.runs`); a new result resets it, a shorter one (a hop within one rolling restart) leaves it; after `MAX_STOP_RESUMES_WITHOUT_PROGRESS` (3) the run and its cut entry are failed ("Cut by 4 worker stops in a row before it finished an entry") and its count dropped. A worker gone without a word still has its runs failed as abandoned and spends the attempt; so does a take-back with no readable last word (Redis out, or a word older than its TTL).
 - The pause lands at an entry boundary only when the entry in flight finishes within `WORKER_SHUTDOWN_GRACE_PERIOD`; past it the entry is redone on the next worker.
+
+**Deadline** (`_execution_deadline`, `_push_deadline_on_progress`): an execution starts with `timeout_seconds` (x the waves of a placebo comparison) + `orchestration_grace_seconds`, and every entry a run finishes, or parks on a callback, moves its deadline out to `now + timeout_seconds + grace` (`engine.extend_deadline`, never in; the running task's timeout follows at once). The deadline bounds a launch where nothing finishes for `timeout_seconds`, never the length of one that progresses; an entry of a flow subject gets `timeout_seconds` of its own. A launch dead-lettered on it fails its runs, which `Resume` finishes from their finished entries.
 
 **Orchestration payloads** (`orchestration_executions`, `adapter = "evaluation"`)
 
@@ -194,10 +199,11 @@ Admin = `require_admin`; +AI = `require_ai_enabled`; +EE = `require_agentic_ai` 
 | Family catalogue | `GET /families`: `[{id, label, description, metric_keys, structured_output, extractor_output_kinds}]`; open to any user, the flag still applies | User |
 | Metric catalogue | `GET /{id}/metric-catalog`, `GET /metric-catalog?family` (400 for an unknown family) | Admin |
 | Owner's models | `GET /{id}/available-models`: the chat models of the owner's providers, what the Configuration tab and the Run menus offer to add (§3) | Admin |
-| Pickers, warnings | `GET /agents/all`, `GET /always-ask-tools?agent_ids`, `GET /prompt-guard` | Admin |
-| Agents, baseline, agent tags | `POST /{id}/agents`, `DELETE /{id}/agents/{agent_id}`, `PUT /{id}/baseline`, `PUT /{id}/agents/{agent_id}/tags` | Admin +AI |
+| Pickers, warnings | `GET /agents/all` (the caller's three tiers, no admin bypass), `GET /always-ask-tools?agent_ids`, `GET /prompt-guard` | Admin |
+| Agents, baseline, agent tags | `POST /{id}/agents`, `DELETE /{id}/agents/{agent_id}`, `PUT /{id}/baseline` (`{agent_id}` or `{external_subject_id}`, at most one, 422 for both; neither clears), `PUT /{id}/agents/{agent_id}/tags` | Admin +AI |
+| External subjects (#2508) | `POST /{id}/external-subjects` (`{kind: "bare_model" \| "imported_answers", name (1-200), system_prompt?, temperature? 0-2}`, strict; a blank prompt is stored NULL; imported answers refuse a prompt or a temperature, 422), `PATCH /{id}/external-subjects/{subject_id}` (`{name}` only, strict), `DELETE /{id}/external-subjects/{subject_id}` (the link; the subject and its runs stay). Served as `external_subjects` on the evaluation | Admin +AI |
 | Extractor preview (§9) | `POST /{id}/extractors/preview`, `POST /extractors/preview`, `GET /{id}/extractors/sample-results` | Admin |
-| Launch (§8) | `POST /{id}/trigger`, `POST /{id}/trigger-from-runs` (≤ 200 run ids), `POST /runs/{run_id}/replay` | Admin +AI |
+| Launch (§8) | `POST /{id}/trigger`, `POST /{id}/trigger-from-runs` (≤ 200 run ids), `POST /runs/{run_id}/replay`, `POST /{id}/resume-runs` (≤ 200 run ids: the failed ones go back to `pending`, the others are left; 409 when none is failed, 409 for a missing version snapshot) | Admin +AI |
 | Re-score (§8) | `POST /runs/{run_id}/rescore`, `POST /{id}/rescore-from-runs` (≤ 200), `POST /runs/{run_id}/results/{result_id}/replay-judge`, `POST /{id}/recalculate-headlines` | Admin +AI |
 | Placebo | `POST /{id}/placebo/estimate`, `GET /{id}/placebo-comparisons`, `GET /placebo-comparisons/{comparison_id}` | Admin |
 | Read runs | `GET /{id}/runs` (`limit` 20, ≤ 100), `GET /{id}/runs/count`, `GET /{id}/chart?range`, `GET /runs/{run_id}` and its `results/{result_id}/traces/{trace_index}/download`, `results/{result_id}/metrics`, `metrics/aggregate`, `params`, `tags`; `GET /runs/diff?run_a&run_b`, `POST /runs/search` | Admin |
@@ -206,7 +212,7 @@ Admin = `require_admin`; +AI = `require_ai_enabled`; +EE = `require_agentic_ai` 
 | Write run tags | `PATCH /runs/{run_id}/tags` | Admin +AI |
 | Callback | `POST /resume` | HMAC |
 
-A placebo comparison's run is refused by `trigger-from-runs`, `replay` and `rescore` (422) and fails in `rescore-from-runs` with `placebo_comparison_run`; the placebo routes and fields: `dev-docs/agent-placebo-evaluation.md`.
+A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-runs` and `rescore` (422) and fails in `rescore-from-runs` with `placebo_comparison_run`; the placebo routes and fields: `dev-docs/agent-placebo-evaluation.md`.
 
 ### Dataset routes
 
@@ -228,7 +234,7 @@ A placebo comparison's run is refused by `trigger-from-runs`, `replay` and `resc
 - `reuse`: `inherit` (default, writes nothing), `on` or `off`, stored as the `manual` `reuse` parameter, winning over a `reuse` key in `params`; else 422 (§7).
 - `placebo`, `confirm_write_tools`, `placebo_seed`: `dev-docs/agent-placebo-evaluation.md`.
 
-A launch refusal (`check_launchable`, `plan_launch` in `services/evaluation/launch.py`) carries its own status: 400, 422 for an unavailable model, 409 when the evaluation's owner is no longer an active administrator (`owner_refusal`: its runs act as its owner, whoever starts them; an ownerless evaluation is not checked). The same rule fails a run when it starts or resumes, and closes a callback episode's resume with that reason.
+A launch refusal (`check_launchable`, `plan_launch` in `services/evaluation/launch.py`) carries its own status: 400, 422 for an unavailable model, 409 when the evaluation's owner is no longer an active administrator or can no longer see one of its agents or flows (`owner_refusal`: its runs act as its owner, whoever starts them; an ownerless evaluation is not checked). The same rule fails a run when it starts or resumes, and closes a callback episode's resume with that reason. A queued run, a resume and a callback check that run's own agent or flow, so unsharing one subject stops its runs only; a replay and `trigger-from-runs` check the agents and flows of the runs they copy, which the evaluation may no longer link (409). The refusals name what the owner cannot see (`hidden_subjects`). Linking an agent its owner cannot see is refused with 422 (`hidden_subjects`, the three tiers with no admin bypass): on create, on `POST /{id}/agents` (an ownerless evaluation checks the person adding it), and on copy, where the copier is the new owner; a Platform Health evaluation, which runs its sandbox copies, is not copied (422). `GET /agents/all?evaluation_id=` lists what that evaluation's owner may run.
 
 **Re-run and re-score** (§8):
 
@@ -248,11 +254,11 @@ A launch refusal (`check_launchable`, `plan_launch` in `services/evaluation/laun
 - `evaluation_instructions: ""` clears as `null` does; `tags: {}` or `null` clears them; `placebo_config: null` removes the method.
 - A `family` change re-checks the stored extractors the request does not replace (422) and reports `family_conflicts` with linked datasets, which stay linked. Changing tolerance, penalty, family or a headline selection recomposes the stored headlines (§6).
 
-`POST /{id}/copy` copies every `EVALUATION_SETTINGS` value, each agent link with its extractor, tags and baseline flag, and the dataset links; no run. The copy is private, named `Copy of <name>`, with `trigger_config` `{}`: no schedule, on-agent-change, callback mode or secret. A stored `execution_mode` other than `llm_only`/`full_loop` becomes `llm_only`. The settings are copied, not re-validated.
+`POST /{id}/copy` copies every `EVALUATION_SETTINGS` value, each agent link with its extractor, tags and baseline flag, and the dataset links; no run. The copy is private, named `Copy of <name>`, with `trigger_config` `{}`: no schedule, on-agent-change, callback mode or secret. A stored `execution_mode` other than `llm_only`/`full_loop` becomes `llm_only`, and a `run_mode` other than `parallel`/`sequential` becomes `parallel`: what each ran as, written so by an export too. Every other setting is then checked as create checks it (`_settings_checked_as_created`): a value stored before its rule existed is a 422 naming the field, and nothing is copied.
 
 A model of `model_ids` the launch's rule rejects (`model_served`: a chat model one of the owner's providers owns, by its catalog or its vendor prefix) is refused on create, and on update when the request adds it (422, the launch's wording, `check_models_served`); a saved one is never re-checked, so an evaluation whose provider went away stays editable. Copy and import keep it and name it in `warnings` (the copier or importer is the new owner). Every evaluation response, and the `get_evaluation` agent tool, serves `unavailable_model_ids`, read from the owner's providers at each read (`unserved_model_ids`), never stored; the Run menus leave such a model out of a selection. The pickers list the owner's models (`GET /{id}/available-models`), not the editor's, so they offer only what a save accepts.
 
-Create and import validate the same way: both call `_validated_settings`, and an import reads its settings through `CreateEvaluationRequest`, so a package value create would refuse is a 422 naming the field, except `quality_source: f1`, which create refuses and import keeps; an unknown family is a 400.
+Create, update, import and copy validate the same way: create and update through their request schemas, import and copy through `CreateEvaluationRequest` and `_validated_settings` (`_settings_checked_as_created`). A value create would refuse is a 422 naming the field, except `quality_source: f1`, which create refuses and import keeps; an unknown family is a 400. The schemas refuse a `run_mode` other than `parallel`/`sequential`, a `penalty_factor` outside 0-1.5 (the scoring card's slider), and `sub_score_weights` with an unknown criterion, a weight outside 0-1 or a sum other than 1 (the `SubScoreWeights` model in `services/evaluation/settings.py`, which stores the criteria sent; one left out weighs 0).
 
 ## 4. Execution outcomes
 
@@ -300,6 +306,18 @@ Detection is by text, so a genuine answer ending in a question is flagged confir
 - A run measures the models it runs: no call of its chain goes to another model. Every `run_agent_chat` turn of an evaluation's chain (`_evaluation_chain`: the evaluated turn, and the agents it consults, transfers to or delegates to, each on its own model) resolves with `get_llm_for_user(..., failover=False)`, so no `FailoverLLMProvider` (no provider chain, no admin fallback model, no decline fallback), and builds its run budget with `fallback_enabled=False`, so no budget-driven downgrade. The evaluated model's own error fails the entry and is classified like any other (a 403 is `PROVIDER_AUTH_REJECTED`, a platform error left out of every headline); a run none of whose entries counts ends `failed`. LLM Only and the judge resolve through `resolve_provider_for_model`, which never wraps. Pinned by `tests/test_evaluation_model_pinned_postgres.py` (the real run) and `tests/test_agent_chat_evaluation.py` (the chain).
 - LLM Only streams one model call with `max_tokens` 4096 (`_LLM_ONLY_MAX_TOKENS`). An answer cut at the budget is asked once more with the model's output ceiling (`llm/cut_answers.py`); an answer still cut, or a model whose ceiling is not larger, raises, and the entry is classified as raised. LLM Only offers no tool, so its `available_tools` is `[]`.
 
+### Bare model (#2508)
+
+- An external subject of kind `bare_model` runs in `execution_mode` `bare_model` (`BARE_MODEL_EXECUTION_MODE`), whatever the evaluation's mode: `_execute_bare_model` makes LLM Only's streamed call (`_single_model_call`, shared, so the same cut retry, telemetry and trace) with the entry's prompt and files, the subject's system prompt only when it sets one, and no persona, autonomous directive, tool, knowledge base or memory. Temperature: the subject's, else 1.0. The answer is the model's text, as a chat application shows it: no JSON delivery step, no extractor (as a flow).
+- The run's model is checked as served when it starts, as an agent's, unless it is an agent's default (`is_default_model`). Its answers go through the output heuristics (§4) and the judge with `available_tools` `[]`.
+- Refused for a bare model, as for a flow: a placebo comparison, callback mode (the run fails with the reason) and export (422).
+
+### Imported answers (#2508)
+
+- An `imported_answers` subject is never launched: `plan_launch` runs only `bare_model` external subjects (an evaluation with only imported answers is refused, "Nothing to run"), and a run of one reaching the engine fails with `IMPORTED_ANSWERS_NOT_RUN`. Replay and `trigger-from-runs` refuse its runs (422, `_refuse_imported_runs`); a rescore is allowed.
+- `GET /{id}/external-subjects/{subject_id}/answer-sheet` (Admin): the live entries in the evaluation's order, `{dataset_id, dataset_name, position, description, input_prompt, files: [{id, filename}]}`. Live entries are what the import's pin freezes: every entry write cuts a version.
+- `POST /{id}/external-subjects/{subject_id}/answers` (Admin +AI, strict): `{label (1-100), answers: [{dataset_id, position, answer}] (1-10,000)}`. `import_answers` (`services/evaluation/imported_answers.py`) refuses (422) another kind, a blank or duplicate answer, an entry the pinned versions do not hold, and nothing is stored; else it pins the datasets, creates one run (`model_id` = label, `execution_mode` `imported`, `status` `running`, `total_entries` the pinned count, `completed_entries` the answers) with one result per answer (`entry_id`, `version_entry_id`, `available_tools` `[]`), and stages a `rescore_runs` execution with previous status `completed`, in one transaction. The rescore scores it (`score_stored_result`); no performance metric, so it abstains from Overall Performance. Its answers go through the output heuristics (§4). No fingerprint: never a reuse source.
+
 ## 5. LLM judge
 
 Code: `score_result` and its helpers in `services/evaluation_engine.py`.
@@ -338,7 +356,7 @@ Sections in this order:
 | Path | `available_tools` |
 |---|---|
 | Fresh Full Loop or `skip_llm` | the agent's tools for the turn |
-| Fresh LLM Only | `[]` |
+| Fresh LLM Only, fresh bare model | `[]` |
 | Reused answer, rescore, judge-only replay | the list stored with the result (the source's for a reuse); `[]` for an LLM Only result stored without one; else None |
 | Resumed callback | the first turn's list, recorded in `episode.first_turn_details` and judged through `stored_judge_inputs` |
 
@@ -350,7 +368,7 @@ The judge reads the raw answer while the family's quality metrics score the extr
 - Parse: `structured_output.validate_and_parse(..., allow_partial=True)` extracts the verdict from fences or prose and repairs JSON slips; each sub-score is coerced to an int and clamped to 0-100. A missing or non-numeric one becomes 0 and is listed as missing.
 - When `available_tools` is `[]`, `tool_selection_quality` is set to 100 before the completeness check. When it is None, the judge grades it.
 - **Judge failure** = unparseable verdict OR truncated at `max_tokens` (`answer_was_cut`) OR any missing sub-score OR a judge call that raised during a run (reasoning "Judge failure: the judge call raised (...)"). No retry, no substitute: the reasoning becomes "Judge failure: ..." with a 300-character raw preview, and the entry leaves every headline. A cut verdict is remedied by raising `judge_max_tokens` or replaying the judge with a larger `judge_max_tokens`.
-- `score = round(Σ sub_scores[k] × w[k], 2)` over the keys of `w`: `sub_score_weights` when set, else 0.20 each. Custom weights are used as given (no validation, no normalisation), `{}` falls back to 0.20 each; a sub-score absent from them adds nothing. The score is stored even on a judge failure.
+- `score = round(Σ sub_scores[k] × w[k], 2)` over the keys of `w`: `sub_score_weights` when set, else 0.20 each. Custom weights are checked on every write (§3) and used as stored; a sub-score absent from them adds nothing, and a stored `{}` (written before the check) falls back to 0.20 each. The score is stored even on a judge failure.
 - A replay is a failure unless the judge reported `is_judge_failure: false`; it never changes the anomaly kind.
 
 ## 6. Headlines
@@ -437,7 +455,7 @@ Never reuses, whatever the setting: a callback run (`trigger_config.await_callba
 
 Every result stores `input_fingerprint`, whether or not its run reuses, except a callback run's: the resume writes that result from the callback's answer, with no fingerprint, so it is never a reuse source. The fingerprint is a SHA-256 over canonical JSON (`compute_input_fingerprint`, `services/evaluation/fingerprint.py`) of:
 
-- `agent_id`, `model_id`, `execution_mode` (default `full_loop`), the entry's input and its sorted file ids;
+- `agent_id` (a flow: `flow_id` and its version; an external subject: `external_subject` = its id, system prompt and temperature), `model_id`, `execution_mode` (default `full_loop`), the entry's input and its sorted file ids;
 - the run's `persona_version_number`, `prompt_versions`, `agent_config_versions`;
 - `full_loop` only: `kb_state` (each bound knowledge base's id, `revision`, `embedding_model`); `floored_max_iterations` when the chat floor raised the cap; `apply_prompt_guards` and `require_tool_approval` when on;
 - a JSON producer only (`output_format == "json"`): the output schema;
@@ -684,7 +702,7 @@ evaluation-<slug>.zip
 
 - **Format version**: `version` is exactly `1`. A key is added without a bump and is optional on both sides; a bump would make every deployed server refuse every package. The embedded dataset package has its own version and reader (§2).
 - **`entry_ref`**: a result names its entry by dataset index and position, never by id. A result whose entry was deleted or unlinked still counts toward its run's headlines and is exported with `entry_ref: null`.
-- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, and a placebo comparison's runs (the package carries no arm).
+- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, and a placebo comparison's runs (the package carries no arm). An evaluation with a flow or a bare-model subject is refused (422): a package carries agents.
 - **Every setting**: `EVALUATION_SETTINGS` and `EVALUATION_AGENT_SETTINGS` (`services/evaluation/settings.py`) are the lists create, copy, export and import read; `tests/test_evaluation_settings.py` fails on a model column in no list.
 
 ### Import refusals
@@ -759,14 +777,14 @@ No JWT, no AI gate (the episode was already dispatched). The signature is compar
 | 400 | no `resume_secret` is set |
 | 401 | `X-Signature` missing or wrong |
 | 410 | the episode was closed before any callback was applied: the payload is **not** applied and this is **not** a duplicate; the detail names the episode and its status |
-| 200 `{accepted: true, duplicate: true, episode_id, status}` | the key equals the episode's stored `idempotency_key`; or the episode is `completed`; or it was closed after an earlier callback was applied. Nothing is enqueued |
+| 200 `{accepted: true, duplicate: true, episode_id, status}` | the episode already accepted this key, the latest or an earlier one; or the episode is `completed`; or it was closed after an earlier callback was applied. Nothing is enqueued |
 | 200 `{accepted: true, duplicate: false, episode_id, status}` | accepted |
 
 ### Acceptance
 
-- In one transaction: store `idempotency_key` and `callback_payload`, set the episode `resumed`, clear its deadline, and create one orchestration execution `{adapter: "evaluation", payload: {kind: "resume_episode", episode_id, idempotency_key}}` with deadline = (`timeout_seconds`, else 3600) + `orchestration_grace_seconds`; the worker is woken after the commit.
+- In one transaction: store `idempotency_key` and `callback_payload` (the previous key moves to `superseded_idempotency_keys`), set the episode `resumed`, clear its deadline, and create one orchestration execution `{adapter: "evaluation", payload: {kind: "resume_episode", episode_id, idempotency_key}}` with deadline = (`timeout_seconds`, else 3600) + `orchestration_grace_seconds`; the worker is woken after the commit.
 - `idempotency_key` is the duplicate key and a generation token: a different key on an episode still `resumed` is a new generation, accepted with its own execution, and an older execution's failure handling never closes a newer generation's episode.
-- Only the latest accepted key counts as a duplicate: a validly signed replay of an earlier callback, while the episode is still `resumed`, is accepted again and overwrites the stored payload.
+- Every accepted key counts as a duplicate: a validly signed replay of an earlier callback leaves the stored payload unchanged.
 
 ### Processing (`process_resume_episode`)
 

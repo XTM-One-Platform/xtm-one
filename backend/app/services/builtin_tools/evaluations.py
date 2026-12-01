@@ -28,7 +28,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from app.api.v1.helpers import (
     agent_tool_admin_bypass,
@@ -51,6 +51,7 @@ from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.availability import evaluation_enabled
 from app.services.evaluation.run_mode import RunMode, load_run_modes
+from app.services.evaluation.subjects import external_subject_of, subject_id
 from app.services.evaluation_comparison import (
     COMPARED_METRICS,
     NOISE_MARGIN_POINTS,
@@ -120,26 +121,25 @@ async def _three_tier_trigger_refusal(
             )
         )
     ).all()
-    # Its subjects, agents and flows (#8257), each in the caller's tiers.
-    for model, noun, ids in (
-        (Agent, "agents", {link.agent_id for link in links if link.agent_id is not None}),
-        (Flow, "flows", {link.flow_id for link in links if link.flow_id is not None}),
-    ):
-        if not ids:
-            continue
-        seen = (
-            await db.execute(
-                select(func.count())
-                .select_from(model)
-                .where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
-            )
-        ).scalar_one()
-        if seen < len(ids):
-            return (
-                f"Error: this evaluation runs {noun} outside your own, group-shared "
-                "and company-managed ones, which an agent may not start while "
-                "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
-            )
+    # Its subjects, agents and flows, each in the caller's tiers (the rule
+    # an evaluation's own launch applies to its owner).
+    from app.services.evaluation.launch import hidden_subjects
+
+    hidden = await hidden_subjects(
+        db,
+        user_id,
+        agent_ids={link.agent_id for link in links if link.agent_id is not None},
+        flow_ids={link.flow_id for link in links if link.flow_id is not None},
+        group_ids=group_ids,
+    )
+    if hidden:
+        # Agents come first: the first one names which kind is outside.
+        noun = "agents" if "agent" in hidden[0].split("'", 1)[0] else "flows"
+        return (
+            f"Error: this evaluation runs {noun} outside your own, group-shared "
+            "and company-managed ones, which an agent may not start while "
+            "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
+        )
     return None
 
 
@@ -168,7 +168,10 @@ def _visible_flow_ids(user: User, group_ids: list[str]):
 
 
 async def _subject_hidden(db: AsyncSession, user: User, group_ids: list[str], run: EvaluationRun) -> bool:
-    """Whether *run*'s subject, agent or flow, is outside what the read may show."""
+    """Whether *run*'s subject, agent or flow, is outside what the read may show. An
+    external subject (#2508) is the evaluation's own: shown with it."""
+    if external_subject_of(run) is not None:
+        return False
     if run.flow_id is None:
         return await _agent_hidden(db, _visible_agent_ids(user, group_ids), run.agent_id)
     visible = _visible_flow_ids(user, group_ids)
@@ -184,6 +187,7 @@ def _run_summary(run: EvaluationRun, run_mode: RunMode) -> dict:
         "evaluation_id": str(run.evaluation_id),
         "agent_id": str(run.agent_id) if run.agent_id else None,
         "flow_id": str(run.flow_id) if run.flow_id else None,
+        "external_subject_id": str(external) if (external := external_subject_of(run)) else None,
         "model_id": run.model_id,
         "status": run.status,
         "trigger_reason": run.trigger_reason,
@@ -344,18 +348,25 @@ def build_evaluation_tools(
                 if evaluation is None:
                     return "Error: evaluation not found."
 
-                agents_q = select(EvaluationAgent.agent_id, EvaluationAgent.flow_id).where(
-                    EvaluationAgent.evaluation_id == evaluation.id
-                )
+                agents_q = select(
+                    EvaluationAgent.agent_id, EvaluationAgent.flow_id, EvaluationAgent.external_subject_id
+                ).where(EvaluationAgent.evaluation_id == evaluation.id)
                 visible = _visible_agent_ids(user, group_ids)
                 visible_flows = _visible_flow_ids(user, group_ids)
                 if visible is not None and visible_flows is not None:
                     agents_q = agents_q.where(
-                        or_(EvaluationAgent.agent_id.in_(visible), EvaluationAgent.flow_id.in_(visible_flows))
+                        or_(
+                            EvaluationAgent.agent_id.in_(visible),
+                            EvaluationAgent.flow_id.in_(visible_flows),
+                            EvaluationAgent.external_subject_id.is_not(None),
+                        )
                     )
                 subject_rows = (await _db.execute(agents_q)).all()
                 agent_ids = [str(r.agent_id) for r in subject_rows if r.agent_id is not None]
                 flow_ids = [str(r.flow_id) for r in subject_rows if r.flow_id is not None]
+                external_subject_ids = [
+                    str(r.external_subject_id) for r in subject_rows if r.external_subject_id is not None
+                ]
 
                 from app.services.evaluation_engine import unserved_model_ids
 
@@ -369,6 +380,8 @@ def build_evaluation_tools(
                     "agent_ids": agent_ids,
                     # Flow subjects (#8257).
                     "flow_ids": flow_ids,
+                    # Bare-model subjects (#2508), the evaluation's own.
+                    "external_subject_ids": external_subject_ids,
                     # Its placebo-controlled method (#6535), what trigger_evaluation's placebo runs.
                     "placebo_config": evaluation.placebo_config,
                 }
@@ -415,7 +428,11 @@ def build_evaluation_tools(
                 visible_flows = _visible_flow_ids(user, group_ids)
                 if visible is not None and visible_flows is not None:
                     runs_q = runs_q.where(
-                        or_(EvaluationRun.agent_id.in_(visible), EvaluationRun.flow_id.in_(visible_flows))
+                        or_(
+                            EvaluationRun.agent_id.in_(visible),
+                            EvaluationRun.flow_id.in_(visible_flows),
+                            EvaluationRun.external_subject_id.is_not(None),
+                        )
                     )
                 status_value = (status_filter or "").strip().lower()
                 if status_value:
@@ -681,10 +698,10 @@ def build_evaluation_tools(
                 # Scores are only comparable on the same dataset, for the same agent.
                 if baseline.evaluation_id != candidate.evaluation_id:
                     return "Error: the two runs belong to different evaluations, so their scores are not comparable."
-                if (baseline.agent_id, baseline.flow_id) != (candidate.agent_id, candidate.flow_id):
+                if subject_id(baseline) != subject_id(candidate):
                     return (
                         "Error: the two runs evaluated different subjects; compare two runs "
-                        "of the same agent or the same flow."
+                        "of the same agent, flow or bare model."
                     )
                 for label, run in (("baseline", baseline), ("candidate", candidate)):
                     if run.status != "completed":

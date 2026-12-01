@@ -20,6 +20,7 @@ GET_NAMES = ("get_openaev_platform_health", "list_openaev_expectations_due")
 SEARCH_NAMES = ("get_openaev_data_health", "get_openaev_error_rate")
 HEALTH_NAMES = GET_NAMES + SEARCH_NAMES
 SEARCH_PATHS = {"/api/scenarios/search", "/api/exercises/search", "/api/atomic-testings/search"}
+HEALTH_DATA_PATH = "/api/xtm-one/health/data"
 
 
 class _Resp:
@@ -98,6 +99,9 @@ class _Counts(_FakeApi):
     ) -> tuple[_Resp | None, str | None]:
         if path == "/api/me":
             return await super().__call__(base_url, headers, method, path, action, **kwargs)
+        if "json" not in kwargs:
+            # A GET (the #10040 health data read): the base answers, 404 unless given.
+            return await super().__call__(base_url, headers, method, path, action, **kwargs)
         await super().__call__(base_url, headers, method, path, action, **kwargs)
         filters = (kwargs["json"].get("filterGroup") or {}).get("filters", [])
         value = self.count(path, filters)
@@ -108,7 +112,10 @@ async def test_the_search_reads_post_size_one_searches_with_known_operators(monk
     fake = _Counts(lambda path, filters: 3)
     for name in SEARCH_NAMES:
         await _call(monkeypatch, fake, name)
-    assert fake.calls and all(m == "post" and p in SEARCH_PATHS for m, p in fake.calls)
+    searches = [(m, p) for m, p in fake.calls if p != HEALTH_DATA_PATH]
+    assert searches and all(m == "post" and p in SEARCH_PATHS for m, p in searches)
+    # #2997 S3: the one non-search request is the health data GET.
+    assert all(m == "get" for m, p in fake.calls if p == HEALTH_DATA_PATH)
     assert all(body["size"] == 1 for body in fake.bodies)
     for body in fake.bodies:
         if "filterGroup" in body:
@@ -129,7 +136,8 @@ async def test_data_health_counts_totals_weekly_updates_and_stuck_simulations(mo
     assert "Atomic testings: total 40" in out
     assert "Simulations running over 24 h past their end: 2" in out
     assert "Simulations canceled in the last 24 h: 1" in out
-    assert "not exposed by the OpenAEV search API" in out
+    # An OpenAEV without the #10040 endpoint: those checks stay not run, with the cause.
+    assert "not exposed by this OpenAEV (its health data endpoint, OpenAEV #10040, answered: 404 not found)" in out
 
 
 async def test_data_health_keeps_going_past_a_refused_search(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,6 +163,66 @@ async def test_error_rate_counts_errors_per_day_with_the_mean(monkeypatch: pytes
     assert "not exposed by the OpenAEV API" in out
     out = await _call(monkeypatch, _Counts(lambda path, filters: "403 forbidden"), "get_openaev_error_rate")
     assert out == "OpenAEV error rate: 403 forbidden"
+
+
+HEALTH_DATA = {
+    "data_completeness": {
+        "scenarios_without_inject": {"count": 2, "total": 10, "sample": ["s1", "s2"]},
+        "simulations_without_target": {"count": 0, "total": 4, "sample": []},
+        "assets_without_group": {"count": 30, "total": 3300, "sample": ["a1"]},
+        "injects_without_expectation": {"count": 0, "total": 0, "sample": []},
+    },
+    "data_consistency": {
+        "duplicate_assets_by_hostname": {"groups": 1, "assets": 2, "sample": [["a1", "a2"]]},
+        "duplicate_assets_by_ip": {"groups": 0, "assets": 0, "sample": []},
+    },
+    "module_link": {
+        "opencti_configured": True,
+        "opencti_last_call": {"at": "2026-11-29T09:00:00Z", "success": False, "error": "HTTP 502"},
+    },
+}
+
+
+class _HealthData(_Counts):
+    """The searches answer 0; the #10040 endpoint answers ``body``."""
+
+    def __init__(self, body: Any) -> None:
+        super().__init__(lambda path, filters: 0)
+        self.body = body
+
+    async def __call__(
+        self, base_url: str, headers: Any, method: str, path: str, action: str, **kwargs: Any
+    ) -> tuple[_Resp | None, str | None]:
+        if path == HEALTH_DATA_PATH:
+            self.calls.append((method, path))
+            return _Resp(self.body), None
+        return await super().__call__(base_url, headers, method, path, action, **kwargs)
+
+
+async def test_data_health_reads_completeness_duplicates_and_the_link_from_the_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2997 S3: the three checks that were not run read OpenAEV #10040, counts and ids only."""
+    fake = _HealthData(HEALTH_DATA)
+    out = await _call(monkeypatch, fake, "get_openaev_data_health")
+    assert ("get", HEALTH_DATA_PATH) in fake.calls
+    assert "Scenarios with no inject: 2 of 10, 20.0% (sample ids: s1, s2)" in out
+    assert "Simulations with no target: 0 of 4, 0.0%" in out
+    assert "Assets in no asset group (dynamic groups resolved): 30 of 3300, 0.9% (sample ids: a1)" in out
+    assert "Injects with no expectation: 0 of 0" in out
+    assert "Duplicate assets by hostname: 1 group(s), 2 asset(s) involved (sample groups: a1, a2)" in out
+    assert "Duplicate assets by IP: 0 group(s), 0 asset(s) involved" in out
+    assert "OpenCTI link: configured true; last call at 2026-11-29T09:00:00Z: failure (HTTP 502)" in out
+    assert "not exposed" not in out
+
+
+async def test_data_health_reads_a_partial_endpoint_answer_as_not_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = await _call(
+        monkeypatch, _HealthData({"module_link": {"opencti_configured": False}}), "get_openaev_data_health"
+    )
+    assert "Scenarios with no inject: not reported by this OpenAEV" in out
+    assert "Duplicate assets by IP: not reported by this OpenAEV" in out
+    assert "OpenCTI link: configured false; last call: none recorded since OpenAEV last started" in out
 
 
 # ── The caller's read scope (#1444): OpenAEV answers an empty page, never a 403 ──
@@ -251,10 +319,13 @@ async def test_platform_health_answers_version_licence_services_and_links(monkey
     )
     out = await _call(monkeypatch, fake, "get_openaev_platform_health")
     assert "Version: 3.261116.1" in out
+    # #2997: judged against XTM One's own supported minimum, so platform_version_licence runs.
+    assert 'version "3.261116.1" is within the supported range' in out
     assert "enterprise true, validated true, expired false, expires 2027-01-31T00:00:00Z" in out
     assert "XTM Hub reachable: false" in out
     assert "IMAP available: unknown" in out
-    assert "OpenCTI link: enabled true, URL set true, last call result not exposed by OpenAEV" in out
+    assert "OpenCTI link: enabled true, URL set true" in out
+    assert "not exposed" not in out
     assert "OpenCRQ link: enabled false, URL set false" in out
 
 

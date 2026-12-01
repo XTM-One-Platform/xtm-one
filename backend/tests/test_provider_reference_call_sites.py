@@ -676,6 +676,25 @@ async def test_available_decision_models_are_listed_from_the_callers_usable_prov
     assert asked == [("decision", True)]
 
 
+@pytest.mark.asyncio
+async def test_available_speech_models_are_usable_only_when_the_editor_asks(monkeypatch):
+    # Settings lists every provider's speech models (an admin picks the platform
+    # default); the video editor asks for usable_only, the models a video may
+    # name without a refusal at save (#3014).
+    from app.api.v1 import settings as settings_api
+
+    asked = []
+
+    async def _for_capability(_db, capability, _user, *, usable_only=False, listings=None):
+        asked.append((capability, usable_only))
+        return []
+
+    monkeypatch.setattr(settings_api, "_models_for_capability", _for_capability)
+    await settings_api.list_available_speech_models(usable_only=False, user=SimpleNamespace(), db=None)
+    await settings_api.list_available_speech_models(usable_only=True, user=SimpleNamespace(), db=None)
+    assert asked == [("speech", False), ("speech", True)]
+
+
 # ── Overlap is visible when it is created (US3) ───────────────────────────────
 
 

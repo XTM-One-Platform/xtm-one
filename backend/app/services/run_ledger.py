@@ -79,6 +79,12 @@ IncompleteReason = Literal[
 #: the evaluation's wait then has no continuation to wait for.
 NO_CONTINUATION_KEY = "wait_continuation_not_spawned"
 
+#: ``metadata_json["outcome"]`` of an ``incomplete`` task whose loop stopped
+#: before its work was done for a reason other than waiting on its own tasks
+#: (the loop breaker, a failure brake, a cap, the budget; #2810): it starts no
+#: continuation and wakes its parent with the reason.
+STOPPED_UNFINISHED_OUTCOME = "stopped_unfinished"
+
 #: Where a run keeps the tasks it delegated within an evaluation's chain, on its
 #: root trace context. The spawn tool records each task as it creates it
 #: (``record_spawned_task``), so the ledger never reads a tool's name or output:

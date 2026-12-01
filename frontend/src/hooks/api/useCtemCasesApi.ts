@@ -35,6 +35,36 @@ export const CTEM_OPEN_CASE_STATES = ["new", "analyzing", "waiting_decision", "r
 export function isOpenCaseState(state: string | null | undefined): boolean {
   return (CTEM_OPEN_CASE_STATES as readonly string[]).includes(state ?? "");
 }
+/** The statuses a case is closed in (backend CLOSED_STATES): its members still open at source are not worked (#2675). */
+const CTEM_CLOSED_CASE_STATES: readonly string[] = ["mitigated_watching", "resolved", "accepted_risk"];
+
+/** True for a closed status; an unknown or legacy status is not closed. */
+export function isClosedCaseState(state: string | null | undefined): boolean {
+  return CTEM_CLOSED_CASE_STATES.includes(state ?? "");
+}
+
+/** How a resolved case was closed, by resolution kind: the line the case page shows under its open-at-source count. */
+const CTEM_RESOLVED_CLOSE_LINE: Readonly<Record<string, string>> = {
+  closed_by_decision: "Case closed by decision",
+  fixed: "Case closed as fixed",
+  not_exposed: "Case closed as not exposed",
+  not_relevant: "Case closed as not relevant",
+  dismissed: "Case dismissed by a person",
+  mitigated: "Case closed as mitigated",
+  accepted_risk: "Case closed, risk accepted",
+};
+
+/**
+ * The i18n key of the line telling why a closed case is closed, from its true status and resolution kind
+ * (UX round 1 on #2678, B1): accepted risk and mitigated-watching say so, a resolved case says its kind,
+ * a legacy or unknown kind a generic "Case closed". Null for a case still worked.
+ */
+export function ctemCaseClosedLine(state: string | null | undefined, resolutionKind: string | null | undefined): string | null {
+  if (state === "accepted_risk") return "Case closed, risk accepted";
+  if (state === "mitigated_watching") return "Case mitigated, watching";
+  if (state === "resolved") return CTEM_RESOLVED_CLOSE_LINE[resolutionKind ?? ""] ?? "Case closed";
+  return null;
+}
 export type CtemCasePriority = "critical" | "high" | "medium" | "low";
 
 /** A case as one list row (`summary` in backend/app/services/ctem_cases_view.py). */
@@ -53,14 +83,25 @@ export interface CtemCaseSummary {
   priority: CtemCasePriority;
   priority_basis: string;
   issue_count: number;
+  /** Open members of a case being worked; 0 on a closed case (#2675). */
   open_issue_count: number;
+  /** On a closed case, the members the source still reports open (#2675); 0 on an open case, absent on an older API. */
+  open_at_source_count?: number;
   restricted_count: number;
   /** Open members read without their details: then the detail aggregates are null, unknown for this reader, never 0. */
   members_without_details?: number;
   aggregates_restricted?: boolean;
   aggregates_reason?: string | null;
+  /** Open signal members whose CVE facts (KEV, CVSS, EPSS) were not read for this reader (#2225): then the fact aggregates are null, unknown, never 0. */
+  members_facts_unread?: number;
+  facts_reason?: string | null;
   asset_count: number | null;
+  /** The primary assets a manual or OpenCRQ link proves (#2396). */
   primary_asset_count: number | null;
+  /** The primary assets only an inventory rule, a name match or the evidence infers (#2396, #2635). */
+  inferred_primary_asset_count?: number | null;
+  /** No asset and no primary asset matched: the kinds of scope source that opened the case (#2635), else []. */
+  opened_on?: string[];
   kev_count: number | null;
   max_cvss: number | null;
   max_epss: number | null;
@@ -72,6 +113,8 @@ export interface CtemCaseSummary {
   signal_count?: number;
   /** How the case came to be, read from its history (#1723): the list's "Opened by" filter. */
   opened_by?: CtemCaseOpenedBy;
+  /** The trigger paths of the signals behind the case this reader sees, [] for none (#2556): the Signal type filter. */
+  signal_types?: string[];
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
@@ -89,9 +132,29 @@ export interface CtemCaseSummary {
   waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
+  /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
+  catch_up?: CtemCaseCatchUp | null;
+  /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
+  catch_up_spent?: boolean;
   /** A running version OpenCTI cannot place (#2004): kept and to validate first; priority and SLA unchanged. */
   version_unverified?: boolean;
   version_unverified_reason?: string | null;
+}
+
+/** A case's place in the catch-up backlog (`ctem_case_routing.catch_up_places`, #2345). */
+export interface CtemCaseCatchUp {
+  /** 1: asked by the next pass. */
+  position: number;
+  /** Cases waiting in all. */
+  backlog: number;
+  /** Most cases one pass asks. */
+  batch_size: number;
+  /** Full passes before the one that asks it (0: the next pass). */
+  passes_ahead: number;
+  /** The scheduled pass cadence. */
+  sweep_seconds: number;
+  /** Asks already made with no run (0: never asked). */
+  asked_before: number;
 }
 
 /** Where a synced ticket stands against its case (backend ctem_case_loop.TICKET_SYNC_STATES, #917). */
@@ -109,10 +172,21 @@ export interface CtemCaseTicket {
     since?: string;
     provider?: string;
     external_status?: string;
+    /** The ticket's priority as the ticketing system names it (Jira priority, ServiceNow urgency), #3079. */
+    priority?: string;
     error?: string;
     fix?: string;
     /** The stable code of the fix (backend ctem_ticketing.FIX_CODES): the UI words it in the reader's language. */
     fix_code?: string;
+    /** A creation that failed after the Mobilize decision (#2888): no key yet, retried by the scheduled pass. */
+    pending_create?: boolean;
+    attempts?: number;
+    next_retry_at?: string;
+    /** Taken out of the sync by a relink or a recreate (#3174): history only, never the case's ticket. */
+    retired_at?: string;
+    retired_reason?: string;
+    /** The key of the ticket this one replaced (#3174). */
+    relinked_from?: string;
   };
 }
 
@@ -142,6 +216,10 @@ interface CtemCaseValidation {
   note?: string | null;
   /** CTEM-12: the target asset groups in the order they were tested. */
   run_order?: string[];
+  /** #3023: where it ran (the case's own assets, the whole group, a sample, assets named), how many assets, which group. */
+  scope?: "case_assets" | "default" | "sample" | "custom";
+  asset_count?: number;
+  scope_label?: string;
 }
 
 /** A member issue the caller sees. */
@@ -156,6 +234,8 @@ export interface CtemCaseVisibleIssue {
   epss?: number | null;
   kev?: boolean;
   assets?: string[];
+  /** A signal: the hosts its evidence named that the inventory lacks (#2890). */
+  assets_not_in_inventory?: string[];
   primary_assets?: string[];
   first_seen_at?: string | null;
   details_unavailable?: boolean;
@@ -296,6 +376,26 @@ export interface CtemCaseTreatmentPlan {
 }
 
 /**
+ * The case's expected loss as risk quantification priced it (#3068): before
+ * the fix, the treatment plan's simulated after, the re-priced after once the
+ * re-test passed and the loss avoided, all in `currency` (OpenCRQ's, never
+ * relabelled). `restricted` true for a viewer who does not read OpenCRQ: then
+ * no figure is served.
+ */
+export interface CtemCaseRisk {
+  restricted: boolean;
+  currency?: string;
+  scenario_id?: string | null;
+  scenario_url?: string | null;
+  plan_id?: string | null;
+  expected_loss_before?: number | null;
+  expected_loss_planned?: number | null;
+  expected_loss_after?: number | null;
+  loss_avoided?: number | null;
+  repriced_at?: string | null;
+}
+
+/**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
  * the OpenCTI Grouping and the security coverage requested on it. `restricted`
  * true for a viewer who does not read OpenCTI: then only the status fields
@@ -343,8 +443,8 @@ export interface CtemCaseRunningVersion {
   /** The version string, or "unknown" when a source reports the product without one. */
   version: string;
   asset_count: number;
-  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api. */
-  sources: string[];
+  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api, validation (a conclusive validation read it, #2980). Read as possibly absent (#3316). */
+  sources?: string[];
   /** Against the fixed version, when one is known. */
   status?: "below_fixed" | "fixed" | "not_comparable";
   /** The asset's os_family (#1572); null when the inventory does not know it. */
@@ -409,6 +509,10 @@ export interface CtemCaseAffectedAssets {
 
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
+  /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
+  assets_not_in_inventory?: string[];
+  /** How many more such hosts were counted past the server's caps, never listed (#2890). */
+  more_assets_not_in_inventory?: number;
   issues: CtemCaseIssue[];
   history: CtemCaseEvent[];
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
@@ -420,6 +524,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   attack_path?: CtemCaseAttackPath | null;
   /** Null when no plan is attached; absent on an API older than #1068. */
   treatment_plan?: CtemCaseTreatmentPlan | null;
+  /** Null while nothing is priced; absent on an API older than #3068. */
+  risk?: CtemCaseRisk | null;
   /** Null when no package is attached; absent on an API older than #1115. */
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
@@ -433,6 +539,38 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_fleet?: CtemCaseOwnerFleet | null;
   /** One resolved decision record per gate the case met (#1518); absent on an API older than #1524. */
   gates?: CtemCaseGateRecord[];
+  /**
+   * The open decisions of the case keyed outside the gate catalog (#2782), one gate-shaped record each
+   * with its `title`: drawn with the same decision card; absent on an older API.
+   */
+  other_decisions?: CtemCaseGateRecord[];
+  /** Why the case has its owner, as data (#2571): null when unexplained; absent on an API older than #2571. */
+  owner_basis?: CtemCaseOwnerBasis | null;
+  /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
+  owner_contributors?: CtemCaseOwnerContributor[];
+  /** The platform group owning the case as a team (#2577), the owner being its lead; null when a person owns it. */
+  owner_group_id?: string | null;
+}
+
+/** The platform group owning a case as a team (#2577), carried on the routing basis. */
+export interface CtemCaseOwnerTeam {
+  id: string;
+  name: string;
+}
+
+/** How a case's owner was found (backend ctem_case_owner.owner_details, #2571). */
+export type CtemCaseOwnerBasis =
+  | { kind: "asset_group"; name: string; assets: number; affected: number | null; team?: CtemCaseOwnerTeam }
+  | { kind: "primary_asset"; name: string; team?: CtemCaseOwnerTeam }
+  | { kind: "default" }
+  | { kind: "decider"; source: "decide_group" | "administrator"; candidates: number }
+  | { kind: "kept" }
+  | { kind: "person" };
+
+/** Another asset group owner of a case (#2560). */
+export interface CtemCaseOwnerContributor {
+  user_id: string;
+  group?: string | null;
 }
 
 /** The status of a gate record (`ctem_case_gate_records.STATUSES`). */
@@ -461,6 +599,8 @@ export interface CtemCaseGateRecipient {
  */
 export interface CtemCaseGateRecord {
   key: string;
+  /** A decision outside the gate catalog (#2782): its work item's title, the name the page shows. */
+  title?: string | null;
   phase: string | null;
   status: CtemCaseGateStatus;
   asked_at: string | null;
@@ -524,6 +664,8 @@ export interface CtemCaseList {
   details_unavailable_reasons?: Record<string, string>;
   ticketing?: CtemTicketingTarget;
   freshness?: CtemCasesFreshness;
+  /** The English label of each trigger path, in the trigger model's order (#2556): translated by its key. */
+  signal_types?: Record<string, string>;
 }
 
 export interface CtemCaseUpdate {
@@ -743,11 +885,58 @@ export function useCtemLoopMeasures() {
   });
 }
 
+/** How long after its creation a case without a CVSS is read again, waiting for its enrichment (#2630). */
+const CTEM_CASE_ENRICHMENT_WINDOW_MS = 120_000;
+/** The read period inside that window: the enrichment lands seconds after the creation. */
+const CTEM_CASE_ENRICHMENT_POLL_MS = 3_000;
+
+/**
+ * The case page reads the case again while its enrichment may still land (#2630):
+ * a case created less than {@link CTEM_CASE_ENRICHMENT_WINDOW_MS} ago with no
+ * `max_cvss` yet is read every {@link CTEM_CASE_ENRICHMENT_POLL_MS}, so the CVSS
+ * written after the creation shows without a reload. Any other case is not polled.
+ * A case whose CVE facts are unread for this reader is polled the same way, inside the
+ * same bounded window: the enrichment can still make them readable (UX round 1 on #2645, B1).
+ */
+export function ctemCasePollInterval(
+  data: Pick<CtemCaseSummary, "max_cvss" | "created_at" | "aggregates_restricted"> | undefined,
+  status: "pending" | "error" | "success",
+  now: number,
+): number | false {
+  if (status === "error" || !data || data.max_cvss != null || data.aggregates_restricted === true || !data.created_at) return false;
+  const created = Date.parse(data.created_at);
+  if (Number.isNaN(created)) return false;
+  return now - created < CTEM_CASE_ENRICHMENT_WINDOW_MS ? CTEM_CASE_ENRICHMENT_POLL_MS : false;
+}
+
+/** Why the Max CVSS card shows what it shows (UX round 1 on #2645, B1). */
+export type CtemCaseMaxCvssBasis = "case" | "visible_issues" | "restricted" | "facts_unread" | "not_scored";
+
+/**
+ * The Max CVSS of the case page, always in agreement with the issues drawn on the same page
+ * (UX round 1 on #2645, B1): the case's own `max_cvss` when it is written; else, with readable
+ * aggregates, the highest CVSS of the open visible issues; else "-" with its reason. "Not scored"
+ * is said only when no open visible issue carries a CVSS and no member's CVE facts are unread.
+ */
+export function ctemCaseMaxCvss(
+  kase: Pick<CtemCaseDetail, "max_cvss" | "aggregates_restricted" | "members_facts_unread" | "issues">,
+): { value: number | null; basis: CtemCaseMaxCvssBasis } {
+  if (kase.max_cvss != null) return { value: kase.max_cvss, basis: "case" };
+  if (kase.aggregates_restricted === true) return { value: null, basis: "restricted" };
+  const visible = (kase.issues ?? [])
+    .filter((issue): issue is CtemCaseVisibleIssue => !isRestrictedIssue(issue) && issue.open)
+    .map((issue) => issue.cvss)
+    .filter((cvss): cvss is number => typeof cvss === "number");
+  if (visible.length > 0) return { value: Math.max(...visible), basis: "visible_issues" };
+  return { value: null, basis: (kase.members_facts_unread ?? 0) > 0 ? "facts_unread" : "not_scored" };
+}
+
 export function useCtemCase(id: string | undefined) {
   return useQuery<CtemCaseDetail>({
     queryKey: ["ctem-cases", "case", id],
     queryFn: () => api.get(`/ctem-cases/${id}`),
     enabled: Boolean(id),
+    refetchInterval: (query) => ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
     // An unknown case, or one the caller sees nothing of (#11613), is a 404
     // the page shows as NotFoundState, never the ErrorBoundary.
     ...notFoundIsOrdinary,
@@ -784,6 +973,20 @@ export function useUpdateCtemCase(id: string) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate>({
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/** Replace a case's ticket that no longer exists (#3174): link an existing ticket by key, or open a new one without. */
+export function useRelinkCtemCaseTicket(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, { key?: string }>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/ticket/relink`, body),
+    // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });

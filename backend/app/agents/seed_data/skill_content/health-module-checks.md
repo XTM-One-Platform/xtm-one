@@ -9,6 +9,7 @@ Your playbook for one registered module platform (the registration the trigger n
 - A value the module does not expose is **not run**, with the reason; never a pass.
 - Thresholds below are the defaults; a lower threshold never applies.
 - Run only the section of the module the trigger names; the other sections are not yours this round.
+- The supported range is XTM One's own knowledge, never the module's: the version tools (`get_opencti_platform_version`, `get_opencrq_platform_version`, `get_openaev_platform_health`) end with a line naming the module and its floor, for example "XTM One supports OpenCTI 7.260306.0 or later ... is within / behind the supported range". Judge the version on that line; it is not run only when the line says no version was read.
 
 ## Report
 
@@ -30,7 +31,7 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `stale_drafts` | `list_opencti_drafts`, untouched for 30 days | over 20 | |
 | `data_volume_growth` | `get_opencti_entity_stats`: objects created in 24 h vs the 7-day daily mean | under 25% of the mean | 0 with a non-zero mean |
 | `data_freshness` | newest object creation and update times | | nothing created or updated for 24 h with a non-zero 7-day mean |
-| `data_completeness` | objects without author or marking, dangling relationships, sampled | over 5% | over 20% |
+| `data_completeness` | `get_opencti_data_completeness`: objects without an author or without a marking, as a share of all objects (relationships whose source or target is gone cannot exist: OpenCTI deletes them with the element, so that part is not judged) | either share over 5% | either share over 20% |
 | `platform_errors` | `query_opencti_activity`: error entries of 24 h vs the 7-day mean | over 2 x the mean | over 5 x the mean |
 | `works_in_error` | works in error in 24 h, counted platform-wide, never per source | over 10% of the works | over 30% |
 
@@ -44,10 +45,10 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `expectations_due` | expectations past their due time without a result | over 10% | over 30% |
 | `findings_flowing` | `search_openaev_findings`: created in the last 7 days vs the previous 7 | 0 after a non-zero week | |
 | `data_volume_growth` | simulations, scenarios, assets and findings created in 7 days vs the 4-week weekly mean | under 25% of the mean | |
-| `data_completeness` | scenarios with no inject, simulations with no target, assets in no group (`search_openaev_assets`, `search_openaev_asset_groups`), injects with no expectation | over 10% | over 30% |
-| `data_consistency` | assets duplicated by hostname or IP | any duplicate | |
+| `data_completeness` | `get_openaev_data_health`: scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved), injects with no expectation, each as a share of its total; the worst share is judged | over 10% | over 30% |
+| `data_consistency` | `get_openaev_data_health`: assets duplicated by hostname or by IP (groups and assets involved) | any duplicate | |
 | `platform_errors` | error entries and failed internal jobs of 24 h vs the 7-day mean | over 2 x the mean | over 5 x the mean |
-| `module_link` | the configured link to OpenCTI: configured and its last call result, never the linked module's data | | configured and failing |
+| `module_link` | `get_openaev_data_health`: the OpenCTI link configured and its last call result (none recorded since OpenAEV last started: pass with a note), never the linked module's data | | configured and its last call failed |
 
 ## OpenCRQ
 

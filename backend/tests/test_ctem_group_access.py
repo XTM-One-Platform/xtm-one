@@ -73,6 +73,9 @@ class _Store:
     async def select(self, _db: Any, *, organization_id: Any, recorded_by: Any, ids: Any = None, **_kw: Any) -> Any:
         return [r for r in self._mine(recorded_by) if not ids or r.id in ids]
 
+    async def count(self, _db: Any, *, organization_id: Any, recorded_by: Any, ids: Any = None, **_kw: Any) -> int:
+        return len(await self.select(_db, organization_id=organization_id, recorded_by=recorded_by, ids=ids))
+
 
 class _Db:
     async def commit(self) -> None:
@@ -98,8 +101,11 @@ def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
     monkeypatch.setattr(signals, "list_signals", fake.list)
     monkeypatch.setattr(signals, "get_signal", fake.get)
     monkeypatch.setattr(signals, "select_signals", fake.select)
+    monkeypatch.setattr(signals, "count_selected", fake.count)
 
-    async def _triage(_db: Any, rows: list[Any], *, action: str, actor: str, evaluator_id: Any) -> dict[str, int]:
+    async def _triage(
+        _db: Any, rows: list[Any], *, action: str, actor: str, evaluator_id: Any, **_kw: Any
+    ) -> dict[str, int]:
         fake.triaged.append((rows, action))
         return {"changed": len(rows)}
 

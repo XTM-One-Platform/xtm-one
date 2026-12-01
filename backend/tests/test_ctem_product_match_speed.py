@@ -20,18 +20,28 @@ from typing import Any
 from app.services import ctem_primary_assets as pa
 from app.services.ctem_funnel import funnel_scope
 from app.services.ctem_scope_gate import _product_matches as gate_product_matches
+from app.services.ctem_scope_gate import one_word_names_reference
 
 
-def _former_rule(product: str, ref: str) -> bool:
-    """The regex rule of ``product_matches`` before #2032, the reference."""
+def _former_rule(product: str, ref: str, *, family_exact: bool = True, ref_exact: bool = True) -> bool:
+    """The regex rule of ``product_matches`` before #2032, the reference, with the #2628, #2685 and #2711 guards."""
     p, r = str(product or "").strip().lower(), str(ref or "").strip().lower()
     if not p or not r:
         return False
+    named = pa.reference_names(product, ref) if ref_exact else pa.label_names(product, ref)
+    if named is not None:
+        return named
     if r.startswith("cpe:"):
         parts = r.split(":")
         r = parts[4] if len(parts) > 4 else r
     r = r.replace("_", " ")
     p = p.replace("_", " ")
+    if p in pa.GENERIC_PRODUCT_WORDS and p != r:
+        return False
+    if family_exact and p in pa.FAMILY_WORDS and p != r:
+        return False
+    if p != r and (pa.is_url_like(p) or pa.is_url_like(r)):
+        return False
     return p == r or re.search(rf"(^|[^a-z0-9]){re.escape(p)}($|[^a-z0-9])", r) is not None
 
 
@@ -67,6 +77,9 @@ _SAMPLES = [
     "++",
     "cpe:/a:apache:http_server:2.4",
     "cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*",
+    "SharePoint",
+    "filigranio-my.sharepoint.com-C9CA3EEB",
+    "https://teams.microsoft.com",
 ]
 
 
@@ -74,21 +87,34 @@ def test_product_matches_keeps_the_former_rule() -> None:
     for p in _SAMPLES:
         for r in _SAMPLES:
             assert pa.product_matches(p, r) == _former_rule(p, r), (p, r)
-            assert gate_product_matches(p, r) == (bool(p.strip()) and bool(r.strip()) and _gate_former(p, r)), (p, r)
+            named = pa.reference_names(p, r) if p.strip() and r.strip() else None
+            gate_expected = named if named is not None else (bool(p.strip()) and bool(r.strip()) and _gate_former(p, r))
+            assert gate_product_matches(p, r) == gate_expected, (p, r)
 
 
 def _gate_former(product: str, ref: str) -> bool:
     p, r = product.strip().lower(), ref.strip().lower()
     if r.startswith("cpe:"):
         parts = r.split(":")
-        r = parts[4] if len(parts) > 4 else r
+        # #2777: a CPE's product part is read with its ``_`` as spaces, on both sides.
+        r = (parts[4] if len(parts) > 4 else r).replace("_", " ")
+        p = p.replace("_", " ")
+    elif not one_word_names_reference(p, ref):
+        # #2777 point 5: one word never names a longer reference by being one of its words.
+        return False
+    if (p in pa.FAMILY_WORDS or p in pa.GENERIC_PRODUCT_WORDS) and p != r.replace("_", " "):
+        return False
+    if p != r and (pa.is_url_like(p) or pa.is_url_like(r)):
+        return False
     return p == r or re.search(rf"(^|[^a-z0-9]){re.escape(p)}($|[^a-z0-9])", r) is not None
 
 
 def test_product_index_answers_what_a_full_scan_answers() -> None:
     index = pa.ProductIndex(_SAMPLES)
     for ref in _SAMPLES:
-        expected = [v for v in index.values if _former_rule(v, ref) or _former_rule(ref, v)]
+        expected = [
+            v for v in index.values if _former_rule(v, ref) or _former_rule(ref, v, family_exact=False, ref_exact=False)
+        ]
         assert index.matching(ref) == expected, ref
 
 
@@ -119,7 +145,7 @@ def test_labels_match_a_full_scan_on_a_random_inventory() -> None:
     expected = [
         e["label"]
         for e in stack
-        if any(_former_rule(p, e["product"]) or _former_rule(e["product"], p) for p in products)
+        if any(_former_rule(p, e["product"]) or _former_rule(e["product"], p, ref_exact=False) for p in products)
     ]
     assert scope["business"]["labels"] == (expected or None)
     for e in stack[:50]:
@@ -127,7 +153,10 @@ def test_labels_match_a_full_scan_on_a_random_inventory() -> None:
         assert running == frozenset(
             i
             for i, r in enumerate(reachers)
-            if any(_former_rule(v, e["product"]) or _former_rule(e["product"], v) for v in r.products.values())
+            if any(
+                _former_rule(v, e["product"]) or _former_rule(e["product"], v, ref_exact=False)
+                for v in r.products.values()
+            )
         )
 
 

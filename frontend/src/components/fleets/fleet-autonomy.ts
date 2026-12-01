@@ -93,6 +93,7 @@ const DECLARED_GATE_ACTIONS = [
   "Run a test against an AI system",
   "Any proposed action on a supplier",
   // The CTEM loop gate catalog (#916, CTEM-34: `builtin_fleet_docs._ctem_gates`).
+  "Close at scoping as not relevant",
   "Validate: create or launch an OpenAEV scenario or atomic test",
   "Review: an analyst checks the threat package",
   "Decide: choose the remediation option",
@@ -111,6 +112,7 @@ const DECLARED_GATE_ACTIONS = [
  * says only what it does (UX round 1 B2 on #934). @i18n-keys
  */
 const CTEM_GATE_EFFECTS: Readonly<Record<string, string>> = {
+  "Close at scoping as not relevant": "When it runs alone, a case proven not relevant at scoping closes without a person.",
   "Validate: create or launch an OpenAEV scenario or atomic test":
     "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.",
   "Review: an analyst checks the threat package": "When it runs alone, the fleet requests the coverage without an analyst's review.",

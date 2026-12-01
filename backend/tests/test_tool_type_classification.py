@@ -29,6 +29,7 @@ MISCLASSIFIED_WRITE_TOOLS = [
     "manage_openaev_scenario",
     "manage_openaev_simulation",
     "isolate_defender_machine",
+    "offboard_defender_machine",
     "unisolate_xdr_endpoint",
     "deploy_tanium_action",
     "terminate_hibob_employee",

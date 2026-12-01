@@ -51,7 +51,9 @@ import logging
 import re
 import zipfile
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from urllib.parse import quote as _url_encode
 
 import httpx
@@ -67,6 +69,7 @@ from app.integrations.file_content import (
 )
 from app.integrations.file_delivery import FetchError
 from app.integrations.http import (
+    TRANSIENT_RETRY_STATUSES,
     app_token_cache_key,
     drop_cached_app_token,
     format_entity_list,
@@ -413,6 +416,43 @@ def _detection_permission_error(action: str, *, write: bool, resp: Any = None, g
     )
 
 
+_OFFBOARD_PERMISSION = "Machine.Offboard"
+
+
+def _offboard_permission_error(machine_id: str, *, resp: Any = None, granted: set[str] | None = None) -> str:
+    """The answer to a 403 on the offboard machine API (#3076, pattern of #2386).
+
+    Names Machine.Offboard and the admin consent it needs, never a generic
+    re-authorize; when the token already carries the permission, the cause is
+    the signed-in user's Defender role instead.
+    """
+    detail = ""
+    if resp is not None:
+        code, message, request_id = _graph_error_fields(resp)
+        parts = [f"HTTP {getattr(resp, 'status_code', 403)}"]
+        parts += [p for p in (code, message) if p]
+        if request_id:
+            parts.append(f"request-id {request_id}")
+        detail = f" (Defender: {'; '.join(parts)})"
+    action = f"offboard machine {machine_id}"
+    if granted is not None and _OFFBOARD_PERMISSION.lower() in granted:
+        return (
+            f"Error: {_PROVIDER} refused to {action}{detail}. The token carries "
+            f"{_OFFBOARD_PERMISSION}, so the app's permission is not the cause: the "
+            "signed-in user (OAuth sign-in mode) needs a Defender role allowed to "
+            "offboard devices."
+        )
+    in_token = f" The token does not carry {_OFFBOARD_PERMISSION}." if granted is not None else ""
+    return (
+        f"Error: {_PROVIDER} refused to {action}{detail}.{in_token} A tenant administrator "
+        f"must add the WindowsDefenderATP permission {_OFFBOARD_PERMISSION} on the "
+        "integration's Entra app ('APIs my organization uses' > WindowsDefenderATP; "
+        "Application permission in app-only API Key mode, Delegated in OAuth sign-in "
+        "mode) and click 'Grant admin consent', then retry. Re-authorizing alone will "
+        "not help; a token minted before the consent is dropped by this tool."
+    )
+
+
 def _impacted_assets(assets: list[dict[str, Any]] | None) -> tuple[dict[str, Any], str | None]:
     """Map ``[{type, identifier, field?}]`` to Graph ``entityMappings``, or an error.
 
@@ -471,6 +511,100 @@ def _fmt_detection_rule(rule: dict[str, Any]) -> str:
 def _outcome_unknown(err: str) -> bool:
     """Whether a write's error leaves open that Graph applied it (a timeout, a 5xx, a broken transfer)."""
     return bool(re.search(r"request timed out|server error \(5\d\d\)|request failed while trying to", err or ""))
+
+
+# list_defender_incidents: Graph serves at most 50 incidents a page; the tool
+# follows @odata.nextLink up to the requested count (an audit window export).
+_INCIDENTS_URL = f"{_GRAPH_BASE}/security/incidents"
+_INCIDENTS_PAGE_SIZE = 50
+_INCIDENTS_MAX_COUNT = 1000
+_INCIDENTS_TIMEOUT = 60
+# A json answer longer than this is kept as a conversation file, not inlined.
+_INCIDENTS_JSON_INLINE_CHARS = 40_000
+
+
+def _odata_datetime(value: str) -> str | None:
+    """An ISO 8601 date or date-time as the OData DateTimeOffset literal Graph filters on (UTC, ``Z``).
+
+    A bare date is its midnight UTC; a naive date-time is read as UTC. None when
+    *value* is not ISO 8601, so the caller refuses it instead of sending a
+    filter Graph would reject (or a value an injection could ride on).
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _incidents_query(url: str) -> tuple[dict[str, Any], int | None]:
+    """The query params of a /security/incidents URL (a page token) and the offset its $skip names.
+
+    $skip is dropped from the params: the caller re-adds its own when Graph
+    answers a page without @odata.nextLink. The offset is None for a Graph
+    $skiptoken link, whose position is opaque.
+    """
+    params: dict[str, Any] = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    if "$skiptoken" in params:
+        return params, None
+    try:
+        offset = max(0, int(params.pop("$skip", "0")))
+    except ValueError:
+        return params, None
+    return params, offset
+
+
+def _incidents_page_url(params: dict[str, Any], offset: int) -> str:
+    """A page token for the incidents past *offset* of the query *params* ($skip paging)."""
+    return f"{_INCIDENTS_URL}?{urlencode({**params, '$skip': offset})}"
+
+
+def _incident_resolved_time(inc: dict[str, Any]) -> str | None:
+    """When a resolved incident was resolved: the latest resolvedDateTime of its alerts.
+
+    The Graph incident resource carries no resolvedDateTime (v1.0 and beta);
+    each of its alerts does. None when the incident is not resolved, when its
+    alerts were not expanded, or when none carries the time.
+    """
+    if inc.get("resolvedDateTime"):
+        return str(inc["resolvedDateTime"])
+    if str(inc.get("status") or "").lower() != "resolved":
+        return None
+    times = [
+        str(a["resolvedDateTime"])
+        for a in (inc.get("alerts") or [])
+        if isinstance(a, dict) and a.get("resolvedDateTime")
+    ]
+    return max(times) if times else None
+
+
+async def _get_incident_page(
+    client: Any, access_token: str, url: str, params: dict[str, Any] | None
+) -> tuple[dict[str, Any], str | None]:
+    """One page of /security/incidents; a read that timed out is tried once more."""
+    err: str | None = None
+    for _attempt in range(2):
+        resp, err = await safe_request(
+            client,
+            "get",
+            url,
+            _PROVIDER,
+            "list incidents",
+            headers=_headers(access_token),
+            retry_statuses=TRANSIENT_RETRY_STATUSES,
+            **({"params": params} if params is not None else {}),
+        )
+        if not err and resp is not None:
+            data = resp.json()
+            return (data if isinstance(data, dict) else {}), None
+        if "request timed out" not in (err or ""):
+            break
+    return {}, err
 
 
 def _odata_quote(value: str) -> str:
@@ -589,16 +723,21 @@ def build_tools(
         severity: str = "",
         assigned_to: str = "",
         count: int = 25,
-    ) -> str:
-        """List Defender XDR incidents with optional filters."""
-        access_token = await _graph_token()
-        if not access_token:
-            return _auth_error(_GRAPH_SCOPE)
-
-        params: dict[str, Any] = {
-            "$top": min(count, 50),
-            "$orderby": "createdDateTime desc",
-        }
+        created_after: str = "",
+        created_before: str = "",
+        page_token: str = "",
+        output: str = "text",
+        file_context: FileContext | None = None,
+    ) -> ToolResult | str:
+        """List Defender XDR incidents with optional filters, following Graph's pages up to *count*."""
+        if output not in ("text", "json"):
+            return "Error: output must be 'text' or 'json'."
+        try:
+            count = max(1, min(int(count), _INCIDENTS_MAX_COUNT))
+        except (TypeError, ValueError):
+            return "Error: count must be an integer."
+        if page_token and not page_token.startswith(_INCIDENTS_URL + "?"):
+            return "Error: page_token must be the next_page value a previous list_defender_incidents call returned."
         filters: list[str] = []
         if status:
             filters.append(f"status eq '{_odata_quote(status)}'")
@@ -606,36 +745,137 @@ def build_tools(
             filters.append(f"severity eq '{_odata_quote(severity)}'")
         if assigned_to:
             filters.append(f"assignedTo eq '{_odata_quote(assigned_to)}'")
-        if filters:
-            params["$filter"] = " and ".join(filters)
+        window: dict[str, str] = {}
+        for name, value, op in (("created_after", created_after, "ge"), ("created_before", created_before, "le")):
+            if not value:
+                continue
+            stamp = _odata_datetime(value)
+            if stamp is None:
+                return f"Error: {name} must be an ISO 8601 date or date-time (e.g. 2026-10-30 or 2026-10-30T00:00:00Z)."
+            window[name] = stamp
+            filters.append(f"createdDateTime {op} {stamp}")
+        if len(window) == 2 and window["created_after"] > window["created_before"]:
+            return "Error: created_after is later than created_before."
 
-        async with egress_client(timeout=30) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_GRAPH_BASE}/security/incidents",
-                _PROVIDER,
-                "list incidents",
-                headers=_headers(access_token),
-                params=params,
+        access_token = await _graph_token()
+        if not access_token:
+            return _auth_error(_GRAPH_SCOPE)
+
+        # A plain call (no window, no page token, text, one page of count)
+        # follows Graph's @odata.nextLink like an export (#3345: Graph applies
+        # $filter page by page and may answer a short page with a link); only
+        # the $skip read past a page without a link is kept for exports.
+        plain = not (created_after or created_before or page_token or output == "json" or count > _INCIDENTS_PAGE_SIZE)
+        params: dict[str, Any] | None = None
+        query: dict[str, Any]
+        offset: int | None
+        url = page_token
+        if page_token:
+            query, offset = _incidents_query(page_token)
+        else:
+            url = _INCIDENTS_URL
+            # /security/incidents supports $filter, $top, $skip, $expand and
+            # $count, not $orderby: no call sends it (Graph serves the newest
+            # first; a plain call sorts its text client-side).
+            query = {"$top": min(count, _INCIDENTS_PAGE_SIZE)}
+            if filters:
+                query["$filter"] = " and ".join(filters)
+            if output == "json":
+                # The alerts carry the resolution time the incident lacks.
+                query["$expand"] = "alerts"
+            params, offset = dict(query), 0
+
+        incidents: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        next_page: str | None = None
+        cut = False
+        async with egress_client(timeout=_INCIDENTS_TIMEOUT) as client:
+            while url:
+                data, err = await _get_incident_page(client, access_token, url, params)
+                if err:
+                    if not incidents:
+                        return err
+                    # Say what was read and where to resume: never a partial list passed off as whole.
+                    return (
+                        f"{err}\n{len(incidents)} incident(s) were read before the failure; "
+                        f"resume with page_token={url}"
+                    )
+                page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
+                fresh = [i for i in page if str(i.get("id")) not in seen]
+                seen.update(str(i.get("id")) for i in fresh)
+                if offset is not None:
+                    offset += len(page)
+                link = data.get("@odata.nextLink")
+                room = count - len(incidents)
+                incidents.extend(fresh[:room])
+                if len(fresh) > room:
+                    cut = True
+                    break
+                if isinstance(link, str) and link:
+                    next_page = link
+                elif fresh and not plain and offset is not None:
+                    # Graph may end a page without @odata.nextLink, a short one
+                    # included, while older incidents remain (seen in production
+                    # on a createdDateTime window): ask past what was read with
+                    # $skip until a page brings nothing new. When the page fills
+                    # count, the $skip token is returned so the caller resumes.
+                    next_page = _incidents_page_url(query, offset)
+                else:
+                    next_page = None
+                if len(incidents) >= count or not next_page:
+                    break
+                url, params = next_page, None
+
+        if output == "json":
+            resolved = {str(inc.get("id")): when for inc in incidents if (when := _incident_resolved_time(inc))}
+            body = json.dumps(
+                {
+                    "value": incidents,
+                    "count": len(incidents),
+                    "next_page": next_page,
+                    "more_on_last_page": cut,
+                    # Derived, not a Graph field: incident id -> the latest
+                    # resolvedDateTime of its alerts, for resolved incidents.
+                    "resolved_date_times": resolved,
+                },
+                ensure_ascii=False,
             )
-            if err:
-                return err
-            incidents = resp.json().get("value", [])
+            if len(body) <= _INCIDENTS_JSON_INLINE_CHARS:
+                return body
+            file_ref = await keep_file(
+                persist_file_fn, file_context, "defender-incidents.json", body.encode(), "application/json"
+            )
+            lines = [
+                f"{len(incidents)} incident(s) as returned by Microsoft Graph, {kilobytes(len(body.encode()))}.",
+                kept_file_line(file_ref),
+            ]
+            if next_page:
+                lines.append(f"More incidents remain: page_token={next_page}")
+            lines.append(rest_of_file_hint(file_ref))
+            return ToolResult(tool_call_id="", content="\n".join(lines))
 
-            def _fmt(inc: dict) -> str:
-                sev = inc.get("severity", "?")
-                st = inc.get("status", "?")
-                tags = ", ".join(inc.get("customTags", []) or []) or "—"
-                return (
-                    f"  {_sev(sev)} #{inc.get('id', '?')} [{sev}] {_st(st)} {st} — "
-                    f"{inc.get('displayName', 'Untitled')}\n"
-                    f"    Assigned: {inc.get('assignedTo') or 'Unassigned'} | "
-                    f"Classification: {inc.get('classification') or 'N/A'} | "
-                    f"Tags: {tags} | Created: {_dt(inc.get('createdDateTime'))}"
-                )
+        def _fmt(inc: dict) -> str:
+            sev = inc.get("severity", "?")
+            st = inc.get("status", "?")
+            tags = ", ".join(inc.get("customTags", []) or []) or "—"
+            return (
+                f"  {_sev(sev)} #{inc.get('id', '?')} [{sev}] {_st(st)} {st} — "
+                f"{inc.get('displayName', 'Untitled')}\n"
+                f"    Assigned: {inc.get('assignedTo') or 'Unassigned'} | "
+                f"Classification: {inc.get('classification') or 'N/A'} | "
+                f"Tags: {tags} | Created: {_dt(inc.get('createdDateTime'))}"
+            )
 
-            return format_entity_list(incidents, _fmt, noun="incident")
+        if plain:
+            # Newest first, as the dropped $orderby asked; an export keeps Graph's order.
+            incidents.sort(key=lambda inc: str(inc.get("createdDateTime") or ""), reverse=True)
+        text = format_entity_list(incidents, _fmt, noun="incident")
+        # Every mode says when the read stopped before Graph was exhausted.
+        if next_page:
+            text += f"\nMore incidents remain: call again with page_token={next_page}"
+        elif cut:
+            text += f"\nMore incidents remain past count={count}: call again with a larger count."
+        return text
 
     async def get_defender_incident(
         incident_id: str, include_alerts: bool = True
@@ -645,9 +885,9 @@ def build_tools(
         if not access_token:
             return _auth_error(_GRAPH_SCOPE)
 
-        params: dict[str, Any] = {}
-        if include_alerts:
-            params["$expand"] = "alerts"
+        # The alerts are always read: the incident's resolution time is theirs
+        # (Graph's incident has no resolvedDateTime); they are listed on request.
+        params: dict[str, Any] = {"$expand": "alerts"}
 
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
@@ -671,7 +911,8 @@ def build_tools(
                 f"Assigned to: {inc.get('assignedTo') or 'Unassigned'}",
                 f"Custom tags: {', '.join(inc.get('customTags', []) or []) or 'None'}",
                 f"Created: {_dt(inc.get('createdDateTime'))} | "
-                f"Last update: {_dt(inc.get('lastUpdateDateTime'))}",
+                f"Last update: {_dt(inc.get('lastUpdateDateTime'))}"
+                + (f" | Resolved: {_dt(resolved_at)}" if (resolved_at := _incident_resolved_time(inc)) else ""),
                 f"Portal URL: {inc.get('incidentWebUrl', 'N/A')}",
             ]
             if inc.get("summary"):
@@ -689,7 +930,7 @@ def build_tools(
                         f"{_trunc(c.get('comment'), 200)}"
                     )
 
-            alerts = inc.get("alerts", []) or []
+            alerts = (inc.get("alerts", []) or []) if include_alerts else []
             if alerts:
                 lines.append(f"\nAlerts ({len(alerts)}):")
                 for a in alerts[:25]:
@@ -1864,28 +2105,51 @@ def build_tools(
     # ══════════════════════════════════════════════════════════════════════
 
     async def _machine_action(
-        machine_id: str, endpoint: str, action_label: str, body: dict[str, Any]
+        machine_id: str,
+        endpoint: str,
+        action_label: str,
+        body: dict[str, Any],
+        *,
+        on_forbidden: Callable[[Any, set[str] | None], str] | None = None,
     ) -> str:
-        access_token = await _mde_token()
-        if not access_token:
-            return _auth_error(_MDE_SCOPE)
-        async with egress_client(timeout=60) as client:
-            resp, err = await safe_request(
-                client,
-                "post",
-                f"{_MDE_BASE}/machines/{machine_id}/{endpoint}",
-                _PROVIDER,
-                f"{action_label} on machine {machine_id}",
-                headers=_headers(access_token),
-                json=body,
-            )
-            if err:
-                return err
-            action = resp.json()
-            return (
-                f"{action_label} initiated on machine {machine_id} "
-                f"(action id: {action.get('id', '?')}, status: {action.get('status', 'Pending')})."
-            )
+        """POST one machine action; ``on_forbidden`` opts in to a named 403.
+
+        With ``on_forbidden`` a 403 drops the cached token and retries once (a
+        token minted before an admin consent lacks the new permission), then
+        answers ``on_forbidden(response, permissions in the token)`` (#3076).
+        """
+        attempts = 2 if on_forbidden is not None else 1
+        resp: Any = None
+        access_token: str | None = None
+        for attempt in range(attempts):
+            access_token = await _mde_token()
+            if not access_token:
+                return _auth_error(_MDE_SCOPE)
+            async with egress_client(timeout=60) as client:
+                resp, err = await safe_request(
+                    client,
+                    "post",
+                    f"{_MDE_BASE}/machines/{machine_id}/{endpoint}",
+                    _PROVIDER,
+                    f"{action_label} on machine {machine_id}",
+                    headers=_headers(access_token),
+                    json=body,
+                    expected_statuses={403} if on_forbidden is not None else None,
+                )
+            forbidden = on_forbidden is not None and resp is not None and resp.status_code == 403
+            if not forbidden:
+                if err:
+                    return err
+                action = resp.json()
+                return (
+                    f"{action_label} initiated on machine {machine_id} "
+                    f"(action id: {action.get('id', '?')}, status: {action.get('status', 'Pending')})."
+                )
+            if attempt == 0:
+                await _forget_token(_MDE_SCOPE)
+        if on_forbidden is None:
+            return "Error: no response."
+        return on_forbidden(resp, entra_token_errors.token_permissions(access_token or ""))
 
     async def isolate_defender_machine(
         machine_id: str, comment: str, isolation_type: str = "Full"
@@ -1954,6 +2218,28 @@ def build_tools(
             "Stop & quarantine file",
             {"Comment": comment, "Sha1": sha1},
         )
+
+    async def offboard_defender_machine(machine_id: str, comment: str) -> str:
+        """Offboard a device from Defender for Endpoint (#3076). Not reversible.
+
+        POST /machines/{id}/offboard with the required Comment; a 403 drops
+        the cached token, retries once, then names Machine.Offboard.
+        """
+        mid = (machine_id or "").strip()
+        if not mid:
+            return "Error: machine_id is required."
+        if not (comment or "").strip():
+            return "Error: comment (the reason of the offboarding) is required."
+        result = await _machine_action(
+            _url_encode(mid, safe=""),
+            "offboard",
+            "Offboarding",
+            {"Comment": comment},
+            on_forbidden=lambda resp, granted: _offboard_permission_error(mid, resp=resp, granted=granted),
+        )
+        if result.startswith("Error"):
+            return result
+        return f"{result} Follow it with get_defender_machine_action; cancel while pending: cancel_defender_machine_action."
 
     async def run_defender_live_response_script(machine_id: str, script_name: str, comment: str, args: str = "") -> str:
         """Run a Live Response library script on a device (approval-gated).
@@ -2757,6 +3043,7 @@ def build_tools(
     )
     executor.register("isolate_defender_machine", isolate_defender_machine)
     executor.register("unisolate_defender_machine", unisolate_defender_machine)
+    executor.register("offboard_defender_machine", offboard_defender_machine)
     executor.register("run_defender_antivirus_scan", run_defender_antivirus_scan)
     executor.register(
         "collect_defender_investigation_package",
@@ -2840,10 +3127,14 @@ def build_tools(
         ToolDefinition(
             name="list_defender_incidents",
             description=(
-                "List Microsoft Defender XDR incidents. Filter by status "
+                "List Microsoft Defender XDR incidents, newest first. Filter by status "
                 "(active, resolved, redirected), severity (high/medium/low/"
-                "informational), and assignee. Returns incident id, severity, "
-                "status, title, owner, classification, tags."
+                "informational), assignee and creation window (created_after / "
+                "created_before). Follows Graph's pages up to count (max 1000) and "
+                "answers a page_token when more remain. output='json' returns the "
+                "incidents exactly as Graph sent them (an audit export; kept as a "
+                "file when large); the default text shows id, severity, status, "
+                "title, owner, classification, tags."
             ),
             input_schema={
                 "type": "object",
@@ -2857,7 +3148,29 @@ def build_tools(
                         "type": "string",
                         "description": "Filter by owner UPN/email",
                     },
-                    "count": {"type": "integer", "default": 25},
+                    "count": {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Incidents to return, 1 to 1000 (Graph pages are followed)",
+                    },
+                    "created_after": {
+                        "type": "string",
+                        "description": "ISO 8601 date or date-time: createdDateTime ge it (UTC when no offset)",
+                    },
+                    "created_before": {
+                        "type": "string",
+                        "description": "ISO 8601 date or date-time: createdDateTime le it (UTC when no offset)",
+                    },
+                    "page_token": {
+                        "type": "string",
+                        "description": "The page_token a previous call answered, to continue (filters are carried in it)",
+                    },
+                    "output": {
+                        "type": "string",
+                        "enum": ["text", "json"],
+                        "default": "text",
+                        "description": "json: the Graph incident objects unmodified",
+                    },
                 },
                 "required": [],
             },
@@ -2868,8 +3181,8 @@ def build_tools(
             name="get_defender_incident",
             description=(
                 "Get full details of a Defender XDR incident including severity, "
-                "status, classification, determination, owner, summary, comments, "
-                "and (optionally) the correlated alerts."
+                "status, classification, determination, owner, created, updated and "
+                "resolved times, summary, comments, and (optionally) the correlated alerts."
             ),
             input_schema={
                 "type": "object",
@@ -3524,6 +3837,27 @@ def build_tools(
             },
             source=src,
             priority=1,
+        ),
+        ToolDefinition(
+            name="offboard_defender_machine",
+            description=(
+                "Offboard a device from Defender for Endpoint: stops its sensor; not "
+                "reversible from the API (re-onboard with the local package), on Windows "
+                "the onboarding registry stays. Never a containment action: isolate "
+                "instead. Needs Machine.Offboard. Excluding a device from inventory has "
+                "no public API: a portal action."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "machine_id": {"type": "string"},
+                    "comment": {"type": "string", "description": "Reason (required)"},
+                },
+                "required": ["machine_id", "comment"],
+            },
+            source=src,
+            priority=2,
+            always_ask=True,
         ),
         ToolDefinition(
             name="run_defender_antivirus_scan",

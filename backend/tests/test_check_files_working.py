@@ -130,7 +130,8 @@ def test_the_default_retention_is_seven_days():
 
 
 @pytest.mark.asyncio
-async def test_the_sweep_keeps_a_check_file_a_video_uses():
+async def test_the_sweep_keeps_a_check_file_a_live_object_names() -> None:
+    """A video or a saved deck naming a check file keeps it (``file_retention.referenced``, #2922)."""
     from app.services import check_files
 
     old, used = uuid.uuid4(), uuid.uuid4()
@@ -139,7 +140,7 @@ async def test_the_sweep_keeps_a_check_file_a_video_uses():
     db = SimpleNamespace(execute=AsyncMock(return_value=result))
     with (
         patch("app.services.file_retention.days_for", AsyncMock(return_value=7)),
-        patch("app.services.video_studio.retention.files_in_use", AsyncMock(return_value={str(used)})),
+        patch("app.services.file_retention.referenced", AsyncMock(return_value={str(used)})),
     ):
         assert await check_files.expired_ids(db) == [str(old)]
 

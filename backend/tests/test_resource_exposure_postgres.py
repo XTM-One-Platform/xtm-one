@@ -217,7 +217,8 @@ async def test_every_path_is_listed_with_its_reason_and_audience(db):
     assert agent_path["audience"]["public_link"] is True
     assert agent_path["audience"]["webhook_callers"] is True  # its webhook assignment
     assert {g["name"] for g in agent_path["audience"]["groups"]} == {"Team"}
-    assert "chat_uses_own_integration" in agent_path["notes"]
+    # Alice's own: sharing the agent lends it to the team's chats too.
+    assert agent_path["notes"] == []
     assert by_kind["assignment"]["parent"]["name"] == "Helper"
     assert by_kind["knowledge_base"]["audience"]["everyone"] is True
     # Bob's skill: Alice cannot open it, so its name is withheld but its owner is said.
@@ -399,15 +400,47 @@ async def test_sharing_an_agent_names_whose_resources_the_new_people_get(db):
     assert "company_resource" in items["integration"]["opt_outs"]
 
 
-async def test_sharing_an_agent_to_chat_with_does_not_lend_its_bound_integration(db):
-    """A chat turn of someone who cannot see a bound integration drops it for
-    their own: a read-only share with nothing they can trigger lends
-    the agent's MCP server, not the account."""
+async def test_sharing_an_agent_to_chat_with_lends_its_owner_s_bound_integration(db):
+    """Sharing an agent lends its owner's integrations to the people it
+    reaches, chats included; the confirmation offers to withhold one."""
     server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
     integ = await _add(db, _integration())
     agent = await _add(db, _agent(mcp_server_ids=[str(server.id)], integration_bindings={"github": [str(integ.id)]}))
     items = (await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]}))["items"]
+    by_kind = {i["resource"]["kind"]: i for i in items}
+    assert set(by_kind) == {"integration", "mcp_server"}
+    assert {g["name"] for g in by_kind["integration"]["gained"]["groups"]} == {"Team"}
+    assert "withhold_through_agent" in by_kind["integration"]["opt_outs"]
+    assert "withhold_through_agent" not in by_kind["mcp_server"]["opt_outs"]
+
+
+async def test_only_what_the_agent_lends_offers_to_withhold_it(db):
+    """An integration its owner holds through someone else's share is not
+    lent: the confirmation offers no switch for it."""
+    integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
+    agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})))
+    items = (await _preview(db, "agent", agent, {"shared_user_ids": [str(CAROL)]}))["items"]
+    for item in items:
+        assert "withhold_through_agent" not in item["opt_outs"]
+
+
+async def test_sharing_an_agent_that_withholds_its_integration_lends_only_the_rest(db):
+    server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
+    integ = await _add(db, _integration())
+    agent = await _add(
+        db,
+        _agent(
+            mcp_server_ids=[str(server.id)],
+            integration_bindings={"github": [str(integ.id)]},
+            integration_withholding={"integration_ids": [str(integ.id)]},
+        ),
+    )
+    items = (await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]}))["items"]
     assert [i["resource"]["kind"] for i in items] == ["mcp_server"]
+    # The integration's own page says the agent withholds it.
+    result = await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False)
+    [agent_path] = [p for p in result["paths"] if p["kind"] == "agent"]
+    assert agent_path["notes"] == ["withheld_through_agent"]
 
 
 @pytest.mark.parametrize(
@@ -752,10 +785,11 @@ async def test_switching_to_per_user_takes_nothing_back_from_the_runs_audience(d
     )
     [item] = (await _preview(db, "agent", idle, per_user))["items"]
     assert item["resource"]["name"] == "Unused" and item["lost"]["people_count"] == 2
-    # ...while a team that only chats with it already used their own.
+    # ...and so does a team that only chats with it: the agent lent it to them.
     chat_only = await _add(db, _integration(name="Chat only"))
     chatting = await _add(db, _agent(integration_bindings={"github": [str(chat_only.id)]}, **_team()))
-    assert (await _preview(db, "agent", chatting, per_user))["items"] == []
+    [item] = (await _preview(db, "agent", chatting, per_user))["items"]
+    assert item["resource"]["name"] == "Chat only" and item["lost"]["people_count"] == 2
 
 
 async def test_choosing_whom_a_company_assignment_runs_as_lends_their_integration(db):
@@ -985,15 +1019,12 @@ async def test_unsharing_a_group_names_the_agents_its_members_would_orphan(db):
 @pytest.mark.parametrize(
     ("tier", "announced"),
     [
-        # Chat only: Dave's chats would use his own GitHub.
-        pytest.param("read_only", {"Tickets"}, id="chat_only"),
-        # Configuring the agent, he may add an assignment that runs with it.
+        # The agent lends Alice's GitHub to everyone it reaches, chats included.
+        pytest.param("read_only", {"Tickets", "Alice GitHub"}, id="chat_only"),
         pytest.param("config", {"Tickets", "Alice GitHub"}, id="configures"),
     ],
 )
-async def test_a_new_member_is_told_of_an_agent_s_bound_integration_only_if_he_can_start_its_runs(
-    db, tier, announced
-):
+async def test_a_new_member_is_told_of_what_an_agent_lends_him(db, tier, announced):
     integ = await _add(db, _integration())
     server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
     await _add(
@@ -1027,22 +1058,25 @@ async def test_a_new_member_is_told_of_an_agent_s_bound_integration_only_if_he_c
     ],
 )
 async def test_the_headline_counts_who_acts_with_the_account_not_the_agent_s_chat_audience(db, assignment, starters):
-    """Alice's GitHub, shared with Bob, is bound to her agent, shared
-    with the team (Bob, Carol) and Dave, who cannot see it. Their chats use
-    their own; the agent's runs use Alice's, so they count only when they can
-    start one."""
-    integ = await _add(db, _integration(shared_user_ids=[str(BOB)]))
+    """Carol's GitHub, shared with Alice and Bob, is bound to Alice's agent,
+    shared with the team (Bob, Carol) and Dave, who cannot see it. Alice holds
+    it through Carol's share, so her agent does not lend it to their chats:
+    they use their own; the agent's runs use it, so they count only when they
+    can start one."""
+    integ = await _add(
+        db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)])
+    )
     agent = await _add(
         db, _agent(integration_bindings={"github": [str(integ.id)]}, shared_user_ids=[str(DAVE)], **_team())
     )
     if assignment is not None:
         await _add(db, _assignment(agent, **{"trigger_type": "manual", **assignment}))
 
-    result = await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False)
+    result = await ex.resource_exposure(db, "integration", integ, viewer_id=CAROL, viewer_is_admin=False)
 
     everyone_starts = "Dave" in starters
-    # Alice and Bob (shared directly), and Carol and Dave when they can start a run.
-    assert result["reached"]["people_count"] == (4 if everyone_starts else 2)
+    # Carol, Alice and Bob (shared directly), and Dave when he can start a run.
+    assert result["reached"]["people_count"] == (4 if everyone_starts else 3)
     [agent_path] = [p for p in result["paths"] if p["kind"] == "agent"]
     # Its line names whom it lends the account to, not everyone it chats with.
     assert _people(agent_path["lent"]) == starters
@@ -1054,9 +1088,7 @@ async def test_the_headline_counts_who_acts_with_the_account_not_the_agent_s_cha
 
 async def test_a_company_agent_lends_its_binding_to_everyone_only_through_a_run_they_may_start(db):
     integ = await _add(db, _integration())
-    agent = await _add(
-        db, _agent(is_company_managed=True, integration_bindings={"github": [str(integ.id)]}, **_team())
-    )
+    agent = await _add(db, _agent(is_company_managed=True, integration_bindings={"github": [str(integ.id)]}, **_team()))
     reached = (await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False))["reached"]
     assert reached["everyone"] is False and _people(reached) == {"Alice"}
     # Only an admin may trigger a company-managed assignment...
@@ -1079,14 +1111,16 @@ async def test_a_company_agent_lends_its_binding_to_everyone_only_through_a_run_
     ],
 )
 async def test_adding_an_assignment_the_chat_audience_may_trigger_lends_them_the_binding(db, change, gained):
-    integ = await _add(db, _integration())
+    """Dave's GitHub, shared with Alice, is not hers to lend through her
+    agent's chats: an assignment the team may trigger lends it to them."""
+    integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
     agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team()))
     items = (await _preview(db, "assignment", None, change, parent=agent))["items"]
     if gained is None:
         assert items == []
         return
     [item] = items
-    assert item["resource"]["name"] == "Alice GitHub" and item["gained"]["people_count"] == len(gained)
+    assert item["resource"]["name"] == "Dave GitHub" and item["gained"]["people_count"] == len(gained)
     assert item["via"]["type"] == "assignment"
     # Deleting it takes the binding back from them.
     stored = await _add(db, _assignment(agent, trigger_type="manual"))
@@ -1126,8 +1160,13 @@ async def test_attaching_a_prompt_with_a_secret_variable_to_a_shared_agent_is_an
     var = await _add(db, Variable(user_id=ALICE, name="token", is_secret=True, value_enc="v"))
     prompt = await _add(db, Prompt(user_id=ALICE, name="Style", content=f"Use {{{{var_id.{var.id}}}}}"))
     agent = await _add(db, _agent(**_team()))
-    [item] = (await _preview(db, "agent", agent, {"prompt_ids": [str(prompt.id)]}))["items"]
-    assert item["resource"]["name"] == "token" and item["gained"]["people_count"] == 2
+    items = {
+        i["resource"]["kind"]: i
+        for i in (await _preview(db, "agent", agent, {"prompt_ids": [str(prompt.id)]}))["items"]
+    }
+    # The private prompt itself is lent too.
+    assert set(items) == {"variable", "prompt"}
+    assert items["variable"]["resource"]["name"] == "token" and items["variable"]["gained"]["people_count"] == 2
 
 
 async def test_editing_an_attached_prompt_lends_its_new_variable_through_the_agents_using_it(db):
@@ -1157,8 +1196,13 @@ async def test_a_flow_s_knowledge_base_node_carries_its_sync_source_to_the_flow_
     )
     node = {"id": "k", "kind": "capability.knowledge_base", "config": {"knowledge_base_ids": [str(kb.id)]}}
     flow = await _add(db, Flow(user_id=ALICE, name="Digest", graph={"nodes": []}, **_team()))
-    [item] = (await _preview(db, "flow", flow, {"graph": {"nodes": [node]}}))["items"]
-    assert item["resource"]["name"] == "Alice GitHub" and item["gained"]["people_count"] == 2
+    items = {
+        i["resource"]["kind"]: i for i in (await _preview(db, "flow", flow, {"graph": {"nodes": [node]}}))["items"]
+    }
+    # The private knowledge base itself is lent too.
+    assert set(items) == {"integration", "knowledge_base"}
+    integration = items["integration"]
+    assert integration["resource"]["name"] == "Alice GitHub" and integration["gained"]["people_count"] == 2
     flow.graph = {"nodes": [node]}
     await db.flush()
     result = await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False)
@@ -1223,8 +1267,8 @@ async def test_the_audit_lists_the_personal_credentials_other_people_act_with(db
     by_name = {credential.name: credential for credential in lent}
     assert set(by_name) == {"Alice GitHub", "Alice Jira", "Alice Drive", "Handed over"}
     github = by_name["Alice GitHub"]
-    # Its public link acts with it; the team chatting with it uses their own.
-    assert (github.kinds, github.reached.user_ids, github.reached.public_link) == (["agent"], set(), True)
+    # Its public link acts with it, and so does the team it is shared with.
+    assert (github.kinds, github.reached.user_ids, github.reached.public_link) == (["agent"], {BOB, CAROL}, True)
     assert by_name["Alice Jira"].kinds == ["people", "general_assistant"]
     assert by_name["Alice Jira"].reached.everyone is True
     assert (by_name["Alice Drive"].kinds, by_name["Alice Drive"].reached.user_ids) == (["group"], {BOB, CAROL})
@@ -1294,3 +1338,126 @@ async def test_the_preview_is_for_whoever_may_change_the_entity(db):
     with pytest.raises(HTTPException) as exc:
         await routes.post_exposure_preview(new_assignment, user=_viewer(DAVE), db=db)
     assert exc.value.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Knowledge bases, skills and prompts: lent by what attaches them, disclosed
+# ---------------------------------------------------------------------------
+
+
+async def _private_knowledge(db, owner=ALICE):
+    kb = await _add(db, KnowledgeBase(user_id=owner, name="Playbooks"))
+    skill = await _add(db, AgentSkill(user_id=owner, name="Runbook"))
+    prompt = await _add(db, Prompt(user_id=owner, name="Style", content="Be brief"))
+    return kb, skill, prompt
+
+
+async def test_sharing_an_agent_names_the_knowledge_bases_skills_and_prompts_it_lends(db):
+    """A shared agent reads what it attaches as its owner may, for everyone who
+    chats with it: the share confirmation names each private one, a
+    company-wide one reaching everyone already is not."""
+    kb, skill, prompt = await _private_knowledge(db)
+    company_kb = await _add(db, KnowledgeBase(user_id=ALICE, name="Handbook", is_company_managed=True))
+    agent = await _add(
+        db,
+        _agent(
+            knowledge_base_ids=[str(kb.id), str(company_kb.id)],
+            skill_ids=[str(skill.id)],
+            prompt_ids=[str(prompt.id)],
+        ),
+    )
+    result = await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]})
+    assert result["requires_confirmation"]
+    items = {i["resource"]["kind"]: i for i in result["items"]}
+    assert set(items) == {"knowledge_base", "skill", "prompt"}
+    assert items["knowledge_base"]["resource"]["name"] == "Playbooks"
+    assert items["knowledge_base"]["secret"]["kind"] == "documents"
+    assert items["skill"]["secret"]["kind"] == "instructions"
+    assert items["prompt"]["secret"]["kind"] == "instructions"
+    for item in items.values():
+        assert item["gained"]["people_count"] == 2
+        assert item["secret"]["is_yours"] is True
+        assert item["via"] == {"type": "agent", "id": str(agent.id), "name": "Helper"}
+        assert item["opt_outs"] == []
+
+
+async def test_a_co_editor_sharing_an_agent_is_told_whose_knowledge_base_it_lends(db):
+    """Bob may configure Alice's agent: re-sharing it lends Alice's knowledge base."""
+    kb = await _add(db, KnowledgeBase(user_id=ALICE, name="Playbooks"))
+    agent = await _add(
+        db,
+        _agent(
+            knowledge_base_ids=[str(kb.id)],
+            shared_user_ids=[str(BOB)],
+            shared_user_permissions={str(BOB): "config"},
+        ),
+    )
+    [item] = (await _preview(db, "agent", agent, {"shared_group_ids": [str(OTHERS)]}, actor=BOB))["items"]
+    assert item["resource"]["name"] == "Playbooks"
+    assert item["secret"]["holder_name"] == "Alice" and item["secret"]["is_yours"] is False
+    assert {g["name"] for g in item["gained"]["groups"]} == {"Others"} and item["gained"]["people_count"] == 1
+
+
+async def test_attaching_a_private_skill_to_a_shared_agent_is_announced(db):
+    _kb, skill, _prompt = await _private_knowledge(db)
+    agent = await _add(db, _agent(**_team()))
+    [item] = (await _preview(db, "agent", agent, {"skill_ids": [str(skill.id)]}))["items"]
+    assert item["resource"]["kind"] == "skill" and item["gained"]["people_count"] == 2
+
+
+async def test_the_preview_never_describes_a_knowledge_base_its_caller_cannot_see(db):
+    hidden = await _add(db, KnowledgeBase(user_id=BOB, name="Bob secret notes"))
+    agent = await _add(db, _agent(**_team()))
+    result = await _preview(db, "agent", agent, {"knowledge_base_ids": [str(hidden.id)]})
+    assert result["items"] == []
+    assert "Bob secret" not in repr(result)
+
+
+async def test_people_who_already_see_the_knowledge_base_are_not_told_again(db):
+    kb = await _add(db, KnowledgeBase(user_id=ALICE, name="Playbooks", **_team()))
+    agent = await _add(db, _agent(knowledge_base_ids=[str(kb.id)]))
+    result = await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]})
+    assert result["items"] == [] and not result["requires_confirmation"]
+
+
+async def test_sharing_a_knowledge_base_itself_does_not_list_it(db):
+    """A change to the knowledge base itself is what its writer sees: only what
+    it lends through agents attaching it is listed, never the change itself."""
+    kb, skill, prompt = await _private_knowledge(db)
+    for entity_type, entity in (("knowledge_base", kb), ("skill", skill), ("prompt", prompt)):
+        result = await _preview(db, entity_type, entity, {"shared_group_ids": [str(TEAM)]})
+        assert result["items"] == [], entity_type
+
+
+async def test_unsharing_an_agent_says_who_loses_its_knowledge_base(db):
+    kb = await _add(db, KnowledgeBase(user_id=ALICE, name="Playbooks"))
+    agent = await _add(db, _agent(knowledge_base_ids=[str(kb.id)], **_team()))
+    [item] = (await _preview(db, "agent", agent, {"shared_group_ids": []}))["items"]
+    assert item["resource"]["kind"] == "knowledge_base"
+    assert item["lost"]["people_count"] == 2 and item["gained"]["people_count"] == 0
+
+
+async def test_a_flow_s_skill_node_lends_the_skill_to_the_flow_audience(db):
+    skill = await _add(db, AgentSkill(user_id=ALICE, name="Runbook"))
+    node = {"id": "s", "kind": "capability.skill", "config": {"skill_ids": [str(skill.id)]}}
+    flow = await _add(db, Flow(user_id=ALICE, name="Digest", graph={"nodes": [node]}))
+    [item] = (await _preview(db, "flow", flow, {"shared_group_ids": [str(TEAM)]}))["items"]
+    assert item["resource"]["name"] == "Runbook" and item["gained"]["people_count"] == 2
+
+
+async def test_a_knowledge_base_the_assistant_searches_reaches_everyone(db):
+    kb = await _add(db, KnowledgeBase(user_id=ADMIN, name="Admin notes"))
+    config = await _add(db, GeneralAssistantConfig())
+    [item] = (
+        await _preview(db, "general_assistant", config, {"knowledge_base_ids": [str(kb.id)]}, actor=ADMIN, admin=True)
+    )["items"]
+    assert item["resource"]["name"] == "Admin notes" and item["gained"]["everyone"] is True
+
+
+async def test_a_knowledge_base_s_own_exposure_lists_the_agents_lending_it(db):
+    kb = await _add(db, KnowledgeBase(user_id=ALICE, name="Playbooks"))
+    await _add(db, _agent(knowledge_base_ids=[str(kb.id)], web_enabled=True, **_team()))
+    result = await ex.resource_exposure(db, "knowledge_base", kb, viewer_id=ALICE, viewer_is_admin=False)
+    [path] = result["paths"]
+    assert path["kind"] == "agent" and path["reasons"] == ["binding"]
+    assert path["lent"]["public_link"] is True and path["lent"]["people_count"] == 3

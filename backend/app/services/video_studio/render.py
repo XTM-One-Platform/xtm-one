@@ -105,7 +105,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -115,6 +115,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
+from app.llm import media_fallback
 from app.llm.identity import bind_llm_caller
 from app.models.user import User
 from app.models.video_studio import (
@@ -482,6 +483,9 @@ class _Media:
         self.music_path: str | None = None
         #: The file the music was read from: what the render records it played.
         self.music_file_id: object | None = None
+        #: A score's cue files, by source (``kind:ref``): where each was downloaded, and the file it was read from.
+        self.music_cue_paths: dict[str, str | None] = {}
+        self.music_cue_file_ids: dict[str, object | None] = {}
         self.notes: list[str] = []
         self.palette: dict = {}
         #: ``scene id -> (figures.FigureSource, the figure page's document)``: drawn once the timeline is planned.
@@ -492,6 +496,9 @@ class _Media:
         self.spoken: list[voice_check.SpokenSegment] = []
         #: What spoke them: what speaks a drifted take again (:func:`_retake_drifted`); ``None`` with no voice.
         self.speaker: voice_check.Speaker | None = None
+        #: ``(the speech fallback that narrated, the model that could not)`` when the whole narration was made on the
+        #: platform's speech fallback (#3020); ``None`` on the video's own model.
+        self.served_voice: tuple[str, str] | None = None
         #: The narrations as written (``voice.lines_of``) and the lexicon they are said with.
         self.lines: list[voice.Line] = []
         self.lexicon: Any = None
@@ -856,6 +863,19 @@ async def _read_references(spec, user: User, template_id: str | None) -> dict:
             found["music_file"] = await music_tracks.ready_file(db, source[1])
         elif source is not None and source[0] == "file":
             found["music_file"] = source[1]
+        if spec.music is not None and spec.music.scored:
+            # A score: each cue's file, by its source (``kind:ref``); a built-in track needs none.
+            cue_files: dict[str, object] = {}
+            for cue in spec.music.cues:
+                cue_source = cue.source
+                if cue_source is None or cue_source[0] == "track":
+                    continue
+                key = f"{cue_source[0]}:{cue_source[1]}"
+                if cue_source[0] == "music":
+                    cue_files[key] = await music_tracks.ready_file(db, cue_source[1])
+                else:
+                    cue_files[key] = cue_source[1]
+            found["music_cue_files"] = cue_files
     return found
 
 
@@ -1744,6 +1764,13 @@ async def _gather_media(
             media.notes.append("The music file is gone: rendered without music.")
         media.music_path = final
         media.music_file_id = refs["music_file"] if final else None
+    elif spec.music is not None and spec.music.scored:
+        for index, (key, file_id) in enumerate((refs.get("music_cue_files") or {}).items()):
+            final, _row = await _download_as(file_id, workdir / f"music-cue-{index}", ".mp3")
+            if final is None:
+                media.notes.append(f"A music cue's file is gone ({key.split(':')[0]}): that cue is silent.")
+            media.music_cue_paths[key] = final
+            media.music_cue_file_ids[key] = file_id if final else None
     elif spec.music is not None and spec.music.enabled and spec.music.source is None:
         media.notes.append("The music's AI track was never started (no music model): rendered without music.")
     # The music's beats, where the cuts and the builds land: the preview reads the same ones.
@@ -1770,8 +1797,11 @@ async def _gather_media(
             origin=origin,
         )
         media.speaker = speaker
-        for index, line in enumerate(lines):
-            kept = (keep or {}).get(line.scene_id)
+        fallen_to = None
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
             spoken = (
                 await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
@@ -1781,9 +1811,64 @@ async def _gather_media(
             )
             if spoken is None:
                 spoken = await voice_check.speak_checked(speaker, line, workdir=str(workdir))
+            if fallen_to is None and voice_check.model_unavailable(spoken):
+                # The narration model cannot serve (#3020): the WHOLE narration is made on the platform's speech
+                # fallback, so one render never mixes two voices; the lines spoken so far are spoken again.
+                fallen_to = await _narration_fallback(user.id, target)
+                if fallen_to is not None:
+                    speaker = voice_check.Speaker(
+                        fallen_to,
+                        spec.voiceover,
+                        refs["transcriber"],
+                        refs["unchecked_reason"],
+                        lexicon=media.lexicon,
+                        origin=origin,
+                    )
+                    media.speaker = speaker
+                    media.spoken.clear()
+                    media.plan.voices.clear()
+                    media.voice_paths.clear()
+                    media.served_voice = (fallen_to.model, target.model)
+                    media.notes.append(
+                        f"The narration was {media_fallback.served_note(fallen_to.model, target.model)}."
+                    )
+                    index = 0
+                    continue
             _place_narration(media, spoken, forced=forced)
-            await progress(6 + int(6 * (index + 1) / len(lines)), "Voice-over (spoken and heard back)")
+            index += 1
+            await progress(6 + int(6 * index / len(lines)), "Voice-over (spoken and heard back)")
+        # Every render and scene preview says the narration language pinned and what the accent check compared
+        # (issue #3087): read off the checks just recorded, under the speaker that actually spoke them.
+        from app.services.video_studio import quality
+
+        accent = await quality.accent_line(speaker.target, spec, media.lexicon)
+        if accent and accent not in media.notes:
+            media.notes.append(accent)
     return media
+
+
+async def _narration_fallback(user_id: object, failed: Any) -> Any:
+    """The ``router.SpeechTarget`` of the platform's speech fallback for a render whose narration model failed (#3020).
+
+    Its fallback voice, else the voice of the video mapped to its gender-preserving counterpart when the fallback
+    model lists it (``voice.resolve``'s map), else the model's own; ``None`` when no fallback serves.
+    """
+    async with async_session() as db:
+        found = await media_fallback.resolve_fallback(
+            db,
+            media_fallback.SPEECH,
+            user_id=user_id,
+            failed_model=failed.model,
+            failed_provider_id=getattr(failed.config, "id", None),
+        )
+    if found is None:
+        return None
+    choice, target = found
+    if not choice.voice and failed.voice:
+        mapped = voice.VOICE_COUNTERPARTS.get(str(failed.voice).casefold())
+        if mapped:
+            target = replace(target, replaces=(str(failed.voice), mapped))
+    return voice.detached(target)
 
 
 def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool) -> None:
@@ -1865,10 +1950,102 @@ def _voice_findings(
     return findings
 
 
-async def build_stem(plan, voice_paths: dict[str, str], workdir: Path) -> stitch.Stem | None:
-    """The voice stem of *plan*: each narration on its sample (``stitch.stitch``); ``None`` with none spoken."""
+def tail_findings(
+    stem: stitch.Stem | None,
+    *,
+    offset: float = 0.0,
+    span: tuple[float, float] | None = None,
+    scene_id: str | None = None,
+) -> list[render_checks.Finding]:
+    """A ``voice_segment`` failure (``data.cause`` ``tail``) for each high-band burst the stem still plays after a
+    narration's last word (#3088): a hiss, a breath or the next sentence's first sound, at its time in the MP4, refusing
+    the render like a narration that failed its check; and one (``data.cause`` ``cut_word``) for each narration whose
+    kept span stops inside its still-sounding last word (#3149), its cut measured or stated as a lower bound. A
+    preview grades its own scene's."""
+    findings: list[render_checks.Finding] = []
+    for placement in stem.placements if stem is not None else ():
+        if scene_id is not None and placement.scene_id != scene_id:
+            continue
+        for burst in placement.tail:
+            if span is not None and (burst.end < span[0] or burst.start > span[0] + span[1]):
+                continue
+            findings.append(
+                render_checks.Finding(
+                    render_checks.VOICE_SEGMENT,
+                    max(0.0, burst.start - offset),
+                    max(0.0, burst.end - offset),
+                    placement.scene_id,
+                    f"its narration ends with {burst.milliseconds} ms of hiss or sibilant {burst.over_db:.0f} dB over "
+                    "the floor after its last word, with no voice under it (a breath, or the next sentence's first "
+                    "sound)",
+                    render_checks.FAIL,
+                    {"cause": "tail", "ms": burst.milliseconds, "over_db": burst.over_db},
+                )
+            )
+        trim = placement.trim
+        if trim is None or not trim.cuts_word:
+            continue
+        # #3149: the kept span stops inside a still-sounding last word (its final "s", "t" or "k" dropped): a finding
+        # that refuses the render, never a facts line of the report.
+        start = placement.first / stem.rate
+        cut_at, word_ends = start + trim.kept_to, start + trim.kept_to + trim.cut_into_word_ms / 1000
+        if span is not None and (word_ends < span[0] or cut_at > span[0] + span[1]):
+            continue
+        measure = f"at least {trim.cut_into_word_ms} ms" if trim.cut_is_lower_bound else f"{trim.cut_into_word_ms} ms"
+        findings.append(
+            render_checks.Finding(
+                render_checks.VOICE_SEGMENT,
+                max(0.0, cut_at - offset),
+                max(0.0, word_ends - offset),
+                placement.scene_id,
+                f"its narration is cut {measure} inside its last word, which still sounds on the take (a final "
+                "consonant dropped)",
+                render_checks.FAIL,
+                {
+                    "cause": "cut_word",
+                    "ms": trim.cut_into_word_ms,
+                    "lower_bound": trim.cut_is_lower_bound,
+                },
+            )
+        )
+    return findings
+
+
+def narration_trims(stem: stitch.Stem | None, *, offset: float = 0.0, scene_id: str | None = None) -> list[dict]:
+    """What placing each narration kept of its take and what the tail gate heard after its last word (#3106), for
+    the quality report: ``narration_tail.Trim.as_dict`` with its scene and where it starts in the MP4 (*at*). A
+    preview reports its own scene's; a narration placed whole (its text unknown) has none."""
+    out: list[dict] = []
+    for placement in stem.placements if stem is not None else ():
+        if placement.trim is None or (scene_id is not None and placement.scene_id != scene_id):
+            continue
+        at = round(max(0.0, placement.first / stem.rate - offset), 3)
+        out.append({"scene_id": placement.scene_id, "at": at, **placement.trim.as_dict()})
+    return out
+
+
+async def build_stem(
+    plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
+) -> stitch.Stem | None:
+    """The voice stem of *plan*: each narration on its sample (``stitch.stitch``); ``None`` with none spoken.
+
+    With *media*, each take is kept to its own words (#3088): its text (``media.lines``) and the words its voice check
+    heard in the take placed (``SpokenSegment.heard_words``) go with it, never the take's file itself changed.
+    """
+    texts = {line.scene_id: line.text for line in media.lines} if media is not None else {}
+    words = {
+        s.scene_id: s.heard_words
+        for s in (media.spoken if media is not None else ())
+        if s.heard_words and voice_paths.get(s.scene_id) == s.path
+    }
     segments = [
-        stitch.Segment(scene_id, path, plan.narration_starts[scene_id])
+        stitch.Segment(
+            scene_id,
+            path,
+            plan.narration_starts[scene_id],
+            texts.get(scene_id),
+            tuple((str(w), float(a), float(b)) for w, a, b in words[scene_id]) if scene_id in words else None,
+        )
         for scene_id, path in voice_paths.items()
         if scene_id in plan.narration_starts
     ]
@@ -2024,6 +2201,8 @@ async def check_render(
         """The narrations' findings and the voice-over heard back off the MP4 as *stem* lays it."""
         checks = render_checks.Checks(voice=[spoken.summary() for spoken in media.spoken])
         checks.findings.extend(_voice_findings(media, plan, offset=offset, span=span, scene_id=scene_id))
+        checks.findings.extend(tail_findings(stem, offset=offset, span=span, scene_id=scene_id))
+        checks.narrations = narration_trims(stem, offset=offset, scene_id=scene_id)
         texts = {line.scene_id: line.text for line in media.lines}
         heard = {s.scene_id: s.heard_words for s in media.spoken if s.heard_words and s.scene_id in media.voice_paths}
         spoken_by = {s.scene_id: s for s in media.spoken}
@@ -2138,7 +2317,7 @@ async def check_render(
             logger.info("Video render %s: the frozen-picture watch's place taken back from the store", render_id)
         checkpoint = frame_freeze.Checkpoint(
             place,
-            f"{watch_key}|{fps}|{size[0]}x{size[1]}|{offset}",
+            frame_freeze.checkpoint_key(watch_key, fps=fps, size=size, offset=offset),
             functools.partial(render_segments.keep_check_place, render_id) if render_id is not None else None,
         )
     try:
@@ -2189,6 +2368,18 @@ async def check_render(
             checks.notes.append(
                 f"The take frames were not read at the render's {render_fps:g} fps ({format_exception_message(exc)[:160]})."
             )
+    if any(f.kind == render_checks.DOUBLE_IMAGE and not f.data.get("cause") for f in checks.findings):
+        try:
+            # Each double image said with its cause, the source take or the drawing path (issue #3105).
+            from app.services.video_studio import double_take
+
+            checks.findings = await double_take.attribute_causes(
+                checks.findings, plan.document, sources=media.assets.sources, offset=offset
+            )
+        except (LeaseLostError, compositor.RenderCancelledError):
+            raise
+        except Exception as exc:  # a cause that cannot be read leaves the finding as it was
+            logger.warning("Double image cause of %s not read: %s", final_path, format_exception_message(exc))
     if scene_id and render_fps and render_fps > fps:
         try:
             # The take frames the whole render's watch reads, through its static chrome watch: a flicker the
@@ -3982,7 +4173,7 @@ async def _run_render(
                 stage=None,
             )
             return JobOutcome("done")
-        stem = await build_stem(plan, media.voice_paths, workdir)
+        stem = await build_stem(plan, media.voice_paths, workdir, media)
         drawn = (frame_range[1] - frame_range[0]) if frame_range else plan.document["frames"]
         # As many pages as the CPUs and the memory hold, each with the screen inserts it draws at once,
         # laid out in the room its supervisor read on this worker as it launched it - never in
@@ -4256,8 +4447,37 @@ async def _run_render(
                 )
             music = None
             played_bed = None
+            played_record = None
             loop_at = None
-            bed = music_tracks.Bed.of(spec.music, plan.duration, plan.cues())
+            score = music_tracks.ScoreBed.of(
+                spec.music,
+                plan.duration,
+                {str(s.get("id")): float(s["start"]) for s in plan.document.get("scenes") or [] if s.get("id")},
+            )
+            bed = None if score is not None else music_tracks.Bed.of(spec.music, plan.duration, plan.cues())
+            if score is not None and spec.music is not None:
+                await progress(90, "Preparing the score")
+                bed_path = str(workdir / "bed.wav")
+                keys = [f"{cue.kind}:{cue.ref}" for cue in score.cues]
+                try:
+                    media.notes.extend(
+                        await music_tracks.make_score_bed(
+                            score,
+                            bed_path,
+                            source_paths=[media.music_cue_paths.get(key) for key in keys],
+                            file_ids=[media.music_cue_file_ids.get(key) for key in keys],
+                            workdir=workdir,
+                        )
+                    )
+                    windows = plan.duck_windows(voiced=set(media.voice_paths)) if spec.music.ducking else []
+                    music = encoder.MusicTrack(
+                        bed_path, spec.music.volume, spec.music.duck_db if spec.music.ducking else 0.0, tuple(windows)
+                    )
+                    played_record = music_tracks.score_record(
+                        score, [media.music_cue_file_ids.get(key) for key in keys]
+                    )
+                except encoder.EncoderError as exc:
+                    media.notes.append(f"The score could not be prepared ({format_exception_message(exc)[:200]}).")
             if bed is not None and (bed.kind == "track" or media.music_path):
                 await progress(90, "Preparing the music")
                 bed_path = str(workdir / "bed.wav")
@@ -4294,7 +4514,7 @@ async def _run_render(
             # the same frames, so the MP4 heard and kept plays the new take.
             async with _stage(render_id, "retake", report, timings):
                 await progress(93, "Mixing the sound again with the narration spoken again")
-                laid = await build_stem(plan, media.voice_paths, workdir)
+                laid = await build_stem(plan, media.voice_paths, workdir, media)
                 await encoder.mix_audio(
                     out_path=audio_path,
                     duration=plan.duration,
@@ -4821,6 +5041,11 @@ async def _run_render(
                 "encoded_as": encoded_as,
             }
             media.notes.extend(voice_recheck.fallback_notes(played["fallbacks"]))
+        if media.served_voice is not None and played is not None:
+            # The model that actually narrated (#3020), informative: no re-render follows from it. A scene preview
+            # says it in its notes alone.
+            served, unavailable = media.served_voice
+            played["speech_served_by"] = {"model": served, "fallback_from": unavailable}
         kept_until = None
         if checks_failed and played is not None:
             # Failed at a check stage after its drawing: its frames stay for the next render of the revision.
@@ -4841,7 +5066,7 @@ async def _run_render(
             # A scene preview is a check of one scene, never what the video plays: it has no chapters.
             "chapters": timeline.chapters(spec, plan.document, media.scene_names) if times is None else None,
             "notes": (media.notes + plan.notes)[:40] or None,
-            "music": music_tracks.played_record(played_bed, media.music_file_id),
+            "music": played_record or music_tracks.played_record(played_bed, media.music_file_id),
             # What it drew, kept in its video's media index while it is ready.
             "asset_refs": asset_refs(source),
             "measured": measured,

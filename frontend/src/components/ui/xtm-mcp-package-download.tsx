@@ -80,43 +80,37 @@ interface XtmMcpPackageDownloadProps {
   compact?: boolean;
 }
 
-export function XtmMcpPackageDownload({
-  apiKeyCount,
-  disabled = false,
-  compact = false,
-}: XtmMcpPackageDownloadProps) {
-  const { t_i18n } = useFormatter();
-  const { toast } = useToast();
-  const platformName = usePlatformName();
-  const [includeKey, setIncludeKey] = useState(true);
-  const [pending, setPending] = useState<XtmMcpPackageFormat | null>(null);
-  // Which format the target picker is choosing for; null means it is closed.
-  const [picking, setPicking] = useState<XtmMcpPackageFormat | null>(null);
-  // "Other clients": Codex/Cursor install by editing a file, so they get a
-  // fragment to merge rather than a package to download.
-  const [otherOpen, setOtherOpen] = useState(false);
-  const [otherTarget, setOtherTarget] = useState("xtm");
-  const [snippet, setSnippet] = useState<XtmMcpSnippet | null>(null);
-  const [snippetLoading, setSnippetLoading] = useState<string | null>(null);
-  const [snippetCopied, setSnippetCopied] = useState(false);
+export interface McpPackageTarget {
+  key: string;
+  label: string;
+  provider?: string;
+  toolCount?: number;
+}
 
+/**
+ * The servers a package can install, i.e. the ones a client could reach now.
+ *
+ * One package installs one server, so a download needs a target. Only live
+ * servers are offered: a disabled XTM server answers 403 and an unregistered
+ * bridge 404, so a package for either would be an installer for nothing.
+ * There is deliberately no "all of them" entry: a client loads every tool of
+ * every server it connects to, and the four together are far past the point
+ * where tool selection degrades. Installing two packages stays the user's call.
+ *
+ * Every surface that offers the download decides whether to show it from
+ * this list, not from one server's toggle: a connected OpenCTI, OpenAEV or
+ * OpenCRQ is installable with the platform tools server switched off.
+ */
+export function useMcpPackageTargets(): McpPackageTarget[] {
+  const platformName = usePlatformName();
   const {
     enabled: platformMcpEnabled,
     servers,
     xtmServer,
   } = usePlatformMCPServerList();
 
-  /**
-   * One package installs one server, so a download needs a target.
-   *
-   * Only live servers are offered: an unregistered bridge answers 404, and a
-   * package for it would be an installer for nothing. There is deliberately
-   * no "all of them" entry — a client loads every tool of every server it
-   * connects to, and the four together are far past the point where tool
-   * selection degrades. Installing two packages stays the user's call.
-   */
-  const targets = useMemo(() => {
-    const out: { key: string; label: string; provider?: string; toolCount?: number }[] = [];
+  return useMemo(() => {
+    const out: McpPackageTarget[] = [];
     if (xtmServer?.enabled) {
       out.push({ key: "xtm", label: platformName || "XTM One" });
     }
@@ -129,6 +123,28 @@ export function XtmMcpPackageDownload({
     }
     return out;
   }, [xtmServer, platformMcpEnabled, servers, platformName]);
+}
+
+export function XtmMcpPackageDownload({
+  apiKeyCount,
+  disabled = false,
+  compact = false,
+}: XtmMcpPackageDownloadProps) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const [includeKey, setIncludeKey] = useState(true);
+  const [pending, setPending] = useState<XtmMcpPackageFormat | null>(null);
+  // Which format the target picker is choosing for; null means it is closed.
+  const [picking, setPicking] = useState<XtmMcpPackageFormat | null>(null);
+  // "Other clients": Codex/Cursor install by editing a file, so they get a
+  // fragment to merge rather than a package to download.
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [otherTarget, setOtherTarget] = useState("xtm");
+  const [snippet, setSnippet] = useState<XtmMcpSnippet | null>(null);
+  const [snippetLoading, setSnippetLoading] = useState<string | null>(null);
+  const [snippetCopied, setSnippetCopied] = useState(false);
+
+  const targets = useMcpPackageTargets();
 
   const options: PackageOption[] = [
     {

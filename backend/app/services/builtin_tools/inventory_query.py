@@ -216,13 +216,24 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             ),
         )()
 
-    async def _aggregate(entity: str = "assets", group_by: str = "category", query: str = "", **filters: Any) -> str:
+    async def _aggregate(
+        entity: str = "assets",
+        group_by: str = "category",
+        query: str = "",
+        unseen_for_days: int | None = None,
+        status: list[str] | None = None,
+        **filters: Any,
+    ) -> str:
         from app.services import organization_inventory_query as q
 
         known = {k: v for k, v in filters.items() if k in _ASSET_FILTERS}
+        if status:
+            known["status"] = status
         return await _run(
             "Counts",
-            lambda db, org: q.aggregate_inventory(db, org, entity=entity, group_by=group_by, query=query, **known),
+            lambda db, org: q.aggregate_inventory(
+                db, org, entity=entity, group_by=group_by, query=query, unseen_for_days=unseen_for_days, **known
+            ),
         )()
 
     async def _groups(query: str = "", offset: int = 0, limit: int = 0) -> str:
@@ -306,7 +317,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             "through an SBOM dependency (via names what they run), with the asset filters; rows carry criticality "
             "and primary assets. Use it for 'who is affected by'.",
             {
-                "product": {"type": "string", "description": "Product (or give cpe)."},
+                "product": {"type": "string", "description": "Product name or software id (or give cpe)."},
                 "vendor": {"type": "string", "description": "Vendor."},
                 "cpe": {"type": "string", "description": "Product CPE 2.3."},
                 "version": {"type": "string", "description": "Exact version."},
@@ -324,12 +335,14 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             AGGREGATE_INVENTORY,
             _aggregate,
             "Count assets or software per value of one field (assets: category, subcategory, criticality, "
-            "internet_facing, os_family, environment, owner, source; software: software_type, vendor, origin, "
-            "cpe_state), with the asset filters.",
+            "internet_facing, os_family, environment, owner, status, source, last_seen_age; software: "
+            "software_type, vendor, origin, cpe_state). source buckets overlap; total counts distinct assets.",
             {
                 "entity": {"type": "string", "enum": ["assets", "software"]},
                 "group_by": {"type": "string", "description": "Field to count by."},
                 "query": {"type": "string", "description": "Text to match first."},
+                "unseen_for_days": {"type": "integer", "description": "Unseen by any source for N days."},
+                "status": _LIST,
                 **_ASSET_FILTERS,
             },
             ["group_by"],
@@ -351,7 +364,8 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             LIST_INVENTORY_CHANGES,
             _changes,
-            "The inventory change log, newest first: what was created, updated or deleted, by whom, when.",
+            "The inventory change log, newest first: what was created, updated or deleted, by whom, when. "
+            "A record row's entity_id is a source record id; asset_id and asset_name name its merged asset.",
             {
                 "since": {"type": "string", "description": "ISO date or time."},
                 "before_id": {"type": "integer", "description": "Next page: the last change id read."},

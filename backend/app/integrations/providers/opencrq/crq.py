@@ -23,14 +23,18 @@ from typing import Any, NamedTuple
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import (
+    NO_COVERED_TECHNIQUE_HINT,
+    OFFSET_PROP,
     TENANT_PROP,
     _client,
     _fmt_amount,
     _fmt_rate,
     _fmt_usd,
     _grc_link,
+    _no_covered_technique,
     _one_line,
     _organization_scope,
+    _page,
     _quarantined,
     _resolve_tenant,
     _trpc,
@@ -45,6 +49,9 @@ _MAX_ITERATIONS = 2000
 _DECLARED_CRITICALITIES = ("low", "medium", "high", "very_high")
 _UNKNOWN_EXPOSURE_COUNTS_AS = ("internal", "internet_facing")
 _TEF_MODES = ("manual", "auto")
+#: Rows of a what-if page: the default and the most a call may ask for.
+_WHAT_IF_PAGE = 25
+_WHAT_IF_PAGE_MAX = 100
 
 _ESTIMATE_ACTIONS = ["set", "clear", "revert"]
 
@@ -301,6 +308,8 @@ def _fmt_run(run: dict) -> str:
             f"  Techniques: {run.get('coveredTechniqueCount', 0)} covered "
             f"of {run['techniqueCount']}"
         )
+        if _no_covered_technique(run):
+            lines.append(f"  Coverage: {NO_COVERED_TECHNIQUE_HINT}")
     return "\n".join(lines)
 
 
@@ -480,7 +489,11 @@ def register(
         return "\n".join(lines)
 
     async def get_opencrq_crq_what_if(
-        risk_scenario_id: str = "", tenant_id: str = ""
+        risk_scenario_id: str = "",
+        tenant_id: str = "",
+        offset: int = 0,
+        limit: int = _WHAT_IF_PAGE,
+        control_id: str = "",
     ) -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
@@ -514,15 +527,26 @@ def register(
                 "list control capabilities", tenant_id=tenant, client=client,
             )
         # Without the names the rows still stand on their capability ids.
+        known = [] if names_err else capabilities or []
         names = {
             c.get("id"): f"{_one_line(c.get('externalId'), 40)} {_one_line(c.get('name'), 200)}"
-            for c in ([] if names_err else capabilities or [])
+            for c in known
         }
         results = sorted(
             results, key=lambda r: r.get("aleReductionMean") or 0, reverse=True
         )
+        total = len(results)
+        if control_id:
+            wanted = {control_id} | {c.get("id") for c in known if c.get("externalId") == control_id}
+            results = [r for r in results if r.get("controlId") in wanted]
+            if not results:
+                return f"No what-if row for control {_one_line(control_id, 80)} among the {total} rows."
+        size = min(max(int(limit or _WHAT_IF_PAGE), 1), _WHAT_IF_PAGE_MAX)
+        shown, more = _page(results, max(int(offset or 0), 0), size)
+        if not shown:
+            return more
         lines = []
-        for r in results[:25]:
+        for r in shown:
             moves = ", ".join(
                 f"{axis} {r.get(f'current{axis.capitalize()}')} -> "
                 f"{r.get(f'upgraded{axis.capitalize()}')}"
@@ -543,10 +567,10 @@ def register(
                 + (f" [no gain: {_one_line(r['zeroReason'], 120)}]" if r.get("zeroReason") else "")
             )
         return _quarantined(
-            f"Control upgrade what-if results ({len(results)}, largest ALE reduction first):",
+            f"Control upgrade what-if results ({total}, largest ALE reduction first):",
             "\n".join(lines),
             "CRQ what-if results (control capability names)",
-            f"... and {len(results) - 25} more." if len(results) > 25 else "",
+            more,
         )
 
     async def get_opencrq_tef_input(
@@ -1136,7 +1160,22 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {**_scenario_prop, **TENANT_PROP},
+                "properties": {
+                    **_scenario_prop,
+                    **OFFSET_PROP,
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _WHAT_IF_PAGE_MAX,
+                        "default": _WHAT_IF_PAGE,
+                        "description": "Rows shown per page.",
+                    },
+                    "control_id": {
+                        "type": "string",
+                        "description": "Only this control (capability id or external id), whatever its rank.",
+                    },
+                    **TENANT_PROP,
+                },
                 "required": ["risk_scenario_id"],
             },
             source=_SOURCE,

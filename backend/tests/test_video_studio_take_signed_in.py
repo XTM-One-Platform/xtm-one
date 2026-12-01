@@ -113,7 +113,7 @@ class _Browser:
         self.page = page
         self.memo: dict = {}
         self.session_restore = None
-        self.context = SimpleNamespace(add_init_script=_init_script, new_cdp_session=self._cdp)
+        self.context = SimpleNamespace(add_init_script=_init_script, new_cdp_session=self._cdp, on=lambda *_args: None)
 
     async def _cdp(self, _page) -> _Cdp:
         return _Cdp(self.page)

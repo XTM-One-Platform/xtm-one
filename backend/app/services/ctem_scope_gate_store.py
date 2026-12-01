@@ -23,12 +23,15 @@ signal that opened a case (``case_opened``) is never moved back. Design:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -45,6 +48,8 @@ logger = logging.getLogger(__name__)
 GATED_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist", "discarded")
 #: The ``reason_code`` of a signal a person dismissed (#1505): the gate leaves it alone until it is restored.
 DISMISSED_CODE = "dismissed_by_user"
+#: The states a new sighting of a known signal decides again (#1505 unmatched, #2581 watchlist).
+RE_DECIDED_ON_SIGHTING: tuple[str, ...] = ("to_validate", "watchlist")
 #: What a person may do to signals from the Signals page (#1505).
 TRIAGE_ACTIONS: tuple[str, ...] = ("dismiss", "restore", "recheck")
 #: Signals one bulk evaluation reads at most.
@@ -57,6 +62,29 @@ _RATIO_CRITICALITY: tuple[tuple[float, str], ...] = ((1.0, "critical"), (0.5, "h
 #: Where one session keeps the link index and OpenCRQ reads of the per-signal path (#1591 S3), and for how long.
 _READ_CACHE_KEY = "ctem_scope_gate_reads"
 READ_CACHE_SECONDS = 300.0
+#: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
+#: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
+_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"})
+#: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
+_SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
+    "ctem_scope_gate_shared_reads", default=None
+)
+
+
+@contextmanager
+def shared_reads() -> Iterator[None]:
+    """Share the per-organization reads of the gate across every session opened inside the block.
+
+    A caller that records many signals, each in its own session (the purge resync, one
+    ``note_event`` per entity), otherwise rebuilds the software profile, the link index and the
+    OpenCRQ read for every signal: seconds each on a large store, which no concurrency hides
+    (#3139 reopen). Values stay fresh for :data:`READ_CACHE_SECONDS`, as in one session.
+    """
+    token = _SHARED_READS.set({})
+    try:
+        yield
+    finally:
+        _SHARED_READS.reset(token)
 
 
 def facts_of(row: CtemSignal) -> gate.SignalFacts:
@@ -276,8 +304,10 @@ async def _supporting_index(db: AsyncSession, organization_id: uuid.UUID, key: s
         return ctem_primary_assets.PrimaryAssetIndex()
 
 
-async def _reach_inputs(db: AsyncSession, row: CtemSignal) -> tuple[list[str], list[str]]:
-    """The software references and subject keys the gate followed for *row*.
+async def _reach_inputs(db: AsyncSession, row: CtemSignal) -> tuple[list[str], list[str], bool]:
+    """The software references and subject keys the gate followed for *row*, and whether the keys alone reach.
+
+    The third value (#2701) holds when the evidence named the assets (``reconcile.scope``).
 
     Read from its decision record (UX r2 B4 on #1995: no profile read on the trace's
     path); a record without them (older than #1591 S3) resolves them again.
@@ -291,10 +321,12 @@ async def _reach_inputs(db: AsyncSession, row: CtemSignal) -> tuple[list[str], l
     ):
         products = reconcile.get("products") if isinstance(reconcile.get("products"), list) else []
         refs = [str(r) for r in dict.fromkeys([*reconcile["software_refs"], *products]) if r]
-        return refs, [str(k) for k in reconcile["keys"] if k]
+        keys_only = reconcile.get("scope") == gate.EVIDENCE_ASSETS_SCOPE
+        return refs, [str(k) for k in reconcile["keys"] if k], keys_only
     profile = await _profile(db, row.organization_id)
     resolution = gate.resolve(profile, facts_of(row), None)
-    return list(dict.fromkeys([*resolution.software_refs, *resolution.products])), list(resolution.keys)
+    refs = list(dict.fromkeys([*resolution.software_refs, *resolution.products]))
+    return refs, list(resolution.keys), resolution.scope == gate.EVIDENCE_ASSETS_SCOPE
 
 
 async def _supporting_rows(db: AsyncSession, row: CtemSignal, key: str) -> tuple[list[dict[str, Any]], bool]:
@@ -311,9 +343,11 @@ async def _supporting_rows(db: AsyncSession, row: CtemSignal, key: str) -> tuple
     hit = _supporting_cached(cache_key)
     if hit is not None:
         return hit
-    refs, keys = await _reach_inputs(db, row)
+    refs, keys, keys_only = await _reach_inputs(db, row)
     index = await _supporting_index(db, row.organization_id, key, refs)
-    rows = index.supporting(refs, keys, key)
+    # #3198: on a threat path a one-word label never supports a multi-word title by one of its words.
+    threat = row.trigger_path in gate.THREAT_PATHS
+    rows = index.supporting(refs, keys, key, keys_only=keys_only, titles_by_word=not threat)
     truncated = bool(index.truncated)
     _supporting_keep(cache_key, rows, truncated)
     return rows, truncated
@@ -388,23 +422,101 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     return owner
 
 
-async def _session_cached(db: AsyncSession, key: tuple[Any, ...], load: Callable[[], Awaitable[Any]]) -> Any:
+async def _session_cached(
+    db: AsyncSession,
+    key: tuple[Any, ...],
+    load: Callable[[], Awaitable[Any]],
+    *,
+    keep: Callable[[Any], bool] | None = None,
+) -> Any:
     """*load* answered once per session and *key* for :data:`READ_CACHE_SECONDS` (#1591 S3 review).
 
     A listener records many signals in one session (``record_matches`` loops up
     to 2000 matches): the link index and the OpenCRQ read are built once for the
     pass, not once per signal. A session without ``info`` (a test double) loads
-    every time.
+    every time. *keep* False on a loaded value leaves it out of the cache (#2542:
+    a failed OpenCTI read is never reused), so the next call loads again.
     """
     hit = _session_hit(db, key)
     if hit is not None:
         return hit
     now = time.monotonic()
     value = await load()
+    if keep is not None and not keep(value):
+        return value
+    _session_put(db, key, value, now)
+    return value
+
+
+def _session_put(db: AsyncSession, key: tuple[Any, ...], value: Any, at: float | None = None) -> None:
+    """Hold *value* for *key* in this session's read cache (nothing on a session without ``info``)."""
+    stamped = (time.monotonic() if at is None else at, value)
     info = getattr(db, "info", None)
     if isinstance(info, dict):
-        info.setdefault(_READ_CACHE_KEY, {})[key] = (now, value)
-    return value
+        info.setdefault(_READ_CACHE_KEY, {})[key] = stamped
+    shared = _SHARED_READS.get()
+    if shared is not None and key and key[0] in _SHAREABLE_READS and _shareable(key, value):
+        shared[key] = stamped
+
+
+def _shareable(key: tuple[Any, ...], value: Any) -> bool:
+    """Whether *value* may serve every session of the bulk caller (#3139 review): never a failed read.
+
+    An unreadable link index (:func:`_primary_assets` answers an empty one, ``loaded`` false) or an
+    OpenCRQ read that did not answer (``connected`` false) stays in its own session, as before
+    :func:`shared_reads`: one transient failure must not decide every entity of the resync.
+    """
+    if key[0] == "links":
+        return bool(getattr(value, "loaded", True))
+    if key[0] == "scenarios":
+        return bool(getattr(value, "connected", True))
+    return True
+
+
+def _read_ok(value: Any) -> bool:
+    """#2542: an OpenCTI software read ``(found, how)`` that answered; only those are cached."""
+    return isinstance(value, tuple) and len(value) == 2 and value[1] == gate.LOOKUP_READ
+
+
+async def _software_read(
+    db: AsyncSession,
+    key: tuple[Any, ...],
+    load: Callable[[], Awaitable[Any]],
+    *,
+    reuse_failure: bool = False,
+) -> tuple[Any, str]:
+    """An OpenCTI software read through the session cache (#2542).
+
+    A read that answered is cached for the pass; one that failed is not (the next
+    signal of the same threat or CVE list reads again), and is kept apart under
+    ``("failed", *key)`` so a ``remote=False`` decision of this pass says why it
+    was not read instead of "not read". *reuse_failure* True (the bulk prefetch,
+    :func:`prepare_cve_reads`) answers that failure instead of reading again, so a
+    slow OpenCTI costs one timeout per key and pass, not one per signal (#2548 review).
+    """
+    if reuse_failure:
+        failed = _session_hit(db, ("failed", *key))
+        if isinstance(failed, tuple):
+            return failed[0], str(failed[1])
+    found, how = await _session_cached(db, key, load, keep=_read_ok)
+    if how != gate.LOOKUP_READ:
+        _session_put(db, ("failed", *key), (found, how))
+    return found, how
+
+
+def _forget_failures(db: AsyncSession) -> None:
+    """Drop the OpenCTI read failures this session met, so a new bulk prefetch reads them again (#2542)."""
+    info = getattr(db, "info", None)
+    cache = info.get(_READ_CACHE_KEY) if isinstance(info, dict) else None
+    if isinstance(cache, dict):
+        for key in [key for key in cache if key and key[0] == "failed"]:
+            del cache[key]
+
+
+def _software_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
+    """What this session read for *key*: the cached answer, else the failure it met, else ``None``."""
+    hit = _session_hit(db, key)
+    return hit if hit is not None else _session_hit(db, ("failed", *key))
 
 
 def _session_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
@@ -412,6 +524,10 @@ def _session_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
     info = getattr(db, "info", None)
     cache = info.get(_READ_CACHE_KEY) if isinstance(info, dict) else None
     hit = cache.get(key) if isinstance(cache, dict) else None
+    if hit is None and key and key[0] in _SHAREABLE_READS:
+        # #3139 reopen: another session of the same bulk caller may have read it already.
+        shared = _SHARED_READS.get()
+        hit = shared.get(key) if shared is not None else None
     if hit is not None and time.monotonic() - hit[0] < READ_CACHE_SECONDS:
         return hit[1]
     return None
@@ -454,6 +570,8 @@ async def _with_cve_software(
     primary_assets: Any,
     *,
     remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
 ) -> gate.SignalFacts:
     """*facts* with the software OpenCTI relates to the CVEs the signal names (#2171).
 
@@ -462,15 +580,18 @@ async def _with_cve_software(
     owner's, as :func:`_scenarios_for`), once per session and CVE list. Never raises.
     *remote* False reads nothing, remote or local: only what this session already
     read (:func:`prepare_cve_reads`) is used, else *facts* are answered unchanged.
+    *release* True (the bulk prefetch, no savepoint open) hands the pooled
+    connection back during the OpenCTI call; the record-time gate never does (#2516).
+    *reuse_failure* as :func:`_software_read`.
     """
     from app.services import ctem_cve_software
 
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or gate.resolve(profile, facts, primary_assets).resolved:
+    if not cves or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
-        hit = _session_hit(db, ("cve_software", scenario_reader(row, fallback), tuple(cves)))
+        hit = _software_hit(db, ("cve_software", scenario_reader(row, fallback), tuple(cves)))
         if hit is None:
             return facts
         found, how = hit
@@ -479,13 +600,338 @@ async def _with_cve_software(
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
         reader = scenario_reader(row, fallback)
-        found, how = await _session_cached(
-            db, ("cve_software", reader, tuple(cves)), lambda: ctem_cve_software.cve_software(db, reader, cves)
+        found, how = await _software_read(
+            db,
+            ("cve_software", reader, tuple(cves)),
+            lambda: ctem_cve_software.cve_software(db, reader, cves, release=release),
+            reuse_failure=reuse_failure,
         )
     except Exception:
         logger.warning("CTEM scope gate: CVE software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
     return replace(facts, cve_software=tuple(found), cve_lookup=how)
+
+
+#: #2523: the OpenCTI types a threat signal is recorded from; the pure gate owns them since #2542.
+THREAT_STIX_TYPES = gate.THREAT_STIX_TYPES
+threat_opencti_id = gate.threat_opencti_id
+
+
+async def _with_threat_software(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    profile: Any,
+    primary_assets: Any,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """*facts* with the software OpenCTI says the threat targets or uses (#2523).
+
+    Read only for an OpenCTI threat (:func:`threat_opencti_id`) that resolves to
+    nothing on its evidence alone, with the recorder's own OpenCTI access, once
+    per session, reader and threat id. Never raises. *remote*, *release* and
+    *reuse_failure* as :func:`_with_cve_software`.
+    """
+    from app.services import ctem_cve_software, ctem_threat_software
+
+    threat_id = threat_opencti_id(facts)
+    if not threat_id or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
+        return facts
+    if not remote:
+        fallback = _session_hit(db, ("fallback_reader",))
+        hit = _software_hit(db, ("threat_software", scenario_reader(row, fallback), threat_id))
+        if hit is None:
+            return facts
+        found, how = hit
+        return replace(facts, threat_software=tuple(found), threat_lookup=how)
+    try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        reader = scenario_reader(row, fallback)
+        found, how = await _software_read(
+            db,
+            ("threat_software", reader, threat_id),
+            lambda: ctem_threat_software.threat_software(db, reader, threat_id, release=release),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:
+        logger.warning("CTEM scope gate: threat software not read for %s", getattr(row, "id", "?"), exc_info=True)
+        found, how = (), ctem_cve_software.LOOKUP_FAILED
+    return replace(facts, threat_software=tuple(found), threat_lookup=how)
+
+
+async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> gate.Resolution:
+    """:func:`ctem_scope_gate.resolve` in a worker thread (#3164).
+
+    The resolve is pure and CPU-bound: matching a signal's software references against a
+    large profile and inventory index held the web event loop 2.5 s and more per call while
+    the signal inbox pass ran (ctem.one e45ec92, loop watchdog), and every concurrent read
+    (cases list, case detail, posture) stalled with it. The thread hands the loop back.
+    """
+    return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+
+
+async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
+    """#2829: the CVEs whose fixed version OpenCTI is read for, ``[]`` when none is needed.
+
+    Only a version-checked signal (``new_vulnerability``) naming a CVE, whose evidence carries
+    no fixed version, and that reached inventory software with no running version proven: the
+    fix is the only bound a versionless reference (``Firefox``, ``7-Zip``) is checked on (#2747).
+    """
+    if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
+        return []
+    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
+        return []
+    return cves
+
+
+async def _with_cve_fixes(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    profile: Any,
+    primary_assets: Any,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """*facts* with the fixed versions OpenCTI holds on the signal's CVEs (#2829).
+
+    The Software that ``remediates`` each CVE, else a Course of Action naming a version,
+    read only when :func:`_needs_fixes` says so, with the recorder's own OpenCTI access,
+    once per session, reader and CVE list. Never raises. *remote*, *release* and
+    *reuse_failure* as :func:`_with_cve_software`.
+    """
+    from app.services import ctem_cve_software
+
+    cves = await _needs_fixes(profile, facts, primary_assets)
+    if not cves:
+        return facts
+
+    def fixed(found: Any, how: str) -> gate.SignalFacts:
+        versions, source = found if isinstance(found, tuple) and len(found) == 2 else ((), "")
+        return replace(
+            facts,
+            cve_fixes=tuple(str(v) for v in versions or ()),
+            cve_fix_source=str(source or "") if versions else "",
+            fix_lookup=how,
+        )
+
+    if not remote:
+        fallback = _session_hit(db, ("fallback_reader",))
+        hit = _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(cves)))
+        return facts if hit is None else fixed(*hit)
+    try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        reader = scenario_reader(row, fallback)
+        found, how = await _software_read(
+            db,
+            ("cve_fixes", reader, tuple(cves)),
+            lambda: ctem_cve_software.cve_fixes(db, reader, cves, release=release),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:
+        logger.warning("CTEM scope gate: CVE fixes not read for %s", getattr(row, "id", "?"), exc_info=True)
+        found, how = ((), ""), ctem_cve_software.LOOKUP_FAILED
+    return fixed(found, how)
+
+
+def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
+    """#2631: the CVEs whose scores OpenCTI is read for: a minimum set and a score missing from the evidence."""
+    policy = getattr(profile, "prioritization_policy", None)
+    if policy is None or (policy.cvss_min is None and policy.epss_min is None):
+        return []
+    if gate.scores_in_evidence(facts.evidence):
+        return []
+    return gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
+async def _with_cve_scores(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    profile: Any,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """*facts* with the CVSS, EPSS and KEV OpenCTI holds on the signal's CVEs (#2631).
+
+    Read only when the policy sets a score minimum and the evidence lacks a score,
+    with the recorder's own OpenCTI access, once per session, reader and CVE list.
+    Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
+    """
+    from app.services import ctem_cve_software
+
+    cves = _needs_scores(profile, facts)
+    if not cves:
+        return facts
+
+    def scored(found: Any, how: str) -> gate.SignalFacts:
+        cvss, epss, kev = found if isinstance(found, tuple) and len(found) == 3 else (None, None, False)
+        return replace(
+            facts,
+            cve_cvss=cvss,
+            cve_epss=epss,
+            cve_kev=bool(kev),
+            cve_cvss_source="opencti",
+            cve_epss_source="opencti",
+            score_lookup=how,
+        )
+
+    if not remote:
+        fallback = _session_hit(db, ("fallback_reader",))
+        reader = scenario_reader(row, fallback)
+        hit = _software_hit(db, ("cve_scores", reader, tuple(cves)))
+        if hit is None:
+            return facts
+        out = scored(*hit)
+        if not _scores_missing(profile, out):
+            return out
+        crq = _software_hit(db, ("opencrq_scores", reader, tuple(cves)))
+        return out if crq is None else with_opencrq_scores(out, *crq)
+    try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        reader = scenario_reader(row, fallback)
+        found, how = await _software_read(
+            db,
+            ("cve_scores", reader, tuple(cves)),
+            lambda: ctem_cve_software.cve_scores(db, reader, cves, release=release),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:
+        logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
+        reader = None
+        found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
+    out = scored(found, how)
+    if reader is None or not _scores_missing(profile, out):
+        return out
+    try:
+        crq, crq_how = await _software_read(
+            db,
+            ("opencrq_scores", reader, tuple(cves)),
+            lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
+            reuse_failure=reuse_failure,
+        )
+    except Exception:  # the gate never fails on OpenCRQ
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
+        crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
+    return with_opencrq_scores(out, crq, crq_how)
+
+
+#: #2966: why the OpenCRQ CVE score read did not answer when the read itself failed.
+OPENCRQ_SCORES_FAILED = "OpenCRQ not read: the read failed"
+
+
+def _scores_missing(profile: Any, facts: gate.SignalFacts) -> bool:
+    """#2966: whether a score the policy sets a minimum for is in neither the evidence nor OpenCTI."""
+    policy = getattr(profile, "prioritization_policy", None)
+    if policy is None:
+        return False
+    scores = gate.signal_scores(facts)
+    return (policy.cvss_min is not None and scores["cvss"] is None) or (
+        policy.epss_min is not None and scores["epss"] is None
+    )
+
+
+def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
+    """#2966: *facts* with the CVSS and EPSS OpenCRQ holds filling only what OpenCTI left empty (pure)."""
+    cvss, epss = found if isinstance(found, tuple) and len(found) == 2 else (None, None)
+    changes: dict[str, Any] = {"opencrq_score_lookup": how}
+    if facts.cve_cvss is None and cvss is not None:
+        changes.update(cve_cvss=cvss, cve_cvss_source="opencrq")
+    if facts.cve_epss is None and epss is not None:
+        changes.update(cve_epss=epss, cve_epss_source="opencrq")
+    return replace(facts, **changes)
+
+
+def _highest(values: list[Any]) -> float | None:
+    numbers: list[float] = []
+    for value in values:
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        try:
+            numbers.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    return max(numbers) if numbers else None
+
+
+async def read_opencrq_scores(
+    db: AsyncSession, *, user_id: uuid.UUID | None, cves: list[str]
+) -> tuple[tuple[float | None, float | None], str]:
+    """#2966: ``((cvss, epss), how the read went)``: the highest scores OpenCRQ's CVE knowledge base
+    holds on *cves*, read with *user_id*'s own OpenCRQ connection (the one :func:`read_scenarios` uses).
+
+    Never raises: no connection or a failed read answers ``(None, None)`` and the reason.
+    """
+    if user_id is None:
+        return (None, None), "OpenCRQ not read: no reader"
+    try:
+        from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+        from app.services.ctem_cve_software import LOOKUP_TIMEOUT_SECONDS, MAX_CVES
+        from app.services.organization_context_opencrq import _opencrq_connection
+
+        connection = await _opencrq_connection(db, str(user_id))
+        if isinstance(connection, str):
+            return (None, None), f"OpenCRQ not read: {connection}"
+        base_url, headers = connection
+        tenant, err = await _resolve_tenant(base_url, headers, "")
+        if err:
+            return (None, None), f"OpenCRQ not read: {err}"
+
+        async def one(cve: str) -> dict[str, Any] | None:
+            found, error = await _trpc(
+                base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant or ""
+            )
+            return found if not error and isinstance(found, dict) else None
+
+        rows = await asyncio.wait_for(
+            asyncio.gather(*(one(cve) for cve in cves[:MAX_CVES])), timeout=LOOKUP_TIMEOUT_SECONDS
+        )
+        known = [row for row in rows if row]
+        return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
+    except TimeoutError:
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores timed out")
+        return (None, None), OPENCRQ_SCORES_FAILED
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        logger.warning("CTEM scope gate: OpenCRQ CVE scores not read: %s", exc)
+        return (None, None), OPENCRQ_SCORES_FAILED
+
+
+async def _with_remote_software(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    profile: Any,
+    primary_assets: Any,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """*facts* with the OpenCTI reads the gate takes: the CVEs' software (#2171), the threat's
+    software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
+    then the CVEs' scores when the policy needs them (#2631)."""
+    kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
+    facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
+    facts = await _with_threat_software(db, row, facts, profile, primary_assets, **kw)
+    facts = await _with_cve_fixes(db, row, facts, profile, primary_assets, **kw)
+    return await _with_cve_scores(db, row, facts, profile, **kw)
+
+
+def _in_savepoint(db: AsyncSession) -> bool:
+    """Whether a savepoint is open on *db* (#2781): a commit there would close its outer transaction."""
+    in_nested = getattr(db, "in_nested_transaction", None)
+    return bool(callable(in_nested) and in_nested())
 
 
 async def prepare_cve_reads(
@@ -494,8 +940,10 @@ async def prepare_cve_reads(
     *,
     profiles: dict[uuid.UUID, Any] | None = None,
     links: dict[uuid.UUID, Any] | None = None,
-) -> None:
-    """Take the OpenCTI CVE software reads of *rows* now, before any of them is written (#2171 review).
+    release: bool = True,
+    deadline: float | None = None,
+) -> int:
+    """Take the OpenCTI software reads of *rows* now (CVEs #2171, threats #2523), before any row is written.
 
     A bulk pass (:func:`evaluate_open`, :func:`recheck_parked`, :func:`recheck_held`,
     :func:`triage`) decides many signals in one transaction; its earlier rows'
@@ -504,10 +952,28 @@ async def prepare_cve_reads(
     cache and the pass decides with ``remote_reads=False``. *profiles* and *links*
     by organization spare a second build; a missing one is read once per session.
     Never raises: a signal not read here is decided without its CVE software.
+
+    A read that failed is met once per key in this prefetch: the rows sharing that
+    threat id or CVE list reuse the failure instead of paying one OpenCTI timeout
+    each; the failures of an earlier pass are forgotten first, so the next pass
+    reads them again (#2548 review).
+
+    *release* lets the connection go during the OpenCTI I/O (a commit); it is never taken
+    under an open savepoint, whose outer transaction the commit would close (#2781).
+
+    *deadline* (a ``time.monotonic()`` value, #3044) is read before every row after the first:
+    past it the rest is left unread. Answers how many of *rows* were prepared, so a caller
+    decides only those and a slow OpenCTI never spends a whole pass with nothing decided.
     """
-    for row in rows:
+    _forget_failures(db)
+    release = release and not _in_savepoint(db)
+    for index, row in enumerate(rows):
+        if index and deadline is not None and time.monotonic() >= deadline:
+            return index
         if row.state not in GATED_STATES:
             continue
+        # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
+        await asyncio.sleep(0)
         try:
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
@@ -521,9 +987,12 @@ async def prepare_cve_reads(
                 primary_assets = links[org]
             else:
                 primary_assets = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
-            await _with_cve_software(db, row, facts, profile, primary_assets)
+            # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
+            # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
+            await _with_remote_software(db, row, facts, profile, primary_assets, release=release, reuse_failure=True)
         except Exception:
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
+    return len(rows)
 
 
 def dismissed(row: CtemSignal) -> bool:
@@ -572,16 +1041,22 @@ async def evaluate(
         scenarios = await _scenarios_for(db, row)
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
-        facts = await _with_cve_software(db, row, facts, profile, primary_assets, remote=remote_reads)
-    decision = gate.decide(
-        profile,
-        facts,
-        related=await related_signals(db, row),
-        scenarios=scenarios,
-        primary_assets=primary_assets,
-        today=at.date(),
+        facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
+    related = await related_signals(db, row)
+    # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
+    decision = await asyncio.to_thread(
+        partial(
+            gate.decide,
+            profile,
+            facts,
+            related=related,
+            scenarios=scenarios,
+            primary_assets=primary_assets,
+            today=at.date(),
+        )
     )
     decision.record["decided_at"] = at.isoformat()
+    _count_lookup_attempts(decision.record, row.decision)
     row.state = decision.state
     row.decision = decision.record
     row.updated_at = at
@@ -598,8 +1073,10 @@ async def evaluate(
 async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: bool) -> Any:
     """The gate on a signal just recorded, then its case (#857); a failure never refuses the signal.
 
-    A gate failure leaves it ``new`` for an on-demand pass; a case that could
-    not be opened leaves it ``confirmed`` for the scheduled sweep. Answers the
+    A gate failure is retried once with local reads only (no OpenCTI or OpenCRQ
+    call); a second failure leaves it ``new`` for :func:`recheck_new`, the
+    scheduled pass. A case that could not be opened leaves it ``confirmed`` for
+    the scheduled sweep. Answers the
     case events to raise once the caller has committed
     (``ctem_case_loop.publish_pending``).
     """
@@ -607,7 +1084,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
     pending = ctem_case_loop.PendingEvents()
     # A re-sighting of an unmatched signal is decided again (#1505): the inventory may hold it now.
-    if not created and row.state != "to_validate":
+    # A re-sighting of a watchlist signal too (#2581): a rising EPSS, a new KEV flag or an asset
+    # now internet-facing may confirm it and open its case.
+    if not created and row.state not in RE_DECIDED_ON_SIGHTING:
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -630,9 +1109,22 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
         async with db.begin_nested():
             await evaluate(db, row)
     except Exception:
-        logger.warning("CTEM scope gate not run on signal %s; it stays new", getattr(row, "id", "?"), exc_info=True)
-        recorded(None)
-        return pending
+        logger.warning(
+            "CTEM scope gate failed on signal %s; deciding it again without remote reads",
+            getattr(row, "id", "?"),
+            exc_info=True,
+        )
+        try:
+            async with db.begin_nested():
+                await evaluate(db, row, remote_reads=False)
+        except Exception:
+            logger.warning(
+                "CTEM scope gate not run on signal %s; it stays new for the scheduled recheck",
+                getattr(row, "id", "?"),
+                exc_info=True,
+            )
+            recorded(None)
+            return pending
     verdict = signals.verdict_of(row.state)
     try:
         # #1951: nothing opens while an administrator paused case opening; the signal waits confirmed.
@@ -670,31 +1162,51 @@ async def evaluate_open(
     user_id: uuid.UUID | None,
     now: datetime | None = None,
     events: Any = None,
-) -> dict[str, int]:
-    """Every gated signal of the organization decided again; counts by state after. The caller commits.
+    state: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """One page of the gated signals of the organization decided again (#2882). The caller commits.
 
     *user_id* is the evaluating administrator. Each signal is decided with its
     recorder's OpenCRQ read, read once per recorder (#933): an administrator's
     read never lands in another user's signal.
+
+    As :func:`triage_page`: the gated signals (or the ones in *state* alone, a gated
+    state) are read oldest id first after *cursor*, at most *limit* rows (default
+    :data:`TRIAGE_PAGE`, capped at :data:`MAX_BULK`), and decided until *seconds*
+    (default :data:`TRIAGE_DEADLINE_SECONDS`) run out; the first row is always decided.
+    The answer carries ``evaluated`` (rows decided), ``counts`` (by state after),
+    ``deferred`` (rows of the page the deadline left), ``total`` (the whole selection),
+    ``next_cursor`` (``None`` at the end) and ``truncated``: never a silent cap.
     """
+    if state and state not in GATED_STATES:
+        raise ValueError(f"state must be one of: {', '.join(GATED_STATES)}")
+    after: uuid.UUID | None = None
+    if cursor:
+        try:
+            after = uuid.UUID(str(cursor))
+        except ValueError:
+            raise ValueError("cursor must be the next_cursor a previous evaluation answered") from None
+    size = max(1, min(int(limit or TRIAGE_PAGE), MAX_BULK))
+    budget = TRIAGE_DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds))
+    deadline = clock() + budget
+    total, rows = await _gated_page(
+        db, organization_id=organization_id, states=(state,) if state else GATED_STATES, after=after, size=size + 1
+    )
+    more = len(rows) > size
+    rows = rows[:size]
     profile = await _profile(db, organization_id)
     links = await _primary_assets(db, organization_id)
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
-    rows = (
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.organization_id == organization_id, CtemSignal.state.in_(GATED_STATES))
-                .order_by(CtemSignal.last_seen_at.desc())
-                .limit(MAX_BULK)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    await prepare_cve_reads(db, list(rows), profiles={organization_id: profile}, links={organization_id: links})
+    await prepare_cve_reads(db, rows, profiles={organization_id: profile}, links={organization_id: links})
     counts: dict[str, int] = {}
-    for row in rows:
+    decided = 0
+    for index, row in enumerate(rows):
+        if index and clock() >= deadline:
+            break
         reader = scenario_reader(row, user_id)
         if reader not in by_reader:
             by_reader[reader] = await read_scenarios(db, user_id=reader)
@@ -709,15 +1221,163 @@ async def evaluate_open(
             remote_reads=False,
         )
         counts[row.state] = counts.get(row.state, 0) + 1
-    return counts
+        decided += 1
+    deferred = len(rows) - decided
+    # The deadline stopped the page or the limit cut the selection: resume after the last row decided.
+    next_cursor = str(rows[decided - 1].id) if rows and (deferred or more) else None
+    return {
+        "evaluated": decided,
+        "counts": counts,
+        "deferred": deferred,
+        "total": total,
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None,
+    }
+
+
+async def _gated_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    states: tuple[str, ...],
+    after: uuid.UUID | None,
+    size: int,
+) -> tuple[int, list[CtemSignal]]:
+    """The size of the whole selection, and at most *size* of its rows oldest id first after *after* (#2882)."""
+    where = (CtemSignal.organization_id == organization_id, CtemSignal.state.in_(states))
+    total = int((await db.execute(select(func.count()).select_from(CtemSignal).where(*where))).scalar_one() or 0)
+    statement = select(CtemSignal).where(*where)
+    if after is not None:
+        statement = statement.where(CtemSignal.id > after)
+    rows = (await db.execute(statement.order_by(CtemSignal.id).limit(size))).scalars().all()
+    return total, list(rows)
 
 
 #: How many parked signals one tick decides again after a profile change (#1505); the next tick takes the rest.
 RECHECK_BATCH = 500
 
+#: #2542: the decisions of a build before #2542 whose OpenCTI software read failed (no ``incomplete`` flag).
+LOOKUP_FAILURES: tuple[str, ...] = ("OpenCTI did not answer", "no OpenCTI access")
+#: #2542: how many times an incomplete decision is taken (its first decision included) before it stays failed.
+LOOKUP_ATTEMPTS_MAX = 6
+#: #2542: the wait before the first retry; each next retry waits twice the previous one (5, 10, 20, 40, 80 min).
+LOOKUP_RETRY_BASE = timedelta(minutes=5)
+
+
+def lookup_backoff(attempts: int) -> timedelta:
+    """#2542: how long a decision taken *attempts* times waits before the next retry."""
+    return LOOKUP_RETRY_BASE * (2 ** max(0, int(attempts) - 1))
+
+
+def _lookup_failed(record: Any) -> bool:
+    """#2542: *record* is a decision whose OpenCTI software read the subject needed did not answer.
+
+    A record of this build says so (``incomplete``); one of an older build is read from its lookups.
+    """
+    if not isinstance(record, dict):
+        return False
+    if "incomplete" in record:
+        return record.get("incomplete") is True
+    reconcile = record.get("reconcile") if isinstance(record.get("reconcile"), dict) else {}
+    return record.get("reason_code") == "subject_unresolved" and any(
+        reconcile.get(key) in LOOKUP_FAILURES for key in ("threat_lookup", "cve_lookup")
+    )
+
+
+def _count_lookup_attempts(record: dict[str, Any], previous: Any) -> None:
+    """#2542: count the decisions taken while an OpenCTI software read kept failing, on *record*.
+
+    A decision that follows an incomplete one carries ``lookup_attempts`` (the earlier
+    count plus this one; an older build's failed decision counts as one); an
+    incomplete one also says whether the retry pass takes it again
+    (``lookup_retry`` ``scheduled``) or gave up after :data:`LOOKUP_ATTEMPTS_MAX`
+    (``exhausted``), so the failed state stays visible.
+    """
+    before = 0
+    if _lookup_failed(previous):
+        count = previous.get("lookup_attempts")
+        before = count if isinstance(count, int) and count > 0 else 1
+    if record.get("incomplete"):
+        record["lookup_attempts"] = before + 1
+        record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
+    elif before:
+        record["lookup_attempts"] = before + 1
+
+
+async def recheck_lookup_failed(
+    db: AsyncSession, *, now: datetime | None = None, batch: int = RECHECK_BATCH, deadline: float | None = None
+) -> dict[str, int]:
+    """#2542: the unmatched signals whose OpenCTI software read failed, decided again with the read retried.
+
+    #2829: also the ``version_not_verified`` ones whose OpenCTI fix read failed, or that a build
+    before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
+    decided once more with the read, so the signals held before the fix need no purge.
+    #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
+
+    Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
+    decision (or, decided by a build before #2542, a ``threat_lookup`` /
+    ``cve_lookup`` of :data:`LOOKUP_FAILURES`), taken fewer than
+    :data:`LOOKUP_ATTEMPTS_MAX` times, whose last decision is older than
+    :func:`lookup_backoff`; *batch* per call, oldest first. The OpenCTI reads are
+    taken up front by :func:`prepare_cve_reads` (no row lock held, connection
+    released), then each row is decided in its own savepoint. The caller commits.
+    """
+    from sqlalchemy import and_, or_
+
+    at = now or datetime.now(UTC)
+    decision = CtemSignal.decision
+    attempts = func.coalesce(decision["lookup_attempts"].as_integer(), 0)
+    due = or_(
+        *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_ATTEMPTS_MAX))
+    )
+    # #2829: a ``version_not_verified`` decision whose OpenCTI fix read failed is retried too, and one
+    # decided by a build before #2829 (no ``fixed_version_source``) is decided once more with the read.
+    # #3044: and one decided under an older version rule (no ``version_rule``, or a smaller one), so a
+    # change to the version check reaches the signals it held, oldest first, *batch* per pass.
+    rule = decision["version_rule"].as_integer()
+    failed = or_(
+        decision["incomplete"].as_boolean().is_(True),
+        and_(
+            decision["reason_code"].as_string() == "version_not_verified",
+            or_(
+                decision[("reconcile", "fixed_version_source")].as_string().is_(None),
+                rule.is_(None),
+                rule < gate.VERSION_RULE,
+            ),
+        ),
+        and_(
+            decision["incomplete"].as_boolean().is_(None),
+            or_(
+                decision[("reconcile", "threat_lookup")].as_string().in_(LOOKUP_FAILURES),
+                decision[("reconcile", "cve_lookup")].as_string().in_(LOOKUP_FAILURES),
+            ),
+        ),
+    )
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.state == "to_validate",
+                    decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
+                    failed,
+                    due,
+                )
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+
 
 async def recheck_parked(
-    db: AsyncSession, *, now: datetime | None = None, batch: int = RECHECK_BATCH
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+    seen_within_days: int = 0,
+    deadline: float | None = None,
 ) -> dict[str, int]:
     """#1505: the unmatched signals decided before the organization's newest profile version, decided again.
 
@@ -727,8 +1387,17 @@ async def recheck_parked(
     first. Each is read with its recorder's OpenCRQ read. A signal the gate
     confirms waits for the case sweep, which groups it by case key, so a
     profile change never opens one case per host here. The caller commits.
+
+    *seen_within_days* > 0 (#2726, the unmatched retention window) keeps only the
+    signals seen (``last_seen_at``) within that many days: an older one is left
+    as it is and decided again at its next sighting; 0 takes every one.
     """
     from app.models.organization_context import OrganizationContextVersion
+
+    at = now or datetime.now(UTC)
+    rules = [CtemSignal.state == "to_validate"]
+    if seen_within_days > 0:
+        rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
 
     latest = (
         select(
@@ -743,17 +1412,37 @@ async def recheck_parked(
             await db.execute(
                 select(CtemSignal)
                 .join(latest, latest.c.organization_id == CtemSignal.organization_id)
-                .where(CtemSignal.state == "to_validate", CtemSignal.updated_at < latest.c.changed_at)
+                .where(*rules, CtemSignal.updated_at < latest.c.changed_at)
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
         ).scalars()
     )
-    return await _decide_again(db, rows, now=now)
+    return await _decide_again(db, rows, now=now, deadline=deadline)
 
 
-async def _decide_again(db: AsyncSession, rows: list[CtemSignal], *, now: datetime | None = None) -> dict[str, int]:
-    """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader."""
+async def _decide_again(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    now: datetime | None = None,
+    isolate: bool = False,
+    prefetched: bool = False,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
+
+    *prefetched*: the caller already took the OpenCTI reads of *rows* outside its savepoint
+    (:func:`prefetch_held`), so they are not prepared again here (#2781).
+
+    *isolate* decides each row in its own savepoint: a row the gate cannot decide
+    is logged, its ``updated_at`` moved so it waits one grace before the next try
+    (never starving the batch), and counted under ``failed``; the others still land. (#2516)
+
+    *deadline* (a ``time.monotonic()`` value, #2774) is read before every row: past it
+    the batch stops, the rows decided stay for the caller's commit and the rest are
+    left as they are for the next pass, counted under ``deferred``.
+    """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
     links: dict[uuid.UUID, Any] = {}
@@ -764,12 +1453,25 @@ async def _decide_again(db: AsyncSession, rows: list[CtemSignal], *, now: dateti
         if row.organization_id not in profiles:
             profiles[row.organization_id] = await _profile(db, row.organization_id)
             links[row.organization_id] = await _primary_assets(db, row.organization_id)
-    await prepare_cve_reads(db, rows, profiles=profiles, links=links)
-    for row in rows:
+    if not prefetched:
+        # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
+        # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
+        until = None if deadline is None else deadline - DECIDE_RESERVE_SECONDS
+        prepared = await prepare_cve_reads(db, rows, profiles=profiles, links=links, deadline=until)
+        if isinstance(prepared, int) and prepared < len(rows):
+            counts["deferred"] = len(rows) - prepared
+            rows = rows[:prepared]
+    for index, row in enumerate(rows):
+        if deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
+            break
+        # One signal's decision per slice of the event loop (#2900): a batch never blocks the web pod.
+        await asyncio.sleep(0)
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
             by_reader[reader] = await read_scenarios(db, user_id=reader)
-        await evaluate(
+        decide = partial(
+            evaluate,
             db,
             row,
             profile=profiles[row.organization_id],
@@ -778,8 +1480,123 @@ async def _decide_again(db: AsyncSession, rows: list[CtemSignal], *, now: dateti
             now=at,
             remote_reads=False,
         )
+        if not isolate:
+            await decide()
+            counts[row.state] = counts.get(row.state, 0) + 1
+            continue
+        row_id = getattr(row, "id", "?")
+        try:
+            async with db.begin_nested():
+                await decide()
+        except Exception:
+            logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
+            row.updated_at = at
+            counts["failed"] = counts.get("failed", 0) + 1
+            continue
         counts[row.state] = counts.get(row.state, 0) + 1
     return counts
+
+
+#: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
+DECIDE_RESERVE_SECONDS = 5.0
+
+#: How long a signal may stay ``new`` before :func:`recheck_new` decides it.
+UNDECIDED_GRACE = timedelta(minutes=10)
+#: How many ``new`` signals one batch decides (the CVE reads are taken in bulk up front).
+RECHECK_NEW_BATCH = RECHECK_BATCH
+#: The cadence of :func:`drain_new`, on its own slot, never the hourly case sweep's (#2530).
+RECHECK_NEW_SECONDS = 90
+#: How long one :func:`drain_new` pass may keep deciding batches before it hands the tick back.
+RECHECK_NEW_BUDGET_SECONDS = 20.0
+
+
+async def recheck_new(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = RECHECK_NEW_BATCH,
+    grace: timedelta = UNDECIDED_GRACE,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """The signals still ``new`` past *grace*, decided, *batch* per call, oldest first.
+
+    A signal whose record-time gate failed, or that a case delete released
+    (``ctem_case_delete._release_signals``) and whose background re-decision
+    never ran (a task lost to a pod restart), would otherwise wait "for
+    reconcile" for good: nothing else re-gates ``new``. The gate never decides
+    ``new``, so a decided signal leaves the selection; ``updated_at`` moves on
+    each decision, so a signal is read at most once per *grace*. The CVE reads are taken
+    before any row is written (:func:`prepare_cve_reads`). The caller commits.
+    """
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(CtemSignal.state == "new", CtemSignal.updated_at < at - grace)
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+
+
+async def recheck_new_due() -> bool:
+    """Take the :func:`drain_new` slot for this cadence window; True when this tick runs it (or Redis is unavailable)."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        return bool(await client.set("ctem:signals:recheck-new", "1", nx=True, ex=RECHECK_NEW_SECONDS))
+    except Exception:  # no Redis: every tick drains; the recheck is idempotent past the grace
+        return True
+
+
+async def drain_new(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = RECHECK_NEW_BATCH,
+    grace: timedelta = UNDECIDED_GRACE,
+    budget_seconds: float = RECHECK_NEW_BUDGET_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """The signals still ``new`` past *grace*, decided by :func:`recheck_new` batch after batch (#2530).
+
+    Each batch is committed before the next, and the event loop is yielded between
+    them; the pass stops when a batch comes back short (nothing past the grace is
+    left) or *budget_seconds* is spent, so a backlog of thousands drains in a few
+    passes instead of one batch per hourly case sweep. A row the gate cannot
+    decide has its ``updated_at`` moved (``isolate``), so it leaves the selection
+    for one grace and never loops. No case is opened here: the case sweep does
+    that on its own cadence. Answers the counts by state, ``batches`` included.
+
+    *deadline* (a ``time.monotonic()`` value, #2774) is also read before every row of a
+    batch: past it the batch stops, what was decided is committed, the rest waits.
+    """
+    size = max(1, int(batch))
+    started = clock()
+    totals: dict[str, int] = {}
+    batches = 0
+    while True:
+        counts = await recheck_new(db, now=now, batch=size, grace=grace, deadline=deadline)
+        await db.commit()
+        deferred = counts.pop("deferred", 0)
+        decided = sum(counts.values())
+        if decided:
+            batches += 1
+            for state, count in counts.items():
+                totals[state] = totals.get(state, 0) + count
+        if deferred:
+            totals["deferred"] = totals.get("deferred", 0) + deferred
+        if deferred or decided < size or clock() - started >= budget_seconds:
+            break
+        await asyncio.sleep(0)
+    if batches:
+        totals["batches"] = batches
+    return totals
 
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
@@ -793,6 +1610,7 @@ async def recheck_held(
     since: datetime,
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
+    prefetched: bool = False,
 ) -> dict[str, int]:
     """#1591 S3: the watchlist signals held for scope, decided before *since*, decided again.
 
@@ -802,10 +1620,19 @@ async def recheck_held(
     again, *batch* per call, oldest first. Idempotent: a decided signal's
     ``updated_at`` moves past *since*, so the next call skips it. A signal the
     gate confirms waits for the case sweep (one case per fix key). The caller commits.
+    *prefetched*: a caller deciding inside a savepoint ran :func:`prefetch_held` before it (#2781).
     """
+    rows = await _held_for_recheck(db, organization_id=organization_id, since=since, batch=batch)
+    return await _decide_again(db, rows, now=now, prefetched=prefetched)
+
+
+async def _held_for_recheck(
+    db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int
+) -> list[CtemSignal]:
+    """The next batch :func:`recheck_held` decides, oldest first."""
     # The held reasons are filtered in SQL before the limit: watchlist rows held for
     # another reason never take the batch from the scope-held ones (#1591 S3 review).
-    rows = list(
+    return list(
         (
             await db.execute(
                 select(CtemSignal)
@@ -820,7 +1647,26 @@ async def recheck_held(
             )
         ).scalars()
     )
-    return await _decide_again(db, rows, now=now)
+
+
+async def prefetch_held(
+    db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int = RECHECK_BATCH
+) -> None:
+    """#2781: the OpenCTI reads of the next :func:`recheck_held` batch, taken with no savepoint open.
+
+    The caller (an organization sync) holds writes it commits itself at the end of its run,
+    so the reads never release the connection: no commit happens here. The caller then
+    decides the batch inside its savepoint with ``prefetched=True``. The rows are selected
+    in a savepoint of their own, so a statement timeout leaves the caller's transaction
+    usable. Never raises: a batch not prefetched is decided without its CVE software.
+    """
+    try:
+        async with db.begin_nested():
+            rows = await _held_for_recheck(db, organization_id=organization_id, since=since, batch=batch)
+    except Exception:
+        logger.warning("CTEM scope gate: held signals not prefetched", exc_info=True)
+        return
+    await prepare_cve_reads(db, rows, release=False)
 
 
 #: Where a profile row added from the Signals page says it came from (#1505).
@@ -946,11 +1792,15 @@ async def triage(
     evaluator_id: uuid.UUID | None,
     now: datetime | None = None,
     outcomes: list[dict[str, Any]] | None = None,
+    deadline: float | None = None,
 ) -> dict[str, int]:
     """Dismiss, restore or re-check *rows* (#1505); counts ``changed``, ``skipped`` and by state after. The caller commits.
 
     With *outcomes*, one entry per row is appended (id, state before and after,
     ``changed``, ``skipped`` or ``unchanged``): a dry run reads them, then rolls back.
+
+    *deadline* (a ``time.monotonic()`` value, #2838) is read before every row but the
+    first: past it the rest of *rows* is left as it is and counted under ``deferred``.
 
     ``dismiss`` moves a signal that opened no case to ``discarded`` with the
     actor's name; ``restore`` decides a dismissed one again; ``recheck`` runs the
@@ -966,7 +1816,10 @@ async def triage(
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
     if action != "dismiss":
         await prepare_cve_reads(db, [row for row in rows if (action == "restore") == dismissed(row)])
-    for row in rows:
+    for index, row in enumerate(rows):
+        if index and deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = len(rows) - index
+            break
         before = row.state
         if action == "dismiss":
             if row.state not in GATED_STATES or dismissed(row):
@@ -994,6 +1847,84 @@ async def triage(
         counts[row.state] = counts.get(row.state, 0) + 1
         _outcome(outcomes, row, before, "changed" if changed else "unchanged")
     return counts
+
+
+#: #2838: the signals one triage call by filter decides when the caller names no ``limit``.
+TRIAGE_PAGE = 200
+#: #2838: the seconds one triage call spends deciding before it answers with the next cursor.
+TRIAGE_DEADLINE_SECONDS = 60.0
+
+
+async def triage_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    action: str,
+    actor: str,
+    evaluator_id: uuid.UUID | None,
+    ids: list[uuid.UUID] | None = None,
+    state: str | None = None,
+    trigger_path: str | None = None,
+    limit: int = TRIAGE_PAGE,
+    cursor: str | None = None,
+    dry_run: bool = False,
+    seconds: float = TRIAGE_DEADLINE_SECONDS,
+) -> dict[str, Any]:
+    """One page of a triage by ids or filter (#2838); the caller commits, or rolls back a dry run.
+
+    The selection is read oldest id first after *cursor* (the ``next_cursor`` of the
+    previous page), at most *limit* rows (capped at :data:`MAX_BULK`), and decided until
+    *seconds* run out. The answer carries ``matched`` (rows decided, the deadline's ``deferred``
+    rows left out, so a caller that reports ``matched`` never counts a deferred row as done),
+    ``handled`` (same as ``matched``), ``total``
+    (the whole selection), ``counts``, ``next_cursor`` (``None`` at the end) and
+    ``truncated`` (rows of the selection are left for a next page): never a silent cap.
+    A dry run adds ``signals``, each row's outcome.
+    """
+    after: uuid.UUID | None = None
+    if cursor:
+        try:
+            after = uuid.UUID(str(cursor))
+        except ValueError:
+            raise ValueError("cursor must be the next_cursor a previous triage answered") from None
+    size = max(1, min(int(limit or TRIAGE_PAGE), MAX_BULK))
+    selection: dict[str, Any] = {
+        "organization_id": organization_id,
+        "recorded_by": recorded_by,
+        "ids": ids or None,
+        "state": state or None,
+        "trigger_path": trigger_path or None,
+    }
+    total = await signals.count_selected(db, **selection)
+    rows = await signals.select_signals(db, **selection, limit=size + 1, after=after, by_id=True)
+    more = len(rows) > size
+    rows = rows[:size]
+    outcomes: list[dict[str, Any]] | None = [] if dry_run else None
+    counts = await triage(
+        db,
+        rows,
+        action=action,
+        actor=actor,
+        evaluator_id=evaluator_id,
+        outcomes=outcomes,
+        deadline=time.monotonic() + max(0.0, float(seconds)),
+    )
+    handled = len(rows) - counts.get("deferred", 0)
+    # The deadline stopped the page or the limit cut the selection: resume after the last row decided
+    # (triage always decides the first row, so a non-empty page moves the cursor).
+    next_cursor = str(rows[handled - 1].id) if rows and (handled < len(rows) or more) else None
+    answer: dict[str, Any] = {
+        "matched": handled,
+        "handled": handled,
+        "total": total,
+        "counts": counts,
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None,
+    }
+    if dry_run:
+        answer = {"dry_run": True, **answer, "signals": outcomes}
+    return answer
 
 
 def _outcome(outcomes: list[dict[str, Any]] | None, row: CtemSignal, before: str, outcome: str) -> None:

@@ -110,12 +110,13 @@ async def test_list_shared_state_shows_scope_owner_and_flags_a_duplicate_key(mon
     owner_agent = str(uuid.uuid4())
     workspace = str(uuid.uuid4())
     entry = {"key": "k", "status": "active", "user_id": user_id, "owner_agent_id": owner_agent}
+    managed_id, personal_id, filed_id = (str(uuid.uuid4()) for _ in range(3))
 
     async def _list(**kwargs: Any) -> list[dict[str, Any]]:
         return [
-            {**entry, "is_company_managed": True},
-            {**entry, "is_company_managed": False},
-            {"key": "w", "status": "active", "is_company_managed": False, "workspace_id": workspace},
+            {**entry, "id": managed_id, "is_company_managed": True},
+            {**entry, "id": personal_id, "is_company_managed": False},
+            {"id": filed_id, "key": "w", "status": "active", "is_company_managed": False, "workspace_id": workspace},
         ]
 
     monkeypatch.setattr(shared_state_service, "list_states", _list)
@@ -130,6 +131,9 @@ async def test_list_shared_state_shows_scope_owner_and_flags_a_duplicate_key(mon
     assert f"scope: personal, owner user {user_id}" in personal
     assert f"owner agent {owner_agent}" in managed
     assert f"scope: workspace {workspace}" in filed
+    # The id tells the two rows of one key apart; a single row needs none.
+    assert f"id {managed_id}" in managed and f"id {personal_id}" in personal
+    assert filed_id not in filed
 
 
 @pytest.mark.asyncio

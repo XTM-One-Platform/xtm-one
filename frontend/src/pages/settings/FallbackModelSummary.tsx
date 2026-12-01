@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ReactNode } from "react";
+
+import { Badge } from "@/components/ui/badge";
+import { useFormatter } from "@/i18n";
+import { providerDisplayName } from "@/lib/utils";
+import type { AvailableModel, LLMProvider } from "@/types";
+
+/**
+ * The Fallback Model card's current model: the saved one, else the one the
+ * AI Gateway marks (#2596), marked automatic.
+ */
+export function FallbackModelSummary({
+  model,
+  savedProvider,
+  inUse,
+  providers,
+  icon,
+}: {
+  model: string | null | undefined;
+  /** The saved model's provider label. */
+  savedProvider: string | null;
+  inUse: AvailableModel | null | undefined;
+  providers: LLMProvider[] | undefined;
+  icon: ReactNode;
+}) {
+  const { t_i18n } = useFormatter();
+  const automatic = !model && inUse ? inUse : null;
+  const provider = automatic
+    ? providerDisplayName(automatic.provider, automatic.provider_id ?? null, providers)
+    : savedProvider;
+  return (
+    <div className="flex items-center justify-between rounded-sm bg-elevation-default p-3.5">
+      <div className="flex items-center gap-3">
+        <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-feedback-success-primary/10">{icon}</div>
+        <div>
+          <p className="content-base font-medium">{model || automatic?.model || t_i18n("Provider defaults")}</p>
+          <span className="content-compact text-default-secondary">
+            {provider
+              ? t_i18n("Tried first on failover: {provider}", { provider })
+              : t_i18n("Failover uses other configured providers' own default models")}
+          </span>
+        </div>
+      </div>
+      {automatic ? <Badge variant="secondary" className="content-caption">{t_i18n("Automatic")}</Badge> : null}
+    </div>
+  );
+}

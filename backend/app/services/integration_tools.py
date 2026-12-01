@@ -48,6 +48,7 @@ from app.core.platform_identity import (
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations import entra_token_errors
 from app.integrations.http import format_http_error, format_network_error
+from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
 from app.integrations.providers.aikido import build_tools as aikido_tools
@@ -117,6 +118,9 @@ from app.integrations.providers.kubernetes import build_tools as kubernetes_tool
 from app.integrations.providers.kubernetes import encode_ca_segment as kubernetes_ca_segment
 from app.integrations.providers.letsignit import build_tools as letsignit_tools
 from app.integrations.providers.linkedin import build_tools as linkedin_tools
+from app.integrations.providers.lmstudio import (
+    build_tools as lmstudio_tools,
+)
 from app.integrations.providers.logrhythm import build_tools as logrhythm_tools
 from app.integrations.providers.mattermost import build_tools as mattermost_tools
 from app.integrations.providers.metabase import build_tools as metabase_tools
@@ -1079,9 +1083,12 @@ PROVIDER_TOOLS = {
     "gti": gti_tools,
     "sumologic": sumologic_tools,
     "splunk": splunk_tools,
+    # The Abliteration organization behind its console and shipped dashboard: read tools only.
+    "abliteration": abliteration_tools,
     "abuseipdb": abuseipdb_tools,
     "abusech": abusech_tools,
     "ransomware_live": ransomware_live_tools,
+    "lmstudio": lmstudio_tools,
     "misp": misp_tools,
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,
@@ -2359,12 +2366,23 @@ async def _generate_platform_jwt(
     audience_url:
         The target platform's identity (becomes the ``aud`` claim), as
         :func:`app.core.platform_identity.platform_token_audience` resolves it.
+
+    Only a user gets one: the target platform matches the token's email to one
+    of its users. A non-user caller (``/mcp/global`` with the platform key acts
+    as ``mcp_endpoint.GLOBAL_KEY_CALLER``, an anonymous caller) is refused
+    before any lookup, and answers ``None``.
     """
+    from app.core.utils import safe_uuid
     from app.core.xtm_auth import issue_xtm_jwt
     from app.models.user import User
 
+    caller = safe_uuid(user_id)
+    if caller is None:
+        logger.info("No platform JWT for %r: not a user", user_id)
+        return None
+
     result = await db.execute(
-        select(User.email).where(User.id == uuid.UUID(user_id))
+        select(User.email).where(User.id == caller)
     )
     row = result.one_or_none()
     if not row:
@@ -2373,7 +2391,7 @@ async def _generate_platform_jwt(
 
     (email,) = row
     return issue_xtm_jwt(
-        user_id=uuid.UUID(user_id),
+        user_id=caller,
         user_email=email,
         audience_url=audience_url,
     )
@@ -4308,6 +4326,11 @@ async def _resolve_token(
     # ``base_url||token``). These providers
     # REQUIRE a base URL, so a missing one is a real misconfiguration and
     # warrants the warning below.
+    # --- LM Studio: the server URL and the optional API token both live in extra_config (``auth_type`` none) ---
+    if provider == "lmstudio":
+        extra = await _reveal_extra(integ) if integ.extra_config_enc else {}
+        return f"{str(extra.get('base_url') or '').strip()}||{str(extra.get('api_token') or '').strip()}"
+
     if provider in (
         "metabase",
         "opencti",
@@ -5830,18 +5853,19 @@ async def shadow_invisible_bindings(
 ) -> list[str]:
     """Drop fixed integration bindings the *acting user* is not allowed to see.
 
-    *lent_ids* (``integration_credentials.lent_integration_ids`` of the agent)
-    and *lent_owner_id* (the agent's owner) keep the bindings the agent lends:
-    an integration among *lent_ids* that still belongs to *lent_owner_id* and
-    is not ``per_user`` stays bound for this run, whatever the acting user can
-    see - the owner chose to lend it through this agent only. Nothing else
-    changes: the integration stays out of the acting user's own list.
+    *lent_ids* (``integration_credentials.lent_integration_ids`` of the agent:
+    what it binds, less what its owner withholds) and *lent_owner_id* (the
+    agent's owner) keep the bindings the agent lends: an integration among
+    *lent_ids* that still belongs to *lent_owner_id* and is not ``per_user``
+    stays bound for this run, whatever the acting user can see - sharing the
+    agent lends it, through this agent only. Nothing else changes: the
+    integration stays out of the acting user's own list.
 
-    A shared agent (group-shared or company-managed) must never run a bound
-    integration using **another user's personal credentials**. An integration
-    is usable by the acting user only when it is visible to them — own +
-    group-shared + company-managed — the exact rule the REST API enforces via
-    ``user_visible_filter``.
+    Any other binding is usable by the acting user only when it is visible to
+    them - own + group-shared + company-managed - the exact rule the REST API
+    enforces via ``user_visible_filter``: a withheld integration, or one the
+    owner holds through someone else's share, never runs with credentials the
+    acting user was not given.
 
     Any binding whose integration is NOT visible to *acting_user_id* is removed
     from ``effective_bindings`` and ``binding_origin_map`` (both mutated in
@@ -6036,6 +6060,9 @@ class BindingBasis(enum.StrEnum):
     CALLER_CHECKED = "caller_checked"
     #: An administrator bound them for everyone (the General Assistant).
     ADMIN_CONFIGURED = "admin_configured"
+    #: The agent binds them and is shared with the person: sharing an agent
+    #: lends what it binds, used as bound (maintainer decision of 2026-09-27).
+    SHARED_AS_BOUND = "shared_as_bound"
     #: Used as bound for whoever acts, with no check: a known gap, to close.
     UNCHECKED = "unchecked"
 
@@ -6111,7 +6138,8 @@ async def resolve_agent_integration_bindings(
        (``integration_credentials.drop_orphaned_bindings``);
     2. for anyone but the owner, minus the ones they may not use
        (:func:`shadow_invisible_bindings`), the integrations the agent lends
-       (``integration_credentials.lent_integration_ids``) kept;
+       (``integration_credentials.lent_ids_for``: all of its owner's own,
+       less the ones withheld, to someone it is shared with) kept;
     3. the template bindings, plus the providers step 2 dropped, resolved to
        the person's own integrations (:func:`template_candidate_filter`),
        the account a spawning run picked first when still eligible
@@ -6121,7 +6149,7 @@ async def resolve_agent_integration_bindings(
     run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn.
     """
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.integration_credentials import drop_orphaned_bindings, lent_integration_ids
+    from app.services.integration_credentials import drop_orphaned_bindings, lent_ids_for
     from app.services.integration_user_credentials import connected_for_clause
 
     bindings = flatten_bindings(getattr(agent, "integration_bindings", None) or {})
@@ -6135,14 +6163,15 @@ async def resolve_agent_integration_bindings(
 
     shadowed: list[str] = []
     if bindings and acting_uuid != normalize_acting_user_id(getattr(agent, "user_id", None)):
+        acting_groups = await get_user_group_ids(db, acting_uuid)
         shadowed = await shadow_invisible_bindings(
             db,
             bindings,
             origins,
             acting_user_id=str(acting_uuid),
-            user_group_ids=await get_user_group_ids(db, acting_uuid),
+            user_group_ids=acting_groups,
             withheld=dropped,
-            lent_ids=lent_integration_ids(agent),
+            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups),
             lent_owner_id=getattr(agent, "user_id", None),
         )
 
@@ -6895,8 +6924,10 @@ async def _build_integration_tools_inner(
                 _builder_kwargs: dict[str, Any] = {"refresh_fn": refresh_fn}
                 # Forward scope_headers to provider build_tools so providers
                 # can pick up request-scoped headers (e.g. opencti-draft-id).
+                # The run's own dict, even empty: a provider writes back into it
+                # the context its runs delegate with (an OpenCTI draft, #2688).
                 _ctx_scope_headers = context.get("scope_headers")
-                if _ctx_scope_headers:
+                if _ctx_scope_headers or (isinstance(_ctx_scope_headers, dict) and _declares(builder, "scope_headers")):
                     _builder_kwargs["scope_headers"] = _ctx_scope_headers
                 # Forward the autonomous (server-side, no interactive user) hint
                 # ONLY to providers that accept it — the OpenCTI builder uses it

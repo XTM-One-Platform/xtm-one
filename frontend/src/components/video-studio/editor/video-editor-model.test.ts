@@ -28,6 +28,7 @@ import {
   videoOpenAction,
 } from "../video-format.ts";
 import {
+  bedStep,
   blankScene,
   coverRect,
   customizeBookend,
@@ -41,6 +42,7 @@ import {
   historyRedo,
   historyUndo,
   holdMedia,
+  holdsForBed,
   insertPlane,
   mapTime,
   mergePatch,
@@ -434,6 +436,26 @@ test("the preview plays each spoken narration from its own start, one at a time"
   // Its end is the next line's business: nothing speaks between two narrations.
   assert.deepEqual([...spokenOffsets(lines, 4.55)], [["a", null], ["b", null]]);
   assert.equal(spokenOffsets(lines, 6.1).get("b"), 0);
+});
+
+test("the preview leaves a music bed that cannot play yet to load, then joins it at the playhead", () => {
+  // Still being prepared (the first request makes the bed): no seek, no play, so its load is never restarted.
+  assert.deepEqual(bedStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4), { seek: false, play: false });
+  // A seek under way reports its target while the clock runs on: never asked again.
+  assert.deepEqual(bedStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6), { seek: false, play: false });
+  // Able to play, behind the video: moved to the playhead and played.
+  assert.deepEqual(bedStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2), { seek: true, play: true });
+  // Playing in sync: left alone.
+  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2), { seek: false, play: false });
+});
+
+test("pressing Play holds the start for a bed still loading, a few seconds at most", () => {
+  const loading = { readyState: 0, seeking: false, paused: true, currentTime: 0 };
+  assert.equal(holdsForBed(loading, 0), true);
+  assert.equal(holdsForBed(loading, 3999), true);
+  assert.equal(holdsForBed(loading, 4000), false);
+  assert.equal(holdsForBed({ ...loading, readyState: 3 }, 0), false);
+  assert.equal(holdsForBed(null, 0), false);
 });
 
 test("a video's card offers the editor to who may change it and a view to a reader", () => {

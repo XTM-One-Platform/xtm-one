@@ -6,8 +6,9 @@
  * automatically at the fleet's level, or the waiting decision on the unified
  * work-item decision card (dev-docs/human-gates.md), never a CTEM card. The
  * platform never classifies an inject (#1810). Read from the case's own
- * validation references and `gate` events. Never blank: a case not validated
- * yet says so.
+ * validation references and `gate` events. Left out of the page while the case
+ * has no validation, no gate A event and no scenario (#2786), unless OpenAEV is
+ * not connected: then it says so, with Connect.
  */
 import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -21,13 +22,14 @@ import { useFormatter } from "@/i18n";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
 import { PROVIDER_NAMES } from "./case-loop";
 import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, validationDecisionKey } from "./case-validation";
-import { CaseSectionReason } from "./CaseSectionReason";
-import { useGateDecisionItem } from "./CaseGateDecision";
+import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
+import { GateDecisionAnchor, useGateDecisionItem } from "./CaseGateDecision";
 import { CASE_FACT_ICON, CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
+import { validationScopeLine } from "./validation-sample";
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
 const RESULT_LABEL = {
@@ -113,6 +115,7 @@ export function CaseValidation({
   // The scenario link, as the threat package's (#2468): only for an OpenAEV reader, only a safe URL.
   const scenarioHref = scenario && !scenario.restricted ? safeExternalUrl(scenario.url ?? undefined) : undefined;
   const missing = scenario?.playable === false && typeof scenario.techniques_missing === "number" ? scenario.techniques_missing : null;
+  if (useHideEmptySection(rows.length === 0 && !gate && !record && !scenario, "openaev")) return null;
 
   return (
     <Card data-testid="ctem-case-validation">
@@ -179,10 +182,12 @@ export function CaseValidation({
           </div>
         )}
         {waiting && item && (
-          <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
-              readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
-              onAnswered={open.refetch}
-            />
+          <GateDecisionAnchor gate={VALIDATION_GATE}>
+            <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
+                readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
+                onAnswered={open.refetch}
+              />
+          </GateDecisionAnchor>
         )}
         {waiting && !item && !open.isLoading && record?.decision_filed === false && (
           <p className="text-default-secondary" data-testid="ctem-case-validation-not-filed">
@@ -200,6 +205,7 @@ export function CaseValidation({
               const label = resultLabel(v);
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
+              const scopeLine = validationScopeLine(v, t_i18n);
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -226,6 +232,12 @@ export function CaseValidation({
                       </span>
                     )}
                   </span>
+                  {scopeLine && (
+                    <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="ctem-case-validation-scope">
+                      <CaseIcon name="server" />
+                      <TruncatedText text={scopeLine} />
+                    </span>
+                  )}
                   {v.note && (
                     <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
                       <TruncatedText text={v.note} />

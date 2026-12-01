@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +31,7 @@ from ._common import (
     _inject_row_executed,
     _relation_ids,
     _search_body,
+    extra_target_ids,
     inject_read_answer,
     inject_targets_line,
     json_window,
@@ -476,6 +478,294 @@ def stored_inject_input(stored: Any, changes: dict[str, Any]) -> tuple[dict[str,
     return body, ""
 
 
+#: One OpenAEV call of an inject write-back: (method, path, action, json) to
+#: (response, error). Each caller binds its own transport to it.
+InjectCall = Callable[[str, str, str, dict[str, Any] | None], Awaitable[tuple[Any, str | None]]]
+
+
+def asked_target_ids(body: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The asset and asset group ids an inject create body asks for."""
+    return (
+        [str(a) for a in body.get("inject_assets") or []],
+        [str(g) for g in body.get("inject_asset_groups") or []],
+    )
+
+
+async def honour_asked_targets(
+    call: InjectCall,
+    path: str,
+    created: Any,
+    asked_assets: list[str],
+    asked_groups: list[str],
+    keep_tag_rule_targets: bool = False,
+) -> tuple[Any, str]:
+    """Write the asked targets back over the ones OpenAEV's tag rules added.
+
+    OpenAEV adds the asset groups of the tag rules matching a scenario's tags
+    when it creates an inject (TagRuleService.applyTagRuleToInjectCreation);
+    its update route applies no tag rule. When the created inject (*path* is
+    its update route) stores ids beyond a non-empty asked list, the full stored
+    inject is sent back with only the asked relations replaced and the answer
+    is read back (xtm-one #2973, #3101). Returns the inject to report (the
+    update's answer, else *created*) and one line saying what was removed or
+    why nothing was; ``(created, "")`` when nothing was added or
+    *keep_tag_rule_targets* keeps OpenAEV's targets (the targets line names
+    them).
+    """
+    removed = extra_target_ids(created, asked_assets, asked_groups)
+    if not removed or keep_tag_rule_targets:
+        return created, ""
+    changes: dict[str, Any] = {}
+    if asked_assets:
+        changes["inject_assets"] = asked_assets
+    if asked_groups:
+        changes["inject_asset_groups"] = asked_groups
+    kept = (
+        f"Warning: OpenAEV's tag rules added {', '.join(removed)} and the asked targets "
+        "could not be written back ({why}); the inject targets them. Update it with "
+        "manage_openaev_inject to remove them."
+    )
+    read, err = await call("get", path, "read inject", None)
+    if err or read is None:
+        return created, kept.format(why="the stored inject could not be read")
+    update, refusal = stored_inject_input(read.json(), changes)
+    if refusal:
+        return created, kept.format(why=refusal)
+    put, err = await call("put", path, "update inject", update)
+    if err or put is None:
+        return created, kept.format(why="the update failed")
+    stored = put.json()
+    if extra_target_ids(stored, asked_assets, asked_groups):
+        return stored, kept.format(why="the update still stores them")
+    return stored, (
+        f"Tag-rule targets removed to honour the asked targets: {', '.join(removed)} "
+        "(pass keep_tag_rule_targets=true to keep OpenAEV's tag rules)."
+    )
+
+
+def _api_call(base_url: str, headers: dict[str, str]) -> InjectCall:
+    """An InjectCall over ``_api`` for this module's scoped routes."""
+
+    async def call(method: str, path: str, action: str, body: dict[str, Any] | None) -> tuple[Any, str | None]:
+        return await _api(base_url, headers, method, path, action, json=body)
+
+    return call
+
+
+#: Why an update cannot move an inject to a fork: OpenAEV moves a payload-backed
+#: inject only to another version of the SAME payload (ScenarioInjectService
+#: changePayloadVersion -> PayloadVersionService.refuseUnlessOtherVersion), and a
+#: fork is a copy with a new identity.
+_REPLACE_HINT = (
+    "Use action 'replace' (inject_id + injector_contract_id): a new inject with the "
+    "same targets, tags, delay and chain, its children rewired, the old one disabled."
+)
+
+
+async def payload_version_refusal(
+    base_url: str, headers: dict[str, str], inject_id: str, current: str, target: str
+) -> str:
+    """The refusal of an update that moves *inject_id* off its payload, else ``""``.
+
+    Reads the versions of the payload the stored contract *current* runs
+    (GET /api/threat_arsenals/{id}/versions). A read that fails (a contract
+    with no payload, the catalog preview off, an older OpenAEV) refuses
+    nothing: OpenAEV applies its own rule then, and with the preview off it
+    applies none.
+    """
+    if not current or not target or current == target:
+        return ""
+    resp, err = await _api(
+        base_url, headers, "get", f"/api/threat_arsenals/{current}/versions", "read payload versions"
+    )
+    versions = resp.json() if not err and resp is not None else None
+    if not isinstance(versions, list) or not versions:
+        return ""
+    match = next(
+        (v for v in versions if isinstance(v, dict) and str(v.get("payload_action_id") or "") == target),
+        None,
+    )
+    if match is None:
+        return (
+            f"Refused: inject {inject_id} runs a payload, and contract {target} is not another "
+            "version of that payload (a fork or another payload), so OpenAEV refuses the "
+            f"update. {_REPLACE_HINT} Nothing was written."
+        )
+    if match.get("payload_revoked"):
+        return f"Refused: contract {target} is a revoked version of the payload. Nothing was written."
+    return ""
+
+
+async def _contract_field_keys(base_url: str, headers: dict[str, str], contract_id: str) -> set[str] | None:
+    """The content keys an injector contract accepts, ``None`` when unreadable."""
+    resp, err = await _api(base_url, headers, "get", f"/api/injector_contracts/{contract_id}", "read injector contract")
+    contract = resp.json() if not err and resp is not None else None
+    content = contract.get("injector_contract_content") if isinstance(contract, dict) else None
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return None
+    fields = content.get("fields") if isinstance(content, dict) else None
+    if not isinstance(fields, list):
+        return None
+    return {str(f["key"]) for f in fields if isinstance(f, dict) and f.get("key")}
+
+
+def _compatible_content(content: Any, accepted: set[str] | None) -> Any:
+    """*content* with only the keys the new contract accepts (expectations kept)."""
+    if accepted is None:
+        return content
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return content
+    if not isinstance(content, dict):
+        return content
+    return {k: v for k, v in content.items() if k in accepted or k == "expectations"}
+
+
+def _parents(deps: list[dict[str, Any]]) -> set[str]:
+    return {d["dependency_relationship"]["inject_parent_id"] for d in deps}
+
+
+def rewired_dependencies(raw: Any, old_id: str, new_id: str) -> list[dict[str, Any]]:
+    """The stored ``inject_depends_on`` with every *old_id* parent moved to *new_id*."""
+    deps = _stored_dependencies(raw)
+    for dep in deps:
+        if dep["dependency_relationship"]["inject_parent_id"] == old_id:
+            dep["dependency_relationship"]["inject_parent_id"] = new_id
+    return deps
+
+
+async def _rewire_children(
+    base_url: str, headers: dict[str, str], base: str, old_id: str, new_id: str
+) -> tuple[list[str], list[str]]:
+    """Move the injects that run after *old_id* to run after *new_id*.
+
+    Returns ``(rewired, failed)``; each failure names the inject and why.
+    """
+    resp, err = await _api(base_url, headers, "get", f"{base}/injects", "list scenario injects")
+    if err:
+        return [], [f"the scenario's injects could not be listed ({err})"]
+    data = resp.json() if resp is not None else None
+    rows = data.get("content") if isinstance(data, dict) else data
+    rewired: list[str] = []
+    failed: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        child = str(row.get("inject_id") or "") if isinstance(row, dict) else ""
+        if not child or child in (old_id, new_id):
+            continue
+        if "inject_depends_on" in row and old_id not in _parents(_stored_dependencies(row["inject_depends_on"])):
+            continue
+        one, err = await _api(base_url, headers, "get", f"{base}/injects/{child}", "read child inject")
+        stored = one.json() if not err and one is not None else None
+        if err or not isinstance(stored, dict):
+            failed.append(f"{child} (could not be read: {err})")
+            continue
+        if old_id not in _parents(_stored_dependencies(stored.get("inject_depends_on"))):
+            continue
+        deps = rewired_dependencies(stored.get("inject_depends_on"), old_id, new_id)
+        body, refusal = stored_inject_input(stored, {"inject_depends_on": deps})
+        if refusal:
+            failed.append(f"{child} ({refusal})")
+            continue
+        _, err = await _api(base_url, headers, "put", f"{base}/injects/{child}", "rewire child inject", json=body)
+        if err:
+            failed.append(f"{child} ({err})")
+        else:
+            rewired.append(child)
+    return rewired, failed
+
+
+async def replace_inject(
+    base_url: str,
+    headers: dict[str, str],
+    base: str,
+    inject_id: str,
+    changes: dict[str, Any],
+    keep_tag_rule_targets: bool = False,
+) -> str:
+    """Swap a scenario inject onto another payload's contract (a fork included).
+
+    OpenAEV cannot move an inject to a payload of another identity, so the
+    inject is rebuilt: a new one copying the stored fields (title, description,
+    teams, assets, asset groups, tags, delay, parent chain, the content keys the
+    new contract accepts), *changes* laid over it; the injects that ran after
+    the old one are rewired to the new one; the old one is disabled, never
+    deleted, so its execution history stays on it. The targets OpenAEV's tag
+    rules add on the create are written back to the copied or asked ones
+    unless *keep_tag_rule_targets* (xtm-one #3101).
+    """
+    resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "read inject")
+    if err:
+        return err
+    stored = resp.json() if resp is not None else None
+    new_contract = str(changes.get("inject_injector_contract") or "")
+    old_contract = _contract_id(stored.get("inject_injector_contract")) if isinstance(stored, dict) else ""
+    if old_contract and old_contract == new_contract:
+        return f"Inject {inject_id} already runs contract {new_contract}: nothing to replace. Nothing was written."
+    body, refusal = stored_inject_input(stored, changes)
+    if refusal:
+        return refusal
+    if "inject_content" not in changes and "inject_content" in body:
+        accepted = await _contract_field_keys(base_url, headers, new_contract)
+        body["inject_content"] = _compatible_content(body["inject_content"], accepted)
+    resp, err = await _api(base_url, headers, "post", f"{base}/injects", "create replacing inject", json=body)
+    if err:
+        return f"{err} Nothing was replaced: inject {inject_id} is unchanged."
+    created = resp.json() if resp is not None else None
+    new_id = str(created.get("inject_id") or "") if isinstance(created, dict) else ""
+    if not new_id:
+        return (
+            f"OpenAEV answered the create without an inject id, so inject {inject_id} was left "
+            "enabled and its children unchanged. List the scenario's injects before retrying."
+        )
+    asked_assets, asked_groups = asked_target_ids(body)
+    created, honour_note = await honour_asked_targets(
+        _api_call(base_url, headers),
+        f"{base}/injects/{new_id}",
+        created,
+        asked_assets,
+        asked_groups,
+        keep_tag_rule_targets,
+    )
+    rewired, failed = await _rewire_children(base_url, headers, base, inject_id, new_id)
+    _, off_err = await _api(
+        base_url,
+        headers,
+        "put",
+        f"{base}/injects/{inject_id}/activation",
+        "disable replaced inject",
+        json={"inject_enabled": False},
+    )
+    lines = [
+        f"Replaced inject {inject_id} with {new_id} '{created.get('inject_title')}' on contract "
+        f"{new_contract}: same title, description, teams, assets, asset groups, tags, delay and "
+        "parent chain.",
+        "Children rewired to the new inject: " + (", ".join(rewired) if rewired else "none") + ".",
+    ]
+    if failed:
+        lines.append(
+            "NOT rewired, still chained to the old inject: "
+            + "; ".join(failed)
+            + ". Fix them with 'update' (parent_inject_id or depends_on)."
+        )
+    if off_err:
+        lines.append(
+            f"The old inject {inject_id} could NOT be disabled ({off_err}): disable it with "
+            "'activation' (enabled false), or both run."
+        )
+    else:
+        lines.append(
+            f"Old inject {inject_id} disabled; its execution history and findings stay on it "
+            "(delete it only when that history is not needed)."
+        )
+    lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups), honour_note) if t]
+    return "\n".join(lines)
+
+
 def register(
     base_url: str, headers: dict[str, str], executor: CallableToolExecutor
 ) -> list[ToolDefinition]:
@@ -503,6 +793,7 @@ def register(
         search: str = "",
         limit: int | None = None,
         offset: int = 0,
+        keep_tag_rule_targets: bool = False,
     ) -> str:
         action = (action or "").strip().lower()
         scope = (scope or "scenario").strip().lower()
@@ -581,7 +872,9 @@ def register(
             # Only send fields the caller actually provided so an 'update' that
             # changes one field cannot clear the title or flip the enabled /
             # all_teams flags. On 'create' fall back to the API-friendly
-            # defaults (enabled, not all-teams).
+            # defaults (enabled, not all-teams, no delay): OpenAEV's create path
+            # does not default a null dependsDuration while the column is not
+            # null, so leaving it out answers HTTP 500 (#3115).
             body: dict = {}
             if title:
                 body["inject_title"] = title
@@ -597,8 +890,9 @@ def register(
                 body["inject_injector_contract"] = injector_contract_id
             if content:
                 body["inject_content"] = json.loads(content)
-            if depends_duration is not None:
-                body["inject_depends_duration"] = depends_duration
+            _depends_duration = depends_duration if depends_duration is not None else (0 if for_create else None)
+            if _depends_duration is not None:
+                body["inject_depends_duration"] = _depends_duration
             deps = _build_depends_on()
             if deps is not None:
                 body["inject_depends_on"] = deps
@@ -677,7 +971,18 @@ def register(
                 resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "read inject")
                 if err:
                     return err
-                body, refusal = stored_inject_input(resp.json() if resp is not None else None, body)
+                stored = resp.json() if resp is not None else None
+                if body.get("inject_injector_contract") and isinstance(stored, dict):
+                    refusal = await payload_version_refusal(
+                        base_url,
+                        headers,
+                        inject_id,
+                        _contract_id(stored.get("inject_injector_contract")),
+                        body["inject_injector_contract"],
+                    )
+                    if refusal:
+                        return refusal
+                body, refusal = stored_inject_input(stored, body)
                 if refusal:
                     return refusal
                 resp, err = await _api(
@@ -689,8 +994,43 @@ def register(
             i = resp.json()
             verb = "Created" if action == "create" else "Updated"
             lines = [f"{verb} inject '{i.get('inject_title')}' (id: {i.get('inject_id')})."]
-            lines += [t for t in (targets_note, inject_targets_line(i)) if t]
+            asked_assets: list[str] = []
+            asked_groups: list[str] = []
+            honour_note = ""
+            new_id = str(i.get("inject_id") or "") if isinstance(i, dict) else ""
+            if action == "create" and new_id:
+                asked_assets, asked_groups = asked_target_ids(body)
+                i, honour_note = await honour_asked_targets(
+                    _api_call(base_url, headers),
+                    f"{base}/injects/{new_id}",
+                    i,
+                    asked_assets,
+                    asked_groups,
+                    keep_tag_rule_targets,
+                )
+            lines += [t for t in (targets_note, inject_targets_line(i, asked_assets, asked_groups), honour_note) if t]
             return "\n".join(lines)
+
+        if action == "replace":
+            if scope != "scenario":
+                return "action 'replace' runs on a scenario inject (scope='scenario')."
+            if not inject_id or not injector_contract_id:
+                return "inject_id and injector_contract_id are required for 'replace'."
+            try:
+                changes = _inject_input(for_create=False)
+            except ValueError as exc:
+                return f"content / depends_on must be valid JSON: {exc}"
+            if "inject_content" in changes:
+                assets, groups, _, targets_err = mirror_content_targets(
+                    changes["inject_content"], asset_ids, asset_group_ids
+                )
+                if targets_err:
+                    return targets_err
+                if assets is not None:
+                    changes["inject_assets"] = assets
+                if groups is not None:
+                    changes["inject_asset_groups"] = groups
+            return await replace_inject(base_url, headers, base, inject_id, changes, keep_tag_rule_targets)
 
         if action == "delete":
             if not inject_id:
@@ -788,7 +1128,7 @@ def register(
 
         return (
             f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "delete, duplicate, activation, trigger (simulation), set_status "
+            "replace, delete, duplicate, activation, trigger (simulation), set_status "
             "(simulation), results (simulation)."
         )
 
@@ -803,15 +1143,13 @@ def register(
                 "or 'global' (by inject_id). Actions: 'list' (search), 'get', 'create' "
                 "(title + injector_contract_id, optional content JSON, depends_duration "
                 "seconds, team_ids, asset_ids, asset_group_ids, all_teams, tag_ids), "
-                "'update' (inject_id + fields; the others are kept), 'delete' (inject_id; its "
+                "'update' (inject_id + fields; the others are kept; injector_contract_id moves "
+                "only to another version of the same payload), 'replace' (scenario; inject_id + "
+                "injector_contract_id of a forked or other payload: new inject, same targets, "
+                "tags, delay and chain, old one disabled), 'delete' (inject_id; its "
                 "findings stay as history), 'duplicate' (inject_id), 'activation' (inject_id + "
-                "enabled). Build an ATTACK "
-                "PATH (not flat atomic tests) by CHAINING injects: pass "
-                "parent_inject_id so this inject runs AFTER that parent (optionally "
-                "parent_condition 'success'|'failure'); the resulting dependency "
-                "graph is what renders as the live attack-path map. Use depends_on "
-                "(raw JSON array of inject_depends_on entries) for branching / "
-                "multi-parent chains. Global-only: "
+                "enabled). Chain injects into an ATTACK PATH with parent_inject_id or "
+                "depends_on. Global-only: "
                 "'status' (inject_id - read the execution status), 'target_traces' "
                 "(inject_id - each target's terminal trace, counts, timing). Simulation-only: "
                 "'trigger' (manually fire an inject against live assets), 'set_status' "
@@ -824,8 +1162,18 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete", "duplicate",
-                            "activation", "trigger", "set_status", "results", "status",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "replace",
+                            "delete",
+                            "duplicate",
+                            "activation",
+                            "trigger",
+                            "set_status",
+                            "results",
+                            "status",
                             "target_traces",
                         ],
                     },
@@ -845,6 +1193,11 @@ def register(
                     "asset_group_ids": {"type": "array", "items": {"type": "string"}},
                     "all_teams": {"type": "boolean", "description": "Target all teams (create default false). Omit on update to leave unchanged."},
                     "tag_ids": {"type": "array", "items": {"type": "string"}},
+                    "keep_tag_rule_targets": {
+                        "type": "boolean",
+                        "description": "create/replace: keep the asset groups OpenAEV's tag rules add beyond the asked targets",
+                        "default": False,
+                    },
                     "enabled": {"type": "boolean", "description": "Enabled state (create default true). Required for 'activation'; omit on update to leave unchanged."},
                     "status": {"type": "string", "description": "Inject status (set_status)."},
                     "message": {"type": "string", "description": "Status message (set_status)."},

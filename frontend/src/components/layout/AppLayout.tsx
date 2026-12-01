@@ -5,7 +5,6 @@ import { Eye, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
-import { OrganizationSetupPrompt } from "./OrganizationSetupPrompt";
 import { HealthCompanion } from "@/components/health/HealthCompanion";
 import { GlobalSearchProvider } from "./GlobalSearch";
 import { useArcade } from "@/components/arcade/arcade-context";
@@ -85,8 +84,6 @@ function AppShell() {
       <Sidebar impersonating={isImpersonating} />
       {/* The Health companion (#8261), for who turned it on. */}
       <HealthCompanion />
-      {/* The first-login organization setup (#9173, S3): administrators, XTM One, once per instance. */}
-      <OrganizationSetupPrompt />
       {/* pl-0 on mobile (sidebar is overlay), the sidebar's width on desktop
           (where it is fixed) — 180px normally, 48px when collapsed to the rail.
           min-w-0 is essential: without it this flex child defaults to min-width:auto

@@ -66,6 +66,11 @@ AI, Open, Dismiss); the fleet tool lists them for an orchestrator.
   member's whole print, role label included) is moved to its facet print while it
   holds (:func:`settled_dismissals`), before a member edit, at a dismissal and at a
   regeneration, so a role label, parent or exposure edit never lapses it.
+* **A wording edit lapses no setup point (#2920).** A good-practice dismissal is
+  stored on the print of the field it is about (handovers, chat, automations,
+  knowledge bases), any other kind on ``setup`` (everything but the card): a
+  persona or description edit lapses only a description point. A holding record
+  stored on ``config`` before is settled on its facet (:func:`unsettled`).
 * **Restore brings the finding back (#10546 retest).** A dismissal keeps the
   finding it hides; :func:`with_restored` puts it back in the stored findings
   when a regeneration had dropped it, with the same id.
@@ -343,13 +348,35 @@ KIND_FACETS: dict[str, str] = {
     "no_gate_on_sensitive_action": "tools",
     "missing_automation": "tools",
     "missing_integration": "tools",
+    # The good-practice kinds (#2920): each lapses only when the field it is about changes, never on a
+    # persona or description wording edit.
+    "member_cannot_consult_orchestrator": "handovers",
+    "member_chat_open": "chat",
+    "owner_without_inbox": "automations",
+    "orchestrator_without_listeners": "automations",
+    "fleet_without_working_knowledge": "knowledge",
+    "orchestrator_cannot_write_knowledge": "knowledge",
+    "member_missing_working_knowledge": "knowledge",
+    "several_writers_on_working_knowledge": "knowledge",
 }
-PRINT_FACETS: tuple[str, ...] = ("card", "tools", "config")
+#: The facets that leave the card (name, description, persona) out (#2920); ``setup`` is the default.
+SETUP_FACETS: tuple[str, ...] = ("handovers", "chat", "automations", "knowledge", "setup")
+PRINT_FACETS: tuple[str, ...] = ("card", "tools", "config", *SETUP_FACETS)
+#: How :func:`lapse_reason` names the part of a member that changed.
+_FACET_PARTS: dict[str, str] = {
+    "card": "description",
+    "tools": "tools or automations",
+    "handovers": "handovers",
+    "chat": "chat",
+    "automations": "automations",
+    "knowledge": "knowledge bases",
+}
 
 
 def facet_of(kind: object) -> str:
-    """The print facet a finding of *kind* depends on (:data:`KIND_FACETS`, else ``config``)."""
-    return KIND_FACETS.get(str(kind or ""), "config")
+    """The print facet a finding of *kind* depends on (:data:`KIND_FACETS`, else ``setup``: everything but
+    the card, so a wording edit lapses no dismissal, #2920)."""
+    return KIND_FACETS.get(str(kind or ""), "setup")
 
 
 def facet_key(member: object, facet: str) -> str:
@@ -389,7 +416,7 @@ def lapse_reason(record: dict[str, Any], prints: dict[str, str], now: datetime |
     facet = str(record.get("print_facet") or "")
     if _print_changed(record, prints):
         name = record.get("member") or "the fleet"
-        part = {"card": "description", "tools": "tools or automations"}.get(facet)
+        part = _FACET_PARTS.get(facet)
         return f"{name} was reconfigured since" + (f" ({part})" if part else "")
     return None
 
@@ -492,13 +519,25 @@ def settled_dismissals(
     out: list[dict[str, Any]] = []
     changed = False
     for d in records:
-        if isinstance(d, dict) and d.get("id") and not d.get("print_facet") and _holds(d, prints, when):
+        if unsettled(d) and _holds(d, prints, when):
             facet, member_print = dismissal_print(d, prints)
-            if facet:
+            if facet and facet != d.get("print_facet"):
                 d = {**d, "print_facet": facet, "member_print": member_print}
                 changed = True
         out.append(d)
     return out, changed
+
+
+def unsettled(record: object) -> bool:
+    """Whether *record* is a dismissal not on the facet its kind is about now (#12181, #2920).
+
+    A record of the former shape (no facet), or one stored on ``config`` (card included) before its kind
+    got a narrower facet: a persona wording edit would lapse it.
+    """
+    if not isinstance(record, dict) or not record.get("id"):
+        return False
+    facet = str(record.get("print_facet") or "")
+    return not facet or (facet == "config" and facet_of(record.get("kind")) != "config")
 
 
 def without_unraised_lapsed(
@@ -704,6 +743,7 @@ __all__ = [
     "META_PATTERNS",
     "ONE_PER_MEMBER_KINDS",
     "PRINT_FACETS",
+    "SETUP_FACETS",
     "anchored",
     "clean_findings",
     "decided_points",
@@ -728,6 +768,7 @@ __all__ = [
     "same_point",
     "settled_dismissals",
     "stable_findings",
+    "unsettled",
     "visible_findings",
     "with_lapsed",
     "with_restored",

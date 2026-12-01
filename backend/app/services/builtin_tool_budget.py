@@ -141,7 +141,10 @@ from app.services.builtin_tool_groups import schema_chars
 #: get_platform_health in the health_orchestrator group (#2199): +433, total 493,833 on 25 Nov 2026.
 #: Raised to 494,700 for update_organization_sync in the organization_context group (partial
 #: update of a sync, opt-in and administrator-only, +~650 on 25 Nov 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 494_700
+#: Raised to 495,450 for the CTEM administrator functions of the ctem group (#2830: purge read
+#: and start, a pass now, evaluate, counts, and the reason_code filter of list_ctem_signals,
+#: +2,115, opt-in on the agent, total 495,389 on 28 Nov 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 495_450
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

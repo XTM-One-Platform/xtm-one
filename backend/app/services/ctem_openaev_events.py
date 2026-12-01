@@ -96,6 +96,44 @@ async def stamp_reachability_assertion(
     return flag
 
 
+async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> bool:
+    """#3208: write a delivered finding's type, value and assets on the normalized event.
+
+    OpenAEV's notification names the finding by id and a free-text message only, so the
+    finding is read once with the integration owner's credential and its facts are carried
+    as the resync carries them (``ctem_signal_listeners.finding_meta``): the scope gate then
+    resolves the signal on its host, IP and assets. Verified ``finding_created`` deliveries
+    only; a delivery that already carries them is left as is. Never raises; ``True`` when written.
+    """
+    from urllib.parse import quote
+
+    from app.core.config import settings
+    from app.integrations.providers.openaev._common import parse_finding
+    from app.services.ctem_signal_listeners import finding_label, finding_meta
+
+    meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
+    if not verified or settings.is_copilot_like or event != "finding_created" or not isinstance(meta, dict):
+        return False
+    finding_id = str(meta.get("resource_id") or "").strip()
+    if str(meta.get("resource_type") or "").upper() != "FINDING" or not finding_id or meta.get("finding_type"):
+        return False
+    try:
+        body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
+    except Exception:
+        logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
+        return False
+    finding = parse_finding(body) if isinstance(body, dict) else None
+    if finding is None:
+        return False
+    facts = finding_meta(finding)
+    if not facts:
+        return False
+    meta.update(facts)
+    if not str(meta.get("message") or "").strip():
+        meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels)
+    return True
+
+
 async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | None:
     from urllib.parse import quote
 
@@ -109,16 +147,15 @@ async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | 
 GONE: Any = object()
 
 
-async def _read_object(integration_id: str, path: str) -> Any:
-    """One OpenAEV object read with the integration owner's credential.
+async def owner_connection(integration_id: str) -> tuple[str, Any] | None:
+    """The base URL and request headers of an OpenAEV integration, with its owner's credential.
 
-    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason.
+    ``None`` when the integration is not an OpenAEV one or no credential is held.
     """
     import uuid
 
     from app.core.database import async_session
-    from app.integrations.http import is_not_found_error
-    from app.integrations.providers.openaev._common import _api, _headers
+    from app.integrations.providers.openaev._common import _headers
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
@@ -131,7 +168,22 @@ async def _read_object(integration_id: str, path: str) -> Any:
     if not token or "||" not in str(token):
         return None
     base_url, _, api_token = str(token).partition("||")
-    resp, err = await _api(base_url.strip().rstrip("/"), _headers(api_token.strip()), "get", path, f"GET {path}")
+    return base_url.strip().rstrip("/"), _headers(api_token.strip())
+
+
+async def _read_object(integration_id: str, path: str) -> Any:
+    """One OpenAEV object read with the integration owner's credential.
+
+    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason.
+    """
+    from app.integrations.http import is_not_found_error
+    from app.integrations.providers.openaev._common import _api
+
+    connection = await owner_connection(integration_id)
+    if connection is None:
+        return None
+    base_url, headers = connection
+    resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
     if err and is_not_found_error(err):
         return GONE
     if err or resp is None:

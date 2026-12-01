@@ -326,6 +326,13 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/shared_state.py", "_visible_state_query"): (
         "orders the visible rows of a company-managed agent's lookup; it filters nothing"
     ),
+    # The company-managed unique slot (#2938, uq_shared_states_managed_owner_key)
+    # is (owner_agent_id, key) over company-managed unfiled rows: the probe asks
+    # whether that index slot is taken, to refuse a create that would collide.
+    ("services/shared_state.py", "_key_held_out_of_sight"): (
+        "probes the company-managed unique index slot of a key before a create (#2938); "
+        "answers a refusal, lists nothing to a caller"
+    ),
     # Platform Health fleet seed (#8261) finds its own rows: the fleet's agents,
     # assignments, fleet and skills are company-managed by construction, and a
     # personal row holding a fleet slug or role is never adopted. No caller's read.
@@ -531,6 +538,19 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the agent owner's own personal rows the agent binds (user_id is the owner), "
         "read for the agent settings banner; lists nothing to a caller (#8824)"
     ),
+    ("services/integration_credentials.py", "lendable_integration_ids"): (
+        "the agent owner's own personal rows the agent binds (user_id is the owner), "
+        "what the agent lends unless withheld; lists nothing to a caller (#2719)"
+    ),
+    ("services/integration_credentials.py", "lent_integrations_for"): (
+        "the agent owner's own personal rows the agent lends a viewer it is shared with "
+        "(user_id is the owner), named to that viewer's chat picker by id and provider; "
+        "lists nothing to a caller without an account"
+    ),
+    ("services/fleet_health_signals.py", "_lending_findings"): (
+        "which bound rows a shared member's owner could lend (personal, owned by the "
+        "agent's owner), a health finding's evidence ids; decides no visibility (#2719)"
+    ),
     ("services/fleets.py", "grant_fleet_health_advisory"): (
         "finds the platform-seeded fleet-health-advisory skill by its slug tag to bind it "
         "to a fleet orchestrator during the fleet seed; answers no row to a caller, never a caller tier (#11700)"
@@ -650,12 +670,20 @@ _SHARE_COLUMNS = frozenset({"shared_group_ids", "shared_user_ids"})
 # author thought of: variable resolution matched ``shared_group_ids`` and never
 # ``shared_user_ids``.
 _SHARE_COLUMN_READS_ALLOWED: dict[tuple[str, str], str] = {
+    ("services/agent_bindings.py", "unlink_agents_shared_with_group"): (
+        "the agents granted to a group some members just left, to sweep the "
+        "references those members' agents hold; decides no visibility"
+    ),
     ("services/intent_binding_writes.py", "agent_shared_scope_filter"): (
         "whether an agent is shared at all, never with whom"
     ),
     ("services/integration_credentials.py", "shared_agent_personal_integrations"): (
         "which of the owner's own rows an agent group already gets, for the agent "
         "settings banner; decides no visibility (#8824)"
+    ),
+    ("services/fleet_health_signals.py", "_lending_findings"): (
+        "whether a shared member's audience already holds its owner's bound row, "
+        "so a health finding skips it; decides no visibility (#2719)"
     ),
     ("services/roi_access.py", "reader_scope"): (
         "which workspaces are shared with a group the caller manages, the group "

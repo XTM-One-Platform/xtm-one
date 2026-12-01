@@ -322,6 +322,10 @@ def _ctem_case_opening_on(request, monkeypatch):
             return set()
 
         monkeypatch.setattr(ctem_case_opening, "read_paused_verticals", on_everywhere)
+    # #2570: the per-minute opening budget is off in the suite (a test opens as many cases as it
+    # seeds); a module that tests the budget sets ``TESTS_CASE_OPENING_BUDGET = True``.
+    if not getattr(request.module, "TESTS_CASE_OPENING_BUDGET", False):
+        monkeypatch.setenv("CTEM_CASE_OPEN_PER_MINUTE", "0")
     yield
 
 
@@ -340,6 +344,14 @@ def _health_findings_open_on_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(engine, "OPEN_AFTER_FAILS", 1)
     monkeypatch.setattr(engine, "STARTUP_GRACE", timedelta(0))
+
+
+@pytest.fixture(autouse=True)
+def _ctem_exclusions_read_fresh() -> None:
+    """Every test reads the CTEM source exclusions afresh: the recorders' cache (#2583 point 7) never leaks between tests."""
+    from app.services.ctem_signal_sources import forget_exclusions
+
+    forget_exclusions()
 
 
 @pytest.fixture(autouse=True)
@@ -828,6 +840,46 @@ def _reset_attachment_cache():
     _forget_attachment_memos()
     yield
     _forget_attachment_memos()
+
+
+@pytest.fixture(autouse=True)
+def _forget_ctem_read_memos():
+    """Empty the per-worker memos of the CTEM reads around every test (#3164).
+
+    ``ctem_case_routing`` keeps the catch-up backlog order and ``ctem_metrics`` the
+    posture inputs stamp for a few seconds per worker; a test's fake database
+    would otherwise answer the next test's read.
+    """
+
+    def forget() -> None:
+        routing = sys.modules.get("app.services.ctem_case_routing")
+        if routing is not None:
+            routing._backlog_memo.clear()
+        metrics = sys.modules.get("app.api.v1.ctem_metrics")
+        if metrics is not None:
+            metrics._profile_stamp_memo.clear()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
+def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the inventory read behind an OpenAEV asset-group id out of the unit suite (#2714).
+
+    ``get_openaev_asset_group`` first asks the organization inventory whether the id
+    is an inventory row synced from OpenAEV (``group_source_id``), through the database.
+    A unit test has none: the read could only wait on a refused connection. It answers
+    "not an inventory id" here; the tests OF the mapping call the real one on a scratch
+    database or patch their own.
+    """
+    from app.services import organization_inventory_query
+
+    async def not_an_inventory_id(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(organization_inventory_query, "group_source_id", not_an_inventory_id)
 
 
 @pytest.fixture(autouse=True)

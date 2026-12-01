@@ -704,7 +704,8 @@ async def build_fleet_health(
     enabled = (
         dict((await db.execute(select(Agent.id, Agent.enabled).where(Agent.id.in_(ids)))).all()) if ids else {}
     )
-    recent, in_flight = await run_facts(db, ids, run_scope=run_scope)
+    # Only the runs since the fleet's latest factory reset count (#3226).
+    recent, in_flight = await run_facts(db, ids, run_scope=runs_since_reset(fleet, run_scope))
     per_owner, in_workspace = await open_work_item_counts(
         db, user_id=user_id, owner_agent_ids=ids, workspace_id=fleet.workspace_id
     )
@@ -1111,6 +1112,30 @@ async def fleet_automation_state(db: AsyncSession, fleet: Fleet) -> FleetAutomat
     return FleetAutomationState(counts=counts, off=tuple(off))
 
 
+def fleet_reset_at(fleet: Fleet) -> datetime | None:
+    """The time of the fleet's latest factory reset (#3226): the mark the reset stamps
+    (``fleets.value_measured_since``, #2580); ``None`` = never reset."""
+    return getattr(fleet, "value_measured_since", None)
+
+
+def before_reset(fleet: Fleet, at: datetime) -> bool:
+    """Whether *at* is older than the fleet's latest factory reset (#3226)."""
+    mark = fleet_reset_at(fleet)
+    return mark is not None and at < mark
+
+
+def runs_since_reset(fleet: Fleet, run_scope):
+    """*run_scope* narrowed to the runs created at or after the fleet's latest factory reset
+    (#3226): a fleet's health, last run and run figures count only what it did since; the
+    runs themselves stay stored. *run_scope* unchanged on a fleet never reset."""
+    from sqlalchemy import and_
+
+    from app.models.assignment import AssignmentRun
+
+    mark = fleet_reset_at(fleet)
+    return run_scope if mark is None else and_(run_scope, AssignmentRun.created_at >= mark)
+
+
 @dataclass(frozen=True)
 class FleetCardFacts:
     """What a card of the Fleets list states beside the fleet itself (#9977 S2):
@@ -1199,9 +1224,11 @@ async def fleet_card_facts(
                 builtin_fleet=bool(getattr(fleet, "is_builtin", False)),
             )
         runs = [last_by_agent[aid] for aid in members if last_by_agent.get(aid) is not None]
+        last = max(runs) if runs else None
         out[fid] = FleetCardFacts(
             automations=counts,
-            last_run_at=max(runs) if runs else None,
+            # A run from before the fleet's latest factory reset never dates its card (#3226).
+            last_run_at=last if last is not None and not before_reset(fleet, last) else None,
             health_starts=health_starts if is_health_fleet(fleet) else None,
         )
     return out

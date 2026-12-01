@@ -1,0 +1,628 @@
+{
+  "version": 2,
+  "title": "Abliteration - Spend and usage",
+  "description": "Balance, month-to-date spend against the limit, cost per day and project, tokens and requests per model, projects and policies of the Abliteration organization.",
+  "dataSources": {
+    "balance": {
+      "type": "integration",
+      "name": "Available balance",
+      "options": {
+        "tool": "abliteration_get_account",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "15m",
+        "path": "available_usd"
+      }
+    },
+    "owed": {
+      "type": "integration",
+      "name": "Amount owed",
+      "options": {
+        "tool": "abliteration_get_account",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "15m",
+        "path": "owed_usd"
+      }
+    },
+    "month_to_date": {
+      "type": "integration",
+      "name": "Month-to-date cost",
+      "options": {
+        "tool": "abliteration_get_account",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "15m",
+        "path": "month_to_date_usd"
+      }
+    },
+    "limit_used": {
+      "type": "integration",
+      "name": "Share of the monthly spend limit used",
+      "options": {
+        "tool": "abliteration_get_account",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "15m",
+        "path": "spend_limit_used_percent"
+      }
+    },
+    "daily_costs": {
+      "type": "integration",
+      "name": "Cost per day",
+      "options": {
+        "tool": "abliteration_get_daily_costs",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "series",
+        "refresh": "15m"
+      }
+    },
+    "cost_30d": {
+      "type": "integration",
+      "name": "Cost over 30 days",
+      "options": {
+        "tool": "abliteration_get_daily_costs",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "number",
+        "refresh": "15m",
+        "path": "total_usd"
+      }
+    },
+    "costs_by_project": {
+      "type": "integration",
+      "name": "Cost per day and project",
+      "options": {
+        "tool": "abliteration_get_daily_costs",
+        "arguments": {
+          "days": 30,
+          "group_by": "project"
+        },
+        "shape": "series",
+        "refresh": "15m"
+      }
+    },
+    "tokens_by_model": {
+      "type": "integration",
+      "name": "Tokens per model",
+      "options": {
+        "tool": "abliteration_get_usage_by_model",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "distribution",
+        "refresh": "15m"
+      }
+    },
+    "usage_by_model": {
+      "type": "integration",
+      "name": "Usage per model",
+      "options": {
+        "tool": "abliteration_get_usage_by_model",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "rows",
+        "refresh": "15m"
+      }
+    },
+    "requests_30d": {
+      "type": "integration",
+      "name": "Requests over 30 days",
+      "options": {
+        "tool": "abliteration_get_usage_by_model",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "number",
+        "refresh": "15m",
+        "path": "total_requests"
+      }
+    },
+    "daily_tokens": {
+      "type": "integration",
+      "name": "Tokens per day",
+      "options": {
+        "tool": "abliteration_get_daily_usage",
+        "arguments": {
+          "days": 30,
+          "metric": "tokens"
+        },
+        "shape": "series",
+        "refresh": "15m"
+      }
+    },
+    "daily_requests": {
+      "type": "integration",
+      "name": "Requests per day",
+      "options": {
+        "tool": "abliteration_get_daily_usage",
+        "arguments": {
+          "days": 30,
+          "metric": "requests"
+        },
+        "shape": "series",
+        "refresh": "15m"
+      }
+    },
+    "projects": {
+      "type": "integration",
+      "name": "Projects",
+      "options": {
+        "tool": "abliteration_list_projects",
+        "arguments": {
+          "days": 30
+        },
+        "shape": "rows",
+        "refresh": "15m"
+      }
+    },
+    "policies": {
+      "type": "integration",
+      "name": "Policies",
+      "options": {
+        "tool": "abliteration_list_policies",
+        "arguments": {},
+        "shape": "rows",
+        "refresh": "15m"
+      }
+    },
+    "enforcing_policies": {
+      "type": "integration",
+      "name": "Enforcing policies",
+      "options": {
+        "tool": "abliteration_list_policies",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "15m",
+        "path": "enforcing"
+      }
+    }
+  },
+  "visualizations": {
+    "kpi_balance": {
+      "type": "xtm.singlevalue",
+      "title": "Available balance",
+      "dataSources": {
+        "primary": "balance"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      },
+      "description": "Prepaid balance left to spend, in USD."
+    },
+    "kpi_month": {
+      "type": "xtm.singlevalue",
+      "title": "Spent this month",
+      "dataSources": {
+        "primary": "month_to_date"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      },
+      "description": "Cost since the first of the month (UTC), in USD."
+    },
+    "kpi_owed": {
+      "type": "xtm.singlevalue",
+      "title": "Owed",
+      "dataSources": {
+        "primary": "owed"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      },
+      "description": "Amount owed beyond the prepaid balance, in USD."
+    },
+    "kpi_requests": {
+      "type": "xtm.singlevalue",
+      "title": "Requests, last 30 days",
+      "dataSources": {
+        "primary": "requests_30d"
+      },
+      "options": {
+        "shouldAbbreviateValue": true
+      }
+    },
+    "gauge_limit": {
+      "type": "xtm.fillergauge",
+      "title": "Monthly spend limit used",
+      "description": "Month-to-date cost over the organization's monthly spend limit; empty when no limit is set.",
+      "dataSources": {
+        "primary": "limit_used"
+      },
+      "options": {
+        "minValue": 0,
+        "maxValue": 100,
+        "unit": "%",
+        "numberPrecision": 0,
+        "gaugeRanges": [
+          {
+            "from": 0,
+            "to": 75,
+            "value": "#2E9E6B"
+          },
+          {
+            "from": 75,
+            "to": 90,
+            "value": "#E0A43D"
+          },
+          {
+            "from": 90,
+            "to": 100,
+            "value": "#E0573D"
+          }
+        ]
+      }
+    },
+    "kpi_cost_30d": {
+      "type": "xtm.singlevalue",
+      "title": "Cost, last 30 days",
+      "dataSources": {
+        "primary": "cost_30d"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      }
+    },
+    "chart_daily_costs": {
+      "type": "xtm.column",
+      "title": "Cost per day (USD)",
+      "dataSources": {
+        "primary": "daily_costs"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "chart_costs_by_project": {
+      "type": "xtm.area",
+      "title": "Cost per day and project (USD)",
+      "dataSources": {
+        "primary": "costs_by_project"
+      },
+      "options": {
+        "stackMode": "stacked"
+      }
+    },
+    "chart_tokens_by_model": {
+      "type": "xtm.pie",
+      "title": "Tokens per model, last 30 days",
+      "dataSources": {
+        "primary": "tokens_by_model"
+      },
+      "options": {
+        "showDonutHole": true
+      }
+    },
+    "chart_daily_tokens": {
+      "type": "xtm.area",
+      "title": "Tokens per day",
+      "dataSources": {
+        "primary": "daily_tokens"
+      },
+      "options": {
+        "stackMode": "stacked"
+      }
+    },
+    "chart_daily_requests": {
+      "type": "xtm.line",
+      "title": "Requests per day",
+      "dataSources": {
+        "primary": "daily_requests"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "table_usage": {
+      "type": "xtm.table",
+      "title": "Usage per model, last 30 days",
+      "dataSources": {
+        "primary": "usage_by_model"
+      },
+      "options": {}
+    },
+    "table_projects": {
+      "type": "xtm.table",
+      "title": "Projects",
+      "description": "Each project's cost over the last 30 days and its monthly spend limit.",
+      "dataSources": {
+        "primary": "projects"
+      },
+      "options": {}
+    },
+    "kpi_enforcing": {
+      "type": "xtm.singlevalue",
+      "title": "Enforcing policies",
+      "dataSources": {
+        "primary": "enforcing_policies"
+      },
+      "options": {}
+    },
+    "table_policies": {
+      "type": "xtm.table",
+      "title": "Policies",
+      "dataSources": {
+        "primary": "policies"
+      },
+      "options": {}
+    },
+    "kpi_month_spend": {
+      "type": "xtm.singlevalue",
+      "title": "Spent this month",
+      "dataSources": {
+        "primary": "month_to_date"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      },
+      "description": "Cost since the first of the month (UTC), in USD."
+    },
+    "kpi_balance_spend": {
+      "type": "xtm.singlevalue",
+      "title": "Available balance",
+      "dataSources": {
+        "primary": "balance"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 2,
+        "shouldUseThousandSeparators": true
+      },
+      "description": "Prepaid balance left to spend, in USD."
+    },
+    "kpi_requests_usage": {
+      "type": "xtm.singlevalue",
+      "title": "Requests, last 30 days",
+      "dataSources": {
+        "primary": "requests_30d"
+      },
+      "options": {
+        "shouldAbbreviateValue": true
+      }
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "overview",
+          "label": "Overview"
+        },
+        {
+          "layoutId": "spend",
+          "label": "Spend"
+        },
+        {
+          "layoutId": "usage",
+          "label": "Usage"
+        },
+        {
+          "layoutId": "governance",
+          "label": "Policies"
+        }
+      ]
+    },
+    "layoutDefinitions": {
+      "overview": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_balance",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_month",
+            "type": "block",
+            "position": {
+              "x": 3,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_owed",
+            "type": "block",
+            "position": {
+              "x": 6,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_requests",
+            "type": "block",
+            "position": {
+              "x": 9,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "gauge_limit",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 4,
+              "w": 4,
+              "h": 6
+            }
+          },
+          {
+            "item": "chart_daily_costs",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 4,
+              "w": 8,
+              "h": 6
+            }
+          },
+          {
+            "item": "chart_tokens_by_model",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 10,
+              "w": 4,
+              "h": 8
+            }
+          },
+          {
+            "item": "chart_daily_tokens",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 10,
+              "w": 8,
+              "h": 8
+            }
+          }
+        ]
+      },
+      "spend": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_cost_30d",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 4,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_month_spend",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 0,
+              "w": 4,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_balance_spend",
+            "type": "block",
+            "position": {
+              "x": 8,
+              "y": 0,
+              "w": 4,
+              "h": 4
+            }
+          },
+          {
+            "item": "chart_costs_by_project",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 4,
+              "w": 12,
+              "h": 8
+            }
+          },
+          {
+            "item": "table_projects",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 12,
+              "w": 12,
+              "h": 8
+            }
+          }
+        ]
+      },
+      "usage": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_requests_usage",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 4,
+              "h": 4
+            }
+          },
+          {
+            "item": "chart_daily_requests",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 0,
+              "w": 8,
+              "h": 6
+            }
+          },
+          {
+            "item": "table_usage",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 6,
+              "w": 12,
+              "h": 8
+            }
+          }
+        ]
+      },
+      "governance": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_enforcing",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "table_policies",
+            "type": "block",
+            "position": {
+              "x": 3,
+              "y": 0,
+              "w": 9,
+              "h": 8
+            }
+          }
+        ]
+      }
+    }
+  }
+}

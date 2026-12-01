@@ -81,7 +81,8 @@ def test_expand_findings_forces_is_finding_even_when_caller_sets_false():
         [
             {
                 "type": "cve",
-                "regex": r"(CVE-\d{4}-\d+)",
+                "regex": r"(CVE-\d{4}-\d+) (\S+) (\w+)",
+                "fields": {"id": 1, "host": 2, "severity": 3},
                 "contract_output_element_is_finding": False,
             }
         ]
@@ -105,8 +106,8 @@ def test_expand_findings_groups_by_mode():
     # Distinct modes -> one parser per mode.
     parsers, err = _expand_findings(
         [
-            {"type": "credentials", "regex": "a:(.+)", "mode": "STDOUT"},
-            {"type": "cve", "regex": r"(CVE-\d{4}-\d+)", "mode": "STDERR"},
+            {"type": "username", "regex": "a:(.+)", "mode": "STDOUT"},
+            {"type": "text", "regex": r"(CVE-\d{4}-\d+)", "mode": "STDERR"},
         ]
     )
     assert err == ""

@@ -66,8 +66,12 @@ _MAX_LINE_ASSETS = 10
 _MAX_CONTEXT_CHARS = 800
 
 
-def _key(value: object) -> str:
-    """A name folded as ``organization_assets.name_key`` stores it (pure)."""
+def asset_key(value: object) -> str:
+    """A name folded as ``organization_assets.name_key`` stores it (pure).
+
+    The one identity of an asset name: the case's ``assets`` list and its counts
+    (``ctem_cases.aggregates``) both fold with it, so they never disagree (#2860).
+    """
     return " ".join(str(value or "").split()).casefold()
 
 
@@ -81,7 +85,7 @@ async def resolve_names(
     """
     from app.models.organization_asset import OrganizationAsset
 
-    keys = list(dict.fromkeys(_key(n)[:300] for n in names if _key(n)))
+    keys = list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
     if not keys or organization_id is None:
         return None
     try:
@@ -187,7 +191,7 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
         for r in rows or ()
         if isinstance(r, dict)
         and not r.get("asset_id")
-        and _key(r.get("name"))
+        and asset_key(r.get("name"))
         and r.get("provenance", PROVENANCE_ISSUE) in _NAMED_PROVENANCES
     ]
     if not targets:
@@ -196,7 +200,7 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
     if resolved is None:
         return
     for row in targets:
-        hit = resolved.get(_key(row["name"])[:300])
+        hit = resolved.get(asset_key(row["name"])[:300])
         if hit is None:
             row["resolved"] = False
             continue
@@ -213,7 +217,7 @@ def attach_run_order(
     assets: list[dict[str, Any]] = []
     unresolved: list[str] = []
     for name in order:
-        hit = resolved.get(_key(name)[:300])
+        hit = resolved.get(asset_key(name)[:300])
         if hit is None:
             unresolved.append(name)
             continue
@@ -262,14 +266,47 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
             continue
         provenance = PROVENANCE_INVENTORY if issue.get("assets_from") == PROVENANCE_INVENTORY else PROVENANCE_ISSUE
         for name in issue.get("assets") or ():
-            if _key(name) and _key(name) not in seen:
-                seen.add(_key(name))
+            if asset_key(name) and asset_key(name) not in seen:
+                seen.add(asset_key(name))
                 out.append({"name": str(name).strip(), "provenance": provenance})
     for asset in attached:
-        if _key(asset.get("name")) not in seen:
-            seen.add(_key(asset.get("name")))
+        if asset_key(asset.get("name")) not in seen:
+            seen.add(asset_key(asset.get("name")))
             out.append(dict(asset))
     return out
+
+
+def _not_in_inventory_all(issues: Iterable[Mapping[str, Any]]) -> list[str]:
+    visible = [i for i in issues if not i.get("restricted")]
+    matched = {asset_key(n) for i in visible for n in i.get("assets") or ()}
+    out: dict[str, str] = {}
+    for issue in visible:
+        for name in issue.get("assets_not_in_inventory") or ():
+            key = asset_key(name)
+            if key and key not in matched:
+                out.setdefault(key, str(name).strip())
+    return list(out.values())
+
+
+def not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The hosts the visible issues' evidence named that the inventory lacks, each once (#2890, pure).
+
+    Folded by :func:`asset_key`, first spelling kept; a host also among the issues' matched assets
+    is left out, so the two lists never overlap and the matched count stays honest.
+    """
+    return _not_in_inventory_all(issues)[:MAX_ATTACHED]
+
+
+def more_not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> int:
+    """How many hosts not in the inventory :func:`not_in_inventory` does not list (#2890, pure).
+
+    The case-level overflow past :data:`MAX_ATTACHED`, plus each visible signal's
+    ``assets_not_in_inventory_more``: the hosts its decision counted past its own cap, never named.
+    """
+    issues = list(issues)
+    overflow = max(0, len(_not_in_inventory_all(issues)) - MAX_ATTACHED)
+    past_caps = sum(int(i.get("assets_not_in_inventory_more") or 0) for i in issues if not i.get("restricted"))
+    return overflow + past_caps
 
 
 def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -277,12 +314,12 @@ def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]])
     rows = answer.setdefault("assets", [])
     for row in rows:
         row.setdefault("provenance", PROVENANCE_ISSUE)
-    names = {_key(r.get("name")) for r in rows}
+    names = {asset_key(r.get("name")) for r in rows}
     added = 0
     for asset in attached:
-        if _key(asset.get("name")) in names:
+        if asset_key(asset.get("name")) in names:
             continue
-        names.add(_key(asset.get("name")))
+        names.add(asset_key(asset.get("name")))
         rows.append(
             {
                 "name": asset.get("name"),
@@ -346,9 +383,7 @@ async def complete_gate_ask(
     line = card_line(attached_assets(getattr(case, "validations", None))) if case is not None else None
     if line is None:
         return ask
-    from app.services.decision_ask import fit
+    from app.services.decision_ask import full_context, lead_full_context
 
-    out = dict(ask)
-    rest = str(out.get("context") or "").strip()
-    out["context"] = fit(f"{line}\n{rest}" if rest else line, _MAX_CONTEXT_CHARS)
-    return out
+    # The agent's whole context follows the line, kept reachable when the card cuts it (#2800).
+    return lead_full_context(dict(ask), line, full_context(ask), _MAX_CONTEXT_CHARS)

@@ -12,7 +12,7 @@ import { Icon } from "@filigran/design-system";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { InfoPopover } from "@/components/ui/info-popover";
 import { MetricInfo } from "@/components/ui/metric-info";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/OrganizationSetupPrompt";
+import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
 import { useAuth } from "@/hooks/useAuth";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { Tip } from "@/components/ui/tooltip";

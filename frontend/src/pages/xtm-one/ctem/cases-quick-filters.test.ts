@@ -5,12 +5,16 @@ import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
 import ja from "@/i18n/lang/ja.json";
+import { readTableState, writeTableState } from "@/lib/data-table-state";
 import {
   CASE_QUICK_FILTER_LABEL,
+  CASE_TOGGLES_PARAM,
+  CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
   caseWaitFacet,
   isStalledCase,
+  migrateLegacyCaseToggles,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -122,5 +126,48 @@ describe("cases quick filters (#1503)", () => {
     expect(writeCaseToggles(["overdue", "mine"])).toBe("mine,overdue");
     expect(readCaseToggles("overdue,nope,mine")).toEqual(["mine", "overdue"]);
     expect(readCaseToggles(null)).toEqual([]);
+  });
+});
+
+describe("the toggles' URL key (#3319)", () => {
+  const DEFAULTS = { sort: null, pageSize: 25 };
+
+  it("is none of the keys the cases table reads or writes", () => {
+    // The table writes every key it owns: search, sort, page, page size and a column filter.
+    const written = writeTableState(
+      new URLSearchParams(),
+      CASES_TABLE_URL_KEY,
+      { search: "x", sort: { key: "title", direction: "asc" }, page: 2, pageSize: 50, filters: { kev: ["yes"] } },
+      DEFAULTS,
+    );
+    expect([...written.keys()]).not.toContain(CASE_TOGGLES_PARAM);
+    expect(CASE_TOGGLES_PARAM.startsWith(`${CASES_TABLE_URL_KEY}f_`)).toBe(false);
+    // And a toggle set in the URL never reaches the table's search.
+    const state = readTableState(new URLSearchParams(`${CASE_TOGGLES_PARAM}=critical_high`), CASES_TABLE_URL_KEY, DEFAULTS);
+    expect(state.search).toBe("");
+    expect(state.filters).toEqual({});
+  });
+
+  it("stays under the table's prefix, so a saved view keeps it", () => {
+    expect(CASE_TOGGLES_PARAM.startsWith(CASES_TABLE_URL_KEY)).toBe(true);
+  });
+
+  it("moves a legacy c_q made of toggle ids to the toggles and drops the search", () => {
+    const next = migrateLegacyCaseToggles(new URLSearchParams("state=all&c_q=critical_high,mine&c_sort=title:asc"));
+    expect(next?.get("c_q")).toBeNull();
+    expect(next?.get(CASE_TOGGLES_PARAM)).toBe("mine,critical_high");
+    expect(next?.get("state")).toBe("all");
+    expect(next?.get("c_sort")).toBe("title:asc");
+  });
+
+  it("merges a legacy c_q with toggles already set", () => {
+    const next = migrateLegacyCaseToggles(new URLSearchParams(`c_q=overdue&${CASE_TOGGLES_PARAM}=mine`));
+    expect(next?.get(CASE_TOGGLES_PARAM)).toBe("mine,overdue");
+  });
+
+  it("leaves a real search alone", () => {
+    expect(migrateLegacyCaseToggles(new URLSearchParams("c_q=nginx"))).toBeNull();
+    expect(migrateLegacyCaseToggles(new URLSearchParams("c_q=mine,nginx"))).toBeNull();
+    expect(migrateLegacyCaseToggles(new URLSearchParams("state=all"))).toBeNull();
   });
 });

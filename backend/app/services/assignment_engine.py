@@ -2751,6 +2751,11 @@ async def _activation_check_executor(
         if assignment.integration_bindings is None
         else assignment.integration_bindings
     )
+    if bindings and assignment.integration_bindings is None:
+        # What the run itself drops for its person (:func:`drop_withheld_bindings`).
+        from app.services.integration_credentials import drop_withheld_bindings
+
+        await drop_withheld_bindings(db, agent, bindings, acting_user_id=effective_user_id)
     if bindings:
         scope = assignment_run_scope(
             agent.integration_element_bindings,
@@ -4510,6 +4515,39 @@ async def _report_refused_continuation(
         logger.warning("Could not report the refused %s of assignment %s", kind, assignment.id, exc_info=True)
 
 
+async def _add_run_trace_tools(
+    composite: Any,
+    db: AsyncSession,
+    agent: Agent,
+    agent_builtin_tool_ids: list[str],
+    acting_user_id: _uuid.UUID | None,
+) -> None:
+    """Wire the trace suites of a run: the chat turn's rule, for the user it acts as.
+
+    A trace suite reads every user's conversations with the agent, so a run
+    wires one, carried or implied by ``agent_builder``, only when the user it
+    acts as may read the agent's chats (``agent_chat._turn_trace_tool_ids``).
+    That user is whoever triggered the run, else its run-as user or owner
+    (``_execution_identity``), so a viewer who triggers a run reads no trace
+    their Chats tab hides.
+    """
+    from app.models.user import User
+    from app.services.agent_chat import _add_trace_tools, _turn_trace_tool_ids
+    from app.services.builtin_tools.traces import TRACE_SUITE_IDS
+
+    # Most runs carry no trace suite: they read no user for it.
+    if "agent_builder" not in agent_builtin_tool_ids and not TRACE_SUITE_IDS.intersection(agent_builtin_tool_ids):
+        return
+    acting_user =await db.get(User, acting_user_id) if acting_user_id else None
+    _add_trace_tools(
+        composite,
+        db,
+        str(acting_user_id) if acting_user_id else "",
+        agent,
+        await _turn_trace_tool_ids(db, acting_user, agent, agent_builtin_tool_ids),
+    )
+
+
 @company_managed_run_scoped
 @known_secrets_scoped("run_id")
 async def execute_assignment_run(
@@ -4680,6 +4718,20 @@ async def execute_assignment_run(
             # Refused before it executed: no ``run.failed``.
             return
 
+        # A decision agent answers one choice question per turn and has no
+        # chat model to run an assignment's loop with.
+        from app.services.decision_agent import (
+            DECISION_AGENT_RUNS_NO_ASSIGNMENT,
+            is_decision_agent,
+        )
+
+        if is_decision_agent(agent):
+            run.status = "failed"
+            run.error = DECISION_AGENT_RUNS_NO_ASSIGNMENT
+            _record_failure_cause(run, FailureCause.AGENT_UNAVAILABLE, "decision_agent")
+            await db.commit()
+            return
+
         # ── Resume of an attempt lost to a rollout ───────────────
         # A run left running, or handed back by its stopping worker, is
         # resumed from its checkpoint: after a loss without a word at most
@@ -4697,8 +4749,18 @@ async def execute_assignment_run(
         _run_replay = None
         if _resuming:
             from app.services import schedule_overlap
+            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
+            from app.services.code_interpreter import code_interpreter_callable
 
-            _run_replay = await assignment_run_resume.load_replay(run.id, user_id=getattr(run, "user_id", None))
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            _run_replay = await assignment_run_resume.load_replay(
+                run.id,
+                user_id=getattr(run, "user_id", None),
+                code_interpreter=code_interpreter_callable(
+                    _resume_builtin_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
+                    agent.tool_deny_list,
+                ),
+            )
             # The timeout bounds the run's wall time across its resumes, from
             # its first ``started_at``; a run a fire of its schedule
             # waits behind gets a shorter graceful streak. A run that never
@@ -4776,6 +4838,25 @@ async def execute_assignment_run(
                 assignment.id,
             )
             return
+
+        # ── A CTEM case event whose case is gone ─────────────────
+        # #2570: a purge deletes cases, not the deliveries their events queued: a
+        # "Supervise CTEM loop" run of a deleted case is skipped at start, never run
+        # against nothing (no model call, no charge).
+        # #3336: every event of a batch is read; only the deleted cases are
+        # dropped, a merged one is followed to its survivor, and the run is
+        # skipped only when no case is left (the batch is rewritten otherwise).
+        if run.started_at is None and await _ctem_case_gone(db, run):
+            run.status = "skipped"
+            run.error = CTEM_CASE_GONE_ERROR
+            run.completed_at = datetime.now(UTC)
+            await db.commit()
+            await _release_run_work_item(run, agent, failed=False)
+            logger.info("Assignment run %s skipped: its CTEM case no longer exists", run_id)
+            return None
+        if run.started_at is None and (run.trigger_context or {}).get("ctem_cases_dropped"):
+            # The rewritten batch is stored before the split reads it back under its lock.
+            await db.commit()
 
         # ── May agentic AI run here at all? ───────────────
         # Defence in depth behind the trigger-time gate: a run queued or
@@ -6022,6 +6103,10 @@ async def execute_assignment_run(
             # The integration build of this run, replayed when a tool of the run
             # changes an integration it is bound to (#1874); None: no refresh.
             _rebuild_integration_tools: Any = None
+            # The run's scope: a provider writes into it the context the runs
+            # this one delegates to inherit (the OpenCTI draft the run works in,
+            # #2688); its consults, transfers and background tasks forward it.
+            _run_scope_headers: dict[str, str] = {}
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
@@ -6063,6 +6148,7 @@ async def execute_assignment_run(
                         # boundary on the providers that enforce one,
                         # not only the prompt hint above.
                         "element_scope": enforced_scope,
+                        "scope_headers": _run_scope_headers,
                     }
                     # The work item the inbox dispatched this run for: a commit
                     # the run pushes to an open pull request names it there
@@ -6074,7 +6160,7 @@ async def execute_assignment_run(
                     # integration) is refused before any credential is read.
                     # Only the agent's own bindings are judged: an assignment
                     # override and a template pick are not the owner's.
-                    from app.services.integration_credentials import drop_orphaned_bindings
+                    from app.services.integration_credentials import drop_orphaned_bindings, drop_withheld_bindings
 
                     await drop_orphaned_bindings(
                         db,
@@ -6082,6 +6168,17 @@ async def execute_assignment_run(
                         effective_bindings,
                         binding_origin_map,
                         withheld=integration_context.setdefault("missing_integration_bindings", []),
+                        origins=("agent_binding_inherited",),
+                    )
+                    # An integration the agent's owner withholds is not lent to
+                    # the person the run acts for.
+                    await drop_withheld_bindings(
+                        db,
+                        agent,
+                        effective_bindings,
+                        binding_origin_map,
+                        acting_user_id=effective_user_id,
+                        withheld=integration_context["missing_integration_bindings"],
                         origins=("agent_binding_inherited",),
                     )
                     from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
@@ -6560,7 +6657,13 @@ async def execute_assignment_run(
             # mirroring the tool / KB scoping model. Visibility runs as the
             # run's user (``is_admin=False``); a company-managed run with no
             # owner reaches company-managed runners only.
-            if settings.runners_enabled and "computer_use" in agent_builtin_tool_ids:
+            from app.a2a.partner_scope import withhold_runner_tools
+
+            if (
+                settings.runners_enabled
+                and "computer_use" in agent_builtin_tool_ids
+                and not withhold_runner_tools(composite)
+            ):
                 from app.api.v1.helpers import get_user_group_ids
                 from app.services.builtin_tools import build_computer_use_tools
 
@@ -6653,6 +6756,14 @@ async def execute_assignment_run(
                     run_person_chosen=_run_person_chosen(run, assignment),
                 )
                 composite.add_tools(wi_defs, wi_exec)
+                # An administrator's decision delegation offers its answer tool (#2878).
+                from app.services.builtin_tools.decision_delegate import (
+                    build_decision_delegate_tools,
+                    holds_delegation,
+                )
+
+                if await holds_delegation(db, agent.id):
+                    composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
 
             # --- Scheduling (core: every agent, whatever its built-in tools) ---
             # For the person the run acts for; a run acting for nobody has
@@ -6911,25 +7022,8 @@ async def execute_assignment_run(
                 )
                 composite.add_tools(doc_defs, doc_exec)
 
-            if "inspect_my_traces" in agent_builtin_tool_ids or "inspect_agent_traces" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_trace_tools
-
-                trace_defs, trace_exec = build_trace_tools(
-                    db,
-                    str(effective_user_id) if effective_user_id else "",
-                    str(agent.id),
-                    supervision_target_agent_ids=agent.trace_supervision_target_agent_ids,
-                    # Only the supervision grant lets an admin run identity's
-                    # privilege reach another agent's payloads; self-inspection
-                    # alone must not.
-                    allow_cross_agent="inspect_agent_traces" in agent_builtin_tool_ids,
-                )
-                if "inspect_my_traces" not in agent_builtin_tool_ids:
-                    trace_defs = [d for d in trace_defs if d.name != "inspect_my_traces"]
-                if "inspect_agent_traces" not in agent_builtin_tool_ids:
-                    trace_defs = [d for d in trace_defs if d.name != "inspect_agent_traces"]
-                if trace_defs:
-                    composite.add_tools(trace_defs, trace_exec)
+            # --- Trace inspection (self + supervision, and agent_builder's alias) ---
+            await _add_run_trace_tools(composite, db, agent, agent_builtin_tool_ids, effective_user_id)
 
             if "fimi_analytics" in agent_builtin_tool_ids:
                 from app.services.builtin_tools import build_fimi_analytics_composite
@@ -6963,7 +7057,6 @@ async def execute_assignment_run(
                 from app.services.builtin_tools import (
                     build_agent_builder_tool,
                     build_evaluation_tools,
-                    build_trace_tools,
                 )
 
                 # The run acts as ``effective_user_id``: an admin-only
@@ -6982,41 +7075,6 @@ async def execute_assignment_run(
                 ab_defs = [d for d in ab_defs if caller_may_run(d.name, is_admin=_acting_is_admin)]
                 composite.add_tools(ab_defs, ab_exec)
 
-                # Platform built-in alias: agent_builder implies the full
-                # trace inspection surface. Legacy trace ids stay
-                # authoritative for the tools they already registered above;
-                # the alias only fills in the trace tools still missing.
-                _missing_trace_tools = {
-                    "inspect_my_traces",
-                    "inspect_agent_traces",
-                } - set(agent_builtin_tool_ids)
-                if _missing_trace_tools:
-                    from app.services.builtin_tools.traces import (
-                        TRACE_PAYLOAD_TOOL_NAME,
-                    )
-
-                    trace_defs, trace_exec = build_trace_tools(
-                        db,
-                        str(effective_user_id) if effective_user_id else "",
-                        str(agent.id),
-                        supervision_target_agent_ids=agent.trace_supervision_target_agent_ids,
-                        # This alias grants the full inspection surface,
-                        # supervision included, so the admin branch applies here.
-                        allow_cross_agent=True,
-                    )
-                    # ``get_trace_payload`` is not a selectable id — it is the
-                    # fetch that makes the inspection tools' bounded previews
-                    # readable in full, so it comes along with whichever of them
-                    # this alias adds. ``add_tools`` is last-write-wins by name,
-                    # so re-adding one already registered above is a no-op.
-                    trace_defs = [
-                        d
-                        for d in trace_defs
-                        if d.name in _missing_trace_tools
-                        or d.name == TRACE_PAYLOAD_TOOL_NAME
-                    ]
-                    if trace_defs:
-                        composite.add_tools(trace_defs, trace_exec)
 
                 ev_defs, ev_exec = build_evaluation_tools(
                     db,
@@ -7363,6 +7421,8 @@ async def execute_assignment_run(
                                                 },
                                                 parent_run_id=str(run.id),
                                                 file_context=file_context,
+                                                # The run's draft context (#2688).
+                                                scope_headers=_run_scope_headers,
                                                 # The parent run was already
                                                 # metered — do not double-count
                                                 # the nested consult (OBS-3).
@@ -7588,6 +7648,8 @@ async def execute_assignment_run(
                                             },
                                             parent_run_id=str(run.id),
                                             file_context=file_context,
+                                            # The run's draft context (#2688).
+                                            scope_headers=_run_scope_headers,
                                             # The parent run was already
                                             # metered — do not double-count
                                             # the nested transfer (OBS-3).
@@ -7888,6 +7950,8 @@ async def execute_assignment_run(
                         # The run's per-user picks: its tasks act as the same
                         # accounts (#1792).
                         inherited_template_picks=_run_template_picks,
+                        # The run's draft context, read at each spawn (#2688).
+                        scope_headers=_run_scope_headers,
                     )
                     if _sa_result:
                         composite.add_tools(*_sa_result)
@@ -10414,6 +10478,16 @@ def _acting_identity(user_id: _uuid.UUID | None, agent: Agent | None) -> _uuid.U
     return user_id or (agent.user_id if agent else None)
 
 
+def _with_partner_scope(payload: dict | None) -> dict | None:
+    """*payload* recording the partner-task scope a partner's task starts the run in, and no other.
+
+    The assignment worker reopens it (``orchestration_adapters.assignment``), so
+    the run gets what the task's own turn gets (``a2a.partner_scope``)."""
+    from app.a2a.partner_scope import partner_scoped_payload
+
+    return partner_scoped_payload(payload)
+
+
 async def trigger_assignment(
     assignment: Assignment,
     agent: Agent,
@@ -10499,8 +10573,15 @@ async def trigger_assignment(
     an assignment that is not company-managed and whose owner's account is
     deactivated.
     """
+    if trigger_context and trigger_context.get("type") in ("integration_event", "webhook"):
+        # The dashboard sources read again on this integration event, whatever becomes of the run
+        # (``dashboard_refresh``: no model call, so before the AI gates).
+        from app.services.dashboard_refresh import hear_integration_event
+
+        await hear_integration_event(trigger_context)
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, triggered_by_user_id, agent))
+    payload = _with_partner_scope(payload)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:
@@ -10779,6 +10860,11 @@ async def _schedule_run_execution(
     budget — as one that never had to wait.
     """
     run_id = str(run.id)
+    # A run of a debounced coalesce key waits out its hold (#2544), however
+    # it was created: started now in a free slot, or promoted from the queue.
+    extra_delay_seconds = max(
+        extra_delay_seconds, event_coalescing.hold_seconds(trigger_context, event_coalescing.now())
+    )
     configured_delay_seconds = parse_delay(assignment.delay)
     schedule_spread_seconds = _schedule_spread_delay_seconds(
         assignment.id, trigger_context
@@ -11135,7 +11221,9 @@ async def _slot_usage(db: AsyncSession, assignment_id: _uuid.UUID) -> _SlotUsage
 
 async def _assignment_cap(assignment: Assignment) -> int:
     """The assignment's concurrency cap, halved while a provider answers it 429."""
-    cap = assignment_dispatch.assignment_concurrency_cap(assignment.trigger_config)
+    cap = assignment_dispatch.assignment_concurrency_cap(
+        assignment.trigger_config, getattr(assignment, "trigger_type", None)
+    )
     throttled = await assignment_dispatch.is_throttled(assignment.id)
     return assignment_dispatch.throttled_cap(cap) if throttled else cap
 
@@ -11323,6 +11411,8 @@ async def trigger_or_queue_assignment(
     """
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, None, agent))
+    # Before any path: a delivery folded into a waiting run merges its payload.
+    payload = _with_partner_scope(payload)
 
     if not assignment.enabled:
         raise ValueError(f"Assignment '{assignment.name}' is disabled")
@@ -11431,7 +11521,12 @@ async def trigger_or_queue_assignment(
     if coalesce_key is not None:
         # A burst of polled events that stand for one change (an OpenCRQ batch
         # recompute, #1417): folded into the run of the same key still waiting
-        # in the queue, so at most one waits behind the one running.
+        # in the queue, so at most one waits behind the one running. An event
+        # that declares a quiet period (#2544) also folds into the run its key
+        # holds back, and a run it creates is held: one run per burst.
+        held = event_coalescing.held_context(trigger_context, payload, event_coalescing.now())
+        if held is not None:
+            trigger_context = held
         folded_into = await _fold_into_queued_run(db, assignment, coalesce_key, payload)
         if folded_into is not None:
             await db.commit()
@@ -11590,29 +11685,88 @@ async def _fold_into_queued_run(
     """Fold a coalescing event into the waiting run of the same key; its id, or ``None``.
 
     The oldest run of *assignment* that has not started (queued, or pending
-    in a free slot: ``event_coalescing.FOLDABLE_STATUSES``, #2117) whose
-    trigger context carries *coalesce_key* (``services/event_coalescing.py``),
-    locked so two events folding at once never lose one; the executor re-reads
-    the payload under the same lock when it starts the run. Flushes, the
-    caller commits.
+    in a free slot: ``event_coalescing.FOLDABLE_STATUSES``, #2117; or delayed
+    in the hold of a debounced key, #2544) whose trigger context carries
+    *coalesce_key* (``services/event_coalescing.py``), locked so two events
+    folding at once never lose one; the executor re-reads the payload under
+    the same lock when it starts the run. A debounced event also moves the
+    hold's last event to now and the run's start with it
+    (:func:`_extend_coalesce_hold`). Flushes, the caller commits.
     """
-    result = await db.execute(
+    debounced = event_coalescing.debounce(payload) is not None
+    not_started = AssignmentRun.status.in_(event_coalescing.FOLDABLE_STATUSES)
+    held = and_(
+        AssignmentRun.status == event_coalescing.HELD_STATUS,
+        AssignmentRun.trigger_context[event_coalescing.HOLD_CONTEXT].as_string().is_not(None),
+    )
+    waiting = or_(not_started, held) if debounced else not_started
+    query = (
         select(AssignmentRun)
         .where(
             AssignmentRun.assignment_id == assignment.id,
-            AssignmentRun.status.in_(event_coalescing.FOLDABLE_STATUSES),
+            waiting,
             AssignmentRun.trigger_context[event_coalescing.CONTEXT_KEY].as_string() == coalesce_key,
         )
         .order_by(AssignmentRun.created_at.asc())
-        .limit(1)
         .with_for_update()
     )
-    run = result.scalar_one_or_none()
+    if not debounced:
+        query = query.limit(1)
+    run = None
+    now = event_coalescing.now()
+    for candidate in (await db.execute(query)).scalars():
+        # A held run whose hold is spent (the cap reached) is due: the burst's
+        # next window opens a run of its own (#2544).
+        if candidate.status == event_coalescing.HELD_STATUS and not event_coalescing.hold_seconds(
+            candidate.trigger_context, now
+        ):
+            continue
+        run = candidate
+        break
     if run is None:
         return None
     run.trigger_payload = event_coalescing.merged_payload(run.trigger_payload or {}, payload or {})
+    if debounced:
+        await _extend_coalesce_hold(db, run, payload)
     await db.flush()
     return str(run.id)
+
+
+async def _extend_coalesce_hold(db: AsyncSession, run: AssignmentRun, payload: dict[str, Any] | None) -> None:
+    """Record a debounced event on *run*'s hold and move its start (#2544).
+
+    The hold's last event becomes now. A queued run takes the hold when the
+    drain promotes it (``_schedule_run_execution``); a held run's pending
+    execution, not claimed yet, is moved to the new start, its queue-wait
+    deadline by the same span. An execution a worker already claimed is left:
+    the executor reads the folded payload under the run's row lock.
+    """
+    from app.models.orchestration import OrchestrationExecution
+
+    now = event_coalescing.now()
+    context = event_coalescing.held_context(run.trigger_context, payload, now)
+    if context is None:
+        return
+    run.trigger_context = context
+    if run.status != event_coalescing.HELD_STATUS:
+        return
+    execution = (
+        await db.execute(
+            select(OrchestrationExecution)
+            .where(
+                OrchestrationExecution.dedup_key == f"assignment_run:{run.id}",
+                OrchestrationExecution.state == "pending",
+                OrchestrationExecution.lease_owner.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if execution is None:
+        return
+    start = now + timedelta(seconds=event_coalescing.hold_seconds(context, now))
+    if execution.deadline_at is not None and execution.run_at is not None:
+        execution.deadline_at = execution.deadline_at + (start - execution.run_at)
+    execution.run_at = start
 
 
 async def _split_batch_run(db: AsyncSession, assignment: Assignment, run: AssignmentRun) -> str | None:
@@ -11953,6 +12107,7 @@ async def _create_queued_run(
     run_visible_to_all = assignment.is_company_managed and not resolve_hide_runs(
         agent, assignment
     )
+    payload = _with_partner_scope(payload)
     run = AssignmentRun(
         assignment_id=assignment.id,
         agent_id=assignment.agent_id,
@@ -12009,6 +12164,148 @@ async def _evict_oldest_queued_run(
     return str(oldest.id)
 
 
+#: The run error and the summarised dropped-event reason of a platform-event delivery past the queue limit (#2570).
+PLATFORM_EVENT_QUEUE_FULL_REASON = "skipped: queue full"
+
+#: A platform-event run about a CTEM case deleted since its event (#2570): skipped at start.
+CTEM_CASE_GONE_ERROR = "Skipped: the CTEM case this event is about no longer exists (purged or deleted)."
+
+#: ``trigger_context`` keys naming the event a run opens with, re-headed when that event is dropped (#3336).
+_HEAD_EVENT_KEYS = ("event_id", "object_type", "object_id", "occurred_at")
+
+
+async def _ctem_case_gone(db: AsyncSession, run: Any) -> bool:
+    """Whether *run*, a platform event about CTEM cases, has no live case left to work (#2570, #3336).
+
+    Every event the run carries is read, a batch included: an event of a case
+    deleted and never merged is dropped, an event of a case merged away is
+    followed to its survivor (``ctem_case_run_start.events_start``). When some
+    events remain, the run's payload keeps only them, its context is re-headed
+    on the first one (so ``batch_split`` and the #2289 start check read a live
+    case) and names what was dropped; ``True`` only when none remains.
+    """
+    context = getattr(run, "trigger_context", None)
+    if not isinstance(context, dict) or context.get("type") != "platform_event":
+        return False
+    if context.get("object_type") != "ctem_case":
+        return False
+    from app.services import ctem_case_run_start as case_start_mod
+
+    payload = getattr(run, "trigger_payload", None)
+    batch = isinstance(payload, dict) and payload.get("batch") is True
+    if batch:
+        events = event_batching.events_of(payload)
+    else:
+        events = [{"object_type": "ctem_case", "object_id": context.get("object_id")}]
+    verdict = await case_start_mod.events_start(db, events)
+    if not verdict.changed:
+        return False
+    if not verdict.events:
+        return True
+    head = verdict.events[0]
+    new_context = {**context, case_start_mod.DROPPED_KEY: verdict.notes}
+    if batch:
+        run.trigger_payload = {**payload, "events": verdict.events, "event_count": len(verdict.events)}
+        for key in _HEAD_EVENT_KEYS:
+            if key in head:
+                new_context[key] = head[key]
+            else:
+                new_context.pop(key, None)
+        new_context["object_type"] = head.get("object_type") or "ctem_case"
+        new_context["object_id"] = head.get("object_id") or head.get("case_id")
+    merged = head.get(case_start_mod.MERGED_INTO_KEY)
+    if merged:
+        new_context[case_start_mod.MERGED_INTO_KEY] = merged
+    else:
+        new_context.pop(case_start_mod.MERGED_INTO_KEY, None)
+    run.trigger_context = new_context
+    logger.info("Assignment run %s: CTEM case events checked at start: %s", getattr(run, "id", None), verdict.notes)
+    return False
+
+
+async def trim_platform_event_queues(db: AsyncSession) -> dict[Any, int]:
+    """Skip the queued CTEM platform-event deliveries past each assignment's queue limit (#2570).
+
+    Answers the skipped count per assignment. ``ctem_case.opened`` and ``ctem_case.stalled`` are
+    raised again by their source (``platform_events.RE_RAISED_EVENTS``: an unrun case is caught up
+    by ``ctem_case_routing.catch_up``, a case left waiting on nobody is raised stalled again), so
+    their delivery past ``ASSIGNMENT_QUEUE_MAX_DEPTH`` is dropped, never queued past it
+    (``platform_events._deliver``); the once-only CTEM events (SLA breach, resolution, reopening,
+    signals) are never trimmed. This trims the
+    backlogs queued before that bound (a platform restarted in a storm): per assignment, the oldest
+    deliveries up to the limit are kept in order and the rest are finalised ``skipped`` in one
+    statement, counted once on the assignment as "skipped: queue full" (summarised, never one
+    reason row each). Other queued deliveries (webhooks, integration events) are left as they are.
+    A grouped count answers first: nothing over the limit costs that one query. The caller commits.
+    """
+    from app.services.platform_events import CONTEXT_TYPE, is_re_raised_event
+
+    max_depth = _queue_max_depth()
+    over = (
+        (
+            await db.execute(
+                select(AssignmentRun.assignment_id)
+                .where(AssignmentRun.status == QUEUED_RUN_STATUS)
+                .group_by(AssignmentRun.assignment_id)
+                .having(func.count() > max_depth)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    trimmed: dict[Any, int] = {}
+    now = datetime.now(UTC)
+    for assignment_id in over:
+        rows = (
+            await db.execute(
+                select(AssignmentRun.id, AssignmentRun.trigger_context)
+                .where(AssignmentRun.assignment_id == assignment_id, AssignmentRun.status == QUEUED_RUN_STATUS)
+                .order_by(AssignmentRun.created_at, AssignmentRun.id)
+            )
+        ).all()
+        events = [
+            run_id
+            for run_id, ctx in rows
+            if isinstance(ctx, dict) and ctx.get("type") == CONTEXT_TYPE and is_re_raised_event(ctx.get("event"))
+        ]
+        others = len(rows) - len(events)
+        keep = max(0, max_depth - others)
+        excess = events[keep:]
+        if not excess:
+            continue
+        await db.execute(
+            update(AssignmentRun)
+            .where(AssignmentRun.id.in_(excess), AssignmentRun.status == QUEUED_RUN_STATUS)
+            .values(
+                status="skipped",
+                error=f"{QUEUE_DROP_ERROR_PREFIX} {PLATFORM_EVENT_QUEUE_FULL_REASON} ({len(rows)}/{max_depth}).",
+                completed_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        trimmed[assignment_id] = len(excess)
+    for assignment_id, count in trimmed.items():
+        logger.warning(
+            "Assignment %s: %d queued platform-event deliveries past the queue limit %d skipped (queue full)",
+            assignment_id,
+            count,
+            max_depth,
+        )
+    return trimmed
+
+
+async def record_queue_full(trimmed: dict[Any, int]) -> None:
+    """Count the skipped deliveries once per assignment under "skipped: queue full" (best effort)."""
+    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+
+    for assignment_id, count in trimmed.items():
+        try:
+            await record_filtered_events(assignment_id, count)
+            await record_filter_reasons(assignment_id, {PLATFORM_EVENT_QUEUE_FULL_REASON: count})
+        except Exception as exc:  # a counter never blocks the drain
+            logger.debug("Could not count the queue-full skips of assignment %s: %r", assignment_id, exc)
+
+
 async def drain_assignment_queues(limit: int | None = None) -> int:
     """Promote queued deliveries into their assignments' free slots. Returns how many.
 
@@ -12044,6 +12341,18 @@ async def drain_assignment_queues(limit: int | None = None) -> int:
 
     batch = limit if limit is not None else int(settings.assignment_queue_drain_batch)
     batch = max(1, batch)
+
+    # #2570: the platform-event backlogs past the queue limit are trimmed first, so a platform
+    # restarted in a storm never starts hundreds of queued supervising runs one after another.
+    try:
+        async with async_session() as db:
+            trimmed = await trim_platform_event_queues(db)
+            if trimmed:
+                await db.commit()
+        if trimmed:
+            await record_queue_full(trimmed)
+    except Exception as exc:
+        logger.error("Could not trim the platform-event delivery queues: %s", format_exception_message(exc))
 
     async with async_session() as db:
         states = await _load_queue_states(db, only_integration_events=only_integration_events)
@@ -12184,10 +12493,10 @@ async def _load_queue_states(
         ).all()
     }
     configs = {
-        row[0]: (row[1], row[2])
+        row[0]: (row[1], row[2], row[3])
         for row in (
             await db.execute(
-                select(Assignment.id, Assignment.agent_id, Assignment.trigger_config).where(
+                select(Assignment.id, Assignment.agent_id, Assignment.trigger_config, Assignment.trigger_type).where(
                     Assignment.id.in_(ids)
                 )
             )
@@ -12195,7 +12504,7 @@ async def _load_queue_states(
     }
     states: list[assignment_dispatch.QueueState] = []
     for assignment_id, depth, oldest_at, unordered in queued:
-        agent_id, trigger_config = configs.get(assignment_id, (None, None))
+        agent_id, trigger_config, trigger_type = configs.get(assignment_id, (None, None, None))
         active, held, exclusive = usage.get(assignment_id, (0, False, False))
         states.append(
             assignment_dispatch.QueueState(
@@ -12204,7 +12513,7 @@ async def _load_queue_states(
                 depth=int(depth),
                 oldest_at=oldest_at,
                 active=active,
-                cap=assignment_dispatch.assignment_concurrency_cap(trigger_config),
+                cap=assignment_dispatch.assignment_concurrency_cap(trigger_config, trigger_type),
                 held=held,
                 exclusive=exclusive,
                 startable=int(unordered or 0) + free_keys.get(assignment_id, 0),
@@ -12370,7 +12679,9 @@ async def _drain_one_assignment(
                 )
             break
 
-        cap = assignment_dispatch.assignment_concurrency_cap(assignment.trigger_config)
+        cap = assignment_dispatch.assignment_concurrency_cap(
+            assignment.trigger_config, getattr(assignment, "trigger_type", None)
+        )
         if throttled:
             cap = assignment_dispatch.throttled_cap(cap)
         usage = await _slot_usage(db, assignment_id)

@@ -6,7 +6,14 @@
  * icon of each path and lens. Pure, so the status derivation is unit-tested.
  */
 import type { IconName } from "@filigran/design-system";
-import type { CtemSignalPath, CtemSignalPathSource, CtemSignalPathStatus } from "@/hooks/api/useCtemSignalsApi";
+import type {
+  CtemSignalPath,
+  CtemSignalPathSilentReason,
+  CtemSignalPathSource,
+  CtemSignalPathStatus,
+  CtemSilentReasonCode,
+  CtemSourceIntegration,
+} from "@/hooks/api/useCtemSignalsApi";
 import type { SignalSourcesSettings } from "@/lib/organization-profile";
 import { profileFieldHref } from "@/lib/organization-profile-tabs";
 
@@ -45,6 +52,26 @@ function pathErrorCount(path: Pick<CtemSignalPath, "sources">): number {
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
+/** Why a path that is on records nothing, in plain words (#2642): the code the API answers, never its English detail. @i18n-keys */
+const SILENT_REASON_LABEL = {
+  never_evaluated: "The inventory has not been evaluated yet: it is evaluated daily",
+  no_asset_past_threshold: "No asset is past the threshold and every synced asset still has its sync",
+  upstream_sync_failed: "An inventory sync failed: its assets are not judged stale until it reads again",
+  listener_never_fired: "No source of this path has sent an event yet",
+  inventory_truncated: "No checked asset is past the threshold, but the inventory is larger than one evaluation reads",
+} as const satisfies Record<CtemSilentReasonCode, string>;
+
+/** The sentence a silent path's info mark shows: its reason, then its last evaluation when there is one (#2642). */
+export function silentReasonText(reason: CtemSignalPathSilentReason, t_i18n: Translate, formatDate: (iso: string) => string): string {
+  // A code this screen does not know yet reads a translated sentence, never the API's English detail.
+  const label = SILENT_REASON_LABEL[reason.code];
+  const sentence = label ? t_i18n(label) : t_i18n("This path records no signal yet");
+  const at = reason.evaluation?.at;
+  if (!at) return sentence;
+  const evaluated = reason.evaluation?.evaluated ?? 0;
+  return `${sentence}. ${t_i18n("Last evaluated {date}: {count, plural, one {# asset} other {# assets}} checked", { date: formatDate(at), count: evaluated })}`;
+}
+
 /** A path's status in words; an error says how many sources are in error ("1 source in error"). */
 export function pathStatusLabel(path: Pick<CtemSignalPath, "status" | "sources">, t_i18n: Translate): string {
   const status = pathStatus(path);
@@ -57,11 +84,29 @@ export function pathStatusLabel(path: Pick<CtemSignalPath, "status" | "sources">
  * A path's status: the API's when present, else derived from its sources the same way (no source:
  * agents and the API only; one in error: error; every used source on: enabled; some on: partly
  * enabled; one not set up: not set up; one off: off). One status per path, the one its sources say
- * (UX round 1 on #2442, B1), never the integration connection alone (#2436, Sam 26 Nov 2026).
+ * (UX round 1 on #2442, B1), never the integration connection alone (#2436, Sam 26 Nov 2026). An enabled or partly
+ * enabled path follows the honest state of its webhook listeners (UX round 1 on #2796, B1): a bound listener with no used
+ * integration able to deliver never makes it Enabled.
  */
 export function pathStatus(path: Pick<CtemSignalPath, "status" | "sources">): CtemSignalPathStatus {
-  if (path.status) return path.status;
   const sources = path.sources ?? [];
+  const status = path.status ?? derivedPathStatus(sources);
+  if (status !== "enabled" && status !== "partly_enabled") return status;
+  const demoted = sources.map(demotedListenerState).filter((s): s is SourceState => s !== null);
+  if (demoted.length === 0) return status;
+  if (sources.some((s) => s.bound && demotedListenerState(s) === null)) return "partly_enabled";
+  return demoted.includes("waiting") ? "not_set_up" : "off";
+}
+
+/** The state a bound webhook listener reads when it cannot deliver (Waiting for webhook, Off), else null (#2796 UX r1 B1). */
+function demotedListenerState(source: CtemSignalPathSource): SourceState | null {
+  if (!source.bound || (source.error_count ?? 0) > 0 || !isWebhookListener(source)) return null;
+  const state = webhookListenerState(source);
+  return state === "bound" ? null : state;
+}
+
+/** A path's status from its sources alone, when the API answers none. */
+function derivedPathStatus(sources: readonly CtemSignalPathSource[]): CtemSignalPathStatus {
   if (sources.length === 0) return "agents_api";
   if (sources.some((s) => (s.error_count ?? 0) > 0)) return "error";
   if (sources.some((s) => s.bound)) {
@@ -91,30 +136,111 @@ export function connectedProviders(paths: readonly Pick<CtemSignalPath, "sources
  * up (its provider is connected, the source itself is not, e.g. the PIR playbook of a connected
  * OpenCTI), or not connected (no integration of its provider here).
  */
-type SourceState = "error" | "bound" | "excluded" | "off" | "not_set_up" | "not_connected";
+export type SourceState = "error" | "bound" | "waiting" | "excluded" | "off" | "not_configured" | "not_set_up" | "not_connected";
+
+/** Whether a source is a live listener a verified webhook delivery records (GitHub, Aikido): XTM One provisions nothing for it (#2736). */
+export function isWebhookListener(source: Pick<CtemSignalPathSource, "provider" | "kind">): boolean {
+  return source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider);
+}
+
+/** The connected integrations a source reads, in the API's order (#2736): an integration not connected feeds nothing. */
+function connectedIntegrations(source: Pick<CtemSignalPathSource, "integrations">): CtemSourceIntegration[] {
+  return (source.integrations ?? []).filter((i) => i.status === "connected");
+}
+
+/**
+ * The honest state of a bound webhook listener (#2736, Sam 28 Nov 2026): On only when a connected integration used on
+ * it has a webhook secret set (a delivery is trusted with a signal only when signed with it), Waiting for webhook when
+ * every used one lacks the secret, Off when every connected integration is taken off it. An answer without the
+ * integrations list (an older API) keeps the bound state.
+ */
+function webhookListenerState(source: CtemSignalPathSource): SourceState {
+  if (!source.integrations) return "bound";
+  const used = connectedIntegrations(source).filter((i) => i.used);
+  if (used.length === 0) return "off";
+  return used.some((i) => i.webhook_secret_set) ? "bound" : "waiting";
+}
+
+/** Whether a webhook listener that reads On has had no verified delivery yet from any integration used on it (#2736). */
+export function noDeliveryYet(source: CtemSignalPathSource): boolean {
+  if (!isWebhookListener(source) || !source.integrations) return false;
+  return !connectedIntegrations(source).some((i) => i.used && i.last_delivery_at);
+}
 
 export function sourceState(source: CtemSignalPathSource, connected: ReadonlySet<string>): SourceState {
   // A source XTM One provisions in error on one of its integrations reads Error, as its platform line does (#2442 UX r1 B1).
   if ((source.error_count ?? 0) > 0) return "error";
-  if (source.bound) return "bound";
+  if (source.bound) return isWebhookListener(source) ? webhookListenerState(source) : "bound";
   if (source.excluded) return "excluded";
   if (source.off) return "off";
+  // A webhook source is never "not connected": it has its own receiver, off until switched on (#2506).
+  if (source.kind === "webhook") return "off";
+  // Switched off for a missing setting: Not configured, never Error (#2637).
+  if (source.not_configured && connected.has(source.provider)) return "not_configured";
   return connected.has(source.provider) ? "not_set_up" : "not_connected";
 }
 
 /**
- * A path's sources split by what feeds it on this platform (Sam, 23 Nov 2026, #1401): `live` are the
- * sources of a connected provider (bound, a pass turned off, or not set up yet), each saying its own
- * state; `possible` are the sources whose provider has no integration here. A possible source is never
- * listed with the weight of a live one: the Sources tab folds them into one muted "+N possible".
+ * The one state word of a source wherever it is listed, the path list and the path detail alike (UX advisory A4 of
+ * #2436, #2506): its state on the path, except that a source XTM One provisions reads Error or On from its platform
+ * lines when they say so. A provisioned source with every line off keeps "Not set up", never a second word.
  */
-export function splitSources(
-  path: Pick<CtemSignalPath, "sources">,
+export function sourceDisplayState(
+  source: CtemSignalPathSource,
   connected: ReadonlySet<string>,
-): { live: CtemSignalPathSource[]; possible: CtemSignalPathSource[] } {
-  const sources = path.sources ?? [];
-  const possible = (s: CtemSignalPathSource) => sourceState(s, connected) === "not_connected";
-  return { live: sources.filter((s) => !possible(s)), possible: sources.filter(possible) };
+  platform: readonly { provider: string; kind: string; status: string }[] = [],
+): SourceState {
+  const state = sourceState(source, connected);
+  if (state === "not_connected" || state === "excluded") return state;
+  const own = platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
+  if (own.some((s) => s.status === "error")) return "error";
+  if (own.some((s) => s.status === "connected")) return "bound";
+  return state;
+}
+
+/**
+ * The integrations a source runs on, joined: a provisioned source by its own platform lines; the cases recompute,
+ * which provisions nothing, by every connected integration of its provider (UX advisory A2 of #2592); a webhook none.
+ * A listener XTM One does not provision (GitHub, Aikido: a verified webhook delivery of any connected integration of
+ * its provider records it, #2736) is named by those connected integrations, never "None" beside "On".
+ */
+export function sourceIntegrationNames(
+  source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
+  platform: readonly { provider: string; kind: string; integration_name?: string | null }[],
+  integrations: readonly { provider: string; name: string; status: string }[] = [],
+): string {
+  return sourceIntegrationList(source, platform, integrations).join(", ");
+}
+
+/** The integrations a source runs on, one name each, in the order of {@link sourceIntegrationNames} (UX round 1 on #2741, B4). */
+export function sourceIntegrationList(
+  source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
+  platform: readonly { provider: string; kind: string; integration_name?: string | null }[],
+  integrations: readonly { provider: string; name: string; status: string }[] = [],
+): string[] {
+  if (source.kind === "webhook") return [];
+  // A webhook listener names the connected integrations used on it, from the path answer (#2736).
+  if (isWebhookListener(source) && source.integrations) {
+    return [...new Set(connectedIntegrations(source).filter((i) => i.used).map((i) => i.name))];
+  }
+  const lines = platform.filter((s) => s.provider === source.provider && (source.kind === "cases_reader" || s.kind === source.kind));
+  const names = lines.map((s) => s.integration_name).filter(Boolean) as string[];
+  if (names.length === 0 && source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider)) {
+    names.push(...integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.name));
+  }
+  return [...new Set(names)];
+}
+
+/** The providers whose listener XTM One provisions as a platform source: named by its platform lines alone. */
+const PROVISIONED_LISTENERS: ReadonlySet<string> = new Set(["opencti", "openaev"]);
+
+/** The signed request a tool sends to a webhook source (#2506), the secret left as $SECRET: never the real one in a copied command. */
+export function signedRequestExample(url: string, header: string): string {
+  return [
+    `BODY='{"event":{"id":"evt-1","host":"vpn.example.com","severity":"high"}}'`,
+    `SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')`,
+    `curl -X POST '${url}' -H 'Content-Type: application/json' -H "${header}: sha256=$SIG" -d "$BODY"`,
+  ].join("\n");
 }
 
 /** Whether a path records from at least one of its sources: enabled or partly enabled. */
@@ -152,11 +278,12 @@ export function connectHref(source: Pick<CtemSignalPathSource, "provider" | "kin
 
 /**
  * The first source a path should connect: a pass turned off first (Turn on is one click),
- * then a listener, then a pass, then the playbook.
+ * then a listener, then a pass, then the playbook. A signed webhook source is never one: it is switched on
+ * from its own row of the path table, and has no integration page to open.
  */
 export function connectTarget(path: Pick<CtemSignalPath, "sources">): CtemSignalPathSource | null {
   // A source an administrator excluded from the path is a choice, never a source to connect.
-  const unbound = (path.sources ?? []).filter((s) => !s.bound && !s.excluded);
+  const unbound = (path.sources ?? []).filter((s) => !s.bound && !s.excluded && s.kind !== "webhook");
   const off = unbound.find((s) => s.off);
   if (off) return off;
   const order = ["listener", "pass", "pir_playbook"];
@@ -167,18 +294,55 @@ export function connectTarget(path: Pick<CtemSignalPath, "sources">): CtemSignal
  * The status icon and word of one source (#2436, Sam 26 Nov 2026): on, off, not used here, not set up or error, so
  * a path's row alone tells what runs; the side panel says the same word. A source not connected here has none:
  * its greyed logo says it. The icon is decorative, the word travels in the tooltip and beside it. Its words are catalog keys
- * already (On, Off, Not used here, Not set up, Error).
+ * already (On, Off, Not used here, Not set up, Not configured, Error).
  */
 const SOURCE_STATE_ICON = {
   bound: { icon: "circle-check", className: "text-feedback-success-primary", label: "On" },
+  // Connected with no webhook secret: no delivery is trusted yet (#2736), never On.
+  waiting: { icon: "clock", className: "text-default-secondary", label: "Waiting for webhook" },
   off: { icon: "circle-x", className: "text-default-secondary", label: "Off" },
   excluded: { icon: "circle-x", className: "text-default-secondary", label: "Not used here" },
-  not_set_up: { icon: "circle-alert", className: "text-default-secondary", label: "Not set up" },
+  // Not set up and Not configured read the same muted circle-x as Off (UX round 1 on #2741, B3): circle-alert is the
+  // shape of Error alone, so a grey "!" never reads as a red one.
+  not_set_up: { icon: "circle-x", className: "text-default-secondary", label: "Not set up" },
+  not_configured: { icon: "circle-x", className: "text-default-secondary", label: "Not configured" },
   error: { icon: "circle-alert", className: "text-feedback-error-primary", label: "Error" },
-} as const satisfies Record<Exclude<SourceState, "not_connected">, { icon: IconName; className: string; label: string }>;
+  // A provider with no integration here: the same icon on the list chip and in the drawer (UX advisory A3 on #2741).
+  not_connected: { icon: "circle-plus", className: "text-default-secondary", label: "Not connected" },
+} as const satisfies Record<SourceState, { icon: IconName; className: string; label: string }>;
 
-export function sourceStateIcon(state: SourceState): (typeof SOURCE_STATE_ICON)[keyof typeof SOURCE_STATE_ICON] | null {
-  return state === "not_connected" ? null : SOURCE_STATE_ICON[state];
+export function sourceStateIcon(state: SourceState): (typeof SOURCE_STATE_ICON)[keyof typeof SOURCE_STATE_ICON] {
+  return SOURCE_STATE_ICON[state];
+}
+
+/** The legend words of the source chips. @i18n-keys */
+const LEGEND_LABEL = { on: "On", waiting: "Waiting for webhook", quiet: "Off, not set up or not used here", error: "Error", missing: "Not connected" } as const;
+
+/**
+ * The legend of the source chips (UX round 1 on #2741, B3): one icon per entry, and every state a chip can show is
+ * named by exactly one entry, with that state's own icon.
+ */
+export const SOURCE_STATE_LEGEND = [
+  { states: ["bound"], label: LEGEND_LABEL.on },
+  { states: ["waiting"], label: LEGEND_LABEL.waiting },
+  { states: ["off", "not_set_up", "not_configured", "excluded"], label: LEGEND_LABEL.quiet },
+  { states: ["error"], label: LEGEND_LABEL.error },
+  { states: ["not_connected"], label: LEGEND_LABEL.missing },
+] as const satisfies readonly { states: readonly SourceState[]; label: string }[];
+
+/** The URL parameters of the signal sources page (#3040, UX round 1 on #3041, B1): the path whose sources panel is open, and the source opened in it. */
+export const OPEN_PATH_PARAM = "path";
+export const OPEN_SOURCE_PARAM = "source";
+
+/**
+ * Where a page left from one source comes back to (#3040, UX round 1 on #3041, B1): the same page and search, with
+ * the path's panel and that source's row open, so creating an integration lands on the source it was added from.
+ */
+export function sourceReturnPath(pathname: string, search: string, pathId: string, key: string): string {
+  const params = new URLSearchParams(search);
+  params.set(OPEN_PATH_PARAM, pathId);
+  params.set(OPEN_SOURCE_PARAM, key);
+  return `${pathname}?${params.toString()}`;
 }
 
 /** The key of one source in the profile's `signal_sources` (#1445): `provider:kind`, `provider:kind:name` when named (#2436). */
@@ -196,13 +360,32 @@ function withPathKey(lists: Record<string, string[]> | undefined, path: string, 
   return all;
 }
 
-/** The settings as the backend stores them: every list kept, an empty map dropped. */
-function settings(excluded: Record<string, string[]>, included: Record<string, string[]>, pirs: Record<string, string[]> | undefined): SignalSourcesSettings {
+/** The settings as the backend stores them: every list kept, an empty map dropped, the integration exclusions carried whole (#2736). */
+function settings(
+  excluded: Record<string, string[]>,
+  included: Record<string, string[]>,
+  pirs: Record<string, string[]> | undefined,
+  byIntegration: Record<string, string[]> | undefined,
+): SignalSourcesSettings {
   return {
     excluded,
     ...(Object.keys(included).length > 0 ? { included } : {}),
     ...(pirs && Object.keys(pirs).length > 0 ? { pirs } : {}),
+    ...(byIntegration && Object.keys(byIntegration).length > 0 ? { excluded_integrations: byIntegration } : {}),
   };
+}
+
+/**
+ * The `signal_sources` of the profile with one integration taken off one source, or put back on it (#2736,
+ * `excluded_integrations`, keyed by source key): every other list travels whole, an empty source list is dropped.
+ */
+export function withIntegrationUse(current: SignalSourcesSettings | undefined, key: string, integrationId: string, use: boolean): SignalSourcesSettings {
+  return settings(
+    { ...(current?.excluded ?? {}) },
+    { ...(current?.included ?? {}) },
+    current?.pirs,
+    withPathKey(current?.excluded_integrations, key, integrationId, !use),
+  );
 }
 
 /**
@@ -220,7 +403,7 @@ export function withExclusion(
 ): SignalSourcesSettings {
   const included = defaultOn ? { ...(current?.included ?? {}) } : withPathKey(current?.included, path, key, !excluded);
   const excl = defaultOn ? withPathKey(current?.excluded, path, key, excluded) : withPathKey(current?.excluded, path, key, false);
-  return settings(excl, included, current?.pirs);
+  return settings(excl, included, current?.pirs, current?.excluded_integrations);
 }
 
 /** The OpenCTI `pir_type` values a path takes by default, as the backend's `PIR_PATH_TYPES` (#2436). */
@@ -257,7 +440,7 @@ export function withPirSelection(current: SignalSourcesSettings | undefined, pat
   const pirs: Record<string, string[]> = { ...(current?.pirs ?? {}) };
   if (pirIds === null) delete pirs[path];
   else pirs[path] = [...new Set(pirIds)].sort();
-  return settings({ ...(current?.excluded ?? {}) }, { ...(current?.included ?? {}) }, pirs);
+  return settings({ ...(current?.excluded ?? {}) }, { ...(current?.included ?? {}) }, pirs, current?.excluded_integrations);
 }
 
 /**
@@ -273,6 +456,19 @@ export function profilePassField(source: Pick<CtemSignalPathSource, "provider" |
   if (source.kind !== "pass") return null;
   const field = PROFILE_PASS_FIELD[source.provider];
   return field === "attack_surface" || field === "evidence_health" ? field : null;
+}
+
+/**
+ * The trigger paths a profile pass feeds (#2784): every path one of whose sources is that pass. Saving the pass off
+ * stops them all, so the Settings card asks first when they are several.
+ */
+export function profilePassPaths(
+  paths: readonly Pick<CtemSignalPath, "id" | "label" | "sources">[],
+  field: "attack_surface" | "evidence_health",
+): { path: string; label: string }[] {
+  return paths
+    .filter((p) => (p.sources ?? []).some((s) => profilePassField(s) === field))
+    .map((p) => ({ path: p.id, label: p.label }));
 }
 
 /** One icon per trigger path (design-system names); a path the table does not know takes the signal icon. */
@@ -298,6 +494,8 @@ export const SOURCE_KIND_LABEL = {
   listener: "Live listener",
   pass: "Scheduled pass",
   pir_playbook: "PIR playbook",
+  webhook: "Signed webhook",
+  cases_reader: "Cases recompute",
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
 
 /**
@@ -311,6 +509,42 @@ export const SOURCE_NAME_LABEL = {
   finding_created: "Finding created",
   asset_created: "Asset created",
 } as const;
+
+/**
+ * What an unnamed listener of a provider listens to on one path, where the provider name alone does not say it (#2736).
+ * @i18n-keys
+ */
+const UNNAMED_LISTENER_LABEL = {
+  "github:code_flaw": "Dependabot",
+  "github:new_vulnerability": "Security advisories",
+} as const;
+
+/**
+ * The short word of a kind on a source chip: a listener and a scheduled pass say none (UX round 1 on #2741, B1: the
+ * kind is in the tooltip), their provider and name say what it is. @i18n-keys
+ */
+const SHORT_KIND_LABEL = { pir_playbook: "PIR playbook", cases_reader: "Cases recompute" } as const;
+
+/**
+ * The short name of a source on its chip (#2736, Sam 28 Nov 2026): the provider, then what tells it apart on the path,
+ * "GitHub Dependabot", "GitHub Code scanning", "OpenCTI PIR playbook", "Shodan"; a webhook by its own name. A chip name
+ * is never cut, so it stays short: the kind and the state travel in the tooltip (UX round 1 on #2741, B1, B2).
+ */
+export function sourceShortName(
+  source: Pick<CtemSignalPathSource, "provider" | "kind" | "name">,
+  pathId: string,
+  providerName: (provider: string) => string,
+  t: (key: string) => string,
+): string {
+  if (source.kind === "webhook") return source.name || providerName(source.provider);
+  const provider = providerName(source.provider);
+  const named = source.name ? (SOURCE_NAME_LABEL as Record<string, string>)[source.name] : undefined;
+  if (named) return `${provider} ${t(named)}`;
+  if (source.kind === "pir_playbook" || source.kind === "cases_reader") return `${provider} ${t(SHORT_KIND_LABEL[source.kind])}`;
+  if (source.kind !== "listener") return provider;
+  const unnamed = (UNNAMED_LISTENER_LABEL as Record<string, string>)[`${source.provider}:${pathId}`];
+  return unnamed ? `${provider} ${t(unnamed)}` : provider;
+}
 
 /** The kind of a source in words, its name after it when it has one: "Live listener · Code scanning". */
 export function sourceKindText(t: (key: string) => string, source: Pick<CtemSignalPathSource, "kind" | "name">): string {

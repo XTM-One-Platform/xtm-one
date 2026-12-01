@@ -46,6 +46,7 @@ import functools
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -247,12 +248,17 @@ async def _record_skipped_fire(
     assignment: Assignment,
     cron_expr: object,
     now: datetime,
-) -> None:
-    """Record a due fire the overlap guard dropped as a ``skipped`` run.
+) -> str:
+    """Record the due slots the overlap guard dropped as ``skipped`` runs (#2582).
 
-    Its summary names the active run in the way and since when. Best effort:
-    a failure to record it is logged and never blocks the tick (the caller
-    still stamps ``last_triggered_at``).
+    One run per slot after the schedule base, stamped on it and naming the
+    active run in the way and since when (one summary run past
+    ``schedule_overlap.MISSED_RECORD_CAP``); ``last_triggered_at`` moves to the
+    latest slot in the caller's commit, with the rows. Answers ``"recorded"``;
+    ``"vanished"`` when the active run ended since ``has_active_run`` read it
+    (the caller fires as usual, nothing is written); ``"failed"`` when the rows
+    could not be built (logged; the caller rolls back and the base stays, so
+    the next tick records the slots).
     """
     from app.services import schedule_overlap
     from app.services.assignment_engine import find_active_run
@@ -260,18 +266,124 @@ async def _record_skipped_fire(
     try:
         active = await find_active_run(db, assignment.id)
         if active is None:
-            return
-        fields = schedule_overlap.skipped_fire_run(assignment, active, cron=str(cron_expr), now=now)
-        db.add(AssignmentRun(**fields))
+            return "vanished"
+        zone, _ = schedule_timezone(assignment.trigger_config)
+        served, slots, truncated = schedule_overlap.due_slots(str(cron_expr), schedule_base(assignment), now, tz=zone)
+        runs = schedule_overlap.skipped_fire_runs(
+            assignment, active, cron=str(cron_expr), now=now, slots=slots, truncated=truncated
+        )
+        for fields in runs:
+            db.add(AssignmentRun(**fields))
+        assignment.last_triggered_at = served if served is not None and served <= now else now
         logger.info(
             "Scheduled assignment '%s' (%s): fire skipped, %s",
             assignment.name,
             assignment.id,
-            fields["result_summary"],
+            runs[-1]["result_summary"] if len(runs) == 1 else f"{len(runs)} windows recorded skipped",
         )
+        return "recorded"
     except Exception as exc:
         logger.warning(
             "Scheduled assignment '%s' (%s): skipped fire not recorded: %s",
+            assignment.name,
+            assignment.id,
+            format_exception_message(exc),
+        )
+        return "failed"
+
+
+async def _record_lost_fire(
+    assignment: Assignment, cron_expr: object, slot: datetime, now: datetime, *, reason: str
+) -> None:
+    """Record *slot* as a ``skipped`` run when its fire's run was never created (#2582).
+
+    The schedule base was committed past *slot* before ``trigger_assignment``;
+    a creation that did not complete (the tick was stopped, a non-refusal
+    error) would otherwise leave the slot consumed with no row. Written in a
+    session of its own, shielded from a second cancellation, and only when no
+    run of the assignment was created since the tick read *now* (a creation
+    that committed before the stop needs no record). Never raises.
+    """
+    from app.services import schedule_overlap
+
+    async def _write() -> None:
+        async with async_session() as own:
+            landed = (
+                await own.execute(
+                    select(func.count())
+                    .select_from(AssignmentRun)
+                    .where(AssignmentRun.assignment_id == assignment.id, AssignmentRun.created_at >= now)
+                )
+            ).scalar()
+            if landed:
+                return
+            own.add(
+                AssignmentRun(
+                    **schedule_overlap.lost_fire_run(assignment, slot, cron=str(cron_expr), now=now, reason=reason)
+                )
+            )
+            await own.commit()
+        logger.warning(
+            "Scheduled assignment '%s' (%s): fire of %s lost, recorded skipped (%s)",
+            assignment.name,
+            assignment.id,
+            slot.isoformat(),
+            reason,
+        )
+
+    try:
+        await asyncio.shield(_write())
+    except BaseException as exc:  # never masks the error being handled
+        logger.warning(
+            "Scheduled assignment '%s' (%s): lost fire of %s not recorded: %s",
+            assignment.name,
+            assignment.id,
+            slot.isoformat(),
+            format_exception_message(exc) if isinstance(exc, Exception) else type(exc).__name__,
+        )
+
+
+#: Why the last scheduler pass of this process may have missed windows: its
+#: sweep failed, or its tick overran (#2562). Read by the next sweep into the
+#: summary of the windows it records missed; per process, so a tick run by
+#: another replica records them without a reason.
+_schedule_trouble: str | None = None
+
+
+async def _record_missed_windows(
+    db: AsyncSession,
+    assignment: Assignment,
+    cron_expr: object,
+    missed: list[datetime],
+    *,
+    truncated: bool,
+    now: datetime,
+) -> None:
+    """Record the windows no sweep reached before *assignment*'s late fire as ``skipped`` runs (#2562).
+
+    One run per window up to ``schedule_overlap.MISSED_RECORD_CAP``, else one
+    summary run. Committed; best effort: a failure is logged and rolled back,
+    never undoing the fire already created.
+    """
+    from app.services import schedule_overlap
+
+    try:
+        runs = schedule_overlap.missed_window_runs(
+            assignment, missed, cron=str(cron_expr), now=now, truncated=truncated, reason=_schedule_trouble
+        )
+        for fields in runs:
+            db.add(AssignmentRun(**fields))
+        await db.commit()
+        logger.warning(
+            "Scheduled assignment '%s' (%s): %s",
+            assignment.name,
+            assignment.id,
+            runs[-1]["result_summary"] if len(runs) == 1 else f"{len(runs)} windows missed",
+        )
+    except Exception as exc:
+        await db.rollback()
+        logger.warning(
+            "Scheduled assignment '%s' (%s): missed windows not recorded: %s",
             assignment.name,
             assignment.id,
             format_exception_message(exc),
@@ -1398,7 +1510,7 @@ async def _cleanup_retained_files(db: AsyncSession, *, also: dict[str, int] | No
 
 
 async def _run_retention_pass(db: AsyncSession) -> None:
-    """One bounded pass of the check file, file, coordination and run retention sweeps (#768, #2070).
+    """One bounded pass of the check file, file, coordination, run and CTEM signal retentions (#768, #2070, #2581).
 
     Each sweep is capped per tick; when one stops at its cap, the backlog flag
     of :data:`wall_clock_schedule.RETENTION_DRAIN` makes the next ticks run this
@@ -1448,8 +1560,23 @@ async def _run_retention_pass(db: AsyncSession) -> None:
             logger.info("Run retention: deleted %d finished assignment run(s)", deleted_runs)
     except Exception as e:
         logger.error("Run retention error: %s", format_exception_message(e), exc_info=True)
+    more_signals = False
+    try:
+        from app.services import ctem_signal_retention
+
+        deleted_signals, more_signals = await ctem_signal_retention.run_pass()
+        if any(deleted_signals.values()):
+            logger.info(
+                "CTEM signal retention: deleted %d discarded, %d watchlist and %d unmatched signal(s)",
+                deleted_signals.get("discarded", 0),
+                deleted_signals.get("watchlist", 0),
+                deleted_signals.get("to_validate", 0),
+            )
+    except Exception as e:
+        logger.error("CTEM signal retention error: %s", format_exception_message(e), exc_info=True)
     await wall_clock_schedule.set_backlog(
-        wall_clock_schedule.RETENTION_DRAIN, more_checks or more_files or more_coordination or more_runs
+        wall_clock_schedule.RETENTION_DRAIN,
+        more_checks or more_files or more_coordination or more_runs or more_signals,
     )
 
 
@@ -1527,6 +1654,96 @@ async def _cleanup_worksets(db: AsyncSession) -> dict:
 
 _tick_lock = asyncio.Lock()
 
+#: The window one tick is given (``main._autonomous_loop`` sleeps 60 s between
+#: ticks, its Redis window lock lives 55 s): a tick longer than it overran.
+_TICK_WINDOW_SECONDS = 60.0
+
+
+class _TickClock:
+    """How long a tick ran and its slowest step (#2562).
+
+    ``mark(step)`` closes the step running and opens *step*; the steps are the
+    numbered sections of :func:`_run_autonomous_tick_inner`.
+    """
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._started = time.monotonic()
+        self._step = "start"
+        self._step_started = self._started
+        self.slowest: tuple[str, float] = ("start", 0.0)
+
+    def mark(self, step: str) -> None:
+        now = time.monotonic()
+        took = now - self._step_started
+        if took > self.slowest[1]:
+            self.slowest = (self._step, took)
+        self._step = step
+        self._step_started = now
+
+    def finish(self) -> tuple[float, tuple[str, float]]:
+        """The tick's duration and its slowest step with that step's duration."""
+        self.mark("end")
+        return time.monotonic() - self._started, self.slowest
+
+
+_tick_clock = _TickClock()
+
+
+#: The time one housekeeping step of a tick may take (#2582): a third of the
+#: tick window, so schedule evaluation is never more than one window late.
+_HOUSEKEEPING_BUDGET_SECONDS = 20.0
+
+#: Past its budget, how long a step is given to commit what it released before
+#: it is cancelled (a cancelled step rolls back; the next tick does it again).
+_HOUSEKEEPING_GRACE_SECONDS = 10.0
+
+
+async def _within_housekeeping_budget(step: str, call: Callable[[float], Awaitable[int | None]]) -> int:
+    """Run one housekeeping *call* of the tick within its time budget (#2582).
+
+    *call* takes a ``time.monotonic()`` deadline and stops its own batch there,
+    committing what it did; a call still running past the deadline and the
+    grace (a read stuck on the pool) is cancelled and answers ``0``: the rest
+    waits for the next tick, with one WARNING naming the step.
+    """
+    deadline = time.monotonic() + _HOUSEKEEPING_BUDGET_SECONDS
+    try:
+        return (
+            await asyncio.wait_for(call(deadline), timeout=_HOUSEKEEPING_BUDGET_SECONDS + _HOUSEKEEPING_GRACE_SECONDS)
+            or 0
+        )
+    except TimeoutError:
+        logger.warning(
+            "Scheduler housekeeping step '%s' cancelled past its %ds budget: the rest waits for the next tick",
+            step,
+            int(_HOUSEKEEPING_BUDGET_SECONDS + _HOUSEKEEPING_GRACE_SECONDS),
+        )
+        return 0
+
+
+def _warn_if_tick_overran() -> None:
+    """One WARNING for a tick past its window, naming its duration and slowest step (#2562).
+
+    The overrun is also kept as the reason the next sweep gives for the
+    windows it records missed.
+    """
+    global _schedule_trouble
+    took, (step, step_took) = _tick_clock.finish()
+    if took <= _TICK_WINDOW_SECONDS:
+        return
+    logger.warning(
+        "Scheduler tick overran its %ds window: %.1fs, slowest step '%s' (%.1fs)",
+        int(_TICK_WINDOW_SECONDS),
+        took,
+        step,
+        step_took,
+    )
+    if _schedule_trouble is None:
+        _schedule_trouble = f"scheduler tick overran: {int(took)}s, slowest step {step} ({int(step_took)}s)"
+
 
 async def run_autonomous_tick() -> int:
     """Run one tick of the autonomous scheduler.
@@ -1543,8 +1760,12 @@ async def run_autonomous_tick() -> int:
     # A tick serves no one: a step that resolves a model for a user must not
     # leave that user bound for the next step, nor for the next tick.
     async with _tick_lock:
-        with acting_for(None):
-            return await _run_autonomous_tick_inner()
+        _tick_clock.reset()
+        try:
+            with acting_for(None):
+                return await _run_autonomous_tick_inner()
+        finally:
+            _warn_if_tick_overran()
 
 
 #: The refusal the "no AI dispatch" notice was last logged for, in the current
@@ -1641,7 +1862,7 @@ async def _run_autonomous_tick_inner() -> int:
         # graph that contains an AI node and lets every other graph through.
         from app.services.agentic_gate import AI_DISABLED_CODE, agentic_refusal
 
-        global _dispatch_refusal_logged, _blocked_refs_poll_tick_counter
+        global _dispatch_refusal_logged, _blocked_refs_poll_tick_counter, _schedule_trouble
 
         _refusal = await agentic_refusal(db)
         _ai_on = _refusal is None
@@ -1699,6 +1920,7 @@ async def _run_autonomous_tick_inner() -> int:
         # desyncs) are swept by ``_cleanup_stale_assignment_runs`` in step 5c
         # below. There is no ``delayed_run:*`` poll here anymore.
 
+        _tick_clock.mark("1")
         # --- 1. Refresh expiring OAuth tokens ---
         # Tokens must be fresh before any assignment or event polling reads them.
         try:
@@ -1711,19 +1933,26 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Token refresh error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("3")
         # --- 3. Process schedule-based assignments ---
         try:
             if _ai_on:
                 triggered += await _process_scheduled_assignments(db)
+                # The windows missed meanwhile were recorded with their reason.
+                _schedule_trouble = None
         except Exception as e:
             logger.error("Scheduled assignments error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
+            # Said by the next sweep on the windows it records missed (#2562).
+            _schedule_trouble = f"scheduler sweep failed: {format_exception_message(e)}"[:200]
 
+        _tick_clock.mark("3-bis")
         # --- 3-bis. One admin alert per episode of assignment runs starved of workers (#2040) ---
         from app.services.run_queue_starvation import check_queue_starvation
 
         await check_queue_starvation(db)  # never raises
 
+        _tick_clock.mark("3a-bis")
         # --- 3a-bis. Fire due flow schedules ---
         # Same tick, same Redis window lock as assignment crons — firing flow
         # crons from the worker's adapter.periodic too would double-trigger.
@@ -1735,6 +1964,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Scheduled flows error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("3a-quater")
         # --- 3a-quater. Tracked organizations' digests of held events (#9157 M6) ---
         try:
             if _ai_on:
@@ -1745,15 +1975,22 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Organization digest error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("3a-ter")
         # --- 3a-ter. Release the claims of runs that ended ---
         # A run that claimed an item and ended without settling it (cancelled,
         # failed, timed out, dead-lettered after a rollout) leaves it held:
         # released here, before the inbox dispatch below, so the same tick
         # hands it out again. Not gated on AI: it only frees rows.
+        # Time-budgeted (#2582): a slow pass under pool pressure stops at its
+        # budget and the rest waits for the next tick, its events published off
+        # the tick, so no schedule waits behind it for more than one window.
         try:
             from app.services.work_item import release_ended_run_claims
 
-            released = await release_ended_run_claims()
+            released = await _within_housekeeping_budget(
+                "work item claim release",
+                lambda deadline: release_ended_run_claims(deadline=deadline, background_events=True),
+            )
             if released:
                 logger.info("Released %d work item(s) held by runs that ended", released)
         except Exception as e:
@@ -1763,110 +2000,23 @@ async def _run_autonomous_tick_inner() -> int:
         try:
             from app.services.shared_state import release_ended_run_holds
 
-            freed = await release_ended_run_holds()
+            freed = await _within_housekeeping_budget(
+                "shared-state hold release",
+                lambda deadline: release_ended_run_holds(deadline=deadline),
+            )
             if freed:
                 logger.info("Released %d shared-state hold(s) of runs that ended", freed)
         except Exception as e:
             logger.error("Shared-state hold release error: %s", format_exception_message(e), exc_info=True)
-        # CTEM cases (#11545): an accepted risk past its expiry returns to
-        # needs attention. Rules only, no model call: not gated on AI.
-        try:
-            from app.services.ctem_cases_store import expire_acceptances
-
-            expired = await expire_acceptances(db)
-            if expired:
-                await db.commit()
-                logger.info("Returned %d CTEM case(s) whose accepted risk expired", expired)
-        except Exception as e:
-            logger.error("CTEM case expiry error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM case loop (#857): open the cases of confirmed signals still
-        # waiting, escalate SLA breaches once. Rules only, no model call;
-        # its own cadence (CTEM_CASE_SWEEP_SECONDS, default hourly).
-        try:
-            from app.services import ctem_case_loop
-
-            if await ctem_case_loop.sweep_due():
-                # #1505: the unmatched signals a newer profile version may now hold, decided
-                # again first, so the sweep below opens their cases grouped by case key.
-                from app.services import ctem_scope_gate_store
-
-                rechecked = await ctem_scope_gate_store.recheck_parked(db)
-                await db.commit()
-                if rechecked:
-                    logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
-                pending = ctem_case_loop.PendingEvents()
-                counts = await ctem_case_loop.sweep(db, events=pending)
-                await db.commit()
-                await ctem_case_loop.publish_pending(pending)
-                # The open cases their owning fleet never ran (#1390): handed to it once.
-                from app.services.ctem_case_routing import catch_up
-
-                counts["caught_up"] = await catch_up()
-                # Per-case decisions of a groupable kind asked of one person, folded into one card (#2451).
-                from app.services import ctem_decision_groups
-
-                counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
-                await db.commit()
-                if any(counts.values()):
-                    logger.info("CTEM case sweep: %s", counts)
-        except Exception as e:
-            logger.error("CTEM case sweep error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM cases kept current (dev-docs/ctem-cases.md s.4.3): the source recompute
-        # on its own interval (profile cases_recompute.interval_minutes, default 15),
-        # as the CTEM loop fleet's run-as users, else the recent viewers of Cases.
-        try:
-            from app.services import ctem_cases_refresh
-
-            refresh_counts = await ctem_cases_refresh.scheduled_pass(db)
-            if refresh_counts and refresh_counts.get("applied"):
-                logger.info("CTEM cases scheduled recompute: %s", refresh_counts)
-        except Exception as e:
-            logger.error("CTEM cases scheduled recompute error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM attack surface pass (CTEM-26): the outside lens, opt-in in the profile,
-        # its own cadence (attack_surface.cadence_hours, default daily). Rules only, no model call.
-        try:
-            from app.services import ctem_attack_surface
-
-            surface_counts = await ctem_attack_surface.scheduled_pass(db)
-            if surface_counts:
-                logger.info("CTEM attack surface pass: %s", surface_counts)
-        except Exception as e:
-            logger.error("CTEM attack surface pass error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM evidence health pass (CTEM-28): evidence decay (path 9) and blind spots
-        # (path 12) from OpenCRQ, opt-in in the profile, its own cadence
-        # (evidence_health.cadence_hours, default daily). Rules only, no model call.
-        try:
-            from app.services import ctem_evidence_health
-
-            evidence_counts = await ctem_evidence_health.scheduled_pass(db)
-            if evidence_counts:
-                logger.info("CTEM evidence health pass: %s", evidence_counts)
-        except Exception as e:
-            logger.error("CTEM evidence health pass error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM ticketing sync (#917): create the ticket of a mobilized case,
-        # pull the ticket status (ServiceNow's inbound), push the case state.
-        # Rules only, no model call; its own cadence (CTEM_TICKETING_SYNC_SECONDS, default 5 min).
-        try:
-            from app.core.config import settings as app_settings
-            from app.services import ctem_case_loop, ctem_ticketing
-
-            if await ctem_ticketing.sync_due():
-                pending = ctem_case_loop.PendingEvents()
-                counts = await ctem_ticketing.sync_cases(db, events=pending, base_url=app_settings.frontend_url)
-                await db.commit()
-                await ctem_case_loop.publish_pending(pending)
-                if any(v for k, v in counts.items() if k != "not_connected"):
-                    logger.info("CTEM ticketing sync: %s", counts)
-        except Exception as e:
-            logger.error("CTEM ticketing sync error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
+        # The CTEM passes (case expiry, the new-signal recheck, the signal inbox, the
+        # paced opening, the case sweep, the recompute, attack surface, evidence
+        # health, inventory, ticketing) no longer run on this tick (#2774): they run
+        # in their own background task, services/ctem_background_passes.py, started
+        # by main.py, so no CTEM backlog delays schedule evaluation.
+        _tick_clock.mark("3a-quater")
         # Assignments marked delete_assignment(after_run=true) whose runs
         # have all ended: deleted now, so a one-off retires itself.
+        _tick_clock.mark("3a-quater assignment retirement")
         try:
             from app.services.assignment_retire import retire_assignments_after_runs
 
@@ -1877,6 +2027,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Assignment retirement error: %s", format_exception_message(e), exc_info=True)
         # A person's decision past its deadline expires and its run resumes
         # with the default option or no answer (human-gates.md section 7, F3).
+        _tick_clock.mark("3a-quater decision expiry")
         try:
             from app.services.decision_waits import expire_overdue_decisions
 
@@ -1888,6 +2039,7 @@ async def _run_autonomous_tick_inner() -> int:
         # A claim that records no run (a chat turn, a claim made by an older
         # release) and that no live run of its agent holds: released after its
         # grace, so the inbox below dispatches it in the same tick.
+        _tick_clock.mark("3a-quater legacy claim release")
         try:
             from app.services.work_item import release_orphaned_legacy_claims
 
@@ -1898,6 +2050,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item claim release error: %s", format_exception_message(e), exc_info=True)
         # An item blocked on other items whose blockers are all done:
         # back in the queue, so the inbox below dispatches it in the same tick.
+        _tick_clock.mark("3a-quater dependency release")
         try:
             from app.services.work_item import release_satisfied_dependencies
 
@@ -1910,6 +2063,7 @@ async def _run_autonomous_tick_inner() -> int:
         # blocked on a pull request or issue of a repository that sends no
         # webhook, or that closed before the item was blocked on it, is read
         # every few ticks; the delivery stays the primary path.
+        _tick_clock.mark("3a-quater blocked references")
         try:
             from app.services.work_item_blocked_refs import (
                 POLL_EVERY_TICKS,
@@ -1945,6 +2099,7 @@ async def _run_autonomous_tick_inner() -> int:
         # The notification an ended work item asks for: sent here by
         # the platform, whatever ended it (an agent, the API, the reaper, an
         # exhausted pick-up), with a bounded retry. Not gated on AI.
+        _tick_clock.mark("3a-quater notifications")
         try:
             from app.services.work_item_notify import deliver_pending_notifications
 
@@ -1955,6 +2110,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item notification error: %s", format_exception_message(e), exc_info=True)
         # The decision card of a work item waiting for a person, posted in the
         # Teams chat or channel its notify ask names, as its agent (#842 S9b).
+        _tick_clock.mark("3a-quater decision cards")
         try:
             from app.services.decision_graph_cards import deliver_work_item_cards
 
@@ -1965,6 +2121,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Decision card error: %s", format_exception_message(e), exc_info=True)
         # The timers runs armed for a date (arm_timer): each due one raises
         # timer.due once, or is skipped when its unless condition is met.
+        _tick_clock.mark("3a-quater timers")
         try:
             from app.services.platform_timers import fire_due_timers
 
@@ -1975,6 +2132,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Timer firing error: %s", format_exception_message(e), exc_info=True)
         # The open work items that crossed their due date: work_item.past_due
         # raised once each (#1662), so a fleet reacts before its weekly check.
+        _tick_clock.mark("3a-quater past due")
         try:
             from app.services.work_item_past_due import raise_past_due_items
 
@@ -1984,6 +2142,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Past-due raise error: %s", format_exception_message(e), exc_info=True)
         # The decision gates nobody opened in time: the administrators told once (#2390).
+        _tick_clock.mark("3a-quater unseen decisions")
         try:
             from app.services.work_item_decision_reach import raise_unseen_decisions
 
@@ -1995,6 +2154,7 @@ async def _run_autonomous_tick_inner() -> int:
         # The CI completions a trigger filter could not judge (their enriched
         # facts timed out or the provider failed): read again, and triggered on
         # a match, so the last check of a head is never lost to a slow read.
+        _tick_clock.mark("3a-quater event retries")
         try:
             if _ai_on:
                 from app.services.event_enrichment_retry import process_due_retries
@@ -2042,6 +2202,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Platform event retry error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("3b")
         # --- 3b. Process work-item inbox assignments (autonomous pickup) ---
         # The consumer half of the work-item primitive: dispatch due,
         # owned work items to their agent's ``work_item``-trigger inbox
@@ -2053,6 +2214,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item assignments error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("3b-bis")
         # --- 3b-bis. Fire work-item flow triggers ---
         # The flow twin of 3b: `trigger.work_item` nodes on active flows drain
         # their owner agent's queue; the atomic claim keeps the two consumers
@@ -2065,6 +2227,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item flows error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("3c")
         # --- 3c. Dispatch due scheduled work items ---
         # One-off actions an agent scheduled from a chat: no assignment, no
         # flow. Not gated on the AI state here - the run re-checks the edition
@@ -2082,6 +2245,7 @@ async def _run_autonomous_tick_inner() -> int:
             )
             await db.rollback()
 
+        _tick_clock.mark("4")
         # --- 4. Graph subscriptions, then poll integration events ---
         # A subscribed assignment is skipped by the poll below; one whose
         # subscription cannot be created, or lapses, is polled.
@@ -2096,6 +2260,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Graph subscription pass error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("4-pre")
         # --- 4-pre. Triggers provisioned in source platforms for assignments ---
         try:
             from app.services.trigger_provisioning import maintain_trigger_provisioning
@@ -2117,6 +2282,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Event poller error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("4-bis")
         # --- 4-bis. Poll integration events for flows ---
         try:
             from app.services.flow_triggers import poll_flow_integration_events
@@ -2131,6 +2297,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Flow event poller error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("5")
         # --- 5. Process scheduled knowledge base syncs ---
         try:
             from app.services.kb_sync_scheduler import (
@@ -2150,6 +2317,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("KB sync scheduler error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("conversation-search")
         # --- Workspace conversation search ---
         # Reclaims the documents of conversations that left their workspace
         # whatever AI says, and queues idle conversations only while it is on.
@@ -2169,6 +2337,7 @@ async def _run_autonomous_tick_inner() -> int:
             )
             await db.rollback()
 
+        _tick_clock.mark("rule-syncs")
         # --- Process scheduled Nova rule syncs (pull .nov rule repos) ---
         try:
             from app.services.nova_rule_sync import process_scheduled_nova_syncs
@@ -2182,6 +2351,7 @@ async def _run_autonomous_tick_inner() -> int:
             )
             await db.rollback()
 
+        _tick_clock.mark("custom-tool-syncs")
         # --- Scheduled custom tool repository syncs ---
         # No AI gate: a custom tool is a sandboxed script and its tests call no
         # model; the licence and the custom-tools switch are checked inside.
@@ -2197,6 +2367,7 @@ async def _run_autonomous_tick_inner() -> int:
             )
             await db.rollback()
 
+        _tick_clock.mark("5b-0")
         # --- 5b-0. Embedding-readiness gate for the KB recovery sweeps ---
         # All three sweeps below exist to get documents *embedded*. With no
         # embedding-capable provider configured (a normal state for an install
@@ -2215,6 +2386,7 @@ async def _run_autonomous_tick_inner() -> int:
         # ``kb_helpers`` reads as ``False``, since the sweeps import from it.
         embedding_ready = await _probe_embedding_readiness()
 
+        _tick_clock.mark("5a-2")
         # --- 5a-2. Settle workset items behind retries nobody will run ---
         # Outside the gate below on purpose: a missing provider is exactly
         # when failed embeddings pile up, and an item left `pending` for a
@@ -2319,6 +2491,7 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.error("Stale KB document remediation error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
 
+        _tick_clock.mark("5b-4")
         # --- 5b-4. Clear the provider reference of chunks a deleted config embedded ---
         # The provider deletion no longer cascades onto ``embeddings`` inside
         # its locked transaction; this tick nulls the id afterwards, in
@@ -2337,6 +2510,7 @@ async def _run_autonomous_tick_inner() -> int:
             )
             await db.rollback()
 
+        _tick_clock.mark("5c-0")
         # --- 5c-0. Orchestration recovery backstop (worker-down safety net) ---
         # The worker reconciler sweeps deadlines + reclaims crashed leases every
         # cycle. If the worker is DOWN, those sweeps never run and every run/task
@@ -2360,6 +2534,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Orchestration backstop error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("5c-0b")
         # --- 5c-0b. Video Studio renders no worker resumed ---
         # A render a stopped worker handed back (or one taken back from a worker
         # gone) waits first in the queue; one no worker took within the rolling
@@ -2375,6 +2550,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Video Studio unresumed render sweep error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("5c-0b1")
         # --- 5c-0b1. Video Studio renders left running with no lease ---
         # A relaunch that lost its lease record leaves the render's execution
         # running with no holder: no lease expires and no worker is named gone.
@@ -2389,6 +2565,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Video Studio lease-less render sweep error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("5c-0b2")
         # --- 5c-0b2. Video Studio renders nothing runs any more ---
         # A render row still queued or running whose execution ended, is gone or
         # lost its lease, quiet for 15 min, is failed with the reason, so a fresh
@@ -2402,6 +2579,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Video Studio orphaned render sweep error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("5c-0c")
         # --- 5c-0c. Video Studio videos indexed by an older rule ---
         # A deletion's refusal and a shot's file cleanup read the media index as
         # stored: a video an older rule indexed is indexed again within a tick of
@@ -2417,6 +2595,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Video Studio media index error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("5c-1")
         # --- 5c-1. Recover orphaned background (sub-agent) tasks ---
         # Companion to 5c for the decoupled ``sub_agent_tasks`` table. A task
         # whose execution reached a terminal state via ``engine.fail()`` (a
@@ -2453,6 +2632,7 @@ async def _run_autonomous_tick_inner() -> int:
                 "Orphaned background task recovery error: %s", format_exception_message(e), exc_info=True
             )
 
+        _tick_clock.mark("5c-2")
         # --- 5c-2. Runner presence sweep ---
         # Declares offline (and fires "Runner offline" for) the runners whose
         # heartbeat went stale. A closed socket no longer does - every deploy
@@ -2484,6 +2664,7 @@ async def _run_autonomous_tick_inner() -> int:
                     exc_info=True,
                 )
 
+        _tick_clock.mark("5c")
         # --- 5c. Recover stale/orphaned assignment runs ---
         # Safety net for assignment runs the orchestration engine can't recover
         # because they have no live execution row: in-process chat-handover /
@@ -2512,6 +2693,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Stale assignment run cleanup error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("5c-bis")
         # --- 5c-bis. Handed-back runs no worker resumed ---
         # A run handed back by a stopping worker stays ``running`` with its
         # execution live, so the sweep above skips it: nudged after
@@ -2536,6 +2718,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Handed-back run sweep error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("5d")
         # --- 5d. Delete expired KB export packages ---
         try:
             expired_exports = await _cleanup_expired_kb_export_packages(db)
@@ -2545,6 +2728,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("KB export package cleanup error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("5e")
         # --- 5e. Periodic model-prices git sync (optional) ---
         if settings.model_prices_git_sync_enabled:
             _prices_claim = await wall_clock_schedule.claim(
@@ -2583,12 +2767,15 @@ async def _run_autonomous_tick_inner() -> int:
 
         await _run_trace_storage_maintenance(db)
 
+        _tick_clock.mark("6b")
         # --- 6b. Graph subscriptions of private Teams channels (hourly + first tick) ---
         await _run_teams_subscription_maintenance()
 
+        _tick_clock.mark("6c")
         # --- 6c. Agent accounts: subscriptions, chat polls, grace periods ---
         await _run_agent_account_maintenance()
 
+        _tick_clock.mark("6")
         # --- 6. Periodic memory maintenance and retention sweeps (once per hour) ---
         # Due when the last COMPLETED pass, in Redis, is an hour old; one
         # process runs it under a cluster-wide lock, and a pass a deploy cut
@@ -2809,6 +2996,7 @@ async def _run_autonomous_tick_inner() -> int:
                 await _run_retention_pass(db)
                 await wall_clock_schedule.complete(_drain_claim)
 
+        _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---
         _skills_claim = await wall_clock_schedule.claim(wall_clock_schedule.SKILL_REFRESH)
         if _skills_claim is not None:
@@ -2821,6 +3009,7 @@ async def _run_autonomous_tick_inner() -> int:
                 await db.rollback()
             await wall_clock_schedule.complete(_skills_claim)
 
+        _tick_clock.mark("8")
         # --- 8. Flush Redis-buffered API key usage stats (every 5 min) ---
         global _apikey_stats_tick_counter
         _apikey_stats_tick_counter += 1
@@ -2833,6 +3022,7 @@ async def _run_autonomous_tick_inner() -> int:
             except Exception as e:
                 logger.error("API key stats flush error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("9")
         # --- 9. Process scheduled evaluations ---
         # (Evaluation episode callback timeouts are handled by the
         # EvaluationAdapter.periodic() hook in the orchestration reconciler.)
@@ -2846,6 +3036,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Evaluation scheduler error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("9a")
         # --- 9a. Scheduled syncs of the organization profile (#11913) ---
         # No model call: platform reads mapped to profile rows, so it runs with
         # AI off too, like the import it repeats.
@@ -2859,6 +3050,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Organization sync scheduler error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("9a'")
         # --- 9a'. The Intelligence policy's PIRs, read from every connected OpenCTI (#2435) ---
         # No model call, no configuration: at most once an hour per process.
         try:
@@ -2869,6 +3061,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Intelligence policy refresh error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+        _tick_clock.mark("9b")
         # --- 9b. Settle applied improvement proposals (#1044, #8256) ---
         # No model call: a verdict and, on a regression, a rollback. Runs with
         # AI, evaluation or Platform Health off too (#5503), so a change applied
@@ -2882,6 +3075,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Improvement proposal settling error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("9c")
         # --- 9c. Purge expired Platform Health sandbox copies (#8255) ---
         # No model call; one indexed read when nothing has expired.
         try:
@@ -2891,6 +3085,22 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Sandbox copy purge error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("9b9")
+        # --- 9b9. Dashboard data sources refreshed on the server ---
+        # No model call (a source that needs one is never refreshed on the server);
+        # one indexed read when nothing is due, then a bounded batch, each source read
+        # as its publisher (``dashboard_refresh``).
+        try:
+            from app.core.feature_flags import is_feature_enabled
+
+            if is_feature_enabled("DASHBOARD_STUDIO"):
+                from app.services.dashboard_refresh import refresh_due
+
+                await refresh_due(async_session)
+        except Exception as e:
+            logger.error("Dashboard source refresh error: %s", format_exception_message(e), exc_info=True)
+
+        _tick_clock.mark("9c0")
         # --- 9c0. Component versions of the connected platforms ---
         # No model call; nothing is read while no assignment subscribes to
         # integration.version.changed, one read per platform every 5 minutes.
@@ -2901,6 +3111,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Component versions tick error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("9c")
         # --- 9c. Platform Health cycles, schedules and signals (#8261) ---
         # Settling a cycle (and its digest) runs whatever the switches; starting
         # work needs agentic AI and Platform Health switched on (``cycles.health_tick``).
@@ -2911,6 +3122,7 @@ async def _run_autonomous_tick_inner() -> int:
             await health_tick(ai_on=_ai_on)
         except Exception as e:
             logger.error("Platform Health tick error: %s", format_exception_message(e), exc_info=True)
+        _tick_clock.mark("9c bis")
         # --- 9c bis. Platform Health checks (#101 S2, dev-docs/platform-health.md 3) ---
         # Deterministic, no model call, never metered: runs whatever the AI
         # switch, so health stays visible with AI off.
@@ -2920,6 +3132,7 @@ async def _run_autonomous_tick_inner() -> int:
             await health_pass_tick()
         except Exception as e:
             logger.error("Platform Health pass error: %s", format_exception_message(e), exc_info=True)
+        _tick_clock.mark("9c ter")
         # --- 9c ter. Platform Health analysis (#101 S9, dev-docs/platform-health.md 6) ---
         # One model call per module whose findings changed, at most once a day,
         # within the analysis ceiling; nothing with AI off or analysis off.
@@ -2929,6 +3142,7 @@ async def _run_autonomous_tick_inner() -> int:
             await analysis_tick(ai_on=_ai_on)
         except Exception as e:
             logger.error("Platform Health analysis error: %s", format_exception_message(e), exc_info=True)
+        _tick_clock.mark("9d")
         # --- 9d. Advance flow shadows, switch-overs and their watch (#8260) ---
         # The watch and its rollback need no model and run whatever the flags,
         # so a switch-over applied before is never left unwatched; pairing new
@@ -2942,6 +3156,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Flow shadow step error: %s", format_exception_message(e), exc_info=True)
 
+        _tick_clock.mark("10")
         # --- 10. Flush Redis-buffered usage counters (every 5 min) ---
         # Quota usage and agentic-execution counts are independent sinks, so
         # each gets its own guard: a failure in one must not skip the other.
@@ -2968,6 +3183,7 @@ async def _run_autonomous_tick_inner() -> int:
                     exc_info=True,
                 )
 
+        _tick_clock.mark("11")
         # --- 11. AI adoption metrics sync (every hour, every agentic mode) ---
         # AI adoption is generic AI (dev-docs/mode-split.md, S2): it runs in
         # Copilot, dev and XTM One mode alike. Never in ``ai_disabled``: this
@@ -3000,6 +3216,7 @@ async def _run_autonomous_tick_inner() -> int:
         # assignment fan-out uses) if we ever wanted scheduled collection. See
         # services/ctem_metrics_collector.build_posture_for_user. ---
 
+        _tick_clock.mark("12")
         # --- 12. Usage telemetry export, once per install per interval ---
         # Every tick asks; the telemetry window lease decides (one export per
         # interval install-wide, whichever process runs the tick).
@@ -3011,6 +3228,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Telemetry export error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
+    _tick_clock.mark("13")
     # --- 13. Purge the objects a removed built-in template left (hourly, install-wide) ---
     # Not AI content: the Filigran Brand Deck's assets must leave a non-Copilot
     # platform whatever its AI state, even when the object store was unreachable
@@ -3025,6 +3243,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Removed template asset purge error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("13b")
     # --- 13b. Delete the files public widget visitors attached once their session is over (hourly, install-wide) ---
     # Not AI work: a visitor's file must go whatever the AI state.
     # Also the files of queued Slack / Teams messages that never ran.
@@ -3037,6 +3256,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Widget upload purge error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("13c")
     # --- 13c. Drop relay request logs past their retention (hourly, install-wide) ---
     # Not AI work: relays carry traffic whatever the AI state. Not gated on
     # RELAYS_ENABLED either: switching relays off keeps no log past its retention.
@@ -3047,6 +3267,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Relay request log purge error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("14")
     # --- 14. Notify administrators of new critical / warning security audit findings (hourly, install-wide) ---
     # Not AI work: the audit covers every edition and AI state. Every tick asks
     # and a Redis lease decides; the audit then runs in the background
@@ -3058,6 +3279,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Security audit notification error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("14b")
     # --- 14b. Tell owners their API keys are about to expire (hourly, install-wide) ---
     # Not AI work: a key authenticates every surface. A Redis lease decides; the
     # scan runs on a session of its own, after the tick's closed.
@@ -3068,6 +3290,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("API key expiry notice error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("14c")
     # --- 14c. Check this platform's XTM Hub registration (hourly, install-wide) ---
     # Not AI work: the registration is the platform's, whatever the edition
     # and AI state. Every tick asks and a Redis lease decides; the Hub is
@@ -3080,6 +3303,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Platform registration heartbeat error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("14d")
     # --- 14d. Keep the running build's last_seen_at current ---
     # One row upserted at most every TOUCH_INTERVAL_SECONDS per process, on a session of
     # its own: the release history tells a build still running from a replaced one.
@@ -3090,6 +3314,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Running build refresh error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("14e")
     # --- 14e. Tell administrators of the models traces ran on without a price (daily, install-wide) ---
     # A NULL cost leaves the analytics under-reported with nothing to say so.
     # A Redis lease decides; the check runs in the background on a
@@ -3101,6 +3326,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Unpriced model notice error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("15")
     # --- 15. Email the users about a model catalog change ---
     # A bounded batch per tick, on sessions of its own opened after the tick's
     # closed (SMTP is slow). Only while agentic AI runs: an announcement held
@@ -3113,6 +3339,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Model catalog announcement error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("16")
     # --- 16. Answer Slack / Teams messages a dead turn left queued ---
     # Every release of a turn lock starts its conversation's queue; a process
     # that died holding the lock released nothing, so once that lock's TTL ran
@@ -3127,6 +3354,7 @@ async def _run_autonomous_tick_inner() -> int:
     except Exception as e:
         logger.error("Channel queue sweep error: %s", format_exception_message(e), exc_info=True)
 
+    _tick_clock.mark("16b")
     # --- 16b. Answer web widget messages a stopped turn left unanswered ---
     # A widget session's queue is its stored messages, answered by the turn
     # holder only: a worker stopped or killed mid-turn left the visitor's
@@ -4059,19 +4287,45 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
             # while a previous run is still pending, delayed, running, or
             # awaiting human input.
             if await has_active_run(db, assignment.id) and not await _supersede_stale_fires(db, assignment, now):
-                # Never silent: the dropped fire is a ``skipped`` run
-                # naming the run in its way, so a run stuck across resumes
-                # shows in the run list instead of starving the schedule.
-                await _record_skipped_fire(db, assignment, cron_expr, now)
-                # Still update last_triggered_at so we don't pile up a backlog
-                # of "overdue" ticks that would all fire once the active run finishes.
-                assignment.last_triggered_at = now
-                await db.commit()
-                continue
+                # Never silent: each slot the dropped fire covers is a
+                # ``skipped`` run stamped on it, naming the run in its way, so
+                # a run stuck across resumes shows in the run list instead of
+                # starving the schedule. The base moves past the slots in the
+                # same commit as their rows, never without them (#2582), so no
+                # backlog of "overdue" ticks fires once the active run ends.
+                outcome = await _record_skipped_fire(db, assignment, cron_expr, now)
+                if outcome == "recorded":
+                    await db.commit()
+                    continue
+                if outcome == "failed":
+                    # Nothing recorded: the base stays, the next tick tries again.
+                    await db.rollback()
+                    continue
+                # The active run ended between the two reads: fire as usual.
 
-            # Mark as triggered FIRST to prevent re-triggering on next tick
+            # The cron slot this fire serves and the earlier windows no sweep
+            # reached (#2562): the late fire serves the latest due slot and is
+            # stamped on it, so the next fire stays on the cron; the windows
+            # before it are recorded as ``skipped`` runs once the fire exists.
+            # A first run (no base) serves ``now``, as before.
+            served_at = now
+            missed: list[datetime] = []
+            missed_truncated = False
+            base = schedule_base(assignment)
+            if base is not None:
+                from app.services import schedule_overlap
+
+                zone, _ = schedule_timezone(assignment.trigger_config)
+                slot, missed, missed_truncated = schedule_overlap.missed_windows(cron_expr, base, now, tz=zone)
+                if slot is not None and slot <= now:
+                    served_at = slot
+
+            # Mark as triggered FIRST to prevent re-triggering on next tick.
+            # A run creation that does not complete past this commit (the tick
+            # stopped, a non-refusal error) records the slot as a lost fire
+            # below, so the base never moves past a slot without a row (#2582).
             previous_triggered_at = assignment.last_triggered_at
-            assignment.last_triggered_at = now
+            assignment.last_triggered_at = served_at
             await db.commit()
 
             # Trigger the assignment
@@ -4083,12 +4337,12 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                 run_id = await trigger_assignment(
                     assignment=assignment,
                     agent=agent,
-                    payload={"trigger_type": "schedule", "scheduled_at": now.isoformat()},
+                    payload={"trigger_type": "schedule", "scheduled_at": served_at.isoformat()},
                     db=db,
                     trigger_context={
                         "type": "schedule",
                         "cron": cron_expr,
-                        "scheduled_at": now.isoformat(),
+                        "scheduled_at": served_at.isoformat(),
                         "triggered_at": now.isoformat(),
                         # Internal flag (``_`` prefix → hidden from the run-detail
                         # UI): the first post-creation run skips the spread delay
@@ -4096,6 +4350,9 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                         "_first_run": first_run,
                     },
                 )
+            except asyncio.CancelledError:
+                await _record_lost_fire(assignment, cron_expr, served_at, now, reason="the scheduler tick was stopped")
+                raise
             except AssignmentOwnerDeactivatedError:
                 # Its owner was deactivated since the query picked it:
                 # the pause, not an error. The window stays open, as for an
@@ -4109,6 +4366,9 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
 
                 refusal = refusal_code(exc)
                 if refusal is None:
+                    await _record_lost_fire(
+                        assignment, cron_expr, served_at, now, reason=format_exception_message(exc)[:200]
+                    )
                     raise
                 if refusal_is_personal(exc):
                     # AI is off for a group of the person it runs as: this
@@ -4138,6 +4398,8 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                     refusal,
                 )
                 break
+            if missed:
+                await _record_missed_windows(db, assignment, cron_expr, missed, truncated=missed_truncated, now=now)
             logger.info(
                 "Scheduled assignment '%s' (agent '%s') triggered: run %s",
                 assignment.name,

@@ -45,7 +45,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
-from app.agents.gate_answered import gate_answered_assignment
+from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
 
 ORCHESTRATOR = "opencti-pir-desk-orchestrator"
 TRIAGE_ANALYST = "opencti-pir-triage-analyst"
@@ -55,8 +55,21 @@ FLEET_NAME = "PIR intelligence desk"
 
 #: Shared state of the fleet: the standing case of each PIR, last answers, counters.
 STATE_KEY = "opencti:pir-desk:state"
-#: Work-item key prefix of the approval items (indicator revocations).
+#: Work-item key prefix of the approval items (indicator revocations, draft validations,
+#: lost standing cases): every key under it wakes the "Gate answered" listener.
 APPROVAL_PREFIX = "opencti:pir-desk:approval:"
+#: #3256: one needs_human item per OpenCTI draft the desk staged (the standing case, a hunt
+#: package, a detection set), keyed by this prefix and the draft id, so the work reaches the
+#: live graph only once a person validates it and a draft is never asked about twice.
+DRAFT_APPROVAL_PREFIX = f"{APPROVAL_PREFIX}draft:"
+#: #3256: one needs_human item per draft whose standing case was lost (draft gone, case not
+#: in the live data), keyed by this prefix and the draft id.
+LOST_CASE_PREFIX = f"{APPROVAL_PREFIX}lost:"
+#: Work-item key prefix of an unfinished hunt package or detection set the orchestrator
+#: resumes itself (#2659): owned by it and taken by its "Follow-up due" inbox.
+FOLLOWUP_PREFIX = "opencti:pir-desk:followup:"
+#: The assignment that drains the follow-up items.
+FOLLOWUP_DUE = "Follow-up due"
 
 #: Existing OpenCTI agents the fleet works with; connected, never members.
 SHARED_AGENTS: tuple[str, ...] = (
@@ -73,6 +86,8 @@ SHARED_AGENTS: tuple[str, ...] = (
 #: Campaign) flagged in a PIR is the CTEM loop's one trigger, "Threat activity flagged in a PIR"
 #: (#1832): one owner per entity type, so one entity is never triaged twice.
 TRIGGER_ENTITY_TYPES: tuple[str, ...] = ("Report", "Vulnerability")
+#: #2583 point 3: a report containing (``object_refs``) an entity flagged in a PIR.
+REPORT_CONTAINED = "Report containing a PIR entity"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -224,6 +239,47 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
     },
 ]
 
+#: #2659: the step both triage prompts end with, so an unfinished package never becomes an
+#: item nobody owns.
+_UNFINISHED = (
+    "\nWhen the hunt package or the detections of a top threat cannot be finished in this run, "
+    "delegate the rest again now until it is done, at most 2 more times; when it still cannot be "
+    "finished, create one "
+    f"work item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, owner_agent_id "
+    "yourself, naming the staged draft, what is done and what remains (your Follow-up due "
+    "automation resumes it); when a person must act, create it with needs_human true and a "
+    "complete ask card instead. Never create a work item with no owner and no ask."
+)
+
+#: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
+#: staged draft is asked about once, by its own approval item.
+_DRAFT_APPROVAL = (
+    "\nEvery OpenCTI draft this run created or extended (the standing case, a hunt package, a "
+    "detection set) gets one approval work item keyed "
+    f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
+    "needs_human true and a complete ask card: the question (validate this draft into the live "
+    "data?), the draft link and what it holds, the options validate and discard with their effect, "
+    "your recommendation. Read list_work_items with that correlation key first, any status: a "
+    "draft that already has its item gets no second one. Count each item you created in "
+    "approval_items. Store the draft id next to the case id of its PIR in shared state "
+    f"{STATE_KEY}."
+)
+
+#: #3256: read at the start of every desk run, so a lost draft is named instead of silently
+#: rebuilt.
+_CASE_CHECK = (
+    "Before anything else, check the standing case of each PIR in shared state "
+    f"{STATE_KEY}: read its stored draft with get_opencti_draft_info and its case in the live data. "
+    "When the draft reads not found and the case is not in the live data, the case is lost: clear "
+    "its case id and draft id from the state, name the loss in missing_context, and create one "
+    f"work item keyed {LOST_CASE_PREFIX} followed by the draft id, with dedupe true, dedupe_by "
+    "key, needs_human true and a complete ask card saying the standing case was lost with its "
+    "draft and what it held (options: rebuild it, or leave it), never more than one per draft id "
+    "(read list_work_items with that correlation key first, any status); do not rebuild it "
+    "silently. When the draft was validated and the case is in the live data, keep the case id, "
+    "clear the draft id and reuse the live case.\n"
+)
+
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
@@ -239,9 +295,9 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         **_COMMON,
         "name": "PIR match created",
         "description": (
-            "An OpenCTI report or vulnerability flagged in one of the organization's PIRs is "
-            "created: triage it and file what matters in the PIR case. Threat activity flagged in a "
-            "PIR is the CTEM loop's trigger."
+            "An OpenCTI report or vulnerability is linked to an entity flagged in one of the "
+            "organization's PIRs: triage it and file what matters in the PIR case. Threat activity "
+            "flagged in a PIR is the CTEM loop's trigger."
         ),
         "trigger_type": "integration_event",
         "trigger_config": {
@@ -250,20 +306,75 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "provision": {
                 "fleet": FLEET_NAME,
                 "purpose": "PIR matches",
+                # A report or a vulnerability is never flagged in a PIR itself (#2583 point 3): the
+                # PIR playbook delivers it when a new relationship links it to a flagged entity.
+                "mode": "pir_playbook",
+                "pir_relation": "linked",
                 "entity_types": list(TRIGGER_ENTITY_TYPES),
-                "event_types": ["create"],
                 "organization_context": ["pir_ids"],
-                "pir_min_score": 1,
             },
         },
         "prompt": (
             "An OpenCTI {{trigger.entity_type}} was created: {{trigger.entity_name}} ({{trigger.entity_id}}). "
-            "It is flagged in at least one of the organization's PIRs.\n"
+            "A new relationship links it to an entity flagged in at least one of the organization's PIRs.\n"
             "Triage each STIX id once: when the standing case of its PIR already holds this entity, "
-            "add nothing and answer that it was filed before.\n"
-            "Run one triage of the PIR desk loop: delegate the scoring to the PIR Triage Analyst, "
-            "file each match worth it in the standing case of its PIR, and when it is a top threat "
-            "have the hunt package and the detections built. Answer with the run JSON."
+            "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
+            "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
+            "standing case of its PIR, and when it is a top threat have the hunt package and the "
+            "detections built." + _UNFINISHED + _DRAFT_APPROVAL + " Answer with the run JSON."
+        ),
+    },
+    {
+        **_COMMON,
+        "name": REPORT_CONTAINED,
+        "description": (
+            "An OpenCTI report contains an entity flagged in one of the organization's PIRs: triage it "
+            "and file what matters in the PIR case."
+        ),
+        "trigger_type": "integration_event",
+        "trigger_config": {
+            "provider": "opencti",
+            "event": "create",
+            "provision": {
+                "fleet": FLEET_NAME,
+                "purpose": "Reports containing a PIR entity",
+                # #2583 point 3: OpenCTI's PIR playbook never reads a container's object_refs, so a
+                # live trigger scoped to the entities flagged in the PIRs (read at every recheck).
+                "pir_relation": "contained",
+                "entity_types": ["Report"],
+                "event_types": ["create", "update"],
+                "organization_context": ["pir_ids"],
+            },
+        },
+        "prompt": (
+            "An OpenCTI report was created or updated: {{trigger.entity_name}} ({{trigger.entity_id}}). "
+            "It contains at least one entity flagged in the organization's PIRs.\n"
+            "Triage each STIX id once: when the standing case of its PIR already holds this report, "
+            "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
+            "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
+            "standing case of its PIR, and when it is a top threat have the hunt package and the "
+            "detections built." + _UNFINISHED + _DRAFT_APPROVAL + " Answer with the run JSON."
+        ),
+    },
+    {
+        **_COMMON,
+        "name": FOLLOWUP_DUE,
+        "description": (
+            "A hunt package or a detection set a triage run could not finish: resume it from the staged "
+            "draft, finish it and file it in the PIR case."
+        ),
+        "trigger_type": "work_item",
+        "trigger_config": {"correlation_prefix": FOLLOWUP_PREFIX},
+        # A fleet already switched on gets the inbox on upgrade (seed.seed_builtin_assignments).
+        INHERIT_SWITCH_FROM_KEY: "PIR match created",
+        "prompt": (
+            _CASE_CHECK + "A hunt package or a detection set of the PIR desk was left unfinished: the work item below "
+            "names the entity, the staged draft, what is done and what remains. Resume from the draft, "
+            "never from scratch: have the Threat Hunt Creator finish the package and the Detection Rule "
+            "Converter the detections, then file the result in the standing case of its PIR. Complete "
+            "the item with what was filed. When it still cannot be finished, write a note on it naming "
+            "what remains and leave it to the next pick-up; when a person must act, park it with "
+            "needs_human true and a complete ask card." + _DRAFT_APPROVAL + " Answer with the run JSON."
         ),
     },
     {
@@ -273,7 +384,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 7 * * 1"},
         "prompt": (
-            "Weekly PIR answer. Read the standing case of each PIR (shared state "
+            _CASE_CHECK + "Weekly PIR answer. Read the standing case of each PIR (shared state "
             f"{STATE_KEY}) and what OpenCTI received in the last 7 days. Delegate the weekly answer "
             "of each PIR to the Landscape Reporter: the ranked threats, what changed, what to do. "
             "Answer with the run JSON."
@@ -286,7 +397,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 8 1 1,7 *"},
         "prompt": (
-            "Half-year threat landscape. Delegate to the Landscape Reporter the report of the last six "
+            _CASE_CHECK + "Half-year threat landscape. Delegate to the Landscape Reporter the report of the last six "
             "months across every PIR: the threats ranked, the trends, the gaps in coverage. Have it "
             "written as an OpenCTI report. Answer with the run JSON."
         ),
@@ -298,7 +409,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 6 1 * *"},
         "prompt": (
-            "Stale indicator clean-up. List the indicators of the PIR cases with no sighting and no "
+            _CASE_CHECK + "Stale indicator clean-up. List the indicators of the PIR cases with no sighting and no "
             "new evidence for 90 days. Have the Indicator Decay Guardian re-check them; each one still "
             "to revoke becomes an approval work item for a person, keyed "
             f"{APPROVAL_PREFIX} followed by the indicator's OpenCTI id. Never revoke one yourself. "
@@ -309,11 +420,22 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         _COMMON,
         prefixes=(APPROVAL_PREFIX,),
         inherit_switch_from="PIR match created",
-        description="A person answered an indicator revocation: revoke it, or record the refusal.",
+        description=(
+            "A person answered an indicator revocation, a draft validation or a lost standing case: "
+            "apply the decision, or record the refusal."
+        ),
         apply=(
-            "Approved: revoke exactly the indicator the item names in OpenCTI and record it on its "
-            "PIR case. Rejected or deferred: keep the indicator and record the decision and the "
-            "reason on the case. Answer with the run JSON."
+            f"A key under {DRAFT_APPROVAL_PREFIX} (a staged draft): validated, validate exactly that "
+            "draft with apply_opencti_draft, read the case back in the live data, keep its case id and "
+            f"clear the draft id in shared state {STATE_KEY}; when the tool is not offered, say in "
+            "missing_context that the draft must be validated in OpenCTI and leave the ids as they are. "
+            "Discarded: leave the draft for a person to delete in OpenCTI and clear its case id and "
+            f"draft id from the state. A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
+            "create the case again and file its approval item as for any staged draft; leave, record "
+            "the decision. Any other key (an indicator revocation): approved, revoke exactly the "
+            "indicator the item names in OpenCTI and record it on its PIR case; rejected or deferred, "
+            "keep the indicator and record the decision and the reason on the case. Answer with the "
+            "run JSON."
         ),
     ),
 ]

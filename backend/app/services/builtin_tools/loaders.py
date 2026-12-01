@@ -190,6 +190,17 @@ def format_mcp_unavailable_prompt(
     )
 
 
+def scoped_mcp_tools(tools: list, allowed_tools: dict | None, server_id: str) -> list:
+    """The tools of MCP server *server_id* that an agent's ``mcp_allowed_tools`` keeps.
+
+    A server missing from the map, or mapped to ``None``, keeps every tool.
+    """
+    allow_list = (allowed_tools or {}).get(str(server_id))
+    if allow_list is None:
+        return tools
+    return [t for t in tools if t.name in allow_list]
+
+
 async def load_mcp_tools(
     db: AsyncSession,
     mcp_ids: list,
@@ -330,10 +341,7 @@ async def load_mcp_tools(
 
         exposed = False
         for mid_str, tools in _cached_results:
-            if allowed_tools is not None:
-                allow_list = allowed_tools.get(mid_str)
-                if allow_list is not None:
-                    tools = [t for t in tools if t.name in allow_list]
+            tools = scoped_mcp_tools(tools, allowed_tools, mid_str)
             # Deduplicate namespaced tool variants (e.g. tool___ns__server__perm)
             # that duplicate a base tool from the same server, preventing LLM
             # confusion when both are presented as callable tools.

@@ -33,7 +33,9 @@ def _agent(**overrides) -> SimpleNamespace:
         "user_id": _OWNER,
         "integration_bindings": {"github": [_OWN_ID], "jira": [_LENT_ID]},
         "integration_template_bindings": [],
-        "integration_lending": {"integration_ids": [_LENT_ID]},
+        # github withheld by the owner, jira lent; shared with the colleague's group.
+        "integration_withholding": {"integration_ids": [_OWN_ID]},
+        "shared_group_ids": ["g1"],
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -230,8 +232,9 @@ def test_resolved_bindings_say_they_were_resolved():
 #: basis in one, is reviewed here before it ships.
 _BASES = {
     # The turn's resolution; the pipeline ref's checked pin or fallback pick;
-    # its pin in the owner's own run.
-    "services/agent_chat.py": {"RESOLVED", "CALLER_CHECKED", "OWNER_RUN"},
+    # its pin in the owner's own run; its pin for a person the agent is
+    # shared with, as bound (#2568).
+    "services/agent_chat.py": {"RESOLVED", "CALLER_CHECKED", "OWNER_RUN", "SHARED_AS_BOUND"},
     "services/assignment_engine.py": {"UNCHECKED"},
     # The Integration node, unchecked; the call-tool node, the caller's own.
     "services/flow_runner.py": {"UNCHECKED", "CALLER_CHECKED"},
@@ -244,6 +247,9 @@ _BASES = {
     "integrations/providers/openapi.py": {"CALLER_CHECKED"},
     # Platform Health's module reads, as the "Run checks as" user it checked.
     "services/builtin_tools/health_modules.py": {"CALLER_CHECKED"},
+    # A dashboard integration source, read with the reader's own access and
+    # credential (``get_user_integration`` + ``usable_credential_holder``).
+    "services/dashboard_sources.py": {"CALLER_CHECKED"},
     # AgentIntegrationBindings.tool_bindings
     "services/integration_tools.py": {"RESOLVED"},
 }

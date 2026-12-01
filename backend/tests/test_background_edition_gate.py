@@ -1039,7 +1039,16 @@ def _run_stubs():
     assignment = SimpleNamespace(
         enabled=True, name="Weekly briefing", user_id=None, is_company_managed=False
     )
-    agent = SimpleNamespace(enabled=True, user_id=None, is_builtin=False, id=uuid.uuid4())
+    # A resumed run reads the agent's tool set to word its resume note (#2677).
+    agent = SimpleNamespace(
+        enabled=True,
+        user_id=None,
+        is_builtin=False,
+        id=uuid.uuid4(),
+        builtin_tool_ids=[],
+        builtin_allowed_tools=None,
+        tool_deny_list=[],
+    )
     return run, assignment, agent
 
 
@@ -1146,7 +1155,8 @@ async def test_queued_deliveries_stay_queued_while_ai_is_unavailable(monkeypatch
     session = _Session([[]])
     monkeypatch.setattr(assignment_engine, "async_session", lambda: session)
     assert await assignment_engine.drain_assignment_queues() == 0
-    assert session.executes == 1, "the queue is read once"
+    # The CTEM backlog count of trim_platform_event_queues (#2570), then the queue: one read each.
+    assert session.executes == 2, "the backlog count and the queue are read once each"
     gate.assert_not_awaited()
 
 

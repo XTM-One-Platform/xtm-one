@@ -358,6 +358,7 @@ def test_no_ai_execution_endpoint_relies_on_the_ui_alone():
         "app/api/v1/evaluations.py": {
             "trigger_evaluation",
             "trigger_evaluation_from_runs",
+            "resume_evaluation_runs",
         },
         # Platform Health's on-demand analysis (#101 S9): one model call.
         "app/api/v1/platform_health_analysis.py": {"run_health_analysis"},
@@ -1027,6 +1028,10 @@ _EXEMPT_READ_IN_POST = {
     # dashboard kept while AI is off still draws its figures.
     "read_platform_widget_data",
     "read_data_source",
+    # Refresh now: a source refreshed on the server read again as its
+    # publisher; an ``ask`` source is never refreshed on the server, so no
+    # model is called (``dashboard_refresh``).
+    "refresh_data_source",
     # A source editor's question to OpenCTI / OpenAEV (types, filter keys, values), no model.
     "read_platform_schema",
     "preview_platform_widget",
@@ -1080,10 +1085,11 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     "delete_custom_dashboard",
     "share_custom_dashboard",
     "restore_custom_dashboard_version",
-    # Making a dashboard by hand: empty, from a file, or a private copy of one you read; and filing yours
-    # under tags. Validated definitions, no model call.
+    # Making a dashboard by hand: empty, from a file, from the dashboard an integration ships, or a private
+    # copy of one you read; and filing yours under tags. Validated definitions, no model call.
     "create_custom_dashboard",
     "import_custom_dashboard",
+    "create_dashboard_from_integration",
     "duplicate_custom_dashboard",
     "set_custom_dashboard_tags",
     # Your library of dashboard widget packs (Dashboard Studio): importing a

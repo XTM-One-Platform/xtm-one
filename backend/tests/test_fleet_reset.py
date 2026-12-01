@@ -9,6 +9,7 @@ seed's own bindings kept. Refused on a custom fleet and during an emergency stop
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -30,7 +31,7 @@ def _agent(**overrides: Any) -> SimpleNamespace:
         slug="ctem-orchestrator",
         is_builtin=True,
         integration_bindings={"opencti": [str(uuid.uuid4())], "xtm_one": [SEEDED_INTEGRATION]},
-        integration_lending={"integration_ids": [str(uuid.uuid4())]},
+        integration_withholding={"integration_ids": [str(uuid.uuid4())]},
         integration_allowed_tools={"opencti": ["x"]},
         integration_element_bindings={"github:repository": ["a/b"]},
         integration_element_enforcement=["github:repository"],
@@ -211,7 +212,7 @@ async def test_dry_run_counts_and_writes_nothing():
     assert outcome.run_as_cleared == 1 and outcome.automations == 1
     assert outcome.agents == 1
     # opencti binding, one lent integration, one KB, one skill, one MCP server, one custom tool.
-    assert outcome.bindings == 6
+    assert outcome.bindings == 5
     assert "member_settings" in outcome.settings and "organization_scope" in outcome.settings
     # Review P2 on #1523: an administrator's run budget (#1526) is a fleet setting the reset counts.
     assert "run_budget" in outcome.settings and fleet.run_budget == {"runs_per_hour": 5}
@@ -237,7 +238,8 @@ async def test_reset_returns_the_fleet_and_its_members_to_the_seed_values():
     assert agent.integration_bindings == {"xtm_one": [SEEDED_INTEGRATION]}
     assert agent.knowledge_base_ids == [SEEDED_KB] and agent.skill_ids == []
     assert agent.mcp_server_ids == [] and agent.custom_tool_ids == []
-    assert agent.integration_lending is None and agent.integration_read_only is None
+    # What the owner withholds stays withheld: a reset never lends it again.
+    assert agent.integration_withholding is not None and agent.integration_read_only is None
     assert agent.customer_notes is None and agent.customer_fields is None
     assert agent.enabled is True and agent.approve_tool_calls is None
     assert agent.llm_provider is None and agent.llm_provider_id is None
@@ -276,6 +278,29 @@ async def test_before_records_the_fleet_as_it_stood_not_the_changes() -> None:
     assert outcome.before["open_gates"] == 2 and outcome.before["open_items"] == 5
     assert outcome.autonomy_level == SEEDED_FLEET_AUTONOMY_LEVEL
     assert fleet.autonomy_level == SEEDED_FLEET_AUTONOMY_LEVEL
+
+
+@pytest.mark.asyncio
+async def test_reset_restarts_the_fleet_value_and_audits_both_marks() -> None:
+    # #2580: the reset stamps value_measured_since; a second reset moves it, both marks audited.
+    previous = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+    fleet, agent = _fleet(value_measured_since=previous), _agent()
+    outcome, _member = await _run(fleet, agent, [], dry_run=False)
+
+    assert outcome.changed
+    assert fleet.value_measured_since > previous
+    assert outcome.audit_details()["value_measured_since"] == {
+        "from": previous.isoformat(),
+        "to": fleet.value_measured_since.isoformat(),
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_leaves_the_value_mark() -> None:
+    fleet, agent = _fleet(value_measured_since=None), _agent()
+    outcome, _member = await _run(fleet, agent, [], dry_run=True)
+    assert fleet.value_measured_since is None
+    assert outcome.value_measured_since_to is None
 
 
 @pytest.mark.asyncio

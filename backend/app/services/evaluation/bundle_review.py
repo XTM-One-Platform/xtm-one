@@ -49,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry
-from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+from app.models.evaluation import Evaluation, EvaluationExternalSubject, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts
@@ -63,6 +63,7 @@ from app.services.evaluation.metric_package import (
     reference_key,
 )
 from app.services.evaluation.metric_package.families import STIX_BUNDLE
+from app.services.evaluation.subjects import external_subject_of, subject_id
 
 EXPECTED = "expected"
 #: Object types the review pairs with each other when their names match: an actor modelled
@@ -398,14 +399,27 @@ async def load_bundle_review(
         else None
     )
 
-    # Each answer's agent (or flow) by name: two answers of one evaluation differ by it.
+    # Each answer's agent (or flow, or bare model) by name: two answers of one evaluation differ by it.
     subject_names: dict[uuid.UUID, str] = {}
     agent_ids = {run.agent_id for _, run, _ in ordered if run.agent_id}
     flow_ids = {run.flow_id for _, run, _ in ordered if run.flow_id}
+    external_ids = {external for _, run, _ in ordered if (external := external_subject_of(run))}
     if agent_ids:
         subject_names.update((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).tuples().all())
     if flow_ids:
         subject_names.update((await db.execute(select(Flow.id, Flow.name).where(Flow.id.in_(flow_ids)))).tuples().all())
+    if external_ids:
+        subject_names.update(
+            (
+                await db.execute(
+                    select(EvaluationExternalSubject.id, EvaluationExternalSubject.name).where(
+                        EvaluationExternalSubject.id.in_(external_ids)
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
 
     pages, file_name, text_source = await _entry_pages(db, entry) if include_text else ([], None, None)
     return {
@@ -431,8 +445,8 @@ async def load_bundle_review(
                 "evaluation_id": str(evaluation.id),
                 "evaluation_name": evaluation.name,
                 "model_id": run.model_id,
-                "subject_id": str(run.agent_id or run.flow_id) if (run.agent_id or run.flow_id) else None,
-                "subject_name": subject_names.get(run.agent_id or run.flow_id) if (run.agent_id or run.flow_id) else None,
+                "subject_id": str(subject) if (subject := subject_id(run)) else None,
+                "subject_name": subject_names.get(subject) if subject else None,
                 "created_at": run.created_at.isoformat() if run.created_at else None,
                 "judge_score": judge_score(
                     result.score, scorer_selection=run.scorer_selection,

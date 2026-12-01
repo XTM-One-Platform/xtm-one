@@ -335,10 +335,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": (
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
-            "left out. The payload carries due_at and overdue_seconds. Filter on owner_agent_id, "
-            "correlation_key (starts_with) or priority."
+            "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
+            "recipients were reminded, never ask again). Filter on owner_agent_id, "
+            "correlation_key (starts_with), priority or needs_human."
         ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds"),
+        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human"),
     },
     "work_item.needs_human": {
         "description": (
@@ -370,9 +371,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "run.failed": {
         "description": (
             "A run failed: an assignment run, or a delegated child run (no assignment; parent_run_id "
-            "names the run that delegated it)."
+            "names the run that delegated it). A delegated child run whose background task was "
+            "cancelled (by its parent run, the user or an administrator) is stored cancelled and "
+            "raises it with reason cancelled and cancelled true; filter cancelled false for failures only."
         ),
-        "filter_keys": (*_RUN_KEYS, "error"),
+        "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
     },
     "run.orphaned": {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
@@ -935,6 +938,8 @@ def run_data(
         # A completed run that stopped before its task was done, said outright:
         # a listener never has to know the list of unfinished stop reasons.
         "partial": bool(stop_reason),
+        # A run stopped on purpose (its task cancelled, #2721), not a failure.
+        "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).
         "actor_agent_id": _str(agent_id),
         "participant_agent_ids": sorted(participants),
@@ -1514,9 +1519,50 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
             payload={"trigger_type": TRIGGER_TYPE, **dict(payload)},
             db=db,
             trigger_context=context,
-            overflow="persist",
+            overflow=delivery_overflow(name),
         )
+    if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
+        await _record_queue_full(sub.assignment_id)
+        return f"dropped: {QUEUE_FULL_OUTCOME}"
     return f"{result.status} run {result.run_id}"
+
+
+#: The outcome of a CTEM delivery past its assignment's queue limit (#2570).
+QUEUE_FULL_OUTCOME = "skipped: queue full"
+
+#: The platform events a source raises again when a delivery is lost (#2570): an unrun
+#: ``ctem_case.opened`` is caught up by ``ctem_case_routing``, a case still waiting on nobody is
+#: raised ``ctem_case.stalled`` again. Every other CTEM event (``ctem_case.sla_breached``,
+#: ``resolved``, ``reopened``, ``opening_changed``, ``ctem_signal.*``) is raised once.
+RE_RAISED_EVENTS: frozenset[str] = frozenset({"ctem_case.opened", "ctem_case.stalled"})
+
+
+def is_re_raised_event(name: object) -> bool:
+    """Whether a lost delivery of *name* is raised again by its source (#2570)."""
+    return isinstance(name, str) and name in RE_RAISED_EVENTS
+
+
+def delivery_overflow(name: str) -> str:
+    """What a delivery of *name* does at its assignment's queue limit (#2570).
+
+    An event its source raises again (:data:`RE_RAISED_EVENTS`) is dropped there
+    (``drop_newest``): a storm of case openings queued past the limit kept a platform down after
+    every restart. Every other platform event, the once-only CTEM ones included (an SLA breach,
+    a resolution, a reopening, a signal), has no sender that would raise it again: queued past
+    the limit.
+    """
+    return "drop_newest" if is_re_raised_event(name) else "persist"
+
+
+async def _record_queue_full(assignment_id: object) -> None:
+    """Count one delivery dropped at the queue limit on its assignment, summarised (best effort)."""
+    from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
+
+    try:
+        await record_filtered_events(assignment_id, 1)
+        await record_filter_reasons(assignment_id, {QUEUE_FULL_OUTCOME: 1})
+    except Exception as exc:  # a counter never blocks a delivery decision
+        logger.debug("Could not count the queue-full drop of assignment %s: %r", assignment_id, exc)
 
 
 async def dispatch_event(name: str, payload: Mapping[str, Any]) -> list[str]:
@@ -1532,6 +1578,10 @@ async def dispatch_event(name: str, payload: Mapping[str, Any]) -> list[str]:
     from app.services.flow_triggers import dispatch_flow_platform_event
 
     outcomes.extend(await dispatch_flow_platform_event(name, dict(payload)))
+    # The dashboard sources read again on it, and the pages drawing an assignment's answers (no run started).
+    from app.services.dashboard_refresh import hear_platform_event
+
+    await hear_platform_event(name, payload)
     if outcomes:
         logger.info("Platform event %s %s: %s", name, payload.get("event_id"), outcomes)
     return outcomes

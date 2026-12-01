@@ -135,9 +135,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core.utils import format_exception_message
 from app.services.browser_profiles.browser import (
+    ACTION_TIMEOUT_MS,
+    NAVIGATION_TIMEOUT_MS,
     ProfileBrowser,
     StorageReset,
     TargetPolicy,
@@ -152,6 +155,7 @@ from app.services.video_studio.spec import (
     LOCATOR_ACTIONS,
     MIN_VIEWPORT_WIDTH,
     POINTER_ACTIONS,
+    TAB_ACTIONS,
     TYPING_DELAY_MS,
     NodeTarget,
     PageReset,
@@ -919,6 +923,26 @@ class _Screencast:
             },
         )
 
+    async def switch(self, cdp: Any, width: int, height: int) -> None:
+        """Record the tab *cdp* is a session of from now on (#2856): the screencast of the tab left stops, the new
+        tab's starts on the same clock, so its frames follow on in one take."""
+        if self._stopped:
+            return
+        with contextlib.suppress(Exception):  # the tab left may already be closed
+            await self._cdp.send("Page.stopScreencast")
+        self._cdp = cdp
+        cdp.on("Page.screencastFrame", self._on_frame)
+        await cdp.send(
+            "Page.startScreencast",
+            {
+                "format": "jpeg",
+                "quality": _SCREENCAST_QUALITY,
+                "maxWidth": width,
+                "maxHeight": height,
+                "everyNthFrame": 1,
+            },
+        )
+
     async def stop(self) -> None:
         if not self._stopped:
             self._stopped = True
@@ -1200,6 +1224,109 @@ class _Recorder:
         #: the same node tries that place first (``pointer.remembered``); forgotten on a step of :data:`_VIEW_MOVERS`
         #: or a page changed.
         self.confirmed: dict[str, tuple[tuple[float, float], int]] = {}
+        #: The take's browser tabs in opening order (#2856), all of one context so a session carries across them; the
+        #: one recorded is :attr:`page`. A tab a step opens is followed (:meth:`follow_new_tab`).
+        self.tabs: list[Any] = [rb.page]
+        #: The tabs the context opened since the last step read them (its ``page`` event).
+        self.opened: list[Any] = []
+        #: The screencast's frame size, which a tab switched to is recorded at.
+        self.frame_size = (round(vw), round(vh))
+
+    def watch_tabs(self, frame_size: tuple[int, int]) -> None:
+        """Note every tab the context opens from now on (a ``target=_blank`` link, ``window.open``)."""
+        self.frame_size = frame_size
+        self.rb.context.on("page", self._on_page)
+
+    def _on_page(self, page: Any) -> None:
+        """The context's ``page`` event: a Python function, since Playwright tags its handler (a builtin cannot be), and
+        reading :attr:`opened` at each call, which :meth:`follow_new_tab` rebinds."""
+        self.opened.append(page)
+
+    async def _switch_to(self, page: Any) -> None:
+        """Record *page* from now on: brought to front, its screencast taking over on the take's clock."""
+        self.page = page
+        self.rb.page = page
+        self.confirmed.clear()
+        with contextlib.suppress(Exception):  # a tab already in front
+            await page.bring_to_front()
+        if self.screen is not None:
+            cdp = await self.rb.context.new_cdp_session(page)
+            await self.screen.switch(cdp, *self.frame_size)
+
+    async def _tab_titles(self) -> list[str]:
+        """What each open tab's strip shows: its title, else its host."""
+        titles = []
+        for tab in self.tabs:
+            title = ""
+            with contextlib.suppress(Exception):  # a tab still loading
+                title = await tab.title()
+            titles.append(str(title or urlsplit(str(tab.url)).netloc or "New tab")[:80])
+        return titles
+
+    async def tab_state(self) -> dict[str, Any]:
+        """The open tabs and the one in front, as a tab step's event keeps them (the frame's tab strip)."""
+        return {"tabs": await self._tab_titles(), "tab_index": self.tabs.index(self.page)}
+
+    async def follow_new_tab(self) -> dict[str, Any]:
+        """Follow the tab the step just played opened, if any: recorded from now on once its page loaded; what the
+        step's event keeps of it (``tab_opened``)."""
+        if not self.opened:  # read after the step's settle: the context's page event came with the click
+            return {}
+        page, self.opened = self.opened[-1], []
+        page.set_default_timeout(ACTION_TIMEOUT_MS)
+        page.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+        self.tabs.append(page)
+        await self._switch_to(page)
+        await self.settle()
+        return {"tab_opened": {"index": len(self.tabs) - 1, "url": page.url}, **await self.tab_state()}
+
+    async def pick_tab(self, step: TakeStep) -> Any:
+        """The open tab a ``switch_tab`` names (its index, or the first whose address or title holds the text);
+        ``None`` when none does."""
+        if step.tab is not None:
+            return self.tabs[step.tab] if step.tab < len(self.tabs) else None
+        titles = await self._tab_titles()
+        for tab, title in zip(self.tabs, titles, strict=True):
+            if step.url_contains and step.url_contains in str(tab.url):
+                return tab
+            if step.title_contains and step.title_contains.casefold() in title.casefold():
+                return tab
+        return None
+
+    async def _tab_step(self, index: int, step: TakeStep, t0: float) -> None:
+        """Play a ``switch_tab`` (the tab named brought to front, as it was left: no reload) or a ``close_tab`` (the
+        tab in front closed, the one opened before it recorded again)."""
+        if step.action == "switch_tab":
+            target = await self.pick_tab(step)
+            if target is None:
+                listed = "; ".join(
+                    f"{i}: {title} ({tab.url})"
+                    for i, (tab, title) in enumerate(zip(self.tabs, await self._tab_titles(), strict=True))
+                )
+                raise TakeError(f"Step {index} (switch_tab) names no open tab. The open tabs: {listed}.")
+        else:
+            if len(self.tabs) < 2:
+                raise TakeError(f"Step {index} (close_tab): the take has one tab open, which it records; none closed.")
+            closing = self.page
+            closed_index = self.tabs.index(closing)
+            self.tabs.remove(closing)
+            # The tab opened before the closed one (the first when the closed one was), not the last open (#2870).
+            target = self.tabs[max(closed_index - 1, 0)]
+            with contextlib.suppress(Exception):  # a tab its page closed already
+                await closing.close()
+        ta = self.now()
+        if target is not self.page:
+            await self._switch_to(target)
+        await asyncio.sleep(0.2)  # the tab in front paints its first frame
+        self.events.append(
+            self._event(index, step, t0=t0, ta=ta, t1=self.now(), url=target.url, **await self.tab_state())
+        )
+
+    def tab_words(self) -> str:
+        """Which tab a step looked in, when the take has more than one open: what a failure names."""
+        if len(self.tabs) < 2:
+            return ""
+        return f" in tab {self.tabs.index(self.page)} of {len(self.tabs)} ({self.page.url})"
 
     def now(self) -> float:
         return time.time() - self.t_start
@@ -1502,6 +1629,8 @@ class _Recorder:
         animations move over (``motion``). Every step keeps the spans the page asked to move over (``painting``,
         :meth:`painting`). Its ``url`` is where the page is once it played (:func:`current_url`)."""
         since = await self._motion_clock() if step.action in MOTION_ACTIONS else None
+        # A tab opened before this step (``window.open`` from a script) is never attributed to it (#2870).
+        self.opened.clear()
         await self._play(index, step)
         if self.events and self.events[-1].get("step") == index:
             self.events[-1]["url"] = await current_url(self.page)
@@ -1543,11 +1672,15 @@ class _Recorder:
         if action == "marker":
             self.events.append(self._event(index, step, t0=t0, ta=t0, t1=t0))
             return
+        if action in TAB_ACTIONS:
+            await self._tab_step(index, step, t0)
+            return
         if action == "press":
             await page.keyboard.press(step.key or "Enter")
             ta = self.now()
             await self.settle()
-            self.events.append(self._event(index, step, t0=t0, ta=ta, t1=self.now()))
+            followed = await self.follow_new_tab()
+            self.events.append(self._event(index, step, t0=t0, ta=ta, t1=self.now(), **followed))
             return
         if action == "scroll" and not (step.selector or step.role or step.text):
             await self._scroll(step)
@@ -1616,6 +1749,8 @@ class _Recorder:
             await page.mouse.click(point_x, point_y, click_count=2 if action == "double_click" else 1, delay=70)
             t1 = self.now()
             await self.settle()
+            # A click that opened a browser tab (a target=_blank link, window.open): the take follows it.
+            tab.update(await self.follow_new_tab())
             self.events.append(
                 self._event(
                     index,
@@ -1922,6 +2057,8 @@ class _Recorder:
                     t1 = self.now()
         if wrong_menu is None:
             await self.settle()
+            # A pointer click that opened a browser tab: the take follows it, as after an ordinary click (#2870).
+            logged.update(await self.follow_new_tab())
         if target is not None and target.logged:
             logged["target"] = target.logged
         if target is not None and target.located:
@@ -2567,12 +2704,13 @@ async def record_take(
             opened.update(await reset_page(rb, start_url, reset, keep))
         else:
             await rb.goto(start_url)
-        if signed_in:
+        if signed_in and profile is not None:
             # The page may paint its sign-in form while it reads the session: the take
             # starts once the application shows signed in, so nothing painted before is in it.
             if progress:
                 await progress(9, "Waiting for the application to open signed in")
-            landed = await signin.wait_signed_in(rb, profile)
+            # A start URL on an application the profile declares is judged as that application (its own host).
+            landed = await signin.wait_signed_in(rb, profile.scoped_to(start_url))
             if not landed.authenticated:
                 if _cleared_any(opened.get("cleared") or {}):
                     raise ResetSignedOutError(landed, opened["cleared"])
@@ -2594,6 +2732,8 @@ async def record_take(
         captured["opened"] = opened
         await screencast.start(frame_w, frame_h)
         recorder.t_start = screencast.t_start
+        # A tab a step opens is followed: the screencast moves to it on the same clock (#2856).
+        recorder.watch_tabs((frame_w, frame_h))
         # What its page copies of its canvases, drained while it records: timed on the screencast's clock.
         tap = (
             canvas_alone.Tap(
@@ -2686,7 +2826,9 @@ async def record_take(
                         )
                     # How long the step ran before it failed, from the end of the step before: the gap a failed take
                     # is read for, its action log ending there.
-                    ran = f" (after {failed_at - started:.1f} s, at {failed_at:.1f} s of the take)"
+                    ran = (
+                        f" (after {failed_at - started:.1f} s, at {failed_at:.1f} s of the take{recorder.tab_words()})"
+                    )
                     failed = StepFailedError(
                         f"Step {index} ({step.action} {label}) failed{ran}: {message}{offered}",
                         step=index,

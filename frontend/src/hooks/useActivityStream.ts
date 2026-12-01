@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { checkSession } from "@/hooks/api/useAuthApi";
+import { invalidateDashboardSource } from "@/hooks/api/useCustomDashboardApi";
 import { clickerKey } from "@/hooks/api/usePresentationClicker";
 import { API_BASE, endSession, getToken } from "@/lib/api";
 import { streamRetry } from "@/lib/activity-stream-retry";
@@ -43,6 +44,17 @@ export function useActivityStream() {
       }
     });
 
+    // A pass records one frame per signal: the signal lists (the Signals page reads every page of a
+    // state) re-read at most once per window, as the cases do (#2767).
+    const signalRefresh = createCaseRefreshCoalescer((signalIds) => {
+      qc.invalidateQueries({ queryKey: ["ctem-signals", "recent"] });
+      qc.invalidateQueries({ queryKey: ["ctem-signals", "list"] });
+      // #3158: the Signals table's page on screen and its facet counts, one request; a page not
+      // on screen is only marked stale (invalidateQueries refetches the active queries alone).
+      qc.invalidateQueries({ queryKey: ["ctem-signals", "page"] });
+      for (const signalId of signalIds) qc.invalidateQueries({ queryKey: ["ctem-signals", "signal", signalId] });
+    });
+
     const es = new EventSource(`${API_BASE}/activity/stream?token=${token}`);
     eventSourceRef.current = es;
 
@@ -70,6 +82,8 @@ export function useActivityStream() {
         presentation_id?: string;
         signal_id?: string;
         case_id?: string;
+        dashboard_id?: string;
+        source_id?: string;
       } | null = null;
       try {
         parsed = JSON.parse(event.data as string);
@@ -116,14 +130,19 @@ export function useActivityStream() {
         return;
       }
 
+      // A dashboard source refreshed on the server has a new snapshot
+      // (`dashboard_refresh_events.py`): ids only, the page reads it again.
+      if (parsed?.type === "dashboard.source_updated") {
+        if (parsed.dashboard_id) void invalidateDashboardSource(qc, parsed.dashboard_id, parsed.source_id);
+        return;
+      }
+
       // CTEM loop frames (#838, dev-docs/ctem-loop-visibility.md section 5):
       // ids and states only, routed to the signal queries alone so a busy
       // pipeline does not refresh every query of the page; the re-read applies
       // the viewer's visibility.
       if (parsed?.type === "ctem_signal_update") {
-        qc.invalidateQueries({ queryKey: ["ctem-signals", "recent"] });
-        qc.invalidateQueries({ queryKey: ["ctem-signals", "list"] });
-        if (parsed.signal_id) qc.invalidateQueries({ queryKey: ["ctem-signals", "signal", parsed.signal_id] });
+        signalRefresh.push(parsed.signal_id);
         return;
       }
       // A case opened, joined, validated or past its SLA (CTEM-03-UI, #892):
@@ -214,6 +233,7 @@ export function useActivityStream() {
       disposed = true;
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       caseRefresh.dispose();
+      signalRefresh.dispose();
       es.close();
       eventSourceRef.current = null;
     };

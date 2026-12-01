@@ -35,6 +35,7 @@ import {
   ShieldAlert,
   Sparkles,
   Paperclip,
+  Plug,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -50,7 +51,7 @@ import { useFormatter } from "@/i18n";
 import {
   CHANNEL_ICONS, CHANNEL_TYPE_LABELS, CHANNEL_ROUTING_ICON_KEY,
   EXTERNAL_CHANNEL_TYPES, providerLogoSrc } from "@/lib/constants";
-import type { Agent, ChannelBot, ChannelConfig, ChannelEntry, AllowedChannel } from "@/types";
+import type { Agent, ChannelBot, ChannelConfig, ChannelEntry, AllowedChannel, MCPServer, MCPServerWebWidgetBlocker } from "@/types";
 import type { ToolScopeDialogConfig } from "./ToolingSection";
 import { Spinner } from "@filigran/design-system";
 
@@ -62,6 +63,9 @@ type ChannelsSectionProps = {
   // Web Exposure
   onWebToggle: (enabled: boolean) => void;
   onWebUploadsToggle: (enabled: boolean) => void;
+  /** The agent's MCP servers, each one a switch: may the widget call it. */
+  widgetMcpServers: MCPServer[];
+  onWebMcpServerToggle: (serverId: string, enabled: boolean) => void;
   embedDialogOpen: boolean;
   setEmbedDialogOpen: (v: boolean) => void;
   snippetCopied: boolean;
@@ -96,6 +100,16 @@ type ChannelsSectionProps = {
   onOpenToolScope: (config: ToolScopeDialogConfig) => void;
 };
 
+/** Why a server cannot be allowed on the widget, as the switch's helper says it. @i18n-keys */
+const WEB_WIDGET_BLOCKER_LABELS = {
+  transport: "A local (stdio) server runs on the platform: it cannot be allowed on the widget.",
+  oauth: "This server signs in with OAuth: it cannot be allowed on the widget.",
+  headers: "This server sends stored headers: it cannot be allowed on the widget.",
+  relay: "This server is reached through a relay group: it cannot be allowed on the widget.",
+  url_credential: "This server's URL carries a credential: it cannot be allowed on the widget.",
+  address: "This server is not at a public address: it cannot be allowed on the widget.",
+} as const satisfies Record<MCPServerWebWidgetBlocker, string>;
+
 export function ChannelsSection({
   agent,
   canManage,
@@ -103,6 +117,8 @@ export function ChannelsSection({
   isAdmin,
   onWebToggle,
   onWebUploadsToggle,
+  widgetMcpServers,
+  onWebMcpServerToggle,
   embedDialogOpen,
   setEmbedDialogOpen,
   snippetCopied,
@@ -161,15 +177,18 @@ export function ChannelsSection({
             </p>
           </SettingsSwitchField>
 
-          {agent.web_enabled && agent.web_token && (
+          {agent.web_enabled && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Badge variant="cyan" className="text-[9px] gap-1"><Globe className="h-3 w-3" /> {t_i18n("Live")}</Badge>
                 <span className="content-caption text-default-secondary">{t_i18n("This agent is publicly accessible via the embed widget.")}</span>
               </div>
-              <Button size="sm" className="gap-1.5" onClick={() => setEmbedDialogOpen(true)}>
-                <Code2 className="h-3.5 w-3.5" /> {t_i18n("Get Embed Code")}
-              </Button>
+              {/* The token comes back only to people who may manage the agent. */}
+              {agent.web_token && (
+                <Button size="sm" className="gap-1.5" onClick={() => setEmbedDialogOpen(true)}>
+                  <Code2 className="h-3.5 w-3.5" /> {t_i18n("Get Embed Code")}
+                </Button>
+              )}
 
               {/* Visitor uploads */}
               <SettingsSwitchField
@@ -191,6 +210,36 @@ export function ChannelsSection({
                   {t_i18n("Anyone who can open a page with the widget can send files, without an account. Leave it off unless visitors need it.")}
                 </p>
               </SettingsSwitchField>
+
+              {/* MCP servers on the widget */}
+              {widgetMcpServers.length > 0 && (
+                <div className="border-t border-elevation-subtle-soft pt-4 space-y-3" data-testid="web-mcp-servers">
+                  <div>
+                    <p className="content-base font-medium flex items-center gap-1.5">
+                      <Plug className="h-3.5 w-3.5 text-accent" aria-hidden="true" /> {t_i18n("MCP servers on the widget")}
+                    </p>
+                    <p className="content-caption text-default-secondary mt-0.5">
+                      {t_i18n("Visitors can have the agent call the servers turned on here. Only a remote server at a public address, with no authentication, qualifies.")}
+                    </p>
+                  </div>
+                  {widgetMcpServers.map((srv) => {
+                    const blocker = srv.web_widget_blocker ?? null;
+                    const allowed = (agent.web_mcp_server_ids ?? []).includes(srv.id);
+                    return (
+                      <SettingsSwitchField
+                        key={srv.id}
+                        id={`agent-${agent.id}-web-mcp-${srv.id}`}
+                        label={srv.name}
+                        helper={blocker ? t_i18n(WEB_WIDGET_BLOCKER_LABELS[blocker]) : srv.url}
+                        checked={allowed}
+                        onCheckedChange={(enabled) => onWebMcpServerToggle(srv.id, enabled)}
+                        // A server allowed before it gained a credential can still be turned off.
+                        disabled={!canManage || isPending || (blocker !== null && !allowed)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Suggested Prompts */}
               <div className="border-t border-elevation-subtle-soft pt-4 space-y-3">

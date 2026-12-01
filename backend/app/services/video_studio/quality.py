@@ -201,11 +201,29 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: insert past what stands in front, off the keyed surface where the footage had colour, fails ``insert_rim``, issue
 #: #11166; 59: an unkeyed contain insert whose bands show the screen's chroma key colour fails
 #: ``insert_band_key_colour``, issue #11271; 60: a recording scene whose kept seconds play its page still loading,
-#: ``scene_loading_span``, issue #11377): a report kept by another
+#: ``scene_loading_span``, issue #11377; 61: a narration whose voiceprint drifts from the video's median one, or
+#: heard in another language than the voice-over's, ``accent_drift``, issue #3087): a report kept by another
 #: release is
 #: never read back, nor shown again by the studio, which keys a revision's report by it (``quality_version`` of the
-#: project).
-QUALITY_REPORT_VERSION = 60
+#: project). 62: a narration shorter than ``perceptual.MIN_SPREAD_SECONDS`` is no longer an accent drift by the
+#: spread rule alone, and every report says the narration language pinned and the accent check (#3087 reopened).
+#: 63: the voiceprint ceilings calibrated on fresh takes of one voice (``MAX_PRINT_DISTANCE`` 0.35, floor 0.12), and
+#: every report gives each narration's distance to the median voiceprint (issue #3107). 64: a recording frame that
+#: keeps its neighbours' sharpness (an overlay fading over a held picture, a drifting hold) is no ``double_image``,
+#: and the report says why it was excused (``double_images_excused``, issue #3136). 65: a drifting hold pushed a pixel
+#: or more is excused even when both neighbours draw edges of their own, and a run of double frames inside a span of
+#: excused frames is no finding (issue #3136 reopened). 66: a render frame repeating the one before it (a 30 fps take
+#: in a 60 fps render) is no neighbour of a ``double_image`` read: each frame is judged against the distinct pictures
+#: around it, so a move's first frame is no mix (issue #3204). 67: a frame read as a mix that one neighbour moved by a
+#: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
+#: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened). 68: each
+#: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
+#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again). 69:
+#: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
+#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed). 70: a
+#: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
+#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover).
+QUALITY_REPORT_VERSION = 70
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -291,6 +309,7 @@ FindingKind = Literal[
     "texture_noise",
     "insert_capture_floor",
     "synthesised_transition",
+    "accent_drift",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -960,6 +979,11 @@ class ContentFacts:
     #: ``scene id -> (timbre, timbre at speed 1 or None)`` of each narration whose check kept one
     #: (``voice_check.narration_timbres``): what ``synthetic_voice`` reads.
     timbres: dict[str, tuple] = field(default_factory=dict)
+    #: ``scene id -> (voiceprint or None, language heard or None)`` of each narration whose check passed
+    #: (``voice_check.narration_voices``): what ``accent_drift`` reads.
+    voices: dict[str, tuple] = field(default_factory=dict)
+    #: The accent the voice chosen is labelled with in the voice catalogue (``british``...), when it lists one.
+    voice_accent: str | None = None
     #: ``clip id -> (frame file id, perceptual.TextureNoise)`` of each AI shot whose frames carry texture noise.
     textures: dict[str, tuple] = field(default_factory=dict)
     #: Each narration placed with a fallback take of the video's own voice - slower, a term set apart
@@ -1356,7 +1380,10 @@ LOADING_SPAN_TOLERANCE_SECONDS = 0.3
 def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     """What recording *scene* plays of *take*'s page still loading (``page_settle.loading_spans``), read on the
     scene's own time map (its trim, its speed, its idle handling): ``(output seconds, the spans it meets, the last
-    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`."""
+    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`. A click's own navigation
+    (``LoadingSpan.navigation``: its page settled within ``page_settle.NAVIGATION_SETTLE_SECONDS``) the scene plays
+    whole - from before the click to past the settled page - is moving between screens, not a page left loading: it
+    is not counted. One the scene starts or ends inside still is."""
     from app.services.video_studio.page_settle import loading_spans
     from app.services.video_studio.spec import IdleCompression
     from app.services.video_studio.timeline import build_time_map, kept_end, map_inverse
@@ -1368,6 +1395,12 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     start = float(getattr(scene, "trim_start", 0.0) or 0.0)
     end = kept_end(take, scene)
     end = float(take.duration) if end is None else min(float(end), float(take.duration))
+    # A navigation the scene plays from its click to its settled page is the move between screens.
+    navigations = [span for span in spans if span.navigation]
+    played = [span for span in navigations if span.start >= start and span.end <= end]
+    spans = [span for span in spans if not any(span.start >= n.start and span.end <= n.end for n in played)]
+    if not spans:
+        return None
     points = build_time_map(
         duration=float(take.duration),
         trim_start=start,
@@ -1777,6 +1810,13 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         stretched = perceptual.stretched_speed(spec.voiceover.model, timeline.narration_speed(scene, spec))
         if stretched is not None:
             add(scene.id, "synthetic_voice", "advisory", stretched)
+    # A narration said in another accent than the rest of the video: its voiceprint far from the median one, or
+    # heard in another language than the voice-over's (issue #3087).
+    if spec.voiceover.enabled:
+        for sid, why in _accent_drifts(spec, facts, scenes, planned_at):
+            add(sid, "accent_drift", perceptual_level, why)
+        for sid, why in _accent_advisories(spec, facts):
+            add(sid, "accent_drift", "advisory", why)
     # An AI shot whose flat areas carry texture noise or over-sharpening: named with its region and its frame.
     textured: set[str] = set()
     for scene in spec.scenes:
@@ -2309,10 +2349,207 @@ async def content_facts(db, spec, user) -> ContentFacts:
             try:
                 facts.voice_changes = dict(await voice_check.voice_changes(target, spec, facts.lexicon))
                 facts.timbres = await voice_check.narration_timbres(target, spec, facts.lexicon)
+                facts.voices = await voice_check.narration_voices(target, spec, facts.lexicon)
+                facts.voice_accent = await _chosen_voice_accent(target, spec.voiceover)
                 facts.fallback_takes = await voice_check.fallback_takes(target, spec, facts.lexicon)
             except Exception as exc:  # check records that cannot be read say nothing: the render checks again
                 logger.debug("Narration check records not read: %s", format_exception_message(exc))
     return facts
+
+
+async def _chosen_voice_accent(target: Any, voiceover: Any) -> str | None:
+    """The accent the voice catalogue labels the voice *voiceover* speaks with (:func:`voice_accent`); ``None``
+    when the model lists no voice or names no accent."""
+    from app.services.video_studio import voice
+
+    listed = await voice._voices(target)
+    wanted = voice.spoken_voice(target, voiceover.voice)
+    if not listed or not wanted:
+        return None
+    key = wanted.casefold()
+    found = next((v for v in listed if key in (str(v.id).casefold(), str(v.name).casefold())), None)
+    return voice_accent(getattr(found, "description", None)) if found is not None else None
+
+
+def _accent_drifts(spec: Any, facts: Any, scenes: Any, planned_at: dict) -> list[tuple[str, str]]:
+    """``(scene id, why)`` of each narration said in another accent than the video's: its voiceprint drifted
+    (``perceptual.accent_drift``) or the speech-to-text heard it in another language than most narrations (or
+    ``voiceover.language``), named with the time it starts in the video and the fix."""
+    from collections import Counter
+
+    from app.services.video_studio import perceptual, voice
+    from app.services.video_studio.render_checks import clock
+
+    narrated = {scene.id for scene in spec.scenes if scene.narration}
+    kept = {sid: value for sid, value in facts.voices.items() if sid in narrated}
+    if not kept:
+        return []
+    drifted = perceptual.accent_drift(
+        {sid: value[0] for sid, value in kept.items()},
+        {sid: value[2] for sid, value in kept.items() if len(value) > 2 and value[2]},
+    )
+    # The speech-to-text names the language (``english``), the voice-over writes its ISO 639-1 code (``en``): both
+    # are compared as codes, and a name no code is known for is never compared.
+    codes = {sid: voice.language_code(value[1]) for sid, value in kept.items()}
+    heard = Counter(code for code in codes.values() if code)
+    expected = voice.language_code(voice.narration_language(spec)) or (heard.most_common(1)[0][0] if heard else None)
+    fix = drift_fix(spec, expected)
+    out: list[tuple[str, str]] = []
+    for sid in [scene.id for scene in spec.scenes if scene.id in kept]:
+        planned = scenes.planned[planned_at[sid]] if sid in planned_at else {}
+        at = clock(float(planned.get("start") or 0.0))
+        language = kept[sid][1]
+        if language and codes[sid] and expected and codes[sid] != expected:
+            out.append((sid, f"its narration at {at} is heard in {language}, the voice-over in {expected}: {fix}"))
+        elif sid in drifted:
+            out.append(
+                (
+                    sid,
+                    f"its narration at {at} is said in another accent than the rest of the video (voiceprint "
+                    f"{drifted[sid]:.2f} from the median voiceprint of its {len(kept)} narrations, over "
+                    f"{perceptual.MAX_PRINT_DISTANCE:.2f} or the video's spread): {fix}",
+                )
+            )
+    return out
+
+
+def drift_fix(spec: Any, expected: str | None) -> str:
+    """The fix an ``accent_drift`` finding advises: one that changes the take. Setting ``voiceover.language`` is
+    advised only when the narration language is neither named nor read from the text; when it is already pinned
+    (named, or read as English), setting it again sends the same request and replays the same take (issue #3087,
+    reopened): a new take, a ``say`` reading or a rewording is advised instead."""
+    from app.services.video_studio import voice
+
+    pinned = voice.narration_language(spec)
+    alternatives = (
+        "add a voiceover.pronunciations `say` reading of its foreign words in the voice-over's language, or reword it"
+    )
+    if pinned:
+        return (
+            f'the voice-over language is already pinned ("{pinned}"), so setting it again replays the same take: '
+            f"regenerate the take (any change to its words or punctuation asks the voice for a new one), {alternatives}"
+        )
+    named = f' ("{expected}")' if expected else ""
+    return f"say it again with voiceover.language set{named}, {alternatives}"
+
+
+def accent_fact(spec: Any, facts: Any, findings: int) -> str | None:
+    """The fact line every result carries of the accent check (issue #3087): the narration language pinned and
+    whether ``accent_drift`` passed, with how many narrations it compared. ``None`` when the video narrates nothing."""
+    from app.services.video_studio import perceptual, voice
+
+    if not getattr(spec.voiceover, "enabled", False) or not any(scene.narration for scene in spec.scenes):
+        return None
+    pinned = voice.narration_language(spec)
+    language = (
+        f"Narration language pinned: {pinned}" if pinned else "Narration language pinned: none (the model guesses)"
+    )
+    narrated = {scene.id for scene in spec.scenes if scene.narration}
+    compared = len([sid for sid in (getattr(facts, "voices", None) or {}) if sid in narrated])
+    if compared == 0:
+        accent = "Accent: not compared (no narration checked yet)"
+    elif findings:
+        accent = f"Accent: {findings} drift finding(s), {compared} narrations compared"
+    elif compared < perceptual.MIN_PRINTED:
+        accent = (
+            f"Accent: passed on the language heard, {compared} narrations compared (too few for a voiceprint median)"
+        )
+    else:
+        accent = f"Accent: passed, {compared} narrations compared"
+    distances = print_distance_line(spec, facts)
+    return f"{language}. {accent}." + (f" {distances}." if distances else "")
+
+
+def print_distance_line(spec: Any, facts: Any) -> str | None:
+    """Each narration's voiceprint distance to the video's median voiceprint (``perceptual.print_distances``), the
+    farthest first, beside the ceiling it is judged by (issue #3107); ``None`` when there is no median."""
+    from app.services.video_studio import perceptual
+
+    narrated = {scene.id for scene in spec.scenes if scene.narration}
+    voices = getattr(facts, "voices", None) or {}
+    distances = perceptual.print_distances({sid: value[0] for sid, value in voices.items() if sid in narrated})
+    if not distances:
+        return None
+    ranked = sorted(distances.items(), key=lambda item: -item[1])
+    listed = ", ".join(f"{sid} {distance:.2f}" for sid, distance in ranked)
+    return f"Voiceprint distance to the median (ceiling {perceptual.MAX_PRINT_DISTANCE:.2f}): {listed}"
+
+
+async def accent_line(target: Any, spec: Any, lexicon: Any = None) -> str | None:
+    """The accent fact line of a render or a scene preview (:func:`accent_fact`), read off the narration checks the
+    render just recorded (``voice_check.narration_voices``). Never raises: a check that cannot be read is said."""
+    from types import SimpleNamespace
+
+    from app.services.video_studio import voice_check
+
+    try:
+        facts = SimpleNamespace(voices=await voice_check.narration_voices(target, spec, lexicon))
+        found = _accent_drifts(spec, facts, SimpleNamespace(planned=[]), {})
+    except Exception as exc:  # said, never a failed render
+        logger.info("Accent check not read: %s", format_exception_message(exc))
+        return "Accent: not compared (its narration checks could not be read)."
+    return accent_fact(spec, facts, len(found))
+
+
+#: The accents a voice catalogue labels a voice with, as its description writes them (``speech.Voice``).
+VOICE_ACCENTS = ("british", "american", "australian", "irish", "scottish", "indian", "canadian", "south african")
+
+
+def voice_accent(description: str | None) -> str | None:
+    """The accent a voice's catalogue description names (:data:`VOICE_ACCENTS`), else ``None``."""
+    words = (description or "").casefold()
+    return next((accent for accent in VOICE_ACCENTS if accent in words), None)
+
+
+def _foreign_words(text: str | None) -> list[str]:
+    """The words of *text* written with letters English does not use (é, ç, ñ, ü...): what a speech model reads in
+    another language's phonetics, once each."""
+    import re
+
+    seen: dict[str, None] = {}
+    for word in re.findall(r"[^\W\d_]+", text or ""):
+        if any(not ("a" <= c.casefold() <= "z") for c in word):
+            seen.setdefault(word, None)
+    return list(seen)
+
+
+def _accent_advisories(spec: Any, facts: Any) -> list[tuple[str | None, str]]:
+    """At save: the voice chosen labelled with another accent than ``voiceover.accent`` (or the template's
+    ``voiceover.accent``), said on the first narrated scene, and each foreign word of an English narration the
+    pronunciation lexicon does not say."""
+    from app.services.video_studio import voice
+
+    out: list[tuple[str | None, str]] = []
+    template_voice = getattr(facts.template, "voiceover", None)
+    declared = voice._field(template_voice, "accent") if template_voice is not None else None
+    wanted = (spec.voiceover.accent or declared or "").strip().casefold()
+    first = next((scene.id for scene in spec.scenes if scene.narration), None)
+    if wanted and facts.voice_accent and facts.voice_accent != wanted and first:
+        out.append(
+            (
+                first,
+                f"the voice {spec.voiceover.voice or 'chosen'} is {facts.voice_accent} in the voice catalogue, the "
+                f"video asks for a {wanted} accent: pick a {wanted} voice (video_studio_capabilities lists them) or "
+                "change voiceover.accent",
+            )
+        )
+    if voice.narration_language(spec) != "en":
+        return out
+    said = facts.lexicon
+    for scene in spec.scenes:
+        if not scene.narration:
+            continue
+        covered = " ".join(e.text for e in said.present(scene.narration)) if said is not None else ""
+        missing = [w for w in _foreign_words(scene.narration) if w not in covered]
+        if missing:
+            out.append(
+                (
+                    scene.id,
+                    f"its narration writes {', '.join(missing[:4])}, which an English voice may say in another "
+                    "language's accent: add a voiceover.pronunciations entry (say: how an English speaker reads it)",
+                )
+            )
+    return out
 
 
 def fallback_note(takes: Sequence) -> str:
@@ -2480,7 +2717,12 @@ async def check_content(
             )
             if note
         )
-        return ContentReport(content_findings(spec, plan.document, facts, authored), unchecked, notes)
+        found = content_findings(spec, plan.document, facts, authored)
+        # The accent check said whether it found anything or not: the language pinned and the narrations compared.
+        accent = accent_fact(spec, facts, sum(1 for finding in found if finding.kind == "accent_drift"))
+        if accent:
+            notes = (*notes, accent)
+        return ContentReport(found, unchecked, notes)
     except Exception as exc:
         logger.warning("Video content check of %s skipped: %s", project_id, format_exception_message(exc))
         return ContentReport([])

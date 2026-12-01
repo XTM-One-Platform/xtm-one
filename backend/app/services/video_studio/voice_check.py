@@ -644,6 +644,17 @@ class VoiceChange:
         )
 
 
+def model_unavailable(spoken: Any) -> bool:
+    """Whether *spoken* failed because its speech model could not serve any take (#3020), not on what it said."""
+    attempts = list(getattr(spoken, "attempts", None) or [])
+    return (
+        getattr(spoken, "status", None) == FAILED
+        and not getattr(spoken, "path", None)
+        and bool(attempts)
+        and all(a.model_unavailable for a in attempts)
+    )
+
+
 @dataclass
 class Attempt:
     voice: str
@@ -677,6 +688,9 @@ class Attempt:
     speed: float | None = None
     #: The terms it said in another context, heard wrong in two takes before it (``lexicon.REFRAMED``).
     reframed: tuple[str, ...] = ()
+    #: The speech model itself could not serve the take (``media_fallback.is_fallback_failure``): the render may
+    #: make its whole narration on the platform's speech fallback (#3020).
+    model_unavailable: bool = False
 
     @property
     def passed(self) -> bool:
@@ -929,6 +943,7 @@ async def _speak(
         "lexicon": speaker.words,
         "level": level,
         "reframe": reframe,
+        "language": line.language,
     }
     if fresh:
         _voice, notes, name = await voices.speak_take(speaker.target, **asked)
@@ -1140,7 +1155,10 @@ async def speak_checked(speaker: Speaker, line: Any, *, workdir: str, fresh: boo
                 speaker, line, voice_name, speed, path, fresh=fresh, level=level, reframe=reframe
             )
         except Exception as exc:
+            from app.llm.media_fallback import is_fallback_failure
+
             attempt.path, attempt.error = None, format_exception_message(exc)
+            attempt.model_unavailable = is_fallback_failure(exc)
             return None
         spoken_notes = [*spoken_notes, *rendition.notes(_model_of(speaker.target))]
         notes.extend(note for note in spoken_notes if note not in notes)
@@ -1305,6 +1323,9 @@ def _record(
         out["voice_change"] = voice_change.as_dict()
     if placed.reframed:
         out["reframed"] = list(placed.reframed)
+    # Its voiceprint (``perceptual.voiceprint``): what the quality check's accent_drift holds to the video's median.
+    if status == PASSED and (printed := _voiceprint_of(placed.path)) is not None:
+        out["voiceprint"] = list(printed)
     # How the placed take sounds (``perceptual.timbre``): what the quality check's synthetic_voice reads (issue
     # #10036). A take of the same voice heard at speed 1 (a ``same`` attempt when the video speaks at 1) is kept
     # beside it as the reference a slowed take is held to.
@@ -1340,6 +1361,42 @@ def _timbre_of(path: str | None) -> dict | None:
         logger.debug("Timbre of a narration not read: %s", format_exception_message(exc))
         return None
     return measured.as_dict() if measured is not None else None
+
+
+def _voiceprint_of(path: str | None) -> tuple[float, ...] | None:
+    """The voiceprint of the WAV at *path* (``perceptual.voiceprint``); ``None`` when it cannot be read."""
+    if not path:
+        return None
+    from app.services.video_studio import perceptual
+    from app.services.video_studio.stitch import read_segment
+
+    try:
+        samples, rate = read_segment(path)
+        return perceptual.voiceprint(samples, rate)
+    except Exception as exc:  # a voiceprint never read is never judged
+        logger.debug("Voiceprint of a narration not read: %s", format_exception_message(exc))
+        return None
+
+
+async def narration_voices(
+    target: Any, spec: Any, lexicon: Any = None
+) -> dict[str, tuple[list | None, str | None, float | None]]:
+    """``scene id -> (voiceprint or None, language heard or None, seconds spoken or None)`` of each narration of
+    *spec* whose last check passed: what the quality check's ``accent_drift`` reads (a short take is judged by the
+    absolute ceiling alone, ``perceptual.MIN_SPREAD_SECONDS``)."""
+    found: dict[str, tuple[list | None, str | None, float | None]] = {}
+    for sid, record in await _narration_records(target, spec, lexicon):
+        if record.get("status") != PASSED:
+            continue
+        printed = record.get("voiceprint")
+        language = record.get("language")
+        seconds = record.get("duration")
+        found[sid] = (
+            printed if isinstance(printed, list) else None,
+            str(language) if isinstance(language, str) and language else None,
+            float(seconds) if isinstance(seconds, int | float) and seconds > 0 else None,
+        )
+    return found
 
 
 async def narration_timbres(target: Any, spec: Any, lexicon: Any = None) -> dict[str, tuple[dict, dict | None]]:
@@ -1588,6 +1645,10 @@ async def place_kept(line: Any, take: Mapping, *, workdir: str, video_speed: flo
         attempt.object_name, attempt.speed = name, _speed_of(take)
         attempt.reframed = tuple(str(term) for term in take.get("reframed") or [] if isinstance(term, str))
         attempt.mechanism = str(take["mechanism"]) if take.get("mechanism") else None
+    if attempt.words is None and take.get("words_digest") and take.get("words_digest") == take_digest(path):
+        # Its record no longer places it (a newer check placed another take, or it was another voice's): the words
+        # the render heard in it still time its last word, for the very sound they were heard in (#3205).
+        attempt.words, attempt.heard_digest = _record_words(dict(take)), str(take["words_digest"])
     notes = []
     if attempt.speed is not None:
         notes.append(_slower_note(line.scene_id, attempt.speed, video_speed))

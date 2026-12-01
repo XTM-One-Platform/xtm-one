@@ -608,12 +608,18 @@ export interface AvailableModel {
   provider_id?: string;
   /** Its provider is restricted to some groups and users. */
   access_restricted?: boolean;
+  /** Its provider is retiring it: still served until `retires_at` (RFC 3339), when known. */
+  deprecated?: boolean;
+  retires_at?: string | null;
+  replacement?: string | null;
 }
 
 /** The image and speech models generation runs on for the caller; `null` when none can. */
 export interface MediaModelsInUse {
   image: AvailableModel | null;
   speech: AvailableModel | null;
+  /** The chat model failover tries first: the saved one, else the AI Gateway's marked one. */
+  fallback: AvailableModel | null;
 }
 
 /** Why a provider that lists its decision models offered what it did. */
@@ -779,6 +785,17 @@ export interface GeneralAssistantConfig {
   music_provider?: string | null;
   music_provider_id?: string | null;
   music_model?: string | null;
+  /** The fallback of each media kind: serves a generation once when its model fails; unset = the error. */
+  image_fallback_provider_id?: string | null;
+  image_fallback_model?: string | null;
+  /** Video's fallbacks, in order; Settings edits the first, a longer stored list is kept. */
+  video_fallback_models?: string[];
+  speech_fallback_provider_id?: string | null;
+  speech_fallback_model?: string | null;
+  /** A voice of the speech fallback; unset, its counterpart of the default voice, else its first voice. */
+  speech_fallback_voice?: string | null;
+  music_fallback_provider_id?: string | null;
+  music_fallback_model?: string | null;
   /** Lightweight LLM for evaluating mandatory transfer routing conditions. */
   routing_model: string | null;
   routing_provider_id: string | null;
@@ -1207,6 +1224,9 @@ interface ExposureAudience {
 
 // Every resource a person lends through something shared (/exposure/*)
 export type LentResourceKind = "integration" | "mcp_server" | "custom_tool" | "channel_bot" | "variable";
+/** What a share confirmation can list: the lent resources, and the knowledge
+ *  bases, skills and prompts an agent, a flow or the General Assistant attaches. */
+type PreviewLentKind = LentResourceKind | "knowledge_base" | "skill" | "prompt";
 
 /** What a lent resource holds that its audience acts with (never the value). */
 type LentSecretKind =
@@ -1216,19 +1236,22 @@ type LentSecretKind =
   | "mcp_env"
   | "code"
   | "secret_value"
-  | "plain_value";
+  | "plain_value"
+  | "documents"
+  | "instructions";
 
 export type ResourceExposurePathKind = ExposurePathKind | "prompt" | "custom_tool";
 
 type ResourceExposureNote =
   | "chat_uses_own_integration"
+  | "withheld_through_agent"
   | "variable_resolves_for_viewers_and_runs"
   | "account_not_shared"
   | "share_consent_refused"
   | "owner_lost_access"
   | "per_user_resolves_to_acting_user";
 
-type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource";
+type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource" | "withhold_through_agent";
 
 export interface ResourceAudience extends ExposureAudience {
   a2a_partners: boolean;
@@ -1335,7 +1358,7 @@ export interface ResourcePreviewRequest {
 /** One resource the change lends to new people (`gained`) or takes from people
  *  who could use it (`lost`). */
 export interface ResourcePreviewItem {
-  resource: LentResourceRef;
+  resource: Omit<LentResourceRef, "kind"> & { kind: PreviewLentKind };
   secret: LentSecret;
   via: { type: ResourcePreviewEntityType; id: string | null; name: string | null } | null;
   gained: ResourceAudience;
@@ -1529,6 +1552,12 @@ export interface ManagedWebhook {
   assignment_id: string | null;
   webhook_url: string;
   created_at: string;
+  /** An organization webhook: `repo` is the organization login (#2822). */
+  org?: boolean;
+  /** With `with_status` (#2962): GitHub's newest delivery of the hook, its HTTP status, and whether GitHub answered. */
+  last_delivery_at?: string | null;
+  last_delivery_code?: number | null;
+  github_state?: "ok" | "missing" | "unreadable" | null;
 }
 
 interface ExtraFieldOption {
@@ -1542,9 +1571,19 @@ export interface ProviderCatalogVariant {
   setup_guide?: SetupGuide | null;
 }
 
+/** The dashboard an integration provider ships (`dashboard_integration_packs`). */
+interface ShippedIntegrationDashboard {
+  title: string | null;
+  description: string | null;
+  visualization_count: number;
+  tools: string[];
+}
+
 export interface ProviderCatalogItem {
   provider: string;
   name: string;
+  /** The ready-made dashboard the provider ships, created from one of its integrations in the Dashboard Studio. */
+  shipped_dashboard?: ShippedIntegrationDashboard | null;
   category: "integration" | "channel";
   integration_category: string;
   auth_type: string;
@@ -2173,12 +2212,16 @@ export interface Agent {
   can_view_chats?: boolean;
   tags: string[];
   integration_bindings: Record<string, string[]> | null;
-  /** The owner's personal integrations lent through this agent to the people
-   *  it is shared with (their chats with it only); null lends nothing.
-   *  Written with `lent_integration_ids` on PUT /agents/{id}, owner only. */
-  integration_lending?: { integration_ids: string[]; set_by: string; set_at: string } | null;
-  /** The owner's personal integrations this group-shared agent binds that
-   *  none of its groups gets otherwise, sent by GET /agents/{id} to a viewer
+  /** The owner's personal integrations this agent withholds from the people
+   *  it is shared with; it lends every other one it binds, on every path.
+   *  null withholds nothing. Written with `withheld_integration_ids` on
+   *  PUT /agents/{id}; lending one again is the owner's alone. */
+  integration_withholding?: { integration_ids: string[]; set_by: string | null; set_at: string } | null;
+  /** What it lends the requesting viewer in a chat ({id, provider}, never the
+   *  name): sent by GET /agents/{id}; the chat picker lists it. */
+  lent_integrations?: { id: string; provider: string }[] | null;
+  /** The owner's personal integrations this shared agent binds that not
+   *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */
   shared_personal_integrations?: { id: string; name: string; provider: string }[] | null;
   /** The integrations it binds that its owner can no longer see: its runs
@@ -2252,8 +2295,9 @@ export interface Agent {
   llm_provider: string | null;
   llm_provider_id: string | null;
   llm_model: string | null;
-  /** "routing" = runs on the platform routing model, ignoring the fields above. */
-  llm_model_source?: "routing" | null;
+  /** "routing" = runs on the platform routing model, ignoring the fields above;
+   *  "decision" = each turn asks the decision model one choice question (`config.decision`). */
+  llm_model_source?: "routing" | "decision" | null;
   /** LLM temperature override (0.0–2.0). null = provider default. */
   temperature: number | null;
   /** Reasoning effort for thinking/reasoning models. null = platform default. */
@@ -2300,6 +2344,8 @@ export interface Agent {
   web_suggested_prompts: string[] | null;
   /** Whether a visitor of the public widget may attach files to a message. Off by default. */
   web_uploads_enabled: boolean;
+  /** The agent's MCP servers a visitor of the public widget may call. Empty by default. */
+  web_mcp_server_ids?: string[];
   assignment_count: number;
   chat_query_count: number;
   /** Its home fleet, read-only; null = the playground. Membership is written on the fleet. */
@@ -3683,6 +3729,9 @@ export interface MCPToolInfo {
 
 export type MCPCredentialMode = "shared" | "per_user";
 
+/** Why a public chat widget may not call an MCP server (`services/widget_mcp_servers.py`). */
+export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential" | "address";
+
 export interface MCPServer {
   id: string;
   user_id: string | null;
@@ -3743,6 +3792,9 @@ export interface MCPServer {
   /** The relay group a remote server is reached through; null =
    *  directly. Never set on a stdio server. */
   relay_group_id?: string | null;
+  /** Why a public chat widget may not call this server; null when it may
+   *  (a remote server at a public address, with no authentication, header, relay group or URL credential). */
+  web_widget_blocker?: MCPServerWebWidgetBlocker | null;
   tool_count: number | null;
   tools_discovered_at: string | null;
   call_count: number;
@@ -5438,6 +5490,10 @@ export interface ObservabilityConfig {
     workset_resolved_days: number;
     /** Finished assignment runs (Operations > Executions), from their completion. */
     assignment_run_days?: number;
+    /** CTEM signals discarded / on the watchlist / unmatched, from their last sighting (#2581, #2726). */
+    ctem_signal_discarded_days?: number;
+    ctem_signal_watchlist_days?: number;
+    ctem_signal_unmatched_days?: number;
   } | null;
   trace_store_payloads: boolean;
   last_aggregation_at: string | null;
@@ -5822,6 +5878,8 @@ export interface CtemFunnelLayer {
   reason?: string | null;
   /** The reachability split of the profile assets, on the Exposed layer (`services/asset_reachability.py`). */
   reachability?: CtemFunnelReachability | null;
+  /** Exposed (#2877): the count each evidence source finds alone (OpenAEV findings, the device inventory); they overlap, the count is their union. */
+  sources?: { findings?: number | null; inventory?: number | null } | null;
   /** Business impact (#1980): the primary assets reached and the inventory assets supporting them. */
   primary_assets?: number;
   supporting_assets?: number;
@@ -6017,7 +6075,7 @@ interface CtemBriefingFinding {
   detail?: string;
   recommendation?: string;
   severity: "critical" | "high" | "medium" | "low" | "info";
-  source: "opencti" | "openaev" | "both";
+  source: "opencti" | "openaev" | "both" | "ctem_case";
   /** Optional concrete source the agent cited: the specific OpenCTI/OpenAEV
    *  entity, with a deep link. May be absent (no single linkable source). */
   source_ref?: { label?: string; url?: string };
@@ -6522,6 +6580,8 @@ export interface WorkItemAsk {
   question: string;
   /** 2 to 4 plain lines for the reader, separated by line breaks (#776). */
   context?: string | null;
+  /** The whole context when the card's cap cut `context` (#2800): written by the platform, shown under "Full context". */
+  context_full?: string | null;
   options?: WorkItemAskOption[];
   /** The key of the option the agent recommends. */
   recommendation?: string | null;
@@ -6551,6 +6611,12 @@ export interface WorkItemCtemCase {
   id: string;
   title: string;
   state: string | null;
+  /** The case's priority as the case page shows it (#2876): critical, high, medium or low. */
+  priority?: string | null;
+  /** The loop severity, when the case has one (#2876). */
+  severity?: string | null;
+  /** The SLA due date, ISO 8601, when the case has one (#2876). */
+  sla_due_at?: string | null;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }
@@ -8311,6 +8377,8 @@ export interface Evaluation {
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
+  /** Bare models (#2508): the entry's prompt and files handed to a model, nothing else; never in `agent_ids`. */
+  external_subjects?: EvaluationExternalSubject[];
   /** Per-agent prediction extractors (#3290). Absent = score the raw output. */
   agent_extractors?: Record<string, ExtractorSpec> | null;
   agents: {
@@ -8413,16 +8481,46 @@ export interface MetricExclusion {
 }
 
 /** The mode an evaluation run executed in, as the run recorded it. */
-type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm";
+type EvaluationRunMode = "llm_only" | "full_loop" | "skip_llm" | "flow" | "bare_model" | "imported";
+
+/** One entry an import of answers can answer (#2508), named by its dataset and position. */
+export interface AnswerSheetEntry {
+  dataset_id: string;
+  dataset_name: string;
+  position: number;
+  description: string | null;
+  input_prompt: string;
+  files: { id: string; filename: string }[];
+}
+
+/**
+ * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
+ * model of the evaluation: each entry's prompt and files, its own system prompt
+ * when set, no persona, tool, knowledge base or memory. Its system prompt and
+ * temperature are fixed at creation.
+ */
+export interface EvaluationExternalSubject {
+  id: string;
+  /** `imported_answers`: answers collected outside the platform, imported by hand; never run. */
+  kind: "bare_model" | "imported_answers";
+  name: string;
+  system_prompt: string | null;
+  /** `null`: the vendors' default, 1.0. */
+  temperature: number | null;
+  tags?: Record<string, string> | null;
+  is_baseline?: boolean;
+}
 
 export interface EvaluationRun {
   id: string;
   evaluation_id: string;
   evaluation_name: string;
-  /** The subject (#8257): an agent, or a flow (`flow_id`); `agent_name` names either. */
+  /** The subject (#8257, #2508): an agent, a flow (`flow_id`) or a bare model
+   *  (`external_subject_id`); `agent_name` names any of them. */
   agent_id: string | null;
   flow_id?: string | null;
-  subject_kind?: "agent" | "flow";
+  external_subject_id?: string | null;
+  subject_kind?: "agent" | "flow" | "external";
   agent_name: string;
   agent_slug: string;
   agent_user_name: string | null;
@@ -12262,6 +12360,8 @@ export interface CustomDashboardSummary {
 export interface CustomDashboard extends CustomDashboardSummary {
   /** The definition (version 2): data sources, visualizations, inputs, tabs and their layouts. */
   spec: unknown;
+  /** The stored form: an OpenCTI manifest, platform widgets in their own shape, the rest under `x_xtm_one`. */
+  manifest?: Record<string, unknown>;
   /** Its visualizations as widgets, in reading order: what a reader of widgets draws. */
   widgets: Record<string, unknown>[];
   /** Whether the caller may rearrange, refine and share it (owner, `config`
@@ -12449,7 +12549,18 @@ export interface WidgetGeoData {
 }
 /** Nodes and the edges between them; every edge's ends are nodes. */
 export interface WidgetGraphData {
-  nodes: { id: string; label: string; group: string | null; value: number | null }[];
+  nodes: {
+    id: string;
+    label: string;
+    group: string | null;
+    value: number | null;
+    /** A flow's node (an Attack Flow, a kill chain's stages): its kind and what its card shows. */
+    kind?: "start" | "action" | "condition" | "operator" | "asset";
+    technique?: string;
+    tactic?: string;
+    description?: string;
+    operator?: "AND" | "OR";
+  }[];
   edges: { source: string; target: string; label: string | null; value: number | null }[];
 }
 /** Events in time, by start: an ISO date (`2026-01-31`) or UTC date-time (`2026-01-31T10:00:00Z`). */
@@ -12564,9 +12675,37 @@ interface WidgetPresentation {
 }
 
 /** A live platform widget's data, as the viewer may read it, or the reason it has none. */
+/**
+ * A data source refreshed on the server (`dashboard_refresh.py`): the snapshot
+ * shown, read with its publisher's access, every `every` (`server`) or when
+ * someone asks (`manual`).
+ */
+export interface WidgetSnapshot {
+  /** The source holding the snapshot: the widget's own, or the one its derived source reads. */
+  source_id?: string;
+  mode: "server" | "manual";
+  every: string | null;
+  refreshed_at: string | null;
+  publisher: string | null;
+}
+
+/** What changed since a server-read source's previous read (`dashboard_refresh.with_changes`): computed from the data. */
+export interface WidgetChanges {
+  since: string;
+  figure: { before: number; after: number };
+  items?: { label: string; before: number; after: number }[];
+}
+
 export type WidgetData =
-  | ({ status: "ok"; fetched_at: string; open_url: string | null; presentation?: WidgetPresentation | null } & (WidgetChartData | WidgetStudioData))
-  | { status: "error"; code: WidgetDataErrorCode; open_url: string | null };
+  | ({
+      status: "ok";
+      fetched_at: string;
+      open_url: string | null;
+      presentation?: WidgetPresentation | null;
+      snapshot?: WidgetSnapshot | null;
+      changes?: WidgetChanges | null;
+    } & (WidgetChartData | WidgetStudioData))
+  | { status: "error"; code: WidgetDataErrorCode; open_url: string | null; snapshot?: WidgetSnapshot | null };
 
 // ---------------------------------------------------------------------------
 // Platform widget editors: one form, described by each platform's adapter
@@ -12732,7 +12871,9 @@ export type NotificationKind =
   | "agent_message"
   | "run_action_request"
   | "work_item_waiting"
-  | "builtin_tools_outside_allowlist";
+  | "builtin_tools_outside_allowlist"
+  | "dashboard_alert"
+  | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */
 export interface NotificationItem {
@@ -13254,6 +13395,131 @@ export interface FlowActivateResult {
 }
 
 // ── OpenRouter console (`/integrations/:id/openrouter/...`) ─────────────────
+
+// --- Abliteration console (`/integrations/:id/abliteration/...`) ---
+
+/** A part of the Abliteration console the API refused (a missing Admin API key permission names it). */
+export interface AbliterationConsoleError {
+  code: string;
+  message: string;
+}
+
+export type AbliterationStanding = "good" | "payment_required" | "past_due" | "blocked";
+
+export interface AbliterationSpendLimit {
+  scope: "organization" | "project" | null;
+  project_id: string | null;
+  amount_usd: number | null;
+  period: string;
+  status: string | null;
+  alert_threshold_percent: number | null;
+  updated_at: string | null;
+}
+
+export interface AbliterationOverview {
+  organization: { id: string | null; name: string | null; created_at: string | null } | null;
+  organization_error: AbliterationConsoleError | null;
+  balance: { available_usd: number; reserved_usd: number; owed_usd: number; standing_status: AbliterationStanding | null } | null;
+  balance_error: AbliterationConsoleError | null;
+  spend_limit: AbliterationSpendLimit | null;
+  spend_limit_error: AbliterationConsoleError | null;
+  month_to_date_usd: number | null;
+  month_to_date_error: AbliterationConsoleError | null;
+  credits: { total_credits_usd: number; total_usage_usd: number; remaining_usd: number } | null;
+  credits_error: AbliterationConsoleError | null;
+  has_project_key: boolean;
+  can_manage_account: boolean;
+}
+
+export interface AbliterationSeries {
+  name: string;
+  points: { x: string; y: number }[];
+}
+
+export type AbliterationCostGroup = "total" | "project" | "line_item";
+
+export interface AbliterationCosts {
+  days: number;
+  group_by: AbliterationCostGroup;
+  total_usd: number;
+  series: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationUsageRow {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AbliterationUsage {
+  days: number;
+  total_requests: number;
+  total_input_tokens: number;
+  total_cached_input_tokens: number;
+  total_output_tokens: number;
+  rows: AbliterationUsageRow[];
+  daily: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationProject {
+  id: string;
+  name: string | null;
+  status: "active" | "archived" | "suspended" | null;
+  created_at: string | null;
+  archived_at: string | null;
+  spend_limit: AbliterationSpendLimit | null;
+  cost_usd: number;
+}
+
+export interface AbliterationProjects {
+  days: number;
+  projects: AbliterationProject[];
+  truncated: boolean;
+  limits_error: AbliterationConsoleError | null;
+  costs_error: AbliterationConsoleError | null;
+}
+
+export interface AbliterationApiKey {
+  id: string;
+  name: string | null;
+  redacted_value: string | null;
+  status: "active" | "revoked" | "expired" | "suspended" | null;
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  permissions: string[];
+  project_id: string | null;
+  project_name: string | null;
+}
+
+export interface AbliterationPolicy {
+  id: string;
+  name: string | null;
+  description: string | null;
+  state: "draft" | "monitoring" | "enforcing" | "paused" | null;
+  current_version: number | null;
+  has_unpublished_changes: boolean;
+  updated_at: string | null;
+}
+
+export interface AbliterationModel {
+  id: string;
+  name: string | null;
+  context_length: number | null;
+  max_output_length: number | null;
+  input_modalities: string[];
+  supported_features: string[];
+  prompt_per_million: number | null;
+  completion_per_million: number | null;
+  cached_input_per_million: number | null;
+  is_ready: boolean;
+  available: boolean;
+}
 
 export type OpenRouterLimitReset = "daily" | "weekly" | "monthly";
 
@@ -15927,6 +16193,12 @@ interface BrowserProfileProbe {
  */
 export type BrowserProfileLoginConfig = Record<string, string | string[]>;
 
+/** Another application a browser profile's saved session signs in. */
+export interface BrowserProfileApp {
+  name: string;
+  url: string;
+}
+
 export interface BrowserProfile {
   id: string;
   user_id: string | null;
@@ -15935,6 +16207,8 @@ export interface BrowserProfile {
   start_url: string;
   login_url: string | null;
   allowed_hosts: string[];
+  /** The other applications the saved session signs in (through the same identity provider). */
+  apps: BrowserProfileApp[];
   login_config: BrowserProfileLoginConfig;
   browser_options: Record<string, string>;
   username_hint: string | null;
@@ -15974,6 +16248,8 @@ export interface BrowserProfileWrite {
   start_url: string;
   login_url?: string | null;
   allowed_hosts?: string[];
+  /** Omitted: keep; `[]`: none. */
+  apps?: BrowserProfileApp[];
   login_config?: BrowserProfileLoginConfig | null;
   browser_options?: Record<string, string> | null;
   description?: string | null;
@@ -16789,6 +17065,8 @@ export interface HealthFinding {
 export interface HealthFindingList {
   items: HealthFinding[];
   total: number;
+  /** The tenant names the list's findings name (#2992): the Tenant filter's options; absent on an older backend. */
+  tenants?: string[];
 }
 
 /** What a Dismiss all or a Restore all changed, and the ids it left as they were. */

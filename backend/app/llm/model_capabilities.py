@@ -92,6 +92,9 @@ class ModelParameterRule:
     # Amazon Bedrock serves this model without structured outputs (Converse
     # ``outputConfig.textFormat``, strict tools); the Claude API has them.
     no_bedrock_structured_output: bool = False
+    # OpenAI refuses a PDF ``file`` content part on this model (no file input);
+    # its PDFs are sent as extracted text.
+    no_file_input: bool = False
     # Models the same provider is asked, in order, when this one declines a
     # request in a category another model may answer
     # (``ModelDeclinedError.failover_allowed``: ``cyber``, ``frontier_llm``),
@@ -133,6 +136,13 @@ MODEL_PARAMETER_RULES = (
         effort_levels=_EFFORT_LEVELS_WITHOUT_MAX,
     ),
     ModelParameterRule(
+        prefixes=("o1-mini", "o1-preview", "o3-mini"),
+        output_tokens="max_completion_tokens",
+        omit_temperature=True,
+        effort_levels=("low", "medium", "high"),
+        no_file_input=True,
+    ),
+    ModelParameterRule(
         prefixes=("o1", "o3", "o4", "gpt-5"),
         output_tokens="max_completion_tokens",
         omit_temperature=True,
@@ -168,6 +178,12 @@ MODEL_PARAMETER_RULES = (
         prefixes=("chatgpt-",),
         output_tokens="max_completion_tokens",
         effort_levels=(),
+    ),
+    # Text-only GPT-4 snapshots and GPT-3.5; ``gpt-4-turbo`` and later read files.
+    ModelParameterRule(
+        prefixes=("gpt-3.5", "gpt-4-0", "gpt-4-1106-preview", "gpt-4-turbo-preview", "gpt-4-32k"),
+        effort_levels=(),
+        no_file_input=True,
     ),
     ModelParameterRule(prefixes=("gpt-4", "gpt-3.5"), effort_levels=()),
     ModelParameterRule(prefixes=("gpt-oss",), effort_levels=("low", "medium", "high")),
@@ -419,6 +435,12 @@ def refuses_effort_none(model: str | None) -> bool:
     """Return True when *model* refuses ``reasoning_effort: "none"``."""
     rule = _find_rule(model, normalize=True)
     return rule.refuses_effort_none if rule else False
+
+
+def takes_file_input(model: str | None) -> bool:
+    """Return False when *model* refuses a PDF ``file`` content part."""
+    rule = _find_rule(model, normalize=True)
+    return not (rule and rule.no_file_input)
 
 
 def uses_responses_api_with_tools(model: str | None) -> bool:

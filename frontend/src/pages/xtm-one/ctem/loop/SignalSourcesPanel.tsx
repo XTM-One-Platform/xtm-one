@@ -6,8 +6,9 @@
  * never hard-coded, as a compact table grouped by lens (Sam, 23 Nov 2026, #1344):
  * trigger path (label, description on line 2), sources (logo and name, the kind
  * as secondary text, the event that fires it in a tooltip; only what feeds the
- * path on this platform, a provider with no integration here folded into one
- * muted "+N possible", Sam 23 Nov 2026, #1401), status (its own
+ * path on this platform, a provider with no integration here never listed: the
+ * sources count and the path's sources panel carry it, #1401, #2506), sources on
+ * of available (#2506), status (its own
  * column so every chip aligns: Connected, Off, Not connected, or Agents and API
  * only, a path with no automatic source never reading connected), signals in 30
  * days, last signal, and one action: Connect or Turn on the first unbound
@@ -19,7 +20,7 @@
  * reached from the Signals page's header button and its summary strip.
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Chip, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -33,6 +34,8 @@ import {
   useCtemPlatformSources,
   useCtemSignalPaths,
 } from "@/hooks/api/useCtemSignalsApi";
+import { useIntegrations } from "@/hooks/api/useIntegrationApi";
+import type { Integration } from "@/types";
 import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
@@ -41,10 +44,13 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { SIGNAL_STATE_LABEL } from "./DecisionReason";
 import { PlatformSourceEnableDialog } from "./PlatformSourceControls";
+import { quietReasonText } from "./quiet-reason";
 import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
 import { isProvisioned } from "./platform-sources";
 import { signalsHref } from "./signals-route";
 import {
+  OPEN_PATH_PARAM,
+  OPEN_SOURCE_PARAM,
   connectHref,
   connectNeedsAdmin,
   connectTarget,
@@ -57,21 +63,17 @@ import {
   pathStatusLabel,
   SOURCE_KIND_LABEL,
   connectedProviders,
+  type SourceState,
+  sourceDisplayState,
+  sourceIntegrationNames,
   sourceKindText,
-  sourceState,
+  sourceShortName,
+  silentReasonText,
   sourceStateIcon,
-  splitSources,
+  SOURCE_STATE_LEGEND,
 } from "./signal-sources";
 
 const LENSES = ["inside", "outside", "world"] as const;
-
-/** The state word after a source in the folded line; bound and not connected say none. @i18n-keys */
-const COMPACT_STATE_WORD = {
-  error: "Error",
-  off: "Off",
-  not_set_up: "Not set up",
-  excluded: "Not used here",
-} as const satisfies Partial<Record<ReturnType<typeof sourceState>, string>>;
 
 /** The lens headings and what each sees. @i18n-keys */
 const LENS_HEADING = { inside: "Inside", outside: "Outside", world: "World" } as const;
@@ -83,95 +85,135 @@ const LENS_HELP = {
 } as const;
 
 /**
- * One source: logo and name, the kind as secondary text, the event that fires it in a tooltip (never a third line).
- * A pass turned off says Off after its kind; a source of a connected provider that is not set up says Not set up
- * (UX round 1 on #1405, B1); a source whose provider is not connected here (shown only on a path with nothing live)
- * draws a greyed logo and a muted name, and its tooltip says so.
+ * The empty state of a path with no source on (#2506), on line 2 of the first cell of a folded row: the sentence
+ * alone, the row itself opens the path's sources.
  */
-function SourceItem({ source, connected }: { source: CtemSignalPathSource; connected: ReadonlySet<string> }) {
+function NoSourceOn({ className }: { className?: string }) {
   const { t_i18n } = useFormatter();
-  // The loop trace's naming (signalProviderName), read here without importing that module: it imports this one.
-  const name = sourceName(source);
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <span className={cn("flex min-w-0 items-center gap-2", className)} data-testid="ctem-signal-sources-none-on">
+      {/* Cut at narrow widths: the whole sentence in the DS tooltip (UX round 1 on #2509, B3). */}
+      <Tip content={t_i18n("No source on: nothing records this path")}>
+        <span tabIndex={tabIndex} className="min-w-0 truncate rounded-sm text-default-secondary" data-testid="ctem-signal-sources-none-on-text">
+          {t_i18n("No source on: nothing records this path")}
+        </span>
+      </Tip>
+    </span>
+  );
+}
+
+/**
+ * The look of a source chip by its state (#2736, Sam 28 Nov 2026): on reads a success outline with its check, error an
+ * error outline, not connected a muted dashed outline, every other state (off, not set up, not used here, not
+ * configured) a neutral outline. The state word travels in the tooltip and the accessible name; the icon carries it too.
+ */
+const CHIP_TONE: Record<SourceState, string> = {
+  bound: "border-feedback-success-primary/60",
+  error: "border-feedback-error-primary/60",
+  // Connected with no webhook secret (#2736): not on yet, a neutral outline like the other quiet states.
+  waiting: "border-elevation-subtle-soft text-default-secondary",
+  not_connected: "border-dashed border-elevation-subtle-soft text-default-secondary",
+  off: "border-elevation-subtle-soft text-default-secondary",
+  excluded: "border-elevation-subtle-soft text-default-secondary",
+  not_set_up: "border-elevation-subtle-soft text-default-secondary",
+  not_configured: "border-elevation-subtle-soft text-default-secondary",
+};
+
+/**
+ * One source of a path as a compact chip (#2736): its state icon, provider logo and short name ("GitHub Dependabot",
+ * "OpenCTI PIR playbook"); its kind, event, state and integrations in the tooltip. Every source of the path is drawn,
+ * a provider with no integration here included, so one look says what is on, off and not connected.
+ */
+function SourceChip({
+  source,
+  pathId,
+  connected,
+  platform,
+  integrations,
+}: {
+  source: CtemSignalPathSource;
+  pathId: string;
+  connected: ReadonlySet<string>;
+  platform: readonly CtemPlatformSource[];
+  integrations: readonly Integration[];
+}) {
+  const { t_i18n } = useFormatter();
   // The row opens the path's sources (#1445): it is the one tab stop, the tooltip triggers add none.
   const tabIndex = useTriggerTabIndex();
-  const state = sourceState(source, connected);
-  const possible = state === "not_connected";
-  const event = source.event ? t_i18n(source.event) : null;
+  const state = sourceDisplayState(source, connected, platform);
+  const name = sourceShortName(source, pathId, providerName, t_i18n);
   const icon = sourceStateIcon(state);
-  const stateLine = possible ? t_i18n("Not connected on this platform") : icon ? t_i18n(icon.label) : null;
-  const tip = [event, stateLine].filter(Boolean).join(". ") || null;
+  const event = source.event ? t_i18n(source.event) : null;
+  const via = sourceIntegrationNames(source, platform, integrations);
+  const tip = [
+    `${name} (${sourceKindText(t_i18n, source)}): ${t_i18n(icon.label)}`,
+    event,
+    via ? `${t_i18n("Integration")}: ${via}` : null,
+  ]
+    .filter(Boolean)
+    .join(". ");
   return (
     <Tip content={tip}>
       <span
         tabIndex={tabIndex}
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-sm"
+        aria-label={`${name}: ${t_i18n(icon.label)}`}
+        className={cn("inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 content-caption", CHIP_TONE[state])}
         data-testid="ctem-signal-source"
         data-provider={source.provider}
         data-kind={source.kind}
         data-bound={source.bound}
         data-off={source.off ? true : undefined}
-        data-possible={possible ? true : undefined}
         data-state={state}
       >
-        {icon && <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden data-testid="ctem-signal-source-status-icon" />}
-        <ProviderLogo provider={source.provider} className={cn("size-4 shrink-0", possible && "opacity-50 grayscale")} decorative />
-        <span className={source.bound ? "truncate" : "truncate text-default-secondary"}>{name}</span>
-        <span className="shrink-0 content-caption text-default-secondary">{sourceKindText(t_i18n, source)}</span>
-        {source.off && <span className="shrink-0 content-caption text-default-secondary">{t_i18n("Off")}</span>}
-        {state === "excluded" && <span className="shrink-0 content-caption text-default-secondary">{t_i18n("Not used here")}</span>}
-        {state === "not_set_up" && <span className="shrink-0 content-caption text-default-secondary">{t_i18n("Not set up")}</span>}
-        {state === "error" && <span className="shrink-0 content-caption text-feedback-error-primary">{t_i18n("Error")}</span>}
+        <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden data-testid="ctem-signal-source-status-icon" />
+        <ProviderLogo provider={source.provider} className={cn("size-3.5 shrink-0", state === "not_connected" && "opacity-60")} decorative />
+        {/* Never cut (UX round 1 on #2741, B2): the short name fits whole, the kind is in the tooltip. */}
+        <span data-testid="ctem-signal-source-name">
+          {name}
+        </span>
       </span>
     </Tip>
   );
 }
 
-/** The sources a path could have but this platform has no integration for: one muted item, the list in its tooltip. */
-function PossibleSources({ sources }: { sources: CtemSignalPathSource[] }) {
+/**
+ * The legend of the source chips, once above the table (#2736): one entry per icon, naming every state a chip can
+ * show (UX round 1 on #2741, B3).
+ */
+function ChipLegend() {
   const { t_i18n } = useFormatter();
-  const tabIndex = useTriggerTabIndex();
-  const tip = (
-    <span className="flex flex-col gap-0.5">
-      {sources.map((s) => (
-        <span key={s.key ?? `${s.provider}:${s.kind}`}>{`${sourceName(s)} (${sourceKindText(t_i18n, s)})`}</span>
-      ))}
-      <span className="text-default-secondary">{t_i18n("Not connected on this platform")}</span>
-    </span>
-  );
   return (
-    <Tip content={tip}>
-      <span
-        tabIndex={tabIndex}
-        className="inline-flex shrink-0 items-center rounded-sm content-caption text-default-secondary"
-        data-testid="ctem-signal-sources-possible"
-        data-providers={sources.map((s) => s.provider).join(" ")}
-      >
-        {t_i18n("{count, plural, other {+# possible}}", { count: sources.length })}
-      </span>
-    </Tip>
+    <ul className="mb-2 hidden flex-wrap items-center gap-x-4 gap-y-1 content-caption text-default-secondary @min-[88rem]:flex" aria-label={t_i18n("Source states")} data-testid="ctem-signal-sources-legend">
+      {SOURCE_STATE_LEGEND.map(({ states, label }) => {
+        const state: SourceState = states[0];
+        const icon = sourceStateIcon(state);
+        return (
+          <li key={state} className="inline-flex items-center gap-1.5" data-testid="ctem-signal-sources-legend-item" data-icon={icon.icon}>
+            <span className={cn("inline-flex size-4 items-center justify-center rounded-sm border", CHIP_TONE[state])} aria-hidden>
+              <Icon name={icon.icon} size={16} className={icon.className} />
+            </span>
+            {t_i18n(label)}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-/** The sources not used on this path: one muted item, the list in its tooltip, like "+N possible" (UX round 1 on #2454, B1). */
-function UnusedSources({ sources }: { sources: CtemSignalPathSource[] }) {
-  const { t_i18n } = useFormatter();
+/** The info mark beside a 0 count: why the path records nothing, in the DS tooltip (#2642). */
+function SilentReasonMark({ text }: { text: string }) {
   const tabIndex = useTriggerTabIndex();
-  const tip = (
-    <span className="flex flex-col gap-0.5">
-      {sources.map((s) => (
-        <span key={s.key ?? `${s.provider}:${s.kind}`}>{`${sourceName(s)} (${sourceKindText(t_i18n, s)})`}</span>
-      ))}
-      <span className="text-default-secondary">{t_i18n("Not used here")}</span>
-    </span>
-  );
   return (
-    <Tip content={tip}>
+    <Tip content={text}>
       <span
         tabIndex={tabIndex}
-        className="inline-flex shrink-0 items-center rounded-sm content-caption text-default-secondary"
-        data-testid="ctem-signal-sources-unused"
+        role="img"
+        aria-label={text}
+        className="inline-flex shrink-0 items-center rounded-sm text-default-secondary"
+        data-testid="ctem-signal-sources-silent-reason"
       >
-        {t_i18n("{count, plural, other {+# not used here}}", { count: sources.length })}
+        <Icon name="info" size={16} aria-hidden />
       </span>
     </Tip>
   );
@@ -189,23 +231,70 @@ function CountCell({ tip, title, label }: { tip: string; title: string; label: s
   );
 }
 
-function sourceName(source: CtemSignalPathSource): string {
-  return CTEM_PRODUCT_INFO[source.provider]?.name ?? INTEGRATION_PROVIDER_NAMES[source.provider] ?? source.provider;
+/** The empty Last signal cell with why its pass raised nothing; a keyboard stop like its sibling cells (UX round 1 on #2654, B3). */
+function QuietReasonCell({ reason, label }: { reason: string; label: string }) {
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={reason}>
+      <span className="rounded-sm text-default-secondary" tabIndex={tabIndex} data-testid="ctem-signal-sources-quiet-reason">
+        {label}
+      </span>
+    </Tip>
+  );
 }
 
+/** The sources-on count with the sources not connected here named in its tooltip (#2736); no tab stop of its own. */
+function OnCountCell({ label, tip }: { label: string; tip: string }) {
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={tip}>
+      <span className="rounded-sm tabular-nums" tabIndex={tabIndex} data-testid="ctem-signal-sources-on-count" data-missing-tip={tip}>
+        {label}
+      </span>
+    </Tip>
+  );
+}
+
+function providerName(provider: string): string {
+  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
+}
+
+/** The order of the chips on a row: what records the path first, then what could, then what is not connected. */
+const CHIP_ORDER: Record<SourceState, number> = {
+  bound: 0,
+  error: 1,
+  waiting: 2,
+  not_set_up: 3,
+  not_configured: 4,
+  off: 5,
+  excluded: 6,
+  not_connected: 7,
+};
+
 /**
- * The sources of a path. `compact` (line 2 of a folded row) keeps one line: the names
- * cut with an ellipsis, the whole list in the tooltip, never a wrap to a third line
- * (UX round 1 on #1356, B2).
+ * The Sources column, drawn from the 8xl container width (UX round 2 on #2741, B1): the widest seeded path, four
+ * chips ("OpenCTI Cases recompute", "GitHub Security advisories", "OpenCTI", "OpenCTI PIR playbook"), on two lines.
+ */
+const SOURCES_COLUMN_WIDTH = 420;
+
+/**
+ * The sources of a path (#2736, Sam 28 Nov 2026): every source as a chip, a provider with no integration here
+ * included, never "+N more"; a path has at most five, so they wrap to a second line rather than hide. `compact` (line
+ * 2 of a folded row) keeps one line: the short names with their state, cut with an ellipsis, the whole list in the
+ * tooltip (UX round 1 on #1356, B2).
  */
 function SourceList({
   path,
   connected,
+  platform,
+  integrations,
   className,
   compact,
 }: {
   path: CtemSignalPath;
   connected: ReadonlySet<string>;
+  platform: readonly CtemPlatformSource[];
+  integrations: readonly Integration[];
   className?: string;
   compact?: boolean;
 }) {
@@ -215,50 +304,31 @@ function SourceList({
   if (sources.length === 0) {
     return <span className={className ? `${className} text-default-secondary` : "text-default-secondary"}>{t_i18n("None")}</span>;
   }
-  // Nothing live: the path reads Not connected, so its possible sources are listed muted (Connect names the first).
-  // Something live: only the live sources are listed, the possible ones folded into "+N possible" (#1401).
-  // Live is every source of a connected provider, a source not set up included: it says Not set up, never
-  // "Not connected on this platform" (UX round 1 on #1405, B1).
-  const { live, possible } = splitSources(path, connected);
-  const shown = live.length > 0 ? live : possible;
-  const folded = live.length > 0 ? possible : [];
+  const stateOf = (s: CtemSignalPathSource) => sourceDisplayState(s, connected, platform);
+  const shown = sources
+    .map((s, at) => ({ s, at }))
+    .sort((a, b) => CHIP_ORDER[stateOf(a.s)] - CHIP_ORDER[stateOf(b.s)] || a.at - b.at)
+    .map(({ s }) => s);
   if (compact) {
-    const stateWord = (s: CtemSignalPathSource) => {
-      const state = sourceState(s, connected);
-      const word = state in COMPACT_STATE_WORD ? COMPACT_STATE_WORD[state as keyof typeof COMPACT_STATE_WORD] : null;
-      return word ? `, ${t_i18n(word)}` : "";
+    if (!shown.some((s) => stateOf(s) === "bound")) return <NoSourceOn className={className} />;
+    const label = (s: CtemSignalPathSource) => {
+      const icon = sourceStateIcon(stateOf(s));
+      return `${sourceShortName(s, path.id, providerName, t_i18n)} (${t_i18n(icon.label)})`;
     };
-    const label = (s: CtemSignalPathSource) => `${sourceName(s)} (${sourceKindText(t_i18n, s)}${stateWord(s)})`;
     const names = shown.map(label).join(", ");
-    const tip = [
-      names,
-      folded.length > 0 ? `${t_i18n("Not connected on this platform")}: ${folded.map(label).join(", ")}` : null,
-    ].filter(Boolean).join(". ");
     return (
-      <Tip content={tip}>
+      <Tip content={names}>
         <span tabIndex={tabIndex} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm" data-testid="ctem-signal-sources-compact">
-          <span className={cn("min-w-0 truncate", !live.some((s) => s.bound) && "text-default-secondary")}>{names}</span>
-          {folded.length > 0 && (
-            <span className="shrink-0" data-testid="ctem-signal-sources-compact-possible">
-              {t_i18n("{count, plural, other {+# possible}}", { count: folded.length })}
-            </span>
-          )}
+          <span className="min-w-0 truncate">{names}</span>
         </span>
       </Tip>
     );
   }
-  // A source not used on this path folds into one muted "+N not used here" while something else is listed, so the
-  // cell keeps to two lines (UX round 1 on #2454, B1: the default-off named sources wrapped a row to a third line).
-  const notUsed = (s: CtemSignalPathSource) => sourceState(s, connected) === "excluded";
-  const unused = shown.some((s) => !notUsed(s)) ? shown.filter(notUsed) : [];
-  const listed = unused.length > 0 ? shown.filter((s) => !notUsed(s)) : shown;
   return (
-    <span className={className ? `${className} flex min-w-0 flex-wrap items-center gap-x-3` : "flex min-w-0 flex-wrap items-center gap-x-3"}>
-      {listed.map((s) => (
-        <SourceItem key={s.key ?? `${s.provider}:${s.kind}`} source={s} connected={connected} />
+    <span className={cn("flex min-w-0 flex-wrap items-center gap-1", className)} data-testid="ctem-signal-sources-line">
+      {shown.map((s) => (
+        <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} />
       ))}
-      {unused.length > 0 && <UnusedSources sources={unused} />}
-      {folded.length > 0 && <PossibleSources sources={folded} />}
     </span>
   );
 }
@@ -276,8 +346,23 @@ export function SignalSourcesPanel() {
   const { isAdmin } = useAuth();
   const { data, isLoading, isError, refetch } = useCtemSignalPaths();
   const paths = data?.paths ?? [];
-  // The path whose sources the side panel shows (#1445): read from the live list so a save refreshes it.
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  // The path whose sources the side panel shows (#1445): read from the live list so a save refreshes it. It lives in
+  // the URL with the source opened in it (UX round 1 on #3041, B1), so a page left from a source comes back to it.
+  const [params, setParams] = useSearchParams();
+  const openPath = params.get(OPEN_PATH_PARAM);
+  const openSource = params.get(OPEN_SOURCE_PARAM);
+  const setOpenPath = (pathId: string | null, sourceKey: string | null = null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (pathId) next.set(OPEN_PATH_PARAM, pathId);
+        else next.delete(OPEN_PATH_PARAM);
+        if (pathId && sourceKey) next.set(OPEN_SOURCE_PARAM, sourceKey);
+        else next.delete(OPEN_SOURCE_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   const opened = paths.find((p) => p.id === openPath) ?? null;
   // The platform sources an administrator turns on from the row's Set up (#2434).
   const { data: platform } = useCtemPlatformSources(isAdmin);
@@ -291,11 +376,17 @@ export function SignalSourcesPanel() {
   const connected = new Set([...connectedProviders(paths), ...platformSources.filter((s) => s.integration_connected).map((s) => s.provider)]);
   const lastSignal = (path: CtemSignalPath) =>
     path.last_signal_at ? formatShortDateTimeIntl(intl, path.last_signal_at) : t_i18n("None");
+  // The integrations each listener XTM One does not provision runs on, named in its chip's tooltip (#2736).
+  // A reader whose integrations read fails or answers no list still sees every chip (#2736).
+  const { data: integrationList } = useIntegrations();
+  const integrations = Array.isArray(integrationList) ? integrationList : [];
+  const sourcesOn = (path: CtemSignalPath) =>
+    (path.sources ?? []).filter((s) => sourceDisplayState(s, connected, platformSources) === "bound").length;
 
   const columns: DataTableColumn<CtemSignalPath>[] = [
     {
       key: "path",
-      header: "Trigger path",
+      header: "Signal type",
       sortValue: (path) => t_i18n(path.label),
       cell: (path) => (
         <span className="flex min-w-0 items-center gap-2.5">
@@ -304,13 +395,13 @@ export function SignalSourcesPanel() {
           </span>
           <span className="min-w-0">
             <span className="block truncate font-medium" data-testid="ctem-signal-sources-path-name">{t_i18n(path.label)}</span>
-            {/* Line 2: the description; below 4xl the sources and last signal step in here instead. */}
+            {/* Line 2: the description; below 8xl the sources (and below 4xl the last signal) step in here instead. */}
             {path.description && (
-              <span className="hidden truncate content-caption text-default-secondary @4xl:block">{t_i18n(path.description)}</span>
+              <span className="hidden truncate content-caption text-default-secondary @min-[88rem]:block">{t_i18n(path.description)}</span>
             )}
-            <span className="flex min-w-0 items-center gap-3 whitespace-nowrap content-caption text-default-secondary @4xl:hidden">
-              <SourceList path={path} connected={connected} compact />
-              {path.last_signal_at && <span className="shrink-0">{lastSignal(path)}</span>}
+            <span className="flex min-w-0 items-center gap-3 whitespace-nowrap content-caption text-default-secondary @min-[88rem]:hidden">
+              <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} compact />
+              {path.last_signal_at && <span className="shrink-0 @4xl:hidden">{lastSignal(path)}</span>}
             </span>
           </span>
         </span>
@@ -319,10 +410,41 @@ export function SignalSourcesPanel() {
     {
       key: "sources",
       header: "Sources",
-      hideBelow: "4xl",
+      // Wide enough for the widest path (four chips) on two lines, a vertical scrollbar included; below the 8xl
+      // container width that would starve the Signal type, so the sources step into its line 2 (UX round 2 on #2741, B1).
+      hideBelow: "8xl",
+      width: SOURCES_COLUMN_WIDTH,
       hideable: true,
-      interactive: true,
-      cell: (path) => <SourceList path={path} connected={connected} />,
+      // Not interactive (#2736): a click anywhere on the chips opens the path's sources like the rest of the row.
+      cell: (path) => <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} />,
+    },
+    {
+      // Sources on, of every source of the path (#2736): the chips on the row and this count always agree; the
+      // sources whose provider has no integration here are named in its tooltip.
+      key: "sources_on",
+      header: "Sources on",
+      align: "right",
+      width: 120,
+      hideable: true,
+      sortValue: (path) => sourcesOn(path),
+      cell: (path) => {
+        const label = t_i18n("{enabled} of {available}", { enabled: exactCount(sourcesOn(path)), available: exactCount(path.sources?.length ?? 0) });
+        const missing = (path.sources ?? []).filter((s) => sourceDisplayState(s, connected, platformSources) === "not_connected");
+        if (missing.length === 0) {
+          return (
+            <span className="tabular-nums" data-testid="ctem-signal-sources-on-count">
+              {label}
+            </span>
+          );
+        }
+        const names = [...new Set(missing.map((s) => providerName(s.provider)))].join(", ");
+        return (
+          <OnCountCell
+            label={label}
+            tip={t_i18n("{count, plural, other {# not connected: {names}}}", { count: missing.length, names })}
+          />
+        );
+      },
     },
     {
       key: "status",
@@ -338,8 +460,9 @@ export function SignalSourcesPanel() {
       key: "count_30d",
       header: "Signals (30 days)",
       align: "right",
-      width: 136,
-      interactive: true,
+      // Wide enough for the header and its sort mark at 1728; the rest goes to the Sources chips (UX round 1 on #2741, B1).
+      width: 152,
+      // Not interactive (#2736): the count opens the path's sources like the rest of the row; its tooltip stays.
       hideable: true,
       sortValue: (path) => path.count_30d ?? 0,
       cell: (path) => {
@@ -347,7 +470,16 @@ export function SignalSourcesPanel() {
           .map((s) => `${t_i18n(SIGNAL_STATE_LABEL[s])} ${exactCount(path.counts?.[s] ?? 0)}`)
           .join(", ");
         const n30 = path.count_30d ?? 0;
-        return <CountCell tip={byState} title={exactCount(n30)} label={count(n30)} />;
+        const cell = <CountCell tip={byState} title={exactCount(n30)} label={count(n30)} />;
+        // A path that is on with 0 signals says why beside its count (#2642).
+        if (!path.silent_reason) return cell;
+        const why = silentReasonText(path.silent_reason, t_i18n, (iso) => formatShortDateTimeIntl(intl, iso));
+        return (
+          <span className="inline-flex items-center justify-end gap-1.5">
+            <SilentReasonMark text={why} />
+            {cell}
+          </span>
+        );
       },
     },
     {
@@ -357,14 +489,24 @@ export function SignalSourcesPanel() {
       hideable: true,
       width: 152,
       sortValue: (path) => path.last_signal_at ?? "",
-      cell: (path) => <span className={path.last_signal_at ? undefined : "text-default-secondary"}>{lastSignal(path)}</span>,
+      cell: (path) => {
+        // Why an empty outside path raised nothing (#2634): the reason its pass gives, worded here, on the empty cell.
+        const reason = !path.last_signal_at
+          ? quietReasonText(path.quiet_reason, t_i18n, (iso) => formatShortDateTimeIntl(intl, iso))
+          : undefined;
+        return reason ? (
+          <QuietReasonCell reason={reason} label={lastSignal(path)} />
+        ) : (
+          <span className={path.last_signal_at ? undefined : "text-default-secondary"}>{lastSignal(path)}</span>
+        );
+      },
     },
     {
       key: "action",
       header: "Actions",
       align: "right",
       width: 160,
-      interactive: true,
+      // Not interactive (#2736): the empty part of the cell opens the row; each button stops its own click.
       cell: (path) => {
         // An enabled path has nothing to switch on; a partly enabled one offers its source that is off.
         const target = pathStatus(path) === "enabled" ? null : connectTarget(path);
@@ -375,12 +517,12 @@ export function SignalSourcesPanel() {
         return (
           <span className="inline-flex items-center justify-end gap-1">
             {setUp && (
-              <Button variant="secondary" size="sm" onClick={() => setEnabling(setUp)} data-testid="ctem-signal-sources-set-up">
+              <Button variant="secondary" size="sm" onClick={(event) => { event.stopPropagation(); setEnabling(setUp); }} data-testid="ctem-signal-sources-set-up">
                 {t_i18n("Set up")}
               </Button>
             )}
             {actionable && !setUp && !(isProvisioned(target) && connected.has(target.provider)) && (
-              <Button variant="secondary" size="sm" onClick={() => navigate(connectHref(target))} data-testid="ctem-signal-sources-connect">
+              <Button variant="secondary" size="sm" onClick={(event) => { event.stopPropagation(); navigate(connectHref(target)); }} data-testid="ctem-signal-sources-connect">
                 {target.off ? t_i18n("Turn on") : t_i18n("Connect")}
               </Button>
             )}
@@ -389,7 +531,10 @@ export function SignalSourcesPanel() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => navigate(signalsHref({ path: path.id }))}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate(signalsHref({ path: path.id }));
+                }}
                 title={exactCount(path.total)}
                 data-testid="ctem-signal-sources-path-open"
               >
@@ -403,7 +548,8 @@ export function SignalSourcesPanel() {
   ];
 
   return (
-    <div data-testid="ctem-signal-sources">
+    <div className="@container" data-testid="ctem-signal-sources">
+      <ChipLegend />
       <DataTable
         rows={paths}
         columns={columns}
@@ -415,7 +561,7 @@ export function SignalSourcesPanel() {
         searchFields={(path) => [
           t_i18n(path.label),
           path.description ? t_i18n(path.description) : null,
-          ...(path.sources ?? []).map((s) => CTEM_PRODUCT_INFO[s.provider]?.name ?? INTEGRATION_PROVIDER_NAMES[s.provider] ?? s.provider),
+          ...(path.sources ?? []).map((s) => sourceShortName(s, path.id, providerName, t_i18n)),
         ]}
         filters={[
           {
@@ -462,7 +608,14 @@ export function SignalSourcesPanel() {
         emptyLabel={t_i18n("No trigger path is known yet.")}
         rowTestId="ctem-signal-sources-path"
       />
-      <SignalPathSourcesSheet path={opened} paths={paths} connected={connected} onClose={() => setOpenPath(null)} />
+      <SignalPathSourcesSheet
+        path={opened}
+        paths={paths}
+        connected={connected}
+        initialSource={openSource}
+        onClose={() => setOpenPath(null)}
+        onOpenPath={(pathId) => setOpenPath(pathId)}
+      />
       <PlatformSourceEnableDialog
         source={enabling}
         label={

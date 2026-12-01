@@ -62,7 +62,7 @@ def reads(monkeypatch):
         calls.append(user_id)
         return view_of.ViewerView(open_ids={f"signal:{len(calls)}"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
@@ -103,7 +103,7 @@ async def test_forget_view_still_drops_the_callers_view_after_a_bump(redis, read
 @pytest.fixture
 def revalidations(monkeypatch):
     started: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g: started.append((u, v, g)))
+    monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: started.append((u, v, g)))
     return started
 
 
@@ -117,11 +117,14 @@ def judged(monkeypatch):
         issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, unavailable={"openaev:b"})
 
-    async def signal_members(db, user_id):
+    async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
-    async def source_signal_members(db, seen):
+    async def source_signal_members(db: Any, seen: Any, **_kw: Any) -> set[str]:
         return set()
+
+    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+        return []  # a signal member the cached view lacks is read fresh (#2839): none readable here
 
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         calls.append(f"case:{user_id}")
@@ -130,6 +133,7 @@ def judged(monkeypatch):
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
     monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)
     monkeypatch.setattr(view_of, "source_signal_members", source_signal_members)
     return calls
@@ -197,7 +201,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         return view_of.ViewerView(missing=["openaev"], reasons={"openaev": "timeout"})
 
-    async def none(db: Any, *a: Any) -> set[str]:
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
@@ -233,6 +237,60 @@ async def test_a_case_read_never_waits_for_a_background_build(
 
 
 @pytest.mark.asyncio
+async def test_a_restricted_member_the_older_view_judged_answers_from_it(
+    redis: Any, monkeypatch: pytest.MonkeyPatch, revalidations: list[Any]
+) -> None:
+    """#3164: a member refused to the viewer is judged, so the case read takes the older view."""
+    calls: list[str] = []
+
+    async def read_view(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
+        calls.append(user_id)
+        issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+        return view_of.ViewerView(issues={"opencti:a": issue}, judged={"opencti:a", "opencti:hidden"})
+
+    async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
+        calls.append(f"case:{user_id}")
+        return view_of.ViewerView()
+
+    async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
+        return set()
+
+    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr(view_of, "signal_members", none)
+    monkeypatch.setattr(view_of, "source_signal_members", none)
+    await view_of.viewer_view(None, "u-1", "cyber")
+    await view_of.forget_all_views("cyber")
+    phases = view_of.start_timing()
+    view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:hidden"])
+    assert calls == ["u-1"] and "cache-stale" in phases
+    # Still Restricted: the older view never shows what it refused.
+    assert view.sees("opencti:a") and not view.sees("opencti:hidden")
+    # A member it never judged still waits for a read of this case.
+    await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:new"])
+    assert calls == ["u-1", "case:u-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_case_view_is_kept_for_the_next_read_of_the_same_case(
+    redis: Any, judged: list[str], revalidations: list[Any]
+) -> None:
+    """#3164: while the whole view builds, the second read of a case answers the scoped view kept."""
+    members = ["opencti:a", "openaev:hidden"]
+    first = await view_of.viewer_view(None, "u-1", "cyber", members=members)
+    phases = view_of.start_timing()
+    again = await view_of.viewer_view(None, "u-1", "cyber", members=list(reversed(members)))
+    assert judged == ["case:u-1"] and "cache-case-hit" in phases
+    assert again.sees("opencti:a") and not again.sees("openaev:hidden") and again.issues.keys() == first.issues.keys()
+    # Another case, another viewer or another generation never takes it.
+    await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"])
+    await view_of.viewer_view(None, "u-2", "cyber", members=members)
+    await view_of.forget_all_views("cyber")
+    await view_of.viewer_view(None, "u-1", "cyber", members=members)
+    assert judged == ["case:u-1", "case:u-1", "case:u-2", "case:u-1"]
+
+
+@pytest.mark.asyncio
 async def test_a_list_read_after_a_bump_answers_the_older_view_and_rebuilds_in_background(
     redis: Any, judged: list[str], revalidations: list[Any]
 ) -> None:
@@ -256,7 +314,7 @@ async def test_a_list_read_with_no_view_waits_briefly_then_says_it_is_rebuilding
 
     tasks: list[asyncio.Task[None]] = []
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         tasks.append(asyncio.create_task(slow()))
         return tasks[-1]
 
@@ -288,7 +346,7 @@ def test_a_list_read_gives_up_waiting_for_the_build_within_two_seconds() -> None
 async def test_a_list_read_with_no_view_answers_the_build_that_finished_in_the_wait(
     redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[Any]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[Any]:
         client = redis
         return asyncio.create_task(view_of._build_view(None, client, user_id, vertical, generation))
 
@@ -308,7 +366,7 @@ async def test_a_list_read_answers_the_view_another_pod_writes_during_the_wait(
     async def nothing() -> None:
         return None
 
-    def revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None]:
+    def revalidate(user_id: str, vertical: str, generation: str, **_kw: Any) -> asyncio.Task[None]:
         return asyncio.create_task(nothing())
 
     async def other_pod() -> None:

@@ -340,6 +340,11 @@ export function isNotFoundError(error: unknown): boolean {
   return (error as { status?: number } | null)?.status === 404;
 }
 
+/** Was this a 403, a read the server refused (never the licence wall, thrown as BackendUnavailableError)? */
+export function isForbiddenError(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 403;
+}
+
 /**
  * Query options for endpoints whose 404 is an ordinary answer (see
  * `isNotFoundError` above): no retry, and only non-404 failures reach the

@@ -722,12 +722,15 @@ CTI_SKILLS: list[dict] = [
         "slug": "cti-vulnerability-intelligence",
         "name": "Vulnerability Intelligence",
         "description": (
-            "Prioritise CVEs beyond CVSS: EPSS, CISA KEV, weaponisation stages and "
-            "exposure combined into a P1-P5 patch-now-versus-later matrix, with a "
-            "four-step evidence workflow (core CVE data, exploitation and "
-            "weaponisation, exposure, decision) and a vulnerability assessment "
-            "template. Load when asked whether a CVE is exploited, which "
-            "vulnerabilities to patch first, or to rank a list of CVEs."
+            "Prioritise CVEs beyond CVSS: the CISA SSVC decision (Act, Attend, "
+            "Track*, Track, from OpenCTI's SSVC values or derived) sets the tier, "
+            "then CISA KEV, EPSS, CVSS, weaponisation stages and exposure order "
+            "it, in a P1-P5 patch-now-versus-later matrix, with a four-step "
+            "evidence workflow (SSVC and core CVE data, exploitation and "
+            "weaponisation, exposure, decision), a recurring top-vulnerabilities "
+            "report recipe and a vulnerability assessment template. Load when "
+            "asked whether a CVE is exploited, which vulnerabilities to patch "
+            "first, to rank a list of CVEs, or for a weekly vulnerability report."
         ),
         "compatibility": "Uses Vulnerability Intelligence (NVD/EPSS/KEV), VulnCheck, GreyNoise, CrowdSec, Feedly, Flashpoint, Recorded Future, Intel 471, Cybersixgill, GTI, OpenCTI, MISP, Defender, CrowdStrike and Shodan integrations when connected; works with web search alone in reduced mode.",
         "content": "cti-vulnerability-intelligence",

@@ -175,6 +175,7 @@ class ExtractorSampleResultResponse(BaseModel):
 
 from app.api.v1.schemas.column_limits import column_length_validator, lone_surrogate_validator
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
+from app.services.evaluation.settings import PENALTY_FACTOR_MAX, SubScoreWeights
 from app.services.evaluation_placebo import PlaceboConfig, placebo_mode_error
 
 _EVALUATION_COLUMN_FIELDS = ("name", "execution_mode", "run_mode", "evaluator_model", "quality_source")
@@ -183,6 +184,11 @@ _EVALUATION_COLUMN_FIELDS = ("name", "execution_mode", "run_mode", "evaluator_mo
 #: any other string.
 EvaluationExecutionMode = Literal["llm_only", "full_loop"]
 EVALUATION_EXECUTION_MODES: tuple[str, ...] = ("llm_only", "full_loop")
+
+#: How an evaluation launches its runs: all at once or one at a time. Create,
+#: update and import refuse any other string, which would run in parallel.
+EvaluationRunMode = Literal["parallel", "sequential"]
+EVALUATION_RUN_MODES: tuple[str, ...] = ("parallel", "sequential")
 
 # Cap shared by both bulk-selection endpoints. ``trigger-from-runs`` and
 # ``rescore-from-runs`` build an ``IN (...)`` over the whole list, and the rescore
@@ -242,15 +248,16 @@ class CreateEvaluationRequest(BaseModel):
             "Off by default: nobody can approve during an evaluation."
         ),
     )
-    run_mode: str = "parallel"
+    run_mode: EvaluationRunMode = "parallel"
     evaluator_model: str | None = None
     evaluator_prompt: str | None = None
     evaluation_instructions: str | None = None
     performance_tolerance: float = Field(5.0, ge=0.0)
     quality_weight: float | None = _retired_quality_weight()
-    sub_score_weights: dict[str, float] | None = None
+    sub_score_weights: SubScoreWeights | None = None
     quality_source: str = "judge"
-    penalty_factor: float = 0.5
+    # The scoring card's bounds: a negative factor would reward inconsistency.
+    penalty_factor: float = Field(0.5, ge=0.0, le=PENALTY_FACTOR_MAX)
     timeout_seconds: int = Field(3600, ge=60)
     # Per-evaluation judge response budget.
     judge_max_tokens: int = Field(8192, ge=256, le=131072)
@@ -312,15 +319,15 @@ class UpdateEvaluationRequest(BaseModel):
     execution_mode: EvaluationExecutionMode | None = None
     apply_prompt_guards: bool | None = None
     require_tool_approval: bool | None = None
-    run_mode: str | None = None
+    run_mode: EvaluationRunMode | None = None
     evaluator_model: str | None = None
     evaluator_prompt: str | None = None
     evaluation_instructions: str | None = None
     performance_tolerance: float | None = Field(None, ge=0.0)
     quality_weight: float | None = _retired_quality_weight()
-    sub_score_weights: dict[str, float] | None = None
+    sub_score_weights: SubScoreWeights | None = None
     quality_source: str | None = None
-    penalty_factor: float | None = None
+    penalty_factor: float | None = Field(None, ge=0.0, le=PENALTY_FACTOR_MAX)
     timeout_seconds: int | None = Field(None, ge=60)
     judge_max_tokens: int | None = Field(None, ge=256, le=131072)
     enabled: bool | None = None
@@ -392,6 +399,91 @@ class EvaluationFlowSummary(BaseModel):
     is_baseline: bool = False
 
 
+class EvaluationExternalSubjectSummary(BaseModel):
+    """An external subject of the evaluation (#2508): a bare model it defines itself."""
+
+    id: str
+    kind: str
+    name: str
+    system_prompt: str | None = None
+    temperature: float | None = None
+    tags: dict | None = None
+    is_baseline: bool = False
+
+
+class CreateExternalSubjectRequest(BaseModel):
+    """An external subject (#2508): a bare model (the entry's prompt and files
+    handed to a model, nothing else) or imported answers (collected outside the
+    platform and imported by hand, never run).
+
+    A bare model's ``system_prompt`` and ``temperature`` shape every answer and
+    are fixed at creation: a different setup is a new subject. Imported answers
+    take neither.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["bare_model", "imported_answers"] = "bare_model"
+    name: str = Field(..., min_length=1, max_length=200)
+    # Blank or absent: no system message, as a person typing in a chat.
+    system_prompt: str | None = Field(None, max_length=100_000)
+    # Absent: the vendors' default, 1.0.
+    temperature: float | None = Field(None, ge=0.0, le=2.0)
+
+    @model_validator(mode="after")
+    def _imported_answers_take_no_setup(self) -> "CreateExternalSubjectRequest":
+        if self.kind == "imported_answers" and (
+            (self.system_prompt and self.system_prompt.strip()) or self.temperature is not None
+        ):
+            raise ValueError("Imported answers take no system prompt or temperature: nothing runs them")
+        return self
+
+
+class AnswerSheetFile(BaseModel):
+    id: str
+    filename: str
+
+
+class AnswerSheetEntry(BaseModel):
+    """One entry an import can answer, named by its dataset and position."""
+
+    dataset_id: str
+    dataset_name: str
+    position: int
+    description: str | None = None
+    input_prompt: str
+    files: list[AnswerSheetFile] = []
+
+
+class ImportedAnswerItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    dataset_id: str
+    position: int = Field(..., ge=0)
+    answer: str = Field(..., max_length=1_000_000)
+
+
+class ImportAnswersRequest(BaseModel):
+    """Answers collected outside the platform (#2508), one per entry answered.
+
+    ``label`` says where they come from (``ChatGPT app, GPT-5``): the run's
+    model column shows it.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    label: str = Field(..., min_length=1, max_length=100)
+    answers: list[ImportedAnswerItem] = Field(..., min_length=1, max_length=10_000)
+
+
+class UpdateExternalSubjectRequest(BaseModel):
+    """Rename an external subject; what shapes its answers never changes."""
+
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(..., min_length=1, max_length=200)
+
+
 class EvaluationFamilyConflict(BaseModel):
     """A linked dataset whose family no longer matches the evaluation after an update
     changed the evaluation's family."""
@@ -442,6 +534,8 @@ class EvaluationResponse(BaseModel):
     agents: list[EvaluationAgentSummary] = []
     # Flow subjects (#8257): never in ``agent_ids`` or ``agents``.
     flows: list[EvaluationFlowSummary] = []
+    # External subjects (#2508), bare models: never in ``agent_ids`` or ``agents``.
+    external_subjects: list[EvaluationExternalSubjectSummary] = []
     entry_count: int = 0
     dataset_count: int = 0
     has_active_runs: bool = False
@@ -490,10 +584,12 @@ class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str
     evaluation_name: str = ""
-    # The subject (#8257): an agent (``agent_id``) or a flow (``flow_id``).
-    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name either one.
+    # The subject (#8257, #2508): an agent (``agent_id``), a flow (``flow_id``)
+    # or an external subject (``external_subject_id``, a bare model).
+    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name any of them.
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     subject_kind: str = "agent"
     agent_name: str = ""
     agent_slug: str = ""
@@ -740,6 +836,7 @@ class CorrelationPoint(BaseModel):
     run_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     x: float
     y: float
@@ -861,6 +958,12 @@ class PlaceboComparisonResponse(BaseModel):
 
 
 class TriggerEvaluationFromRunsRequest(BaseModel):
+    run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
+
+
+class ResumeEvaluationRunsRequest(BaseModel):
+    """The failed runs to finish: each keeps its results and runs only the entries left without one."""
+
     run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
 
 
@@ -1204,14 +1307,17 @@ class RunTagsResponse(BaseModel):
 
 
 class SetBaselineRequest(BaseModel):
-    """Designate (or clear, when ``agent_id`` is null) the baseline agent."""
+    """Designate the baseline subject: an agent (``agent_id``) or an external
+    subject (``external_subject_id``, #2508), at most one; neither clears it."""
 
     agent_id: str | None = None
+    external_subject_id: str | None = None
 
 
 class BaselineResponse(BaseModel):
     evaluation_id: str
     baseline_agent_id: str | None = None
+    baseline_external_subject_id: str | None = None
 
 
 class SetAgentTagsRequest(BaseModel):
@@ -1268,6 +1374,7 @@ class RunSearchResultItem(BaseModel):
     evaluation_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     status: str
     score: float | None = None

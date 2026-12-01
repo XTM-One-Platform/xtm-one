@@ -32,6 +32,15 @@ its own - the stem - which the mix takes as one input
   (:class:`StitchError`), never cut or crossfaded into it.
 * **No click.** Every segment edge fades over :data:`EDGE_FADE_SECONDS`, a
   raised cosine.
+* **Its own words alone** (#3088). A segment carrying its narration's text
+  and the words its voice check heard in it is kept from its first word to
+  its last plus its release (``narration_tail.kept_span``), silent outside,
+  faded equal-power there (``narration_tail.shape``): a leaked onset of the
+  next sentence, a breath or a hiss after it is never placed. The segment
+  keeps its length and its place, so its words keep their time; the take on
+  disk (the voice cache) is never changed. What is still heard past its last
+  word is kept on its placement (:attr:`Placement.tail`), a finding of the
+  render.
 * **Streamed.** The stem is written as it is built (32-bit float mono WAV),
   a segment at a time and the silence between them in blocks: memory follows
   the longest narration, never the video's length.
@@ -47,10 +56,12 @@ from __future__ import annotations
 import math
 import struct
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
+
+from app.services.video_studio import narration_tail
 
 #: The rate of the mix, and so of the stem (``encoder`` mixes at 48 kHz).
 MIX_RATE = 48000
@@ -76,6 +87,10 @@ class Segment:
     scene_id: str
     path: str
     start: float
+    #: The narration as written and the words its voice check heard in the take (``(token, start, end)``, seconds
+    #: of the take): what keeps it to its own words. Neither: the whole take, faded (``edge_fades``).
+    text: str | None = None
+    words: tuple[tuple[str, float, float], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +102,13 @@ class Placement:
     #: The rate the segment came in, and whether it was resampled to the mix's.
     source_rate: int
     resampled: bool
+    #: The samples of the segment kept (``(first, end)`` from its own start, at the stem's rate); ``None``: all.
+    kept: tuple[int, int] | None = None
+    #: High-band bursts still heard after its last word (``narration_tail.Burst``, seconds of the stem).
+    tail: tuple[narration_tail.Burst, ...] = ()
+    #: What was kept of the take and what the gate heard after its last word (``narration_tail.Trim``, seconds of the
+    #: take at the stem's rate, #3106); ``None``: placed whole, its text unknown.
+    trim: narration_tail.Trim | None = None
 
     def seconds(self, rate: int = MIX_RATE) -> tuple[float, float]:
         return self.first / rate, self.end / rate
@@ -180,6 +202,35 @@ class _FloatWav:
         self._file.close()
 
 
+def _placed(
+    segment: Segment, samples: np.ndarray, rate: int
+) -> tuple[np.ndarray, tuple[int, int] | None, list[narration_tail.Burst], narration_tail.Trim | None]:
+    """*segment*'s *samples* (at *rate*) as placed: kept to its own words and faded when its text is known, with the
+    high-band bursts still heard past its last word (seconds of the segment) and what the trim kept and the gate
+    heard (:class:`narration_tail.Trim`); else faded whole."""
+    if not segment.text:
+        return edge_fades(samples, rate), None, [], None
+    kept = narration_tail.kept_span(samples, rate, segment.words, segment.text)
+    placed = narration_tail.shape(samples, rate, kept)
+    # The gate listens past the word's kept release (its unvoiced end included), never inside it.
+    word_end = narration_tail.last_word_end(samples, rate, segment.words, segment.text)
+    after = max(word_end + narration_tail.RELEASE_SECONDS, kept[1] / rate - narration_tail.FADE_OUT_SECONDS)
+    until = min(len(placed) / rate, after + narration_tail.LISTEN_SECONDS)
+    tail = narration_tail.tail_bursts(placed, rate, after=after, until=until, speech=samples)
+    trim = narration_tail.trim_of(
+        samples,
+        rate,
+        kept,
+        words=segment.words,
+        word_end=word_end,
+        after=after,
+        until=until,
+        bursts=tail,
+        placed=placed,
+    )
+    return placed, (kept if kept != (0, len(samples)) else None), tail, trim
+
+
 def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate: int = MIX_RATE) -> Stem:
     """The voice stem of a video lasting *duration* seconds: each segment on its sample, faded, never overlapping.
 
@@ -196,7 +247,7 @@ def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate:
         for segment in ordered:
             samples, source_rate = read_segment(segment.path)
             resampled = source_rate != rate
-            placed = edge_fades(resample(samples, source_rate, rate), rate)
+            placed, kept, tail, trim = _placed(segment, resample(samples, source_rate, rate), rate)
             first = max(0, round(segment.start * rate))
             if first < cursor:
                 overlap = (cursor - first) / rate
@@ -208,7 +259,18 @@ def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate:
             out.silence(first - cursor)
             out.write(placed)
             cursor = first + len(placed)
-            placements.append(Placement(segment.scene_id, first, cursor, int(source_rate), resampled))
+            placements.append(
+                Placement(
+                    segment.scene_id,
+                    first,
+                    cursor,
+                    int(source_rate),
+                    resampled,
+                    kept,
+                    tuple(replace(b, start=b.start + first / rate, end=b.end + first / rate) for b in tail),
+                    trim,
+                )
+            )
             previous = segment.scene_id
         out.silence(total - cursor)
     finally:

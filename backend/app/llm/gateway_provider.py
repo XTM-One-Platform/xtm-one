@@ -30,6 +30,7 @@ failover wrapper keep working unchanged. Do not store per-user state here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -37,6 +38,7 @@ import time
 import uuid
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
@@ -46,9 +48,10 @@ import openai
 from app.core.utils import format_exception_message
 from app.core.xtm_auth import _normalize_url, issue_xtm_jwt
 from app.llm.anthropic_provider import build_cache_control
-from app.llm.base import ChatMessage
+from app.llm.base import ChatMessage, ModelRetirement
 from app.llm.decisions import DECISIONS_OPENAI
 from app.llm.elevenlabs_provider import PHONEME_MODELS, VOICES_TTL_SECONDS, account_voice, own_voices_first
+from app.llm.file_resolver import native_file_key
 from app.llm.identity import LLMCallerIdentity, resolve_llm_caller
 from app.llm.model_capabilities import is_claude_model, is_gemini_model
 from app.llm.music import (
@@ -88,8 +91,13 @@ _OWNER_LISTING_TIMEOUT = httpx.Timeout(5.0)
 _VOICES_TIMEOUT = httpx.Timeout(15.0)
 # The listing's default models are read again after this.
 _DEFAULTS_TTL_SECONDS = 300.0
-# The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391).
-_DEFAULT_TYPES = ("image", "speech", "chat", "embedding")
+# The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391),
+# and ``fallback``: a slot, not a type, so its entry must declare ``chat`` (XTM-One-Platform/ai-gateway#413).
+_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback")
+_SLOT_TYPES = {"fallback": "chat"}
+# Upstreams the gateway sends a PDF ``file`` part to natively; each is also a
+# ``file_resolver`` key. Bedrock is left out: its key admits Office files too.
+_NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
 
 # One composition is one request. The read outlasts the gateway's own 10 minute
 # upstream wait, so its answer (a refusal included) arrives before the client
@@ -117,6 +125,10 @@ class GatewayModel(NamedTuple):
     id: str
     owner: str
     types: tuple[str, ...]
+    # Absent on an older gateway, or nothing announced: not deprecated (XTM-One-Platform/ai-gateway#424).
+    deprecated: bool = False
+    retires_at: str | None = None
+    replacement: str | None = None
 
 
 def parse_gateway_credential(raw: str) -> GatewayCredential:
@@ -263,6 +275,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     # The gateway's 10 MiB body cap is below some providers' (Anthropic: 32 MB);
     # a provider's own 413 arrives as a 502. Per-provider caps: ai-gateway#360.
     body_cap_error_code = "request_too_large"
+    reports_retirements = True
+    # That 10 MiB is the base64 body: PDFs keep under it with room for the rest.
+    max_native_pdf_bytes = 6 * 1024 * 1024
 
     def __init__(self, api_key: str, **kwargs):
         base, target, token = parse_gateway_credential(api_key)
@@ -298,9 +313,13 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # Image models the gateway declares it edits with (``"image_edit": true``, XTM-One-Platform/ai-gateway#358),
         # to whether it lists them taking a mask (``image_mask``, XTM-One-Platform/ai-gateway#369); None when unsaid.
         self._image_edit_masks: dict[str, bool | None] = {}
-        # Per type, the model the listing marks default, and until when that listing holds.
+        # Per type, the model the listing marks default, the models it retires, and until when that listing holds.
         self._listed_defaults: dict[str, str] = {}
+        self._listed_retirements: dict[str, ModelRetirement] = {}
         self._listed_defaults_until = 0.0
+        # The refresh in flight (:meth:`_read_stale_listing`), and whether any listing was read yet.
+        self._listing_refresh: asyncio.Task | None = None
+        self._listing_read = False
         # Per model: the ElevenLabs account's voices (``GET /v1/audio/voices``) and when they were read,
         # and a failed read's message until it is tried again.
         self._account_voices: dict[str, tuple[float, list[Voice]]] = {}
@@ -335,6 +354,10 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             return "anthropic"
         if is_gemini_model(model):
             return "gemini"
+        return await self._listed_upstream(model)
+
+    async def _listed_upstream(self, model: str) -> str | None:
+        """The pinned target, else the gateway's listed owner: where it routes *model*."""
         if self._target:
             return self._target
         try:
@@ -347,10 +370,19 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             return None
         return (owner or "").lower() or None
 
-    async def _build_messages(self, messages: list[ChatMessage], model: str) -> list[dict]:
-        oai_messages = await super()._build_messages(messages, model)
+    async def _file_provider_key(self, model: str) -> str:
+        # The gateway turns a ``file`` PDF part into each of these upstreams' own
+        # document form; the key also brings that upstream's caps. By routing, not
+        # by name: a Claude model may be served from Bedrock.
+        upstream = await self._listed_upstream(model)
+        if upstream in _NATIVE_PDF_UPSTREAMS:
+            return native_file_key(upstream, model)
+        return await super()._file_provider_key(model)
+
+    async def _build_messages(self, messages: list[ChatMessage], model: str) -> tuple[list[dict], int]:
+        oai_messages, pdf_tokens = await super()._build_messages(messages, model)
         if await self._upstream_of(model) != "gemini":
-            return oai_messages
+            return oai_messages, pdf_tokens
         # Gemini answers a call by tool name. Without it the gateway uses the call
         # id, which restarts at ``call_0`` every response: read the turn's own calls.
         names: dict = {}
@@ -361,7 +393,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             elif message.get("role") == "tool" and (name := names.get(message.get("tool_call_id"))):
                 message = {**message, "name": name}
             out.append(message)
-        return out
+        return out, pdf_tokens
 
     async def _models_with_meta(self, client: openai.AsyncOpenAI | None = None) -> list[GatewayModel]:
         """Every gateway model with its upstream owner (``owned_by``) and types (:func:`_types_of`)."""
@@ -388,27 +420,56 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             if isinstance(default_for, list):
                 declared = declared_model_types(getattr(m, "types", None), getattr(m, "type", None))
                 for t in _DEFAULT_TYPES:
-                    if t in default_for and t in declared:
+                    if t in default_for and _SLOT_TYPES.get(t, t) in declared:
                         defaults.setdefault(t, m.id)
-            out.append(GatewayModel(m.id, owner, _types_of(m)))
+            out.append(_listed_model(m, owner))
         self._listed_defaults = defaults
+        self._listed_retirements = {
+            m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
+        }
         self._image_edit_masks = edit_masks
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
+        self._listing_read = True
         return out
 
     async def marked_default_model(self, kind: str) -> str | None:
-        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``).
+        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``, ``fallback``).
 
-        Read from a listing at most :data:`_DEFAULTS_TTL_SECONDS` old. While one is read, or after one
-        failed, the last defaults read answer: one listing at a time, retried after the miss TTL.
+        Read from a listing at most :data:`_DEFAULTS_TTL_SECONDS` old (:meth:`_read_stale_listing`).
         """
-        if self._listed_defaults_until <= time.monotonic():
-            self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
-            try:
-                await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
-            except RuntimeError as exc:
-                logger.warning("Gateway default models not read: %s", format_exception_message(exc))
+        await self._read_stale_listing()
         return self._listed_defaults.get(kind)
+
+    async def model_retirements(self) -> dict[str, ModelRetirement]:
+        """The models the listing marks ``deprecated``, read like :meth:`marked_default_model`."""
+        await self._read_stale_listing()
+        return dict(self._listed_retirements)
+
+    async def _read_stale_listing(self) -> None:
+        """List the models again once the last listing is stale.
+
+        While one is read, or after one failed, the last listing answers: one at a time, retried
+        after the miss TTL. Only before any listing was read does a caller wait for one in flight.
+        The refresh is a task, shielded: a caller giving up on its own deadline never cancels it.
+        """
+        refresh = self._listing_refresh
+        if refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
+            refresh = self._listing_refresh = asyncio.create_task(self._refresh_listing())
+        elif refresh is None or self._listing_read:
+            return
+        await asyncio.shield(refresh)
+
+    async def _refresh_listing(self) -> None:
+        try:
+            await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
+        except RuntimeError as exc:
+            logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
+        except Exception:
+            # Nobody may be awaiting it: a bug is logged with its traceback, never left on the task.
+            logger.exception("Gateway model listing could not be read")
+        finally:
+            self._listing_refresh = None
 
     async def list_models(self) -> list[str]:
         """Chat models only (the reasoning picker + chat routing)."""
@@ -835,6 +896,26 @@ def _wait_words(seconds: float) -> str:
     if not hours:
         return f"{minutes} min"
     return f"{hours} h {rest} min" if rest else f"{hours} h"
+
+
+def _listed_model(entry: Any, owner: str) -> GatewayModel:
+    """A ``/v1/models`` entry; a lifecycle field of the wrong shape is dropped, never an error."""
+    try:
+        when = datetime.fromisoformat(getattr(entry, "retires_at", None))
+        # Normalised to RFC 3339 UTC: ``fromisoformat`` takes forms a browser's ``Date`` does not.
+        when = when if when.tzinfo else when.replace(tzinfo=UTC)
+        retires_at = when.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    except (TypeError, ValueError, OverflowError):
+        retires_at = None
+    replacement = getattr(entry, "replacement", None)
+    return GatewayModel(
+        entry.id,
+        owner,
+        _types_of(entry),
+        deprecated=getattr(entry, "deprecated", None) is True,
+        retires_at=retires_at,
+        replacement=replacement if isinstance(replacement, str) and replacement.strip() else None,
+    )
 
 
 def _types_of(entry: Any) -> tuple[str, ...]:

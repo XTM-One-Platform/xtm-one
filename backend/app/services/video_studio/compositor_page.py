@@ -109,6 +109,11 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 14px; padding: 0 18px;
   background: var(--chrome); border-bottom: 1px solid rgba(255,255,255,.06); }
 .dots { display: flex; gap: 8px; }
+.tabstrip { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-end; gap: 4px; padding: 0 18px 0 96px;
+  background: var(--chrome); overflow: hidden; }
+.tabstrip span { flex: 0 1 220px; min-width: 0; height: 30px; padding: 0 14px; display: flex; align-items: center; border-radius: 8px 8px 0 0;
+  color: var(--muted); font: 500 14px var(--body-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabstrip span.on { background: var(--chrome-field); color: inherit; }
 .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
 .url { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0 auto; max-width: 62%; height: 28px; padding: 0 14px;
   border-radius: 8px; background: var(--chrome-field); color: var(--muted); font: 500 15px var(--body-font); white-space: nowrap; overflow: hidden; }
@@ -1447,6 +1452,8 @@ function windowBox(sc, frame, room, barH, ar) {
   return box;
 }
 
+//: The height of the tab strip a take across browser tabs draws above its address bar (#2856).
+const TAB_STRIP_H = 36;
 function buildRecording(layer, sc) {
   const update = buildBackground(layer, S.doc.theme.background_style, sc.start);
   const frame = sc.frame || { style: 'window', url_bar: true, padding: 0.02, radius: 18, shadow: true };
@@ -1463,7 +1470,8 @@ function buildRecording(layer, sc) {
     const scale = Math.max(W / sc.css_w, H / sc.css_h);
     vpW = sc.css_w * scale; vpH = sc.css_h * scale; winW = vpW; winH = vpH; winX = (W - vpW) / 2; winY = (H - vpH) / 2;
   } else if (frame.style === 'window') {
-    barH = frame.url_bar ? 52 : 0;
+    // A take across browser tabs draws their strip above the address bar (#2856); one tab: the bar as it was.
+    barH = frame.url_bar ? 52 + (sc.tabs && sc.tabs.length ? TAB_STRIP_H : 0) : 0;
     [winX, winY, winW, winH, vpW, vpH] = windowBox(sc, frame, room, barH, ar);
     win.style.borderRadius = frame.radius + 'px';
   } else {
@@ -1472,9 +1480,11 @@ function buildRecording(layer, sc) {
     vpW = sc.css_w * scale; vpH = sc.css_h * scale; winW = vpW; winH = vpH; winX = (W - vpW) / 2; winY = (H - vpH) / 2;
   }
   Object.assign(win.style, { left: winX + 'px', top: winY + 'px', width: winW + 'px', height: winH + 'px' });
-  let urlText = null;
+  let urlText = null, strip = null;
   if (barH) {
-    const bar = el('div', 'bar', win); bar.style.height = barH + 'px';
+    const stripH = sc.tabs && sc.tabs.length ? TAB_STRIP_H : 0;
+    if (stripH) { strip = el('div', 'tabstrip', win); strip.style.height = stripH + 'px'; }
+    const bar = el('div', 'bar', win); bar.style.height = (barH - stripH) + 'px'; bar.style.top = stripH + 'px';
     const dots = el('div', 'dots', bar);
     for (const c of ['#ff5f57', '#febc2e', '#28c840']) { const d = el('i', '', dots); d.style.background = c; }
     const url = el('div', 'url', bar);
@@ -1501,7 +1511,7 @@ function buildRecording(layer, sc) {
       return [c.tx + c.z * X, c.ty + c.z * Y];
     },
   };
-  let lastUrl = null;
+  let lastUrl = null, lastTabs = null;
   const held = driftSpan(sc);
   return (t) => {
     update(t);
@@ -1522,6 +1532,18 @@ function buildRecording(layer, sc) {
     if (z * winH >= H) ty = clamp(ty, H - z * (winY + winH), -z * winY);
     cam.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
     const c = { tx, ty, z };
+    if (strip) {
+      let tabs = null;
+      for (const entry of sc.tabs) if (entry[0] <= t) tabs = entry;
+      const key = tabs ? JSON.stringify(tabs.slice(1)) : '';
+      if (key !== lastTabs) {
+        lastTabs = key;
+        strip.textContent = '';
+        (tabs ? tabs[1] : []).forEach((title, i) => {
+          const tab = el('span', i === tabs[2] ? 'on' : '', strip); tab.textContent = title;
+        });
+      }
+    }
     if (urlText) {
       let current = '';
       for (const u of sc.urls || []) if (u[0] <= t) current = u[1];

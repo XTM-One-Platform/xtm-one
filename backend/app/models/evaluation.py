@@ -9,14 +9,19 @@ the agent, and scores the output via an LLM judge.
 
 Entity hierarchy:
     Evaluation
-      ├── EvaluationAgent (join table → Agent, or → Flow: the evaluation's subjects)
+      ├── EvaluationAgent (join table → Agent, → Flow or → EvaluationExternalSubject:
+      │                    the evaluation's subjects)
+      ├── EvaluationExternalSubject (a bare model the evaluation defines)
       ├── EvaluationDataset (join table → Dataset → DatasetEntry)
-      └── EvaluationRun (one per agent × model, one per flow)
+      └── EvaluationRun (one per agent × model, one per flow, one per bare model × model)
               └── EvaluationResult (one per dataset entry)
 
-A subject is an agent or a flow (#8257): exactly one of ``agent_id`` and
-``flow_id`` is set on a link and on a run (``ck_*_one_subject``). A flow runs
-once per launch on ``MODEL_INDEPENDENT``, its models being per node.
+A subject is an agent, a flow (#8257) or an external subject (#2508): exactly
+one of ``agent_id``, ``flow_id`` and ``external_subject_id`` is set on a link
+and on a run (``ck_*_one_subject``). A flow runs once per launch on
+``MODEL_INDEPENDENT``, its models being per node. An external subject is
+defined by the evaluation itself (``EvaluationExternalSubject``): a bare model
+runs once per model of the evaluation, outside the agent harness.
 """
 
 import uuid
@@ -161,9 +166,7 @@ class Evaluation(Base):
 
     # Overall Performance's shared victory zone, in % of the best value:
     # runs inside it tie at 100, the rest scale linearly to 0 at the worst. Every
-    # performance metric uses it; quality metrics, absolute, never do. The server
-    # default covers a replica still writing only ``speed_tolerance`` during a
-    # rolling deploy.
+    # performance metric uses it; quality metrics, absolute, never do.
     performance_tolerance: Mapped[float] = mapped_column(
         Float, nullable=False, default=5.0, server_default=sa.text("5.0")
     )
@@ -256,10 +259,22 @@ class Evaluation(Base):
 
 SUBJECT_AGENT = "agent"
 SUBJECT_FLOW = "flow"
+SUBJECT_EXTERNAL = "external"
+
+# Exactly one subject on a link and on a run.
+SUBJECT_CHECK = "num_nonnulls(agent_id, flow_id, external_subject_id) = 1"
+
+# What an external subject is (#2508): a provider model called once per entry
+# with the entry alone, outside the agent harness; or answers produced outside
+# the platform (a vendor's chat application) and imported by hand, never run.
+EXTERNAL_KIND_BARE_MODEL = "bare_model"
+EXTERNAL_KIND_IMPORTED_ANSWERS = "imported_answers"
+EXTERNAL_SUBJECT_KINDS: tuple[str, ...] = (EXTERNAL_KIND_BARE_MODEL, EXTERNAL_KIND_IMPORTED_ANSWERS)
 
 
 class _Subject:
-    """An agent or a flow (#8257), read off ``agent_id`` / ``flow_id``.
+    """An agent, a flow (#8257) or an external subject (#2508), read off
+    ``agent_id`` / ``flow_id`` / ``external_subject_id``.
 
     Plain properties: the columns are declared on each model, never here, or
     the declarative mixin would map them a second time.
@@ -267,17 +282,61 @@ class _Subject:
 
     agent_id: uuid.UUID | None
     flow_id: uuid.UUID | None
+    external_subject_id: uuid.UUID | None
 
     @property
     def subject_kind(self) -> str:
-        return SUBJECT_FLOW if self.flow_id is not None else SUBJECT_AGENT
+        if self.flow_id is not None:
+            return SUBJECT_FLOW
+        if self.external_subject_id is not None:
+            return SUBJECT_EXTERNAL
+        return SUBJECT_AGENT
 
     @property
     def subject_id(self) -> uuid.UUID:
-        subject = self.flow_id if self.flow_id is not None else self.agent_id
+        subject = self.flow_id or self.external_subject_id or self.agent_id
         if subject is None:  # ck_*_one_subject forbids it on a stored row
-            raise LookupError("an evaluation subject needs an agent_id or a flow_id")
+            raise LookupError("an evaluation subject needs an agent_id, a flow_id or an external_subject_id")
         return subject
+
+
+class EvaluationExternalSubject(Base):
+    """A subject the evaluation defines itself, outside the agent harness (#2508).
+
+    A ``bare_model`` is the way people work without an agent: the entry's
+    prompt and files handed to a model, with no persona, tool, knowledge base
+    or memory. It runs once per model of the evaluation, so an agent on a model
+    reads beside that model bare. Its ``system_prompt`` and ``temperature`` are
+    fixed at creation: they shape every answer, and a run records no snapshot
+    of them, so a different setup is a new subject.
+
+    An ``imported_answers`` subject is never run: each import of answers
+    collected elsewhere (a vendor's chat application, used as people use it)
+    becomes one run, scored like any other. It has no system prompt or
+    temperature.
+    """
+
+    __tablename__ = "evaluation_external_subjects"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    evaluation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("evaluations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # ``EXTERNAL_SUBJECT_KINDS``, checked on write.
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # NULL or blank: no system message at all, as a person typing in a chat.
+    system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # NULL: the vendors' default, 1.0.
+    temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 class EvaluationAgent(_Subject, Base):
@@ -293,7 +352,14 @@ class EvaluationAgent(_Subject, Base):
             unique=True,
             postgresql_where=sa.text("flow_id IS NOT NULL"),
         ),
-        CheckConstraint("num_nonnulls(agent_id, flow_id) = 1", name="ck_evaluation_agents_one_subject"),
+        Index(
+            "uq_eval_external_subject",
+            "evaluation_id",
+            "external_subject_id",
+            unique=True,
+            postgresql_where=sa.text("external_subject_id IS NOT NULL"),
+        ),
+        CheckConstraint(SUBJECT_CHECK, name="ck_evaluation_agents_one_subject"),
         # At most one baseline agent per evaluation (#2606).
         Index(
             "uq_eval_agent_baseline",
@@ -323,6 +389,11 @@ class EvaluationAgent(_Subject, Base):
         ForeignKey("flows.id", ondelete="CASCADE"),
         nullable=True,
     )
+    external_subject_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("evaluation_external_subjects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
     # Tags every run of this agent in the evaluation inherits, as
     # ``Evaluation.tags``.
     tags: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
@@ -344,7 +415,7 @@ class EvaluationRun(_Subject, Base):
 
     __tablename__ = "evaluation_runs"
     __table_args__ = (
-        CheckConstraint("num_nonnulls(agent_id, flow_id) = 1", name="ck_evaluation_runs_one_subject"),
+        CheckConstraint(SUBJECT_CHECK, name="ck_evaluation_runs_one_subject"),
         # The stranded-run sweep's scan, every few seconds (#3597). Partial
         # on its predicate, so it holds only runs in flight; ``owner_execution_id``
         # rides along for the join to ``orchestration_executions``.
@@ -374,6 +445,12 @@ class EvaluationRun(_Subject, Base):
     flow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("flows.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    external_subject_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("evaluation_external_subjects.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -444,8 +521,8 @@ class EvaluationRun(_Subject, Base):
         JSON, nullable=True, default=None
     )
 
-    # The mode this run executed in, ``llm_only``, ``full_loop`` or
-    # ``skip_llm``, stamped at start. Not the ``execution_mode`` run parameter,
+    # The mode this run executed in, ``llm_only``, ``full_loop``, ``skip_llm``,
+    # ``flow`` or ``bare_model``, stamped at start. Not the ``execution_mode`` run parameter,
     # which a custom one overrides. NULL: read from the results
     # (``services/evaluation/run_mode.py``).
     execution_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -785,6 +862,10 @@ class EvaluationEpisode(Base):
 
     # Latest idempotency key accepted for callback resume.
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The keys accepted before it, so a replay of an earlier callback is refused.
+    superseded_idempotency_keys: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=sa.text("'[]'::jsonb")
+    )
 
     waiting_since: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -824,3 +905,9 @@ class EvaluationEpisode(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+
+    @property
+    def accepted_idempotency_keys(self) -> list[str]:
+        """Every callback key this episode accepted, the latest last."""
+        latest = [self.idempotency_key] if self.idempotency_key else []
+        return [*(self.superseded_idempotency_keys or []), *latest]

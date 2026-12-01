@@ -15,31 +15,43 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import type { Integration } from "@/types";
 
-/** The owner's choice stored on the agent (`Agent.integration_lending`). */
-export interface IntegrationLending {
+/** The owner's choice stored on the agent (`Agent.integration_withholding`). */
+export interface IntegrationWithholding {
   integration_ids: string[];
-  set_by: string;
+  set_by: string | null;
   set_at: string;
 }
 
 /**
  * The agent's personal integrations its people would not get otherwise:
- * bound by the agent, not company-managed and shared with none of the
- * agent's groups (an integration shared with one of them is already theirs).
+ * bound by the agent, not company-managed and not shared with every one of
+ * the agent's groups and people (one shared with all of them is already
+ * theirs; one only some of them hold, the others still use the owner's). An
+ * agent shared with no group and no person has none.
  */
 export function unsharedPersonalIntegrations(
   bindings: Record<string, string[]> | null,
   integrations: Integration[] | undefined,
   sharedGroupIds: string[] | null,
+  sharedUserIds: string[] | null = null,
 ): Integration[] {
-  if (!sharedGroupIds?.length || !bindings || !integrations) return [];
+  if (!isShared(sharedGroupIds, sharedUserIds) || !bindings || !integrations) return [];
+  const groups = sharedGroupIds ?? [];
+  const people = sharedUserIds ?? [];
   const boundIds = new Set(Object.values(bindings).flat());
   return integrations.filter(
     (integ) =>
       boundIds.has(integ.id) &&
       !integ.is_company_managed &&
-      !(integ.shared_group_ids ?? []).some((gid) => sharedGroupIds.includes(gid)),
+      !(
+        groups.every((gid) => (integ.shared_group_ids ?? []).includes(gid)) &&
+        people.every((uid) => (integ.shared_user_ids ?? []).includes(uid))
+      ),
   );
+}
+
+function isShared(sharedGroupIds: string[] | null, sharedUserIds: string[] | null): boolean {
+  return !!sharedGroupIds?.length || !!sharedUserIds?.length;
 }
 
 /** What the banner needs of a personal integration. */
@@ -55,20 +67,20 @@ export function bannerPersonalIntegrations(
   bindings: Record<string, string[]> | null,
   integrations: Integration[] | undefined,
   sharedGroupIds: string[] | null,
+  sharedUserIds: string[] | null,
   fromAgent: PersonalIntegration[] | null | undefined,
 ): PersonalIntegration[] {
-  if (!sharedGroupIds?.length) return [];
+  if (!isShared(sharedGroupIds, sharedUserIds)) return [];
   if (fromAgent) return fromAgent;
-  return unsharedPersonalIntegrations(bindings, integrations, sharedGroupIds);
+  return unsharedPersonalIntegrations(bindings, integrations, sharedGroupIds, sharedUserIds);
 }
 
 /**
- * Lent when the owner chose to lend every one of them: binding a new
- * personal integration brings the full banner back until the owner chooses
- * again (the backend drops an unbound id from the lending by itself).
+ * The ids among *ids* the agent withholds from the people it is shared with;
+ * every other one is lent (the backend drops an unbound id from the
+ * withholding by itself).
  */
-export function lendsAll(lending: IntegrationLending | null | undefined, ids: string[]): boolean {
-  if (!lending?.integration_ids?.length || ids.length === 0) return false;
-  const lent = new Set(lending.integration_ids);
-  return ids.every((id) => lent.has(id));
+export function withheldAmong(withholding: IntegrationWithholding | null | undefined, ids: string[]): Set<string> {
+  const withheld = new Set(withholding?.integration_ids ?? []);
+  return new Set(ids.filter((id) => withheld.has(id)));
 }

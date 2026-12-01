@@ -57,6 +57,7 @@ import { SOURCED_SECTION_LABELS, sourceSectionHref, type ChipSource, type Source
 import { useScheduleLabel } from "@/lib/organization-sync-schedule";
 import { formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
+import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
 
@@ -78,7 +79,7 @@ const SOURCE_KIND_NAMES = {
 } as const satisfies Record<OrganizationSource["kind"], string>;
 
 /** The state of a row: a sync's own state, or "source" for a source with no sync. */
-type RowState = SyncState | "failed" | "source";
+type RowState = SyncState | "failed" | "warning" | "source";
 
 /** What each kind of source with no sync waits for, in its own words (UX r1 B4). @i18n-keys */
 const SOURCE_SCHEDULE_LABELS = {
@@ -124,6 +125,7 @@ const ROW_STATE_LABELS = {
   paused: "Paused",
   disabled: "Disabled",
   failed: "Failed",
+  warning: "Warning",
   source: "No schedule",
 } as const satisfies Record<RowState, string>;
 
@@ -143,6 +145,8 @@ type Row = { id: string; sync: OrganizationSync; source: OrganizationSource | un
 const rowStateOf = (row: Row): RowState => {
   if (!row.sync) return "source";
   if (row.sync.enabled && !row.sync.paused_reason && row.sync.last_result?.error) return "failed";
+  // #2781: the sync landed but a post-step failed (the held-signal recheck): a warning, never a plain green.
+  if (row.sync.enabled && !row.sync.paused_reason && row.sync.last_result?.warning) return "warning";
   return stateOf(row.sync);
 };
 
@@ -293,7 +297,10 @@ export function OrganizationSourcesSyncs({
       onSuccess: (done) =>
         done.last_result?.error
           ? toast({ title: t_i18n("The sync ran and failed"), description: done.last_result.error || done.paused_reason || undefined, variant: "error" })
-          : toast({
+          : done.last_result?.warning
+            ? // #2795: the rows landed but a post-step failed: a warning toast carrying its text, never the green one.
+              toast({ title: t_i18n("The sync ran with a warning"), description: done.last_result.warning, variant: "warning" })
+            : toast({
               title: t_i18n("Sync run"),
               description: t_i18n("{added} added, {updated} updated, {removed} removed", {
                 added: done.last_result?.added ?? 0,
@@ -315,8 +322,10 @@ export function OrganizationSourcesSyncs({
     if (ids.length === 0) return;
     toast({ title: t_i18n("{count, plural, one {# sync started} other {# syncs started}}", { count: ids.length }), variant: "success" });
     runAll.mutate(ids, {
-      onSuccess: ({ failed }) => {
+      onSuccess: ({ warned, failed }) => {
         if (failed > 0) toast({ title: t_i18n("{count, plural, one {# sync failed} other {# syncs failed}}", { count: failed }), variant: "error" });
+        if (warned > 0)
+          toast({ title: t_i18n("{count, plural, one {# sync ran with a warning} other {# syncs ran with a warning}}", { count: warned }), variant: "warning" });
       },
       onError: reportFailure(t_i18n("The syncs could not run")),
     });
@@ -452,6 +461,23 @@ export function OrganizationSourcesSyncs({
       csv: (row) => (row.sync && row.sync.section !== "all" ? directionOf(row.sync) : ""),
     },
     {
+      // #2650: who a module sync acts as in OpenCTI, OpenAEV or OpenCRQ; changed from Edit.
+      key: "run_as",
+      header: "Runs as",
+      hideable: true,
+      hideBelow: "6xl",
+      cell: (row) =>
+        row.sync && isRunAsModule(row.sync.source) ? (
+          row.sync.run_as_name ? (
+            <TruncatedText text={row.sync.run_as_name} className="max-w-[10rem]" />
+          ) : (
+            <span className="text-feedback-warning-primary light:text-feedback-warning-tertiary">{t_i18n("Not set")}</span>
+          )
+        ) : null,
+      sortValue: (row) => row.sync?.run_as_name ?? "",
+      csv: (row) => row.sync?.run_as_name ?? "",
+    },
+    {
       key: "filters",
       header: "Filters",
       hideable: true,
@@ -489,6 +515,16 @@ export function OrganizationSourcesSyncs({
               {lastRunLine(sync)}
             </span>
           </Tip>
+        ) : sync.last_result?.warning ? (
+          <Tip content={sync.last_result.warning}>
+            <span
+              className="block w-max max-w-[12rem] line-clamp-2 text-feedback-warning-primary light:text-feedback-warning-tertiary"
+              tabIndex={0}
+              data-testid="organization-sources.last-warning"
+            >
+              {lastRunLine(sync)}
+            </span>
+          </Tip>
         ) : (
           <TruncatedText text={lastRunLine(sync)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
         );
@@ -510,7 +546,7 @@ export function OrganizationSourcesSyncs({
       header: "State",
       cell: (row) => {
         const state = rowStateOf(row);
-        const variant = state === "failed" ? "destructive" : state === "paused" ? "warning" : "outline";
+        const variant = state === "failed" ? "destructive" : state === "paused" || state === "warning" ? "warning" : "outline";
         return (
           <Badge variant={variant} className="whitespace-nowrap">
             {t_i18n(ROW_STATE_LABELS[state])}
@@ -557,6 +593,7 @@ export function OrganizationSourcesSyncs({
   // The summary line: what feeds the page, when it next runs, what failed.
   const sectionSyncs = syncs.filter((sync) => sync.section !== "all");
   const failed = rows.filter((row) => rowStateOf(row) === "failed");
+  const warned = rows.filter((row) => rowStateOf(row) === "warning");
   const nextRuns = syncs
     .filter((sync) => sync.enabled && !sync.paused_reason && sync.next_run_at)
     .map((sync) => sync.next_run_at as string)
@@ -610,6 +647,15 @@ export function OrganizationSourcesSyncs({
           {t_i18n("{count, plural, one {# failed} other {# failed}}", { count: failed.length })}
         </Button>
       )}
+      {warned.length > 0 && (
+        <Button
+          variant="link"
+          className="h-auto p-0 text-feedback-warning-primary light:text-feedback-warning-tertiary"
+          onClick={() => warned[0].sync && setHistory(warned[0].sync)}
+        >
+          {t_i18n("{count, plural, one {# warning} other {# warnings}}", { count: warned.length })}
+        </Button>
+      )}
     </p>
   );
   const loaded = !syncsQuery.isLoading && !sourcesQuery.isLoading && !syncsQuery.isError && !sourcesQuery.isError;
@@ -645,9 +691,10 @@ export function OrganizationSourcesSyncs({
         open={editing !== null}
         saving={update.isPending}
         onClose={() => setEditing(null)}
-        onSave={(schedule, enabled, direction, filters) => {
+        onSave={(schedule, enabled, direction, filters, runAs) => {
           const done = { onSuccess: () => setEditing(null), onError: reportFailure(t_i18n("The sync could not be saved")) };
-          if (editing) update.mutate({ id: editing.id, body: bodyOf(editing, { ...schedule, enabled, direction, ...(filters ? { filters } : {}) }) }, done);
+          if (editing)
+            update.mutate({ id: editing.id, body: bodyOf(editing, { ...schedule, enabled, direction, ...(filters ? { filters } : {}), ...(runAs ? { run_as_user_id: runAs } : {}) }) }, done);
         }}
       />
       <DeleteRowsDialog row={deleting} name={deleting ? nameOf(deleting) : ""} onClose={() => setDeleting(null)} />

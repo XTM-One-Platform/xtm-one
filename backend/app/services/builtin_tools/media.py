@@ -1132,12 +1132,21 @@ async def build_image_generation_tool(
                 return await img_provider.edit_image(prompt, pictures, mask=mask, model=img_model, size=size)
             return await img_provider.generate_image(prompt, model=img_model, size=size)
 
+        served_model, served_note = img_model, ""
         try:
             image_bytes = await draw_retrying(draw, deadline=current_tool_deadline())
         except Exception as e:
             logger.warning("Image generation failed: %s", format_exception_message(e))
-            # The provider's answer to a right call: counted per call by the failure brake, never per tool.
-            return ToolResult(tool_call_id="", content=failure_message(e, img_model), is_error=True, outcome_failure=True)
+            fallen = await _image_on_fallback(e, prompt, size, pictures, mask)
+            if fallen is None:
+                # The provider's answer to a right call: counted per call by the failure brake, never per tool.
+                return ToolResult(
+                    tool_call_id="", content=failure_message(e, img_model), is_error=True, outcome_failure=True
+                )
+            image_bytes, served_model = fallen
+            from app.llm.media_fallback import served_note as fallback_note
+
+            served_note = f" It was {fallback_note(served_model, img_model)}."
         try:
             try:
                 parsed_uid = uuid.UUID(user_id)
@@ -1189,7 +1198,7 @@ async def build_image_generation_tool(
                 user_id=parsed_uid,
                 conversation_id=uuid.UUID(conversation_id) if conversation_id else None,
                 prompt=prompt,
-                model=img_model,
+                model=served_model,
                 image_data=image_bytes,
                 content_type=content_type,
             )
@@ -1208,7 +1217,7 @@ async def build_image_generation_tool(
             img_url = file_url or f"/api/v1/chat/images/{chat_img.id}"
             named = f" (file_id {file_att.id})" if file_att is not None else ""
             content = (
-                f"Image generated successfully{named}. Include this EXACT markdown in "
+                f"Image generated successfully{named}.{served_note} Include this EXACT markdown in "
                 f"your response (use the relative path verbatim, do NOT prepend "
                 f"any domain or hostname): ![{prompt}]({img_url})"
             )
@@ -1224,6 +1233,39 @@ async def build_image_generation_tool(
                 content=f"The image was drawn but could not be stored: {format_exception_message(e)}",
                 is_error=True,
             )
+
+    async def _image_on_fallback(
+        failure: BaseException, prompt: str, size: str, pictures: list[Any], mask: object
+    ) -> tuple[bytes, str] | None:
+        """The image drawn on the platform's image fallback after *failure* (#3020): ``(bytes, model)``, else ``None``.
+
+        Only for a failure another model may not share (``media_fallback.is_fallback_failure``), once.
+        """
+        from app.llm.images import draw_retrying
+        from app.llm.media_fallback import IMAGE, is_fallback_failure, resolve_fallback
+        from app.tools.tool_events import current_tool_deadline
+
+        if not is_fallback_failure(failure):
+            return None
+        async with _own_session() as fb_db:
+            found = await resolve_fallback(fb_db, IMAGE, user_id=user_id, failed_model=img_model)
+        if found is None:
+            return None
+        _choice, (fb_provider, fb_model) = found
+
+        async def draw_fallback() -> bytes:
+            drawn: bytes
+            if pictures:
+                drawn = await fb_provider.edit_image(prompt, pictures, mask=mask, model=fb_model, size=size)
+            else:
+                drawn = await fb_provider.generate_image(prompt, model=fb_model, size=size)
+            return drawn
+
+        try:
+            return await draw_retrying(draw_fallback, deadline=current_tool_deadline()), fb_model
+        except Exception as exc:
+            logger.warning("Image fallback %s failed too: %s", fb_model, format_exception_message(exc))
+            return None
 
     executor = CallableToolExecutor()
     executor.register("generate_image", _generate_image)
@@ -2262,12 +2304,175 @@ def build_generate_file_tool(
             ),
         )
 
+    async def _delete_conversation_file(
+        file_id: str,
+        file_context: FileContext | None = None,
+    ) -> ToolResult:
+        """Delete a conversation file this agent's own runs or conversations stored (#3168).
+
+        The row must be one the calling agent made (a file of this conversation
+        or run, or of another run or conversation of the same agent) AND one
+        the acting user may delete: ``can_delete_file`` (the API's rule), or
+        the acting user owns the agent and the agent stored the file in one of
+        its own runs or chats, whoever chatted (Sam, 30 Nov 2026: an upload of
+        the person chatting stays theirs). Anything else - another user's
+        file, another agent's, a template asset - is answered not found, like
+        the API, so the id is no oracle. An id this user already deleted
+        (its audit row) is answered gone. The row goes in one committed
+        transaction with its audit row, its object after it, and both are
+        read back.
+        """
+        from sqlalchemy import or_, select
+
+        from app.api.v1.files import can_delete_file
+        from app.models.agent import Agent
+        from app.models.assignment import AssignmentRun
+        from app.models.audit_log import AuditLog
+        from app.models.chat import Conversation
+        from app.models.file_attachment import FileAttachment
+        from app.models.template_container import TEMPLATE_ASSET_SOURCE
+        from app.models.user import User
+        from app.services.audit import log_audit
+        from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+        from app.services.file_retention import category_of
+        from app.services.file_storage import file_storage
+
+        from ._shared import _file_handle_key
+
+        raw = str(file_id or "").strip()
+        ref = _resolve_file_ref(file_context, raw)
+        row_id = safe_uuid(ref.file_id if ref is not None else _file_handle_key(raw).removeprefix("file-"))
+        user_uuid = safe_uuid(user_id)
+        not_found = ToolResult(
+            tool_call_id="",
+            content=f"Error: no file {raw!r} this agent may delete (it deletes only the files its own runs or conversations stored).",
+            is_error=True,
+        )
+        if row_id is None or user_uuid is None:
+            return not_found
+        agent_uuid = safe_uuid(agent_id)
+        mine = []
+        if (conv_uuid := safe_uuid(conversation_id)) is not None:
+            mine.append(FileAttachment.conversation_id == conv_uuid)
+        if (run_uuid := safe_uuid(assignment_run_id)) is not None:
+            mine.append(FileAttachment.assignment_run_id == run_uuid)
+        if agent_uuid is not None:
+            mine.append(
+                FileAttachment.assignment_run_id.in_(
+                    select(AssignmentRun.id).where(AssignmentRun.agent_id == agent_uuid)
+                )
+            )
+            mine.append(
+                FileAttachment.conversation_id.in_(
+                    select(Conversation.id).where(
+                        or_(Conversation.agent_id == agent_uuid, Conversation.original_agent_id == agent_uuid)
+                    )
+                )
+            )
+        if not mine:
+            return not_found
+        try:
+            async with _own_session() as own_db:
+                row = (
+                    await own_db.execute(
+                        select(FileAttachment).where(
+                            FileAttachment.id == row_id,
+                            FileAttachment.template_container_id.is_(None),
+                            or_(*mine),
+                        )
+                    )
+                ).scalar_one_or_none()
+                user = await own_db.get(User, user_uuid)
+                if user is None:
+                    return not_found
+                if row is None:
+                    # Gone only for an id THIS user deleted (their own audit
+                    # row): any other id stays not found, so no oracle.
+                    deleted_at = (
+                        await own_db.execute(
+                            select(AuditLog.created_at)
+                            .where(
+                                AuditLog.entity_type == "file",
+                                AuditLog.action == "delete",
+                                AuditLog.entity_id == row_id,
+                                AuditLog.user_id == user_uuid,
+                            )
+                            .order_by(AuditLog.created_at.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if deleted_at is None:
+                        return not_found
+                    return ToolResult(
+                        tool_call_id="",
+                        content=f"Already deleted: file_id {row_id} was deleted at {deleted_at:%Y-%m-%d %H:%M} UTC.",
+                    )
+                conv = await own_db.get(Conversation, row.conversation_id) if row.conversation_id else None
+                run = await own_db.get(AssignmentRun, row.assignment_run_id) if row.assignment_run_id else None
+                basis = "file_access"
+                if not can_delete_file(row, user, conversation_owner_id=conv.user_id if conv else None, run=run):
+                    category = category_of(row.source)
+                    stored_by_agent = (
+                        agent_uuid is not None
+                        and row.source != TEMPLATE_ASSET_SOURCE
+                        and (category is None or category.key not in ("chat", "channel"))
+                        and (
+                            (run is not None and run.agent_id == agent_uuid)
+                            or (conv is not None and conv.agent_id == agent_uuid)
+                        )
+                    )
+                    agent = await own_db.get(Agent, agent_uuid) if stored_by_agent else None
+                    if agent is None or agent.user_id != user.id:
+                        return not_found
+                    basis = "agent_owner"
+                filename, object_name = row.filename, row.s3_object_name
+                keys = await delete_file_attachment_rows(own_db, id=row_id)
+                await log_audit(
+                    own_db,
+                    user=user,
+                    action="delete",
+                    entity_type="file",
+                    entity_id=row_id,
+                    entity_name=filename,
+                    summary=f"Deleted file '{filename}' with delete_conversation_file",
+                    details={"agent_id": str(agent_uuid) if agent_uuid else None, "basis": basis},
+                )
+                await own_db.commit()
+            await purge_storage_objects(keys)
+            async with _own_session() as own_db:
+                row_left = await own_db.get(FileAttachment, row_id)
+            object_left = await file_storage.stat(object_name) if object_name else None
+        except Exception as exc:
+            logger.warning("delete_conversation_file failed for %s: %s", row_id, format_exception_message(exc))
+            return ToolResult(
+                tool_call_id="",
+                content=f"Error: the file could not be deleted ({format_exception_message(exc)}).",
+                is_error=True,
+            )
+        if file_context is not None:
+            file_context.forget(str(row_id))
+        if row_left is not None or object_left is not None:
+            return ToolResult(
+                tool_call_id="",
+                content=(
+                    f"Error: {filename} (file_id {row_id}) was not fully deleted: "
+                    f"row {'still there' if row_left is not None else 'gone'}, "
+                    f"object {'still there' if object_left is not None else 'gone'}."
+                ),
+                is_error=True,
+            )
+        return ToolResult(
+            tool_call_id="",
+            content=f"Deleted {filename} (file_id {row_id}); read back: row gone, stored object gone.",
+        )
+
     executor = CallableToolExecutor()
     executor.register("generate_file", _generate_file)
     executor.register("read_file_content", _read_file_content)
     executor.register("query_file_json", _query_file_json)
     executor.register("edit_file_content", _edit_file_content)
     executor.register("annotate_file", _annotate_file)
+    executor.register("delete_conversation_file", _delete_conversation_file)
     # ``render_html_to_image`` rides the file_generation suite: a PNG
     # figure rendered from HTML is a generated file, like a PDF from Markdown.
     from .html_render import build_render_html_tool
@@ -2504,6 +2709,20 @@ def build_generate_file_tool(
         source="builtin:files",
     )
 
+    delete_definition = ToolDefinition(
+        name="delete_conversation_file",
+        description=(
+            "Delete a conversation file this agent's own runs or conversations stored "
+            "(row and stored object), read back. Any other file answers not found."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"file_id": {"type": "string", "description": "The file id."}},
+            "required": ["file_id"],
+        },
+        source="builtin:files",
+    )
+
     definition = ToolDefinition(
         name="generate_file",
         description=(
@@ -2520,12 +2739,8 @@ def build_generate_file_tool(
             "(written in the sandbox, patched with edit_file_content, "
             "downloaded) is rendered with source_file_id instead of content, "
             "without re-sending its text.\n"
-            "- Embed an IMAGE you already have as a file (e.g. a diagram from "
-            "download_figma_image / download_notion_file / the code interpreter) "
-            "into a PDF/DOCX: reference it in Markdown as ![alt](file:id) or "
-            "[[FILE:id]] (or <img src=\"file:id\">) - the backend inlines the "
-            "real image bytes when rendering. External http(s) image URLs are "
-            "blocked and will NOT render; use the file handle instead.\n"
+            "- Embed an IMAGE file in a PDF/DOCX as ![alt](file:id) or "
+            "[[FILE:id]]; external http(s) image URLs do NOT render.\n"
             "- Binary you already have (zip, image, or pre-rendered PDF/DOCX "
             "bytes): supply base64 and set encoding='base64'.\n"
             "- file_tag: 'download_file' for files the user should download "
@@ -2605,5 +2820,6 @@ def build_generate_file_tool(
         query_json_definition,
         edit_definition,
         annotate_definition,
+        delete_definition,
         *render_defs,
     ], executor

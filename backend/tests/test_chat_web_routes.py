@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -582,7 +583,9 @@ def test_a_new_session_is_a_new_conversation(monkeypatch):
 def restore(monkeypatch):
     from app.api.v1 import platform as platform_module
 
-    async def _window(_db, _user, conv, *, supports_artifacts):
+    async def _window(_db, _user, conv, *, supports_artifacts, keep_dashboards=False):
+        # The web panel draws a dashboard's marker as the dashboard: always kept here.
+        assert keep_dashboards is True
         return platform_module.PlatformChatSessionResponse(conversation_id=str(conv.id), messages=[]), True
 
     monkeypatch.setattr(platform_module, "restore_chat_session_window", _window)
@@ -1463,21 +1466,53 @@ def test_a_keepalive_is_due_one_interval_after_the_last_write(monkeypatch):
 
 
 async def test_the_message_stream_keeps_alive_one_interval_after_its_last_frame(web_env, monkeypatch):  # noqa: F811
-    """At most one interval after the last frame, never the up-to-a-third-more of a polling ticker."""
-    interval = 0.5
+    """At most one interval after the last frame, never the up-to-a-third-more of a polling ticker.
+
+    Nothing here reads the wall clock against an upper bound: the turn ends once two
+    keep-alives are written (not after a fixed sleep), and the ticker's wake-ups are
+    checked against the connection's own last write, so a loaded runner cannot fail it.
+    """
+    interval = 0.05
     monkeypatch.setattr(chat_web_transport, "SSE_KEEPALIVE_SECONDS", interval)
     loop = asyncio.get_running_loop()
     writes: list[tuple[float, bytes]] = []
+    two_keepalives = asyncio.Event()
     asgi = _Asgi()
     recorded_send = asgi.send
 
     async def _send(message):
         if message["type"] == "http.response.body" and message.get("body"):
             writes.append((loop.time(), message["body"]))
+            if sum(body == chat_web_transport.SSE_KEEPALIVE for _t, body in writes) >= 2:
+                two_keepalives.set()
         await recorded_send(message)
 
+    # The ticker's own sleeps: (owed wake = its connection's last write + interval, requested wake),
+    # both on the clock reading the ticker took, so no runner delay enters the comparison.
+    wakes: list[tuple[float, float]] = []
+    real_sleep = asyncio.sleep
+    real_delay = chat_web_transport.keepalive_delay
+    read_at: list[float] = []
+
+    def _delay(last_write: float, now: float) -> float:
+        read_at.append(now)
+        return real_delay(last_write, now)
+
+    class _TickerSleeps:
+        def __getattr__(self, name: str) -> object:
+            return getattr(asyncio, name)
+
+        async def sleep(self, delay: float) -> None:
+            task = asyncio.current_task()
+            if task is not None and task.get_name() == "chat-web-stream-keepalive":
+                wakes.append((_connection.last_write + interval, read_at[-1] + delay))
+            await real_sleep(delay)
+
+    monkeypatch.setattr(chat_web_transport, "keepalive_delay", _delay)
+    monkeypatch.setattr(chat_web_transport, "asyncio", _TickerSleeps())
+
     async def _run(*_a, **_kw):
-        await asyncio.sleep(interval * 2.6)
+        await two_keepalives.wait()
         return ("answer", None)
 
     _patch_general_chat(monkeypatch, _run)
@@ -1487,9 +1522,14 @@ async def test_the_message_stream_keeps_alive_one_interval_after_its_last_frame(
     keepalives = [i for i, (_t, body) in enumerate(writes) if body == chat_web_transport.SSE_KEEPALIVE]
     assert len(keepalives) >= 2
     first = keepalives[0]
-    gaps = [writes[i][0] - writes[i - 1][0] for i in keepalives]
     assert writes[first - 1][1] != chat_web_transport.SSE_KEEPALIVE
-    assert all(interval * 0.95 <= gap <= interval * 1.15 for gap in gaps), gaps
+    # The ticker sleeps until exactly one interval after the last write, never a polling step.
+    assert wakes
+    assert all(wake == pytest.approx(owed, abs=1e-6) for owed, wake in wakes), wakes
+    # A keep-alive is never owed before a full interval of silence (load only delays it).
+    resolution = time.get_clock_info("monotonic").resolution  # asyncio may fire a timer this early
+    gaps = [writes[i][0] - writes[i - 1][0] for i in keepalives]
+    assert all(gap >= interval - resolution - 1e-6 for gap in gaps), gaps
 
 
 async def test_the_events_stream_keeps_alive_on_the_same_rule(web_env, monkeypatch):  # noqa: F811

@@ -41,6 +41,7 @@ from app.api.v1.helpers import parse_path_id
 from app.api.v1.schemas.custom_dashboard import (
     CustomDashboardCreate,
     CustomDashboardImportResponse,
+    CustomDashboardRenderResponse,
     CustomDashboardResponse,
     CustomDashboardSharingUpdate,
     CustomDashboardSummaryResponse,
@@ -167,6 +168,43 @@ async def create_custom_dashboard(
     await log_audit(
         db, user=user, action="create", entity_type="custom_dashboard", entity_id=dashboard.id, entity_name=dashboard.title,
         summary=f"Created dashboard '{dashboard.title}'", request=request,
+    )  # fmt: skip
+    await db.commit()
+    await db.refresh(dashboard)
+    return _response(dashboard, "owner")
+
+
+@router.post(
+    "/from-integration/{integration_id}", response_model=CustomDashboardResponse, status_code=status.HTTP_201_CREATED
+)
+async def create_dashboard_from_integration(
+    integration_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The dashboard *integration_id*'s provider ships (``dashboard_integration_packs``), created for the caller and
+    reading through that integration.
+
+    404 when the caller cannot see the integration or its provider ships none; 422 when they cannot read through
+    it with their own credential (``save_dashboard`` checks every source against the writer).
+    """
+    from app.api.v1.helpers import get_user_group_ids, get_user_integration
+    from app.services.dashboard_integration_packs import IntegrationDashboardError, create_from_integration
+
+    integration = await get_user_integration(
+        db, user.id, integration_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
+    )
+    try:
+        dashboard = await create_from_integration(db, user_id=user.id, integration=integration)
+    except IntegrationDashboardError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DashboardSpecError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    await log_audit(
+        db, user=user, action="create", entity_type="custom_dashboard", entity_id=dashboard.id, entity_name=dashboard.title,
+        summary=f"Created dashboard '{dashboard.title}' from the integration '{integration.name}'",
+        details={"integration_id": str(integration.id), "provider": integration.provider}, request=request,
     )  # fmt: skip
     await db.commit()
     await db.refresh(dashboard)
@@ -416,6 +454,49 @@ async def _source_data(
     )
 
 
+#: A source refreshed on the server is read again on request at most this often (seconds).
+REFRESH_NOW_FLOOR_SECONDS = 30
+
+
+@router.post(
+    "/{dashboard_id}/data-sources/{source_id}/refresh",
+    response_model=WidgetDataResponse,
+)
+async def refresh_data_source(
+    dashboard_id: str,
+    source_id: str,
+    body: WidgetDataRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Refresh now: read a source refreshed on the server again, as its publisher (``dashboard_refresh``).
+
+    Read access to the dashboard is enough, as for the page's own refresh: the
+    read is the publisher's, whoever presses the button, and it is made at most
+    every 30 seconds. A live source answers 404 (its page reads it itself).
+    """
+    from datetime import UTC, datetime
+
+    from app.core.database import async_session
+    from app.models.custom_dashboard import CustomDashboardSourceSnapshot
+    from app.services.dashboard_definition import upgrade
+    from app.services.dashboard_refresh import refresh_row, snapshot_row_id
+
+    dashboard, _tier = await _load(db, user, dashboard_id)
+    row_id = await snapshot_row_id(db, dashboard.id, source_id)
+    if row_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This data source is not refreshed on the server.")
+    row = await db.get(CustomDashboardSourceSnapshot, row_id)
+    recent = row is not None and row.refreshed_at is not None and (
+        datetime.now(UTC) - row.refreshed_at
+    ).total_seconds() < REFRESH_NOW_FLOOR_SECONDS
+    if not recent:
+        await refresh_row(async_session, row_id)
+        if row is not None:
+            await db.refresh(row)
+    return await _source_data(db, user, dashboard.id, upgrade(dashboard.spec), source_id, body)
+
+
 @router.post(
     "/{dashboard_id}/data-sources/{source_id}/ask",
     response_model=WidgetDataResponse,
@@ -508,13 +589,18 @@ async def replace_custom_dashboard_definition(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Write the whole definition (the source editor), validated like an agent's, at the revision read."""
+    """Write the whole definition (the source editor), validated like an agent's, at the revision read.
+
+    The manifest the editor shows (``dashboard_native``), or a version 2 definition.
+    """
+    from app.services.dashboard_native import is_native
+
     dashboard, tier = await _load(db, user, dashboard_id, need="edit", for_update=True)
     try:
         await save_dashboard(
             db,
             user_id=user.id,
-            spec_payload={**body.definition, "version": 2},
+            spec_payload=body.definition if is_native(body.definition) else {**body.definition, "version": 2},
             dashboard=dashboard,
             expected_revision=body.revision,
             source="manual",
@@ -987,15 +1073,20 @@ async def _render_user(dashboard_id: str, request: Request, db: AsyncSession = D
     return user
 
 
-@router.get("/{dashboard_id}/render", response_model=CustomDashboardResponse)
+@router.get("/{dashboard_id}/render", response_model=CustomDashboardRenderResponse)
 async def read_dashboard_for_render(
     dashboard_id: str,
     user: User = Depends(_render_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The dashboard as the static render page draws it (render token only)."""
+    """The dashboard as the static render page draws it (render token only), its entity inputs' entities named
+    as the person who asked for the export reads them (the page has no session to search with)."""
+    from app.services.dashboard_definition import upgrade
+    from app.services.dashboard_platform_schema import entity_input_names
+
     dashboard, tier = await _load(db, user, dashboard_id)
-    return _response(dashboard, tier)
+    names = await entity_input_names(db, user.id, upgrade(dashboard.spec))
+    return CustomDashboardRenderResponse(**_response(dashboard, tier).model_dump(), entity_names=names)
 
 
 @router.post(

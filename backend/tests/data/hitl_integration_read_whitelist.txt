@@ -10,6 +10,13 @@
 # this lists what each WOULD contribute, which is what review needs to see.
 # No count in this header: it made every two tool PRs conflict on one line.
 
+abliteration:abliteration_get_account
+abliteration:abliteration_get_daily_costs
+abliteration:abliteration_get_daily_usage
+abliteration:abliteration_get_usage_by_model
+abliteration:abliteration_list_policies
+abliteration:abliteration_list_project_api_keys
+abliteration:abliteration_list_projects
 abusech:get_abusech_ioc
 abusech:list_abusech_recent_iocs
 abusech:list_abusech_recent_malware
@@ -453,6 +460,7 @@ defender:list_defender_ti_articles
 defender:list_defender_vulnerabilities
 defender:list_defender_vulnerability_machines
 docusign:get_docusign_envelope
+docusign:get_docusign_user
 docusign:list_docusign_envelopes
 docusign:list_docusign_templates
 domaintools:check_domaintools_brand_monitor
@@ -746,6 +754,7 @@ github:search_github_repositories
 github:search_github_users
 gitlab:get_gitlab_file
 gitlab:get_gitlab_issue
+gitlab:get_gitlab_issue_note
 gitlab:get_gitlab_merge_request
 gitlab:get_gitlab_project
 gitlab:get_gitlab_release
@@ -1005,6 +1014,7 @@ intel471:search_intel471_situation_reports
 intel471:search_intel471_spot_reports
 intel471:search_intel471_yara
 intune:intune_compliance_overview
+intune:intune_get_app_assignments
 intune:intune_get_app_install_status
 intune:intune_get_compliance_policy
 intune:intune_get_compliance_policy_device_statuses
@@ -1072,6 +1082,7 @@ linkedin:get_linkedin_post_statistics
 linkedin:get_linkedin_profile
 linkedin:list_linkedin_organizations
 linkedin:list_linkedin_posts
+lmstudio:list_lmstudio_models
 logrhythm:get_logrhythm_alarm
 logrhythm:get_logrhythm_case
 logrhythm:get_logrhythm_status
@@ -1146,6 +1157,7 @@ microsoft:list_microsoft_flagged_emails
 microsoft:list_microsoft_folder_by_url
 microsoft:list_microsoft_list_columns
 microsoft:list_microsoft_list_items
+microsoft:list_microsoft_mail_folders
 microsoft:list_microsoft_meeting_recordings
 microsoft:list_microsoft_meeting_transcripts
 microsoft:list_microsoft_online_meetings
@@ -1404,6 +1416,7 @@ opencrq:preview_opencrq_dependency_rule
 opencrq:search_opencrq_cves
 opencrq:search_opencrq_mitre_techniques
 opencti:get_opencti_container_full
+opencti:get_opencti_data_completeness
 opencti:get_opencti_data_health
 opencti:get_opencti_draft_info
 opencti:get_opencti_entity
@@ -1431,6 +1444,7 @@ opencti:list_opencti_playbook_states
 opencti:list_opencti_relationships
 opencti:list_opencti_stream_consumers
 opencti:list_opencti_subtypes
+opencti:list_opencti_vocabulary
 opencti:query_opencti_activity
 opencti:query_opencti_catalog
 opencti:query_opencti_pir_entities

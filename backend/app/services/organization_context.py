@@ -165,6 +165,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "case_attention",
     # Per path source exclusions (#1445): read where a signal is recorded, never dumped into the always-on block.
     "signal_sources",
+    # Validation sample groups (#3023): read by the CTEM orchestrators by category, never dumped into the always-on block.
+    "validation_sample_groups",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -629,6 +631,10 @@ class PrioritizationPolicy(BaseModel):
     epss_min: float | None = Field(default=None, ge=0, le=1)
     #: A vulnerability in CISA KEV passes the thresholds whatever its scores.
     kev_always_in: bool = True
+    #: #2631: a CVE-bearing signal whose score a set minimum needs is read nowhere (neither its evidence
+    #: nor the vulnerability in OpenCTI): ``hold`` keeps it on the watchlist for validation, ``pass``
+    #: lets it through; either way the decision reads "no score read", never a silent pass.
+    missing_score: Literal["hold", "pass"] = "hold"
     #: Keep only findings on an asset whose ``internet_facing`` is ``yes``: an opt-in that also drops the
     #: findings on user endpoints, which the Exposed layer always keeps (``asset_reachability``).
     internet_exposure_required: bool = False
@@ -648,11 +654,31 @@ class PrioritizationPolicy(BaseModel):
     #: set, a campaign, a malware...). Read live from OpenCTI at delivery, never the delivered score.
     pir_min_score_vulnerability: int = Field(default=70, ge=0, le=100)
     pir_min_score_threat: int = Field(default=75, ge=0, le=100)
+    #: CTEM relevance (#2798): the relevance score (0 to 100) from which a threat is relevant to the
+    #: organization. Read live by the Threat Relevance Analyst, the threat response orchestrator, the
+    #: threat signal run and the analyst's finalize step; below it the case closes at scoping.
+    relevance_min_score_threat: int = Field(default=50, ge=0, le=100)
     #: CTEM review step (CTEM-16): the label an analyst sets on the drafted Grouping in OpenCTI to
     #: approve its coverage request when the gate ``ctem.analyst_review`` waits (empty: analyst-reviewed).
     analyst_review_label: str = Field(default="", max_length=100)
     #: CTEM-29: the scope criticality of an identity of an owned domain (a leaked credential, path 10).
     identity_criticality: Literal["low", "medium", "high", "critical"] = "high"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_withdrawn_keys(cls, data: Any) -> Any:
+        """A policy saved with a withdrawn setting still loads, the setting ignored.
+
+        ``forbidden_gate_options`` (#2976) was withdrawn: every CTEM gate option is
+        the agent's call, guided by its instructions, never refused by a setting.
+        """
+        if isinstance(data, dict) and any(k in data for k in _WITHDRAWN_POLICY_KEYS):
+            return {k: v for k, v in data.items() if k not in _WITHDRAWN_POLICY_KEYS}
+        return data
+
+
+#: Prioritization policy keys a stored profile may still carry, read and ignored.
+_WITHDRAWN_POLICY_KEYS: frozenset[str] = frozenset({"forbidden_gate_options"})
 
 
 #: The values the settings page proposes for a first policy (never applied unless saved).
@@ -784,6 +810,8 @@ class TicketingSync(BaseModel):
     on_reopen: Literal["reopen", "linked"] = "reopen"
     #: Put the case's due date (its SLA) on the ticket.
     due_date_from_sla: bool = True
+    #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
+    max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
 
 
 class AttackSurfacePass(BaseModel):
@@ -807,6 +835,15 @@ class AttackSurfacePass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
     #: A host unseen for this many days is a stale asset (path 6).
     stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
+    #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
+    excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=lambda: list(DEFAULT_EXCLUDED_HOSTS), max_length=100
+    )
+
+
+#: Ephemeral pull-request review hosts, left out of the baseline re-raise by default (#3097).
+DEFAULT_EXCLUDED_HOSTS: tuple[str, ...] = ("dev-pr-*", "*.dev-pr-*", "pr-[0-9]*", "*.pr-[0-9]*")
 
 
 class EvidenceHealthPass(BaseModel):
@@ -826,8 +863,11 @@ class EvidenceHealthPass(BaseModel):
     model_config = _Strict
 
     enabled: bool | None = None
-    #: The id of the OpenCRQ integration the pass reads with its owner's credential.
+    #: The id of the OpenCRQ integration the pass reads.
     integration: str = Field(default="", max_length=100)
+    #: The user the pass reads OpenCRQ as (#2739): that user's connection, markings and rights,
+    #: checked by ``module_run_as.integration_refusal``. Unset: the integration's owner, as before.
+    run_as_user_id: str | None = Field(default=None, max_length=36)
     #: The re-test delay: evidence older than this many days has expired (path 9).
     max_age_days: int = Field(default=30, ge=1, le=3650)
     #: Hours between two passes (daily by default).
@@ -846,6 +886,11 @@ class SignalSourcesSettings(BaseModel):
     took off that path alone: an excluded source records nothing on it and is
     not bound on it, while it keeps feeding its other paths. ``included`` names
     the sources off by default (#2436) an administrator switched on for a path.
+    ``excluded_integrations`` names, per source key, the integrations an
+    administrator took off that source (#2736): a delivery of such an integration
+    records nothing for it, every other connected integration keeps feeding it.
+    ``oauth_default`` stands for the provider's OAuth default app (the
+    provider-level webhook route). Absent: every connected integration is used.
     ``pirs`` names, per path a PIR playbook feeds, the OpenCTI PIRs it listens
     to (#2436): a path absent takes its default (``ctem_signal_sources.pir_selection``),
     an empty list provisions no playbook for that path.
@@ -857,6 +902,32 @@ class SignalSourcesSettings(BaseModel):
     excluded: dict[str, list[str]] = Field(default_factory=dict)
     included: dict[str, list[str]] = Field(default_factory=dict)
     pirs: dict[str, list[str]] = Field(default_factory=dict)
+    excluded_integrations: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("excluded_integrations")
+    @classmethod
+    def _clean_excluded_integrations(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+
+        known = {s.key for sources in PATH_SOURCES.values() for s in sources}
+        out: dict[str, list[str]] = {}
+        for key, ids in value.items():
+            key = str(key).strip()
+            if key not in known:
+                raise ValueError(f"{key!r} is not a signal source")
+            cleaned: list[str] = []
+            for raw in ids:
+                iid = str(raw).strip().lower()
+                if iid != OAUTH_DEFAULT_INTEGRATION:
+                    try:
+                        iid = str(uuid.UUID(iid))
+                    except ValueError:
+                        raise ValueError(f"{raw!r} is not an integration id") from None
+                if iid not in cleaned:
+                    cleaned.append(iid)
+            if cleaned:
+                out[key] = sorted(cleaned)
+        return out
 
     @field_validator("pirs")
     @classmethod
@@ -942,6 +1013,26 @@ class CaseAttentionWeights(BaseModel):
     #: Points per day open, capped at ``age_max``.
     age_per_day: int = Field(default=1, ge=0, le=100)
     age_max: int = Field(default=10, ge=0, le=100)
+
+
+#: The platforms a validation sample group is named for (#3023), as OpenAEV writes them.
+VALIDATION_SAMPLE_PLATFORMS: tuple[str, ...] = ("Windows", "Linux", "MacOS", "Generic")
+
+
+class ValidationSampleGroup(BaseModel):
+    """The OpenAEV asset group a CTEM validation samples on one platform (#3023, ``dev-docs/ctem-cases.md``).
+
+    The Sample scope of a broad case's validation launches on its members; a
+    platform without one keeps the agent's pick of three assets.
+    """
+
+    model_config = _Strict
+
+    platform: Literal["Windows", "Linux", "MacOS", "Generic"]
+    #: The OpenAEV asset group id.
+    asset_group_id: str = Field(min_length=1, max_length=100)
+    #: Its name when it was set, shown when OpenAEV cannot be read.
+    name: str = Field(default="", max_length=200)
 
 
 class AssetIdentity(BaseModel):
@@ -1067,6 +1158,8 @@ class OrganizationProfile(BaseModel):
     asset_identity: AssetIdentity = Field(default_factory=AssetIdentity)
     #: The points of the Cases attention score (#1176): what needs attention first.
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
+    #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
+    validation_sample_groups: list[ValidationSampleGroup] = Field(default_factory=list, max_length=4)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
@@ -1101,6 +1194,12 @@ class OrganizationProfile(BaseModel):
     def _skipped_paths(cls, value: list[str]) -> list[str]:
         paths = {path for path, _label in CONTRACT_FIELDS}
         return [path for path in dict.fromkeys(str(v).strip() for v in value) if path in paths]
+
+    @field_validator("validation_sample_groups")
+    @classmethod
+    def _one_sample_per_platform(cls, value: list[ValidationSampleGroup]) -> list[ValidationSampleGroup]:
+        """One sample group per platform (#3023): the last one given for a platform wins."""
+        return list({group.platform: group for group in value}.values())
 
     @field_validator("regions")
     @classmethod
@@ -1326,12 +1425,14 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
     "prioritization_policy.cvss_min",
     "prioritization_policy.epss_min",
     "prioritization_policy.kev_always_in",
+    "prioritization_policy.missing_score",
     "prioritization_policy.internet_exposure_required",
     "prioritization_policy.min_primary_asset_criticality",
     "prioritization_policy.require_risk_scenario",
     "prioritization_policy.sla_hours",
     "prioritization_policy.pir_min_score_vulnerability",
     "prioritization_policy.pir_min_score_threat",
+    "prioritization_policy.relevance_min_score_threat",
     "prioritization_policy.identity_criticality",
 )
 
@@ -1388,6 +1489,32 @@ def _of_organization(organization_id: uuid.UUID | None) -> ColumnElement[bool]:
         return OrganizationContextVersion.organization_id == organization_id
     primary = select(Organization.id).where(Organization.role == "primary").scalar_subquery()
     return OrganizationContextVersion.organization_id == primary
+
+
+#: Parsed profiles by (version row id, version), newest last (#3164): see :func:`cached_profile`.
+_PARSED: dict[tuple[str, int], OrganizationProfile] = {}
+_PARSED_MAX = 8
+
+
+def cached_profile(row: Any) -> OrganizationProfile:
+    """``parse_profile(row.profile)``, parsed once per saved version on this worker (#3164).
+
+    A version row is written once and a save inserts the next one, so its id and number name
+    its content. The one in-place write (the ``pir_names`` backfill) keeps every other field:
+    read ``pir_names`` from the row, never from here. A row without an id or a version (a test
+    double, an unsaved draft) is parsed each time.
+    """
+    row_id, number = getattr(row, "id", None), getattr(row, "version", None)
+    if row_id is None or not isinstance(number, int):
+        return parse_profile(getattr(row, "profile", None))
+    key = (str(row_id), number)
+    found = _PARSED.get(key)
+    if found is None:
+        found = parse_profile(row.profile)
+        _PARSED[key] = found
+        while len(_PARSED) > _PARSED_MAX:
+            _PARSED.pop(next(iter(_PARSED)))
+    return found
 
 
 async def current_version(
@@ -1507,6 +1634,75 @@ async def software_profile(
     entries = await asyncio.to_thread(_software_entries, software, typed)
     # model_copy does not validate: the store may hold more software than a typed list may.
     return row, profile.model_copy(update={"software": entries})
+
+
+async def software_count(db: AsyncSession, row: OrganizationContextVersion | None) -> int:
+    """``len(software_profile(db)[1].software)`` for the saved *row*, without hydrating its assets (#3164).
+
+    The software of :func:`software_profile` reads only the typed rows of the
+    version and the Software store: the asset records and the PIR overlay
+    :func:`hydrated_profile` adds never change it, so the count skips them.
+    """
+    from app.services import organization_software_store as software_store
+
+    if row is None:
+        return 0
+    # Parsed once per saved version on this worker (#3164): the setup screen reads it on every load.
+    profile = cached_profile(row)
+    if row.organization_id is None:
+        return len(profile.software)
+    if not profile.software:
+        # No typed row to fold in (#3164): one entry per stored software with a product, counted
+        # in the database (the store's vendor and product key is unique), never every row loaded.
+        counted = await software_store.software_with_product_count(db, row.organization_id)
+        if counted is not None:
+            return counted
+    # One entry per vendor and product (#3164): the count reads the two stored keys of each software,
+    # never its rows, versions or OS families (8,012 software rows took 10.6 s cold on ctem.one).
+    keys = await software_store.software_entry_keys(db, row.organization_id)
+    if not keys:
+        return len(profile.software)
+    typed = [{"vendor": e.vendor, "product": e.product} for e in profile.software]
+    return await asyncio.to_thread(software_store.entry_count, keys, typed)
+
+
+async def context_missing_fields(
+    db: AsyncSession, organization_id: uuid.UUID | None = None
+) -> tuple[OrganizationContextVersion | None, list[str]]:
+    """``(latest version, missing_fields(software_profile(...)))`` without building the profile (#3164).
+
+    The contract fields read neither the asset records nor the software rows
+    beyond whether one exists, so the posture's context state skips
+    :func:`hydrated_profile` (up to 5,000 records validated) and the software
+    matcher entries it rebuilt on every page load. Same answer: the PIR fields
+    are overlaid as :func:`hydrated_profile` does, and ``software`` is filled
+    when a typed row or a Software entity with a product exists (what
+    ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
+    when no version is saved.
+    """
+    from app.models.organization_asset import OrganizationSoftware
+    from app.services.organization_pirs import overlay_profile
+
+    row = await current_version(db, organization_id)
+    if row is None:
+        return None, []
+    profile = await overlay_profile(db, parse_profile(row.profile))
+    missing = missing_fields(profile)
+    if "software" in missing and row.organization_id is not None:
+        soft = OrganizationSoftware
+        held = (
+            await db.execute(
+                select(soft.id)
+                .where(
+                    soft.organization_id == row.organization_id,
+                    func.length(func.trim(func.coalesce(soft.product, ""))) > 0,
+                )
+                .limit(1)
+            )
+        ).first()
+        if held is not None:
+            missing.remove("software")
+    return row, missing
 
 
 def _software_entries(software: list[dict[str, Any]], typed: list[dict[str, Any]]) -> list[SoftwareEntry]:
@@ -1630,6 +1826,10 @@ async def save_version(
     elif await records.is_imported(db, organization_id):
         if await records.imported_version(db, organization_id) >= int(latest or 0):
             await records.mark_version(db, organization_id, int(latest or 0) + 1)
+    # #2583 point 7: the signal recorders cache the source exclusions; a new profile version drops them.
+    from app.services.ctem_signal_sources import forget_exclusions
+
+    forget_exclusions()
     row = OrganizationContextVersion(
         organization_id=organization_id,
         version=int(latest or 0) + 1,
@@ -1924,6 +2124,14 @@ def exposure_line(profile: OrganizationProfile, asset_counts: dict[str, int] | N
     return f"Also filled, read by tool: {parts}; read one with get_organization_context(category=NAME)."
 
 
+#: The scope of the "Fields not filled" line of :func:`render_for_agent` (#2968): it names the contract
+#: fields, so an empty category (address ranges, enterprise knowledge) is never read as filled.
+CATEGORY_SCOPE_NOTE = (
+    "This line covers the profile fields only, not the categories (assets, address ranges, enterprise "
+    'knowledge...): get_organization_context(category="*") lists their sizes, an empty one is not filled.'
+)
+
+
 def render_for_agent(
     row: OrganizationContextVersion | None,
     *,
@@ -1972,6 +2180,8 @@ def render_for_agent(
         "Cite the fields you used. Fields not filled: "
         + (", ".join(labels[path] for path in missing) if missing else "none")
         + "."
+        # #2968: scoped, so "none" is never read as covering the categories (same words with or without rows, #1773).
+        + ("" if identity else f" {CATEGORY_SCOPE_NOTE}")
         + (" Do not guess them: name the ones your work needed in your output." if missing else "")
         + (f" {brief_notice_instruction(missing)}" if missing and ctem_work else ""),
         "",

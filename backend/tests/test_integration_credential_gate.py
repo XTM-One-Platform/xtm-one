@@ -131,6 +131,10 @@ EXEMPT_READS: dict[str, str] = {
         "presence check deciding whether an expired token can still be refreshed, "
         "for a fleet's prerequisite line; never decrypted, never returned"
     ),
+    "services/integration_state.py:status_for_auth_type": (
+        "presence check deciding the status an auth-type switch leaves an OAuth "
+        "integration in (#2553); never decrypted, never returned"
+    ),
     "services/integration_credentials.py:apply_oauth_share_consent": (
         "presence check deciding whether an edit records consent for a token "
         "already stored on the row; never decrypted"
@@ -274,10 +278,15 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
         "services/ctem_openaev_events.py",
         # CTEM evidence health pass (#1161): the one OpenCRQ integration an administrator
-        # declared in the profile (evidence_health.integration), for its owner
-        # (integration.user_id); the token only reads the evidence health of the
-        # tenant's risk scenarios (reader_for).
+        # declared in the profile (evidence_health.integration), for the run-as user an
+        # administrator picked (evidence_health.run_as_user_id, checked by
+        # module_run_as.integration_refusal, #2739), else its owner (integration.user_id);
+        # the token only reads the evidence health of the tenant's risk scenarios (reader_for).
         "services/ctem_evidence_health.py",
+        # CTEM purge resync (#2578): the Aikido and GitHub integrations visible to the
+        # administrator who started the purge (integration_visible_filter), with a token
+        # minted for that administrator; it only lists open issues and Dependabot alerts.
+        "services/ctem_signal_resync.py",
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/organization_context_opencrq.py",

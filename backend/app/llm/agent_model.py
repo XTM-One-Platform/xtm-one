@@ -40,7 +40,13 @@ if TYPE_CHECKING:
 # The values ``Agent.llm_model_source`` accepts besides NULL (the agent's own
 # fields). One list, read by the API schema and the seed.
 LLM_MODEL_SOURCE_ROUTING = "routing"
-AGENT_LLM_MODEL_SOURCES: tuple[str, ...] = (LLM_MODEL_SOURCE_ROUTING,)
+# A decision agent: every turn is one choice question to a decision model
+# (``app.services.decision_agent``), never a chat model.
+LLM_MODEL_SOURCE_DECISION = "decision"
+AGENT_LLM_MODEL_SOURCES: tuple[str, ...] = (
+    LLM_MODEL_SOURCE_ROUTING,
+    LLM_MODEL_SOURCE_DECISION,
+)
 
 
 def normalize_llm_model_source(value: Any) -> str | None:
@@ -72,6 +78,11 @@ async def agent_model_selection(db: AsyncSession, agent: Any) -> AgentModelSelec
             # None configured: not the agent's own (stale) fields - the tiers.
             return AgentModelSelection(None, None, None)
         return AgentModelSelection(None, model, provider_id)
+    if getattr(agent, "llm_model_source", None) == LLM_MODEL_SOURCE_DECISION:
+        # A decision agent's turns never reach a chat model; a path that still
+        # resolves one (an activation gate) gets the tiers, not a decision
+        # model id it could not chat with.
+        return AgentModelSelection(None, None, None)
     return AgentModelSelection(
         getattr(agent, "llm_provider", None) or None,
         getattr(agent, "llm_model", None) or None,

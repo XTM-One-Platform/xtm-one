@@ -201,7 +201,13 @@ Common rules:
   case automation answered (no run of the case since it, no open case item)
   is made again after 15 minutes (`REASK_AFTER_SECONDS`) under a new event
   id, 3 asks in all (`MAX_ASKS`), so a delivery lost to an exhausted pool
-  never leaves a case unowned (#2101).
+  never leaves a case unowned (#2101). A run the delivery queue dropped
+  before it started (`skipped` with the "Delivery dropped by the assignment
+  queue:" error: trimmed `queue full` or evicted `drop_oldest`) answers no
+  ask, for any case its batch carried (#2693). A pass asks no more cases of
+  an owner than its case automation's queue has room for
+  (`queue_headroom`: free slots under `ASSIGNMENT_QUEUE_MAX_DEPTH` times
+  `batch_max_events`); the rest get no ask and wait for the next pass.
   `GET /ctem-cases/{id}` answers `owner_fleet` {slug, name, active, fleet_id};
   the case page header shows "Owned by <fleet>" linked to the fleet page, or
   "No active fleet owns this case" when it is null or inactive.
@@ -258,9 +264,10 @@ Common rules:
   `c9160fleetoptin1` switched off the 12 rows main seeded on 5 and 6 Nov 2026.
   Seeding, profile drafting, ROI recording and trigger provisioning make no
   LLM call and create no run.
-- **Run-as and pre-existing members (#9188).** Switching one of the 12 fleet
-  automations on with no run-as stores the administrator who switches it on as
-  `run_as_user_id` (an explicit run-as wins); the switch, and a run-as change
+- **Run-as and pre-existing members (#9188, #2650).** Switching a fleet
+  automation on takes an explicit run-as per module (`run_as_by_module`, asked
+  by the "Act in <module> as" field of the setup wizard; the API and the agent
+  tool refuse a module with no choice, nothing defaults to the caller); the switch, and a run-as change
   on an enabled one, is refused (400, the provider named) when that user has
   no connected OpenCTI, OpenAEV or OpenCRQ integration the automation needs
   (`app/services/fleet_run_as.py`). Its OpenCTI and OpenAEV trigger
@@ -702,7 +709,14 @@ threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
 `identity_criticality`; #2129); the exclusions and accepted risks stay with
-Settings > Organization. `enterprise_knowledge`
+Settings > Organization. Every option an agent writes on a CTEM gate card
+(an ask keyed `ctem:...`, `work_item._complete_case_ask`) is its own call,
+guided by its persona: reject and clean up, skip the validation, a ticket
+instead and do not run are never refused or dropped by the platform; every
+cleanup option carries `confirm: true` (`ctem_gate_options.confirm_cleanups`).
+The `prioritization_policy.forbidden_gate_options` setting of #2976 was
+withdrawn (29 Nov 2026): a stored value is read and ignored
+(`PrioritizationPolicy._drop_withdrawn_keys`). `enterprise_knowledge`
 is never paged as rows: without `query` the tool names each linked knowledge
 base and whether the caller can search it; with `query` it answers passages
 from the linked knowledge bases the person the turn acts for can read
@@ -1125,8 +1139,8 @@ which the registration writes without one, gets a secret generated and stored
 in its extra config by the first pass that needs it,
 `trigger_provisioning.receiver_secret`, #970), and a live knowledge trigger with
 the filters (`entity_type`, `objectLabel` by resolved label id,
-`x_opencti_score` gte) and that notifier. Both are named
-`XTM One - <fleet> - <purpose>`.
+`x_opencti_score` gte) and that notifier. Each is named
+`XTM One - <fleet> - <purpose> - <Kind>` (#2583).
 
 - Idempotent: the ids live in `trigger_config.opencti_provisioning`; a lost
   state adopts the objects by exact name instead of duplicating them.
@@ -1245,6 +1259,39 @@ the filters (`entity_type`, `objectLabel` by resolved label id,
   PIR information, and the fleet reads the live score from OpenCTI
   before acting. Leaving a PIR is not delivered (the delete toggle stays
   off).
+- PIR sources (#2583 point 3): OpenCTI flags an entity in a PIR only as the
+  source of a relationship matching one of its criteria, which a
+  `Vulnerability` or a `Report` never is. `read_provision_spec` refuses a
+  `pir_ids` spec on those types with the reason
+  (`NOT_PIR_SOURCE_TYPES`, `pir_source_refusal`) unless it sets
+  `provision.pir_relation: "linked"` (PIR playbook only): the entry then
+  listens to `create_rel` alone (an entity a new relationship links to a
+  flagged one, OpenCTI's `stixIdOfLinkedEntity`), with the entity type
+  filter and no `pir_score` filter. The `new_vulnerability` playbook
+  (`PIR_PATH_RELATIONS`) and the PIR desk's "PIR matches" (reports and
+  vulnerabilities) are linked; `relevant_threat` stays flagged.
+- Legacy Threat response holders (#2583 point 4): the assignments "New
+  relevant threat" and "Threat activity flagged in a PIR"
+  (`ctem_platform_sources.RETIRED_HOLDERS`) lose their OpenCTI trigger,
+  playbook and notifier once the Signals source of the same integration
+  (`listener`, `pir_playbook`) is on and connected: `maintain` passes
+  `retired=True` to `provision_one`, which removes them and leaves a
+  `retired` tombstone state, so the next pass does not provision them again;
+  the source going off provisions them back (new before old, no delivery
+  lost). The admin route `POST /api/v1/ctem-signals/sources/legacy-opencti-objects`
+  (`dry_run` true by default) lists, then removes, every object left in
+  OpenCTI under a legacy name (`LEGACY_NAME_STEMS`: "XTM One - Threat
+  response - ...", "XTM One - CTEM loop - New relevant threats" and "...
+  Threat activity flagged in a PIR"), per integration a Signals source is on
+  for, triggers and playbooks before their notifiers. The UI shows that action
+  only while `GET /api/v1/ctem-signals/sources` reports `legacy_pending > 0` on
+  an OpenCTI source (#2627): the objects the holders still hold in their state,
+  read from XTM One's database (`opencti_trigger_provisioning.legacy_pending`),
+  never from OpenCTI on page load; a removal that leaves nothing tombstones the
+  holders whose Signals source delivers, so the count drops at once. An object
+  created outside a holder is not counted: the dry run reads OpenCTI itself. Each
+  per-path object of a source (the PIR playbooks) carries `path` and
+  `path_label`, so two links of one kind on a row read apart.
 
 ### 8.2 Event enrichment
 
@@ -1260,7 +1307,7 @@ save repairs the trigger at the next pass:
 
 ```json
 {"provision": {"fleet": "Threat response", "purpose": "PIR threats",
-               "entity_types": ["Report"], "organization_context": ["pir_ids"],
+               "entity_types": ["Intrusion-Set"], "organization_context": ["pir_ids"],
                "pir_min_score": 20}}
 ```
 
@@ -1302,12 +1349,17 @@ disable or delete, state in `trigger_config.openaev_provisioning`):
 | `atomic_test_finished` | `INJECT` `UPDATE`, `inject_status` eq `EXECUTED`, `PARTIAL`, `ERROR` |
 | `finding_created` | `FINDING` `CREATE` |
 
+- Names follow the rule of #2583 shared with OpenCTI: the notifier is
+  `XTM One - <fleet> - <purpose> - Notifier`, its description carries the
+  instance URL, fleet, path and the assignment (name and id) or signal source
+  it serves; a recheck renames an object of the former rule in place, ids kept.
 - One WEBHOOK notifier per assignment posts OpenAEV's default body to the
   assignment's receiver with the integration's `webhook_secret` as
   `X-OpenAEV-Token` (checked by `_verify_signature`, never persisted). No
   secret: the state is `error`, nothing is wired unauthenticated.
-- One LIVE trigger per event, named `XTM One - <fleet> - <purpose> - <event>`;
-  the receiver keys the delivery on that suffix (`_normalize_openaev_payload`)
+- One LIVE trigger per event, named
+  `XTM One - <fleet> - <purpose> - Trigger - <event>`; the receiver keys the
+  delivery on the last segment (a trigger of the former rule still reads) (`_normalize_openaev_payload`)
   and records `_openaev_event` (event, operation, resource type and id,
   message, platform URL).
 - Expectation results have no notification resource in OpenAEV
@@ -1371,6 +1423,23 @@ kinds and `event_poller` polls them every 60 s.
   (`services/event_coalescing.py`, status `coalesced`). The risk desk's three
   event assignments run with `max_concurrent_runs: 1`: a burst of 30 jobs
   starts one run and queues at most one more.
+- Debounce (#2544): a fold only reaches a run that has not started, and a
+  desk run ends within one 60 s poll tick, so a burst spread over several
+  ticks used to start one run per tick. The event also declares
+  `coalesce_quiet_seconds` 300 and `coalesce_max_seconds` 900
+  (`COALESCE_QUIET_SECONDS`, `COALESCE_MAX_SECONDS`): the run of the key is
+  created `delayed` with a `coalesce_hold` in its trigger context (the
+  burst's first and last event), every later event of the key folds into it
+  and moves its orchestration execution's `run_at` to 300 s after itself,
+  never past 900 s after the first. A burst longer than the cap is one run
+  per window. A queued run of the key takes its hold when the drain
+  promotes it. The hold lives in the run row and its execution, so a
+  restart neither loses nor doubles it. A provider that declares nothing
+  is dispatched as before; a declared hold is bounded at 900 s.
+- No-op re-pricing (#2544): a `crq-price-recompute` run whose summary says
+  `movedCount` 0 with an empty `moved` is no event, as a
+  `finding-score-recompute` run whose `changedCount` is 0 (#2169); a run
+  with no summary (an older OpenCRQ) is kept.
 
 ### 8.6 Known limit and the next slices
 
@@ -2076,13 +2145,20 @@ risk) declare one gate per loop stage, from
 
 | Key | Stage | Impact |
 |---|---|---|
+| `ctem.scoping.not_relevant` | Close at scoping as not relevant: the scoping verdict is proven not affected, every relevance factor read (#2798). A fact that could not be read is an evidence request on the case, never this gate | low |
 | `ctem.validation.non_readonly` | Validate: create or launch an OpenAEV scenario or atomic test | destructive (high on third-party risk, which has no OpenAEV step) |
 | `ctem.analyst_review` | Review of the threat package before its security coverage is requested | low |
 | `ctem.remediation.decision` | Decide the remediation option and record it as an OpenCRQ treatment plan | high |
 | `ctem.mobilize` | Tickets, owners notified, prepared change handed over: one decision per case | destructive |
 | `ctem.production_change` | A change applied on production through an integration: indicators blocked in the EDR in prevention mode, a rule deployed, a configuration changed (#2061) | high |
 | `ctem.accept_risk` | Residual risk accepted beyond the policy cap | high |
-| `ctem.close_without_retest` | A case closed with no passing re-test | high |
+| `ctem.close_without_retest` | A case past validation or remediation closed with no passing re-test (end of the loop only: refused on a case still in scoping, #2798) | high |
+
+The scoping close (#2798) waits at Full human gates only and runs alone at
+Medium, Low and Full autonomous; its decision is keyed
+`ctem:scoping-not-relevant:<case>`. Existing fleets gain the row at the next
+boot (the catalog is rewritten from code, pins of the other rows kept); a
+decision already waiting under `ctem:close-without-retest:` keeps working.
 
 Mobilize is not only a ticket (#2061, Sam, 25 Nov 2026): each action of the
 Remediation Coordinator declares its `mode`, `ticket`, `applied_change` or
@@ -2198,11 +2274,11 @@ The routes (`backend/app/api/v1/fleets.py`) and their service
 | `GET /fleets/{id}/approval-gates` | The approval gate catalog the level acts on (`Fleet.approval_gates`, else the documentation's gates; #10000), the gates proposed from the members' configuration (`services/fleet_gate_proposals.py`: one gate per bound integration and impact class naming its write tools, read-only bindings and tool scoping honoured; impact table: read never gated, mark or draft `low`, send, reply, forward, delete, isolate, payment or signature `destructive`, every other write `high`) and the approvals that exist outside the level (agent and automation human in the loop, tool-call approval). Also `autonomy_level`, `effective_catalog` (every gate the level acts on with `source` stored, documentation or computed, `pin`, `tools`, `gated` and `by_level`: the cursor's before-click preview) and `computed_catalog_on` (#10153). No model call, no quota (#10014) | whoever sees the fleet | allowed |
 | `PUT /fleets/{id}/autonomy` | One click of the cursor (#10153): `{level, pins?}` applied in one transaction, `pins` = `{gate key: "wait" \| "run"}` (per-action overrides, `Fleet.approval_pins`; a built-in fleet takes them too since #916, kept across seed upgrades: the seed never writes them). On a custom fleet it turns the computed catalog on. Audit `autonomy_level_change` with level and pins before and after | lower the level, pin "wait", drop a "run" pin: whoever manages the fleet; raise, pin "run", drop a "wait" pin: an administrator | allowed |
 | `PUT /fleets/{id}/approval-gates` | Stores a custom fleet's catalog (accepted proposals or edited gates, validated as `DocGate`, unique keys). On a built-in fleet (#916) the body is the gates added to the seeded catalog, stored in `Fleet.customer_gates` (customer layer, never written by the seed, so kept across upgrades; read after the seeded gates, source `customer`, pinned like any gate); a seeded key is refused (422: pin it instead). Audit `approval_gates_change` | add: whoever manages the fleet; remove a gate, a tool of one or lower its impact: an administrator | allowed |
-| `POST /fleets/{id}/enable` | Enable fleet (S4b): every automation that is off switches on (seeded, paused by a person, by Pause all), never one an emergency stop holds; the seeded fleet automations run as `run_as_user_id` (the caller by default, another user an administrator's choice). All or nothing: 400 while the run-as user misses a module an automation needs (`fleet_run_as.missing_providers`), 409 when nothing is off or during an emergency stop. `dry_run` answers the plan (each automation, its modules, what is missing, its `runs_per_day` from its schedule and `event_driven`) for the setup dialog, plus `estimate` (#1538): the picked automations' scheduled runs a day, how many run once per event, the mean cost of one of their runs over 30 days (`llm_traces` joined on `assignment_runs`, null without a run) and a cost a day, an order of magnitude the dialog re-sums over the person's pick. Audit `fleet_enable` | whoever manages the fleet; a built-in fleet an administrator | refused (`require_agentic_ai`): it starts new AI work |
+| `POST /fleets/{id}/enable` | Enable fleet (S4b): every automation that is off switches on (seeded, paused by a person, by Pause all), never one an emergency stop holds; each automation acts in its modules as the user chosen for that module in `run_as_by_module` (`opencti` / `openaev` / `opencrq` to a user id; `run_as_user_id` covers the modules the map does not name), never the caller by default (#2650): a module nobody was chosen for refuses the enable (400 naming it, `unchosen` on a dry run, `modules` lists the choices the dialog asks); another user than the caller is an administrator's choice, from `GET /users/module-run-as?provider=`. All or nothing: 400 while the run-as user misses a module an automation needs (`fleet_run_as.missing_providers`), 409 when nothing is off or during an emergency stop. `dry_run` answers the plan (each automation, its modules, what is missing, its `runs_per_day` from its schedule and `event_driven`) for the setup dialog, plus `estimate` (#1538): the picked automations' scheduled runs a day, how many run once per event, the mean cost of one of their runs over 30 days (`llm_traces` joined on `assignment_runs`, null without a run) and a cost a day, an order of magnitude the dialog re-sums over the person's pick. Audit `fleet_enable` | whoever manages the fleet; a built-in fleet an administrator | refused (`require_agentic_ai`): it starts new AI work |
 | `POST /fleets/{id}/pause` | Pause all: every automation that is on switches off, stamped `fleet_pause`. Audit `fleet_pause` | as Enable | allowed |
 | `POST /fleets/{id}/resume` | Resume: exactly the `fleet_pause` ones switch back on; 409 during an emergency stop. Audit `fleet_resume` | as Enable | allowed |
 | `POST /fleets/{id}/unset` | Back to not set up (#11060): every automation that is on switches off, and every off one (any stamp but `panic_stop`) is re-stamped `created_disabled`, so the fleet reads Not set up, 0 on, no Resume. Nothing deleted (ids, prompts, triggers, run history kept); an automation an emergency stop holds is left as it is and named (`held_by_stop` in the audit). Idempotent. Agent tool: `set_fleet_automations(action="unset")`, a dry-run count without `confirm=true`. Audit `fleet_unset` plus one `pause` row per assignment | as Enable | allowed |
-| `POST /fleets/{id}/reset` | Reset a built-in fleet to its factory state (#1508; `services/fleet_reset.py`), administrators only, `dry_run` for the dialog's counts, `confirm_name` (the fleet's name) for the real call. Every automation off and `created_disabled` (as unset) with its run-as and schedule anchor cleared; the level back to the seeded one; `approval_pins`, `customer_gates` and every fleet customer setting (tool-level enforcement, instructions position, confirmed prerequisites, health dismissals, check and enrolment, activity visibility, budget, iteration cap, run budget, member defaults, organization scope) back to their column default; a local documentation version replaced by the shipped one; each home member's customer layer cleared (bindings and their scoping, lending, MCP servers, knowledge bases, skills, custom tools, organization notes, model pin, approval switches), the seed's own built-in integrations, knowledge bases and skills kept, and its definition rewritten from the seed now. Kept: ids, run history, cases and findings, the audit trail, the workspace, and the home members' open work items (decision items included), counted in the answer's `open_gates` and `open_items`. Refused (422) on a custom fleet and (409) during an emergency stop. Idempotent; audit `fleet_reset` with `before` (the fleet as it stood: effective level, home members, connected agents, pins, added gates, open decision items and open items) and `changes` (the counts), plus `autonomy_level_change` (reason `fleet_reset`) when the level moves (#2134); the next boot changes nothing. | administrators | allowed |
+| `POST /fleets/{id}/reset` | Reset a built-in fleet to its factory state (#1508; `services/fleet_reset.py`), administrators only, `dry_run` for the dialog's counts, `confirm_name` (the fleet's name) for the real call. Every automation off and `created_disabled` (as unset) with its run-as and schedule anchor cleared; the level back to the seeded one; `approval_pins`, `customer_gates` and every fleet customer setting (tool-level enforcement, instructions position, confirmed prerequisites, health dismissals, check and enrolment, activity visibility, budget, iteration cap, run budget, member defaults, organization scope) back to their column default; a local documentation version replaced by the shipped one; each home member's customer layer cleared (bindings and their scoping, lending, MCP servers, knowledge bases, skills, custom tools, organization notes, model pin, approval switches), the seed's own built-in integrations, knowledge bases and skills kept, and its definition rewritten from the seed now. Kept: ids, run history, cases and findings, the audit trail, the workspace, and the home members' open work items (decision items included), counted in the answer's `open_gates` and `open_items`. The fleet's value (ROI) restarts: `value_measured_since` stamped now, so its records and the AI cost of its agents count from the reset (#2580, `dev-docs/roi-outcomes.md` 12.6); nothing deleted, and a fleet already in its factory state can still be reset for that. Refused (422) on a custom fleet and (409) during an emergency stop. Idempotent on the configuration; audit `fleet_reset` with `value_measured_since` {from, to} and `before` (the fleet as it stood: effective level, home members, connected agents, pins, added gates, open decision items and open items) and `changes` (the counts), plus `autonomy_level_change` (reason `fleet_reset`) when the level moves (#2134); the next boot changes nothing. | administrators | allowed |
 | `POST /fleets/bulk` | pause, resume or set_autonomy on up to 100 fleets, or `all_fleets` (administrators, pause only); each fleet follows its single-fleet rule, refused fleets reported; `dry_run` counts | per fleet | allowed |
 
 **What the level acts on (#10153).** A custom fleet whose `approval_pins` is
@@ -2413,6 +2489,35 @@ clean-up` (monthly). One gate: `indicator.revoke`, impact destructive, so it
 waits at Low: the orchestrator files one approval work item per indicator
 (`opencti:pir-desk:approval:<id>`) and never revokes.
 
+Unfinished work (#2659): a hunt package or detection set a triage run cannot
+finish is delegated again in the run; what still remains is one work item
+keyed `opencti:pir-desk:followup:<entity id>` owned by the orchestrator,
+taken by its `Follow-up due` work-item assignment (`FOLLOWUP_PREFIX`,
+`FOLLOWUP_DUE` in `agents/opencti_pir_desk.py`; it inherits the switch of
+`PIR match created` on upgrade), which resumes from the staged draft and
+files the result in the PIR case; a step a person must take is a
+`needs_human` item with its ask. The desk never creates an item with no
+owner and no ask. `create_work_item` warns an agent with no work-item inbox
+that creates such an item (`_NO_OWNER_NO_INBOX_WARNING`,
+`work_item_context.agent_has_work_item_inbox`).
+
+Staged work reaches the live data (#3256): the OpenCTI integration stages every
+write of the desk in a draft, so the standing case, a hunt package and a
+detection set live only in a draft until a person validates it. Every draft a
+run created or extended gets one `needs_human` item keyed
+`opencti:pir-desk:approval:draft:<draft id>` (`DRAFT_APPROVAL_PREFIX`), read
+first and created with dedupe so a draft is asked about once, and counted in
+`approval_items`; `opencti:pir-desk:state` stores the draft id next to the case
+id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
+the stored draft is read with `get_opencti_draft_info` and the case in the
+live data; a validated draft keeps the live case and clears the draft id; a
+draft gone with no live case clears both ids, names the loss in
+`missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+`APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
+with `apply_opencti_draft` when the run offers it, else say it must be
+validated in OpenCTI; discard; rebuild or leave a lost case).
+
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
 richer when the Q1 2027 PIR types ship without a code change.
@@ -2579,6 +2684,17 @@ assignment runs only, batched over 60 seconds, seeded off and switched with
 "Case opened or reopened". It reads the cause of a member's failed run and
 moves the case on or names what releases it; its own runs never wake it.
 
+It also carries "Fleet run left frictions undisposed" (#3093): a
+`platform_event` listener on `run.completed_with_undisposed_frictions`, scope
+`fleet`, assignment runs only, batched over 120 seconds, seeded off and switched with "Case opened
+or reopened". It classifies each friction of the member runs; a harness
+friction is written to the fleet's gaps register, shared state
+`ctem:loop:harness-gaps` (list `gaps`, one item per tool, count bumped on a
+repeat) and disposed `shared_state` with that key. No inbox drains the loop
+orchestrator's queue, so its persona never disposes a harness friction to a
+work item it owns (`dispose_friction` refuses it, see
+`dev-docs/reference/frictions.md`).
+
 The Threat Hunt Creator has two paths (#1837): with a person (chat or a
 transfer) it asks for the platform and has its hunt plan approved; consulted
 or delegated by an agent (the relevance analyst, the PIR desk orchestrator),
@@ -2642,10 +2758,12 @@ unaffected. The posture lead keeps answering people in chat
 
 ### 14.4 First-connection setup of the loop (CTEM-33, #1087)
 
-The first-connection proposal of #9173 is versioned
-(`organization_setup_prompt.SETUP_VERSION`, `ctem-loop-1`): shown to an
-administrator of an XTM One platform at install and once after an upgrade that
-carries a new version, never in Copilot mode. Its six steps (organization,
+The guided setup of #9173 is versioned
+(`organization_setup_prompt.SETUP_VERSION`, `ctem-loop-1`), for an
+administrator of an XTM One platform, never in Copilot mode. Nothing opens it
+at sign-in since #2977 (the API still answers `propose`; no screen reads it):
+an administrator opens it from the command center or the CTEM loop fleet page.
+Its six steps (organization,
 modules, ecosystem, gates, preview, enable) each save on their own through
 `PUT /api/v1/organization-context/setup-prompt/steps`.
 
@@ -2657,9 +2775,16 @@ one CTEM module registered; one filled ecosystem slot of the loop fleet; the
 loop fleet seeded, for gates and preview; every automation on, for enable),
 else `todo`. The Modules step names what the loop loses without each module.
 Nothing is enabled before the enable step, which calls `POST /fleets/{id}/enable`.
+Its tech stack count (`organization_context.software_count`) is one SQL count of
+the Software entities with a product when the profile has no typed row and every
+such entity has a vendor (`organization_software_store.software_with_product_count`,
+#3164); otherwise `organization_software_store.entry_count` folds the stored
+`(vendor_key, product_key)` of each software and the typed rows as the matcher
+entries would (`software_entry_keys`, two columns in the matcher's order), never
+loading the software rows (8,012 rows took 10.6 s cold on ctem.one, #3164).
 
-Frontend: "Set up now" of `OrganizationSetupPrompt` opens
-`components/fleets/CtemLoopSetupDialog.tsx` in place (no navigation). It opens on
+Frontend: `components/fleets/CtemLoopSetupDialog.tsx` opens in place (no
+navigation) from the entries below. It opens on
 `resume_on`, records each step with Continue (`done`) or Skip (`skipped`), and
 reuses the existing pieces rather than new forms: the Organization step links to
 Settings > Organization in setup mode, Ecosystem embeds
@@ -2667,6 +2792,17 @@ Settings > Organization in setup mode, Ecosystem embeds
 the fleet setup wizard on its "Run as and automations" step (dry-run plan, run
 estimate, Confirm; see "One guided setup for every fleet" below). The step order, copy
 and fact readers are pure functions in `components/fleets/ctem-loop-setup.ts`.
+
+One integration on several capabilities (#3241): a binding is stored per provider
+on the member agent (`integration_bindings[provider]`), so an integration typed
+for several capabilities (Defender XDR: EDR / XDR, SIEM, Vulnerability scanner)
+is bound for every capability of the members it reaches at once. The card
+therefore never reads a second pick of it as an unbind: a removal that would
+also clear other capabilities of the same members asks first ("Remove X from Y
+too?", Remove or Keep it), a choice some reachable members still lack reads
+unchecked on a Partial row and a pick writes it on all of them, and the
+`PUT /fleets/{id}/capabilities/{capability}` answer replaces the cached slots
+at once so the next pick never toggles against a list from before the write.
 
 The end (slice 4): after the last step the dialog shows "The CTEM loop is set
 up" with two actions. "Send a test signal" records one signal through the real

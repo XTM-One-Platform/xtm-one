@@ -56,6 +56,18 @@ def test_every_ctem_gate_key_names_its_case(key: str) -> None:
     assert ctem_case.case_id_of(key) == CASE
 
 
+def test_every_gate_prefix_of_both_fleets_names_its_case() -> None:
+    """A gate added to the fleets' catalog names its case without another edit (#2370 follow-up)."""
+    from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
+
+    prefixes = {*CTEM_F1_GATE_PREFIXES, *CTEM_F2_GATE_PREFIXES}
+    assert {"ctem:production-change:", "ctem:accept-risk:", "ctem:close-without-retest:"} <= prefixes
+    for prefix in sorted(prefixes):
+        assert ctem_case.case_id_of(f"{prefix}{CASE}") == CASE, prefix
+        ask = ctem_case.with_case_link({"question": "q"}, f"{prefix}{CASE}", None, "https://one.example.test")
+        assert ask["links"][0]["url"] == f"https://one.example.test/ctem/cases/{CASE}", prefix
+
+
 @pytest.mark.parametrize(
     "key",
     [
@@ -64,12 +76,37 @@ def test_every_ctem_gate_key_names_its_case(key: str) -> None:
         "ctem:f1:state",
         "ctem:f4:state",
         f"dev:harness-gap-{CASE}",
-        f"ctem:f3:case:{CASE}",
+        f"mail:ctem:evidence:{CASE}",
+        f"ctem:{CASE}",
+        f"ctem:fleet-{CASE}",
         "ctem:review:not-a-uuid",
+        f"ctem:evidence:{CASE}:notes",
     ],
 )
 def test_any_other_key_names_no_case(key: str | None) -> None:
     assert ctem_case.case_id_of(key) is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [f"ctem:evidence:{CASE}", f"ctem:owner-check:{CASE}", f"ctem:f3:case:{CASE}", f" ctem:evidence:{CASE} "],
+)
+def test_a_ctem_key_outside_the_catalog_names_its_case_too(key: str) -> None:
+    """#2876: the rule the case side reads its decisions by (``pending_decisions``, ``other_key``)."""
+    assert ctem_case.case_id_of(key) == CASE
+    ask = ctem_case.with_case_link({"question": "q"}, key, None, "https://one.example.test")
+    assert ask["links"][0] == {
+        "label": "Open the case",
+        "url": f"https://one.example.test/ctem/cases/{CASE}",
+        "kind": "ctem_case",
+    }
+
+
+def test_the_catalog_keys_still_name_their_case() -> None:
+    """#2876 regression: the gate catalog keys are unchanged."""
+    for prefix in ("ctem:validation:", "ctem:close-without-retest:", "ctem:f2:mobilize:"):
+        assert prefix in ctem_case.CTEM_CASE_KEY_PREFIXES
+        assert ctem_case.case_id_of(f"{prefix}{CASE}") == CASE
 
 
 def test_payload_case_id_wins_and_a_bad_one_falls_back_to_the_key() -> None:
@@ -163,15 +200,45 @@ def _xtm_one(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_the_item_read_names_a_case_the_reader_sees(_xtm_one: None) -> None:
     async def read(case_id: uuid.UUID, _user: Any) -> dict[str, Any]:
-        return {"id": str(case_id), "title": "Patch the VPN gateways", "state": "validating"}
+        return {
+            "id": str(case_id),
+            "title": "Patch the VPN gateways",
+            "state": "validating",
+            "priority": "high",
+            "severity": "critical",
+            "sla_due_at": "2026-12-01T09:00:00+00:00",
+        }
 
     item = {"id": "w", "correlation_key": f"ctem:validation:{CASE}", "payload": {}}
     assert await ctem_case.readable_case(item, SimpleNamespace(id=ALICE), read) == {
         "id": str(CASE),
         "title": "Patch the VPN gateways",
         "state": "validating",
+        "priority": "high",
+        "severity": "critical",
+        "sla_due_at": "2026-12-01T09:00:00+00:00",
         "path": f"/ctem/cases/{CASE}",
     }
+
+
+async def test_an_evidence_decision_reads_its_case_for_a_reader_and_none_for_another(_xtm_one: None) -> None:
+    """#2876: ``ctem:evidence:<case id>`` (the key ``waiting_state_refusal`` recommends) answers its case."""
+
+    async def read(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
+        if user.id != ALICE:
+            return None
+        return {"title": "Tomcat on the DMZ", "state": "waiting_decision", "priority": "critical"}
+
+    item = {"id": "w", "correlation_key": f"ctem:evidence:{CASE}", "payload": {}}
+    found = await ctem_case.readable_case(item, SimpleNamespace(id=ALICE), read)
+    assert found is not None
+    assert (found["title"], found["state"], found["priority"], found["sla_due_at"]) == (
+        "Tomcat on the DMZ",
+        "waiting_decision",
+        "critical",
+        None,
+    )
+    assert await ctem_case.readable_case(item, SimpleNamespace(id=uuid.uuid4()), read) is None
 
 
 async def test_no_case_for_a_reader_who_cannot_see_it_nor_for_another_item(_xtm_one: None) -> None:

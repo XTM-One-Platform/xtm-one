@@ -591,6 +591,27 @@ async def planned_seconds(db: AsyncSession, project: VideoProject, user: User) -
     return (await measured_plan(db, effective, user)).duration
 
 
+async def cue_span(db: AsyncSession, project: VideoProject, user: User, cue: int) -> tuple[float, float, float]:
+    """Where music cue *cue* (1-based) of *project*'s score plays now: ``(start, end, the next cue's crossfade over
+    it)`` in seconds, as the plan places its scenes. ``VideoSpecError`` for a video with no such cue."""
+    from app.services.video_studio import music as music_tracks
+
+    cues = [c for c in ((project.spec or {}).get("music") or {}).get("cues") or [] if isinstance(c, dict)]
+    if not 1 <= cue <= len(cues):
+        raise VideoSpecError(
+            [SpecProblem("music.cues", f"video `{project.id}` has {len(cues)} music cue(s): cue is 1 to {len(cues)}")]
+        )
+    placed = await measured_plan(db, (await effective_spec(db, project, user)).spec, user)
+    starts = {
+        str(scene.get("id")): float(scene.get("start") or 0.0)
+        for scene in placed.plan.document.get("scenes") or []
+        if scene.get("id")
+    }
+    start, end = music_tracks.cue_ranges(cues, starts, placed.duration)[cue - 1]
+    after = float(cues[cue].get("crossfade_s", 2.0)) if cue < len(cues) else 0.0
+    return start, end, after
+
+
 async def rendered_seconds(db: AsyncSession, project: VideoProject) -> float | None:
     """How long *project*'s current render lasts, when it renders the video's current revision.
 
@@ -636,9 +657,13 @@ def _music_source(spec: dict) -> tuple[str, str] | None:
     if not isinstance(raw, dict):
         return None
     try:
-        return Music.model_validate(raw).source
+        music = Music.model_validate(raw)
     except ValidationError:
         return None
+    if music.cues:
+        # A score: what each cue plays, in order - a cue changed is the music changed.
+        return "score", "|".join(f"{c.from_scene}={c.source}" for c in music.cues)
+    return music.source
 
 
 def take_media(take: VideoTake) -> timeline.TakeMedia:
@@ -997,6 +1022,12 @@ async def save_spec(
     with *via* and the *summary* lines of the edit.
     """
     authored = templates.keep_look(authored_spec(raw), project.spec if project is not None else None)
+    # Every video narrates with the platform's speech model and one of its voices (#3006).
+    from app.services.video_studio import voice as voice_providers
+
+    authored, voice_notes = await voice_providers.check_voiceover(
+        db, user.id, authored, previous=dict(project.spec or {}) if project is not None else None
+    )
     if held is None and project is not None:
         held = dict(project.spec or {})
     # A recording's frame named as a picture is kept as one, before anything reads the pictures.
@@ -1065,6 +1096,7 @@ async def save_spec(
         conversation_id=conversation_id,
         template=template,
     )
+    notes.extend(voice_notes)
     notes.extend(bezels.notes)
     notes.extend(frame_notes)
     notes.extend(fit.words() for fit in recordings_fitted)
@@ -1081,6 +1113,11 @@ async def save_spec(
         planned_seconds=estimated,
         previous=dict(project.spec or {}) if project is not None else None,
         conversation_id=safe_uuid(str(conversation_id)) if conversation_id else None,
+        scene_starts={
+            str(scene.get("id")): float(scene.get("start") or 0.0)
+            for scene in planned.document.get("scenes") or []
+            if scene.get("id")
+        },
     )
     notes.extend(music_notes)
     if project is not None and project.template_container_id == template_id and same_spec(project.spec, authored):
@@ -1090,7 +1127,11 @@ async def save_spec(
     if bare := templates.watermark_note(authored, effective, template):
         notes.append(bare)
     playing = effective.get("music") if isinstance(effective.get("music"), dict) else None
-    if playing and playing.get("enabled", True) and not any(playing.get(k) for k in ("track", "music_id", "file_id", "prompt")):
+    if (
+        playing
+        and playing.get("enabled", True)
+        and not any(playing.get(k) for k in ("track", "music_id", "file_id", "prompt", "cues"))
+    ):
         notes.append(
             "The music names no track, music_id, file_id or prompt: the video plays no music "
             "(video_studio_capabilities lists the built-in tracks)."
@@ -1180,7 +1221,12 @@ async def save_spec(
     )
     parsed = parse_video_spec(effective)
     # A track shorter than the video is said when it is saved, not heard at the render.
-    if length := await music_tracks.length_note(db, parsed.music, estimated):
+    if length := await music_tracks.length_note(
+        db,
+        parsed.music,
+        estimated,
+        {str(scene.get("id")): float(scene.get("start") or 0.0) for scene in planned.document.get("scenes") or []},
+    ):
         notes.append(length)
     # The render it plays may predate the music: a refit keeps the music_id and the revision.
     if played := await render_music_line(db, project, user, parsed, music_changed=music_changed):

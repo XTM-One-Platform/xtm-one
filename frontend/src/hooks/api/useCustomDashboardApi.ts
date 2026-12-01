@@ -131,6 +131,17 @@ export function useCreateCustomDashboard() {
   });
 }
 
+/** The dashboard an integration's provider ships, created for the caller and reading through that integration. */
+export function useCreateDashboardFromIntegration() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (integrationId: string) =>
+      api.post<CustomDashboard>(`/custom-dashboards/from-integration/${encodeURIComponent(integrationId)}`),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => void invalidateDashboards(qc),
+  });
+}
+
 /** A dashboard of the caller's from a file (an XTM One pack, an OpenCTI or OpenAEV export), with what the
  *  conversion changed or left out. */
 export function useImportCustomDashboard() {
@@ -415,6 +426,34 @@ export function useAskDataSource(dashboardId: string | undefined) {
       api.post<WidgetData>(`/custom-dashboards/${dashboardId}/data-sources/${encodeURIComponent(sourceId)}/ask`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => void qc.invalidateQueries({ queryKey: [...DASHBOARDS_KEY, dashboardId, "widget-data"] }),
+  });
+}
+
+/**
+ * Refresh now: a source refreshed on the server read again by the platform, as
+ * its publisher (`POST .../data-sources/<id>/refresh`, at most every 30 s); the
+ * widgets drawing it read the new snapshot.
+ */
+export function useRefreshSnapshot(dashboardId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sourceId: string) =>
+      api.post<WidgetData>(`/custom-dashboards/${dashboardId}/data-sources/${encodeURIComponent(sourceId)}/refresh`, {}),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [...DASHBOARDS_KEY, dashboardId, "widget-data"] }),
+  });
+}
+
+/**
+ * The open pages of a dashboard, told a source has a new snapshot
+ * (`dashboard.source_updated` on the activity stream): its widgets, and that
+ * source's own reads, are read again.
+ */
+export function invalidateDashboardSource(qc: ReturnType<typeof useQueryClient>, dashboardId: string, sourceId: string | undefined) {
+  return qc.invalidateQueries({
+    queryKey: [...DASHBOARDS_KEY, dashboardId],
+    predicate: (query) =>
+      query.queryKey[2] === "widget-data" || (query.queryKey[2] === "source-data" && (!sourceId || query.queryKey[3] === sourceId)),
   });
 }
 

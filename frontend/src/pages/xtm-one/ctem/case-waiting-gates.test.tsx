@@ -93,8 +93,8 @@ describe("Mobilization gates (#2464)", () => {
     expect(state.ids).toContain("wi-mob");
     // No correlation-key read for a record that names its item.
     expect(state.lists.every((l) => !l.enabled)).toBe(true);
-    // A gate met is not an empty section.
-    expect(screen.queryByTestId("ctem-case-mobilization-empty")).toBeNull();
+    // A gate met is not an empty section: the card shows (#2786).
+    expect(screen.getByTestId("ctem-case-mobilization")).toBeInTheDocument();
   });
 
   it("keeps a company-managed decision read-only for a viewer without View and decide", () => {
@@ -155,7 +155,7 @@ describe("Mobilization gates (#2464)", () => {
 });
 
 describe("Waits for a decision (#2464)", () => {
-  it("lists every waiting gate with its recipient and link, and answers a gate no section owns", () => {
+  it("lists every waiting gate with its recipient, and answers a gate no section owns", () => {
     state.byId["wi-risk"] = OPEN("wi-risk");
     const gates = [rec({}), rec({ key: "ctem.accept_risk", work_item_id: "wi-risk", asked_of: { type: "admins", name: null }, asked_at: "2026-11-26T06:30:00Z" })];
     renderWithProviders(
@@ -167,12 +167,39 @@ describe("Waits for a decision (#2464)", () => {
     expect(lines.map((l) => l.getAttribute("data-gate"))).toEqual(["ctem.mobilize", "ctem.accept_risk"]);
     expect(lines[0]).toHaveTextContent("Waits for SecOps: Mobilize: create the tickets");
     expect(lines[1]).toHaveTextContent("Waits for the administrators: Accept a residual risk beyond the policy cap");
-    expect(within(lines[0]).getByTestId("ctem-case-waiting-gate-open").getAttribute("href")).toContain("wi-mob");
+    // wi-mob is not readable here: its one way out is the line's DS button; wi-risk is answered in place.
+    const open = within(lines[0]).getByTestId("ctem-case-waiting-gate-open");
+    expect(open.getAttribute("href")).toContain("wi-mob");
+    expect(within(lines[1]).queryByTestId("ctem-case-waiting-gate-open")).toBeNull();
     // The mobilize card is answered in Mobilization; only accept_risk gets its card here.
     const cards = screen.getAllByTestId("unified-decision-card");
     expect(cards.map((c) => c.getAttribute("data-item"))).toEqual(["wi-risk"]);
     // The inline cards are set apart from the lines, never read as one more line.
     expect(within(screen.getByTestId("ctem-case-waiting-gate-decisions")).getByTestId("unified-decision-card")).toBeInTheDocument();
+  });
+
+  it("shows no Open the decision anywhere when the decision card renders in place (close_without_retest)", () => {
+    state.byId["wi-close"] = OPEN("wi-close");
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseWaitingGates state="waiting_decision" gates={[rec({ key: "ctem.close_without_retest", work_item_id: "wi-close" })]} history={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-close");
+    expect(screen.queryByText("Open the decision")).toBeNull();
+    expect(screen.getByTestId("ctem-gate-decision-anchor").getAttribute("data-gate")).toBe("ctem.close_without_retest");
+  });
+
+  it("keeps exactly one way out, a DS button, when the viewer cannot read the item", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseWaitingGates state="waiting_decision" gates={[rec({ key: "ctem.close_without_retest", work_item_id: "wi-hidden" })]} history={[]} />
+      </MemoryRouter>,
+    );
+    const links = screen.getAllByText("Open the decision");
+    expect(links).toHaveLength(1);
+    expect(screen.getByTestId("ctem-case-waiting-gate-open").getAttribute("href")).toContain("wi-hidden");
+    expect(screen.getByTestId("ctem-case-waiting-gate-decision-elsewhere")).toBeInTheDocument();
   });
 
   it("says a gate with no decision of its own filed cannot be answered yet", () => {
@@ -184,6 +211,27 @@ describe("Waits for a decision (#2464)", () => {
     expect(screen.getByTestId("ctem-case-waiting-gate-decision-not-filed")).toBeInTheDocument();
     expect(screen.queryByTestId("ctem-case-waiting-gate-decision-elsewhere")).toBeNull();
     expect(screen.queryByTestId("ctem-case-waiting-gate-open")).toBeNull();
+  });
+
+  it("draws a decision keyed outside the gate catalog with its title and its card (#2782)", () => {
+    state.byId["wi-evidence"] = OPEN("wi-evidence");
+    const other = rec({ key: "ctem:evidence", title: "Provide the exploit evidence", work_item_id: "wi-evidence", phase: null });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseWaitingGates state="waiting_decision" gates={[]} otherDecisions={[other]} history={[]} />
+      </MemoryRouter>,
+    );
+    const line = screen.getByTestId("ctem-case-waiting-gate");
+    expect(line).toHaveTextContent("Waits for SecOps: Provide the exploit evidence");
+    const card = within(screen.getByTestId("ctem-case-waiting-gate-decisions")).getByTestId("unified-decision-card");
+    expect(card.getAttribute("data-item")).toBe("wi-evidence");
+    expect(screen.queryByText("Open the decision")).toBeNull();
+  });
+
+  it("never draws a catalog gate's decision twice", () => {
+    const gate = rec({ key: "ctem.accept_risk", work_item_id: "wi-risk" });
+    const twin = rec({ key: "ctem:accept-risk", title: "Accept", work_item_id: "wi-risk" });
+    expect(waitingGateRecords("waiting_decision", [gate], [twin]).map((r) => r.key)).toEqual(["ctem.accept_risk"]);
   });
 
   it("draws nothing when no gate waits or the case is closed", () => {
@@ -206,6 +254,7 @@ describe("Waits for a decision (#2464)", () => {
       "the administrators",
       "Waits for a decision",
       "Waits for {name}: {gate}",
+      "Waiting for: {decision}",
       "No decision was filed for this gate, so nobody can answer it yet. The fleet files it the next time it runs this case.",
       "This gate waits for a person: the decision is in their Waiting for you list.",
     ];

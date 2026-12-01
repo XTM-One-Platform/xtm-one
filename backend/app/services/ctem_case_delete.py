@@ -252,6 +252,24 @@ async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
     )
 
 
+async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
+    """The ROI record of each case loop item a close cancelled (#3251), best effort."""
+    from app.services.roi_records import ctem_case_id_of, record_work_item_units
+
+    for item in items:
+        owner = getattr(item, "owner_agent_id", None)
+        key = getattr(item, "correlation_key", None)
+        if owner is None or ctem_case_id_of(key) is None:
+            continue
+        await record_work_item_units(
+            db,
+            work_item_id=item.id,
+            agent_id=owner,
+            correlation_key=key,
+            cancelled_by_close=True,
+        )
+
+
 async def cancel_case_work(
     db: AsyncSession,
     case: Any,
@@ -260,6 +278,7 @@ async def cancel_case_work(
     timer_outcome: str,
     now: datetime,
     keep_held: bool = False,
+    count_decision: bool = False,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
 
@@ -268,9 +287,14 @@ async def cancel_case_work(
     cancelled with *item_result* and ``needs_human`` cleared, so the bell stops asking;
     every armed timer is cancelled with *timer_outcome*. *keep_held* leaves an item a
     run holds (claimed or in progress) to that run: an agent that closes the case from
-    the run answering one of its gates completes that item itself.
+    the run answering one of its gates completes that item itself. A cancelled item
+    that waited on a grouped decision leaves that group's card, and a group left with
+    no live case is closed (#2816). *count_decision* (a close, never a delete): the
+    case's ``<key>:case:<id>`` loop item it cancelled writes its ROI record, so a case
+    taken to a decision counts even when its item ends cancelled (#3251).
     """
     from app.models.platform_timer import TIMER_CANCELLED
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
 
     items = [
         i
@@ -282,6 +306,16 @@ async def cancel_case_work(
         item.needs_human = False
         item.completed_at = now
         item.result = item_result.strip()
+    if count_decision:
+        await _record_decisions(db, items)
+    groups = [
+        str(g)
+        for i in items
+        if str(getattr(i, "blocked_reason", None) or "").startswith(GROUPED_REASON_LEAD)
+        for g in (getattr(i, "blocked_on", None) or [])
+    ]
+    if groups:
+        await prune_groups(db, groups, now=now)
     timers = await _armed_timers(db, case)
     for timer in timers:
         timer.state = TIMER_CANCELLED
@@ -328,6 +362,11 @@ def deleted_case_text(case_id: str, row: Any) -> str:
     text_out = f"Case {case_id} was deleted on {when} by {who}"
     reason = details.get("reason")
     text_out += f" ({reason})." if reason else "."
+    case = details.get("case") or {}
+    title, path = case.get("title") or getattr(row, "entity_name", None), details.get("trigger_path")
+    if title or path:
+        # #2880: what it was, never more than its title and path.
+        text_out += " It was" + (f" {title!r}" if title else " a case") + (f" on path {path}" if path else "") + "."
     package = (details.get("case") or {}).get("threat_package")
     if package:
         name = f" {package['name']}" if package.get("name") else ""
@@ -336,6 +375,33 @@ def deleted_case_text(case_id: str, row: Any) -> str:
             f"page {package.get('url') or 'none'}) is left in OpenCTI."
         )
     return text_out + " A new case on the same fix has a new id: find it with list_ctem_cases."
+
+
+async def deleted_with_prefix(db: AsyncSession, prefix: str, *, limit: int = 5) -> list[uuid.UUID]:
+    """The deleted case ids that start with *prefix* (#2880), from their delete audit rows, at most *limit*.
+
+    A case read by an 8+ character prefix of a deleted case answers its tombstone, as a full id
+    does (#2328), never a bare miss. *prefix* follows ``organization_asset_store.id_prefix``.
+    """
+    from sqlalchemy import String, cast
+
+    from app.models.audit_log import AuditLog
+    from app.services.organization_asset_store import id_prefix
+
+    text = id_prefix(prefix)
+    if text is None:
+        return []
+    rows = await db.execute(
+        select(AuditLog.entity_id)
+        .where(
+            AuditLog.entity_type == "ctem_case",
+            AuditLog.action == "delete",
+            cast(AuditLog.entity_id, String).like(f"{text}%"),
+        )
+        .distinct()
+        .limit(max(1, limit))
+    )
+    return [r for r in rows.scalars() if r is not None]
 
 
 async def deleted_case_answer(db: AsyncSession, case_id: uuid.UUID) -> str | None:
@@ -413,8 +479,9 @@ async def decide_released(signal_ids: list[uuid.UUID], *, sessions: Any = None) 
     Runs in its own sessions, :data:`DECIDE_BATCH` signals per transaction, the
     OpenCRQ read once per reader per batch (``_decide_again``). A released signal
     is never put in a case here: the scheduled case sweep groups the confirmed
-    ones by fix key. A failure leaves the rest ``new`` for the on-demand gate pass
-    (POST /ctem-signals/evaluate). Answers how many were decided.
+    ones by fix key. A failure, or a task lost to a restart, leaves the rest
+    ``new``: the scheduled ``ctem_scope_gate_store.recheck_new`` decides them on
+    the next case sweep past its grace. Answers how many were decided.
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_scope_gate_store as gate_store
@@ -611,7 +678,13 @@ async def delete_cases(
             entity_id=case.id,
             entity_name=case.title[:255] if case.title else None,
             summary=f"Deleted CTEM case {case.title!r}" + (f": {note}" if note else ""),
-            details={"reason": note or None, "case": deletion.summary(), "deleted_at": now.isoformat()},
+            details={
+                "reason": note or None,
+                "case": deletion.summary(),
+                "deleted_at": now.isoformat(),
+                # #2880: the path the case came from, for the tombstone and the purge's breakdown.
+                "trigger_path": getattr(case, "trigger_path", None),
+            },
         )
     released: list[uuid.UUID] = []
     if not dry_run:

@@ -457,7 +457,17 @@ function Timeline({ item }: { item: WorkItem }) {
   );
 }
 
-function Body({ item, actions, onClose }: { item: WorkItem; actions: WorkItemActions; onClose: () => void }) {
+function Body({
+  item,
+  actions,
+  onClose,
+  inCase = false,
+}: {
+  item: WorkItem;
+  actions: WorkItemActions;
+  onClose: () => void;
+  inCase?: boolean;
+}) {
   const { t_i18n } = useFormatter();
   const context = item.context;
   const scheduled = isScheduledItem(item) ? item : null;
@@ -513,9 +523,10 @@ function Body({ item, actions, onClose }: { item: WorkItem; actions: WorkItemAct
       </DialogHeader>
 
       <div className="max-h-[62vh] space-y-5 overflow-y-auto pr-1" data-testid="work-item-detail">
-        {deciding && <WorkItemDecisionCard item={item} canAnswer={!!actions.answer} onAnswered={onClose} />}
-        {/* An item on a CTEM case, answered or not, opens its case first (#2370); the card above carries it when deciding. */}
-        {!deciding && <WorkItemCaseLink item={item} />}
+        {deciding && <WorkItemDecisionCard item={item} inCase={inCase} canAnswer={!!actions.answer} onAnswered={onClose} />}
+        {/* An item on a CTEM case, answered or not, opens its case first (#2370); the card above carries it when deciding.
+            Opened over its own case page (#3021), it links nowhere: the reader is on the case already. */}
+        {!deciding && !inCase && <WorkItemCaseLink item={item} />}
         {!deciding && !scheduled && offersAskTheAgent(item) && (
           <section className="rounded-sm border border-elevation-subtle p-3" data-testid="work-item-ask-agent-section">
             <WorkItemAskAgent item={item} bordered={false} onDone={onClose} />
@@ -624,11 +635,14 @@ export function WorkItemDetailDialog({
   itemId,
   onClose,
   actionsFor,
+  inCase = false,
 }: {
   itemId: string | null;
   onClose: () => void;
   /** The actions the reader may take on this item. */
   actionsFor: (item: WorkItem) => WorkItemActions;
+  /** Opened over the page of the CTEM case the item belongs to (#3021): no link back to that case. */
+  inCase?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const { data, isLoading, isError } = useWorkItem(itemId);
@@ -650,7 +664,7 @@ export function WorkItemDetailDialog({
             <Skeleton className="h-24 w-full" />
           </div>
         ) : item ? (
-          <Body item={item} actions={actionsFor(item)} onClose={onClose} />
+          <Body item={item} actions={actionsFor(item)} onClose={onClose} inCase={inCase} />
         ) : (
           <EmptyState
             icon={ListTodo}

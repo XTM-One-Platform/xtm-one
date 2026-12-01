@@ -143,7 +143,9 @@ export async function downloadXtmMcpPackage(
     { format, include_key: includeKey, target },
   );
   saveBlobAs(blob, filename ?? "xtm-one-platform.zip");
-  return { keyCreated: headers.get("X-Api-Key-Created") };
+  // Percent-encoded by the server: a header value is latin-1, a key name is not.
+  const keyCreated = headers.get("X-Api-Key-Created");
+  return { keyCreated: keyCreated === null ? null : decodeURIComponent(keyCreated) };
 }
 
 

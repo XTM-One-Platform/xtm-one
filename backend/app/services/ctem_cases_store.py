@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, select, update
+from sqlalchemy import String, cast, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -35,6 +35,7 @@ from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_case_split_inherit import Inheritance
 
 #: Most cases one list page returns.
 MAX_PAGE = 200
@@ -287,7 +288,7 @@ async def apply_recompute(
             if signal is not None:
                 from app.services import ctem_case_loop as loop
 
-                loop.join_case(db, signal, case, events=events, now=now)
+                await loop.join_case(db, signal, case, events=events, now=now)
         if platform_maps:
             # The fix of each platform follows what the members' source names now (#1572).
             platforms = fold_by_platform(platform_maps)
@@ -449,6 +450,15 @@ async def _source_signal(
     inp = ctem_source_signals.signal_of(issue, fix)
     if inp is None:
         return None, False
+    from app.services.ctem_signal_sources import excluded_sources, reader_excluded, source_key
+
+    # #2583 note of 27 Nov 2026: the reader honours the source switches, read once per session.
+    cache = db.info.setdefault("ctem_excluded_sources", {})
+    if organization_id not in cache:
+        cache[organization_id] = await excluded_sources(db, organization_id)
+    if reader_excluded(cache[organization_id], inp.trigger_path, inp.source_provider):
+        return None, False
+    inp.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(inp.source_provider, "cases_reader")
     async with db.begin_nested():
         row, created = await ctem_signals.record_signal(
             db,
@@ -592,10 +602,15 @@ async def update_case(
         answered = False
         if resolution_kind == rules.DISMISSED and actor_kind != "user":
             dismissal = await dismissal_answer(db, case.id)
+        trigger_path = getattr(case, "trigger_path", None)
         if (
             state in ("resolved", "mitigated_watching")
             and actor_kind != "user"
-            and (state == "mitigated_watching" or getattr(case, "validation_plan", False))
+            and (
+                state == "mitigated_watching"
+                or getattr(case, "validation_plan", False)
+                or trigger_path == rules.CONTROL_DECAY_PATH
+            )
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = await close_without_retest_answered(db, case.id)
@@ -613,6 +628,7 @@ async def update_case(
             close_without_retest_answered=answered,
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
+            trigger_path=trigger_path,
         )
     if new_owner != case.owner_user_id:
         db.add(
@@ -626,6 +642,8 @@ async def update_case(
             )
         )
         case.owner_user_id = new_owner
+        # A person given or cleared by hand owns the case alone: the routed team no longer does (#2577).
+        case.owner_group_id = None
     if due_at is not None and due_at != case.due_at:
         db.add(
             _event(
@@ -665,6 +683,9 @@ async def update_case(
         case.state_since = now
         if resolution_kind is not None:
             case.resolution_kind = resolution_kind
+        elif state == "resolved":
+            # A resolved case always says how it was closed (#2675).
+            case.resolution_kind = rules.derived_resolution_kind(getattr(case, "validations", None))
         elif state in OPEN_STATES:
             # Reopened: how it was closed no longer applies (as the loop's own reopen does).
             case.resolution_kind = None
@@ -688,7 +709,7 @@ CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
 async def cancel_on_close(
     db: AsyncSession, case: CtemCase, *, state: str, actor: str, actor_kind: str, now: datetime
 ) -> int:
-    """Cancel the open work items and armed timers of a case a person or an agent just closed (#2494).
+    """Cancel the open work items and armed timers of a case a person, an agent or the loop just closed (#2494, #3337).
 
     A closed case waits on nobody: its pending gates leave the bell and its loop
     items and reminders stop, as a delete and a retired-asset resolve already do
@@ -699,7 +720,13 @@ async def cancel_on_close(
     """
     from app.services.ctem_case_delete import cancel_case_work
 
-    who = f"a person ({actor})" if actor_kind == "user" else f"{actor_kind} {actor}"
+    if actor_kind == "user":
+        who = f"a person ({actor})"
+    elif actor_kind == "system":
+        # The loop's own close (a rescan at source, a passing validation, #3337).
+        who = "the platform"
+    else:
+        who = f"{actor_kind} {actor}"
     items, _ = await cancel_case_work(
         db,
         case,
@@ -707,6 +734,8 @@ async def cancel_on_close(
         timer_outcome=CLOSED_TIMER_OUTCOME.format(case_id=case.id, state=state),
         now=now,
         keep_held=actor_kind != "user",
+        # The close is the decision: its cancelled loop item counts (#3251).
+        count_decision=True,
     )
     return len(items)
 
@@ -723,8 +752,16 @@ async def create_manual_case(
     reason: str | None = None,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    inherit: bool = True,
+    report: Inheritance | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
+
+    *inherit* (default true) copies the loop context the source cases agree on to
+    the new case (#3111, ``ctem_case_split_inherit``): threat package with its
+    analyst review, validation scenario, treatment plan, risk, tickets and
+    validation results. *report*, when given, is filled with what was inherited
+    and what the source cases differ on.
 
     *events* collects ``ctem_case.opened`` for the new case, published by the
     caller after its commit; without it the scheduled backfill announces it.
@@ -750,6 +787,8 @@ async def create_manual_case(
     if unknown:
         raise rules.CaseRuleError(f"not an open issue of a case: {', '.join(unknown[:5])}")
     moved = [by_member[m] for m in wanted]
+    origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
+    history = await events_of(db, [c.id for c in origins]) if inherit else {}
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -769,6 +808,14 @@ async def create_manual_case(
         db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=True))
         await db.delete(row)
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    if inherit:
+        from app.services import ctem_case_split_inherit as split_inherit
+
+        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now)
+        if report is not None:
+            report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
+    elif report is not None:
+        report.enabled = False
     announce(db, case, events, now, reason="manual split")
     for source_id, ids in left.items():
         source = cases[source_id]
@@ -788,8 +835,12 @@ async def merge_cases(
     actor: str,
     reason: str | None = None,
     now: datetime | None = None,
+    audit_user: Any = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
+
+    *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
+    merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -814,11 +865,19 @@ async def merge_cases(
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
     pinned = list(target.pinned_issues or [])
+    tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
     for source_id in wanted:
         source = cases[source_id]
         for key in source.keys or []:
             if key not in keys:
                 keys.append(key)
+        # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
+        held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
+        for ticket in source.tickets or []:
+            if not isinstance(ticket, dict) or not ticket.get("key"):
+                continue
+            if (ticket.get("integration"), ticket.get("key")) not in held_tickets:
+                tickets.append(dict(ticket))
         for member_id in source.pinned_issues or []:
             if member_id not in pinned:
                 pinned.append(member_id)
@@ -845,9 +904,29 @@ async def merge_cases(
                 at=now,
             )
         )
+        if audit_user is not None:
+            from app.services.audit import log_audit
+
+            await log_audit(
+                db,
+                user=audit_user,
+                action="merge",
+                entity_type="ctem_case",
+                entity_id=source_id,
+                entity_name=source.title[:255] if source.title else None,
+                summary=f"Merged CTEM case {source.title!r} into {target_id}",
+                details={
+                    "into": str(target_id),
+                    "actor": actor,
+                    "reason": reason,
+                    "trigger_path": source.trigger_path,
+                    "merged_at": now.isoformat(),
+                },
+            )
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
+    target.tickets = tickets[-20:]
     return target
 
 
@@ -890,6 +969,29 @@ async def events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UU
     )
     for row in rows.scalars():
         out.setdefault(row.case_id, []).append(row)
+    return out
+
+
+async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history the loop measures read (#3164): ``kind``, ``to_value`` and ``at`` per event, oldest first.
+
+    :func:`events_of` with four columns instead of whole rows: the measures never read an
+    event's reason, evidence or payload, and loading them for every visible case held the
+    measures read at 0.8 s to 1.1 s on ctem.one.
+    """
+    from types import SimpleNamespace
+
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    event = CtemCaseEvent
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.to_value, event.at)
+        .where(event.case_id.in_(case_ids))
+        .order_by(event.at.asc())
+    )
+    for case_id, kind, to_value, at in rows.all():
+        out.setdefault(case_id, []).append(SimpleNamespace(case_id=case_id, kind=kind, to_value=to_value, at=at))
     return out
 
 
@@ -1018,6 +1120,45 @@ async def merged_with_prefix(
     return list(out.values())
 
 
+#: How long a write of one case waits for its row while another transaction holds it (#2517).
+#: Without it a ``FOR UPDATE`` waits the connection's whole ``statement_timeout`` (30 s).
+CASE_LOCK_TIMEOUT = "5s"
+
+
+def is_lock_wait(exc: BaseException) -> bool:
+    """A PostgreSQL lock or statement timeout (``55P03`` lock_not_available, ``57014`` query_canceled).
+
+    Reads the SQLAlchemy wrapper, the driver error it carries and that error's cause,
+    so an asyncpg ``LockNotAvailableError`` or ``QueryCanceledError`` is found whichever
+    layer raised it.
+    """
+    seen: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in seen and len(seen) < 5:
+        seen.append(current)
+        code = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
+        name = type(current).__name__
+        if code in {"55P03", "57014"} or "LockNotAvailable" in name or "QueryCanceled" in name:
+            return True
+        current = getattr(current, "orig", None) or current.__cause__
+    return False
+
+
+def busy_answer(case_id: object) -> str:
+    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`."""
+    return (
+        f"Busy: case {case_id} is being written by another process; nothing was changed. "
+        "Retry this call in a few seconds."
+    )
+
+
+async def _bound_case_lock_wait(db: AsyncSession) -> None:
+    """Fail a case row lock after :data:`CASE_LOCK_TIMEOUT` (SQLSTATE 55P03) instead of the 30 s statement timeout."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": CASE_LOCK_TIMEOUT})
+
+
 async def get_case(
     db: AsyncSession, case_id: uuid.UUID, *, organization_id: uuid.UUID, for_update: bool = False
 ) -> tuple[CtemCase, list[CtemCaseIssue], list[CtemCaseEvent]] | None:
@@ -1028,10 +1169,13 @@ async def get_case(
     case run one after the other and the second reads the state and the history
     the first committed (a gate decision recorded once, a state event from the
     state it really left). The history is read after the lock, so it is the
-    committed one.
+    committed one. The wait for the lock is bounded by :data:`CASE_LOCK_TIMEOUT`
+    (#2517): a holder past it raises a lock wait (:func:`is_lock_wait`), which
+    the write paths answer with :func:`busy_answer`.
     """
     query = select(CtemCase).where(CtemCase.id == case_id, CtemCase.organization_id == organization_id)
     if for_update:
+        await _bound_case_lock_wait(db)
         query = query.with_for_update().execution_options(populate_existing=True)
     case = (await db.execute(query)).scalar_one_or_none()
     if case is None:

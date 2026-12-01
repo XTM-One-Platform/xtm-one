@@ -14,7 +14,7 @@ Call `get_fleet_health(fleet_id)`. It returns the member verdicts and one findin
 
 - `kind`: what is wrong.
 - `evidence`: the ids it was read from (agents, assignments, work items, shared-state keys, handovers as `source->target`) and the full `count`.
-- `fix`: `auto` (safe for you to apply) or `owner` (a person decides).
+- `fix`: `auto` (safe for you to apply), `owner` (a person decides) or `remind` (the evidence is a person's open decision: its own card is the decision and the platform reminds its recipient).
 - `advice`: the recommended action, one line.
 
 No finding means healthy: stop there. Send nothing, write nothing.
@@ -28,18 +28,21 @@ No finding means healthy: stop there. Send nothing, write nothing.
 | `member_disabled` | owner | a member is disabled |
 | `disabled_owner` | owner | a disabled member still owns open items |
 | `assignment_failing` | owner | an assignment failed its last 3 judged runs |
-| `assignment_silent` | owner | a schedule has not fired for 14 days |
+| `assignment_silent` | owner | a schedule's cron slot came due while it was enabled and nothing was recorded for it (no run, no gate skip, no recorded miss); a monthly or yearly cron between two slots, or a schedule enabled again after its slots, is never silent. Check the scheduler and the activation gate; deletion is advised only after several missed slots in a row |
 | `past_due` | owner | an open item is past its due date |
+| `decision_past_due` | remind | an open decision (needs_human) is past its due date; the platform reminded its recipient once per due date with a link to its card |
 | `not_picked_up` | owner | an open item no inbox will take: no owner, an owner with no work-item inbox, or inboxes whose correlation prefix or priority leave it out; the fix is an owner whose inbox takes it, a wider inbox, or cancelling it |
+| `answered_decision_unapplied` | owner | a person answered a decision 15 minutes ago or more and nothing applied it: the owner has no enabled automation taking the item (a fleet left disabled, a Gate answered listener off); the fix is enabling the fleet or the listener, which applies each such answer once, or handing the item to an agent whose inbox takes it; never answer it again |
 | `blocked_without_blocker` | owner | a blocked item is not black or white: no owner, only a free-text reason, needs_human without an ask card, or its blocked_on items all cancelled; the fix is a valid blocker (`blocked_on`, `blocked_on_refs`, or `needs_human` with an ask; skill "Fleet design and operations" section 4), or `not_before` for a deferral |
 | `decision_card_not_readable` | owner | an item waits for a person on an ask that is missing, incomplete or full of ids |
-| `decision_unseen` | owner | a decision gate nobody opened in 24 hours (`work_item_decision_unseen_hours`); the recipient was reminded once (the administrators only when nobody can answer it) and `work_item.needs_human_unseen` was raised. Remind the recipient, or name an active one with `recipient`; opening the item clears it |
-| `decision_recipient_inactive` | owner | a decision waits for a recipient that never signed in, not in 7 days (`work_item_recipient_inactive_days`), the seed account, or a group none of whose members signed in. Recommend naming an active person or group with `recipient` |
+| `decision_unseen` | remind | a decision gate nobody opened in 24 hours (`work_item_decision_unseen_hours`); the recipient was reminded once (the administrators only when nobody can answer it) and `work_item.needs_human_unseen` was raised. Remind the recipient, or name an active one with `recipient`; opening the item clears it |
+| `decision_recipient_inactive` | remind | a decision waits for a recipient that never signed in, not in 7 days (`work_item_recipient_inactive_days`), the seed account, or a group none of whose members signed in. Recommend naming an active person or group with `recipient` |
 | `wait_cycle` | owner | blocked items wait on each other (blocked_on, or a pull request a review item gates) |
 | `blocked_chain_stalled` | owner | a chain of blocked items, all quiet 2 hours, none held by a live run, not waiting on a person's open decision. A chain that ends on a readable, unanswered decision before its due date is no finding: the report lists it under `waiting_on_people` with its recipient and age; never advise cancelling it |
 | `oversize_state` | owner | a shared-state entry is over the size limit |
 | `handover_not_allowed` | owner | a handover from an agent outside the fleet points at a member the fleet does not expose; the summary names each source with its home fleet. Recommend re-pointing the handover at the orchestrator; exposing the target opens it to every other fleet |
 | `cost_spike` | owner | a member used over 3 times its daily tokens |
+| `shared_agent_without_lending` | owner | a shared member is bound to its owner's personal integrations it does not lend and that are not already shared with its whole audience; evidence `agent_id:integration_id`. Its owner lends them (`update_agent integration_lending='true'`) or moves the binding to per-user; never applied for them |
 
 A finding you can explain and that needs nothing (a member disabled on purpose, a schedule paused for a known reason you can cite) is **ignore**: leave it out of the advisory and say why in your run summary. When the owner tells you a finding needs nothing and you hold the tool, dismiss it once with `dismiss_fleet_health_findings(fleet_id, ids, reason)`, using the finding's id or its kind and the owner's reason. A dismissed finding no longer counts and is listed under Dismissed.
 
@@ -56,6 +59,8 @@ When at least one `owner` finding remains, give the fleet's owner **one** adviso
 - One line per finding: what is wrong, the recommendation (`advice`), and the evidence ids as links.
 - The safe fixes already applied, with their counts.
 - Nothing else: no greeting, no progress narrative.
+
+A `remind` finding is never a decision item: the original card is the only decision and it is already in its recipient's bell. Never file a needs_human item whose only content is another open decision (overdue, unseen or addressed to an inactive recipient); name it in the advisory with a link to its card, or name an active recipient with `recipient` when you hold that choice.
 
 When a finding needs the owner's choice (fix, ignore, change the fleet), put it on one work item for the owner, keyed `fleet-health:` followed by the fleet id (a suffix after it when there are several), blocked with `needs_human` and an `ask` card: the question, the options with their effect, your recommendation, the owner as `recipient`, the finding ids in its description. The owner answers from the card; the answer reopens the item to your assignment "Fleet health answered", which dismisses an ignored finding once with the owner's reason and completes the item. Otherwise send the advisory on the channel your assignment names.
 

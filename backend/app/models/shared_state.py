@@ -81,6 +81,23 @@ class SharedState(Base):
             unique=True,
             postgresql_where=text("workspace_id IS NULL"),
         ),
+        # A company-managed unfiled row belongs to its fleet whoever filed it,
+        # yet the per-user index above keys it by its creator's ``user_id``:
+        # two runs acting for different people (or for none, a NULL never
+        # colliding) could each create the fleet's entry under one key, and a
+        # key lookup reaches one of them only. One company-managed unfiled row
+        # per (owner agent, key) instead, the creator left out. The owner
+        # agent stays in the identity: two fleets that narrowed their entries
+        # each keep their own row under a shared key. NULLs stay distinct: an
+        # owner agent deleted sets its rows' owner to NULL (ON DELETE SET
+        # NULL), which must never fail on another orphan with the same key.
+        Index(
+            "uq_shared_states_managed_owner_key",
+            "owner_agent_id",
+            "key",
+            unique=True,
+            postgresql_where=text("workspace_id IS NULL AND is_company_managed IS TRUE"),
+        ),
         Index(
             "uq_shared_states_workspace_key",
             "workspace_id",
@@ -132,7 +149,8 @@ class SharedState(Base):
         nullable=True,
     )
 
-    # Exact-match key, unique per user scope (see the UniqueConstraint).
+    # Exact-match key, unique per user, per workspace, or per owner agent for
+    # an unfiled company-managed row (see the partial unique indexes).
     key: Mapped[str] = mapped_column(
         String(CORRELATION_KEY_MAX_LENGTH), nullable=False
     )

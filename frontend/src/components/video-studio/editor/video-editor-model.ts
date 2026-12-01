@@ -313,6 +313,39 @@ export function spokenOffsets(lines: readonly SpokenLine[], t: number): Map<stri
   return new Map(lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? t - line.start : null]));
 }
 
+/** What the playing loop reads of the music bed's `<audio>` element. */
+export interface BedClock {
+  /** `HTMLMediaElement.readyState`: 1 metadata, 3 data ahead of the current position, 4 enough to play through. */
+  readyState: number;
+  seeking: boolean;
+  paused: boolean;
+  currentTime: number;
+}
+
+const HAVE_FUTURE_DATA = 3;
+
+/** How long a first play waits for a bed still being prepared before it starts without it (it joins once ready). */
+const MUSIC_START_HOLD_MS = 4000;
+
+/**
+ * What the playing loop asks of the music bed at *t*, every frame. Nothing while the bed
+ * cannot play at its position yet (still loading, or a seek under way): asking it to seek
+ * again restarts the seek, so a bed still loading would never sound. Once it can, it is
+ * moved to the playhead when it drifted, and played; it joins wherever the video is.
+ */
+export function bedStep(bed: BedClock, t: number, drift = 0.25): { seek: boolean; play: boolean } {
+  if (bed.seeking || bed.readyState < HAVE_FUTURE_DATA) return { seek: false, play: false };
+  return { seek: Math.abs(bed.currentTime - t) > drift, play: bed.paused };
+}
+
+/**
+ * Whether pressing Play still holds the clock for the bed: a bed that cannot play yet,
+ * for at most `limitMs`. No bed, or one that failed, holds nothing.
+ */
+export function holdsForBed(bed: BedClock | null, waitedMs: number, limitMs = MUSIC_START_HOLD_MS): boolean {
+  return !!bed && bed.readyState < HAVE_FUTURE_DATA && waitedMs < limitMs;
+}
+
 export function insertScene(spec: EditorSpec, scene: EditorScene, at = spec.scenes.length): EditorSpec {
   const scenes = [...spec.scenes];
   const withId = scene.id ? scene : { ...scene, id: newSceneId(spec) };

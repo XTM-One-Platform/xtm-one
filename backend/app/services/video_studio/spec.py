@@ -46,7 +46,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 # ── Limits ────────────────────────────────────────────────────────────────
 
-MAX_SCENES = 60
+#: The most scenes a video holds: an end-to-end product film runs 80 to 120 (issue #3253).
+MAX_SCENES = 150
 MAX_STEPS = 200
 MAX_OVERLAYS_PER_SCENE = 12
 MAX_NARRATION_CHARS = 1500
@@ -244,8 +245,13 @@ _STEP_ACTIONS = frozenset(
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     }
 )
+#: Steps that change which browser tab the take records (#2856): one context, so a tab opened by a step keeps the
+#: session; the take records whichever tab is in front.
+TAB_ACTIONS = frozenset({"switch_tab", "close_tab"})
 #: Steps that point at an element of the page.
 LOCATOR_ACTIONS = frozenset(
     {"click", "double_click", "right_click", "drag", "type", "hover", "select", "wait_for", "highlight"}
@@ -349,6 +355,8 @@ class TakeStep(_Strict):
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     ]
     #: A CSS or Playwright selector (``text=``, ``role=``, ``#id``, ``.class``).
     selector: str | None = Field(None, max_length=500)
@@ -404,6 +412,11 @@ class TakeStep(_Strict):
     zoom: bool | None = None
     #: ``goto``: the page it opens starts from a clean state (:class:`PageReset`; ``true`` the default one).
     reset_state: bool | PageReset | None = None
+    #: ``switch_tab``: the tab brought to front, by its index in opening order (0: the take's first tab), or the
+    #: first open tab whose address or title holds ``url_contains`` / ``title_contains``.
+    tab: int | None = Field(None, ge=0, le=20)
+    url_contains: str | None = Field(None, min_length=1, max_length=500)
+    title_contains: str | None = Field(None, min_length=1, max_length=200)
 
     @property
     def wait_seconds(self) -> float:
@@ -462,6 +475,13 @@ class TakeStep(_Strict):
             raise ValueError("scroll needs by (pixels), to (top / bottom) or an element to scroll into view")
         if action == "marker" and not self.label:
             raise ValueError("marker needs a label")
+        picked = (self.tab is not None) + (self.url_contains is not None) + (self.title_contains is not None)
+        if picked and action != "switch_tab":
+            raise ValueError(
+                "tab, url_contains and title_contains go with a switch_tab: they name the tab it brings to front"
+            )
+        if action == "switch_tab" and picked != 1:
+            raise ValueError("switch_tab names one tab: tab (its index, 0 the first), url_contains or title_contains")
         return self
 
 
@@ -2536,11 +2556,93 @@ class Voiceover(_Strict):
     #: Words the voice says differently from how they are written; the
     #: captions keep the written words.
     pronunciations: list[Pronunciation] = Field(default_factory=list, max_length=60)
+    #: The language the narration is spoken in (ISO 639-1, ``en``): pinned on every narration request of a model
+    #: that takes one, so a foreign name keeps the voice's phonetics. Unset: read from the narration text
+    #: (``voice.narration_language``).
+    language: str | None = Field(None, pattern=r"^[a-zA-Z]{2}$")
+    #: The accent the narration is meant to have (``british``, ``american``...): the save advises when the voice
+    #: chosen is labelled with another one in the voice catalogue.
+    accent: str | None = Field(None, max_length=40)
 
     @field_validator("provider_id", mode="before")
     @classmethod
     def _provider(cls, value: str | None) -> str | None:
         return _uuid_text(value, "provider_id")
+
+
+#: The most music cues one video plays (``Music.cues``).
+MAX_MUSIC_CUES = 24
+
+
+def _builtin_track(value: str | None) -> str | None:
+    """A built-in track's id as ``score.STYLES`` spells it; ``ValueError`` for none of them."""
+    if value is None:
+        return None
+    from app.services.video_studio.score import get_style, track_ids
+
+    style = get_style(value)
+    if style is None:
+        raise ValueError(f"no built-in track {value!r} (one of {', '.join(track_ids())})")
+    return style.id
+
+
+class MusicCue(_Strict):
+    """One cue of a score: a source played from its scene until the next cue (the last to the video's end).
+
+    One source, as :class:`Music` takes it: ``track``, ``music_id``, ``file_id``,
+    or ``prompt`` (an AI track the save composes at the length of the cue's
+    scene range). ``motif_music_id`` names the AI track of an earlier cue a
+    model that continues a clip carries the theme of. ``crossfade_s`` is how
+    long this cue comes in over the one before it, from its scene's start.
+    """
+
+    from_scene: str = Field(..., pattern=SCENE_ID_PATTERN)
+    track: str | None = Field(None, max_length=60)
+    music_id: str | None = None
+    file_id: str | None = None
+    prompt: str | None = Field(None, max_length=2000)
+    model: str | None = Field(None, max_length=120)
+    provider_id: str | None = None
+    motif_music_id: str | None = None
+    #: Seconds into the track the cue starts at (skips an intro).
+    start: float = Field(0.0, ge=0.0, le=600.0)
+    #: Repeat a track shorter than its range, crossfaded.
+    loop: bool = True
+    ending: Literal["fade", "natural"] = "fade"
+    #: The first cue's fade in from silence; the last cue's fade out at the video's end.
+    fade_in: float = Field(1.0, ge=0.0, le=10.0)
+    fade_out: float = Field(2.5, ge=0.0, le=15.0)
+    crossfade_s: float = Field(2.0, ge=0.0, le=10.0)
+
+    @field_validator("music_id", "file_id", "provider_id", "motif_music_id")
+    @classmethod
+    def _ids(cls, value: str | None, info) -> str | None:
+        return _uuid_text(value, info.field_name)
+
+    @field_validator("track")
+    @classmethod
+    def _track(cls, value: str | None) -> str | None:
+        return _builtin_track(value)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> MusicCue:
+        sources = [name for name in ("track", "music_id", "file_id") if getattr(self, name)]
+        if len(sources) > 1:
+            raise ValueError(f"a music cue plays one source: {' or '.join(sources)}, not both")
+        if not sources and not self.prompt:
+            raise ValueError(f"music cue {self.from_scene!r} names no track, music_id, file_id or prompt")
+        return self
+
+    @property
+    def source(self) -> tuple[str, str] | None:
+        """``(kind, id)`` of what the cue plays; ``None`` for a prompt not composed yet."""
+        if self.track:
+            return "track", self.track
+        if self.music_id:
+            return "music", self.music_id
+        if self.file_id:
+            return "file", self.file_id
+        return None
 
 
 class Music(_Strict):
@@ -2580,6 +2682,8 @@ class Music(_Strict):
     ending: Literal["fade", "natural"] = "fade"
     fade_in: float = Field(1.0, ge=0.0, le=10.0)
     fade_out: float = Field(2.5, ge=0.0, le=15.0)
+    #: A score: cues that each play from their scene until the next one, in place of a single source.
+    cues: list[MusicCue] = Field(default_factory=list, max_length=MAX_MUSIC_CUES)
 
     @field_validator("music_id", "file_id", "provider_id")
     @classmethod
@@ -2589,14 +2693,7 @@ class Music(_Strict):
     @field_validator("track")
     @classmethod
     def _track(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        from app.services.video_studio.score import get_style, track_ids
-
-        style = get_style(value)
-        if style is None:
-            raise ValueError(f"no built-in track {value!r} (one of {', '.join(track_ids())})")
-        return style.id
+        return _builtin_track(value)
 
     @model_validator(mode="after")
     def _one_source(self) -> Music:
@@ -2607,6 +2704,15 @@ class Music(_Strict):
             raise ValueError(
                 f"music plays one source: {' or '.join(sources)}, not both (set the one to drop to null in the same edit)"
             )
+        if self.cues:
+            if sources or self.prompt:
+                raise ValueError(
+                    "music plays either cues or one source (track, music_id, file_id, prompt), not both: "
+                    "set the single source to null in the same edit"
+                )
+            scenes = [cue.from_scene for cue in self.cues]
+            if len(set(scenes)) != len(scenes):
+                raise ValueError("two music cues start at the same scene: one cue per from_scene")
         return self
 
     @property
@@ -2624,8 +2730,13 @@ class Music(_Strict):
 
     @property
     def plays(self) -> bool:
-        """A bed runs under the video: a source, or a track asked for that the save composes."""
-        return self.source is not None or (self.enabled and bool(self.prompt))
+        """A bed runs under the video: a source, cues, or a track asked for that the save composes."""
+        return self.source is not None or (self.enabled and (bool(self.prompt) or bool(self.cues)))
+
+    @property
+    def scored(self) -> bool:
+        """The video plays a score of cues (``cues``) rather than one source."""
+        return self.enabled and bool(self.cues)
 
 
 class Captions(_Strict):
@@ -2765,6 +2876,23 @@ class VideoSpec(_Strict):
         return self
 
     @model_validator(mode="after")
+    def _music_cues_on_scenes(self) -> VideoSpec:
+        """Each music cue starts at a scene of the video, in the scenes' order."""
+        if self.music is None or not self.music.cues:
+            return self
+        order = {scene.id: index for index, scene in enumerate(self.scenes)}
+        unknown = [cue.from_scene for cue in self.music.cues if cue.from_scene not in order]
+        if unknown:
+            raise ValueError(
+                f"music.cues: from_scene names no scene of the video: {', '.join(repr(s) for s in unknown)} "
+                f"(the scenes: {', '.join(str(s) for s in order)[:400]})"
+            )
+        positions = [order[cue.from_scene] for cue in self.music.cues]
+        if positions != sorted(positions):
+            raise ValueError("music.cues are listed in the order of their scenes: the first cue's scene comes first")
+        return self
+
+    @model_validator(mode="after")
     def _references_named(self) -> VideoSpec:
         """Each reference once, and every ``consistency`` id a reference of the video."""
         known: set[str] = set()
@@ -2898,6 +3026,14 @@ def referenced_ids(spec: dict) -> dict[str, set[str]]:
         refs["file"].add(music["file_id"])
     if music.get("music_id"):
         refs["music"].add(music["music_id"])
+    for cue in music.get("cues") or []:
+        if not isinstance(cue, dict):
+            continue
+        if cue.get("file_id"):
+            refs["file"].add(cue["file_id"])
+        for key in ("music_id", "motif_music_id"):
+            if cue.get(key):
+                refs["music"].add(cue[key])
     return refs
 
 
@@ -3054,6 +3190,23 @@ _MUSIC_SOURCE_WORDS = {
 _SOUND_REASON_WORDS = {"scene": " (its audio: {})", "video": "", "music": " (an AI shot under the music)", "auto": ""}
 
 
+def music_cue_ranges(spec: VideoSpec) -> str:
+    """Each music cue with the scenes it plays under and its source: ``cue 1 scenes intro to s4: the AI track `x```."""
+    music = spec.music
+    if music is None or not music.cues:
+        return ""
+    ids = [str(scene.id) for scene in spec.scenes]
+    parts: list[str] = []
+    for index, cue in enumerate(music.cues):
+        # Cues are in scene order, one per scene (``VideoSpec._music_cues_on_scenes``).
+        nxt = music.cues[index + 1].from_scene if index + 1 < len(music.cues) else None
+        last = ids[-1] if nxt is None else ids[ids.index(nxt) - 1]
+        span = cue.from_scene if last == cue.from_scene else f"{cue.from_scene} to {last}"
+        kind, ref = cue.source or ("prompt", "")
+        parts.append(f"cue {index + 1} scenes {span}: {_MUSIC_SOURCE_WORDS[kind].format(ref)}")
+    return "; ".join(parts)
+
+
 def sound_summary(spec: VideoSpec, silent: set[str] | frozenset[str] = frozenset()) -> str:
     """How *spec* sounds, for a tool result: what leads, the music, each clip's own sound.
 
@@ -3066,7 +3219,12 @@ def sound_summary(spec: VideoSpec, silent: set[str] | frozenset[str] = frozenset
     else:
         parts = ["the voice-over leads" if spec.voiceover.enabled else "the narration is captions only"]
     music = spec.music
-    if music is not None and music.plays:
+    if music is not None and music.scored:
+        level = f"music: a score of {len(music.cues)} cue(s) ({music_cue_ranges(spec)}) at {music.volume:g}"
+        if music.ducking and narrated and spec.voiceover.enabled:
+            level += f", {music.duck_db:g} dB down under the voice"
+        parts.append(level)
+    elif music is not None and music.plays:
         kind, ref = music.source or ("prompt", "")
         level = f"music: {_MUSIC_SOURCE_WORDS[kind].format(ref)} at {music.volume:g}"
         if music.ducking and narrated and spec.voiceover.enabled:

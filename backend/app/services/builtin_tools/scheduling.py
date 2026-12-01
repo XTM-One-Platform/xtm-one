@@ -243,6 +243,12 @@ def build_scheduling_tools(
                     action, refusal = await check_exact_action(db, agent, user_id, action)
                 if refusal:
                     return f"Error: {refusal}"
+            from app.services.sandbox_workspace.store import inherited_conversation_id
+
+            # The run of a one-off scheduled from a chat works in that chat's
+            # workspace: a copy it schedules keeps the same source (#3126).
+            inherited = inherited_conversation_id()
+            source = conversation_id or (str(inherited) if inherited else None)
             item = await swi.create_scheduled_work_item(
                 user_id=user_id,
                 agent_id=agent_id,
@@ -251,7 +257,7 @@ def build_scheduling_tools(
                 due=due,
                 action=action,
                 description=description or None,
-                conversation_id=conversation_id,
+                conversation_id=source,
             )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
@@ -269,6 +275,9 @@ def build_scheduling_tools(
         note = swi.offset_note(due.given, tz_name)
         if note:
             lines.append(note)
+        warning = swi.unreachable_workspace_warning(action, conversation_id=source)
+        if warning:
+            lines.append(warning)
         return "\n".join(lines)
 
     async def _list(state: str = "upcoming") -> str:
@@ -305,28 +314,48 @@ def build_scheduling_tools(
             return f"Error: {_NOT_CHANGEABLE.format(work_item_id=work_item_id)}"
         return f"Cancelled **{item['title']}** (`{item['id']}`): nothing will run."
 
-    async def _reschedule(work_item_id: str, due_at: str) -> str:
+    async def _reschedule(
+        work_item_id: str,
+        due_at: str | None = None,
+        notify: bool | None = None,
+        escalate_to_user: bool | None = None,
+    ) -> str:
         if not swi.scheduling_enabled():
             return f"Error: {swi.SCHEDULING_DISABLED_MESSAGE} Nothing was rescheduled."
+        if not (due_at or "").strip() and notify is None and escalate_to_user is None:
+            return "Error: give due_at, notify or escalate_to_user. Nothing was changed."
         tz_name = await _timezone(user_id)
         try:
-            due = swi.parse_due_at(due_at, tz_name=tz_name)
+            due = swi.parse_due_at(due_at, tz_name=tz_name) if (due_at or "").strip() else None
             full_id, refused = await _full_item_id(work_item_id, user_id)
             if refused:
                 return refused
             item = await swi.reschedule_scheduled_work_item(
-                full_id, due, user_id=user_id, agent_id=agent_id
+                full_id,
+                due,
+                user_id=user_id,
+                agent_id=agent_id,
+                notify=None if notify is None else bool(notify),
+                escalate_to_user=None if escalate_to_user is None else bool(escalate_to_user),
             )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
         if item is None:
             return f"Error: {_NOT_CHANGEABLE.format(work_item_id=work_item_id)}"
         _sink(item)
-        lines = [
-            f"Rescheduled **{item['title']}** (`{item['id']}`) to "
-            f"{swi.describe_time(due.at, tz_name)}."
-        ]
-        note = swi.offset_note(due.given, tz_name)
+        lines = []
+        if due is not None:
+            lines.append(f"Rescheduled **{item['title']}** (`{item['id']}`) to {swi.describe_time(due.at, tz_name)}.")
+        else:
+            lines.append(f"Kept **{item['title']}** (`{item['id']}`) at its time.")
+        if notify is not None or escalate_to_user is not None:
+            notifies = (item.get("scheduled") or {}).get("notify")
+            lines.append(
+                "Its outcome now reaches the person's bell."
+                if notifies
+                else "Its outcome is now posted to the conversation only."
+            )
+        note = swi.offset_note(due.given, tz_name) if due is not None else None
         if note:
             lines.append(note)
         return "\n".join(lines)
@@ -351,12 +380,11 @@ def build_scheduling_tools(
                 "assignment). mode 'exact' runs one of this agent's tools exactly as "
                 "given, with no model: the arguments are sent byte for byte, so put "
                 "the final content in them. mode 'instruction' runs a prompt at that "
-                "time. The outcome is posted back to this conversation. notify: "
-                "whether the outcome also reaches the person's notification bell; "
-                "default true when a person asked in chat, false in an agent run "
-                "(assignment run, background task); in the run of a scheduled "
-                "one-off, that one-off's own notify. escalate_to_user: true notifies "
-                "the person whatever notify says, for an outcome that needs them."
+                "time; scheduled from a chat, it works in that chat's sandbox workspace "
+                "(read, write), as its copies do. The outcome is posted back to this "
+                "conversation. notify: outcome to the person's bell too; default true "
+                "when a person asked in chat, false in an agent run; in a one-off's "
+                "run, its own notify. escalate_to_user: notify whatever notify says."
             ),
             input_schema={
                 "type": "object",
@@ -419,15 +447,18 @@ def build_scheduling_tools(
             name=RESCHEDULE_TOOL,
             description=(
                 "Move a scheduled one-off action that has not run (waiting, blocked "
-                "or missed) to a new time."
+                "or missed) to a new time, and/or change its notify or "
+                "escalate_to_user in place (same id)."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "work_item_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": due_at_help},
+                    "due_at": {"type": "string", "description": due_at_help + " Omit to keep the time."},
+                    "notify": {"type": "boolean", "description": "New notify; omit to keep it"},
+                    "escalate_to_user": {"type": "boolean", "description": "New escalate_to_user; omit to keep it"},
                 },
-                "required": ["work_item_id", "due_at"],
+                "required": ["work_item_id"],
             },
             source=_SOURCE,
             priority=0,

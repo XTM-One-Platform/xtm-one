@@ -5,13 +5,14 @@
  * lets other people use (or takes back from them), who they are, through what,
  * what they can do with it and how to avoid it: an integration's
  * credential, an MCP server and its secrets, a custom tool's code, a channel
- * bot's token, a variable's value. `CredentialSharingDialog` is the one
+ * bot's token, a variable's value, and the knowledge bases, skills and prompts
+ * an agent reads as its owner's for everyone it serves. `CredentialSharingDialog` is the one
  * confirmation around it, opened by `useCredentialSharingConfirm()`.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Checkbox, Spinner } from "@filigran/design-system";
-import { KeyRound, MessageSquare, Plug, Server, UserMinus, Users, Variable, Wrench } from "lucide-react";
+import { Database, FileText, KeyRound, MessageSquare, Plug, Server, Sparkles, UserMinus, Users, Variable, Wrench } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +21,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { CHANNEL_TYPE_LABELS, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import {
@@ -42,6 +44,9 @@ const KIND_ICONS: Record<LentKindName, typeof Plug> = {
   custom_tool: Wrench,
   channel_bot: MessageSquare,
   variable: Variable,
+  knowledge_base: Database,
+  skill: Sparkles,
+  prompt: FileText,
 };
 
 function viaLabel(t: Translate, item: ResourcePreviewItem): string {
@@ -87,6 +92,12 @@ function whatTheyDo(t: Translate, item: ResourcePreviewItem): string {
       return t("Its code runs when they use it.");
     case "channel_bot":
       return t("They read and post through this bot.");
+    case "knowledge_base":
+      return t("The agent searches and reads its documents for them, and adds to it where it may write.");
+    case "skill":
+      return t("Its instructions and files guide the agent for them.");
+    case "prompt":
+      return t("Its text is added to what the agent is told for them.");
     default:
       return item.secret.kind === "secret_value"
         ? t("Its secret value is used in what they run; it is never shown to them.")
@@ -96,14 +107,31 @@ function whatTheyDo(t: Translate, item: ResourcePreviewItem): string {
 
 const NOTE_TEXT: Record<string, string> = {
   chat_uses_own_integration:
-    "In a chat, people who cannot see this integration use their own; the agent's runs, public link and channels use this one.",
+    "Its owner holds it through someone else's share: in a chat, people who cannot see it use their own; the agent's runs, public link and channels use this one.",
+  withheld_through_agent:
+    "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.",
   variable_resolves_for_viewers_and_runs:
     "It resolves for people who can see it, and in runs acting as someone who can.",
   account_not_shared: "Shared without the connected account: they connect their own.",
   share_consent_refused: "Only the account holder or an admin can share this connected account.",
 };
 
-function CredentialItem({ item }: { item: ResourcePreviewItem }) {
+/** The key of an integration an agent lends, for the dialog's withhold switches. */
+export function withholdKey(item: ResourcePreviewItem): string | null {
+  if (item.resource.kind !== "integration" || !item.resource.id) return null;
+  if (item.via?.type !== "agent" || !item.via.id || !item.opt_outs.includes("withhold_through_agent")) return null;
+  return `${item.via.id}:${item.resource.id}`;
+}
+
+function CredentialItem({
+  item,
+  withheld,
+  onWithholdChange,
+}: {
+  item: ResourcePreviewItem;
+  withheld?: boolean;
+  onWithholdChange?: (next: boolean) => void;
+}) {
   const { t_i18n } = useFormatter();
   const kind = item.resource.kind as LentKindName;
   const Icon = KIND_ICONS[kind] ?? KeyRound;
@@ -153,6 +181,18 @@ function CredentialItem({ item }: { item: ResourcePreviewItem }) {
           <span>{whatTheyDo(t_i18n, item)}</span>
         </p>
       )}
+      {gained && onWithholdChange && (
+        <div className="flex items-center gap-2 pt-1" data-testid="credential-sharing-withhold">
+          <Switch
+            id={`withhold-${item.via?.id}-${item.resource.id}`}
+            checked={!!withheld}
+            onCheckedChange={(next) => onWithholdChange(next === true)}
+          />
+          <label htmlFor={`withhold-${item.via?.id}-${item.resource.id}`} className="content-compact">
+            {t_i18n("Don't lend it through this agent")}
+          </label>
+        </div>
+      )}
       {item.notes.filter((n) => NOTE_TEXT[n]).map((note) => (
         <p key={note} className="text-[11px] text-default-secondary/90">{t_i18n(NOTE_TEXT[note])}</p>
       ))}
@@ -174,13 +214,30 @@ function CredentialItem({ item }: { item: ResourcePreviewItem }) {
 }
 
 /** The resources a change lends to new people or takes back, one card each. */
-export function CredentialSharingNotice({ items }: { items: ResourcePreviewItem[] }) {
+export function CredentialSharingNotice({
+  items,
+  withheld,
+  onWithholdChange,
+}: {
+  items: ResourcePreviewItem[];
+  /** The `withholdKey`s switched to "Don't lend it through this agent". */
+  withheld?: Set<string>;
+  onWithholdChange?: (key: string, next: boolean) => void;
+}) {
   if (!items.length) return null;
   return (
     <ul className="space-y-2" data-testid="credential-sharing-notice">
-      {items.map((item) => (
-        <CredentialItem key={`${item.resource.kind}:${item.resource.id ?? "new"}:${item.via?.id ?? ""}`} item={item} />
-      ))}
+      {items.map((item) => {
+        const key = withholdKey(item);
+        return (
+          <CredentialItem
+            key={`${item.resource.kind}:${item.resource.id ?? "new"}:${item.via?.id ?? ""}`}
+            item={item}
+            withheld={key ? withheld?.has(key) : undefined}
+            onWithholdChange={key && onWithholdChange ? (next) => onWithholdChange(key, next) : undefined}
+          />
+        );
+      })}
     </ul>
   );
 }
@@ -275,10 +332,24 @@ export function CredentialSharingDialog({
   /** The confirm label when the change only takes access away. */
   unshareConfirmLabel?: string;
   cancelLabel?: string;
-  onResolve: (confirmed: boolean, unbindOrphans?: boolean) => void;
+  /** *withhold*: the `withholdKey`s ("agent id:integration id") the person
+   *  switched to "Don't lend it through this agent". */
+  onResolve: (confirmed: boolean, unbindOrphans?: boolean, withhold?: string[]) => void;
 }) {
   const { t_i18n } = useFormatter();
   const [unbind, setUnbind] = useState(true);
+  const [withheld, setWithheld] = useState<Set<string>>(() => new Set());
+  // Each confirmation starts with every integration lent.
+  useEffect(() => {
+    if (open) setWithheld(new Set());
+  }, [open]);
+  const onWithholdChange = (key: string, next: boolean) =>
+    setWithheld((prev) => {
+      const out = new Set(prev);
+      if (next) out.add(key);
+      else out.delete(key);
+      return out;
+    });
   const orphans = orphanedAgentsOf(items);
   const anyLost = items.some((i) => !audienceIsEmpty(i.lost));
   const anyGained = items.some((i) => !audienceIsEmpty(i.gained));
@@ -327,7 +398,7 @@ export function CredentialSharingDialog({
           </p>
         )}
         <div className="max-h-[50vh] overflow-y-auto pr-1">
-          <CredentialSharingNotice items={items} />
+          <CredentialSharingNotice items={items} withheld={withheld} onWithholdChange={onWithholdChange} />
           {orphans.length > 0 && !checking && (
             <div className="pt-2">
               <OrphanedAgents orphans={orphans} unbind={unbind} onUnbindChange={setUnbind} />
@@ -338,7 +409,7 @@ export function CredentialSharingDialog({
           <Button variant="ghost" size="sm" onClick={() => onResolve(false)} data-testid="credential-sharing-cancel">
             {cancelLabel ?? defaultCancel}
           </Button>
-          <Button size="sm" onClick={() => onResolve(true, orphans.length > 0 && unbind)} disabled={checking} data-testid="credential-sharing-confirm">
+          <Button size="sm" onClick={() => onResolve(true, orphans.length > 0 && unbind, [...withheld])} disabled={checking} data-testid="credential-sharing-confirm">
             {confirmText}
           </Button>
         </div>

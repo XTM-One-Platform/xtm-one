@@ -31,6 +31,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.evaluation.subjects import subject_id
+
 #: Anomalies that leave an entry out of the judge's scores, as the run's pages read them.
 _JUDGE_EXCLUDED_ANOMALIES = frozenset({"transient_error", "platform_error"})
 
@@ -92,7 +94,7 @@ def setup_of(run: Any) -> tuple[str, dict[str, Any]]:
     same subject version, prompts, skills, settings and execution mode (reruns of one
     setup), whatever the model."""
     setup = {
-        "subject_id": str(run.agent_id or run.flow_id) if (run.agent_id or run.flow_id) else None,
+        "subject_id": str(subject) if (subject := subject_id(run)) else None,
         "persona_version": run.persona_version_number,
         "flow_version": run.flow_version_number,
         "prompt_versions": run.prompt_versions or {},

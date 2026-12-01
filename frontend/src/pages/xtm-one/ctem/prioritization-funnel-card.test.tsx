@@ -107,6 +107,46 @@ describe("PrioritizationFunnel", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("explains every layer without a count with an i next to it, in its accessible name too (#2877)", async () => {
+    const reachability = { total: 28, reachable: 28, unreachable: 0, unknown: 0, endpoints: 28 };
+    const funnel: CtemFunnel = {
+      ...SAMPLE_FUNNEL,
+      layers: SAMPLE_FUNNEL.layers.map((layer) =>
+        layer.key === "exposed" ? { ...layer, state: "not_available", category: null, reason: "assets_not_linked", reachability } : layer,
+      ),
+    };
+    draw(<PrioritizationFunnel variant="stage" funnel={funnel} openctiUrl="https://cti.example" />);
+    const why = screen.getByTestId("ctem-funnel-why-exposed");
+    expect(why.getAttribute("aria-label")).toContain("No OpenAEV finding and no software of your inventory");
+    // A not configured layer carries its reason too, never a bare "Not configured".
+    expect(screen.getByTestId("ctem-funnel-why-policy").getAttribute("aria-label")).toContain("Settings > Organization");
+    // A live layer has none.
+    expect(screen.queryByTestId("ctem-funnel-why-exploitable")).toBeNull();
+    await userEvent.hover(why);
+    expect((await screen.findAllByText(/links these vulnerabilities to your assets yet/)).length).toBeGreaterThan(0);
+  });
+
+  it("splits a live Exposed count by source in its tooltip (#2877)", async () => {
+    const reachability = { total: 28, reachable: 28, unreachable: 0, unknown: 0, endpoints: 28 };
+    const funnel: CtemFunnel = {
+      ...SAMPLE_FUNNEL,
+      layers: SAMPLE_FUNNEL.layers.map((layer) =>
+        layer.key === "exposed"
+          ? { ...layer, state: "live", category: null, count: 12, drop: 9, reachability, sources: { findings: 3, inventory: 10 } }
+          : layer,
+      ),
+    };
+    draw(<PrioritizationFunnel variant="stage" funnel={funnel} openctiUrl="https://cti.example" />);
+    await userEvent.hover(screen.getByTestId("ctem-funnel-count-exposed"));
+    expect((await screen.findAllByText("Found by: OpenAEV findings: 3, Software inventory: 10")).length).toBeGreaterThan(0);
+  });
+
+  it("never says 0 need action under vulnerabilities an open case carries (#2877)", () => {
+    const funnel: CtemFunnel = { ...SAMPLE_FUNNEL, needs_action: 0 };
+    draw(<PrioritizationFunnel variant="stage" funnel={funnel} openctiUrl="https://cti.example" inCase={{ count: 2, resolved: 0, days: 30 }} />);
+    expect(screen.getByTestId("ctem-funnel-needs-action").textContent).toBe("2 vulnerabilities need action");
+  });
+
   it("links a live layer to the OpenCTI list it counts, its accessible name exact", () => {
     // #11954: the layer's filter reaches OpenCTI in the shape its list URL keeps.
     const filters = { mode: "and", filters: [{ key: ["regardingOf"], values: [{ key: "id", values: ["software-1"] }] }], filterGroups: [] };

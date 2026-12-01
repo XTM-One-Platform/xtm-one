@@ -312,6 +312,11 @@ class Checks:
     pronunciation: dict = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: What placing each narration kept of its take and what the tail gate heard after its last word (#3106):
+    #: ``[{scene_id, at, kept, take_seconds, dropped_ms, last_word_end, last_heard_word_end, gate, cut_into_word_ms}]``
+    #: (``narration_tail.Trim.as_dict``, times in seconds of the take, *at* where it starts in the MP4); empty when
+    #: no narration was placed with its text.
+    narrations: list[dict] = field(default_factory=list)
     #: What each screen insert's compositing measured (``insert_checks.reports``): its refined quad, seed
     #: error, residual key, flicker, sharpness, halo, its colours at its light, the resolution its numbers
     #: and its crops come from, and the 100 % crops of its region (``crops: [{frame, at, word, box, file_id}]``),
@@ -374,6 +379,7 @@ class Checks:
             pronunciation=dict(payload.get("pronunciation") or {}),
             findings=[read(item) for item in findings_of(payload)],
             notes=list(payload.get("notes") or []),
+            narrations=[item for item in payload.get("narrations") or [] if isinstance(item, dict)],
             inserts=list(payload.get("inserts") or []),
             harness=[read(item) for item in harness_of(payload)],
             infra=[str(line) for line in payload.get("infra") or []],
@@ -408,6 +414,8 @@ class Checks:
             "findings": [f.as_dict() for f in sorted(self.findings, key=lambda f: (f.at, f.kind))],
             "notes": self.notes[:20],
         }
+        if self.narrations:
+            out["narrations"] = self.narrations
         if self.inserts:
             out["inserts"] = self.inserts
         if self.harness:
@@ -888,6 +896,52 @@ def check_lines(checks: dict | None) -> list[str]:
         if unchecked:
             text += f", {len(unchecked)} not checked"
         lines.append(text + ".")
+    lines.extend(narration_trim_lines(checks.get("narrations") or []))
+    return lines
+
+
+def narration_trim_lines(narrations: list) -> list[str]:
+    """One line per narration placed with its text (#3106): the span of its take kept, the ms dropped at each end,
+    the tail gate's result and its level over the bed (or why it has none), and a warning when the kept span stops
+    inside the last word, heard or still sounding on the audio."""
+    lines: list[str] = []
+    for item in narrations:
+        if not isinstance(item, dict) or not isinstance(item.get("kept"), dict):
+            continue
+        kept, dropped, gate = item["kept"], item.get("dropped_ms") or {}, item.get("gate") or {}
+        over = gate.get("over_db")
+        if isinstance(over, int | float):
+            # #3149: a level that rounds to 0 is never printed "-0".
+            level = f"{round(float(over)) + 0:d} dB over the bed"
+        else:
+            listened = gate.get("listened_ms")
+            level = (
+                f"no level: its window holds {int(listened)} ms, less than one 10 ms frame, the take ends there"
+                if isinstance(listened, int | float) and listened < 10
+                else "no level measured"
+            )
+        if gate.get("burst"):
+            heard = f"burst found ({gate.get('burst_ms')} ms, {level})"
+        else:
+            heard = f"no burst (loudest {level})" if isinstance(over, int | float) else f"no burst ({level})"
+        line = (
+            f"Narration `{item.get('scene_id')}`: kept {float(kept.get('from') or 0.0):.3f} to "
+            f"{float(kept.get('to') or 0.0):.3f} s of its {float(item.get('take_seconds') or 0.0):.3f} s take, "
+            f"{int(dropped.get('head') or 0)} ms dropped at the head and {int(dropped.get('tail') or 0)} ms at the tail; "
+            f"tail gate: {heard}"
+        )
+        if (cut := int(item.get("cut_into_word_ms") or 0)) > 0:
+            ends = [
+                float(end)
+                for end in (item.get("last_heard_word_end"), item.get("last_word_audible_end"))
+                if isinstance(end, int | float)
+            ]
+            bound = bool(item.get("cut_is_lower_bound"))
+            line += (
+                f". Warning: the trim cuts {'at least ' if bound else ''}{cut} ms inside the last word (it ends at "
+                f"{'or after ' if bound else ''}{max(ends, default=0.0):.3f} s)"
+            )
+        lines.append(line + ".")
     return lines
 
 
@@ -1485,6 +1539,9 @@ def record_seen(
         # What its picture showed wrong: the gate refuses a render while the scene is drawn as it was.
         if picture := picture_findings(checks, scene_id):
             drawing["picture"] = picture
+        # The double images it judged on its own frames, none included: a render's earlier one closes on it (#3105).
+        if isinstance(checks, dict):
+            drawing[DOUBLE_IMAGES] = double_images_of(checks, scene_id)
         # What nothing in the spec caused on it, failing or held: the next drawing of the same digest is held to it.
         if unexplained := unexplained_findings(checks, scene_id):
             drawing["unexplained"] = unexplained
@@ -1750,6 +1807,76 @@ def picture_findings(checks: dict | None, scene_id: str) -> list[dict]:
         and f.get("severity") == FAIL
         and not is_unexplained(f)
     ][:4]
+
+
+#: The held warnings a newer drawing of the scene re-judges on its own frames (issue #3105): a render's one closes when
+#: that drawing, as the scene is now, finds none; else that drawing holds it, said with its time and cause.
+REJUDGED_BY_PREVIEW = frozenset({DOUBLE_IMAGE})
+#: The key a drawing (:func:`record_seen`) keeps its re-judged double images under; absent on a drawing recorded
+#: before #3105, which re-judged nothing.
+DOUBLE_IMAGES = "double_images"
+#: What a ``double_image`` finding's ``data.cause`` names (``double_take.attribute_causes``).
+CAUSE_WORDS = {
+    "source_take": "source take: the take's own frames are a blend",
+    "drawing": "drawing path: the take's frames read clean there",
+}
+
+
+def double_images_of(checks: dict | None, scene_id: str) -> list[dict]:
+    """The ``double_image`` findings a render's *checks* left on *scene_id*: time, end and cause, at most 4."""
+    return [
+        {
+            "at": f.get("at"),
+            "end": f.get("end"),
+            "cause": (f.get("data") or {}).get("cause"),
+        }
+        for f in findings_of(checks)
+        if f.get("scene_id") == scene_id and f.get("kind") in REJUDGED_BY_PREVIEW and not is_unexplained(f)
+    ][:4]
+
+
+def _drawn_after(drawing: dict, when: Any) -> bool:
+    """Whether *drawing* was recorded after *when* (a datetime, or ``None``: unknown, so not after)."""
+    from datetime import UTC, datetime
+
+    if when is None or not drawing.get("at"):
+        return False
+    try:
+        at = datetime.fromisoformat(str(drawing["at"]))
+    except ValueError:
+        return False
+    when = when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+    at = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+    return at > when
+
+
+def rejudged(drawing: dict | None, render_id: object, created_at: Any, finding: dict) -> list[dict] | None:
+    """What a newer drawing of the finding's scene as it is now (*drawing*, :func:`drawing_of`) found when it re-judged
+    a held *finding* the render *render_id* (started at *created_at*) left: ``[]`` when its frames are clean (the
+    finding closes), its own ``double_image`` entries when it re-reports one, ``None`` when no such drawing re-judged it
+    (another kind, the render's own drawing, an older one, or one recorded before #3105)."""
+    if (
+        finding.get("kind") not in REJUDGED_BY_PREVIEW
+        or not isinstance(drawing, dict)
+        or drawing.get("render_id") == str(render_id)
+        or not isinstance(drawing.get(DOUBLE_IMAGES), list)
+        or not _drawn_after(drawing, created_at)
+    ):
+        return None
+    return [entry for entry in drawing[DOUBLE_IMAGES] if isinstance(entry, dict)]
+
+
+def holder_words(render_id: object, drawing: dict | None, again: list[dict] | None) -> str:
+    """Who holds an open finding, as a gate reason says it: the render that left it, or the newer drawing that
+    re-reported it (*again*, :func:`rejudged`) with its time and cause."""
+    if not again or not isinstance(drawing, dict):
+        return f"held by render `{str(render_id)[:8]}`"
+    stage = drawing.get("stage") or "preview"
+    said = "; ".join(
+        f"{clock(entry.get('at'))}" + (f", {CAUSE_WORDS[entry['cause']]}" if entry.get("cause") in CAUSE_WORDS else "")
+        for entry in again[:2]
+    )
+    return f"re-reported by {stage} `{str(drawing.get('render_id') or '')[:8]}` at {said}"
 
 
 def reported_pictures(previews: dict | None, digests: dict[str, str]) -> dict[str, set[str]]:
@@ -2683,7 +2810,17 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
     latest = recent[0] if recent else None
     alike = next((r for r in recent if r.quality == quality), None)
 
+    def newest(finding: dict) -> dict | None:
+        scene_id = finding.get("scene_id")
+        if scene_id not in digests:
+            return None
+        return drawing_of(seen, scene_id, digests[scene_id], content.get(scene_id))
+
     def superseded(render: Any, finding: dict) -> bool:
+        # A newer drawing of its scene that re-judged a double image on its own frames and found none closes it,
+        # whatever else that drawing found (issue #3105).
+        if rejudged(newest(finding), render.id, getattr(render, "created_at", None), finding) == []:
+            return True
         # A newer drawing of its scene - a preview made since - drew it as it is now and passed.
         scene_id = finding.get("scene_id")
         if scene_id not in passed:
@@ -2704,8 +2841,18 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
         found = [f for f in left if render is not None and not superseded(render, f)]
         if render is None or not found:
             continue
-        listed = ", ".join(f"{f.get('kind')} at {clock(f.get('at'))}" for f in found[:4])
         created = getattr(render, "created_at", None)
+        # Who holds each one: the render, or the newer drawing that re-reported it with its time and cause (#3105).
+        holders = [
+            holder_words(render.id, drawing, rejudged(drawing, render.id, created, f))
+            if f.get("kind") in REJUDGED_BY_PREVIEW and (drawing := newest(f)) is not None
+            else holder_words(render.id, None, None)
+            for f in found[:4]
+        ]
+        listed = ", ".join(
+            f"{f.get('kind')} at {clock(f.get('at'))}" + (f" ({holder})" if f.get("kind") in REJUDGED_BY_PREVIEW else "")
+            for f, holder in zip(found[:4], holders, strict=True)
+        )
         reasons.append(
             GateReason(
                 "open_findings",
@@ -2719,8 +2866,13 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
                     "quality": render.quality,
                     "created_at": created.isoformat() if created is not None else None,
                     "findings": [
-                        {"kind": str(f.get("kind")), "at": f.get("at") if isinstance(f.get("at"), int | float) else None}
-                        for f in found[:4]
+                        {
+                            "kind": str(f.get("kind")),
+                            "at": f.get("at") if isinstance(f.get("at"), int | float) else None,
+                            # The render or preview holding a re-judged kind: what the gate's words say (#3105).
+                            **({"held_by": holder} if f.get("kind") in REJUDGED_BY_PREVIEW else {}),
+                        }
+                        for f, holder in zip(found[:4], holders, strict=True)
                     ],
                 },
             )

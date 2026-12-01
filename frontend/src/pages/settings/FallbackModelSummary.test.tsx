@@ -1,0 +1,37 @@
+// With no fallback model saved, the card names the one the AI Gateway marks (#2596), marked automatic.
+
+import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+
+import { renderWithProviders } from "@/testing/providers";
+import type { AvailableModel } from "@/types";
+import { FallbackModelSummary } from "./FallbackModelSummary";
+
+const GATEWAY_FALLBACK: AvailableModel = { model: "gpt-6-mini", provider: "filigran_gateway", provider_id: "gw" };
+
+const card = (model: string | null, inUse: AvailableModel | null, savedProvider: string | null = null) =>
+  renderWithProviders(
+    <FallbackModelSummary model={model} savedProvider={savedProvider} inUse={inUse} providers={[]} icon={null} />,
+  );
+
+describe("the fallback model card", () => {
+  it("names the gateway's model while none is saved", () => {
+    card(null, GATEWAY_FALLBACK);
+    expect(screen.getByText("gpt-6-mini")).toBeTruthy();
+    expect(screen.getByText("Tried first on failover: Filigran AI Gateway")).toBeTruthy();
+    expect(screen.getByText("Automatic")).toBeTruthy();
+  });
+
+  it("names the saved model, never automatic", () => {
+    card("claude-haiku-5-5", GATEWAY_FALLBACK, "Anthropic");
+    expect(screen.getByText("claude-haiku-5-5")).toBeTruthy();
+    expect(screen.getByText("Tried first on failover: Anthropic")).toBeTruthy();
+    expect(screen.queryByText("Automatic")).toBeNull();
+  });
+
+  it("says the provider defaults are used when nothing is marked", () => {
+    card(null, null);
+    expect(screen.getByText("Provider defaults")).toBeTruthy();
+    expect(screen.getByText("Failover uses other configured providers' own default models")).toBeTruthy();
+  });
+});

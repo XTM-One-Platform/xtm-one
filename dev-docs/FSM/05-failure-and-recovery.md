@@ -143,7 +143,10 @@ run, so a task with no live execution is visible as one.
 `dead_letter` (catches "never claimed", "held the lease too long", and "waited
 on a callback that never arrived"), then `on_dead_letter` fails the domain row.
 `deadline_at` is derived from `assignment.timeout_seconds` /
-`evaluation.timeout_seconds` / the sub-agent timeout + a grace window.
+`evaluation.timeout_seconds` / the sub-agent timeout + a grace window. An
+evaluation's is an idle bound: every entry it finishes moves it out by its
+`timeout_seconds` (`_push_deadline_on_progress`), and its failed runs resume
+from their finished entries (`resume_failed_runs`).
 
 Assignment runs (trigger, retry, de-queued delivery) and background tasks
 count that budget from their START, not from their creation (#1433):

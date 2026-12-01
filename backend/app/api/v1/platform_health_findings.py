@@ -163,6 +163,15 @@ class FindingResponse(BaseModel):
 class FindingListResponse(BaseModel):
     items: list[FindingResponse]
     total: int
+    #: The tenant names the findings matched before the tenant filter (#2992): the Tenant filter's options.
+    tenants: list[str] = Field(default_factory=list)
+
+
+def tenant_name(row: HealthCheckFinding) -> str | None:
+    """The tenant a finding names (OpenAEV, OpenCRQ per tenant, #2992), ``None`` for a platform-wide one."""
+    values = (row.evidence or {}).get("values")
+    name = values.get("tenant") if isinstance(values, dict) else None
+    return name if isinstance(name, str) and name else None
 
 
 class HistoryPoint(BaseModel):
@@ -400,6 +409,7 @@ async def list_health_findings(
     category: list[str] | None = Query(default=None),
     finding_status: list[str] | None = Query(default=None, alias="status"),
     agentic: bool | None = Query(default=None),
+    tenant: list[str] | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE),
     offset: int = Query(default=0, ge=0),
     user: User = Depends(get_current_user),
@@ -421,6 +431,10 @@ async def list_health_findings(
         check = HealthCheckFinding.check_id.like(pattern)
         query = query.where(check if agentic else ~check)
     rows = list((await db.execute(query)).scalars())
+    tenants = sorted({name for r in rows if (name := tenant_name(r))}, key=str.casefold)
+    if tenant:
+        wanted = set(tenant)
+        rows = [r for r in rows if tenant_name(r) in wanted]
     rank = {s: i for i, s in enumerate(SEVERITIES)}
     rows.sort(key=lambda r: (rank.get(r.severity, 9), -r.last_seen.timestamp(), r.id))
     page = rows[offset : offset + limit]
@@ -435,6 +449,7 @@ async def list_health_findings(
     return FindingListResponse(
         items=[_response(r, names, can_dismiss=True, analyst=analyst) for r in page],
         total=len(rows),
+        tenants=tenants,
     )
 
 

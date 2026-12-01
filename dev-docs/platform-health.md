@@ -276,7 +276,7 @@ Default thresholds are starting points, editable where marked (E).
 | Check | Source | Default |
 |---|---|---|
 | Assignment failing | `fleet_health_signals.assignment_is_failing` | last 3 runs failed |
-| Schedule silent | `schedule_is_silent` | 14 days |
+| Schedule silent | `missed_schedule_slots` (#2723) | a cron slot due 1 hour ago or more since the later of creation, last enable (`schedule_resumed_at`) and last recorded fire, with nothing recorded |
 | Failure spike | `signals.read_failures` | 5 % over last 20 runs |
 | Feedback drop | `signals.read_feedback` | -10 points over 3 days, 10 ratings min |
 | Cost drift | `signals.read_costs`, `is_cost_spike` | +20 % over 7 days, 10 runs min; 3x day spike, 200k tokens min |
@@ -367,7 +367,12 @@ out; a local `0.0.0` build or an unreadable list records nothing) and
 `fetch_ssl_context`, administrator-trusted certificates included; an `http` URL or an
 unreachable host records nothing for itself, and the finding of a former host, once
 `FRONTEND_URL` moved, goes through `close_out` and resolves after two passes; an
-unreachable host keeps its own open finding). The module is listed in `PLATFORM_INTERNAL` of
+unreachable host keeps its own open finding). `xtm_one.ticketing_target` (#2887, hourly,
+`TICKETING_CHECK_INTERVAL`; warning, configuration, subject the integration and the project)
+reads the declared CTEM ticketing target on its system with `ctem_ticketing.check_target`
+(`dev-docs/ctem-ticketing.md`): a project that does not exist or a missing create permission
+fails; no target, no credential or an unreachable system records nothing, and a target no
+longer declared closes out. The module is listed in `PLATFORM_INTERNAL` of
 `tests/test_egress_funnel.py`. Sandbox create latency is still owed: the
 `xtmone_sandbox_create_seconds` histogram is per process, so the check needs a shared store
 first (a later slice).
@@ -446,6 +451,23 @@ to format 1 (`snapshots.py`): `jobs` (kind, health running, queued, never_ran, h
 failing; 200 at most). The process states stay owed: they reach the parent process only and
 are not a registration-time read. The OpenCRQ push PR adds `health` to
 `buildRegistrationBody`. Owed: version and licence row.
+
+### 4.6 Tenants on OpenAEV and OpenCRQ findings (#2992)
+
+OpenAEV and OpenCRQ are multi-tenant; one registration covers every tenant. Additive keys of
+format 1 (`snapshots.py`, same `schema_version`): each `integrations` and `jobs` entry may
+carry `tenant_id` and `tenant_name` (the name falls back to the id), and `agents` may carry
+`tenants: [{tenant_id, tenant_name, total, offline}]` (200 at most). The checks then read one
+entry per tenant: `tenant_id` joins the subject (`{registration_id, tenant_id,
+integration_id}`, `{registration_id, tenant_id, job}`, `{registration_id, tenant_id}` for the
+agents), so the same injector silent in two tenants gives two findings and a renamed tenant
+keeps its finding; the name is the `tenant` evidence value, the only tenant value a reader is
+shown (`snapshots.tenant_subject`, `snapshots.tenant_evidence`). `agents_offline` reads
+`agents.tenants` when present, the platform totals otherwise. A module sending no tenant
+gives the subjects of before, so nothing is duplicated or reopened on upgrade. The findings
+list (`GET /api/v1/health/findings`) takes a repeated `tenant` filter on that name and answers
+`tenants`, the names the other filters match, for the Tenant filter of the page. Pinned by
+`tests/test_health_tenant_findings.py`.
 
 ## 5. Data acquisition
 
@@ -569,11 +591,22 @@ One compact "Platform Health" section (Settings > Agents and automations > Platf
   mails a burst of the findings already open; a failed send never fails the pass.
 - Layout (S13, `pages/settings/HealthSection.tsx` `GROUPS`): one section, a horizontal
   `SectionIndex` ("On this page") jumping to four groups, anchors `#health-settings-<key>`:
-  status (enable and name, scope), spend (budget, analysis), checks (schedule, signals,
-  module thresholds, durations, dry run), alerts (alert emails), then the companion pets.
-  A block names itself; a group adds no second header. Pinned by `HealthSection.test.tsx`.
-  The schedule, durations, dry-run and name blocks stay (the S0 plan to drop them was not
-  applied: they are admin settings the fleet reads).
+  status (the Status switches, run-as, name, scope), spend (budget, analysis and Module
+  Analyst ceilings), checks (schedule, signals, module thresholds, durations), alerts (alert
+  email recipients and delivery), then the companion pets. A block names itself; a group adds
+  no second header. Pinned by `HealthSection.test.tsx`.
+- Status block (#2961, `pages/settings/HealthStatusBlock.tsx`): first block of the section,
+  every switch that decides whether something runs, one line each with its own anchor
+  (`HEALTH_SWITCH_ANCHORS`): `enabled` ("Platform Health for XTM One"),
+  `module_analyst.enabled` ("Platform Health for the modules", XTM One modes),
+  `analysis.enabled`, `alert_emails.enabled`, `dry_run`. Each line says why it cannot run:
+  XTM One off or no `module_run_as_user_id` for the modules; AI off, no routing model or
+  `ceilings_set` false for the analysis (`analysisBlocker`, the prerequisites of section 6);
+  SMTP not configured for the alerts. The module checks the modules push have no switch:
+  `run_pass` and the ingestion never read `enabled`, so the modules' switch is the Module
+  Analyst's. Same draft and PUT as the other blocks: no setting renamed, no API change. The
+  module card's actions menu offers "Turn on the analysis" (to
+  `#health-settings-analysis`) while the analysis is off, instead of a disabled Analyse now.
 
 ## 8. Health page
 
@@ -939,7 +972,7 @@ decision written here).
   never from the payload; its integration is built with the read-only binding rule, then
   every tool outside `MODULE_CHECKER_TOOLS` is withheld and refused by name. Any other
   run, Copilot mode or an inactive registration gets no module tool. The reads act as the
-  **"Run checks as" user** alone (`HealthSettings.module_run_as_user_id`,
+  **"Run agentic checks as" user** alone (`HealthSettings.module_run_as_user_id`,
   `app/services/health/run_as.py`, #1351): a cycle run has no triggering user, a
   platform-managed module integration needs one to sign its JWT, and the XTM One
   administrator generally has no access to OpenCTI or OpenAEV. There is no other
@@ -954,7 +987,9 @@ decision written here).
   nothing written: `detail` is `{code: run_as_missing_module_access, modules, message}`
   (or `{code: run_as_inactive, message}`), worded by the client from its catalogs and
   shown under the picker, never in a toast. The cards' "Set the run-as user" link lands
-  on the block's own anchor `#health-settings-run-as`. A wiring that yields no tool for a usable user is logged as an error
+  on the block's own anchor `#health-settings-run-as`, in the Status and scope group of the
+  settings right under Status (#2961: a primary setting; the programmatic module checks come
+  from the registration push and never use it). A wiring that yields no tool for a usable user is logged as an error
   and named on the run ("Module tools not wired", a platform-side defect), never blamed
   on the allow-list.
 - The orchestrator does not delegate to the analyst; it starts only from its own
@@ -1096,7 +1131,7 @@ module's own objects, and generic integration health.
 | `stale_drafts` | drafts not touched for 30 days | over 20 warn |
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
-| `data_completeness` | the module's own objects without author or without marking, relationships whose source or target no longer exists, where the API exposes them | over 5% of the sampled objects warn, over 20% fail; not exposed: `not_run` |
+| `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
 | `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | rate over 2 x the mean warn, over 5 x fail |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
@@ -1110,16 +1145,16 @@ module's own objects, and generic integration health.
 | `expectations_due` | expectations past their due time without result | over 10% warn, over 30% fail |
 | `findings_flowing` | findings created in the last 7 days vs the previous 7, platform-wide | 0 after a non-zero week warn |
 | `data_volume_growth` | simulations, scenarios, assets and findings created in the last 7 days vs the 4-week weekly mean | under 25% of the mean warn |
-| `data_completeness` | scenarios with no inject, simulations with no target, assets in no asset group, injects with no expectation, where the API exposes them | over 10% warn, over 30% fail; not exposed: `not_run` |
-| `data_consistency` | assets duplicated by hostname or IP, as the module exposes them | any duplicate warn |
+| `data_completeness` | scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved by their filter), injects with no expectation (`get_openaev_data_health`, from OpenAEV's health data endpoint, #2997) | over 10% warn, over 30% fail; an OpenAEV without the endpoint: `not_run` |
+| `data_consistency` | assets duplicated by hostname or by IP: groups and assets involved (`get_openaev_data_health`, #2997) | any duplicate warn |
 | `platform_errors` | platform error log entries and failed internal jobs in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
-| `module_link` | the configured link to the Filigran module it reads (OpenCTI): configured and last successful call | configured and failing fail |
+| `module_link` | the configured link to the Filigran module it reads (OpenCTI): configured and its last call, recorded by OpenAEV in memory since it last started (`get_openaev_data_health`, #2997) | configured and last call failed fail |
 
 **OpenCRQ** (`health-module-checks`, section OpenCRQ):
 
 | Check | Reads | Fail / warn (defaults) |
 |---|---|---|
-| `platform_version` | platform version vs the version XTM One supports | behind the supported range fail |
+| `platform_version` | platform version vs the version XTM One supports (`SUPPORTED_MINIMUM`, below) | behind the supported range fail |
 | `jobs_state` | jobs failed or stuck, platform-wide | any failed in 24 h warn, running over 6 h fail |
 | `crq_run_fresh` | CRQ run history: last successful run and its age | over 7 days warn, 30 days fail, none fail |
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
@@ -1127,6 +1162,14 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | risk scenarios and CRQ runs created in the last 30 days vs the previous 30 | 0 after a non-zero month warn |
 | `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
 | `module_link` | the configured links to the Filigran modules it reads (OpenCTI, OpenAEV): configured and last successful call | configured and failing fail |
+
+The supported range is XTM One's knowledge, not the module's (#2997): no module API
+exposes one. `app/core/module_versions.py` `SUPPORTED_MINIMUM` holds the oldest release
+of each module XTM One supports, the first release that registers with XTM One (OpenCTI
+7.260306.0, OpenAEV 2.4.0, OpenCRQ 0.261120.0), and `supported_range_line` ends every
+version answer (`get_opencti_platform_version`, `get_opencrq_platform_version`,
+`get_openaev_platform_health`) with "within" or "behind the supported range", so the
+version checks are judged, never `not_run`. Raising a floor is a one-line change there.
 
 `module_link` is our reading of "integrations, generic": a link between two Filigran modules
 is not a third party. It reads the configured flag and the last call result only, never the
@@ -1169,16 +1212,21 @@ source (13.4 scope).
     `list_opencti_stream_consumers` (live collections, consumers, lag),
     `get_opencti_licence` (expiry, settings sanity fields), `get_opencti_data_health`
     (objects created and updated per day over 7 days, total and newest creation time,
-    the newest 200 works with errors or timed out, counted platform-wide; sampled
-    completeness is read with the existing `get_opencti_entity_stats`),
+    the newest 200 works with errors or timed out, counted platform-wide),
+    `get_opencti_data_completeness` (#2997: knowledge objects in total, without
+    author and without marking, by the `nil` filter operator on `createdBy` and
+    `objectMarking`, platform-wide),
     `get_opencti_error_rate` (Activity log entries with `event_status` error per day over
     7 days; the role needs SETTINGS_SECURITYACTIVITY, else the check is `not_run`).
   - OpenAEV: `get_openaev_platform_health` (version, licence, settings sanity, the
-    OpenCTI link: configured and last call result), `list_openaev_expectations_due`,
+    OpenCTI and OpenCRQ links: enabled and URL set), `list_openaev_expectations_due`,
     `get_openaev_data_health` (scenarios, simulations and atomic testings: totals and
     updates per week over 4 weeks, as OpenAEV filters no creation time; simulations
-    running past their end or canceled; completeness and duplicate assets are not
-    exposed by its search API, so those checks are `not_run`), `get_openaev_error_rate`
+    running past their end or canceled; #2997 S3: completeness gaps, duplicate assets
+    by hostname and IP and the OpenCTI link's last call from `GET
+    /api/tenants/{tenant}/xtm-one/health/data`, OpenAEV #10040, READ on TENANT_SETTING,
+    counts and ids only; an OpenAEV without it answers not exposed, so those checks are
+    `not_run`), `get_openaev_error_rate`
     (atomic testings in ERROR or PARTIAL per day over 7 days; OpenAEV exposes no
     platform error log, so that part is `not_run`).
   - OpenCRQ: `get_opencrq_data_health` (scenarios by readiness, inputs missing or
@@ -1320,6 +1368,7 @@ source (13.4 scope).
 | S15b-2b | OpenCTI `get_opencti_data_health` (objects created and updated per day over 7 days, total and newest creation, newest works with errors or timed out, platform-wide) and `get_opencti_error_rate` (Activity log entries with `event_status` error per day over 7 days), allow-listed, same tests | no |
 | S15b-2c | OpenAEV `get_openaev_platform_health` (`GET /api/settings`: version, licence, XTM Composer, XTM Hub, SMTP and IMAP; `GET /api/tenants/{tenant}/tenant-settings`: OpenCTI and OpenCRQ links enabled and URL set; OpenAEV exposes no last call result of a link, so that part is `not_run`) and `list_openaev_expectations_due` (`GET /api/injects/expectations`, READ on SIMULATION: expectations with no result yet by type, overdue, oldest) in a new `providers/openaev/health_reads.py`, allow-listed, same tests | no |
 | S15b-2c2 | OpenAEV `get_openaev_data_health` (`POST /api/scenarios/search`, `/api/exercises/search`, `/api/atomic-testings/search` with `size` 1, `totalElements` only: totals, updates in the last 7 days vs the 3 weeks before, since `*_created_at` is not `@Queryable`; simulations `RUNNING` 24 h past `exercise_end_date`; simulations `CANCELED` in 24 h, OpenAEV having no failed status; completeness and duplicate assets not exposed by the search API) and `get_openaev_error_rate` (atomic testings with `inject_status` in `ExecutionStatus.ERROR_STATUSES` per day over 7 days by `inject_updated_at`, with the daily mean; no platform error log in the OpenAEV API) in the same file, allow-listed, same tests | no |
+| S15b-2c3 | #2997 S3: `get_openaev_data_health` reads `GET /api/tenants/{tenant}/xtm-one/health/data` (OpenAEV #10040): completeness gaps with dynamic asset groups resolved, duplicate assets by hostname and IP, the OpenCTI link's last call; an older OpenAEV answers not exposed with the cause, so those checks stay `not_run`; playbook `health-module-checks` rows updated | no |
 | S15b-2d | OpenCRQ `get_opencrq_data_health` (`riskScenarios.getRiskScenariosOverview`: scenarios by readiness status, inputs missing or outdated since the last score, never scored, oldest last score; `jobs.listAllRuns` with `limit` 1, `total` only: `crq-simulation` runs enqueued in the last 30 days vs the 30 before and the newest succeeded one, the overview carrying no scenario creation time) and `get_opencrq_platform_health` (`jobs.listAllRuns`: runs in `dlq` per day over 7 days by `finishedAt` with the daily mean, runs `running` started over 6 h ago; `connectors.listConnectors`: connectors by state, the failing ones, the OpenCTI and OpenAEV links configured and their state; no platform error log in the OpenCRQ API) in a new `providers/opencrq/health_reads.py`, allow-listed, `tool_procedures.json` and `tool_input_keys.json` regenerated, same tests | no |
 | S15c | Report store (migration), `record_module_check_report`, agentic finding open and resolve per check, digest sections, API (`GET /health/modules/{module}/checks`), tests (l), (m); shipped in two PRs: S15c-1 the store (`health_module_check_reports`, migration `h129healthcheckreports01`, one row per cycle), the tool in the `health_modules` group and `services/health/check_reports.py` (a warn opens `<module>.agentic.<check>` as a warning and a fail as a critical at once, a pass resolves it in the same cycle, not run leaves it, a live dismissal is refreshed and never reopened; `tests/test_health_check_reports.py`), the seeded checks prompt and the three playbooks telling the checker to store its verdicts; S15c-2 the cycle digest section `check_report` (counts, the checks not passed with their finding, a round that stored no report listed as skipped work `check_report`/`not_recorded`), `GET /health/modules/{module}/checks` (administrators, the latest report per registration, stored rows only so readable with AI off, 404 for a module of another mode) and test (m) (`tests/test_health_check_report_api_postgres.py`: a stubbed fault per module fails its check and opens a critical agentic finding, the next round resolves it); test (l) and the weekly digest's module part move to S15d with the round measurement | no |
 | S15d | Lab measurement and default ceiling written in 13.7, test (l), the weekly digest's module part; shipped in two PRs: S15d-1 the weekly digest's Modules part (`check_reports.weekly_module_summary`: per module, the rounds, registrations and verdict totals of the reports finished in the window and the 5 checks failed most, fail before warn, ties by id; computed by `cycles._digest_payload` into the digest's trigger payload as `modules`, `modules_unavailable` when the read fails, so the model restates figures it did not count; `tests/test_health_weekly_module_summary.py`); S15d-2 test (l) (`tests/test_health_module_round_postgres.py`: three registrations through their integrations, zero open findings, one trigger pass starts one checker cycle each with no admin action, each run's reads are its module's allow-list and its report holds every check of its playbook, a second pass the same UTC day starts none); S15d-3 the measurement lab `[service.lab-module-health]` (`LAB_PLATFORM_HEALTH`, `seed_platform_health`), then the lab measurement of the three rounds (43,147 to 53,786 tokens a round at the unreachable-module floor) and the default ceiling written in 13.7 (the shipped 80,000 per cycle kept, the provisional 150,000 withdrawn) | no |

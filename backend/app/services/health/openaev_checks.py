@@ -36,6 +36,12 @@ The thresholds marked (E) are the defaults of
 :class:`app.services.health.settings.HealthOpenAEVThresholds`; an administrator
 edits them in Settings > Platform Health and the next pass reads them (#101 S10b).
 
+A multi-tenant OpenAEV sends its entries per tenant (#2992): ``tenant_id`` joins
+the subject (one finding per tenant, kept across a rename) and the tenant name
+is the ``tenant`` evidence value, the only one shown. The agents check then
+reads ``agents.tenants``, one result per tenant. A snapshot without tenant reads
+as before, same subjects.
+
 Same gate as the XTM One platform checks: XTM One modes only, AI switched off
 included, no model call, never metered, no network.
 """
@@ -53,6 +59,7 @@ from app.services.health.engine import Check, CheckResult, close_out, register_c
 from app.services.health.opencti_checks import _registrations, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.settings import HealthOpenAEVThresholds, load_health_settings
+from app.services.health.snapshots import tenant_evidence, tenant_subject
 
 MODULE = "openaev"
 PLATFORM_IDENTIFIER = "openaev"
@@ -151,9 +158,10 @@ def integration_silent(
                 "warning",
                 "availability",
                 now - updated > silent_after,
-                {**_subject(registration), "integration_id": integration["id"]},
+                {**_subject(registration), **tenant_subject(integration), "integration_id": integration["id"]},
                 evidence={
                     "values": {
+                        **tenant_evidence(integration),
                         "name": integration["name"],
                         "kind": integration["kind"],
                         "updated_at": integration["updated_at"],
@@ -170,24 +178,28 @@ def integration_silent(
 def agents_offline(
     registration: Any, snapshot: dict[str, Any] | None, now: datetime, limits: HealthOpenAEVThresholds = DEFAULTS
 ) -> list[CheckResult]:
+    """One result per tenant when OpenAEV counts its agents per tenant, else one for the platform."""
     agents = (snapshot or {}).get("agents") or {}
-    if "total" not in agents or "offline" not in agents:
-        return []
-    total, offline = agents["total"], agents["offline"]
+    rows: list[dict[str, Any]] = list(agents.get("tenants") or [])
+    if not rows:
+        if "total" not in agents or "offline" not in agents:
+            return []
+        rows = [agents]
     return [
         _result(
             "openaev.agents_offline",
             "warning",
             "availability",
-            total > 0 and offline / total * 100 > limits.agents_offline_max_percent,
-            _subject(registration),
+            row["total"] > 0 and row["offline"] / row["total"] * 100 > limits.agents_offline_max_percent,
+            {**_subject(registration), **tenant_subject(row)},
             evidence={
-                "values": {"total": total, "offline": offline},
+                "values": {**tenant_evidence(row), "total": row["total"], "offline": row["offline"]},
                 "threshold": f"{limits.agents_offline_max_percent:g} % offline",
                 "source": SOURCE,
             },
             recommendation="Check the endpoints and the agent service: simulations cannot run on offline agents.",
         )
+        for row in rows
     ]
 
 

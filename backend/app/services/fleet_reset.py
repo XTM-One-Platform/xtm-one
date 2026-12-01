@@ -33,18 +33,25 @@ notes, model pin, approval switches).
   itself makes (built-in integrations, knowledge bases, skills) kept, and its
   definition rewritten from the seed spec now (``_sync_agent_fields``).
 
+* the fleet's value (ROI) restarted: ``fleets.value_measured_since`` stamped now, so
+  every value read of the fleet counts only what happens from the reset on, records and
+  the AI cost of its agents alike (#2580, ``services/fleet_value_marks.py``); nothing
+  is deleted, the audit entry names the previous and the new mark.
+
 Kept: ids, run history, cases and findings, the audit trail, the workspace,
 and the open work items of the members (decision items included): the dry run
 and the audit entry name how many (``FleetResetOutcome.before``, #2134).
 A dry run answers the counts the confirmation dialog shows, and the automations
 an emergency stop holds. Refused during a platform emergency stop, while a stop
-holds any automation of the fleet, and on a custom fleet. Idempotent: a second call
-changes nothing and the next boot changes nothing. The caller owns the commit.
+holds any automation of the fleet, and on a custom fleet. Idempotent on the configuration: a
+second call changes no setting and the next boot changes nothing; each reset only moves
+the value mark to its own time, so the value restarts (#2580). The caller owns the commit.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Request
@@ -58,6 +65,7 @@ from app.services.fleets import FleetActionRefusedError, fleet_members
 
 RESET_REFUSED_CUSTOM = "Only a built-in fleet can be reset to its factory state; a custom fleet has no factory state."
 RESET_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resetting a fleet."
+RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
 RESET_REFUSED_HELD_BY_STOP = (
     "An emergency stop holds automations of this fleet ({names}). Resume them before resetting the fleet."
 )
@@ -85,6 +93,8 @@ _FLEET_FACTORY_VALUES: dict[str, Any] = {
 _MEMBER_FACTORY_VALUES: dict[str, Any] = {"context_inclusion": None, "organization_scope": None}
 
 #: Customer-layer agent fields reset by value (the seeded bindings are recomputed apart).
+#: ``integration_withholding`` is not one: clearing it would lend the owner's
+#: integrations again without the owner.
 _AGENT_FACTORY_VALUES: dict[str, Any] = {
     "integration_lending": None,
     "integration_allowed_tools": None,
@@ -122,6 +132,9 @@ class FleetResetOutcome:
     settings: list[str] = field(default_factory=list)
     documentation: bool = False
     held_by_stop: tuple[str, ...] = ()
+    #: The value mark before and after the reset (#2580): ISO times, ``None`` when unset.
+    value_measured_since_from: str | None = None
+    value_measured_since_to: str | None = None
     #: The fleet as it stood before the reset (#2134): the level that held, its members, pins and
     #: added gates, and the open work the reset keeps (open decision items and open items of its
     #: home members). What the audit entry records under ``before``.
@@ -139,6 +152,7 @@ class FleetResetOutcome:
             or self.agents
             or self.settings
             or self.documentation
+            or self.value_measured_since_to
         )
 
     def audit_details(self) -> dict[str, Any]:
@@ -154,6 +168,7 @@ class FleetResetOutcome:
             "settings": list(self.settings),
             "documentation": self.documentation,
             "held_by_stop": list(self.held_by_stop),
+            "value_measured_since": {"from": self.value_measured_since_from, "to": self.value_measured_since_to},
         }
 
 
@@ -238,7 +253,6 @@ async def _reset_agent(
         changed = True
         if apply:
             agent.integration_bindings = target
-    removed += _binding_count((agent.integration_lending or {}).get("integration_ids"))
     kbs = [str(k) for k in agent.knowledge_base_ids or []]
     kept_kbs = [k for k in kbs if k in kb_ids] + sorted(kb_ids - set(kbs))
     skills = [str(s) for s in agent.skill_ids or []]
@@ -361,6 +375,10 @@ async def reset_builtin_fleet(
 
     await unset_fleet(db, fleet, actor=actor, request=request)
     for assignment in automations:
+        # What the automation provisioned in its module goes while its run-as can still reach it
+        # (#2636): a reset leaves no orphaned trigger, notifier or playbook, and no provisioning
+        # state that would read Error once the run-as is cleared. Fleet setup provisions anew.
+        await _remove_provisioned(db, assignment)
         assignment.run_as_user_id = None
         assignment.schedule_resumed_at = None
     fleet.autonomy_level = SEEDED_FLEET_AUTONOMY_LEVEL
@@ -372,6 +390,11 @@ async def reset_builtin_fleet(
             setattr(row, name, factory)
     if outcome.documentation:
         await _restore_shipped_documentation(db, fleet)
+    # The fleet's value restarts from now (#2580): records and AI cost are measured from the mark.
+    previous_mark = getattr(fleet, "value_measured_since", None)
+    fleet.value_measured_since = datetime.now(UTC)
+    outcome.value_measured_since_from = previous_mark.isoformat() if previous_mark else None
+    outcome.value_measured_since_to = fleet.value_measured_since.isoformat()
     if fleet.orchestrator_agent_id is not None:
         from app.services.fleets import ensure_fleet_health_check
 
@@ -380,6 +403,23 @@ async def reset_builtin_fleet(
             await ensure_fleet_health_check(db, fleet, lead)
     await db.flush()
     return outcome
+
+
+async def _remove_provisioned(db: AsyncSession, assignment: Any) -> None:
+    """Remove what *assignment* provisioned in its source platform, then drop its provisioning state.
+
+    Best effort (``trigger_provisioning.deprovision_assignment`` never raises). An object the
+    removal could not reach keeps its ``XTM One - ...`` name in the module, where the legacy
+    cleanup of the signal sources lists it.
+    """
+    from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
+    from app.services.trigger_provisioning import deprovision_assignment
+
+    config = getattr(assignment, "trigger_config", None)
+    if not isinstance(config, dict) or not any(k in config for k in PROVISIONING_STATE_KEYS):
+        return
+    await deprovision_assignment(db, assignment)
+    assignment.trigger_config = {k: v for k, v in config.items() if k not in PROVISIONING_STATE_KEYS}
 
 
 async def _open_member_work(db: AsyncSession, agent_ids: list[Any]) -> tuple[int, int]:

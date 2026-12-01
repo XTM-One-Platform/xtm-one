@@ -57,6 +57,7 @@ from app.api.v1.agent_import import (
 )
 from app.api.v1.binding_access import (
     assert_channel_bot_additions_allowed,
+    assert_trace_supervision_additions_allowed,
     assert_work_item_owner_additions_allowed,
     tool_sources_for_copy,
     trigger_config_for_copy,
@@ -156,6 +157,7 @@ from app.models.user import User
 from app.services import builtin_customer_layer
 from app.services.agent_bindings import (
     BINDING_MODELS,
+    agent_audience,
     derive_available_channel_types,
     filter_integration_bindings,
     retain_agent_bindings,
@@ -163,6 +165,7 @@ from app.services.agent_bindings import (
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
+    unlink_agent_from_lost_holders,
     validate_channel_config,
     validate_company_managed_bindings,
     validate_handover_conditions,
@@ -464,6 +467,19 @@ async def list_agents(
     ]
 
 
+def _check_decision_config(source: str | None, config: dict | None) -> None:
+    """A 422 when a decision agent's ``config.decision`` cannot drive it."""
+    from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION
+    from app.services.decision_agent import DecisionConfigError, parse_decision_config
+
+    if source != LLM_MODEL_SOURCE_DECISION:
+        return
+    try:
+        parse_decision_config(config)
+    except DecisionConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 async def _lock_providers_for_model_choice(
     db: AsyncSession, body: CreateAgentRequest | UpdateAgentRequest
 ) -> bool:
@@ -512,6 +528,7 @@ async def create_agent(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     await _lock_providers_for_model_choice(db, body)
+    _check_decision_config(body.llm_model_source, body.config)
     # Load template from DB if specified
     template: AgentTemplate | None = None
     if body.template_slug:
@@ -588,6 +605,9 @@ async def create_agent(
         )
     await assert_work_item_owner_additions_allowed(
         db, user=user, value=body.work_item_owner_agent_ids
+    )
+    await assert_trace_supervision_additions_allowed(
+        db, user=user, value=body.trace_supervision_target_agent_ids
     )
     # A new agent is in no fleet: every handover into a fleet must reach an
     # exposed member.
@@ -1248,7 +1268,7 @@ async def get_budget_policy(
     was refused.
     """
     from app.api.v1.platform_settings_helpers import get_platform_settings
-    from app.llm.router import resolve_configured_fallback
+    from app.llm.router import gateway_marked_fallback, resolve_configured_fallback
     from app.models.llm_config import LLMProviderConfig
     from app.services.budget_policy import LIMIT_SPECS, platform_ceilings
 
@@ -1267,8 +1287,9 @@ async def get_budget_policy(
     platform_fallback: str | None = None
     try:
         configs = list((await db.execute(select(LLMProviderConfig))).scalars().all())
+        ps = await get_platform_settings(db)
         platform_fallback, _owner = resolve_configured_fallback(
-            configs, await get_platform_settings(db), current_model=None
+            configs, ps, current_model=None, marked=await gateway_marked_fallback(configs, ps)
         )
     except (SQLAlchemyError, ValueError, KeyError, AttributeError) as exc:
         logger.warning(
@@ -1332,9 +1353,12 @@ async def get_agent(
     )
     from app.services.integration_credentials import (
         agent_orphaned_integrations,
+        lent_integrations_for,
         shared_agent_personal_integrations,
     )
 
+    # What the agent lends this viewer in a chat: the chat picker lists it.
+    response.lent_integrations = await lent_integrations_for(db, agent, user.id)
     if manageable:
         # The settings banner's state for an editor who cannot read the
         # owner's personal rows (#8824).
@@ -1829,8 +1853,10 @@ async def update_agent(
         )
 
     old_name = agent.name
+    audience_before = agent_audience(agent)
     versioned_before = versioned_agent_values(agent)
     stored_work_item_owner_agent_ids = list(agent.work_item_owner_agent_ids or [])
+    stored_trace_supervision_target_agent_ids = list(agent.trace_supervision_target_agent_ids or [])
 
     # Handle slug update with validation
     if body.slug is not None:
@@ -1906,6 +1932,20 @@ async def update_agent(
                 detail="Only admins can hide an agent's activity from non-admins",
             )
         agent.hide_activity_from_non_admins = body.hide_activity_from_non_admins
+
+    # The MCP servers the public widget may call: checked against the
+    # agent's servers as saved; a server the agent no longer uses leaves the
+    # list with it.
+    if "web_mcp_server_ids" in body.model_fields_set:
+        from app.services.widget_mcp_servers import checked_widget_server_ids
+
+        agent.web_mcp_server_ids = await checked_widget_server_ids(
+            db, body.web_mcp_server_ids, agent_mcp_server_ids=agent.mcp_server_ids
+        )
+    elif "mcp_server_ids" in body.model_fields_set and agent.web_mcp_server_ids:
+        from app.services.widget_mcp_servers import allowed_widget_server_ids
+
+        agent.web_mcp_server_ids = allowed_widget_server_ids(agent)
 
     # Organization notes (#914): only a built-in carries them, appended after
     # its seeded persona at prompt time; any other agent edits its persona.
@@ -2045,6 +2085,8 @@ async def update_agent(
         agent.llm_provider = None
         agent.llm_provider_id = None
         agent.llm_model = None
+    if body.model_fields_set & {"llm_model_source", "config"}:
+        _check_decision_config(agent.llm_model_source, agent.config)
 
     # wait_policy: null or {} clears the override (inherit the platform).
     if "wait_policy" in body.model_fields_set:
@@ -2240,28 +2282,21 @@ async def update_agent(
             agent.integration_live_writes,
         )
 
-    # Integrations lent through this agent: owner only, each one bound by
-    # the agent and owned by them. A binding change keeps only the lent ids
-    # still bound, so an unbound integration is never lent on rebinding.
-    if "lent_integration_ids" in body.model_fields_set:
+    # Integrations withheld from the people this agent is shared with: any
+    # editor may withhold one, lending one again is the owner's alone. An id
+    # stays withheld when its binding goes, so rebinding never lends it.
+    if "withheld_integration_ids" in body.model_fields_set:
         from datetime import UTC, datetime
 
-        from app.services.integration_credentials import checked_integration_lending
+        from app.services.integration_credentials import checked_integration_withholding
 
-        agent.integration_lending = await checked_integration_lending(
-            db,
+        agent.integration_withholding = await checked_integration_withholding(
             actor_id=user.id,
             agent_owner_id=agent.user_id,
-            integration_ids=body.lent_integration_ids,
+            current=agent.integration_withholding,
+            integration_ids=body.withheld_integration_ids,
             bindings=agent.integration_bindings,
             now_iso=datetime.now(UTC).isoformat(),
-        )
-    elif "integration_bindings" in body.model_fields_set and getattr(agent, "integration_lending", None):
-        from app.services.integration_credentials import lent_integration_ids
-
-        still_lent = sorted(lent_integration_ids(agent))
-        agent.integration_lending = (
-            {**agent.integration_lending, "integration_ids": still_lent} if still_lent else None
         )
 
     # channel_config accepts null as meaningful (null = no channels configured)
@@ -2416,6 +2451,10 @@ async def update_agent(
             .values(user_id=agent.user_id)
         )
 
+    # Whoever no longer reaches the agent stops naming it from their agents.
+    if agent_audience(agent) != audience_before:
+        await unlink_agent_from_lost_holders(db, agent)
+
     # Public catalog toggle (admin-only for company-managed entities)
     if body.is_public_catalog is not None:
         if agent.is_company_managed and not user.is_admin:
@@ -2474,6 +2513,14 @@ async def update_agent(
             user=user,
             value=body.work_item_owner_agent_ids,
             baseline=stored_work_item_owner_agent_ids,
+            user_group_ids=user_group_ids,
+        )
+    if "trace_supervision_target_agent_ids" in body.model_fields_set:
+        await assert_trace_supervision_additions_allowed(
+            db,
+            user=user,
+            value=body.trace_supervision_target_agent_ids,
+            baseline=stored_trace_supervision_target_agent_ids,
             user_group_ids=user_group_ids,
         )
 
@@ -2587,6 +2634,7 @@ async def update_agent(
             "is_company_managed": agent.is_company_managed,
             "catalog_include_personal_tools": agent.catalog_include_personal_tools,
             "web_uploads_enabled": agent.web_uploads_enabled,
+            "web_mcp_server_ids": list(agent.web_mcp_server_ids or []),
             "disable_chat": agent.disable_chat,
             "allow_self_fanout": agent.allow_self_fanout,
             "human_in_the_loop": agent.human_in_the_loop,
@@ -3562,6 +3610,7 @@ async def copy_agent_for_user(
     out per kind. The caller holds the provider config lock (shared).
     """
     from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
+    from app.services.builtin_tools.traces import agents_whose_traces_user_may_read
     from app.services.llm_provider_deletion import provider_reference_problem
 
     # A pin to a config that no longer exists, or that the copier may not use,
@@ -3636,6 +3685,10 @@ async def copy_agent_for_user(
             keep[field] = await _ids_matching(
                 db, model, ids, user_visible_filter(model, user.id, user_group_ids)
             )
+        # A supervision target is kept only when the copier may read its traces.
+        keep["trace_supervision_target_agent_ids"] = await agents_whose_traces_user_may_read(
+            db, user, new_agent.trace_supervision_target_agent_ids or [], user_group_ids
+        )
         dropped = retain_agent_bindings(new_agent, keep)
         original_channels = new_agent.channel_config or {}
         kept_channels, dropped["channel_config"] = await retain_copier_channels(
@@ -4565,7 +4618,7 @@ def _to_response(
         can_view_chats=can_view_chats,
         tags=a.tags or [],
         integration_bindings=a.integration_bindings,
-        integration_lending=a.integration_lending,
+        integration_withholding=getattr(a, "integration_withholding", None),
         integration_template_bindings=a.integration_template_bindings,
         mcp_server_ids=[str(i) for i in (a.mcp_server_ids or [])],
         custom_tool_ids=[str(i) for i in (a.custom_tool_ids or [])],
@@ -4630,9 +4683,11 @@ def _to_response(
         disable_chat=a.disable_chat,
         hide_runs=bool(getattr(a, "hide_runs", False)),
         web_enabled=a.web_enabled,
-        web_token=a.web_token,
+        # The public widget link runs the agent as its owner.
+        web_token=a.web_token if can_manage else None,
         web_suggested_prompts=a.web_suggested_prompts or [],
         web_uploads_enabled=bool(getattr(a, "web_uploads_enabled", False)),
+        web_mcp_server_ids=[str(i) for i in (getattr(a, "web_mcp_server_ids", None) or [])],
         assignment_count=assignment_count,
         chat_query_count=chat_query_count,
         created_at=a.created_at.isoformat(),

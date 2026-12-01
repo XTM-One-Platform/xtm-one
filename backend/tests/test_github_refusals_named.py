@@ -2,13 +2,16 @@
 
 - a team slug of an enterprise team (``ent:<slug>``, as ``list_github_teams``
   returns it) is accepted by the team tools;
-- a 301 for a transferred or renamed repository names its new ``owner/name``;
+- a 301 for a transferred repository names its new ``owner/name``; after a
+  rename whose old name another repository now holds, both are named with
+  the per-repository numbering warning and no order (#2817);
 - a ref write a ruleset refuses ("Reference update failed") names the active
   rulesets of that kind of ref.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -104,6 +107,99 @@ async def test_an_unreadable_moved_repository_keeps_the_redirect_error():
         _resp, err = await _common.safe_request(None, "get", API, "GitHub", "get repo", headers={})
 
     assert err and "Moved to: https://api.github.com/repositories/42" in err and "it is now" not in err
+
+
+# --- a rename whose old name was reused (#2817) --------------------------------
+
+OLD = "https://api.github.com/repos/oldorg/foo"
+
+
+def _renamed(candidate: httpx.Response | None) -> Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]]:
+    """oldorg/foo redirects to repository 42, now neworg/foo-legacy; *candidate* answers neworg/foo."""
+
+    async def fake(
+        client: object, method: str, url: str, provider: str, action: str, **kwargs: object
+    ) -> tuple[httpx.Response | None, str | None]:
+        if url == f"{OLD}/issues/2815":
+            return None, format_http_error(_redirect("https://api.github.com/repositories/42"), provider, action)
+        if url == "https://api.github.com/repositories/42":
+            return httpx.Response(200, json={"id": 42, "full_name": "neworg/foo-legacy"}), None
+        if url == "https://api.github.com/repos/neworg/foo":
+            return (candidate, None) if candidate is not None else (None, "Error: GitHub not found (HTTP 404)")
+        raise AssertionError(url)
+
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_repository_whose_name_was_reused_names_the_reused_one_first() -> None:
+    reused = httpx.Response(200, json={"id": 99, "full_name": "neworg/foo"})
+    with patch(_HTTP_SAFE_REQUEST, new=_renamed(reused)):
+        _resp, err = await _common.safe_request(None, "get", f"{OLD}/issues/2815", "GitHub", "get issue", headers={})
+
+    assert err
+    assert "A repository named neworg/foo exists: it is probably the one you meant" in err
+    assert err.index("neworg/foo exists") < err.index("neworg/foo-legacy is the renamed one")
+    assert "numbers are per repository" in err
+    assert "Call again with repo='neworg/foo-legacy'" not in err
+    assert "it is now" not in err
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_repository_whose_name_is_free_reports_the_redirect_without_an_order() -> None:
+    with patch(_HTTP_SAFE_REQUEST, new=_renamed(None)):
+        _resp, err = await _common.safe_request(None, "get", f"{OLD}/issues/2815", "GitHub", "get issue", headers={})
+
+    assert err
+    assert "GitHub redirects oldorg/foo to neworg/foo-legacy" in err
+    assert "No repository named neworg/foo was found" in err
+    assert "numbers are per repository" in err
+    assert "Call again with" not in err
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_repository_never_looks_up_a_candidate_outside_the_scope() -> None:
+    reused = httpx.Response(200, json={"id": 99, "full_name": "neworg/foo"})
+    reads: list[str] = []
+    renamed = _renamed(reused)
+
+    async def fake(
+        client: object, method: str, url: str, provider: str, action: str, **kwargs: object
+    ) -> tuple[httpx.Response | None, str | None]:
+        reads.append(url)
+        return await renamed(client, method, url, provider, action, **kwargs)
+
+    token = _common._REPO_SCOPE.set(frozenset({"oldorg/foo"}))
+    try:
+        with patch(_HTTP_SAFE_REQUEST, new=fake):
+            _resp, err = await _common.safe_request(
+                None, "get", f"{OLD}/issues/2815", "GitHub", "get issue", headers={}
+            )
+    finally:
+        _common._REPO_SCOPE.reset(token)
+
+    assert "https://api.github.com/repos/neworg/foo" not in reads
+    assert err
+    assert "GitHub redirects oldorg/foo to neworg/foo-legacy" in err
+    assert "neworg/foo exists" not in err and "No repository named" not in err
+    assert "numbers are per repository" in err
+
+
+@pytest.mark.asyncio
+async def test_a_plain_transfer_keeps_the_call_again_form() -> None:
+    async def fake(
+        client: object, method: str, url: str, provider: str, action: str, **kwargs: object
+    ) -> tuple[httpx.Response | None, str | None]:
+        if url == f"{OLD}/pulls":
+            return None, format_http_error(_redirect("https://api.github.com/repositories/42"), provider, action)
+        if url == "https://api.github.com/repositories/42":
+            return httpx.Response(200, json={"id": 42, "full_name": "neworg/foo"}), None
+        raise AssertionError(url)
+
+    with patch(_HTTP_SAFE_REQUEST, new=fake):
+        _resp, err = await _common.safe_request(None, "get", f"{OLD}/pulls", "GitHub", "list prs", headers={})
+
+    assert err and "it is now neworg/foo" in err and "Call again with repo='neworg/foo'" in err
 
 
 # --- rulesets behind a ref refusal --------------------------------------------

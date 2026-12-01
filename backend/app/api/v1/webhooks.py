@@ -163,7 +163,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NoReturn
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import String, cast, literal, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,7 +216,14 @@ from app.models.assignment import (
 )
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
-from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners, github_token_installations
+from app.services import (
+    ctem_analyst_mark,
+    ctem_openaev_events,
+    ctem_signal_inbox,
+    ctem_signal_listeners,
+    ctem_signal_sources,
+    github_token_installations,
+)
 from app.services import event_enrichment_retry as enrichment_retry
 from app.services.assignment_engine import (
     QUOTA_DROP_REASON,
@@ -3488,6 +3495,8 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
             event_key,
             payload,
             verified=routing.oauth_default_exists and _signed_with_webhook_secret(routing.extra_config_enc),
+            # #2736: the provider-level route delivers on the OAuth default app.
+            integration_id=ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION,
         )
 
         installation_id = _event_installation_id(provider, payload)
@@ -4322,6 +4331,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 event_key,
                 payload,
                 verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                integration_id=str(integration.id),
             )
 
             # ── 5. Find agents bound to this integration ───────────────────
@@ -4755,11 +4765,60 @@ async def _handle_hubspot_assignment_webhook(
     return {"status": "ok", "triggered": triggered, "count": len(triggered)}
 
 
+@router.post("/ctem-webhook-sources/{source_id}")
+async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
+    """Receive a delivery of a generic signed webhook source of a CTEM trigger path (#2506).
+
+    ``X-XTM-Signature: sha256=<hex HMAC-SHA256 of the raw body>`` with the
+    source's own secret: a wrong or missing signature answers 401 and records
+    nothing, the source on or off. A verified delivery to a source that is on
+    records one signal on its path (``ctem_webhook_sources.receive``); fleets
+    subscribe through ``ctem_signal.recorded``. No run starts here.
+    """
+    from app.api.v1.helpers import parse_path_id
+    from app.models.ctem_webhook_source import CtemWebhookSource
+    from app.services import ctem_case_loop, ctem_scope_gate_store
+    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem_loop_stream import publish_signal_update
+
+    source_uuid = parse_path_id(source_id, not_found_detail="webhook source not found")
+    await enforce_rate_limit(
+        request,
+        "webhook-ctem-source",
+        limit=_webhook_requests_per_minute(),
+        window_seconds=60,
+        bucket=str(source_uuid),
+    )
+    body = await request.body()
+    async with async_session() as db:
+        row = await db.get(CtemWebhookSource, source_uuid)
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="webhook source not found")
+        try:
+            result = await webhook_sources.receive(db, row, body, request.headers.get(webhook_sources.SIGNATURE_HEADER))
+        except webhook_sources.SignatureError:
+            logger.warning("CTEM webhook source %s: delivery refused, missing or wrong signature", source_uuid)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing or wrong signature") from None
+        except webhook_sources.WebhookSourceError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+        signal = result.pop("signal", None)
+        if signal is None:
+            await db.commit()
+            return result
+        pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=bool(result.get("created")))
+        result["signal_id"] = str(signal.id)
+        await db.commit()
+        await ctem_case_loop.publish_pending(pending)
+        await publish_signal_update(db, signal)
+    return result
+
+
 @router.post("/integrations/{integration_id}/signal-sources/{source_id}")
 async def receive_signal_source_webhook(
     integration_id: str,
     source_id: str,
     request: Request,
+    response: Response,
 ) -> dict:
     """Receive a delivery of a platform signal source (#2434): records the signal, starts no run.
 
@@ -4768,21 +4827,21 @@ async def receive_signal_source_webhook(
     The same gates as the per-assignment receiver: the integration's
     ``webhook_secret`` (``X-OpenCTI-Token`` / ``X-OpenAEV-Token``), a
     per-source throttle and the delivery de-duplication. A verified delivery
-    records its signal (``ctem_signal_listeners.note_event``) and moves the CTEM
-    cases an OpenAEV result concerns (``ctem_openaev_events.note_event``);
+    is written to the durable inbox and answered at once (#2570:
+    ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
+    (``ctem_signal_listeners.note_event``) and moves the CTEM cases an OpenAEV
+    result concerns (``ctem_openaev_events.note_event``);
     fleets subscribe through ``ctem_signal.recorded``. A source that is off or
     unknown is ignored, so disabling it stops its deliveries at once.
+
+    #2584: the inbox drain records on its own connection budget
+    (``database.intake_session``), so an OpenCTI catch-up never holds the web
+    pool, and a verified delivery is never throttled: the per-source limit
+    applies to an unsigned one only.
     """
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
         return {"status": "ignored", "reason": "invalid integration or source id"}
-    await enforce_rate_limit(
-        request,
-        "webhook-signal-source",
-        limit=_webhook_requests_per_minute(),
-        window_seconds=60,
-        bucket=str(source_uuid),
-    )
     body = await request.body()
     from app.models.ctem_signal_source import CtemSignalSource
 
@@ -4798,8 +4857,29 @@ async def receive_signal_source_webhook(
     if integration is None or source is None or str(source.integration_id) != str(integration.id):
         return {"status": "ignored", "reason": "signal source not found"}
     context = f"integration={integration_id} signal_source={source_id}"
-    _try_verify_webhook_signature(body, integration.extra_config_enc, request, context=context)
-    _verify_opencti_token_header(integration.extra_config_enc, request, context=context)
+
+    async def _throttle() -> None:
+        await enforce_rate_limit(
+            request,
+            "webhook-signal-source",
+            limit=_webhook_requests_per_minute(),
+            window_seconds=60,
+            bucket=str(source_uuid),
+        )
+
+    verified = _signed_with_webhook_secret(integration.extra_config_enc)
+    if not verified:
+        # Unsigned: no secret to check, so every delivery counts against the per-source limit.
+        await _throttle()
+    try:
+        _try_verify_webhook_signature(body, integration.extra_config_enc, request, context=context)
+        _verify_opencti_token_header(integration.extra_config_enc, request, context=context)
+    except HTTPException:
+        # A delivery that fails verification still counts against the limit (review of #2592):
+        # only a verified delivery is never throttled. A flood of bad tokens is answered 429.
+        if verified:
+            await _throttle()
+        raise
     if not source.enabled:
         return {"status": "ignored", "reason": "signal source is off"}
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
@@ -4817,22 +4897,25 @@ async def receive_signal_source_webhook(
         event_key = _extract_event_key(request, payload)
         if provider == "opencti":
             _normalize_opencti_payload(payload)
+            # #2583 point 5: the tracked organizations a report or incident names, from the ids the
+            # source's third-party trigger resolved at provisioning; recorded as path 11 by the drain.
+            from app.services.ctem_signal_inbox import TRACKED_KEY, tracked_named
+
+            named = tracked_named(source.state, payload)
+            if named:
+                payload[TRACKED_KEY] = named
         elif provider == "openaev":
             event_key = _normalize_openaev_payload(payload) or event_key
-        verified = _signed_with_webhook_secret(integration.extra_config_enc)
-        if provider == "openaev":
-            await ctem_openaev_events.stamp_reachability_assertion(
-                event_key, payload, integration_id=str(integration_id), verified=verified
-            )
-        recorded = await ctem_signal_listeners.note_event(provider, event_key, payload, verified=verified)
-        if provider == "opencti":
-            await ctem_analyst_mark.note_event(provider, payload, verified=verified)
-        if provider == "openaev":
-            await ctem_openaev_events.note_event(event_key, payload, verified=verified)
+        # #2570: written to the durable inbox and answered at once. OpenCTI never retries a
+        # webhook, so a delivery is never answered 429/503 nor held while it is recorded; the
+        # autonomous tick records it off the request path (ctem_signal_inbox.drain), on the
+        # intake engine's own connections (#2584).
+        await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
+        response.status_code = status.HTTP_202_ACCEPTED
     except Exception:
         await _release_webhook_dedup_slot(dedup_key)
         raise
-    return await _finalize_dedup(dedup_key, {"status": "ok", "event_key": event_key, "recorded": bool(recorded)})
+    return await _finalize_dedup(dedup_key, {"status": "ok", "event_key": event_key, "queued": True})
 
 
 @router.post("/integrations/{integration_id}/assignments/{assignment_id}")
@@ -5055,6 +5138,13 @@ async def receive_assignment_webhook(
                     integration_id=str(integration_id),
                     verified=_signed_with_webhook_secret(integration.extra_config_enc),
                 )
+                # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
+                await ctem_openaev_events.stamp_finding_facts(
+                    event_key,
+                    payload,
+                    integration_id=str(integration_id),
+                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                )
             # A change in exposure the CTEM loop listens to (#826): a provisioned
             # OpenCTI trigger delivers here; the signal is recorded once per object,
             # from a delivery verified against a configured webhook secret only.
@@ -5063,6 +5153,7 @@ async def receive_assignment_webhook(
                 event_key,
                 payload,
                 verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                integration_id=str(integration.id),
             )
             if provider == "opencti":
                 # The analyst's mark on a drafted Grouping answers the CTEM review

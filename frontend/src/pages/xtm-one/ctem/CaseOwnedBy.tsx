@@ -13,6 +13,8 @@
  */
 import { Link as RouterLink } from "react-router-dom";
 import { Icon, Link } from "@filigran/design-system";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
+import { cn } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseOwnerFleet } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -44,7 +46,7 @@ export function CaseOwnedBy({
     <span className="flex min-w-0 items-center gap-1 content-caption text-default-primary" data-testid="ctem-case-owner-fleet">
       <Icon name="network" size={16} className={fleetId ? "shrink-0 text-filigran-brand-primary" : "shrink-0"} aria-hidden />
       {fleetId ? (
-        <Link asChild size="compact" className="min-w-0 visited:text-filigran-brand-primary">
+        <Link asChild size="compact" className={cn("min-w-0", IN_APP_LINK_CLASS)}>
           <RouterLink to={`/fleets/${fleetId}`} state={{ backTo: `/ctem/cases/${caseId}`, backLabel: "Back to Case" }}>
             <TruncatedText text={label} />
           </RouterLink>

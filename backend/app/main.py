@@ -49,6 +49,7 @@ from app.api.v1 import (
     a2a_client,
     a2a_liaisons,
     a2a_server,
+    abliteration,
     activity,
     admin_objects,
     agent_accounts,
@@ -323,6 +324,8 @@ STARTUP_HOLD_SECONDS = 8.0
 _startup_error: str | None = None
 _startup_retrying: str | None = None
 _scheduler_task: asyncio.Task | None = None
+# The CTEM passes, off the scheduler tick (#2774, services/ctem_background_passes.py).
+_ctem_passes_task: asyncio.Task[None] | None = None
 # The sweep resuming the chat turns a platform stop cut: every
 # worker, from its start, on its own short cadence.
 _cut_turn_sweep_task: asyncio.Task | None = None
@@ -333,6 +336,8 @@ _ann_index_task: asyncio.Task | None = None
 _a2a_reaper_task: asyncio.Task | None = None
 _a2a_client_sweep_task: asyncio.Task | None = None
 _a2a_owed_cancel_task: asyncio.Task | None = None
+#: One-off boot tasks in flight: a reference keeps each alive until it ends.
+_BACKGROUND_ONE_OFFS: set[asyncio.Task] = set()
 _branding_refresh_task: asyncio.Task | None = None
 _security_options_refresh_task: asyncio.Task | None = None
 
@@ -2056,7 +2061,7 @@ async def _do_all_startup_work() -> None:
     """
     global _scheduler_task, _ann_index_task, _a2a_reaper_task, _a2a_client_sweep_task
     global _a2a_owed_cancel_task, _cut_turn_sweep_task, _work_item_wake_task
-    global _branding_refresh_task, _security_options_refresh_task
+    global _branding_refresh_task, _security_options_refresh_task, _ctem_passes_task
 
     from app.core.database import async_session
     from app.core.db_availability import retry_while_database_unavailable
@@ -2198,6 +2203,11 @@ async def _do_all_startup_work() -> None:
     _scheduler_task = asyncio.create_task(_autonomous_loop())
     logger.info("Assignment scheduler started")
 
+    # The CTEM passes on their own cadence and lock, never on the scheduler tick (#2774).
+    from app.services.ctem_background_passes import run_loop as run_ctem_passes
+
+    _ctem_passes_task = asyncio.create_task(run_ctem_passes(), name="ctem-background-passes")
+
     # Resume the chat turns the rollout that started this pod cut: at
     # once and every few seconds, not at the next scheduler window.
     from app.services.cut_turn_resume import run_sweep_loop
@@ -2243,6 +2253,14 @@ async def _do_all_startup_work() -> None:
 
     # Bindings whose integration gained its direction after them (#11786).
     await _a2a_converge_exposures_once()
+
+    # One-off handoffs of a fleet's decisions an administrator approved
+    # outside the platform (#2871): a no-op on a database without the fleet.
+    from app.services.fleet_boot_handoff import run_boot_handoffs
+
+    _boot_handoff_task = asyncio.create_task(run_boot_handoffs(), name="fleet-boot-handoffs")
+    _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
+    _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
@@ -2435,7 +2453,7 @@ async def lifespan(app: FastAPI):
     # rebound names do.
     global _startup_error, _startup_retrying, _scheduler_task, _ann_index_task, _a2a_reaper_task
     global _a2a_client_sweep_task, _a2a_owed_cancel_task, _branding_refresh_task
-    global _security_options_refresh_task, _cut_turn_sweep_task, _work_item_wake_task
+    global _security_options_refresh_task, _cut_turn_sweep_task, _work_item_wake_task, _ctem_passes_task
 
     # Install the asyncio exception handler on uvicorn's running loop so
     # routine WebSocket keepalive-ping-timeout exceptions are demoted from
@@ -2535,6 +2553,7 @@ async def lifespan(app: FastAPI):
     _startup_error = None
     _startup_retrying = None
     _scheduler_task = None
+    _ctem_passes_task = None
     _cut_turn_sweep_task = None
     _work_item_wake_task = None
     _ann_index_task = None
@@ -2612,6 +2631,11 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             _ = await _scheduler_task  # wait for clean shutdown
     logger.info("Assignment scheduler stopped")
+
+    if _ctem_passes_task is not None:
+        _ctem_passes_task.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await _ctem_passes_task
 
     if _cut_turn_sweep_task is not None:
         _cut_turn_sweep_task.cancel()
@@ -3439,6 +3463,19 @@ class ConcurrencyLimitMiddleware:
 
     _EXEMPT_PREFIXES = ("/api/health",)
     _LOG_THROTTLE_SECONDS = 5.0
+    # #2570: the requests an administrator needs to reach a platform under load
+    # (sign-in, the session, the settings, the CTEM case-opening switch, an
+    # assignment's settings) keep a reserve of slots no other request takes.
+    _INTERACTIVE_PREFIXES = (
+        "/api/v1/auth",
+        "/api/auth",
+        "/api/v1/settings",
+        "/api/v1/ctem-cases/opening",
+    )
+    _INTERACTIVE_WRITE_PREFIXES = ("/api/v1/assignments",)
+    #: Share of the limit kept for interactive requests, once the limit is large enough to spare it.
+    _INTERACTIVE_RESERVE_SHARE = 0.1
+    _INTERACTIVE_RESERVE_MIN_LIMIT = 10
     # The web chat's SSE streams last as long as a turn, or a conversation
     # view: their slot is released once the response starts, or a few open
     # tabs would hold every slot of the worker.
@@ -3447,9 +3484,19 @@ class ConcurrencyLimitMiddleware:
     def __init__(self, app: ASGIApp, *, limit: int) -> None:
         self.app = app
         self._limit = limit
+        self._reserve = (
+            max(1, int(limit * self._INTERACTIVE_RESERVE_SHARE)) if limit >= self._INTERACTIVE_RESERVE_MIN_LIMIT else 0
+        )
         self._active = 0
         self._shed_since_log = 0
         self._last_log = 0.0
+
+    @classmethod
+    def _is_interactive(cls, method: str, path: str) -> bool:
+        """Whether *path* may use the reserved slots (#2570)."""
+        if path.startswith(cls._INTERACTIVE_PREFIXES):
+            return True
+        return method in ("PUT", "PATCH", "POST") and path.startswith(cls._INTERACTIVE_WRITE_PREFIXES)
 
     def _maybe_log_shedding(self, path: str) -> None:
         """Log shed events at most once per interval to avoid a log storm."""
@@ -3619,7 +3666,8 @@ class ConcurrencyLimitMiddleware:
         # no intervening ``await``, so they are atomic on the single-threaded
         # event loop — no semaphore race, and overflow is shed instantly
         # rather than queued behind in-flight work.
-        if self._active >= self._limit:
+        ceiling = self._limit if self._is_interactive(method, path) else self._limit - self._reserve
+        if self._active >= ceiling:
             self._maybe_log_shedding(path)
             response = StarletteResponse(
                 content='{"detail":"Server is at capacity, please retry shortly."}',
@@ -4366,6 +4414,10 @@ application.include_router(
 application.include_router(
     whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
+# The Abliteration console: /api/v1/integrations/{id}/abliteration/...
+application.include_router(
+    abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
@@ -4993,7 +5045,7 @@ async def health_ready():
             media_type="application/json",
         )
 
-    from app.core.database import engine
+    from app.core.database import health_engine
     from app.core.redis import redis_client
 
     async def _run_checks() -> tuple[dict, bool]:
@@ -5009,7 +5061,8 @@ async def health_ready():
         per_check_timeout = 4.0
 
         async def _check_database() -> str:
-            async with engine.connect() as conn:
+            # Its own one-connection engine (#2555): a request pool held by a burst never fails readiness.
+            async with health_engine().connect() as conn:
                 await conn.execute(text("SELECT 1"))
             return "ok"
 

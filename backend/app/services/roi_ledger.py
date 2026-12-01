@@ -63,6 +63,7 @@ from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services import fleet_value_marks
 from app.services.tracing.attribution import TraceRefs, attribute
 
 logger = logging.getLogger(__name__)
@@ -456,6 +457,10 @@ async def ledger_facts(
     from app.services.roi_chat_series import counted_minutes
 
     pricing = await roi_report.load_pricing(db, currency)
+    # A fleet's value is measured from its last factory reset (#2580): its earlier facts are left
+    # out here, the one read every figure goes through, so the fleet view, its row of the
+    # organization's breakdown and the organization total exclude the same part.
+    marks = await fleet_value_marks.load_marks(db)
 
     def rate_of(unit: str) -> tuple[Any, float | None]:
         baseline = pricing.baselines.get(unit)
@@ -472,6 +477,8 @@ async def ledger_facts(
     if start is not None:
         runs = runs.where(RoiRunRecord.created_at >= start)
     for rec in (await db.execute(runs)).scalars():
+        if not fleet_value_marks.counts(rec.fleet_id, rec.created_at, marks):
+            continue
         baseline, rate = rate_of(rec.unit)
         facts.append(
             roi_figures.run_fact(
@@ -492,7 +499,11 @@ async def ledger_facts(
     chats_query = select(RoiChatRecord).where(RoiChatRecord.created_at < end)
     if start is not None:
         chats_query = chats_query.where(RoiChatRecord.created_at >= start)
-    chats = list((await db.execute(chats_query)).scalars())
+    chats = [
+        c
+        for c in (await db.execute(chats_query)).scalars()
+        if fleet_value_marks.counts(c.fleet_id, c.created_at, marks)
+    ]
     measured = await user_minutes(db, {c.conversation_id for c in chats if c.conversation_id})
     for chat in chats:
         if not roi_chat.is_counted(
@@ -541,6 +552,8 @@ async def ledger_facts(
     ]
     if open_first <= last:
         rows.extend(await cost_facts(db, first=open_first, last=last))
+    if marks:
+        rows = await _clip_cost_rows(db, rows, marks, first=first, last=last)
     facts.extend(
         roi_figures.LedgerFact(
             day=row["day"],
@@ -554,6 +567,32 @@ async def ledger_facts(
         for row in rows
     )
     return facts, pricing.currency
+
+
+async def _clip_cost_rows(
+    db: AsyncSession,
+    rows: list[Mapping[str, Any]],
+    marks: Mapping[uuid.UUID, datetime],
+    *,
+    first: date | None,
+    last: date,
+) -> list[Mapping[str, Any]]:
+    """*rows* without the cost a reset fleet spent before its mark (#2580).
+
+    A day before the mark's day is left out whole; the mark's own day is read again from the
+    traces from the mark's minute (the grain of :func:`cost_facts`), so the spend of the minutes
+    after the reset still counts.
+    """
+    kept = [r for r in rows if fleet_value_marks.counts(r["fleet_id"], r["day"], marks)]
+    for fleet_id, mark in marks.items():
+        day = mark.date()
+        if day > last or (first is not None and day < first):
+            continue
+        bounds = _day_bounds(day, day)
+        bounds["start"] = mark
+        live = (await db.execute(text(_TRACE_FACTS_SQL), bounds)).mappings().all()
+        kept.extend(r for r in await _with_home_fleets(db, [dict(x) for x in live]) if r["fleet_id"] == fleet_id)
+    return kept
 
 
 async def figures(
@@ -577,6 +616,9 @@ async def figures(
     now = now or datetime.now(UTC)
     first, last = _window_days(window, now)
     facts, used_currency = await ledger_facts(db, first=first, last=last, currency=currency, now=now)
+    supervisors: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+    if roi_figures.normalize_scope(scope) == roi_figures.SCOPE_FLEET and scope_id is not None:
+        supervisors = await fleet_supervisors(db, [scope_id])
     result = roi_figures.compute(
         facts,
         scope=scope,
@@ -586,9 +628,57 @@ async def figures(
         window_last=last,
         cost_masked=not settings.observability_cost_data_enabled,
         period_days=roi_report.window_days(window, now=now),
+        supervisor_ids=supervisors.get(scope_id, frozenset()) if scope_id is not None else frozenset(),
     )
     result.currency = used_currency
     return result
+
+
+async def fleet_supervisors(db: AsyncSession, fleet_ids: list[uuid.UUID]) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+    """The outside agents that supervise each fleet of *fleet_ids* (#2639), in two reads.
+
+    A supervisor is an agent that is not a home member of the fleet and whose trace supervision
+    allow-list (``Agent.trace_supervision_target_agent_ids``, what ``inspect_agent_traces`` reads)
+    names one of its home members. Its runs carry its own home fleet (or none), never this one, so
+    they stay out of the fleet's figures; the fleet answer shows them apart (``supervision``).
+    """
+    from app.models.agent import Agent
+    from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+
+    ids = list(dict.fromkeys(fleet_ids))
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(FleetMember.fleet_id, FleetMember.agent_id).where(
+                FleetMember.fleet_id.in_(ids),
+                FleetMember.role == FLEET_ROLE_MEMBER,
+                FleetMember.agent_id.is_not(None),
+            )
+        )
+    ).all()
+    members: dict[uuid.UUID, set[str]] = {}
+    for fleet_id, agent_id in rows:
+        members.setdefault(fleet_id, set()).add(str(agent_id))
+    if not members:
+        return {}
+    watchers = (
+        await db.execute(
+            select(Agent.id, Agent.trace_supervision_target_agent_ids).where(
+                Agent.trace_supervision_target_agent_ids.is_not(None)
+            )
+        )
+    ).all()
+    out: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+    for fleet_id, home in members.items():
+        found = {
+            agent_id
+            for agent_id, targets in watchers
+            if str(agent_id) not in home and home.intersection(str(t) for t in (targets or []))
+        }
+        if found:
+            out[fleet_id] = frozenset(found)
+    return out
 
 
 def _window_days(window: str, now: datetime) -> tuple[date | None, date]:
@@ -623,6 +713,7 @@ async def figures_for_subjects(
         pricing = await roi_report.load_pricing(db, currency)
         return pricing.currency, {}
     facts, used_currency = await ledger_facts(db, first=first, last=last, currency=currency, now=now)
+    supervisors = await fleet_supervisors(db, ids) if subject_type == roi_figures.SCOPE_FLEET else {}
     by_id = roi_figures.compute_subjects(
         facts,
         subject_type=subject_type,
@@ -632,6 +723,7 @@ async def figures_for_subjects(
         window_last=last,
         cost_masked=not settings.observability_cost_data_enabled,
         period_days=roi_report.window_days(window, now=now),
+        supervisors=supervisors,
     )
     for result in by_id.values():
         result.currency = used_currency

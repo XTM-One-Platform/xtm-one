@@ -2094,10 +2094,11 @@ async def delete_run(
     ).scalar_one_or_none()
     if locked is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    # Clean up any file attachments associated with this run
-    from app.services.file_cleanup import delete_file_attachments
+    # Clean up the file attachments of this run, except those a live object
+    # (a deck, a report, a video) still names: those are detached and kept.
+    from app.services.file_cleanup import delete_run_files
 
-    await delete_file_attachments(db, assignment_run_id=run.id)
+    await delete_run_files(db, [run.id])
     # Decrement assignment execution_count, in SQL: a run finishing may write
     # it meanwhile.
     if run.assignment_id is not None:
@@ -2164,6 +2165,7 @@ def record_human_input_resolution(
     resolution: str,
     response: str | None,
     surface: str | None = None,
+    acting_as: str | None = None,
 ) -> dict:
     """Append a durable HITL resolution entry to ``run.human_input_history``.
 
@@ -2171,7 +2173,8 @@ def record_human_input_resolution(
     fields when the run resumes, so this trail is the only persistent record
     of who answered what and when. The list is reassigned (not
     mutated in place) so SQLAlchemy change-tracking picks up the JSON update.
-    *surface* names an answer given outside the web app (``teams_card``).
+    *surface* names an answer given outside the web app (``teams_card``);
+    *acting_as* the component that answered on *user*'s behalf (``actor``, #2891).
     Returns the appended entry.
     """
     entry = {
@@ -2184,6 +2187,8 @@ def record_human_input_resolution(
     }
     if surface:
         entry["surface"] = surface
+    if acting_as:
+        entry["actor"] = acting_as
     # A discarded pause ends gated calls that never ran and never got a verdict
     # (FR-020). Nothing else records them: there is no resume, so the
     # engine never stamps an outcome, and no tool-call row exists because the
@@ -2204,7 +2209,9 @@ def record_human_input_resolution(
     return entry
 
 
-def _apply_decisions_to_run(run, decisions, user, *, surface: str | None = None) -> None:
+def _apply_decisions_to_run(
+    run: Any, decisions: Any, user: Any, *, surface: str | None = None, acting_as: str | None = None
+) -> None:
     """Validate a decision set against the run's pending proposals and store it.
 
     Every pending ``tool_call_id`` must appear exactly once. A partial set is
@@ -2245,6 +2252,7 @@ def _apply_decisions_to_run(run, decisions, user, *, surface: str | None = None)
         resolution="answered",
         response=f"Approval decisions — {summary}",
         surface=surface,
+        acting_as=acting_as,
     )
 
 
@@ -3080,6 +3088,7 @@ async def answer_paused_run(
     *,
     surface: str,
     answered_from: str | None = None,
+    acting_as: str | None = None,
 ) -> AssignmentRun:
     """Answer a run paused for a human, as *user*; the run after it.
 
@@ -3087,7 +3096,8 @@ async def answer_paused_run(
     endpoint, and the Teams card of a pasted run link - so the access
     rule, the row lock, the refusals and the audit cannot drift between them.
     *surface* names the caller in the refusal trail; *answered_from* is stamped
-    on the resolution entry for an answer given outside the web app.
+    on the resolution entry for an answer given outside the web app, and
+    *acting_as* the component that answered on *user*'s behalf (#2891).
     """
     from app.services.assignment_engine import resume_assignment_run
 
@@ -3125,7 +3135,7 @@ async def answer_paused_run(
     # Structured approval decisions — a different resolution shape from
     # the free-text answer below, handled first so the two never mix.
     if body.decisions is not None:
-        _apply_decisions_to_run(run, body.decisions, user, surface=answered_from)
+        _apply_decisions_to_run(run, body.decisions, user, surface=answered_from, acting_as=acting_as)
         await record_approval_decision(db, run=run, user=user, surface=answered_from or surface)
         await _grant_standing_approvals(db, run, body.decisions, user)
         await resume_assignment_run(db, run)
@@ -3173,7 +3183,7 @@ async def answer_paused_run(
     # (commits internally).
     run.human_input_response = response_text
     record_human_input_resolution(
-        run, user, resolution="answered", response=response_text, surface=answered_from
+        run, user, resolution="answered", response=response_text, surface=answered_from, acting_as=acting_as
     )
     await resume_assignment_run(db, run)
 

@@ -18,7 +18,7 @@ This page covers how to turn the widget on, where to get the embed code, what vi
 2. In the `Web Exposure` card, marked `Danger Zone`, turn on `Expose on Web`.
 3. If XTM One shows what the change lends to new people, read it and select `Enable` to go on. See [Sharing and access](resources/sharing-and-access.md#when-you-are-asked).
 
-The card then shows a `Live` badge, and `Get Embed Code` appears. On the `Agents` list, the agent carries the `Web Exposure` indicator, and you can filter the list on it.
+The card then shows a `Live` badge, and `Get Embed Code` appears for the people who can edit the agent: the embed code chats as the agent's owner, so the people it is shared with read-only see the widget is live, not its code. On the `Agents` list, the agent carries the `Web Exposure` indicator, and you can filter the list on it.
 
 Turn `Expose on Web` off to stop the widget on every site that uses it. The embed code does not change: when you turn the switch back on, the pages that still carry the old code work again.
 
@@ -67,12 +67,23 @@ A visitor who comes back with the same browser finds their last conversation aga
 
 Conversations use the agent's persona and its knowledge bases. A widget conversation is more limited than a chat in XTM One:
 
-- **No integrations, MCP servers or custom tools.** The agent cannot act with the tools and credentials it uses elsewhere, so a visitor can never drive them.
+- **No integrations or custom tools, and only the MCP servers you allow.** The agent cannot act with the tools and credentials it uses elsewhere, so a visitor can never drive them. See [Let the agent call an MCP server](#let-the-agent-call-an-mcp-server).
 - **No approvals.** A visitor cannot approve a tool call. If the agent requires approval for a tool, the turn stops with an error instead of waiting.
 - **No downloadable files.** The agent cannot generate files for the visitor; file generation stays available in authenticated chat.
 - **No agent memory.** What the agent remembers from its other conversations is never used on the widget.
 
 A message that looks like an attempt to take control of the agent is refused with a polite answer. If an administrator has connected a prompt guard, it can also check visitors' messages and the agent's answers. See [Configuration](../deployment/configuration.md#security-feature-flags).
+
+## Let the agent call an MCP server
+
+A widget agent calls no MCP server until you allow one. When the agent uses MCP servers, the `Web Exposure` card lists them under `MCP servers on the widget`, each with a switch. Turn one on, and the agent can call its tools in widget conversations.
+
+Only a public server qualifies: a remote server (SSE or Streamable HTTP) at a public internet address, with no OAuth sign-in, no stored header, no relay group and no credential in its URL. A server on `localhost`, on a private network address or on a local name, or one that holds any of the others, stays greyed out, with the reason under its name, because a visitor would be using that access. When you turn a server on, its name must resolve to public addresses only. A public documentation search, such as the one at `https://filigran.io/docs/mcp/`, is the typical case.
+
+The rule is checked again on every widget message: if an allowed server later gets a header, an OAuth sign-in or a relay group, the widget stops calling it, and you can turn its switch off. Every connection the widget opens reaches public addresses only, whatever the MCP server URL policy your administrator set. Taking a server off the agent takes it off the widget too. The tools you selected for the server on the agent are the only ones the widget offers, and your tool deny list still applies.
+
+!!! warning "Calls are made from the platform"
+    Every call a visitor causes is made from your platform's network, without an account. Allow only public, read-only servers. The security audit lists every widget that calls MCP servers.
 
 ## Let visitors attach files
 

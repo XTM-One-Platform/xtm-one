@@ -40,12 +40,15 @@ import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share
 import app.models.ctem_case
+import app.models.ctem_integration_delivery
 import app.models.ctem_metric
 import app.models.ctem_posture_snapshot
 import app.models.ctem_signal
+import app.models.ctem_signal_inbox
 import app.models.ctem_signal_source
 import app.models.ctem_surface_observation
 import app.models.ctem_surface_pass
+import app.models.ctem_webhook_source
 import app.models.custom_dashboard
 import app.models.custom_integration_definition
 import app.models.custom_tool
@@ -54,6 +57,7 @@ import app.models.dashboard_widget_pack
 import app.models.dataset
 import app.models.dataset_version
 import app.models.decision
+import app.models.decision_delegation
 import app.models.department
 import app.models.embedding
 import app.models.evaluation

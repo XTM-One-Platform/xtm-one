@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from app.core.utils import format_exception_message
 from app.llm.decisions import ChoiceDecision, DecisionsNotSupportedError, decide_choice
@@ -36,6 +36,7 @@ from app.llm.model_limits import known_context_window
 from app.tools.base import ToolCall, ToolDefinition
 
 if TYPE_CHECKING:
+    from app.llm.file_resolver import PayloadFilePlan
     from app.llm.video import ReferenceImageLimits, VideoCredits, VideoRequest
 
 logger = logging.getLogger(__name__)
@@ -973,6 +974,7 @@ async def build_openai_messages_async(
     provider_key: str = "openai",
     *,
     context_window: int | None = None,
+    file_plan: PayloadFilePlan | None = None,
 ) -> list[dict]:
     """Async version of build_openai_messages that resolves FileRef attachments.
 
@@ -984,9 +986,8 @@ async def build_openai_messages_async(
     The user-message attachments are resolved together, newest first, under
     one budget (``file_resolver.resolve_payload_files``): a share of
     *context_window* when the caller knows it, and never the same bytes
-    twice. OpenAI-shaped providers take no PDF natively, so here the budget
-    bounds the extracted TEXT of older attachments — the same accumulation,
-    in a different form.
+    twice. A native PDF goes as a ``file`` part; *file_plan* is that budget
+    when the caller already resolved it (:func:`build_openai_payload`).
     """
     import json as _json
 
@@ -999,9 +1000,10 @@ async def build_openai_messages_async(
         resolve_payload_files,
     )
 
-    file_plan = await resolve_payload_files(
-        messages, provider_key, context_window=context_window
-    )
+    if file_plan is None:
+        file_plan = await resolve_payload_files(
+            messages, provider_key, context_window=context_window
+        )
     oai_messages: list[dict] = []
     pending_tool_images: list = []
 
@@ -1096,11 +1098,24 @@ async def build_openai_messages_async(
                                         },
                                     }
                                 )
+                            elif resolved.content_type == "application/pdf":
+                                b64_data = _b64.b64encode(resolved.data).decode("ascii")
+                                content_parts.append(
+                                    {
+                                        "type": "file",
+                                        "file": {
+                                            # The stored name is a third party's text, and the
+                                            # gateway makes it Claude's document title: the id.
+                                            "filename": f"{file_ref.file_id}.pdf",
+                                            "file_data": f"data:application/pdf;base64,{b64_data}",
+                                        },
+                                    }
+                                )
                             else:
-                                # Defensive guard: OpenAI image_url accepts only image MIME types.
+                                # Defensive guard: only images and PDFs have a part here.
                                 # Log a warning to detect MIME config regressions.
                                 logger.warning(
-                                    "Non-image NativeFile reached OpenAI image_url path: file %s (%r)",
+                                    "Unsupported NativeFile reached the OpenAI builder: file %s (%r)",
                                     file_ref.file_id,
                                     str(resolved.content_type)[:100],
                                 )
@@ -1183,6 +1198,29 @@ async def build_openai_messages_async(
 
     _flush_tool_vision()
     return oai_messages
+
+
+async def build_openai_payload(
+    messages: list[ChatMessage],
+    provider_key: str,
+    *,
+    context_window: int | None = None,
+    max_pdf_bytes: int | None = None,
+) -> tuple[list[dict], int]:
+    """OpenAI-format messages and the page-based token estimate of their native PDFs.
+
+    Pass the estimate as ``native_document_tokens`` to the overflow check: a
+    ``file`` part is billed per page, which its bytes understate.
+    """
+    from app.llm.file_resolver import resolve_payload_files
+
+    plan = await resolve_payload_files(
+        messages, provider_key, context_window=context_window, max_pdf_bytes=max_pdf_bytes
+    )
+    oai_messages = await build_openai_messages_async(
+        messages, provider_key, context_window=context_window, file_plan=plan
+    )
+    return oai_messages, plan.native_pdf_tokens
 
 
 # ---------------------------------------------------------------------------
@@ -1951,31 +1989,39 @@ def declined_error(model: str | None, stop_details: object, usage: dict | None) 
     return error
 
 
-def overflow_friendly_message(exc: ContextOverflowError) -> str:
-    """User-facing message for chat contexts (streamed to the user)."""
-    if exc.is_tool_dominated:
-        return (
-            "This agent has too many tools configured for the AI model's "
-            "context window. An administrator may need to reduce the number "
-            "of bound tools or switch to a model with a larger context."
-        )
-    return (
+#: The chat text of a context overflow, by ``overflow_error_type``: what a
+#: person reads in a chat.
+OVERFLOW_FRIENDLY_MESSAGES: dict[str, str] = {
+    "tool_overflow": (
+        "This agent has too many tools configured for the AI model's "
+        "context window. An administrator may need to reduce the number "
+        "of bound tools or switch to a model with a larger context."
+    ),
+    "context_overflow": (
         "I'm sorry, the conversation has grown too large for the AI model "
         "to process. Please start a new conversation or ask a shorter question."
-    )
+    ),
+}
+#: The terse text of a context overflow, by ``overflow_error_type``: what a
+#: calling program reads in an API error body.
+OVERFLOW_API_MESSAGES: dict[str, str] = {
+    "tool_overflow": (
+        "This agent has too many tools for the model's context window. Reduce bound tools or use a larger model."
+    ),
+    "context_overflow": (
+        "This request exceeds the model's context window. Reduce the conversation length or attached content."
+    ),
+}
+
+
+def overflow_friendly_message(exc: ContextOverflowError) -> str:
+    """User-facing message for chat contexts (streamed to the user)."""
+    return OVERFLOW_FRIENDLY_MESSAGES[overflow_error_type(exc)]
 
 
 def overflow_api_message(exc: ContextOverflowError) -> str:
     """Terse message for OpenAI-compatible API error responses."""
-    if exc.is_tool_dominated:
-        return (
-            "This agent has too many tools for the model's context window. "
-            "Reduce bound tools or use a larger model."
-        )
-    return (
-        "This request exceeds the model's context window. "
-        "Reduce the conversation length or attached content."
-    )
+    return OVERFLOW_API_MESSAGES[overflow_error_type(exc)]
 
 
 def overflow_error_type(exc: ContextOverflowError) -> str:
@@ -2161,6 +2207,13 @@ class _LastStopReason:
             _task_stream_stop_reason.set(value)
 
 
+class ModelRetirement(NamedTuple):
+    """A model its provider is retiring: served until ``retires_at`` (RFC 3339), when known."""
+
+    retires_at: str | None
+    replacement: str | None
+
+
 class BaseLLMProvider(ABC):
     """Abstract base for LLM provider implementations."""
 
@@ -2187,6 +2240,9 @@ class BaseLLMProvider(ABC):
     #: the integration's console does, and the instance is built with its
     #: config's id (``router.provider_instance``) to read the integration through it.
     integration_fed_only: bool = False
+
+    #: Whether :meth:`model_retirements` can name any model (the AI Gateway).
+    reports_retirements: bool = False
 
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Subclasses MUST set this to the
@@ -2438,7 +2494,8 @@ class BaseLLMProvider(ABC):
     ) -> tuple[int, int, int]:
         """Measure an OpenAI-format message list after file resolution.
 
-        Returns (text_chars, image_count, native_file_bytes).
+        Returns (text_chars, image_count, native_file_bytes). A PDF ``file``
+        part is not counted: callers pass its page cost as ``native_document_tokens``.
         """
         text_chars = 0
         image_count = 0
@@ -2648,6 +2705,10 @@ class BaseLLMProvider(ABC):
         upstreams, so the UI can show which models are enabled per provider.
         """
         return None
+
+    async def model_retirements(self) -> dict[str, ModelRetirement]:
+        """The models the provider says it is retiring, by id; none by default."""
+        return {}
 
     async def list_model_context_windows(self) -> dict[str, int] | None:
         """Optional: each model's context window, as the provider's listing reports it.
@@ -2888,6 +2949,12 @@ class BaseLLMProvider(ABC):
         Only a provider whose ``speech_pronunciation`` says ``lexicon`` implements it.
         """
         raise NotImplementedError(f"{self.provider_name} keeps no pronunciation lexicon.")
+
+    def speech_takes_language(self, model: str) -> bool:
+        """Whether *model* takes the language its text is spoken in (``SpeechRequest.language``). ``False`` by
+        default: a provider says it for the models whose API pins one."""
+        del model
+        return False
 
     async def synthesize_speech(self, request):
         """Speak an ``app.llm.speech.SpeechRequest`` and return a ``SpeechResult``.

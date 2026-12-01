@@ -85,6 +85,8 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "run_action_request",
     "work_item_waiting",
     "builtin_tools_outside_allowlist",
+    "dashboard_alert",
+    "shared_agent_lending",
 )
 
 #: The former decision kinds, read as ``decision`` for one release (#842, S4).
@@ -349,6 +351,11 @@ def present_activity(activity: Any, *, flows_enabled: bool) -> NotificationItem 
         )
     if source == "api_key":
         return item("api_key", "/profile/api-keys", "API keys")
+    if source == "dashboard_alert":
+        # A threshold of a dashboard's source started to hold (``dashboard_refresh.alert_people``): the dashboard.
+        dashboard_id = _str(metadata, "dashboard_id")
+        route = f"/dashboards/{dashboard_id}" if _is_uuid(dashboard_id) else "/dashboards"
+        return item("dashboard_alert", route, "Dashboard", critical=_str(metadata, "severity") == "critical")
     if source == "agent_account":
         return item(
             "agent_account",
@@ -373,6 +380,10 @@ def present_activity(activity: Any, *, flows_enabled: bool) -> NotificationItem 
         # Someone who cannot answer a paused run asked its owner to act: the run.
         run_id = _str(metadata, "run_id")
         return item("run_action_request", run_link(run_id), "Run")
+    if source == "shared_agent_lending":
+        # Sharing an agent now lends its owner's integrations in chats too: the
+        # agent's settings, where each one can be withheld.
+        return item("shared_agent_lending", _internal_path(_str(metadata, "path"), "/agents"), "Sharing")
     if source == "builtin_tools_outside_allowlist":
         # A release shipped tools an agent's allowlist leaves out (#12192): its
         # Tooling section, where each one is added in one click.

@@ -48,7 +48,13 @@ from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.dataset_version import DatasetVersionEntry
-from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
+from app.models.evaluation import (
+    Evaluation,
+    EvaluationAgent,
+    EvaluationExternalSubject,
+    EvaluationResult,
+    EvaluationRun,
+)
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.services.evaluation.aggregation import counts_in_headlines
@@ -60,6 +66,7 @@ from app.services.evaluation.metric_package import (
     quality_catalog,
     reference_key,
 )
+from app.services.evaluation.subjects import subject_id
 
 #: The most evaluations one comparison takes: the page lays them out side by side.
 MAX_COMPARED_EVALUATIONS = 4
@@ -112,6 +119,16 @@ async def _subjects(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
         f.id: f
         for f in (await db.execute(select(Flow).where(Flow.id.in_([lk.flow_id for lk in links if lk.flow_id])))).scalars()
     }
+    externals = {
+        x.id: x
+        for x in (
+            await db.execute(
+                select(EvaluationExternalSubject).where(
+                    EvaluationExternalSubject.id.in_([lk.external_subject_id for lk in links if lk.external_subject_id])
+                )
+            )
+        ).scalars()
+    }
     skill_ids = {str(s) for a in agents.values() for s in (a.skill_ids or [])}
     skill_names: dict[str, str] = {}
     if skill_ids:
@@ -136,6 +153,13 @@ async def _subjects(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
                 "id": str(f.id), "kind": "flow", "name": f.name, "is_baseline": bool(link.is_baseline),
                 "builtin_tools": [], "custom_tool_count": 0, "mcp_server_count": 0, "skills": [],
                 "max_iterations": None, "temperature": None, "model": None,
+            })
+        elif link.external_subject_id and link.external_subject_id in externals:
+            x = externals[link.external_subject_id]
+            out[link.evaluation_id].append({
+                "id": str(x.id), "kind": x.kind, "name": x.name, "is_baseline": bool(link.is_baseline),
+                "builtin_tools": [], "custom_tool_count": 0, "mcp_server_count": 0, "skills": [],
+                "max_iterations": None, "temperature": x.temperature, "model": None,
             })
     return out
 
@@ -173,7 +197,7 @@ async def _datasets(db: AsyncSession, evaluations: Sequence[Evaluation]) -> dict
 
 
 def _subject_id(run: EvaluationRun) -> uuid.UUID | None:
-    return run.agent_id or run.flow_id
+    return subject_id(run)
 
 
 def _pick_runs(

@@ -80,6 +80,10 @@ PROPOSABLE_PRODUCT_PATHS: tuple[str, ...] = ("shipped_products",)
 PROPOSABLE_KNOWLEDGE_PATHS: tuple[str, ...] = ("enterprise_knowledge",)
 #: What each PIR asks, its owner, cadence and primary assets, by PIR id (#1773). Not a contract field.
 PROPOSABLE_PIR_PATHS: tuple[str, ...] = ("pir_details",)
+#: The OpenAEV asset group a CTEM validation samples per platform (#3056, the settings card of #3023).
+#: A CTEM setting, not a contract field: each group id must name a synced OpenAEV ``asset_groups`` row.
+VALIDATION_SAMPLE_FIELD = "validation_sample_groups"
+PROPOSABLE_VALIDATION_PATHS: tuple[str, ...] = (VALIDATION_SAMPLE_FIELD,)
 #: The row fields an agent never writes through the profile (#1752): the asset records own them (#1543),
 #: each with its own lock and history. Field -> the ``upsert_organization_rows`` section that writes it.
 ROW_FIELDS: dict[str, str] = {"assets_exposure": "assets", "asset_groups": "asset_groups"}
@@ -108,6 +112,7 @@ def _contract_paths(role: str) -> tuple[str, ...]:
             + PROPOSABLE_PRODUCT_PATHS
             + PROPOSABLE_KNOWLEDGE_PATHS
             + PROPOSABLE_PIR_PATHS
+            + PROPOSABLE_VALIDATION_PATHS
         )
     return tuple(path for path, _label in TRACKED_CONTRACT_FIELDS)
 
@@ -191,6 +196,48 @@ def validate_field_changes(organization: Any, current: dict[str, Any], changes: 
     return kept
 
 
+async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, entries: list[dict[str, Any]]) -> None:
+    """Refuse a ``validation_sample_groups`` change naming a group the inventory has not synced (#3056).
+
+    Each ``asset_group_id`` must be the external id of an ``asset_groups`` row of *organization_id*
+    from source openaev, the rule of the settings card; the refusal names the import that syncs it.
+    """
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    wanted = sorted(
+        {
+            str(group.get("asset_group_id") or "")
+            for entry in entries
+            if entry.get("field") == VALIDATION_SAMPLE_FIELD
+            for group in (entry.get("value") or [])
+            if isinstance(group, dict)
+        }
+        - {""}
+    )
+    if not wanted:
+        return
+    found = set(
+        (
+            await db.execute(
+                select(OrganizationAssetGroup.external_id).where(
+                    OrganizationAssetGroup.organization_id == organization_id,
+                    OrganizationAssetGroup.source == "openaev",
+                    OrganizationAssetGroup.external_id.in_(wanted),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    missing = [group_id for group_id in wanted if group_id not in found]
+    if missing:
+        raise ProposalError(
+            f"'{VALIDATION_SAMPLE_FIELD}': no synced OpenAEV asset group has the id {', '.join(missing)}. "
+            "Sync the groups first with run_organization_import (section asset_groups, source openaev), "
+            "then name a group it lists."
+        )
+
+
 def validate_new_tracked(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """New tracked organizations (``[{name, relationship, criticality, basis}]``), checked."""
     from app.services.organizations import check_criticality, check_relationship
@@ -254,10 +301,12 @@ async def propose(
             target = await orgs.ensure_primary(db)
         current = await org_context.current_version(db, target.id)
         current_profile = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
+        kept = validate_field_changes(target, current_profile, list(changes or []))
+        await check_sample_groups(db, target.id, kept)
         row = OrganizationContextProposal(
             organization_id=target.id,
             kind="fields",
-            proposals=validate_field_changes(target, current_profile, list(changes or [])),
+            proposals=kept,
             based_on_version=current.version if current else None,
             author_user_id=author_user_id,
             conversation_id=conversation_id,
@@ -310,6 +359,7 @@ async def apply_changes(
         )
     data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
     kept = validate_field_changes(target, data, list(changes or []))
+    await check_sample_groups(db, target.id, kept)
     source = f"{AGENT_SOURCE_PREFIX}{agent_name}".strip()[:300] if agent_name.strip() else CHAT_SOURCE
     from datetime import UTC, datetime
 
@@ -428,6 +478,8 @@ async def decide(
         if rows:
             # A proposal stored before #1752 may still name a row field: never applied through the profile.
             raise ProposalError(row_field_refusal(rows[0]))
+        # A group removed from the inventory since the proposal is refused at the accept too (#3056).
+        await check_sample_groups(db, target.id, [p for p in proposal.proposals if p["field"] in wanted])
         current = await org_context.current_version(db, target.id)
         data = orgs.parse_for(target, current.profile if current else {}).model_dump(mode="json")
         sources: dict[str, dict[str, str]] = {}
@@ -526,9 +578,12 @@ __all__ = [
     "PROPOSABLE_EXPOSURE_PATHS",
     "PROPOSABLE_KNOWLEDGE_PATHS",
     "PROPOSABLE_POLICY_PATHS",
+    "PROPOSABLE_VALIDATION_PATHS",
     "ROW_FIELDS",
+    "VALIDATION_SAMPLE_FIELD",
     "ProposalError",
     "apply_changes",
+    "check_sample_groups",
     "decide",
     "list_proposals",
     "propose",

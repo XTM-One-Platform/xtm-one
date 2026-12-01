@@ -59,6 +59,147 @@ if TYPE_CHECKING:
 
 # ── Sub-Agent Background Tasks ───────────────────────────────────────────────
 
+#: Characters ``read_collected`` returns in one read.
+_COLLECTED_READ_CHARS = 20000
+#: Keys the answer lists, the most common first.
+_COLLECTED_KEYS_SHOWN = 20
+#: Keys a per-item example path prefers, in order, when item 0 carries one.
+_COLLECTED_EXAMPLE_KEYS = ("name", "title", "rule_name", "id")
+#: Items the per-item index of the answer lists (#2686), and the characters
+#: of each identifying value it shows.
+_COLLECTED_INDEX_ITEMS = 500
+_COLLECTED_INDEX_VALUE_CHARS = 80
+#: Short identifying keys the index shows whole; any ``*_id`` / ``*_ids`` key
+#: is shown too. A long string field is shown by its length only.
+_COLLECTED_INDEX_KEYS = ("name", "title", "rule_name", "id", "pattern_type", "type")
+_COLLECTED_INDEX_LONG_CHARS = 39
+
+
+def _index_value(value: object) -> str:
+    """One identifying value of the per-item index, cut to a short line."""
+    import json as _json
+
+    text = value if isinstance(value, str) else _json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) > _COLLECTED_INDEX_VALUE_CHARS:
+        text = text[:_COLLECTED_INDEX_VALUE_CHARS] + "..."
+    return text
+
+
+def _collected_index(items: list[object]) -> list[str]:
+    """One line per item: its identifying fields, and the length of its long fields.
+
+    The agent maps index i to an item (an existing object by its ``*_id`` /
+    ``*_ids``, a rule by its name) without the full text, then passes the item's
+    content by path instead of retyping it (#2686).
+    """
+    lines: list[str] = []
+    for index, item in enumerate(items[:_COLLECTED_INDEX_ITEMS]):
+        if not isinstance(item, dict):
+            continue
+        parts: list[str] = []
+        for key, value in item.items():
+            if key in _COLLECTED_INDEX_KEYS or key.endswith(("_id", "_ids")):
+                parts.append(f"{key}={_index_value(value)}")
+            elif isinstance(value, str) and len(value) > _COLLECTED_INDEX_LONG_CHARS:
+                parts.append(f"{key}: {len(value)} chars")
+        if parts:
+            lines.append(f"  [{index}] " + "; ".join(parts))
+    if len(items) > _COLLECTED_INDEX_ITEMS:
+        lines.append(f"  ... and {len(items) - _COLLECTED_INDEX_ITEMS} more items")
+    return lines
+
+
+def long_text_fields(data: object, depth: int = 0) -> set[str]:
+    """The keys of the dicts in *data* holding a string of 40+ characters (#2686)."""
+    found: set[str] = set()
+    if depth > 4:
+        return found
+    if isinstance(data, list):
+        for el in data[:200]:
+            found |= long_text_fields(el, depth + 1)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, str) and len(value) >= 40:
+                found.add(str(key))
+            elif isinstance(value, (dict, list)):
+                found |= long_text_fields(value, depth + 1)
+    return found
+
+
+def _path_segment(key: str) -> str:
+    """One session-path segment for *key*: ``.key``, or ``["key"]`` when it needs quoting."""
+    if key.isidentifier():
+        return f".{key}"
+    escaped = key.replace("\\", "\\\\").replace('"', '\\"')
+    return f'["{escaped}"]'
+
+
+def _collected_summary(merged: Mapping[str, object], task_count: int, output_key: str) -> str:
+    """The ``collect_task_results`` answer: what was stored, told truthfully.
+
+    The item count, the keys the items carry (with how many items carry each),
+    every item by index with its identifying fields and the length of its long
+    fields (#2686), and a per-item example path built only from a key item 0 really has, so the path it advertises
+    resolves.
+    """
+    items = list(merged.values())
+    counts: dict[str, int] = {}
+    for item in items:
+        if isinstance(item, dict):
+            for key in item:
+                counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    shown = ", ".join(f"{key} ({n}/{len(items)})" for key, n in ranked[:_COLLECTED_KEYS_SHOWN])
+    if len(ranked) > _COLLECTED_KEYS_SHOWN:
+        shown += f", and {len(ranked) - _COLLECTED_KEYS_SHOWN} more"
+    base = f"$collected{_path_segment(output_key)}"
+    lines = [
+        f"Collected {len(items)} items from {task_count} tasks, stored as `$collected` "
+        f"(items under `{base}`, indexed 0 to {len(items) - 1}).",
+        f"Keys of the items: {shown or 'none'}.",
+    ]
+    first = items[0] if items else None
+    if isinstance(first, dict):
+        example = next((k for k in _COLLECTED_EXAMPLE_KEYS if k in first), None)
+        if example is None:
+            example = next((k for k, v in first.items() if not isinstance(v, (dict, list))), None)
+        if example is not None:
+            lines.append(
+                f"Per-item path: `{base}[0]{_path_segment(example)}` (an item a key above "
+                f"does not list for all items may lack it)."
+            )
+    index = _collected_index(items)
+    if index:
+        lines.append("Items by index:")
+        lines.extend(index)
+    lines.append(
+        "Pass `$collected`, an item path or a field path as a tool argument value: the "
+        "platform resolves it to the real value and lists it under 'Resolved by reference' "
+        'in the result. A key with a dash, dot or space goes in quoted brackets: `["my-key"]`. '
+        "A long collected field is passed by path only: typed text on it is refused. To write "
+        "every item at once, use the provider's bulk tool (e.g. "
+        "create_opencti_indicators_from_collected); to read one value, call read_collected."
+    )
+    return "\n".join(lines)
+
+
+def _stopped_unfinished(result: Mapping[str, object]) -> bool:
+    """Whether an ``incomplete`` task stopped before its work was done for a
+    reason other than waiting on its own tasks (#2810): it will not continue,
+    so its answer is the caller's to read now."""
+    return bool(result.get("stop_detail")) and result.get("stop_reason") != "waiting_on_tasks"
+
+
+def _schema_violation_line(result: Mapping[str, object]) -> str:
+    """The line a completed task's result carries when its answer broke the
+    caller's output_schema (#2765), ending with a newline; ``""`` otherwise."""
+    errors = result.get("schema_errors")
+    if not result.get("partial") or not isinstance(errors, list) or not errors:
+        return ""
+    from app.services.structured_output import schema_violation_note
+
+    return f"  {schema_violation_note([str(e) for e in errors])}\n"
+
 
 def build_sub_agent_tools(
     db: AsyncSession,
@@ -476,10 +617,37 @@ def build_sub_agent_tools(
                 continue
             file_ids = _result_file_ids(status)
             suffix = f" ({len(file_ids)} file(s) produced)" if file_ids else ""
-            lines.append(f"{tid[:12]}: {status['status']}{suffix}")
+            # An incomplete task says why it stopped (#2810).
+            detail = f": {status['stop_detail']}" if status.get("stop_detail") else ""
+            lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
+            if status.get("status") == "completed":
+                await _note_uncollected_fields(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
+
+    async def _note_uncollected_fields(task_id: str) -> None:
+        """Record the long text fields of a completed task's structured result (#2686).
+
+        Until ``collect_task_results`` stores them, a write call that types one
+        of these fields is refused with "collect first" (the loop reads the
+        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
+        not JSON records nothing.
+        """
+        import json as _json
+
+        from app.services.sub_agent import get_task_result_by_id
+        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+        if session_vars is None or "$collected" in session_vars:
+            return
+        with contextlib.suppress(Exception):
+            text = await get_task_result_by_id(task_id)
+            parsed = _json.loads(text) if isinstance(text, str) else text
+            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
+            fields.update(long_text_fields(parsed))
+            if fields:
+                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
 
     def _result_file_ids(payload: dict | None) -> list[str]:
         """The produced-file ids a status / result payload carries.
@@ -575,6 +743,15 @@ def build_sub_agent_tools(
                     f"  Error: {error[:300].replace(chr(10), ' ')}"
                 )
                 finished_file_ids.extend(file_ids)
+            elif result["status"] == "incomplete" and _stopped_unfinished(result):
+                # Stopped before its work was done (#2810): the reason, then
+                # what it answered, so the caller can change approach.
+                text = result["result"] or ""
+                preview = text[:300].replace("\n", " ")
+                parts.append(
+                    f"{tid[:12]}: incomplete: {result['stop_detail']} ({len(text):,} chars){run_note}\n"
+                    f"  Preview: {preview}..."
+                )
             elif result["status"] != "completed":
                 parts.append(f"{tid[:12]}: still {result['status']}")
             else:
@@ -593,6 +770,7 @@ def build_sub_agent_tools(
                 )
                 parts.append(
                     f"{tid[:12]}: completed ({len(text):,} chars{files_note}){run_note}\n"
+                    f"{_schema_violation_line(result)}"
                     f"  Preview: {preview}...{paging_note}"
                 )
                 finished_file_ids.extend(file_ids)
@@ -620,9 +798,17 @@ def build_sub_agent_tools(
             # a partial export is still the parent's to check.
             text = f"Task failed: {result.get('error') or 'no error recorded'}{run_note}"
             return await _with_result_files(text, _result_file_ids(result))
-        if result["status"] != "completed":
+        stopped = result["status"] == "incomplete" and _stopped_unfinished(result)
+        if result["status"] != "completed" and not stopped:
             return f"Task is still {result['status']}. Check back later."
         stored = result["result"] or ""
+        if stopped:
+            # The answer of a task stopped before its work was done, under
+            # the reason (#2810).
+            head = f"Task incomplete: {result['stop_detail']}{run_note}"
+            window = answer_window(stored, offset, max_chars)
+            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
         if not stored:
             return await _with_result_files("Task completed with no output.", _result_file_ids(result))
         window = answer_window(stored, offset, max_chars)
@@ -695,7 +881,9 @@ def build_sub_agent_tools(
             if not _is_uuid_like(tid):
                 lines.append(_invalid_task_id_message(tid))
                 continue
-            result = await cancel_sub_agent_task(tid, user_id, spawned_by=str(parent_agent_id))
+            result = await cancel_sub_agent_task(
+                tid, user_id, spawned_by=str(parent_agent_id), cancelled_by_run_id=parent_run_id
+            )
             if result is None:
                 lines.append(f"{tid}: not found among your background tasks")
             elif result.get("already_terminal"):
@@ -709,6 +897,7 @@ def build_sub_agent_tools(
         task_ids: str,
         output_key: str = "items",
         extra_json: str = "",
+        item_key: str = "",
     ) -> str:
         """Collect completed task results and store them as a session variable.
 
@@ -723,6 +912,7 @@ def build_sub_agent_tools(
         from app.services.sub_agent import get_task_result_by_id
 
         _id_keys = ("id", "injector_contract_id", "contract_id", "payload_id")
+        item_key = (item_key or "").strip()
 
         ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
         if not ids:
@@ -749,20 +939,66 @@ def build_sub_agent_tools(
             _seq += 1
             merged[key] = raw
 
-        def _extract_items(data: object) -> None:
-            """Recursively extract item dicts from nested structures.
+        def _is_envelope(value: object) -> bool:
+            return isinstance(value, dict) and ("raw_configuration" in value or any(k in value for k in _id_keys))
 
-            Handles four shapes, in priority order:
+        def _holds_items(value: object) -> bool:
+            """True for a list of dicts, an envelope, or a wrapper of either.
+
+            A wrapper is a dict with no text value: a dict carrying text (a
+            name, a title) is an item whose nested lists are its own fields.
+            """
+            if isinstance(value, list):
+                return any(isinstance(el, dict) for el in value)
+            if not isinstance(value, dict):
+                return False
+            if _is_envelope(value):
+                return True
+            if any(isinstance(v, str) for v in value.values()):
+                return False
+            return any(_holds_items(v) for v in value.values())
+
+        def _holds_no_items(value: object) -> bool:
+            """True for an item list that is empty (or holds no dict), or a
+            text-free wrapper of one: a result that answers zero items."""
+            if isinstance(value, list):
+                return not any(isinstance(el, dict) for el in value)
+            if not isinstance(value, dict) or _is_envelope(value):
+                return False
+            if any(isinstance(v, str) for v in value.values()):
+                return False
+            return any(_holds_no_items(v) for v in value.values())
+
+        def _named_list(data: dict[str, object]) -> list[object] | None:
+            """The ``item_key`` list of *data*, at any depth, first found."""
+            named = data.get(item_key)
+            if isinstance(named, list):
+                return named
+            for v in data.values():
+                found = _named_list(v) if isinstance(v, dict) else None
+                if found is not None:
+                    return found
+            return None
+
+        def _extract_items(data: object) -> None:
+            """Extract whole item dicts from one task result.
+
+            Handles these shapes, in priority order:
 
             1. A list -> each element is an item.
-            2. A dict carrying a known id-key / ``raw_configuration`` (the
+            2. A dict holding the ``item_key`` list (at any depth) -> that
+               list is the items.
+            3. A dict carrying a known id-key / ``raw_configuration`` (the
                OpenCTI / OpenAEV envelope) -> the dict itself is one item.
-            3. A dict that wraps the real items under nested list/dict values
-               -> recurse into those containers.
-            4. Otherwise a *flat* structured dict (no id-key, no nested
-               containers) -> the dict itself IS the item. This is the generic
-               structured-output case (e.g. a per-batch JSON result); without
-               it a flat object silently yielded nothing.
+            4. A dict whose values hold items (lists of dicts, envelopes, or
+               dicts wrapping them) -> those values are walked; its other
+               values (counts, summaries) are metadata, never items.
+            5. A dict with a single key wrapping one object
+               (``{"rule": {...}}``) -> that object is the item.
+            6. A text-free dict whose item lists are empty
+               (``{"rules": [], "total": 0}``) -> zero items.
+            7. Otherwise the dict itself IS one item, kept whole: its nested
+               objects are fields of the item, never items of their own.
             """
             if isinstance(data, list):
                 for el in data:
@@ -770,16 +1006,29 @@ def build_sub_agent_tools(
                 return
             if not isinstance(data, dict):
                 return
-            has_known_key = any(k in data for k in _id_keys)
-            has_raw_cfg = "raw_configuration" in data
-            if has_known_key or has_raw_cfg:
+            named = _named_list(data) if item_key else None
+            if named is not None:
+                for el in named:
+                    _merge_item(el)
+                return
+            if _is_envelope(data):
                 _merge_item(data)
                 return
-            nested = [v for v in data.values() if isinstance(v, (list, dict))]
-            if nested:
-                for v in nested:
-                    _extract_items(v)
+            holders = [v for v in data.values() if _holds_items(v)]
+            if holders:
+                for v in holders:
+                    if _is_envelope(v):
+                        _merge_item(v)
+                    else:
+                        _extract_items(v)
                 return
+            if _holds_no_items(data):
+                return
+            if len(data) == 1:
+                only = next(iter(data.values()))
+                if isinstance(only, dict):
+                    _merge_item(only)
+                    return
             _merge_item(data)
 
         for tid in ids:
@@ -811,6 +1060,9 @@ def build_sub_agent_tools(
 
         if session_vars is not None:
             session_vars["$collected"] = result_obj
+            from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+
+            session_vars.pop(UNCOLLECTED_FIELDS_KEY, None)
             # Persist across turns so a draft-gate / approval pause does not
             # discard the collected data (forcing a costly re-run of the
             # sub-agent conversions). Best-effort: a persistence failure must
@@ -819,12 +1071,30 @@ def build_sub_agent_tools(
                 with contextlib.suppress(Exception):
                     await session_persist()
 
+        return _collected_summary(merged, task_count, output_key)
+
+    async def _read_collected(path: str) -> str:
+        """One ``$collected`` value by path, whole up to ``_COLLECTED_READ_CHARS`` (#2686)."""
+        import json as _json
+
+        from app.tools.agent_loop import _walk_session_path
+
+        if session_vars is None or "$collected" not in session_vars:
+            return "Nothing is collected in this run: call collect_task_results first."
+        path = (path or "").strip().strip("`")
+        if not path.startswith("$collected"):
+            return "Error: the path starts with $collected, e.g. $collected.rules[0].pattern."
+        ok, value, why = _walk_session_path(session_vars["$collected"], path[len("$collected") :], "$collected")
+        if not ok:
+            return f"Error: could not read {path}: {why}."
+        text = value if isinstance(value, str) else _json.dumps(value, ensure_ascii=False, default=str)
+        cut = ""
+        if len(text) > _COLLECTED_READ_CHARS:
+            cut = f"\n[cut at {_COLLECTED_READ_CHARS} of {len(text)} characters]"
+            text = text[:_COLLECTED_READ_CHARS]
         return (
-            f"Collected {len(merged)} items from {task_count} tasks. "
-            f"Stored as `$collected`. Reference it in your next tool calls: pass "
-            f"`$collected` whole, or a per-item path like `$collected.{output_key}[0].name` "
-            f'(a key with a dash, dot or space in quoted brackets: `["my-key"]`; '
-            f"the platform resolves it automatically to the real value)."
+            f"{path} ({len(text)} characters). Pass this path as the argument value to write it; "
+            f"never retype it.\n{text}{cut}"
         )
 
     async def _clear_collected() -> str:
@@ -855,6 +1125,7 @@ def build_sub_agent_tools(
     executor.register("cancel_background_task", _cancel_background_task)
     executor.register("collect_task_results", _collect_task_results)
     executor.register("clear_collected", _clear_collected)
+    executor.register("read_collected", _read_collected)
 
     _spawn_desc = (
         "Delegate a task that runs in the background while you keep working. "
@@ -1066,8 +1337,34 @@ def build_sub_agent_tools(
                             "description": 'Optional JSON string with additional fields to include (e.g. \'{"name": "...", "description": "..."}\')',
                             "default": "",
                         },
+                        "item_key": {
+                            "type": "string",
+                            "description": "Optional key of the list holding the items in each task result (e.g. 'rules'); its sibling fields are left out",
+                            "default": "",
+                        },
                     },
                     "required": ["task_ids"],
+                },
+                source="builtin:sub_agent",
+            )
+        )
+        definitions.append(
+            ToolDefinition(
+                name="read_collected",
+                description=(
+                    "Read one value of `$collected` by path (e.g. `$collected.rules[3].pattern`), "
+                    "whole, to check it. Never retype what it returns into a write tool: pass "
+                    "the same path as the argument value instead."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "The path, starting with $collected.",
+                        },
+                    },
+                    "required": ["path"],
                 },
                 source="builtin:sub_agent",
             )

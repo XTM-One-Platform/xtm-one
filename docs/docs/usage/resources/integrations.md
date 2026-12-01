@@ -79,6 +79,21 @@ Its three pages, tabs of the integration shown to the people who manage it:
 
 The integration's `Overview` says whether the platform runs on it: the provider it feeds and its models, or, for an administrator, what is missing and a link to the `Models` page that creates it. Adding an OpenRouter provider in `Settings > AI Models` while a company-managed OpenRouter integration holding its API key feeds none points there too, so the key is not entered a second time.
 
+### Abliteration
+
+The Abliteration integration connects an Abliteration organization - OpenAI- and Anthropic-compatible models with policies you control. It takes an **Admin API key** (Abliteration Console > Admin API keys), the organization's management credential, and optionally a **Project API key** (`ak_...`), which runs models and lists them but is refused on the Administration API. An Admin API key carries explicit permissions: grant `billing:read` for the usage and the dashboard, and the others for the tabs you use (`spend_limits:read` / `:write`, `projects:read`, `project_api_keys:read` / `:create` / `:revoke`, `policies:read`). A part of a page the key may not read says which permission is missing. `Test connection` checks both keys.
+
+For the people who manage the integration, it adds:
+
+- `Usage` - the organization's prepaid balance and standing, what it spent this month against its monthly spend limit (set, changed or removed here), the cost per day over 7, 30 or 90 days (in total, per project or per line item) and the requests and tokens per model.
+- `Projects` - each project with its cost over the last 30 days and its own monthly spend limit, and, for the project you pick, its API keys: create one (shown once, never stored by the platform) or revoke one.
+- `Policies` - the organization's policies and their state (draft, monitoring, enforcing, paused). They are written, tested and published in the Abliteration Console.
+- `Models` - the models the Project API key may use, with their price per million tokens and context window.
+
+Creating and revoking keys and changing spend limits is for the holder of the account: an administrator for a company-managed integration, its owner otherwise. Each change is recorded in the audit log.
+
+The integration also ships a ready-made **dashboard**: on its `Overview`, `Create in the Dashboard Studio` makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
+
 ### LM Studio
 
 The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave `Route through relay` on `Direct`: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see [Relays](relays.md)). It takes the **server URL** as the platform, or the relay, reaches it (for example `http://gpu-host:1234`, or `http://host.docker.internal:1234` for an LM Studio running on the machine that hosts the platform's containers; a `/v1` suffix is removed) and, only when *Require Authentication* is on in LM Studio's server settings, an **API token** (masked, never shown again). The integration is connected as soon as its server URL is set. `Test Connection` lists the server's models, on the integration's route.
@@ -393,6 +408,7 @@ A DocuSign integration lets an agent send a PDF or Word file of the conversation
 - **Following.** `get_docusign_envelope` reports the status (sent, delivered, completed, declined, voided) and every recipient's progress; `list_docusign_envelopes` lists what changed since a date; `resend_docusign_envelope` nudges the signers still pending; `void_docusign_envelope` cancels a sent envelope with a reason.
 - **The signed copy.** `download_docusign_document` brings the signed PDF (every document combined, or one of them, the certificate of completion on request) into the conversation as a file you can download or forward to another tool. Like every download, it asks for approval unless the tool is whitelisted.
 - **Templates.** `list_docusign_templates` and `create_docusign_envelope_from_template` fill a template's roles with named signers.
+- **Who is connected.** `get_docusign_user` names the signed-in user (name, email, user id), the account the integration uses and the user's other accounts. **Test connection** on the integration page names the same user and account.
 - **Read-only bindings** keep the status, listing, template and download tools; the sending, voiding and resending tools are withheld.
 - **Real-time events with DocuSign Connect (optional).** Without it, envelope events arrive within 15 minutes. With it, within seconds. In DocuSign Admin > Integrations > Connect, add a custom configuration:
   - **URL to publish**: the integration's webhook URL, shown on the integration page (`https://<your platform>/api/hooks/integrations/<integration id>`).
@@ -703,13 +719,17 @@ This works for every OAuth integration, OpenAPI ones included. Through the API, 
 
 ## Lending your integrations through a shared agent
 
-An agent you share with groups or people can be bound to your personal integrations. You choose, per agent, what the people it is shared with get when they chat with it:
+An agent you share with groups or people can be bound to your personal integrations. Sharing the agent lends them: the people it is shared with act with your connected accounts everywhere the agent runs for them - their chats, the assignments and flows they run, channels, scheduled work items and evaluations - under its persona, guardrails and tool scoping. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. In a chat it shows in their session tools as `<owner>'s <provider>, through this agent`, and they may pick their own integration of the provider instead. The share confirmation says what it lends. You choose, per agent and per integration:
 
-- **Use my integrations through this agent.** The agent runs with your connected accounts in their chats too, under its persona, guardrails and tool scoping. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. Assignments, flows, the web widget and channels already act with the agent's integrations.
-- **Switch to per-user.** When they chat, members use their own connected integration of the same provider; your account stays for the agent's assignments and flows. An imported OpenAPI integration cannot switch: each one is its own API.
+- **Lent to the people this agent is shared with** (the agent's settings, one switch per integration, on by default). Turn one off to withhold it: in their chats the people the agent is shared with then use their own connected integration of the same provider, and the assignment runs they start go without it, saying so; your account stays for your own runs and for what acts as you (the public link, anonymous channels, A2A partners). The share confirmation offers the same switch, `Don't lend it through this agent`. Anyone who can edit the agent may withhold an integration; only you lend it again.
+- **Switch to per-user.** Every person, on every path, uses their own connected integration of the same provider. An imported OpenAPI integration cannot switch: each one is its own API.
 - **Share the integration itself** (from the integration's page, see above) is a different grant: it becomes theirs to use everywhere, not only through this agent.
 
-Through the API, an agent's owner lends with `lent_integration_ids` on `PUT /api/v1/agents/{id}`: only the owner, only their own integrations, only ones the agent binds (`[]` lends nothing). The agent reports it as `integration_lending` (the ids, who set it and when). Binding a new personal integration does not lend it until the owner chooses again; unbinding one stops lending it.
+Through the API, `withheld_integration_ids` on `PUT /api/v1/agents/{id}` sets what an agent withholds: only ones the agent binds (`[]` withholds nothing); leaving out one already withheld lends it again, which only the agent's owner may. The agent reports it as `integration_withholding` (the ids, who set it and when). Unbinding an integration drops it from the withholding.
+
+An agent sets it with the platform tools: `update_agent` (or `create_agent`) with `integration_lending='false'` withholds every personal integration of the owner the agent binds (company-managed and per-user integrations are never lent), `'true'` withholds none (only the owner, once one is withheld), blank leaves it as it is. `get_agent` shows the lending (what is withheld, who set it and when) and `list_agents` with `detail='full'` shows it per agent. A copy of an agent (`clone_agent`, a fleet export or apply, a catalog install) never carries the withholding: it starts lending, as in the settings page. A fleet health check (`get_fleet_health`) reports a shared member whose owner withholds a personal integration it binds (`shared_agent_without_lending`); only the owner lends it again.
+
+An agent another agent consults, delegates to or transfers to uses its own lending for the person in the chat: the desk runs with its owner's integrations for that person unless its owner withholds them.
 
 ## Sharing a personal credential, everywhere
 

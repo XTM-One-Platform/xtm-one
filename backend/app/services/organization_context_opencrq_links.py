@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,7 +44,11 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organization_asset_record import OrganizationAssetRecord, OrganizationPrimaryAssetLink
+from app.models.organization_asset_record import (
+    OrganizationAssetIdentifier,
+    OrganizationAssetRecord,
+    OrganizationPrimaryAssetLink,
+)
 
 #: The sync filter that turns the link import off ("false"); absent or anything else: on.
 LINK_OPTION = "link_supporting_assets"
@@ -68,6 +73,8 @@ LINK_ROLE_INHERITANCE: dict[str, dict[str, str]] = {
 }
 #: Links read at most per sync.
 MAX_LINKS = 5000
+#: Supporting asset details read at most per sync, for the links no key placed (#2832).
+MAX_DETAIL_READS = 300
 
 
 def link_option_on(filters: dict[str, Any] | None) -> bool:
@@ -152,6 +159,8 @@ class LinkPlan:
     unmatched: list[tuple[str, str]] = field(default_factory=list)
     #: (primary asset, supporting asset) whose name matches several records.
     ambiguous: list[tuple[str, str]] = field(default_factory=list)
+    #: #2832: every link left unplaced, with its OpenCRQ id, the keys tried and the reason.
+    unplaced: list[dict[str, Any]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -163,7 +172,77 @@ class LinkPlan:
             "not_in_inventory_count": len(self.unmatched),
             "ambiguous": [{"primary_asset": p, "supporting_asset": s} for p, s in self.ambiguous[:50]],
             "ambiguous_count": len(self.ambiguous),
+            # #2832: what an admin can act on: the supporting asset's OpenCRQ id, the keys tried, why.
+            "unplaced": self.unplaced[:50],
+            "unplaced_by_reason": dict(Counter(u["reason"] for u in self.unplaced)),
         }
+
+
+#: Why a supporting asset was left unplaced (#2832), and what the admin does about it.
+UNPLACED_HINTS: dict[str, str] = {
+    "no_inventory_record": "no inventory record carries its OpenCRQ id, name, hostname or FQDN: import the "
+    "inventory source that holds it, or link it by hand",
+    "several_assets": "its name or hostname names several inventory assets: merge them, or link it by hand",
+}
+
+
+def _unplaced(pa_row: str, label: str, supporting_id: str, reason: str, tried: list[str]) -> dict[str, Any]:
+    return {
+        "primary_asset": pa_row,
+        "supporting_asset": label,
+        "opencrq_id": supporting_id,
+        "reason": reason,
+        "tried": tried,
+        "hint": UNPLACED_HINTS[reason],
+    }
+
+
+def supporting_names(link: dict[str, Any], extra: Any = ()) -> list[str]:
+    """The names a supporting asset goes by (#2832): its name, derived name, hostname and *extra* keys."""
+    values = [
+        link.get("supportingAssetName"),
+        link.get("supportingAssetDerivedName"),
+        link.get("supportingAssetHostname"),
+        *list(extra or ()),
+    ]
+    return list(dict.fromkeys(str(v).strip() for v in values if str(v or "").strip()))
+
+
+def identity_keys(names: list[str]) -> list[str]:
+    """The ``kind:value`` inventory identity keys (hostname, FQDN) *names* normalise to (#2832).
+
+    #2837: the ``hostname`` key comes from a bare name only. A name that normalises to an FQDN
+    gives its ``fqdn`` key alone: its first label would match the host of the same short name in
+    another domain, a pair the inventory never merges because their FQDN keys differ.
+    """
+    from app.services.organization_asset_identity import normalize_identifier
+
+    out: list[str] = []
+    for name in names:
+        fqdn = normalize_identifier("fqdn", name) if name else ""
+        url_fqdn = normalize_identifier("fqdn", _url_host(name)) if name else ""
+        hostname = "" if fqdn or url_fqdn or not name else normalize_identifier("hostname", name)
+        for kind, key in (("fqdn", fqdn), ("fqdn", url_fqdn), ("hostname", hostname)):
+            if key:
+                out.append(f"{kind}:{key}")
+    return list(dict.fromkeys(out))
+
+
+def detail_keys(asset: dict[str, Any] | None) -> list[str]:
+    """The hostname, FQDN and URL host an OpenCRQ supporting asset detail names (#2832)."""
+    if not isinstance(asset, dict):
+        return []
+    raw = asset.get("properties")
+    props: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    values = [
+        asset.get("name"),
+        asset.get("derivedName"),
+        _url_host(asset.get("url")),
+        props.get("hostname"),
+        props.get("fqdn"),
+        _url_host(props.get("url")),
+    ]
+    return list(dict.fromkeys(str(v).strip() for v in values if isinstance(v, str) and v.strip()))
 
 
 def _match(
@@ -195,6 +274,11 @@ def plan_links(
     *,
     records_by_loose_name: dict[str, list[uuid.UUID]] | None = None,
     asset_of: dict[uuid.UUID, uuid.UUID] | None = None,
+    complete: bool = True,
+    profile_keys: set[str] | None = None,
+    records_by_external_id: dict[str, list[uuid.UUID]] | None = None,
+    records_by_identity: dict[str, list[uuid.UUID]] | None = None,
+    extra_keys: dict[str, list[str]] | None = None,
 ) -> LinkPlan:
     """Plan the synced links (no I/O).
 
@@ -206,10 +290,22 @@ def plan_links(
     *records_by_name* holds the exact keys (name, hostname, FQDN),
     *records_by_loose_name* the :func:`loose_key` ones, *asset_of* the merged
     asset of each record: candidates count per asset, never per record.
+    *complete* False (a read cut at :data:`MAX_LINKS`) plans no removal (#2629);
+    a stored link is removed only when its primary asset was read, or when its
+    primary asset is no longer in the profile at all (*profile_keys*, the keys of
+    every profile primary asset; ``None`` reads as the OpenCRQ ones).
+
+    #2832: a supporting asset is matched, in order, by an ``opencrq`` record of its id, any record
+    whose external id is its id (*records_by_external_id*), its name, derived name and the
+    *extra_keys* its OpenCRQ detail gave (hostname, FQDN, URL host), the inventory identity keys of
+    those (*records_by_identity*, ``kind:value``), then the loose names. Every link left unplaced is
+    reported in ``plan.unplaced`` with the keys tried and a reason.
     """
     plan = LinkPlan()
     assets = asset_of or {}
     loose = records_by_loose_name or {}
+    by_external_id = records_by_external_id or {}
+    identity = records_by_identity or {}
     by_external = {row.external_id: row for row in stored if row.external_id}
     seen: set[str] = set()
     for link in links:
@@ -222,17 +318,32 @@ def plan_links(
         supporting_id = str(link.get("supportingAssetId") or "")
         supporting_name = str(link.get("supportingAssetName") or link.get("supportingAssetDerivedName") or "").strip()
         label = supporting_name or supporting_id
+        names = supporting_names(link, (extra_keys or {}).get(supporting_id, ()))
         record_id = records_by_opencrq_id.get(supporting_id)
-        if record_id is None and supporting_name:
-            exact = [_key(supporting_name), _key(_url_host(supporting_name))]
+        tried = ["opencrq_id"]
+        ambiguous = False
+        if record_id is None and supporting_id:
+            # #2832: a record of another source (a connector import) that carries the OpenCRQ id.
+            record_id, ambiguous = _match([supporting_id], by_external_id, assets)
+            tried.append("external_id")
+        if record_id is None and not ambiguous and names:
+            exact = [k for n in names for k in (_key(n), _key(_url_host(n)))]
             record_id, ambiguous = _match(exact, records_by_name, assets)
+            tried.append("name")
+            if record_id is None and not ambiguous and identity:
+                # #2832: the hostname / FQDN identity keys the inventory merged the record on.
+                record_id, ambiguous = _match(identity_keys(names), identity, assets)
+                tried.append("identity")
             if record_id is None and not ambiguous:
-                record_id, ambiguous = _match([loose_key(supporting_name)], loose, assets)
-            if ambiguous:
-                plan.ambiguous.append((pa_row, label))
-                continue
+                record_id, ambiguous = _match([loose_key(n) for n in names], loose, assets)
+                tried.append("loose_name")
+        if ambiguous:
+            plan.ambiguous.append((pa_row, label))
+            plan.unplaced.append(_unplaced(pa_row, label, supporting_id, "several_assets", tried))
+            continue
         if record_id is None:
             plan.unmatched.append((pa_row, label))
+            plan.unplaced.append(_unplaced(pa_row, label, supporting_id, "no_inventory_record", tried))
             continue
         roles = canonical_roles(link.get("roles"))
         source = "rule" if str(link.get("source") or "") == "rule" or link.get("ruleId") else "opencrq"
@@ -257,7 +368,17 @@ def plan_links(
             or current.source != source
         ):
             plan.update.append(wanted)
-    plan.delete = [row.id for row in stored if row.external_id not in seen and not row.removed]
+    if complete:
+        # #2629: a link is removed only when OpenCRQ answered for its primary asset; a cut read removes nothing.
+        read_keys = {_key(name)[:200] for name in pa_row_names.values()}
+        known = read_keys if profile_keys is None else profile_keys | read_keys
+        plan.delete = [
+            row.id
+            for row in stored
+            if row.external_id not in seen
+            and not row.removed
+            and (row.primary_asset_key in read_keys or row.primary_asset_key not in known)
+        ]
     return plan
 
 
@@ -308,11 +429,12 @@ async def apply_links(db: AsyncSession, organization_id: uuid.UUID, plan: LinkPl
 
 async def _read_links(
     base_url: str, headers: Any, tenant: str, primary_ids: list[str]
-) -> tuple[list[dict[str, Any]], str | None]:
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """``(links, error, complete)``: *complete* is False when the read stopped at :data:`MAX_LINKS`."""
     from app.integrations.providers.opencrq._common import _trpc
 
     links: list[dict[str, Any]] = []
-    for primary_id in primary_ids:
+    for index, primary_id in enumerate(primary_ids):
         items, err = await _trpc(
             base_url,
             headers,
@@ -322,13 +444,13 @@ async def _read_links(
             tenant_id=tenant,
         )
         if err:
-            return links, str(err)
+            return links, str(err), False
         for item in items or []:
             if isinstance(item, dict):
                 links.append({**item, "primaryAssetId": item.get("primaryAssetId") or primary_id})
-        if len(links) >= MAX_LINKS:
-            break
-    return links[:MAX_LINKS], None
+        if len(links) > MAX_LINKS or (len(links) == MAX_LINKS and index < len(primary_ids) - 1):
+            return links[:MAX_LINKS], None, False
+    return links, None, True
 
 
 async def sync_links(
@@ -343,7 +465,7 @@ async def sync_links(
     }
     if not pa_row_names:
         return LinkPlan(), None
-    links, err = await _read_links(base_url, headers, tenant, list(pa_row_names))
+    links, err, complete = await _read_links(base_url, headers, tenant, list(pa_row_names))
     if err:
         return None, err
     rows = (
@@ -365,9 +487,12 @@ async def sync_links(
     by_name: dict[str, list[uuid.UUID]] = {}
     by_loose: dict[str, list[uuid.UUID]] = {}
     asset_of: dict[uuid.UUID, uuid.UUID] = {}
+    by_external_id: dict[str, list[uuid.UUID]] = {}
     for record_id, source, external_id, asset_id, name, name_key, hostname, fqdn, url in rows:
         if source == "opencrq" and external_id:
             by_opencrq[str(external_id)] = record_id
+        elif external_id:
+            by_external_id.setdefault(str(external_id), []).append(record_id)
         if asset_id is not None:
             asset_of[record_id] = asset_id
         # #1591 S3: an OpenCRQ supporting asset named by a device's hostname (Intune, Defender) or a
@@ -376,6 +501,17 @@ async def sync_links(
             by_name.setdefault(key, []).append(record_id)
         for key in {loose_key(name), loose_key(hostname), loose_key(fqdn)} - {""}:
             by_loose.setdefault(key, []).append(record_id)
+    # #2832: the hostname / FQDN identity keys the inventory merged its records on.
+    by_identity: dict[str, list[uuid.UUID]] = {}
+    ident = OrganizationAssetIdentifier
+    for record_id, kind, value in (
+        await db.execute(
+            select(ident.record_id, ident.kind, ident.value).where(
+                ident.organization_id == organization_id, ident.kind.in_(("hostname", "fqdn"))
+            )
+        )
+    ).all():
+        by_identity.setdefault(f"{kind}:{value}", []).append(record_id)
     stored = list(
         (
             await db.execute(
@@ -386,11 +522,54 @@ async def sync_links(
             )
         ).scalars()
     )
-    plan = plan_links(
-        pa_row_names, links, by_opencrq, by_name, stored, records_by_loose_name=by_loose, asset_of=asset_of
-    )
+
+    def plan_with(extra: dict[str, list[str]]) -> LinkPlan:
+        return plan_links(
+            pa_row_names,
+            links,
+            by_opencrq,
+            by_name,
+            stored,
+            records_by_loose_name=by_loose,
+            asset_of=asset_of,
+            complete=complete,
+            profile_keys={_key(getattr(j, "name", "") or "")[:200] for j in pa_rows} - {""},
+            records_by_external_id=by_external_id,
+            records_by_identity=by_identity,
+            extra_keys=extra,
+        )
+
+    plan = plan_with({})
+    unplaced_ids = [u["opencrq_id"] for u in plan.unplaced if u["reason"] == "no_inventory_record" and u["opencrq_id"]]
+    if unplaced_ids:
+        # #2832: the link names the supporting asset only; its detail carries its hostname, FQDN and URL.
+        extra = await _read_detail_keys(base_url, headers, tenant, unplaced_ids)
+        if extra:
+            plan = plan_with(extra)
     await apply_links(db, organization_id, plan)
     return plan, None
+
+
+async def _read_detail_keys(
+    base_url: str, headers: Any, tenant: str, supporting_ids: list[str]
+) -> dict[str, list[str]]:
+    """The :func:`detail_keys` of each supporting asset, at most :data:`MAX_DETAIL_READS`; a failed read is skipped."""
+    from app.integrations.providers.opencrq._common import _trpc
+
+    out: dict[str, list[str]] = {}
+    for supporting_id in list(dict.fromkeys(supporting_ids))[:MAX_DETAIL_READS]:
+        asset, err = await _trpc(
+            base_url,
+            headers,
+            "supportingAssets.getSupportingAsset",
+            "get supporting asset",
+            input={"id": supporting_id},
+            tenant_id=tenant,
+        )
+        keys = [] if err else detail_keys(asset)
+        if keys:
+            out[supporting_id] = keys
+    return out
 
 
 async def sync_links_for(

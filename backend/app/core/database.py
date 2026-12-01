@@ -310,6 +310,28 @@ engine = create_async_engine(
 
 _pool_capacity = settings.db_pool_size + settings.db_max_overflow
 
+#: The readiness probe's own engine (#2555): one connection, never the request pool. Under a burst
+#: that held every request connection, ``/api/health/ready`` waited on that pool, timed out and
+#: answered 503 on every pod at once, so the ingress dropped a platform whose database was up.
+_health_engine: Any = None
+
+
+def health_engine() -> Any:
+    """The engine ``/api/health/ready`` reads the database with: a pool of one, created on first use."""
+    global _health_engine
+    if _health_engine is None:
+        _health_engine = create_async_engine(
+            settings.database_url,
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=2,
+            pool_recycle=settings.db_pool_recycle,
+            pool_pre_ping=True,
+            connect_args=ENGINE_CONNECT_ARGS,
+        )
+    return _health_engine
+
+
 # ── Pool-holder diagnostics ─────────────────────────────────────────
 # The bare "Pool near exhaustion: N/N" warning proved useless for root-causing
 # exhaustion: it fires on EVERY checkout at >= capacity-2 (flooding the logs)
@@ -443,6 +465,30 @@ def _on_checkin(dbapi_conn, connection_record):
 
 
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+#: The queued signal intake's own engine (#2584): an OpenCTI catch-up records its signals on
+#: this budget (``CTEM_SIGNAL_INTAKE_DB_POOL_SIZE``), never on the web pool the UI waits on.
+_intake_sessionmaker: Any = None
+
+
+def intake_session() -> AsyncSession:
+    """A session on the intake engine, created on first use: no overflow, the drain waits instead."""
+    global _intake_sessionmaker
+    if _intake_sessionmaker is None:
+        intake_engine = create_async_engine(
+            settings.database_url,
+            json_serializer=json_serializer,
+            json_deserializer=json_deserializer,
+            pool_size=max(1, settings.ctem_signal_intake_db_pool_size),
+            max_overflow=0,
+            pool_timeout=settings.db_pool_timeout,
+            pool_recycle=settings.db_pool_recycle,
+            pool_pre_ping=settings.db_pool_pre_ping,
+            connect_args=ENGINE_CONNECT_ARGS,
+        )
+        _intake_sessionmaker = async_sessionmaker(intake_engine, class_=AsyncSession, expire_on_commit=False)
+    session: AsyncSession = _intake_sessionmaker()
+    return session
 
 
 class StatementScopedSession:

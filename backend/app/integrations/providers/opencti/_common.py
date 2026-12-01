@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -60,6 +61,7 @@ _DRAFT_REQUIRED_TOOLS: set[str] = {
     "add_opencti_marking",
     "remove_opencti_marking",
     "create_opencti_indicator",
+    "create_opencti_indicators_from_collected",
     "create_opencti_container",
     "create_opencti_entity",
     "add_opencti_to_container",
@@ -351,6 +353,7 @@ _SDO_INLINE_FIELDS = """
         x_opencti_cvss_base_severity x_opencti_cvss_attack_vector
         x_opencti_epss_score x_opencti_epss_percentile
         x_opencti_cisa_kev x_opencti_cwe x_opencti_score
+        x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact
     }
     ... on Individual {
         name description x_opencti_aliases contact_information
@@ -442,6 +445,50 @@ _SDO_ENTITY_FIELDS = _BASE_FIELDS + _SDO_INLINE_FIELDS
 
 # SCO-only: for stixCyberObservables queries
 _SCO_ENTITY_FIELDS = _BASE_FIELDS + _SCO_INLINE_FIELDS
+
+# Selections of the fragments above that a supported OpenCTI may not have yet,
+# each spelled exactly as it is in the fragment. An OpenCTI that predates one
+# refuses the whole document ("Cannot query field"), so ``_graphql`` sends the
+# query again without the selection that names the refused field, and keeps
+# leaving it out for that platform for ``_NEWER_SELECTION_RETRY_SECONDS``.
+_NEWER_SCHEMA_SELECTIONS: tuple[str, ...] = (
+    # Vulnerability SSVC decision points: OpenCTI 7.2609xx, not in the 7.260811 LTS.
+    "x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact",
+)
+_NEWER_SELECTION_RETRY_SECONDS = 3600.0
+# base URL -> selection -> monotonic time OpenCTI last refused it.
+_refused_selections: dict[str, dict[str, float]] = {}
+_UNKNOWN_FIELD_RE = re.compile(r'cannot query field\s+["\\]*([A-Za-z_][A-Za-z0-9_]*)', re.IGNORECASE)
+
+
+def _without_selection(query: str, selection: str) -> str:
+    """*query* with every occurrence of *selection* removed."""
+    return query.replace(selection, " ")
+
+
+def _known_refused_selections(base_url: str, query: str) -> str:
+    """*query* without the newer selections this platform refused recently."""
+    refused = _refused_selections.get(base_url) or {}
+    now = time.monotonic()
+    for selection, at in refused.items():
+        if now - at < _NEWER_SELECTION_RETRY_SECONDS and selection in query:
+            query = _without_selection(query, selection)
+    return query
+
+
+def _drop_refused_selection(base_url: str, query: str, failure: str) -> str | None:
+    """*query* without the newer selection *failure* refuses, or ``None``.
+
+    ``None`` when the failure names no unknown field of a newer selection the
+    query carries: the failure is then the caller's to report. A validation
+    failure means OpenCTI ran nothing, so sending a mutation again is safe.
+    """
+    fields = {m.group(1) for m in _UNKNOWN_FIELD_RE.finditer(failure or "")}
+    for selection in _NEWER_SCHEMA_SELECTIONS:
+        if selection in query and fields & set(selection.split()):
+            _refused_selections.setdefault(base_url, {})[selection] = time.monotonic()
+            return _without_selection(query, selection)
+    return None
 
 # Relationship fragment with from/to entity resolution
 _RELATIONSHIP_FIELDS = """
@@ -831,6 +878,7 @@ def _permission_hint(
     codes: set[str],
     *,
     auth_failure: bool = False,
+    identity_refused: bool = False,
 ) -> str:
     """Actionable suffix for an auth/permission GraphQL failure (``""`` if not one).
 
@@ -842,6 +890,14 @@ def _permission_hint(
     and the re-mint retry can never disagree about what "not authenticated"
     means.
     """
+    if identity_refused:
+        # A token minted for this very request was refused: not an expired token, but an identity OpenCTI does not
+        # know. It matches the person by their email, so re-authorizing changes nothing.
+        return (
+            " — unauthorized: OpenCTI refused the identity XTM One vouched for (a token minted just now): no active "
+            "OpenCTI user has this person's email. An OpenCTI administrator creates or enables the user with the "
+            "same email as in XTM One."
+        )
     if auth_failure or _is_auth_error(errors):
         return (
             " — unauthorized: the OpenCTI API token was rejected (missing, "
@@ -876,6 +932,7 @@ def _describe_graphql_failure(
     *,
     kind: str = "error",
     auth_failure: bool = False,
+    identity_refused: bool = False,
 ) -> str:
     """Render GraphQL ``errors`` into one error-shaped, self-describing string.
 
@@ -906,7 +963,7 @@ def _describe_graphql_failure(
         messages.append(message)
     combined = "; ".join(messages)
     hint = _permission_hint(
-        errors, root_field, query, combined, codes, auth_failure=auth_failure
+        errors, root_field, query, combined, codes, auth_failure=auth_failure, identity_refused=identity_refused
     )
     return f"GraphQL {kind} in '{operation}': {combined}{hint}"
 
@@ -1149,6 +1206,8 @@ def _context_failure_message(
     root_field: str,
     query: str,
     kind: str,
+    *,
+    identity_refused: bool = False,
 ) -> str:
     """The tool result for a GraphQL failure, a context-level one included.
 
@@ -1166,6 +1225,7 @@ def _context_failure_message(
         query,
         kind=kind,
         auth_failure=_is_request_auth_failure(errors, status, draft_id),
+        identity_refused=identity_refused and _is_request_auth_failure(errors, status, draft_id),
     )
     if draft_id and _is_object_outside_draft(errors):
         message += OBJECT_OUTSIDE_DRAFT_HINT.format(draft_id=draft_id)
@@ -1257,7 +1317,11 @@ async def _graphql(
     ``add_opencti_label`` makes three GraphQL calls, and a bare ``"GraphQL
     error: You are not allowed to do this."`` left the analyst no way to tell
     which step was refused.
+
+    A query carrying a selection of :data:`_NEWER_SCHEMA_SELECTIONS` that the
+    platform does not know yet is sent again without it.
     """
+    query = _known_refused_selections(base_url, query)
     operation, root_field = _operation_names(query)
     # Unattended runs and background CTEM builds carry a capability probe: a
     # document the acting user's role cannot pass is never sent, or OpenCTI
@@ -1326,6 +1390,7 @@ async def _graphql(
         return data.get("data", {}), None, None, None
 
     data, err, errors, status = await _attempt()
+    reminted = False
     if errors and _is_request_auth_failure(errors, status, draft_id) and await _force_remint(client):
         # An auth failure means the query never ran, so replaying it - even a
         # mutation - cannot double any side effect.
@@ -1333,15 +1398,23 @@ async def _graphql(
             "OpenCTI GraphQL auth error (%s) — re-minted the token, retrying once",
             _format_graphql_errors(errors),
         )
+        reminted = True
         data, err, errors, status = await _attempt()
     if errors:
         message = _context_failure_message(
-            errors, status, headers, draft_id, operation, root_field, query, "error"
+            errors, status, headers, draft_id, operation, root_field, query, "error", identity_refused=reminted
         )
+        if (older := _drop_refused_selection(base_url, query, _format_graphql_errors(errors))) is not None:
+            logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
+            return await _graphql(client, base_url, headers, older, variables, live=configuration)
         logger.warning(
             "OpenCTI %s | query preview: %.120s", message, query.strip()[:120]
         )
         return {}, message
+    # OpenCTI may answer a validation failure with an HTTP 400 rather than a 200.
+    if err and (older := _drop_refused_selection(base_url, query, err)) is not None:
+        logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
+        return await _graphql(client, base_url, headers, older, variables, live=configuration)
     return data, err
 
 
@@ -1411,6 +1484,7 @@ async def _graphql_upload(
         return data.get("data", {}), None, None, None
 
     data, err, errors, status = await _attempt()
+    reminted = False
     if (
         errors
         and _is_request_auth_failure(errors, status, draft_id)
@@ -1420,10 +1494,11 @@ async def _graphql_upload(
             "OpenCTI GraphQL upload auth error (%s) — re-minted the token, retrying once",
             _format_graphql_errors(errors),
         )
+        reminted = True
         data, err, errors, status = await _attempt()
     if errors:
         message = _context_failure_message(
-            errors, status, auth_headers, draft_id, operation, root_field, query, "upload error"
+            errors, status, auth_headers, draft_id, operation, root_field, query, "upload error", identity_refused=reminted
         )
         logger.warning("OpenCTI %s", message)
         return {}, message
@@ -1557,6 +1632,17 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append(f"  EPSS: {entity['x_opencti_epss_score']}")
     if entity.get("x_opencti_cisa_kev"):
         lines.append("  CISA KEV: Yes")
+    ssvc = [
+        f"{label} {entity[key]}"
+        for label, key in (
+            ("Exploitation", "x_opencti_ssvc_exploitation"),
+            ("Automatable", "x_opencti_ssvc_automatable"),
+            ("Technical Impact", "x_opencti_ssvc_technical_impact"),
+        )
+        if entity.get(key)
+    ]
+    if ssvc:
+        lines.append(f"  SSVC: {', '.join(ssvc)}")
     # List fields
     for field in (
         "aliases",

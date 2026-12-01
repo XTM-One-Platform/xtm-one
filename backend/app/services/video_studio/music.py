@@ -112,6 +112,8 @@ _LOCKS: dict[str, asyncio.Lock] = {}
 #: The version of the bed recipe: a cached bed made by another one is not reused (2: a track played once is never
 #: looped, it fades out on its own end).
 BED_VERSION = 2
+#: ``params`` key of an AI track that continues another (``start_music(motif_music_id=...)``): its music id.
+MOTIF_FROM = "motif_music_id"
 
 
 class MusicError(RuntimeError):
@@ -278,8 +280,12 @@ async def start_music(
     negative_prompt: str | None = None,
     conversation_id: object = None,
     name: str | None = None,
+    motif_music_id: object = None,
 ):
     """Queue an AI track for *user*: ``(row, provider label)``, flushed and enqueued, not committed.
+
+    *motif_music_id*: an earlier AI track whose end the new one continues, for a model that continues a clip
+    (:data:`MOTIF_FROM`); a model that cannot composes a new piece and says so on the track.
 
     The one start of a track - the agent tool, the editor and a video saved
     with a music prompt alike. Raises :class:`MusicError` with a message the
@@ -312,6 +318,7 @@ async def start_music(
             "duration_seconds": request.duration_seconds,
             "instrumental": request.instrumental,
             "negative_prompt": request.negative_prompt,
+            **({MOTIF_FROM: str(motif_music_id)} if motif_music_id else {}),
         },
     )
     db.add(row)
@@ -552,6 +559,50 @@ async def generate(provider: Any, request: MusicRequest) -> MusicResult:
         raise MusicError(f"The music provider failed: {format_exception_message(exc)}") from exc
 
 
+async def generate_with_fallback(
+    provider: Any, request: MusicRequest, *, user_id: object, provider_id: object = None
+) -> tuple[MusicResult, str | None]:
+    """The track's audio (:func:`generate`), from the platform's music fallback when *provider* cannot serve (#3020).
+
+    ``(result, fallback model or None)``. The fallback serves once, only for a
+    failure another model may not share (``media_fallback.is_fallback_failure``);
+    none set, or it failing too, the first failure is raised as before.
+    """
+    from dataclasses import replace
+
+    from app.core.database import async_session
+    from app.llm.media_fallback import MUSIC, is_fallback_failure, resolve_fallback, served_note
+
+    try:
+        return await generate(provider, request), None
+    except MusicProviderBusyError:
+        raise
+    except MusicError as exc:
+        # Only a provider failure carried as the cause: a refusal the provider worded (MusicGenerationError) or a
+        # model that composes no music is the request's, said as before.
+        cause = exc.__cause__
+        if cause is None or not is_fallback_failure(cause):
+            raise
+        async with async_session() as db:
+            found = await resolve_fallback(
+                db, MUSIC, user_id=user_id, failed_model=request.model, failed_provider_id=provider_id
+            )
+        if found is None:
+            raise
+        _choice, (fb_provider, fb_model, fb_config) = found
+        try:
+            made = await generate(fb_provider, replace(request, model=fb_model))
+        except Exception as fb_exc:
+            logger.warning("Music fallback %s failed too: %s", fb_model, format_exception_message(fb_exc))
+            raise exc from None
+        made.notes = [*made.notes, f"The track was {served_note(fb_model, request.model)}."]
+        # The fallback's provider with its model: a later refit or extension resolves the pair that served.
+        fb_config_id = getattr(fb_config, "id", None)
+        made.served_provider_id = str(fb_config_id) if fb_config_id is not None else None
+        made.served_provider = getattr(fb_config, "provider", None)
+        return made, fb_model
+
+
 def held_files(row: Any) -> list[object]:
     """Every file *row* holds: the take it plays, the take an extension keeps and the takes a refit replaces -
     what deleting the track deletes."""
@@ -651,6 +702,38 @@ async def extend_take(
     extended = np.concatenate([take[:cut_at], joined.astype(np.float32), after[fade:]])
     out_path = str(workdir / "extended.wav")
     await _written(extended, out_path, workdir, rate=rate, codec="pcm_f32le")
+    return out_path, made
+
+
+async def continue_motif(
+    provider: Any, request: MusicRequest, motif_path: str, *, workdir: Path
+) -> tuple[str, MusicResult]:
+    """A new AI track carrying the theme of the track at *motif_path*: its last :data:`EXTEND_REFERENCE_SECONDS`
+    go to the model as the clip *request* continues, and the answer is kept from where its continuation starts
+    (``MusicResult.continues_at``) - the motif itself is not replayed. ``(path, what the model answered)``."""
+    from app.llm.music import MusicReference
+    from app.services.video_studio import encoder
+
+    info = await encoder.probe(motif_path)
+    if not info.has_audio or not info.sample_rate or not info.channels:
+        raise MusicError("The motif's audio could not be read: compose the cue without motif_music_id.")
+    rate, channels = info.sample_rate, info.channels
+    motif = await _decoded(motif_path, workdir, "motif", rate=rate, channels=channels)
+    clip = motif[max(0, len(motif) - round(EXTEND_REFERENCE_SECONDS * rate)) :]
+    clip_path = str(workdir / "motif-clip.wav")
+    await _written(clip, clip_path, workdir, rate=rate, codec="pcm_s16le")
+    request.continue_from = MusicReference(Path(clip_path).read_bytes(), "audio/wav", len(clip) / rate)
+    made = await generate(provider, request)
+    answer_path = workdir / "motif-answer.audio"
+    answer_path.write_bytes(made.audio)
+    answered = await _decoded(str(answer_path), workdir, "motif-answer", rate=rate, channels=channels)
+    answer_path.unlink(missing_ok=True)
+    after = answered[round(max(made.continues_at, 0.0) * rate) :]
+    if not len(after):
+        raise MusicError("The music model returned no continuation of the motif.")
+    out_path = str(workdir / "motif-continued.wav")
+    await _written(after, out_path, workdir, rate=rate, codec="pcm_f32le")
+    made.notes.append("Continues the theme of an earlier cue.")
     return out_path, made
 
 
@@ -791,8 +874,13 @@ async def start_for_spec(
     planned_seconds: float,
     previous: dict | None = None,
     conversation_id: object = None,
+    scene_starts: dict[str, float] | None = None,
 ) -> tuple[int, list[str]]:
     """Start the AI track a spec's ``music.prompt`` asks for, writing its id as ``music_id`` in *authored*.
+
+    A score (``music.cues``) starts the AI track of each prompt cue with no
+    ``music_id`` instead, at its scene range's length (*scene_starts*: ``scene
+    id -> seconds`` as the save places them) plus the fit margin.
 
     A draft saved without the id (an editor's) keeps the one *previous* has
     for the same prompt; a prompt that changed gets a new track. Returns how
@@ -804,6 +892,16 @@ async def start_for_spec(
     music = authored.get("music")
     if not isinstance(music, dict) or music.get("enabled") is False:
         return 0, []
+    if music.get("cues"):
+        return await _start_cues(
+            db,
+            user,
+            authored,
+            planned_seconds=planned_seconds,
+            scene_starts=scene_starts or {},
+            previous=previous,
+            conversation_id=conversation_id,
+        )
     prompt = (music.get("prompt") or "").strip()
     if not prompt or music.get("track") or music.get("file_id"):
         return 0, []
@@ -834,6 +932,82 @@ async def start_for_spec(
 
 
 # ── Beds ──────────────────────────────────────────────────────────────────
+
+
+def cue_ranges(
+    cues: list[dict[str, Any]], scene_starts: dict[str, float], duration: float
+) -> list[tuple[float, float]]:
+    """``(start, end)`` seconds each of a spec's music *cues* plays (the first from 0, the last to *duration*), as
+    the plan places their scenes (*scene_starts*); a cue whose scene is not placed starts where the one before ends."""
+    starts: list[float] = []
+    for index, cue in enumerate(cues):
+        at = 0.0 if index == 0 else float(scene_starts.get(str(cue.get("from_scene")), starts[-1] if starts else 0.0))
+        starts.append(max(at, starts[-1] if starts else 0.0))
+    ends = [*starts[1:], float(duration)]
+    return [(round(a, 3), round(max(b, a), 3)) for a, b in zip(starts, ends, strict=True)]
+
+
+def cue_seconds(span: tuple[float, float], crossfade_out: float = 0.0) -> float:
+    """How long a cue's AI track must play to cover its *span*: the range plus the next cue's crossfade over it."""
+    return max(span[1] - span[0], 0.0) + max(float(crossfade_out or 0.0), 0.0)
+
+
+async def _start_cues(
+    db: Any,
+    user: Any,
+    authored: dict[str, Any],
+    *,
+    planned_seconds: float,
+    scene_starts: dict[str, float],
+    previous: dict | None,
+    conversation_id: object,
+) -> tuple[int, list[str]]:
+    """Start the AI track of each prompt cue of *authored*'s score that has none, at its range's length."""
+    from app.models.video_studio import VideoMusic
+
+    music = authored["music"]
+    cues = [cue for cue in music.get("cues") or [] if isinstance(cue, dict)]
+    old_music: dict[str, Any] = (
+        dict((previous or {}).get("music") or {}) if isinstance((previous or {}).get("music"), dict) else {}
+    )
+    old_cues = {
+        (str(c.get("from_scene")), (c.get("prompt") or "").strip()): c.get("music_id")
+        for c in old_music.get("cues") or []
+        if isinstance(c, dict) and c.get("music_id")
+    }
+    spans = cue_ranges(cues, scene_starts, planned_seconds)
+    started, notes = 0, []
+    for index, (cue, span) in enumerate(zip(cues, spans, strict=True)):
+        prompt = (cue.get("prompt") or "").strip()
+        if not prompt or cue.get("track") or cue.get("file_id"):
+            continue
+        if not cue.get("music_id") and (kept := old_cues.get((str(cue.get("from_scene")), prompt))):
+            cue["music_id"] = kept
+        if cue.get("music_id"):
+            row = await db.get(VideoMusic, uuid.UUID(str(cue["music_id"])))
+            if row is not None and (row.prompt or "").strip() == prompt[:2000]:
+                continue
+        try:
+            row, _label = await start_music(
+                db,
+                user,
+                prompt=prompt,
+                duration_seconds=fitted_seconds(
+                    cue_seconds(span, cues[index + 1].get("crossfade_s", 2.0) if index + 1 < len(cues) else 0.0)
+                ),
+                model=cue.get("model"),
+                provider_id=cue.get("provider_id"),
+                conversation_id=conversation_id,
+                name=f"Music cue {index + 1} for {str(authored.get('title') or 'a video')[:140]}",
+                motif_music_id=cue.get("motif_music_id"),
+            )
+        except MusicError as exc:
+            cue.pop("music_id", None)
+            notes.append(f"No AI track was started for music cue {index + 1} ({cue.get('from_scene')}): {exc}")
+            continue
+        cue["music_id"] = str(row.id)
+        started += 1
+    return started, notes
 
 
 @dataclass(frozen=True)
@@ -949,7 +1123,12 @@ def played_record(bed: Bed | None, file_id: object | None) -> dict:
     return record
 
 
-_PLAYED_WORDS = {"track": "the built-in track `{}`", "music": "the AI track `{}`", "file": "an uploaded sound"}
+_PLAYED_WORDS = {
+    "track": "the built-in track `{}`",
+    "music": "the AI track `{}`",
+    "file": "an uploaded sound",
+    "score": "a score of music cues",
+}
 
 
 def _played_words(kind: str, ref: str) -> str:
@@ -967,6 +1146,8 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
     """
     from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
 
+    if music is not None and getattr(music, "scored", False):
+        return await _score_render_note(db, render, music, music_changed=music_changed)
     source = music.source if music is not None else None
     record = getattr(render, "music", None)
     if not isinstance(record, dict):
@@ -1012,6 +1193,53 @@ async def render_music_note(db: Any, render: Any, music: Any, *, music_changed: 
             "music notes describe that take; render again to hear the new one."
         )
     return f"The current render `{render.id}` was made with the music the video plays now."
+
+
+async def _score_render_note(db: Any, render: Any, music: Any, *, music_changed: bool) -> str | None:
+    """:func:`render_music_note` for a video that plays a score of cues: the render's record names the same cues,
+    and each AI cue the file it played is still that track's take."""
+    from app.models.video_studio import JOB_PENDING, JOB_READY, JOB_RUNNING, VideoMusic
+
+    record = getattr(render, "music", None)
+    if not isinstance(record, dict):
+        if not music_changed:
+            return None
+        return (
+            f"The current render `{render.id}` does not record the music it played (made before renders recorded "
+            "it): render again to be sure it plays the music the video has now."
+        )
+    if record.get("kind") != "score":
+        played = (str(record.get("kind") or "none"), str(record.get("ref") or ""))
+        return (
+            f"The current render `{render.id}` was made with {_played_words(*played)}, not with the score of music "
+            "cues the video plays now: render again to hear the score."
+        )
+    played_cues = [cue for cue in record.get("cues") or [] if isinstance(cue, dict)]
+    wanted = [cue.source for cue in music.cues if cue.source is not None]
+    if [(str(cue.get("kind") or ""), str(cue.get("ref") or "")) for cue in played_cues] != wanted:
+        return (
+            f"The current render `{render.id}` was made with other music cues than the ones the video plays now: "
+            "render again to hear them."
+        )
+    for index, cue in enumerate(played_cues):
+        if cue.get("kind") != "music":
+            continue
+        ref = str(cue.get("ref") or "")
+        row = await db.get(VideoMusic, uuid.UUID(ref)) if _is_uuid(ref) else None
+        track = f"cue {index + 1}'s AI track `{ref}`"
+        if row is None:
+            return f"The current render `{render.id}` plays {track}, which no longer exists: choose another music."
+        if row.status in (JOB_PENDING, JOB_RUNNING):
+            return (
+                f"The current render `{render.id}` plays an earlier take of {track}, being composed again now. "
+                f"Render again once it is ready (get_video_jobs(music_ids=['{ref}']))."
+            )
+        if row.status != JOB_READY or str(row.file_id or "") != str(cue.get("file_id") or ""):
+            return (
+                f"The current render `{render.id}` was made with an earlier take of {track} (composed again since): "
+                "render again to hear the new one."
+            )
+    return f"The current render `{render.id}` was made with the score the video plays now."
 
 
 def _is_uuid(value: str) -> bool:
@@ -1112,8 +1340,46 @@ def outgrown_words(playable: float, video_seconds: float, *, composing: bool = F
     )
 
 
-async def length_note(db: Any, music: Any, video_seconds: float) -> str | None:
+async def score_length_note(db: Any, music: Any, video_seconds: float, scene_starts: dict[str, float]) -> str | None:
+    """Each cue of a score whose track stops or loops before its scene range ends, as one save line says them.
+
+    A cue is checked as a single source is (:func:`length_note`), against the
+    length of its range plus the next cue's crossfade over it.
+    """
+    cues = list(music.cues)
+    spans = cue_ranges([{"from_scene": cue.from_scene} for cue in cues], scene_starts, video_seconds)
+    short: list[str] = []
+    for index, (cue, span) in enumerate(zip(cues, spans, strict=True)):
+        need = cue_seconds(span, cues[index + 1].crossfade_s if index + 1 < len(cues) else 0.0)
+        if need <= 0:
+            continue
+        measured = await playable_seconds(db, cue)
+        if measured is None:
+            continue
+        playable, composing = measured
+        if playable >= need - 0.5:
+            continue
+        being = " (being composed at that length)" if composing else ""
+        how = "loops" if cue.loop else "ends"
+        grown = " - the range outgrew it" if outgrows(cue, playable, need) else ""
+        short.append(
+            f"cue {index + 1} ({cue.from_scene}, {span[0]:.0f}-{span[1]:.0f} s) {how} at {playable:.0f} s of "
+            f"{need:.0f} s{being}{grown}"
+        )
+    if not short:
+        return None
+    return (
+        "Music: " + "; ".join(short) + ". generate_music(video_id, cue: N, refit: true) composes an AI cue again "
+        "at its range's length; an uploaded cue needs a longer file."
+    )
+
+
+async def length_note(
+    db: Any, music: Any, video_seconds: float, scene_starts: dict[str, float] | None = None
+) -> str | None:
     """When the music stops or loops before a video of *video_seconds* ends, as a save line says it.
+
+    A score (``music.cues``) is checked cue by cue (:func:`score_length_note`) on *scene_starts*.
 
     ``None`` when it lasts the whole video, for a built-in score (composed for
     the length), when nothing plays yet (:func:`playable_seconds`) and for an
@@ -1122,6 +1388,8 @@ async def length_note(db: Any, music: Any, video_seconds: float) -> str | None:
     """
     if video_seconds <= 0:
         return None
+    if music is not None and getattr(music, "scored", False):
+        return await score_length_note(db, music, video_seconds, scene_starts or {})
     measured = await playable_seconds(db, music)
     if measured is None:
         return None
@@ -1184,6 +1452,221 @@ async def make_bed(bed: Bed, out_path: str, *, source_path: str | None, workdir:
         fade_out=bed.fade_out,
     )
     return [note] if note else []
+
+
+# ── Scores: several cues across the scenes ─────────────────────────────────
+
+#: Samples per second of a score's bed (the render's mix rate).
+SCORE_RATE = 48000
+
+
+@dataclass(frozen=True)
+class CueBed:
+    """One cue of a :class:`ScoreBed`: what plays from *at* for *length* seconds (its crossfade out included)."""
+
+    kind: str  # track | music | file
+    ref: str
+    at: float
+    length: float
+    #: Seconds it comes in over the cue before it, from *at*; 0 for the first cue.
+    crossfade: float = 0.0
+    #: Seconds the next cue comes in over it, at its end; 0 for the last cue.
+    crossfade_out: float = 0.0
+    start: float = 0.0
+    loop: bool = True
+    ending: str = "fade"
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+    @property
+    def until(self) -> float:
+        """Where the next cue starts (the video's end for the last)."""
+        return round(self.at + self.length - self.crossfade_out, 3)
+
+
+@dataclass(frozen=True)
+class ScoreBed:
+    """A video's score: its cues, each placed at its scene's start, joined into one bed of *duration*."""
+
+    duration: float
+    cues: tuple[CueBed, ...]
+
+    kind = "score"
+
+    @classmethod
+    def of(cls, music: Any, duration: float, scene_starts: dict[str, float]) -> ScoreBed | None:
+        """The score of a spec's ``Music`` with ``cues`` under a video of *duration* whose scenes start at
+        *scene_starts* (``scene id -> seconds``); ``None`` when it plays no cue yet (a prompt not composed).
+
+        A cue whose source is not ready yet is left out: the cue before it plays on through its range.
+        """
+        if music is None or not getattr(music, "scored", False):
+            return None
+        placed: list[tuple[float, Any]] = []
+        for cue in music.cues:
+            if cue.source is None or cue.from_scene not in scene_starts:
+                continue
+            at = min(max(float(scene_starts[cue.from_scene]), 0.0), float(duration))
+            if placed and at <= placed[-1][0]:
+                continue
+            placed.append((at, cue))
+        if not placed:
+            return None
+        # The first cue plays from the video's start, whatever scene it names.
+        placed[0] = (0.0, placed[0][1])
+        beds: list[CueBed] = []
+        for index, (at, cue) in enumerate(placed):
+            nxt = placed[index + 1] if index + 1 < len(placed) else None
+            until = nxt[0] if nxt is not None else float(duration)
+            # The incoming cue's crossfade, never longer than either range.
+            out = (
+                min(
+                    float(nxt[1].crossfade_s),
+                    until - at,
+                    (placed[index + 2][0] if index + 2 < len(placed) else duration) - until,
+                )
+                if nxt
+                else 0.0
+            )
+            out = round(max(out, 0.0), 3)
+            kind, ref = cue.source
+            beds.append(
+                CueBed(
+                    kind=kind,
+                    ref=ref,
+                    at=round(at, 3),
+                    length=round(min(until + out, float(duration)) - at, 3),
+                    crossfade=beds[-1].crossfade_out if beds else 0.0,
+                    crossfade_out=out,
+                    start=round(float(cue.start), 2) if kind != "track" else 0.0,
+                    loop=bool(cue.loop),
+                    ending=cue.ending,
+                    fade_in=round(float(cue.fade_in), 2) if index == 0 else 0.0,
+                    fade_out=round(float(cue.fade_out), 2) if nxt is None else 0.0,
+                )
+            )
+        return cls(duration=round(float(duration), 2), cues=tuple(beds))
+
+    def claims(self) -> dict[str, Any]:
+        return {"kind": self.kind, "duration": self.duration, "cues": [asdict(cue) for cue in self.cues]}
+
+    def digest(self) -> str:
+        raw = json.dumps({"v": BED_VERSION, **self.claims()}, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def cache_key(self, file_ids: list[object | None]) -> str:
+        """The joined bed's render-cache key: the score's digest and the file each cue is read from, so an AI
+        cue composed again in place (a refit keeps its music id, not its file) is never served the earlier take."""
+        files = [str(file_id) if file_id else "" for file_id in file_ids]
+        raw = json.dumps({"score": self.digest(), "files": files}, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def ranges_words(self) -> str:
+        """``cue 1 0-312 s, cue 2 312-690 s``: where each cue plays, as a render's notes say it."""
+        return ", ".join(f"cue {i + 1} {cue.at:.0f}-{cue.until:.0f} s" for i, cue in enumerate(self.cues))
+
+
+def cue_envelope(cue: CueBed, rate: int = SCORE_RATE) -> Any:
+    """The gain a cue's samples are multiplied by in the score: equal-power in over its crossfade, out over the
+    next cue's, 1 between - so two cues crossfading sum to the level of either."""
+    import numpy as np
+
+    count = max(round(cue.length * rate), 0)
+    gain = np.ones(count, dtype=np.float64)
+    fade_in = min(round(cue.crossfade * rate), count)
+    if fade_in:
+        phase = (np.arange(fade_in, dtype=np.float64) + 0.5) / fade_in * (np.pi / 2)
+        gain[:fade_in] *= np.sin(phase)
+    fade_out = min(round(cue.crossfade_out * rate), count)
+    if fade_out:
+        phase = (np.arange(fade_out, dtype=np.float64) + 0.5) / fade_out * (np.pi / 2)
+        gain[count - fade_out :] *= np.cos(phase)
+    return gain
+
+
+def join_cues(score: ScoreBed, parts: list[Any], rate: int = SCORE_RATE) -> Any:
+    """The score's bed from each cue's samples (``[frames, channels]`` float, its cue's length): each placed at its
+    cue's first sample, shaped by :func:`cue_envelope`, summed, exactly the score's duration."""
+    import numpy as np
+
+    total = round(score.duration * rate)
+    channels = max((part.shape[1] for part in parts if len(part)), default=2)
+    out = np.zeros((total, channels), dtype=np.float64)
+    for cue, part in zip(score.cues, parts, strict=True):
+        begin = round(cue.at * rate)
+        gain = cue_envelope(cue, rate)
+        count = min(len(part), len(gain), max(total - begin, 0))
+        if count <= 0:
+            continue
+        samples = part[:count]
+        if samples.shape[1] != channels:
+            samples = np.repeat(samples[:, :1], channels, axis=1)
+        out[begin : begin + count] += samples * gain[:count, None]
+    return out.astype(np.float32)
+
+
+async def make_score_bed(
+    score: ScoreBed,
+    out_path: str,
+    *,
+    source_paths: list[str | None],
+    file_ids: list[object | None],
+    workdir: Path,
+) -> list[str]:
+    """Prepare *score* as a 48 kHz float WAV at the reference loudness: each cue fitted to its range as a single
+    bed is (:func:`make_bed`), then joined with its crossfades (:func:`join_cues`). Returns the render's notes.
+
+    The joined bed is cached under :meth:`ScoreBed.cache_key`: the files the cues are read from (*file_ids*, one
+    per cue) are part of it, so a cue's AI track composed again is heard on the next render.
+    """
+    import numpy as np
+
+    from app.services.video_studio import render_cache
+
+    key = score.cache_key(file_ids)
+    if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
+        return []
+    notes: list[str] = []
+    parts: list[Any] = []
+    for index, (cue, source) in enumerate(zip(score.cues, source_paths, strict=True)):
+        bed = Bed(
+            kind=cue.kind,
+            ref=cue.ref,
+            duration=cue.length,
+            start=cue.start,
+            loop=cue.loop,
+            ending=cue.ending,
+            fade_in=cue.fade_in,
+            fade_out=cue.fade_out,
+        )
+        path = str(workdir / f"cue-{index}.wav")
+        if cue.kind != "track" and not source:
+            notes.append(f"Music cue {index + 1}: its file is gone, the cue is silent.")
+            parts.append(np.zeros((0, 2), dtype=np.float32))
+            continue
+        made = await make_bed(bed, path, source_path=source, workdir=workdir)
+        notes.extend(
+            f"Music cue {index + 1}: {note[len('Music: ') :] if note.startswith('Music: ') else note}" for note in made
+        )
+        parts.append(await _decoded(path, workdir, f"cue-{index}", rate=SCORE_RATE, channels=2))
+        Path(path).unlink(missing_ok=True)
+    joined = join_cues(score, parts)
+    await _written(joined, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
+    await render_cache.put_file("beds", key, out_path, suffix=".wav")
+    notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
+    return notes
+
+
+def score_record(score: ScoreBed, file_ids: list[object | None]) -> dict[str, Any]:
+    """What a render records of the score it played (``VideoRender.music``): each cue's source and, for an AI
+    track, the file it played."""
+    cues: list[dict[str, Any]] = []
+    for cue, file_id in zip(score.cues, file_ids, strict=True):
+        record: dict[str, Any] = {"kind": cue.kind, "ref": cue.ref, "at": cue.at}
+        if cue.kind == "music" and file_id:
+            record["file_id"] = str(file_id)
+        cues.append(record)
+    return {"kind": "score", "ref": score.digest()[:16], "cues": cues}
 
 
 async def source_file_id(db: Any, bed: Bed) -> object | None:

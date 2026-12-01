@@ -25,7 +25,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlarmClock, Bell, Bot, CheckCheck, CheckCircle2, Hand, ShieldAlert, Sparkles } from "lucide-react";
+import { AlarmClock, Bell, Bot, CheckCheck, CheckCircle2, Hand, ShieldAlert, Sparkles, Users } from "lucide-react";
 
 import { ActionProposalList } from "@/components/ui/action-proposal";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,8 @@ function KindIcon({ item }: { item: NotificationItem }) {
   if (item.kind === "reminder") return <AlarmClock className={cn(className, "text-accent")} aria-hidden="true" />;
   if (item.kind === "agent_message") return <Bot className={cn(className, "text-filigran-ia-primary")} aria-hidden="true" />;
   if (item.kind === "builtin_tools_outside_allowlist") return <Sparkles className={cn(className, "text-accent")} aria-hidden="true" />;
-  if (["auth_failure", "stale_reference", "continuation_refused", "security_audit", "api_key"].includes(item.kind)) {
+  if (item.kind === "shared_agent_lending") return <Users className={cn(className, "text-accent")} aria-hidden="true" />;
+  if (["auth_failure", "stale_reference", "continuation_refused", "security_audit", "api_key", "dashboard_alert"].includes(item.kind)) {
     return <ShieldAlert className={cn(className, item.critical ? "text-feedback-error-primary" : "text-feedback-warning-primary")} aria-hidden="true" />;
   }
   return <CheckCircle2 className={cn(className, "text-feedback-success-primary")} aria-hidden="true" />;

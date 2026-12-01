@@ -101,6 +101,7 @@ from app.services.run_ledger import (
     EVALUATION_CHAIN_KEY,
     EVALUATION_TOOL_APPROVAL_KEY,
     NO_CONTINUATION_KEY,
+    STOPPED_UNFINISHED_OUTCOME,
     with_task_ledger,
 )
 from app.services.sub_agent_files import (
@@ -1111,6 +1112,83 @@ async def create_sub_agent_task(
     return task
 
 
+#: The stop of a loop that waited on its own background tasks: the one
+#: ``incomplete`` ending a wait-budget continuation picks up.
+WAITING_ON_TASKS_STOP_REASON = "waiting_on_tasks"
+
+#: What each unfinished ending of a delegated task's loop means, as the caller
+#: reads it after ``incomplete:`` (#2810). Keyed by the loop's own stop reasons
+#: (``agent_loop``) and wind-down codes (the ``wind_down`` field of the system
+#: message the loop appended), plus ``loop_breaker`` for a failure brake the
+#: loop breaker's refusals engaged.
+_UNFINISHED_TASK_DETAILS: dict[str, str] = {
+    "loop_breaker": "tools withdrawn by the loop breaker after {refusals} refused repeated call(s)",
+    "tool_failure_brake": "tools withdrawn after repeated failures of one tool",
+    "rejected_work_brake": "tools withdrawn after repeated rejected results of one tool",
+    "max_iterations": "iteration cap reached",
+    "deadline": "wall-clock budget spent",
+    "timeout": "wall-clock budget spent",
+    "budget_exhausted": "run budget spent",
+    "budget_stop": "run budget spent",
+    "degenerate_repetition": "answer stopped as a degenerate repetition",
+    "iteration_backstop": "forced final answer after the loop stopped",
+}
+
+#: The wind-down codes, most specific first: a brake names why the tools went
+#: away, the backstop only that a final answer was forced afterwards.
+_WIND_DOWN_ORDER = ("tool_failure_brake", "rejected_work_brake", "budget_stop", "iteration_backstop")
+
+
+def unfinished_task_stop(stop_reason: str | None, messages: Iterable[object]) -> tuple[str, str] | None:
+    """``(code, detail)`` when a delegated task's loop stopped before its work was
+    done for a reason other than waiting on its own tasks, else ``None`` (#2810).
+
+    Read off the loop's ``stop_reason`` and the ``wind_down`` / ``not_run``
+    fields of its transcript, never off the answer text. A natural end turn,
+    ``waiting_on_tasks`` (the wait-budget path) and an answer off its output
+    schema (delivered ``completed`` and partial, #2765) answer ``None``.
+    """
+    if stop_reason == WAITING_ON_TASKS_STOP_REASON:
+        return None
+    wind_downs: set[str] = set()
+    refusals = 0
+    for message in messages or ():
+        role = getattr(message, "role", None)
+        wind_down = getattr(message, "wind_down", None)
+        if wind_down and role == "system":
+            wind_downs.add(str(wind_down))
+        if role == "tool" and getattr(message, "not_run", None) == "loop_breaker":
+            refusals += 1
+    code: str | None = None
+    if "tool_failure_brake" in wind_downs and refusals:
+        code = "loop_breaker"
+    elif "tool_failure_brake" in wind_downs or "rejected_work_brake" in wind_downs:
+        code = next(c for c in _WIND_DOWN_ORDER if c in wind_downs)
+    elif stop_reason in _UNFINISHED_TASK_DETAILS:
+        code = str(stop_reason)
+    else:
+        code = next((c for c in _WIND_DOWN_ORDER if c in wind_downs), None)
+    if code is None:
+        return None
+    detail = _UNFINISHED_TASK_DETAILS[code].format(refusals=refusals)
+    if refusals and code != "loop_breaker":
+        detail = f"{detail} ({refusals} call(s) refused by the loop breaker)"
+    return code, detail
+
+
+def task_stop_detail(task: SubAgentTask) -> str | None:
+    """Why an ``incomplete`` task stopped, as the caller reads it, or ``None``."""
+    if getattr(task, "status", None) != "incomplete":
+        return None
+    meta = task.metadata_json if isinstance(task.metadata_json, dict) else {}
+    detail = meta.get("stop_detail")
+    if detail:
+        return str(detail)
+    if meta.get("stop_reason", WAITING_ON_TASKS_STOP_REASON) == WAITING_ON_TASKS_STOP_REASON:
+        return "wait budget spent with background tasks still running"
+    return str(meta.get("stop_reason"))
+
+
 def _serialize_task_status(task: SubAgentTask) -> dict:
     """Shape a ``SubAgentTask`` into the status dict the tools/LLM consume.
 
@@ -1120,6 +1198,8 @@ def _serialize_task_status(task: SubAgentTask) -> dict:
     return {
         "task_id": str(task.id),
         "status": task.status,
+        # Why an ``incomplete`` task stopped (#2810); ``None`` otherwise.
+        "stop_detail": task_stop_detail(task),
         "target_agent_id": str(task.target_agent_id),
         "task_description": task.task_description[:TRUNCATE_LABEL],
         "created_at": task.created_at.isoformat() if task.created_at else None,
@@ -1363,6 +1443,12 @@ async def get_task_result(
         "task_description": task.task_description,
         "result": task.result,
         "error": task.error,
+        # A completed answer that broke the caller's output_schema (#2765).
+        "partial": bool((task.metadata_json or {}).get("partial")),
+        "stop_reason": (task.metadata_json or {}).get("stop_reason"),
+        # Why an ``incomplete`` task stopped, in words (#2810).
+        "stop_detail": task_stop_detail(task),
+        "schema_errors": list((task.metadata_json or {}).get("schema_errors") or []),
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
         # Files the task produced: the text result only carries their
@@ -1832,18 +1918,70 @@ async def cancel_tasks_for_conversation(
     return cancelled_count
 
 
+#: Who stopped a background task, as its ``error`` and its child run's read (#2721).
+CANCELLED_BY_USER_REASON = "Cancelled by user."
+CANCELLED_BY_ADMIN_REASON = "Cancelled by an administrator."
+
+
+def cancelled_by_run_reason(run_id: str | uuid.UUID | None) -> str:
+    """The ``error`` of a task an agent stopped from one of its runs (#2721)."""
+    if run_id:
+        return f"Cancelled by parent run {run_id}."
+    return "Cancelled by the agent that spawned it."
+
+
+#: The statuses of a child run its task's cancel still ends.
+_CHILD_RUN_LIVE_STATUSES = ("pending", "delayed", "running", "awaiting_human")
+
+
+async def _cancel_child_run(db: AsyncSession, task: SubAgentTask, *, now: datetime, error: str) -> bool:
+    """End the child run of a cancelled *task* as ``cancelled``, never ``failed`` (#2721).
+
+    A cancel the parent, the user or an administrator chose is no failure of
+    the member: written ``failed``, it raised ``member_failing`` on a healthy
+    member and counted in its failure rate. ``cancelled`` stays out of the
+    member verdict (``run_outcome`` reads it as ``other``). A delegated child
+    run (no assignment) then raises ``run.failed`` with ``reason: "cancelled"``
+    and ``cancelled: true`` once *db* commits, so a listener sees the ending
+    and can tell it from a failure. Locks the run after the task (the
+    worker's order). Returns whether a run was ended here.
+    """
+    run_id = (task.metadata_json or {}).get("assignment_run_id")
+    if not run_id:
+        return False
+    try:
+        run_uuid = uuid.UUID(str(run_id))
+    except (ValueError, TypeError):
+        return False
+    from app.models.assignment import AssignmentRun
+
+    child_run = (
+        await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_uuid).with_for_update())
+    ).scalar_one_or_none()
+    if child_run is None or child_run.status not in _CHILD_RUN_LIVE_STATUSES:
+        return False
+    child_run.status = "cancelled"
+    child_run.error = error
+    child_run.completed_at = now
+    if child_run.assignment_id is None:
+        _publish_delegated_run_ended_after_commit(db, child_run, "cancelled", error)
+    return True
+
+
 async def cancel_sub_agent_task(
     task_id: str,
     requester_id: str,
     *,
     is_admin: bool = False,
     spawned_by: str | None = None,
+    cancelled_by_run_id: str | None = None,
 ) -> dict | None:
     """Cancel a single background sub-agent task (owner or admin).
 
     ``spawned_by`` (an agent id) narrows the gate to the tasks that agent
     spawned: the agent-facing ``cancel_background_task`` tool passes its own
-    id, so an agent stops only its own tasks of the acting user (#2217).
+    id, so an agent stops only its own tasks of the acting user (#2217), and
+    ``cancelled_by_run_id``, the run it cancels from, which the error names.
 
     Best-effort, durable cancellation:
       * The ``sub_agent`` orchestration execution is transitioned to the FSM
@@ -1852,8 +1990,9 @@ async def cancel_sub_agent_task(
         we never hard-kill an in-flight asyncio task mid-step.
       * The ``SubAgentTask`` row is marked ``cancelled`` with delivery
         suppressed so a late result never lands in the conversation.
-      * The linked child ``AssignmentRun`` (if still active) is failed so the
-        run tree reflects the cancellation.
+      * The linked child ``AssignmentRun`` (if still active) is ended
+        ``cancelled``, never ``failed``, its error naming who cancelled
+        (:func:`_cancel_child_run`, #2721).
       * The ``background_task`` delegation audit row is closed.
 
     Returns a small status dict, or ``None`` when the task does not exist or the
@@ -1923,12 +2062,14 @@ async def cancel_sub_agent_task(
             await cancel_execution(own_db, execution_id=execution.id)
 
         # 2. Mark the task cancelled + suppress proactive delivery.
+        if is_admin and not is_owner:
+            reason = CANCELLED_BY_ADMIN_REASON
+        elif spawned_by is not None:
+            reason = cancelled_by_run_reason(cancelled_by_run_id or (task.metadata_json or {}).get("parent_run_id"))
+        else:
+            reason = CANCELLED_BY_USER_REASON
         task.status = "cancelled"
-        task.error = (
-            "Cancelled by an administrator."
-            if (is_admin and not is_owner)
-            else "Cancelled by user."
-        )
+        task.error = reason
         task.completed_at = now
         task.metadata_json = {
             **(task.metadata_json or {}),
@@ -1939,33 +2080,8 @@ async def cancel_sub_agent_task(
             # running task's worker keeps the ledger its run recorded.
             _record_no_turn_ledger(task)
 
-        # 3. Fail the linked child AssignmentRun if still active.
-        meta = task.metadata_json or {}
-        run_id = meta.get("assignment_run_id")
-        if run_id:
-            try:
-                run_uuid = uuid.UUID(str(run_id))
-            except (ValueError, TypeError):
-                run_uuid = None
-            if run_uuid is not None:
-                from app.models.assignment import AssignmentRun
-
-                child_run = (
-                    await own_db.execute(
-                        select(AssignmentRun)
-                        .where(AssignmentRun.id == run_uuid)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if child_run is not None and child_run.status in (
-                    "pending",
-                    "delayed",
-                    "running",
-                    "awaiting_human",
-                ):
-                    child_run.status = "failed"
-                    child_run.error = "Background task cancelled."
-                    child_run.completed_at = now
+        # 3. End the linked child AssignmentRun as cancelled if still active.
+        await _cancel_child_run(own_db, task, now=now, error=reason)
 
         # 4. Close the delegation audit row.
         await _update_task_delegation(
@@ -2086,6 +2202,12 @@ async def cancel_sub_agent_tasks_for_scope(
         _mark_task_cancelled(task, now=now, error=error)
         await _update_task_delegation(db, str(task.id), "cancelled", error=error)
     if tasks:
+        await db.flush()
+        # Each task's own run stops with it, cancelled, never failed (#2721):
+        # after the flush wrote the task rows, so the run lock is taken after
+        # the task's, the worker's order.
+        for task in tasks:
+            await _cancel_child_run(db, task, now=now, error=error)
         await db.flush()
         logger.warning(
             "Emergency stop cancelled %d background task(s) (%d execution(s)) "
@@ -2245,6 +2367,14 @@ async def mark_sub_agent_tasks_cancelled_for_runs(
         )
         cancelled += 1
     if cancelled:
+        # A task stopped with its PARENT run: its own run, outside the runs
+        # being stopped, ends cancelled too, never failed (#2721); a run the
+        # caller deletes or cancels itself is left to the caller. The run read
+        # autoflushes the task rows first: task lock first, the worker's order.
+        stopped = set(ids)
+        for task in tasks_by_id.values():
+            if str((task.metadata_json or {}).get("assignment_run_id")) not in stopped:
+                await _cancel_child_run(db, task, now=now, error=reason)
         logger.info(
             "Cancelled %d background task(s) for %d deleted run(s)",
             cancelled,
@@ -4260,10 +4390,15 @@ async def _execute_sub_agent_task(
                     for i in (loop_outcome.get("pending_task_ids") or [])
                     if i
                 ]
-                is_incomplete = stop_reason == "waiting_on_tasks"
+                is_incomplete = stop_reason == WAITING_ON_TASKS_STOP_REASON
+                # Every other ending before the work was done (the loop
+                # breaker, a failure brake, the iteration cap, the wall clock,
+                # the budget, a forced final answer) is incomplete too, never
+                # completed (#2810); it starts no continuation.
+                unfinished = None if is_incomplete else unfinished_task_stop(stop_reason, chat_messages)
                 meta = dict(task2.metadata_json or {})
                 continuation_depth = int(meta.get("wait_continuation_depth") or 0)
-                terminal_status = "incomplete" if is_incomplete else "completed"
+                terminal_status = "incomplete" if is_incomplete or unfinished else "completed"
                 task2.status = terminal_status
                 # Only unwrap a fenced payload when the WHOLE response is a
                 # single code block. The previous first-to-last-fence splice
@@ -4309,6 +4444,32 @@ async def _execute_sub_agent_task(
                         "pending_task_ids": pending_ids,
                         "outcome": "wait_budget_exhausted",
                     }
+                elif unfinished is not None:
+                    task2.metadata_json = {
+                        **(task2.metadata_json or {}),
+                        "stop_reason": unfinished[0],
+                        "stop_detail": unfinished[1],
+                        "loop_stop_reason": stop_reason,
+                        "outcome": STOPPED_UNFINISHED_OUTCOME,
+                        # No wait-budget continuation follows this ending: an
+                        # evaluation's wait must not look for one.
+                        NO_CONTINUATION_KEY: True,
+                    }
+                elif loop_outcome.get("schema_errors"):
+                    # The answer is still off the caller's output_schema after
+                    # the corrective re-prompt (#2765): delivered, but partial,
+                    # with the errors the caller reads in get_task_result.
+                    from app.services.structured_output import (
+                        SCHEMA_ERRORS_SHOWN,
+                        SCHEMA_VIOLATION_STOP_REASON,
+                    )
+
+                    task2.metadata_json = {
+                        **(task2.metadata_json or {}),
+                        "partial": True,
+                        "stop_reason": SCHEMA_VIOLATION_STOP_REASON,
+                        "schema_errors": list(loop_outcome["schema_errors"])[:SCHEMA_ERRORS_SHOWN],
+                    }
 
             # Persist result + full agentic conversation on linked AssignmentRun
             if assignment_run_id:
@@ -4344,9 +4505,9 @@ async def _execute_sub_agent_task(
             await db.commit()
             if task2 and task2.status == "incomplete":
                 logger.info(
-                    "Sub-agent task %s ended incomplete (waiting_on_tasks, "
-                    "pending=%s)",
+                    "Sub-agent task %s ended incomplete (%s, pending=%s)",
                     task_id,
+                    (task2.metadata_json or {}).get("stop_reason"),
                     (task2.metadata_json or {}).get("pending_task_ids"),
                 )
             else:
@@ -4375,6 +4536,11 @@ async def _execute_sub_agent_task(
                 if task2 is not None and task2.status == "incomplete"
                 else "completed"
             )
+            unfinished_task = bool(
+                task2 is not None
+                and task2.status == "incomplete"
+                and (task2.metadata_json or {}).get("outcome") == STOPPED_UNFINISHED_OUTCOME
+            )
             # Real-time UI signal for the terminal state — published
             # AFTER delivery so the frontend's conversation refetch picks up
             # the delivered completion notice in the same invalidation.
@@ -4390,16 +4556,19 @@ async def _execute_sub_agent_task(
                 status=terminal_event,
             )
 
-            if terminal_event == "completed":
+            if terminal_event == "completed" or unfinished_task:
+                # A task stopped unfinished wakes its parent like a finished
+                # one, with the reason (#2810): no continuation will.
                 _schedule_parent_wake_if_needed(
                     task2,
                     agent_name=agent_name,
-                    terminal_status="completed",
+                    terminal_status=terminal_event,
                 )
 
             if (
                 task2 is not None
                 and task2.status == "incomplete"
+                and not unfinished_task
                 and continuation_depth < _MAX_WAIT_CONTINUATIONS
             ):
                 continued = await _spawn_wait_budget_continuation(
@@ -5309,8 +5478,43 @@ async def update_assignment_run(
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
                 _publish_delegated_run_ended_after_commit(db, wr, status, error)
+            if wr.assignment_id is None and status == "completed" and previous_status != status:
+                # A delegated member run counts its units too (#3251): only the engine wrote them before.
+                await _record_delegated_run_roi(db, wr)
     except Exception as e:
         logger.warning("Failed to update AssignmentRun %s: %s", assignment_run_id, format_exception_message(e))
+
+
+async def _record_delegated_run_roi(db: AsyncSession, run: Any) -> None:
+    """The ROI record of a delegated child run that completed (#3251). Best effort, never raises.
+
+    Resolved as an assignment run's is (agent, legacy ``x-xtm-roi`` of a JSON-output agent,
+    home fleet), without an assignment: a member's built-in unit counts whoever delegated to it.
+    """
+    try:
+        from app.models.agent import Agent
+        from app.services.fleet_runs import home_fleet_defaults
+        from app.services.roi_records import record_run_units, resolve_declaration
+
+        if run.agent_id is None:
+            return
+        async with db.begin_nested():
+            agent = (
+                await db.execute(select(Agent.output_format, Agent.output_schema).where(Agent.id == run.agent_id))
+            ).first()
+            if agent is None:
+                return
+            fleet_id = (await home_fleet_defaults(db, run.agent_id)).fleet_id
+            schema = (
+                agent.output_schema if agent.output_format == "json" and isinstance(agent.output_schema, dict) else None
+            )
+            declaration = await resolve_declaration(db, agent_id=run.agent_id, output_schema=schema, fleet_id=fleet_id)
+        if declaration is not None:
+            await record_run_units(db, run=run, fleet_id=fleet_id, declaration=declaration)
+    except Exception as exc:  # accounting never fails a run
+        logger.warning(
+            "ROI record of delegated run %s not written: %s", getattr(run, "id", None), format_exception_message(exc)
+        )
 
 
 def _publish_delegated_run_ended_after_commit(db: AsyncSession, run: Any, status: str, error: str | None) -> None:
@@ -5320,6 +5524,12 @@ def _publish_delegated_run_ended_after_commit(db: AsyncSession, run: Any, status
     scope), as an assignment run's does. A snapshot of the row is taken now:
     the ORM object is expired by the commit. A rolled-back ending publishes
     nothing. Never raises.
+
+    A run ended ``cancelled`` (its task cancelled by the parent run, the user
+    or an administrator, #2721) raises ``run.failed`` with ``reason:
+    "cancelled"`` and ``cancelled: true``: no event of its own, so a
+    ``run.failed`` listener sees every ending that is not a completion and
+    filters ``cancelled`` to tell a chosen stop from a defect.
     """
     try:
         from types import SimpleNamespace
@@ -5336,7 +5546,7 @@ def _publish_delegated_run_ended_after_commit(db: AsyncSession, run: Any, status
             is_company_managed=run.is_company_managed,
             stop_reason=getattr(run, "stop_reason", None),
         )
-        name = f"run.{status}"
+        name = "run.failed" if status == "cancelled" else f"run.{status}"
         reason = status
 
         def _after_commit(_session: Any) -> None:

@@ -3631,6 +3631,22 @@ async def _resolve_upload_knowledge_base(
     return None, first_refusal or no_grant
 
 
+async def turn_offers_code_interpreter(db: AsyncSession, conv: Conversation | None, user_id: object) -> bool:
+    """:func:`_upload_offers_code_interpreter` for a turn that holds the user's id alone; ``False`` on any doubt.
+
+    Every resume entry point (web, REST, channel, cut-turn and parent wake)
+    passes it to ``turn_checkpoint.load_replay`` (#2677).
+    """
+    if conv is None:
+        return False
+    try:
+        user = await db.get(User, user_id)
+        return user is not None and await _upload_offers_code_interpreter(db, conv, user)
+    except Exception as exc:
+        logger.debug("Code interpreter offer not resolved for a resume: %s", format_exception_message(exc))
+        return False
+
+
 async def _upload_offers_code_interpreter(db: AsyncSession, conv: Conversation, user: User) -> bool:
     """Whether the turn that reads an upload message offers the code interpreter.
 
@@ -5508,15 +5524,9 @@ async def send_message(
         _rest_prebuilt_llm: tuple | None = None
         _rest_skip_llm = False
         if conv_agent_id:
-            from app.models.agent import Agent as _AgentSkipCheckRest
+            from app.services.decision_agent import turns_skip_chat_model
 
-            _sr = await db.execute(
-                select(_AgentSkipCheckRest.skip_llm).where(
-                    _AgentSkipCheckRest.id == conv_agent_id
-                )
-            )
-            _sr_val = _sr.scalar_one_or_none()
-            _rest_skip_llm = bool(_sr_val) if _sr_val is not None else False
+            _rest_skip_llm = await turns_skip_chat_model(db, conv_agent_id)
 
         if not _rest_skip_llm:
             try:
@@ -5564,7 +5574,9 @@ async def send_message(
                 logger.warning("Conversation memory management failed: %s", format_exception_message(exc), exc_info=True)
 
         # Same resume and checkpoint as the web chat turn.
-        _rest_resumed, _rest_replay = await turn_checkpoint.load_replay(db, conv_id, user_id=user.id)
+        _rest_resumed, _rest_replay = await turn_checkpoint.load_replay(
+            db, conv_id, user_id=user.id, code_interpreter=await _upload_offers_code_interpreter(db, conv, user)
+        )
         if _rest_replay:
             history = [*history, *_rest_replay]
         _rest_checkpoint = turn_checkpoint.TurnCheckpoint(
@@ -6825,14 +6837,20 @@ async def text_to_speech(
         target = await get_speech_provider(db, user_id=user.id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    from app.llm.media_fallback import speak_with_fallback
+
     try:
-        result = await target.provider.synthesize_speech(
+        # The platform's speech fallback reads aloud when its model cannot (#3020).
+        result, _spoke = await speak_with_fallback(
+            db,
+            target,
             SpeechRequest(
                 model=target.model,
                 text=body.text[:4096],
                 voice=body.voice or target.voice,
                 audio_format="wav" if body.format == "wav" else "mp3",
-            )
+            ),
+            user_id=user.id,
         )
     except Exception as e:
         logger.error("TTS error: %s", format_exception_message(e), exc_info=True)
@@ -9121,15 +9139,9 @@ async def run_chat_connection(
             _turn_prebuilt_llm: tuple | None = None
             _turn_skip_llm = False
             if conv_agent_id:
-                from app.models.agent import Agent as _AgentSkipCheck
+                from app.services.decision_agent import turns_skip_chat_model
 
-                _skip_res = await db.execute(
-                    select(_AgentSkipCheck.skip_llm).where(
-                        _AgentSkipCheck.id == conv_agent_id
-                    )
-                )
-                _skip_row = _skip_res.scalar_one_or_none()
-                _turn_skip_llm = bool(_skip_row) if _skip_row is not None else False
+                _turn_skip_llm = await turns_skip_chat_model(db, conv_agent_id)
 
             if not _turn_skip_llm:
                 try:
@@ -9215,7 +9227,13 @@ async def run_chat_connection(
             # The tool work of a turn that ended before it stored its
             # answer goes right before this message, past the
             # compaction, which keys its watermark on stored rows.
-            _turn_resumed, _turn_replay = await turn_checkpoint.load_replay(db, conv_id, user_id=user_id)
+            # The resume note names attachments/ only when this turn can call the code interpreter (#2677).
+            _turn_resumed, _turn_replay = await turn_checkpoint.load_replay(
+                db,
+                conv_id,
+                user_id=user_id,
+                code_interpreter=await turn_offers_code_interpreter(db, conv, user_id),
+            )
             if _turn_replay:
                 history = [*history, *_turn_replay]
             _turn_checkpoint = turn_checkpoint.TurnCheckpoint(

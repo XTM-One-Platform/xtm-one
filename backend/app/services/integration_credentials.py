@@ -161,45 +161,70 @@ def agent_acting_user_id(agent: Any) -> uuid.UUID | None:
     return normalize_acting_user_id(getattr(agent, "user_id", None))
 
 
+def withheld_integration_ids(agent: Any) -> set[str]:
+    """Canonical ids of the integrations *agent*'s owner withholds from the
+    people it is shared with (``Agent.integration_withholding``), restricted to
+    the ones it still binds."""
+    withholding = getattr(agent, "integration_withholding", None)
+    if not isinstance(withholding, dict):
+        return set()
+    withheld = canonical_integration_ids(withholding.get("integration_ids") or [])
+    return withheld & canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
+
+
 def lent_integration_ids(agent: Any) -> set[str]:
     """Canonical ids of the integrations *agent* lends to the people it is
-    shared with (``Agent.integration_lending``), restricted to the ones it
-    still binds.
+    shared with: every one it binds, less the ones its owner withholds
+    (:func:`withheld_integration_ids`).
 
-    A lent integration is its owner's personal one, used in a member's chat
-    with THIS agent only: it is never visible to the member
+    Sharing an agent lends what it binds on every path: a lent integration
+    is used for the people the agent reaches, under its persona, guardrails
+    and tool scoping. It is never visible to them
     (:func:`visible_integration_ids` ignores lending), never bindable by them
     elsewhere, and its credential is never shown. The run-time paths that
     honour it (``integration_tools.shadow_invisible_bindings``,
-    :func:`resolve_session_integration_bindings`) also require the row to
-    still belong to the agent's owner, so a transferred integration stops
-    being lent.
+    :func:`resolve_session_integration_bindings`) keep only the owner's own
+    personal rows that are not ``per_user``, so a transferred integration
+    stops being lent and a per-user one keeps each person's own account.
+
+    A company-managed agent lends nothing: its creator is its owner for audit
+    only, and its bindings are company-managed integrations, visible to the
+    people it reaches on their own terms.
     """
-    lending = getattr(agent, "integration_lending", None)
-    if not isinstance(lending, dict):
+    if getattr(agent, "is_company_managed", False):
         return set()
-    lent = canonical_integration_ids(lending.get("integration_ids") or [])
-    return lent & canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
+    bound = canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
+    return bound - withheld_integration_ids(agent)
 
 
 async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:
-    """The owner's personal integrations a group-shared *agent* binds that none
-    of its groups gets otherwise: ``{id, name, provider}`` each, in name order.
+    """The owner's personal integrations a shared *agent* binds that the people
+    it is shared with would not get otherwise: ``{id, name, provider}`` each,
+    in name order.
 
     The agent settings page reads them from the agent itself, because an
     editor who is not the owner cannot read the owner's personal rows: the
     banner that says what the people it is shared with get must still show
-    them its state (#8824). Company-managed rows and rows shared with one of
-    the agent's groups are left out (they are already the members').
+    them its state. An agent shared with no group and no person lists none.
+    Company-managed rows are left out, and so is a row shared with every group
+    and person the agent is shared with (it is already theirs); a row only some
+    of them hold is listed, since the others still use the owner's.
     """
     groups = {str(g) for g in (getattr(agent, "shared_group_ids", None) or [])}
+    people = {str(u) for u in (getattr(agent, "shared_user_ids", None) or [])}
     owner = normalize_acting_user_id(getattr(agent, "user_id", None))
     bound = sorted(canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None))))
-    if not groups or owner is None or not bound:
+    if not (groups or people) or owner is None or not bound:
         return []
     rows = (
         await db.execute(
-            select(Integration.id, Integration.name, Integration.provider, Integration.shared_group_ids).where(
+            select(
+                Integration.id,
+                Integration.name,
+                Integration.provider,
+                Integration.shared_group_ids,
+                Integration.shared_user_ids,
+            ).where(
                 Integration.id.in_([uuid.UUID(i) for i in bound]),
                 Integration.user_id == owner,
                 Integration.is_company_managed.is_(False),
@@ -210,60 +235,134 @@ async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> li
         (
             {"id": str(row.id), "name": row.name, "provider": row.provider}
             for row in rows
-            if not groups & {str(g) for g in (row.shared_group_ids or [])}
+            if not (
+                groups <= {str(g) for g in (row.shared_group_ids or [])}
+                and people <= {str(u) for u in (row.shared_user_ids or [])}
+            )
         ),
         key=lambda item: (item["name"] or "").lower(),
     )
 
 
-#: 400 detail: a lent integration must be one the agent binds.
-LENT_INTEGRATION_NOT_BOUND_DETAIL = (
-    "An agent can only lend an integration it is bound to. Bind it first, then lend it."
+async def lent_ids_for(
+    db: AsyncSession, agent: Any, user_id: Any, user_group_ids: list[str] | None = None
+) -> set[str]:
+    """:func:`lent_integration_ids` of *agent* for *user_id*: what it lends, and
+    only to someone it is shared with (a grant, theirs or a group's). Sharing
+    lends what the agent carries; reaching the agent any other way (an
+    administrator evaluating a private agent, a handover from another
+    person's agent) lends nothing. Empty for no person."""
+    acting = normalize_acting_user_id(user_id)
+    lent = lent_integration_ids(agent)
+    if acting is None or not lent:
+        return set()
+    from app.api.v1.helpers import get_effective_permission, get_user_group_ids
+
+    groups = user_group_ids if user_group_ids is not None else await get_user_group_ids(db, acting)
+    return lent if get_effective_permission(agent, acting, groups) is not None else set()
+
+
+async def lent_integrations_for(db: AsyncSession, agent: Any, viewer_id: Any) -> list[dict[str, str]]:
+    """What *agent* lends *viewer_id* in a chat (:func:`lent_ids_for`: only
+    someone it is shared with): ``{id, provider}`` of each connected personal
+    integration of its owner it binds and does not withhold, not
+    ``per_user``, that the viewer cannot see themselves - the
+    rows ``resolve_session_integration_bindings`` keeps for them. Empty for
+    the owner, a company-managed agent or no viewer. The name is never sent:
+    the row is not the viewer's to read.
+    """
+    viewer = normalize_acting_user_id(viewer_id)
+    owner = normalize_acting_user_id(getattr(agent, "user_id", None))
+    if viewer is None or owner is None or viewer == owner:
+        return []
+    lent = await lent_ids_for(db, agent, viewer)
+    if not lent:
+        return []
+    from app.services.integration_user_credentials import connected_for_clause
+
+    rows = (
+        await db.execute(
+            select(Integration.id, Integration.provider).where(
+                Integration.id.in_([uuid.UUID(i) for i in lent]),
+                Integration.user_id == owner,
+                Integration.is_company_managed.is_(False),
+                Integration.credential_mode != PER_USER_CREDENTIAL_MODE,
+                connected_for_clause(owner),
+            )
+        )
+    ).all()
+    visible = await visible_integration_ids(db, viewer, [row.id for row in rows])
+    return sorted(
+        ({"id": str(row.id), "provider": row.provider} for row in rows if str(row.id) not in visible),
+        key=lambda item: (item["provider"], item["id"]),
+    )
+
+
+async def lendable_integration_ids(db: AsyncSession, agent: Any) -> list[str]:
+    """The integrations *agent* lends unless withheld: the owner's own
+    personal integrations it binds, neither company-managed nor per-user (a
+    per-user integration already lets each person use their own account).
+
+    Unlike :func:`shared_agent_personal_integrations` it does not depend on
+    the agent's current audience, so a withhold can be set before sharing.
+    """
+    owner = normalize_acting_user_id(getattr(agent, "user_id", None))
+    bound = sorted(canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None))))
+    if owner is None or not bound:
+        return []
+    rows = (
+        await db.execute(
+            select(Integration.id, Integration.credential_mode).where(
+                Integration.id.in_([uuid.UUID(i) for i in bound]),
+                Integration.user_id == owner,
+                Integration.is_company_managed.is_(False),
+            )
+        )
+    ).all()
+    return sorted(str(row[0]) for row in rows if row[1] != PER_USER_CREDENTIAL_MODE)
+
+
+#: 403 detail: lending a withheld integration again lends its owner's credential.
+WITHHELD_INTEGRATION_RELEND_DETAIL = (
+    "Only the owner of an agent can lend a withheld integration again: it lends their account to the "
+    "people the agent is shared with."
 )
 
-#: 403 detail: only the owner of both the agent and the integration lends it.
-LENT_INTEGRATION_NOT_OWNED_DETAIL = (
-    "Only the owner of an agent can lend integrations through it, and only their own "
-    "personal integrations."
-)
 
-
-async def checked_integration_lending(
-    db: AsyncSession,
+async def checked_integration_withholding(
     *,
     actor_id: Any,
     agent_owner_id: Any,
+    current: Any,
     integration_ids: Iterable[Any] | None,
     bindings: Any,
     now_iso: str,
 ) -> dict[str, Any] | None:
-    """The ``Agent.integration_lending`` value a request to lend *integration_ids*
-    through an agent stores, or a 400 / 403.
+    """The ``Agent.integration_withholding`` value a request to withhold
+    *integration_ids* stores, or a 403.
 
-    Empty lends nothing (``None``). Every id must be bound by the agent
-    (*bindings*), and the caller must own the agent and every integration
-    lent: lending is the owner's choice about their own credential, never an
-    editor's or an admin's on someone else's behalf.
+    Empty withholds nothing (``None``). Withholding only takes a credential
+    away, so whoever may edit the agent may add any id, bound yet or not (the
+    share confirmation withholds an integration the same change binds).
+    Leaving out an id of *current* the agent binds (*bindings*) lends it
+    again, so only the agent's owner may. An id withheld but not bound now
+    stays withheld for anyone else, whatever they send, so rebinding it
+    never lends it behind the owner's back; the owner alone drops one.
+    Removing a binding never drops its id either:
+    :func:`withheld_integration_ids` reads only the bound ones.
     """
-    wanted = sorted(canonical_integration_ids(integration_ids or []))
+    wanted = canonical_integration_ids(integration_ids or [])
+    previous = canonical_integration_ids((current or {}).get("integration_ids") or []) if isinstance(current, dict) else set()
+    bound = canonical_integration_ids(flatten_binding_ids(bindings))
+    actor = normalize_acting_user_id(actor_id)
+    is_owner = actor is not None and actor == normalize_acting_user_id(agent_owner_id)
+    if not is_owner:
+        if (previous - wanted) & bound:
+            raise HTTPException(status_code=403, detail=WITHHELD_INTEGRATION_RELEND_DETAIL)
+        wanted |= previous - bound
     if not wanted:
         return None
-    if wanted and not set(wanted) <= canonical_integration_ids(flatten_binding_ids(bindings)):
-        raise HTTPException(status_code=400, detail=LENT_INTEGRATION_NOT_BOUND_DETAIL)
-    actor = normalize_acting_user_id(actor_id)
-    if actor is None or actor != normalize_acting_user_id(agent_owner_id):
-        raise HTTPException(status_code=403, detail=LENT_INTEGRATION_NOT_OWNED_DETAIL)
-    owned = (
-        await db.execute(
-            select(Integration.id).where(
-                Integration.id.in_([uuid.UUID(i) for i in wanted]),
-                Integration.user_id == actor,
-            )
-        )
-    ).scalars().all()
-    if {str(i) for i in owned} != set(wanted):
-        raise HTTPException(status_code=403, detail=LENT_INTEGRATION_NOT_OWNED_DETAIL)
-    return {"integration_ids": wanted, "set_by": str(actor), "set_at": now_iso}
+    return {"integration_ids": sorted(wanted), "set_by": str(actor) if actor else None, "set_at": now_iso}
 
 
 def oauth_credentials_usable_clause(acting_user_id: Any) -> ColumnElement[bool]:
@@ -1054,6 +1153,61 @@ async def drop_orphaned_bindings(
                     "reason": OWNER_LOST_ACCESS_REASON,
                 }
             )
+    return sorted(dropped)
+
+
+async def drop_withheld_bindings(
+    db: AsyncSession,
+    agent: Any,
+    effective_bindings: dict[str, str],
+    binding_origin_map: dict[str, str] | None = None,
+    *,
+    acting_user_id: Any,
+    withheld: list[dict] | None = None,
+    origins: Iterable[str] | None = None,
+) -> list[str]:
+    """Drop from *effective_bindings* (flattened, mutated in place with
+    *binding_origin_map*) every binding *agent*'s owner withholds
+    (:func:`withheld_integration_ids`) that the person a run acts for cannot
+    see, unless that person is the owner: the owner keeps the integration
+    out of what the agent lends, on every path.
+
+    *origins*, when given with *binding_origin_map*, limits the judgement to
+    the keys whose origin is one of them (the agent's own bindings: an
+    assignment override is judged where it is written). *withheld*, when
+    given, receives an :func:`invisible_binding` entry per dropped binding,
+    so the run says what it did not use. No person (``None``) is the owner's
+    own run: nothing is dropped. Returns the dropped binding keys, sorted.
+    """
+    acting = normalize_acting_user_id(acting_user_id)
+    if (
+        not effective_bindings
+        or acting is None
+        or acting == normalize_acting_user_id(getattr(agent, "user_id", None))
+    ):
+        return []
+    held_back = withheld_integration_ids(agent)
+    if not held_back:
+        return []
+    judged = dict(effective_bindings)
+    if origins is not None and binding_origin_map is not None:
+        allowed = set(origins)
+        judged = {k: v for k, v in judged.items() if binding_origin_map.get(k) in allowed}
+    candidates = {k: v for k, v in judged.items() if canonical_integration_ids([v]) & held_back}
+    if not candidates:
+        return []
+    visible = await visible_integration_ids(db, acting, candidates.values())
+    dropped: list[str] = []
+    for key, integration_id in candidates.items():
+        canonical = canonical_integration_ids([integration_id])
+        if canonical <= visible:
+            continue
+        effective_bindings.pop(key, None)
+        if binding_origin_map is not None:
+            binding_origin_map.pop(key, None)
+        dropped.append(key)
+        if withheld is not None:
+            withheld.append(invisible_binding(key.split("#", 1)[0], next(iter(canonical)), binding_key=key))
     return sorted(dropped)
 
 

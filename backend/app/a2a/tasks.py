@@ -108,6 +108,11 @@ LIFETIME_CANCEL_TASK_REASON = (
 #: reported ``canceled``, and it is failed at the cut, not a lease later.
 INTERRUPTED_ERROR_TEXT = "External task interrupted by a platform restart"
 
+#: The reason of a task whose run met a pool checkout timeout (#2561): the
+#: platform was under load, the task can be sent again as is. Never the
+#: driver's QueuePool text, which names internal pool sizes.
+BUSY_ERROR_TEXT = "External task busy: the platform is under load. Send the task again in a few seconds."
+
 
 class TaskRejectedError(ValueError):
     """Submission refused before any run started."""
@@ -853,6 +858,7 @@ _PARTNER_VISIBLE_ERROR_PREFIXES = (
     "External task exceeded",  # TIMEOUT_ERROR_TEXT, LIFETIME_ERROR_TEXT
     "External task interrupted",  # INTERRUPTED_ERROR_TEXT
     "Exposure revoked",  # the executor's revoked-mid-flight text
+    "External task busy",  # BUSY_ERROR_TEXT (#2561)
 )
 
 #: The prefix the stale-run sweep writes on a run it fails
@@ -2106,7 +2112,17 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         resume_replay = None
         attempt = _attempt_of(run.trigger_context)
         if _handed_back(run.trigger_context) is not None:
-            resume_replay = await assignment_run_resume.load_replay(run.id)
+            from app.services.builtin_tool_aliases import runtime_builtin_tool_ids
+            from app.services.code_interpreter import code_interpreter_callable
+
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            resume_replay = await assignment_run_resume.load_replay(
+                run.id,
+                code_interpreter=code_interpreter_callable(
+                    runtime_builtin_tool_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
+                    agent.tool_deny_list,
+                ),
+            )
             refused = assignment_run_resume.resume_refused(
                 run.trigger_context,
                 attempt=attempt,
@@ -2227,7 +2243,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
             # is its own tasks' (``a2a.partner_runs``), never the run-as
             # identity's.
             partner = (
-                PartnerPrincipal(exposure_id=exposure.id, client_id=client_id)
+                PartnerPrincipal(exposure_id=exposure.id, client_id=client_id, task_id=task.id)
                 if client_id and getattr(exposure, "id", None)
                 else None
             )
@@ -2302,7 +2318,15 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         except Exception as exc:
             # Any failure becomes a terminal FAILED task carrying a reason.
             # Leaving it non-terminal would strand the partner polling.
-            status, error = "failed", str(exc)[:2000]
+            from app.core.db_availability import is_pool_timeout
+
+            if is_pool_timeout(exc):
+                # Transient load (#2561): a partner-visible busy reason to send
+                # the task again, never the raw QueuePool text.
+                logger.warning("A2A task %s (run %s) failed on a pool timeout: answered busy", task_id, run_id)
+                status, error = "failed", BUSY_ERROR_TEXT
+            else:
+                status, error = "failed", str(exc)[:2000]
         finally:
             supervisor.cancel()
             with suppress(asyncio.CancelledError):

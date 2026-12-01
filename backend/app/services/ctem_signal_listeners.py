@@ -33,6 +33,7 @@ Dependabot alert fixed or dismissed closes its members the same way.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -197,6 +198,46 @@ def opencti_internal_id(data: Mapping[str, Any]) -> str:
     return internal or _text(data.get("id"))
 
 
+#: A CVE id anywhere in a text (#2524).
+_CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+
+
+def first_cve(text: object) -> str:
+    """#2524: the first CVE id *text* names, upper case, ``""`` when none."""
+    found = _CVE.search(text) if isinstance(text, str) else None
+    return found.group(0).upper() if found else ""
+
+
+def _target_value(kind: str, data: Mapping[str, Any]) -> str:
+    """#2524: the name OpenCTI gives the target of a relationship or sighting, ``""`` when absent.
+
+    The OpenCTI extension names it (``target_value``, ``sighting_of_value`` for a
+    sighting), symmetric to the ``source_value`` ``ctem_trigger_rules.source_name`` reads.
+    """
+    field = "sighting_of_value" if kind == "sighting" else "target_value"
+    extensions = data.get("extensions")
+    found = ""
+    if isinstance(extensions, Mapping):
+        found = next(
+            (_text(v.get(field)) for v in extensions.values() if isinstance(v, Mapping) and _text(v.get(field))), ""
+        )
+    return found or _text(data.get(field))
+
+
+def _target_subject(kind: str, data: Mapping[str, Any], payload: Mapping[str, Any], target: str) -> tuple[str, str]:
+    """#2524: the subject name of a relationship or sighting to a vulnerability, and its CVE.
+
+    The target's value (its CVE id for a vulnerability), else the CVE id the event
+    message names, else the target's STIX id when nothing else exists, so the same
+    CVE delivered as an object and as a relationship lands on one subject.
+    """
+    value = _target_value(kind, data)
+    meta = payload.get("_opencti_event")
+    message = _text(meta.get("message")) if isinstance(meta, Mapping) else ""
+    cve = first_cve(value) or first_cve(message)
+    return (value or cve or target)[:300], cve
+
+
 def _stix_ids(data: Mapping[str, Any], evidence: dict[str, Any]) -> None:
     """#2505: the STIX id and the earlier STIX ids of the object into *evidence*, for display only."""
     stix_id = _text(data.get("id"))
@@ -248,13 +289,20 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         target = _text(data.get("sighting_of_ref" if kind == "sighting" else "target_ref"))
         if not target.startswith("vulnerability--"):
             return None
-        ref, label = target, None
+        ref, cve = _target_subject(kind, data, payload, target)
+        label = ref if ref != target else None
     else:
+        target, cve = "", ""
         ref = _text(data.get("name")) or external_id
         label = _text(data.get("name")) or None
     if not ref:
         return None
     evidence: dict[str, Any] = {"event": _text(payload.get("type")), "stix_type": kind}
+    if target:
+        # #2524: the target's STIX id stays in evidence; its CVE goes where signal_cve_ids reads it.
+        evidence["target_ref"] = target
+        if cve:
+            evidence["cve"] = cve
     for key in ("x_opencti_cvss_base_score", "x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
@@ -270,6 +318,25 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         source = source_name(payload)
         if source:
             evidence["software"] = [source]
+            # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
+            # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
+            # the versions merged into its evidence and counted, never one signal per relationship.
+            from app.services.ctem_primary_assets import software_family
+            from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+
+            family = software_family(source)
+            # #3188: a delivery naming no CVE id (no target_value, a message without it) is keyed on the
+            # vulnerability's STIX id, never on the relationship's own id (one signal per version).
+            subject = cve.upper() if cve else target
+            if family and subject and family != source.strip().lower():
+                evidence["software"] = [family]
+                evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
+            if family and subject:
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
+                pirs = _pir_matches(data, payload)
+                if pirs:
+                    evidence["pir"] = pirs
+                return _relationship_fields(external_id, ref, label, evidence, data, payload, dedupe)
     pirs = _pir_matches(data, payload)
     if pirs:
         evidence["pir"] = pirs
@@ -278,6 +345,29 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["message"] = _text(meta.get("message"))[:500]
     _stix_ids(data, evidence)
     return {"external_id": external_id or None, "ref": ref, "label": label, "evidence": evidence}
+
+
+def _relationship_fields(
+    external_id: str,
+    ref: str,
+    label: str | None,
+    evidence: dict[str, Any],
+    data: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    dedupe_key: str,
+) -> dict[str, Any]:
+    """#3162: the fields of a software ``has`` relationship to a CVE, keyed on (CVE, product family)."""
+    meta = payload.get("_opencti_event")
+    if isinstance(meta, dict) and _text(meta.get("message")):
+        evidence["message"] = _text(meta.get("message"))[:500]
+    _stix_ids(data, evidence)
+    return {
+        "external_id": external_id or None,
+        "ref": ref,
+        "label": label,
+        "evidence": evidence,
+        "dedupe_key": dedupe_key,
+    }
 
 
 def _indicator_sighting_signal(
@@ -437,6 +527,94 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     }
 
 
+#: #3208: the OpenAEV finding types whose value names a host, an IP or a URL (``ContractOutputType``).
+_HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "computer", "asset"})
+#: #3208: the OpenAEV finding types whose value is a secret: never stored, never named in a label.
+_SECRET_FINDING_TYPES = frozenset({"credentials"})
+#: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
+_RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
+
+
+def finding_meta(finding: Any) -> dict[str, Any]:
+    """#3208: the structured facts of a parsed OpenAEV finding the normalized event carries.
+
+    Its type, value and the labels of the assets OpenAEV attached it to, so the signal's
+    evidence names the hosts, IPs and assets the scope gate matches the inventory on. The
+    value is carried for a host, IP or URL type only: a credential's value is the secret.
+    """
+    meta: dict[str, Any] = {}
+    if finding.type:
+        meta["finding_type"] = finding.type
+    if finding.value and str(finding.type or "").strip().lower() in _HOST_FINDING_TYPES:
+        meta["finding_value"] = finding.value
+    if finding.asset_labels:
+        meta["finding_assets"] = list(finding.asset_labels)
+    return meta
+
+
+def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = ()) -> str:
+    """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it.
+
+    A secret type (a credential) is named by its type alone: its value never reaches the label.
+    """
+    prefix = kind.strip().upper()
+    value = "" if kind.strip().lower() in _SECRET_FINDING_TYPES else value.strip()
+    if prefix and value.upper().startswith(prefix):
+        prefix = ""
+    what = " ".join(p for p in (prefix, value) if p) or "Finding"
+    where = ", ".join(a for a in assets if a)
+    return f"{what} on {where}" if where else what
+
+
+def _host_part(part: str) -> tuple[str, str] | None:
+    """One part of a finding value as ``(evidence key, value)``: ``ips``, ``urls`` or ``hostnames``."""
+    import ipaddress
+
+    text = _RECORD_PREFIX.sub("", part.strip()).strip().rstrip(".")
+    if not text or " " in text:
+        return None
+    if "://" in text:
+        return "urls", text
+    candidates = [text]
+    if text.count(":") == 1:
+        # ``host:port`` or ``10.0.0.1:443`` (an IPv6 address has more than one colon).
+        candidates.append(text.split(":", 1)[0])
+    for candidate in candidates:
+        try:
+            return "ips", str(ipaddress.ip_address(candidate.strip("[]")))
+        except ValueError:
+            pass
+        if _HOSTNAME.match(candidate):
+            return "hostnames", candidate.lower()
+    return None
+
+
+def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
+    """#3208: the scope gate's asset keys of a normalized OpenAEV finding (pure).
+
+    A host, IP or URL value goes to ``hostnames`` / ``ips`` / ``urls`` (a composite
+    ``host | A: ip`` value gives both); the attached assets to ``assets``; a ``computer``
+    or ``asset`` value that is no host name is an asset name. A CVE, a credential or any
+    other type names no asset by its value.
+    """
+    out: dict[str, list[str]] = {}
+    kind = _text(meta.get("finding_type")).lower()
+    value = _text(meta.get("finding_value"))
+    if value and kind in _HOST_FINDING_TYPES:
+        for part in value.split("|"):
+            found = _host_part(part)
+            if found:
+                out.setdefault(found[0], []).append(found[1])
+        if not out and kind in {"computer", "asset"}:
+            out["assets"] = [value]
+    assets = meta.get("finding_assets")
+    for name in assets if isinstance(assets, list) else []:
+        if _text(name):
+            out.setdefault("assets", []).append(_text(name))
+    return {k: list(dict.fromkeys(v)) for k, v in out.items()}
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -458,6 +636,16 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     url = _text(meta.get("platform_url"))
     if url:
         evidence["platform_url"] = url
+    if kind == "finding":
+        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
+        # the reference and the dedupe key stay the finding id.
+        finding_type = _text(meta.get("finding_type"))
+        if finding_type:
+            evidence["finding_type"] = finding_type[:300]
+        # The value only for a host, IP or URL type: a credential's value is the secret.
+        if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
+            evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
+        evidence.update(finding_evidence(meta))
     return {
         "external_id": external_id,
         "ref": f"openaev {kind or 'object'} {external_id}",
@@ -721,18 +909,38 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     return None
 
 
-async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], *, verified: bool) -> bool:
+async def note_event(
+    provider: str,
+    event_key: str,
+    payload: Mapping[str, Any],
+    *,
+    verified: bool,
+    session_factory: Any = None,
+    integration_id: str | None = None,
+    replay: bool = False,
+) -> bool:
     """Record the signal a webhook delivery carries, if any; never raises. ``True`` when one was recorded.
 
     XTM One mode only, once an organization is set up, and only for a delivery
     *verified* against a configured webhook secret: the route accepts an
     unsigned delivery when no secret is set, and such a delivery is never
-    trusted with a signal.
+    trusted with a signal. *session_factory* opens the session (the queued
+    intake passes its own engine's, #2584); the web pool's by default.
+    *integration_id* names the integration the delivery came on (``oauth_default`` for the
+    provider-level route): an integration an administrator took off the source records
+    nothing for it (#2736). ``None``: no integration filter, as before. Every verified delivery
+    of a named integration stamps its last delivery time, whatever it records (#2736).
+    *replay*: the purge resync replays the delivery (#3193); the evidence says so, the source key
+    stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
+    if integration_id and not replay:
+        from app.services.ctem_signal_sources import note_delivery
+
+        await note_delivery(provider, integration_id, session_factory=session_factory)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
@@ -752,17 +960,45 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
     from app.services.ctem_loop_stream import publish_signal_update
     from app.services.organizations import get_primary
 
+    open_session = session_factory or async_session
+    from app.services.ctem_signal_sources import (
+        cached_exclusions,
+        cached_integration_exclusions,
+        excluded_integrations,
+        excluded_sources,
+        integration_excluded,
+        is_excluded,
+        remember_exclusions,
+        remember_integration_exclusions,
+    )
+
+    # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
+    kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
+    # #2583 point 7: a delivery of a source excluded from its path is dropped from the cached map,
+    # before any database session, so an excluded catch-up never takes a connection.
+    cached = cached_exclusions()
+    if cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source):
+        return False
+    cached_ids = cached_integration_exclusions() if integration_id else None
+    if cached_ids is not None and integration_excluded(cached_ids[1], provider, kind, row.source, integration_id):
+        return False
+
     try:
-        async with async_session() as db:
+        async with open_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return False
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
-
-            # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
-            kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
-            if is_excluded(await excluded_sources(db, primary.id), row.trigger_path, provider, kind, row.source):
-                return False
+            if cached is None or cached[0] != primary.id:
+                excluded = await excluded_sources(db, primary.id)
+                remember_exclusions(primary.id, excluded)
+                if is_excluded(excluded, row.trigger_path, provider, kind, row.source):
+                    return False
+            if integration_id and (cached_ids is None or cached_ids[0] != primary.id):
+                # #2736: a delivery of an integration taken off this source records nothing for it.
+                by_integration = await excluded_integrations(db, primary.id)
+                remember_integration_exclusions(primary.id, by_integration)
+                if integration_excluded(by_integration, provider, kind, row.source, integration_id):
+                    return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
                 from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
 
@@ -771,14 +1007,18 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
                 fields["evidence"][PIR_FLOOR_KEY] = await _pir_floor(
                     db, primary.id, fields["evidence"].get("pir"), kind=floor
                 )
-            elif row.trigger_path == "relevant_threat":
-                from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
-
-                fields["evidence"][PIR_FLOOR_KEY] = False
+            # #2543: a sighting with no PIR data writes no floor; record_signal merges it with the stored one.
             from app.services.ctem_signal_sources import source_key
 
             # #2436: the source that recorded it, so the signal sources view counts each source apart.
             fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(provider, kind, row.source)
+            # #3040: the integration the delivery came on, so a source fed by several integrations of one
+            # provider says which one produced the signal (every one that saw it is merged, never doubled).
+            if integration_id:
+                fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
+            if replay:
+                # #3193: a resync replay reads as one, never as a live delivery.
+                fields["evidence"][ctem_signals.REPLAY_EVIDENCE] = True
             signal, created = await ctem_signals.record_signal(
                 db,
                 organization_id=primary.id,
@@ -791,6 +1031,8 @@ async def note_event(provider: str, event_key: str, payload: Mapping[str, Any], 
                     subject_ref=fields["ref"],
                     subject_label=fields["label"],
                     evidence=fields["evidence"],
+                    # #3162: a software relationship to a CVE is keyed on (CVE, product family).
+                    dedupe_key=fields.get("dedupe_key"),
                 ),
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,
@@ -829,14 +1071,21 @@ async def _pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str =
     return pir_floor_met(pirs, threshold_for(policy, kind), getattr(profile, "pir_min_scores", None) or {})
 
 
-async def note_tracked_organizations(payload: Mapping[str, Any], organization_ids: list[str], *, verified: bool) -> int:
+async def note_tracked_organizations(
+    payload: Mapping[str, Any],
+    organization_ids: list[str],
+    *,
+    verified: bool,
+    session_factory: Any = None,
+) -> int:
     """CTEM-29: one path 11 signal per tracked organization an OpenCTI report or incident names.
 
     *organization_ids* are the XTM One organizations ``organization_events.annotate_payload``
     found in the delivery. The subject is the organization's name, so the scope gate
     resolves it to the asset row that names it and, through a primary asset's asset names,
     to the primary asset its services support; no dependency sends it to the watchlist.
-    No model call; never raises. How many signals were recorded.
+    No model call; never raises. How many signals were recorded. *session_factory* opens the
+    session (the signal inbox drain passes the intake engine's, #2583 point 5); the web pool's by default.
     """
     from app.core.config import settings
 
@@ -853,7 +1102,7 @@ async def note_tracked_organizations(payload: Mapping[str, Any], organization_id
     recorded = 0
     internal_id = opencti_internal_id(data)
     try:
-        async with async_session() as db:
+        async with (session_factory or async_session)() as db:
             primary = await get_primary(db)
             if primary is None:
                 return 0
@@ -877,6 +1126,9 @@ async def note_tracked_organizations(payload: Mapping[str, Any], organization_id
                     "organization_criticality": tracked.criticality,
                     ctem_signals.SOURCE_KEY_EVIDENCE: "opencti:listener",
                 }
+                # The dedupe key below is per organization; the OpenCTI object the link opens is this id.
+                if internal_id:
+                    evidence[ctem_signals.OPENCTI_ID_EVIDENCE] = internal_id
                 signal, created = await ctem_signals.record_signal(
                     db,
                     organization_id=primary.id,

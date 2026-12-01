@@ -1090,6 +1090,7 @@ async def test_asset_bulk_update_by_ids(monkeypatch):
         ({"asset_ids": ["a1"], "asset_filter": "{}", "category": "host"}, "exactly one selection"),
         ({"asset_ids": ["a1"]}, "at least one of"),
         ({"asset_ids": ["a1"], "subcategory": "server"}, "needs its category"),
+        ({"asset_ids": ["a1"], "internet_facing": None}, "internet_facing or clear"),
         ({"asset_filter": "not json", "category": "host"}, "valid JSON"),
     ],
 )
@@ -1102,6 +1103,79 @@ async def test_asset_bulk_update_refuses_before_any_call(monkeypatch, args, mess
     result = await _run(executor, "manage_openaev_asset", {"action": "bulk_update", **args})
     assert message in result.content
     assert fake.calls == []
+
+
+@pytest.mark.parametrize("value", [True, False])
+async def test_asset_bulk_update_sends_internet_facing_alone(monkeypatch, value):
+    # OpenAEV #9936: asset_internet_facing in PUT /api/assets/bulk, true and false.
+    from app.integrations.providers.openaev import assets
+
+    executor, _ = _build()
+    fake = _RecordingApi([{"asset_id": "a1", "asset_internet_facing": value}])
+    monkeypatch.setattr(assets, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_asset",
+        {"action": "bulk_update", "asset_ids": ["a1"], "internet_facing": value},
+    )
+    assert not result.is_error, result.content
+    assert fake.last_json() == {"asset_ids_to_process": ["a1"], "asset_internet_facing": value}
+    assert "Updated 1 asset(s): asset_internet_facing." in result.content
+    assert "NOT applied" not in result.content
+
+
+async def test_asset_bulk_update_without_internet_facing_does_not_send_it(monkeypatch):
+    from app.integrations.providers.openaev import assets
+
+    executor, _ = _build()
+    fake = _RecordingApi(["a1"])
+    monkeypatch.setattr(assets, "_api", fake)
+    await _run(
+        executor,
+        "manage_openaev_asset",
+        {"action": "bulk_update", "asset_ids": ["a1"], "category": "host"},
+    )
+    assert "asset_internet_facing" not in fake.last_json()
+
+
+async def test_asset_bulk_update_internet_facing_on_an_older_openaev(monkeypatch):
+    # Without #9936 a body carrying only the field is refused "Nothing to update".
+    from app.integrations.providers.openaev import assets
+
+    executor, _ = _build()
+
+    async def fake(base_url, headers, method, path, action, *, json=None, params=None, **kw):
+        return None, "Error: OpenAEV returned 400 while trying to bulk update assets: Nothing to update"
+
+    monkeypatch.setattr(assets, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_asset",
+        {"action": "bulk_update", "asset_ids": ["a1"], "internet_facing": True},
+    )
+    assert "does not accept internet_facing in bulk yet" in result.content
+    assert "asset by asset with action 'update'" in result.content
+
+
+async def test_asset_bulk_update_internet_facing_dropped_beside_other_fields(monkeypatch):
+    # An older OpenAEV applies the other fields and ignores the unknown one.
+    from app.integrations.providers.openaev import assets
+
+    executor, _ = _build()
+    fake = _RecordingApi(
+        [
+            {"asset_id": "a1", "asset_internet_facing": False},
+            {"asset_id": "a2", "asset_internet_facing": True},
+        ]
+    )
+    monkeypatch.setattr(assets, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_asset",
+        {"action": "bulk_update", "asset_ids": ["a1", "a2"], "criticality": "high", "internet_facing": True},
+    )
+    assert "Updated 2 asset(s)" in result.content
+    assert "internet_facing was NOT applied on 1 of them" in result.content
 
 
 async def test_asset_bulk_update_on_an_openaev_without_the_route(monkeypatch):
@@ -3362,6 +3436,55 @@ def test_is_payload_based_contract_detects_payload_shapes():
     assert not _is_payload_based_contract({"action_id": "nxc", "action_payload": {}})
 
 
+def test_fmt_arsenal_action_full_output_classifies_payload_backed_action() -> None:
+    # GET /api/threat_arsenals/{id} returns ThreatArsenalActionFullOutput: no
+    # action_payload, but payload-only fields set for a payload-backed action.
+    from app.integrations.providers.openaev._common import (
+        _fmt_arsenal_action,
+        _is_payload_based_contract,
+    )
+
+    full_payload = {
+        "action_id": "cmd-1",
+        "action_name": "Wi-Fi netsh harvest",
+        "action_source": "MANUAL",
+        "command_executor": "psh",
+        "command_content": "netsh wlan show profiles",
+        "action_output_parsers": [],
+        "action_providing": [],
+    }
+    assert _is_payload_based_contract(full_payload)
+    out = _fmt_arsenal_action(full_payload, detailed=True)
+    assert "payload-based (duplicable)" in out
+    assert "FORK CANDIDATE" in out
+    assert "native injector" not in out
+
+    for field, value in (
+        ("dns_resolution_hostname", "example.org"),
+        ("file_drop_file", "f-1"),
+        ("executable_file", "f-2"),
+        ("action_output_parsers", []),
+    ):
+        assert _is_payload_based_contract({"action_id": "x", field: value}), field
+
+    full_native: dict[str, object] = {
+        "action_id": "nxc",
+        "action_name": "NetExec SMB",
+        "action_source": None,
+        "command_executor": None,
+        "command_content": None,
+        "dns_resolution_hostname": None,
+        "file_drop_file": None,
+        "executable_file": None,
+        "action_output_parsers": None,
+        "action_providing": [],
+    }
+    assert not _is_payload_based_contract(full_native)
+    native = _fmt_arsenal_action(full_native, detailed=True)
+    assert "native injector" in native
+    assert "FORK CANDIDATE" not in native
+
+
 def test_without_providing_filter_drops_producing_clause():
     from app.integrations.providers.openaev._common import (
         PROVIDING_FILTER_KEY,
@@ -3776,8 +3899,10 @@ async def test_injector_contract_search_scope_uses_canonical_tokens(monkeypatch)
 
 async def test_search_findings_scopes_to_simulation(monkeypatch):
     # On a busy tenant an unscoped findings search can surface / PROOF-cite / promote
-    # ANOTHER run's finding, so simulation_id scopes it via the finding_simulation eq
-    # filter (item 4). Routed through _api (WS2 JWT auto-refresh on long runs).
+    # ANOTHER run's finding, so simulation_id scopes it on OpenAEV's per-simulation
+    # route, whose distinct search stays inside the simulation (#2594: the tenant-wide
+    # route with a finding_simulation filter timed out on a text search). Routed
+    # through _api (WS2 JWT auto-refresh on long runs).
     from app.integrations.providers.openaev import core
 
     captured: dict = {}
@@ -3793,18 +3918,64 @@ async def test_search_findings_scopes_to_simulation(monkeypatch):
     result = await _run(
         executor,
         "search_openaev_findings",
-        {"search": "smb", "simulation_id": "sim-123"},
+        {"search": "admin", "simulation_id": "sim-123", "limit": 5},
     )
     assert not result.is_error, result.content
-    assert captured["path"] == "/api/findings/search"
+    assert captured["path"] == "/api/findings/exercises/sim-123/search"
     assert captured["params"] == {"distinct": "true"}
-    assert captured["json"]["filterGroup"] == {
-        "mode": "and",
-        "filters": [
-            {"key": "finding_simulation", "operator": "eq", "values": ["sim-123"]}
-        ],
-    }
+    assert captured["json"]["textSearch"] == "admin"
+    assert captured["json"]["size"] == 5
+    assert "filterGroup" not in captured["json"]
     assert "in simulation sim-123" in result.content  # empty-state scope note
+
+
+async def test_search_findings_by_inject_and_simulation_keeps_the_filter(monkeypatch):
+    # Both ids: the per-inject route, with the simulation kept as a body filter.
+    from app.integrations.providers.openaev import core
+
+    captured: dict = {}
+
+    async def fake_api(base_url, headers, method, path, action, *, json=None, params=None, **kw):
+        captured.update(path=path, json=json)
+        return _FakeResp({"content": [], "totalElements": 0}), None
+
+    monkeypatch.setattr(core, "_api", fake_api)
+    executor, _ = _build()
+    result = await _run(
+        executor,
+        "search_openaev_findings",
+        {"inject_id": "inj-1", "simulation_id": "sim-123"},
+    )
+    assert not result.is_error, result.content
+    assert captured["path"] == "/api/findings/injects/inj-1/search"
+    assert captured["json"]["filterGroup"]["filters"] == [
+        {"key": "finding_simulation", "operator": "eq", "values": ["sim-123"]}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("args", "scope", "narrower"),
+    [
+        ({"search": "admin", "simulation_id": "sim-123"}, "simulation sim-123", "inject_id"),
+        ({"search": "admin"}, "the whole tenant", "simulation_id or inject_id"),
+    ],
+)
+async def test_search_findings_timeout_names_the_scope(monkeypatch, args, scope, narrower):
+    # #2594: a timeout names the scope used and a narrower one, never only
+    # "the service may be slow or overloaded".
+    from app.integrations.providers.openaev import core
+
+    async def fake_api(base_url, headers, method, path, action, **kw):
+        return None, (
+            f"Error: OpenAEV request timed out while trying to {action}. The service may be slow or overloaded."
+        )
+
+    monkeypatch.setattr(core, "_api", fake_api)
+    executor, _ = _build()
+    result = await _run(executor, "search_openaev_findings", args)
+    assert f"scoped to {scope}" in result.content
+    assert f"Retry narrower: {narrower}." in result.content
+    assert "slow or overloaded" not in result.content
 
 
 async def test_search_findings_unscoped_has_no_simulation_filter(monkeypatch):
@@ -4282,6 +4453,306 @@ async def test_fork_reuses_existing_fork_instead_of_making_a_second_copy(monkeyp
     assert "fork1" not in store
 
 
+class _NamedArsenalApi(_ArsenalStoreApi):
+    """Arsenal store with OpenAEV's payload name rule (#3074): a PUT renaming an
+    action onto a name another action holds is refused with PAYLOAD_NAME_TAKEN;
+    a text search matches names; a tenant-scoped DELETE removes the action.
+    ``ignore_rename_once`` makes the first finalize PUT answer 2xx without the
+    rename landing (the label stays '(duplicate)')."""
+
+    def __init__(self, store, *, ignore_rename_once=False):
+        super().__init__(store)
+        self.ignore_rename_once = ignore_rename_once
+
+    async def __call__(
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
+    ):
+        body = json or {}
+        if method == "post" and path.endswith("/search") and body.get("textSearch"):
+            self.calls.append({"method": method, "path": path, "json": json})
+            text = body["textSearch"].lower()
+            hits = [a for a in self.store.values() if text in self._name(a).lower()]
+            return _FakeResp({"content": hits}), None
+        if method == "delete":
+            self.calls.append({"method": method, "path": path, "json": json})
+            self.store.pop(path.rsplit("/", 1)[-1], None)
+            return _FakeResp({}), None
+        if method == "put" and body.get("action_name"):
+            aid = path.rsplit("/", 1)[-1]
+            wanted = body["action_name"].strip().lower()
+            current = self._name(self.store.get(aid, {})).strip().lower()
+            if wanted != current and any(
+                self._name(a).strip().lower() == wanted for oid, a in self.store.items() if oid != aid
+            ):
+                self.calls.append({"method": method, "path": path, "json": json})
+                return None, (
+                    "OpenAEV rejected the request to finalize fork - bad request. "
+                    "A payload with this name already exists"
+                )
+            if self.ignore_rename_once and "action_output_parsers" in body:
+                self.ignore_rename_once = False
+                keep = self.store.get(aid, {}).get("action_labels")
+                resp, err = await super().__call__(
+                    base_url,
+                    headers,
+                    method,
+                    path,
+                    action,
+                    json=json,
+                    params=params,
+                    tenant_id=tenant_id,
+                )
+                self.store[aid]["action_labels"] = keep
+                return resp, err
+        return await super().__call__(
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            json=json,
+            params=params,
+            tenant_id=tenant_id,
+        )
+
+
+def _fork_args(name="Wi-Fi netsh harvest (AI)"):
+    return {
+        "action": "fork",
+        "action_id": "src1",
+        "name": name,
+        "config": json.dumps({"action_output_parsers": _FORK_PARSERS}),
+    }
+
+
+async def test_fork_reuses_same_name_fork_that_lost_its_marker(monkeypatch):
+    # #3074 (a): an earlier AI fork of the source lost its ai-fork-src marker (a
+    # repair through the payload route) but holds the target name. The second
+    # fork reuses it: no second copy, no 400 surfaced.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    _patch_capabilities(monkeypatch, {"default_tenant_id": "t1"})
+    earlier = _arsenal_source(
+        injector_contract_id="forkOld",
+        action_id="forkOld",
+        action_labels={"en": "Wi-Fi netsh harvest (AI)"},
+        action_tags=["srcTag", "ai-tag"],
+    )
+    store = {"src1": _arsenal_source(), "forkOld": earlier}
+    fake = _NamedArsenalApi(store)
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    executor, _ = _build()
+    result = await _run(executor, "manage_openaev_threat_arsenal", _fork_args())
+    assert not result.is_error, result.content
+    assert result.content.startswith("Reused"), result.content
+    assert "already exists" not in result.content
+    assert fake.count("post", "/duplicate") == 0
+    assert "marker-src1" in store["forkOld"]["action_tags"]
+    assert store["forkOld"]["action_providing"] == ["credentials"]
+    assert "Verified name: Wi-Fi netsh harvest (AI) (action_id forkOld)" in (result.content)
+
+
+async def test_fork_takes_a_unique_name_when_a_foreign_payload_holds_it(monkeypatch):
+    # #3074 (b): a foreign payload (not an AI fork, other content) holds the
+    # target name. The copy is finalized under '<name> (2)', verified, and the
+    # answer says why.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    _patch_capabilities(monkeypatch, {"default_tenant_id": "t1"})
+    foreign = _arsenal_source(
+        injector_contract_id="human1",
+        action_id="human1",
+        action_labels={"en": "Wi-Fi netsh harvest (AI)"},
+        action_tags=["srcTag"],
+        command_content="something else",
+    )
+    store = {"src1": _arsenal_source(), "human1": foreign}
+    fake = _NamedArsenalApi(store)
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    executor, _ = _build()
+    result = await _run(executor, "manage_openaev_threat_arsenal", _fork_args())
+    assert not result.is_error, result.content
+    assert result.content.startswith("Forked"), result.content
+    assert store["fork1"]["action_labels"]["en"] == "Wi-Fi netsh harvest (AI) (2)"
+    assert "Verified name: Wi-Fi netsh harvest (AI) (2)" in result.content
+    assert "another payload already holds" in result.content
+    # The foreign payload is untouched (the 'ai generated' tag alone, without the
+    # same command, never makes another payload a fork of this source).
+    assert store["human1"]["action_labels"]["en"] == "Wi-Fi netsh harvest (AI)"
+    assert not [c for c in fake.calls if c["method"] == "delete"]
+
+
+async def test_fork_repairs_a_rename_that_did_not_land_without_parsers(monkeypatch):
+    # #3074 (c): the finalize PUT answers 2xx but the label is still
+    # '(duplicate)'. The repair-once pass re-sends the name and verify passes.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    _patch_capabilities(monkeypatch, {"default_tenant_id": "t1"})
+    store = {"src1": _arsenal_source()}
+    fake = _NamedArsenalApi(store, ignore_rename_once=True)
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    executor, _ = _build()
+    result = await _run(executor, "manage_openaev_threat_arsenal", _fork_args())
+    assert not result.is_error, result.content
+    assert result.content.startswith("Forked"), result.content
+    assert store["fork1"]["action_labels"]["en"] == "Wi-Fi netsh harvest (AI)"
+    assert fake.count("put", "/fork1") >= 3  # marker stamp, finalize, repair
+
+
+async def test_fork_follows_the_contract_id_a_versioned_put_answers(monkeypatch):
+    # #3074 (c), catalogue preview on: the rename adds a payload version whose
+    # contract has a NEW id; the old id still reads '(duplicate)'. The fork
+    # verifies and reports the id the PUT answered.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    class _VersioningApi(_NamedArsenalApi):
+        async def __call__(
+            self,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            *,
+            json=None,
+            params=None,
+            tenant_id="",
+        ):
+            body = json or {}
+            if method == "put" and "action_output_parsers" in body:
+                aid = path.rsplit("/", 1)[-1]
+                self.calls.append({"method": method, "path": path, "json": json})
+                new = dict(self.store[aid])
+                new.update(body)
+                new["injector_contract_id"] = new["action_id"] = aid + "v2"
+                new["action_labels"] = {"en": body["action_name"]}
+                new["action_providing"] = ["credentials"]
+                self.store[aid + "v2"] = new
+                return _FakeResp(new), None
+            return await super().__call__(
+                base_url,
+                headers,
+                method,
+                path,
+                action,
+                json=json,
+                params=params,
+                tenant_id=tenant_id,
+            )
+
+    _patch_capabilities(monkeypatch, {"default_tenant_id": "t1"})
+    store = {"src1": _arsenal_source()}
+    fake = _VersioningApi(store)
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    executor, _ = _build()
+    result = await _run(executor, "manage_openaev_threat_arsenal", _fork_args())
+    assert not result.is_error, result.content
+    assert result.content.startswith("Forked"), result.content
+    assert "Verified name: Wi-Fi netsh harvest (AI) (action_id fork1v2)" in (result.content)
+
+
+async def test_failed_unique_name_finalize_leaves_no_minted_duplicate(monkeypatch):
+    # #3074 (d): the name is taken and the finalize under the unique name fails
+    # too. The copy this call minted is deleted: no '(duplicate)' copy is left.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    class _AlwaysTakenApi(_NamedArsenalApi):
+        async def __call__(
+            self,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            *,
+            json=None,
+            params=None,
+            tenant_id="",
+        ):
+            if method == "put" and "action_output_parsers" in (json or {}):
+                self.calls.append({"method": method, "path": path, "json": json})
+                return None, "HTTP 400: A payload with this name already exists"
+            return await super().__call__(
+                base_url,
+                headers,
+                method,
+                path,
+                action,
+                json=json,
+                params=params,
+                tenant_id=tenant_id,
+            )
+
+    _patch_capabilities(monkeypatch, {"default_tenant_id": "t1"})
+    foreign = _arsenal_source(
+        injector_contract_id="human1",
+        action_id="human1",
+        action_labels={"en": "Wi-Fi netsh harvest (AI)"},
+        action_tags=[],
+        command_content="something else",
+    )
+    store = {"src1": _arsenal_source(), "human1": foreign}
+    fake = _AlwaysTakenApi(store)
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    executor, _ = _build()
+    result = await _run(executor, "manage_openaev_threat_arsenal", _fork_args())
+    assert not result.is_error, result.content
+    assert "was deleted" in result.content, result.content
+    assert "fork1" not in store
+    assert not any("(duplicate)" in fake._name(a) for a in store.values())
+
+
+async def test_payload_update_keeps_the_fork_marker_tag(monkeypatch):
+    # #3074: manage_openaev_payload update is a full replace; an absent
+    # payload_tags used to strip the ai-fork-src marker. It is carried forward.
+    from app.integrations.providers.openaev import testing
+
+    calls = []
+
+    async def fake_api(
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
+        **kw,
+    ):
+        calls.append({"method": method, "path": path, "json": json})
+        if method == "get":
+            return _FakeResp(
+                {
+                    "payload_platforms": ["Windows"],
+                    "payload_tags": ["ai-tag", "marker-src1"],
+                }
+            ), None
+        return _FakeResp({}), None
+
+    monkeypatch.setattr(testing, "_api", fake_api)
+    executor, _ = _build()
+    result = await _run(
+        executor,
+        "manage_openaev_payload",
+        {"action": "update", "payload_id": "p1", "name": "Wi-Fi netsh harvest (AI)"},
+    )
+    assert not result.is_error, result.content
+    put = next(c for c in calls if c["method"] == "put")["json"]
+    assert put["payload_tags"] == ["ai-tag", "marker-src1"]
+    assert put["payload_platforms"] == ["Windows"]
+
+
 async def test_fork_finalize_sends_expectations_when_source_lacks_them(monkeypatch):
     # The in-place 400 root cause on the FORK path: a payload-based dead-end whose
     # payload has no expectations (the duplicate inherits that null) must still
@@ -4626,7 +5097,98 @@ async def test_arsenal_create_command_with_findings_allowed_for_autonomous_autho
         reset_arsenal_findings_required(token)
     assert not result.is_error, result.content
     assert fake.calls  # the create reached the API
-    assert fake.calls[-1]["method"] == "post"
+    # The create POST, then its read-back GET (xtm-one #3116).
+    assert [c["method"] for c in fake.calls if c["path"] == "/api/threat_arsenals"] == ["post"]
+
+
+_VULN_CHECK_CREATE = {
+    **_ARSENAL_CREATE_BASE,
+    "name": "Version check CVE-2026-0001",
+    "expectations": ["VULNERABILITY"],
+    "command_content": "echo RESULT=VULNERABLE CVE-2026-0001; exit 1",
+}
+
+
+async def test_arsenal_create_vulnerability_check_without_cve_parser_refused(monkeypatch):
+    # #3027: a command declaring VULNERABILITY with no cve finding parser is
+    # scored 'Not vulnerable' on every host at expiry; refused for every caller.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_VULN_CHECK_CREATE))
+    assert not result.is_error, result.content
+    assert "Refused to create the action" in result.content
+    assert "'cve'" in result.content
+    assert not fake.calls
+
+
+async def test_arsenal_create_vulnerability_check_with_text_finding_refused(monkeypatch):
+    # A finding of another type does not settle the VULNERABILITY expectation.
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_threat_arsenal",
+        {**_VULN_CHECK_CREATE, "findings": [{"type": "text", "regex": "RESULT=(\\w+)"}]},
+    )
+    assert "Refused to create the action" in result.content
+    assert not fake.calls
+
+
+async def test_arsenal_create_vulnerability_check_with_cve_parser_allowed(monkeypatch):
+    from app.integrations.providers.openaev import threat_arsenal
+
+    executor, _ = _build()
+    fake = _RecordingApi({"injector_contract_id": "a1", "action_name": "Version check"})
+    monkeypatch.setattr(threat_arsenal, "_api", fake)
+    result = await _run(
+        executor,
+        "manage_openaev_threat_arsenal",
+        {
+            **_VULN_CHECK_CREATE,
+            "findings": [
+                {
+                    "type": "cve",
+                    "regex": "VULNERABLE (CVE-\\S+) host=(\\S+) sev=(\\w+)",
+                    "fields": {"id": 1, "host": 2, "severity": 3},
+                }
+            ],
+        },
+    )
+    assert not result.is_error, result.content
+    assert any(c["method"] == "post" and c["path"] == "/api/threat_arsenals" for c in fake.calls)
+    elements = fake.last_json()["action_output_parsers"][0]["output_parser_contract_output_elements"]
+    assert elements[0]["contract_output_element_type"] == "cve"
+    assert elements[0]["contract_output_element_is_finding"] is True
+
+
+def test_vulnerability_findings_count_reads_only_cve_and_vulnerability_findings():
+    from app.integrations.providers.openaev.threat_arsenal import (
+        _declares_vulnerability,
+        _vulnerability_findings_count,
+    )
+
+    def _action(*elements):
+        return {
+            "action_expectations": ["VULNERABILITY"],
+            "action_output_parsers": [{"output_parser_contract_output_elements": list(elements)}],
+        }
+
+    cve = {"contract_output_element_type": "cve", "contract_output_element_is_finding": True}
+    not_finding = {"contract_output_element_type": "cve", "contract_output_element_is_finding": False}
+    vuln = {"contract_output_element_type": "vulnerability", "contract_output_element_is_finding": True}
+    text = {"contract_output_element_type": "text", "contract_output_element_is_finding": True}
+    assert _vulnerability_findings_count(_action(cve)) == 1
+    assert _vulnerability_findings_count(_action(vuln, text)) == 1
+    assert _vulnerability_findings_count(_action(not_finding, text)) == 0
+    assert _vulnerability_findings_count({"action_output_parsers": None}) == 0
+    assert _declares_vulnerability(_action())
+    assert not _declares_vulnerability({"action_expectations": ["DETECTION"]})
 
 
 async def test_arsenal_create_command_without_findings_allowed_outside_autonomous_ctx(
@@ -4644,7 +5206,7 @@ async def test_arsenal_create_command_without_findings_allowed_outside_autonomou
         executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
     )
     assert not result.is_error, result.content
-    assert fake.calls and fake.calls[-1]["method"] == "post"
+    assert any(c["method"] == "post" and c["path"] == "/api/threat_arsenals" for c in fake.calls)
 
 
 # ── WS4-B: arsenal search error absorption (base_id / transient full-text) ───

@@ -38,7 +38,7 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # or the published xtmone/sandbox-* images retagged. The version is the one of
 # backend/sandbox/published-images.json (check-published-images.py holds them
 # together); a merge that bumps it there publishes it (sandbox-image-pin.yml).
-_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.8", "nodejs": "sandbox-nodejs:0.8"}
+_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir
 # so it resolves to ``/tmp/reconciler_heartbeat`` on Linux containers
@@ -171,6 +171,48 @@ def parse_trusted_origins(v: object, env_var_name: str, example: str) -> list[st
     # dict.fromkeys: de-duplicate, order preserved, so the startup warning
     # lists each origin once.
     return list(dict.fromkeys(parsed))
+
+
+def parse_host_proxies(v: object, env_var_name: str) -> dict[str, str]:
+    """Parse comma-separated ``host=proxy_url`` pairs into ``{host: proxy_url}``.
+
+    The host is an exact name, in the ASCII form httpx connects to (lowercase,
+    IDNA): no scheme, port, path or wildcard. The proxy is an ``http`` or
+    ``https`` URL with a host. A malformed entry RAISES, like
+    :func:`parse_trusted_origins`: a host the operator meant to route and that
+    is silently absent would be connected to directly instead.
+    """
+    if v is None or v == "":
+        return {}
+    example = "api.internal.example=http://proxy.internal.example:3128"
+    if isinstance(v, dict):
+        raw = [f"{host}={proxy}" for host, proxy in v.items()]
+    elif isinstance(v, str):
+        raw = v.split(",")
+    elif isinstance(v, list | tuple):
+        raw = [str(item) for item in v]
+    else:
+        raise ValueError(f"{env_var_name} must be comma-separated host=proxy_url pairs, e.g. {example}")
+    parsed: dict[str, str] = {}
+    for item in raw:
+        entry = str(item).strip()
+        if not entry:
+            continue
+        host, separator, proxy = (part.strip() for part in entry.partition("="))
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            host = ""
+        if not separator or not host or any(char in host for char in ":/*@?#[] "):
+            raise ValueError(f"{env_var_name} entry {entry!r} is not host=proxy_url, e.g. {example}")
+        parts = urlsplit(proxy)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            # The proxy URL may carry credentials: only the host is named.
+            raise ValueError(
+                f"{env_var_name} entry for {host!r} needs an http or https proxy URL with a host, e.g. {example}"
+            )
+        parsed[host] = proxy
+    return parsed
 
 
 #: Bounds on the certificates an administrator adds to the web fetch trust
@@ -1198,6 +1240,12 @@ class Settings(BaseSettings):
     # queue above still bounds how many of those become runs. Clamped to
     # ``>= 1`` at use time. A throttled delivery gets HTTP 429 + ``Retry-After``.
     webhook_requests_per_minute: int = 60
+    # The connections of the signal inbox drain's own engine (#2584), never the
+    # web pool: an OpenCTI catch-up waits on these, the UI does not.
+    ctem_signal_intake_db_pool_size: int = 4
+    # How many entities a purge resync gates at once (#3139), across every route it
+    # reads at the same time; each holds one web pool connection. Clamped to 1..20.
+    ctem_signal_resync_concurrency: int = 12
     # Event matching of integration-event and webhook triggers. A
     # trigger saved before exact matching existed keeps its prefix match
     # (``pull_request`` also fires on ``pull_request_review``) until a person
@@ -1657,9 +1705,10 @@ class Settings(BaseSettings):
     # on PATH.
     video_studio_ffmpeg_path: str = ""
     video_studio_ffprobe_path: str = ""
-    # The longest recording, and the longest video a render produces.
+    # The longest recording, and the longest video a render produces: 45 min,
+    # a long-form film drawn in scene ranges past one worker's wall (#3253).
     video_studio_max_take_seconds: int = 300
-    video_studio_max_video_seconds: int = 1200
+    video_studio_max_video_seconds: int = 2700
     # Renders and recordings one worker runs at a time (each holds Chromium
     # and ffmpeg); clips only wait on a provider, so more of them run. 0 = this
     # worker draws no whole render nor scene range: scene previews only.
@@ -2134,6 +2183,19 @@ class Settings(BaseSettings):
     # variable, when set, wins and locks the field.
     mcp_server_trusted_origins: Annotated[list[str], NoDecode] = []
 
+    # Hosts the platform reaches through an HTTP proxy of their own, and only
+    # them (``app.core.egress.host_proxy_mounts``): a service reachable only
+    # through a forwarding proxy, while every other request keeps its usual
+    # path (direct, or HTTP(S)_PROXY). The platform never resolves these
+    # names, the proxy does: list only hosts whose proxy restricts where it
+    # connects. Used by every client ``egress_client`` builds (integrations,
+    # OAuth token requests); the web page fetches (web_fetch, knowledge base
+    # crawl) never go through a proxy.
+    #
+    # Comma-separated host=proxy_url pairs, exact host names:
+    #   OUTBOUND_HOST_PROXIES=api.internal.example=http://proxy.internal.example:3128
+    outbound_host_proxies: Annotated[dict[str, str], NoDecode] = {}
+
     # Treat real loopback as confirmed encrypted
     # (``core/utils.py::is_secure_transport``). A deployment federated with
     # itself reaches its own card over plain http from 127.0.0.1 and sends no
@@ -2607,6 +2669,21 @@ class Settings(BaseSettings):
     #     parent of a kept run never is. A window saved in Settings >
     #     Observability wins. 0 (or negative) keeps every run.
     assignment_run_retention_days: int = 90
+
+    # --- CTEM signal retention (#2581, services/ctem_signal_retention.py) ---
+    #   - A signal the scope gate discarded is deleted by the hourly retention
+    #     pass once not seen (``last_seen_at``) for this many days; a later
+    #     sighting records it again through the gate. A signal a person
+    #     dismissed or linked to a case never is. A window saved in Settings >
+    #     Observability wins. 0 (or negative) turns the rule off.
+    ctem_signal_discarded_retention_days: int = 30
+    #   - The same for a watchlist signal (re-decided by the gate on every new
+    #     sighting).
+    ctem_signal_watchlist_retention_days: int = 90
+    #   - The same for an unmatched (``to_validate``) signal; within the window it
+    #     is also the bound of the profile-change re-decision (``recheck_parked``),
+    #     an older one is decided again at its next sighting.
+    ctem_signal_unmatched_retention_days: int = 30
 
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
@@ -4132,6 +4209,11 @@ class Settings(BaseSettings):
         # Same normalisation and refusal of a malformed entry: it widens the
         # MCP server URL policy.
         return parse_trusted_origins(v, "MCP_SERVER_TRUSTED_ORIGINS", "http://mcp.internal:8080")
+
+    @field_validator("outbound_host_proxies", mode="before")
+    @classmethod
+    def _parse_outbound_host_proxies(cls, v: object) -> dict[str, str]:
+        return parse_host_proxies(v, "OUTBOUND_HOST_PROXIES")
 
     @field_validator("mcp_server_url_policy")
     @classmethod

@@ -35,7 +35,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.models.ctem_case import CASE_STATES, OPEN_STATES, RESOLUTION_KINDS
+from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
+from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import compare_versions, fold_by_platform, smallest_fixing_every
 
 #: Actor of the transitions recompute and the expiry sweep make.
@@ -55,6 +56,10 @@ ALL_FIXED_BELOW_RUNNING = (
 
 #: The resolution of a case a person dropped at a gate (#2252): never an agent's own call.
 DISMISSED = "dismissed"
+#: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
+NOT_RELEVANT = "not_relevant"
+#: The trigger path of a case on a control whose evidence is missing or stale (#2937).
+CONTROL_DECAY_PATH = "control_decay"
 #: The option key of a CTEM gate ask that rejects and closes the case as not relevant (#2252).
 CLOSE_OPTION = "reject_and_close"
 #: What the history says when the person who closed the case gave no reason (#2252).
@@ -178,6 +183,13 @@ class SourceIssue:
     #: The names of ``primary_assets`` reached only through an inferred link (#2396): a rule link, a name
     #: match or a primary asset named in the evidence; the others a manual or OpenCRQ link proves.
     inferred_primary_assets: tuple[str, ...] = ()
+    #: A signal member (#2635): what put its gate decision in scope, by kind (``asset_group``,
+    #: ``owned_domain``, ``risk_scenario``...), the reason a case that matched no asset was opened.
+    scope_kinds: tuple[str, ...] = ()
+    #: A signal member (#2890): the hosts its evidence named that the inventory lacks, never in ``assets``.
+    assets_not_in_inventory: tuple[str, ...] = ()
+    #: How many more such hosts its decision counted past the recorded cap (#2890).
+    assets_not_in_inventory_more: int = 0
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
@@ -447,7 +459,7 @@ def _upgrade_prefix(key: str) -> str | None:
     return key.rsplit("@", 1)[0] + "@"
 
 
-def _upgrade_parts(key: str) -> tuple[str, str, str] | None:
+def upgrade_key_parts(key: str) -> tuple[str, str, str] | None:
     """``(vendor, product, version)`` of an upgrade key, lower-cased as keys are; ``None`` for another key."""
     if not key.startswith("upgrade:") or "@" not in key or "/" not in key:
         return None
@@ -466,7 +478,7 @@ def same_product_key(left: str, right: str) -> bool:
     """
     if left == right:
         return True
-    a, b = _upgrade_parts(left), _upgrade_parts(right)
+    a, b = upgrade_key_parts(left), upgrade_key_parts(right)
     if a is None or b is None or a[2] != b[2]:
         return False
     (va, pa, _), (vb, pb, _) = a, b
@@ -677,6 +689,18 @@ def latest_validation(validations: Iterable[dict[str, Any]] | None) -> dict[str,
     return items[-1] if items else None
 
 
+def derived_resolution_kind(validations: Iterable[dict[str, Any]] | None) -> str:
+    """The kind of a case resolved with none given (#2675): a resolved case never has none.
+
+    Backed by the newest validation reference only when it passed (``not_exposed`` or
+    ``fixed``); otherwise ``closed_by_decision``, never ``not_exposed`` by default.
+    """
+    newest = latest_validation(validations)
+    if not passing(newest):
+        return DEFAULT_RESOLUTION_KIND
+    return "not_exposed" if (newest or {}).get("result") == "not_exposed" else "fixed"
+
+
 def passing(validation: dict[str, Any] | None) -> bool:
     """A pass that proves: an entry marked inconclusive (``conclusive`` false, #1458) proves nothing."""
     return (
@@ -702,6 +726,7 @@ def check_transition(
     resolution_kind: str | None = None,
     close_without_retest_answered: bool = False,
     dismissal_answered: bool = False,
+    trigger_path: str | None = None,
 ) -> None:
     """Raise :class:`CaseRuleError` when the transition is refused.
 
@@ -717,6 +742,10 @@ def check_transition(
     person's own move, or a gate of the case a person answered with the option
     ``reject_and_close`` (*dismissal_answered*); it closes to ``resolved``
     without evidence or re-test, and an agent never dismisses on its own.
+    A ``control_decay`` case (*trigger_path*) says the evidence that a control
+    works is missing or stale: an agent resolves it only on a passing
+    validation reference or an answered ``ctem.close_without_retest``, never
+    on a declared control (#2937); ``not_relevant`` (scoping) stays open to it.
     """
     if target not in CASE_STATES:
         raise CaseRuleError(f"unknown state {target!r}")
@@ -745,6 +774,18 @@ def check_transition(
     decided = actor_kind == "user" or close_without_retest_answered
     if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided:
         raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
+    if (
+        target == "resolved"
+        and actor_kind == "agent"
+        and trigger_path == CONTROL_DECAY_PATH
+        and resolution_kind != NOT_RELEVANT
+        and not proven
+        and not decided
+    ):
+        raise CaseRuleError(
+            "a control_decay case resolves only on a passing validation reference of the control (a declared "
+            "or recorded control is not proof it works): run the validation, or file ctem.close_without_retest"
+        )
     if target == "mitigated_watching" and not proven and not decided:
         raise CaseRuleError("mitigated, watching needs a passing validation reference of the mitigation")
     if target == "accepted_risk":
@@ -802,18 +843,32 @@ def default_priority(members: Iterable[SourceIssue]) -> str:
 def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
     """The counts and maxima a case carries for its list row."""
     members = list(members)
-    assets = {a for m in members for a in m.assets}
+    # #2860: an asset is counted by the folded name the case's ``assets`` list uses, so two members
+    # spelling one host differently (case, spacing) count it once and the count matches the list.
+    assets = {asset_key(a) for m in members for a in m.assets} - {""}
     # #2396: a primary asset is proven when one member reaches it through a recorded link, else inferred.
-    proven = {j for m in members for j in m.primary_assets if j not in m.inferred_primary_assets}
-    inferred = {j for m in members for j in m.primary_assets} - proven
+    proven: set[str] = set()
+    reached: set[str] = set()
+    for m in members:
+        inferred_here = {asset_key(j) for j in m.inferred_primary_assets}
+        for j in m.primary_assets:
+            if key := asset_key(j):
+                reached.add(key)
+                if key not in inferred_here:
+                    proven.add(key)
+    inferred = reached - proven
     cvss = [m.cvss for m in members if m.cvss is not None]
     epss = [m.epss for m in members if m.epss is not None]
     seen = [m.first_seen_at for m in members if m.first_seen_at is not None]
+    # #2635: a case that matched no asset and no primary asset says what put it in scope instead.
+    unmatched = not assets and not proven and not inferred
+    opened_on = list(dict.fromkeys(k for m in members for k in m.scope_kinds)) if unmatched else []
     return {
         "issue_count": len(members),
         "asset_count": len(assets),
         "primary_asset_count": len(proven),
         "inferred_primary_asset_count": len(inferred),
+        "opened_on": opened_on,
         "kev_count": sum(1 for m in members if m.kev),
         "max_cvss": max(cvss) if cvss else None,
         "max_epss": max(epss) if epss else None,

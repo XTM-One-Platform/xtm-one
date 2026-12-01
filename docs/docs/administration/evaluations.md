@@ -64,7 +64,7 @@ From `Evaluations`, select `New Evaluation`. The `Create Evaluation` page has fi
 
 1. `Settings`: the name, a description and how the agents run (see [Choose how the agents run](#choose-how-the-agents-run)).
 2. `Scoring`: the output family, the LLM judge and how the scores are computed (see [Choose how it scores](#choose-how-it-scores)).
-3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score.
+3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score. An evaluation runs as its owner, with what each agent carries (its integrations, knowledge bases, skills), so it takes only agents its owner can use like anyone else: their own, those shared with them or their groups, and company-managed ones. Being an administrator does not widen that list. If an agent stops being shared with the owner, the evaluation no longer runs until the agent is removed from it or shared again; a copy needs every agent shared with whoever copies it.
 4. `Models`: `Use agent's own model` runs each agent on its configured model; add models to run each agent on them too. A disabled model stays on the evaluation but is skipped until you enable it. The models offered are those of the evaluation owner's providers, also when an administrator edits it. A saved model none of them offers any more is marked `Unavailable`, here and in the `Run` menu, where it cannot be selected: a run that includes it is refused, so remove it or configure a provider that serves it. A disabled model is left out of runs, but stays marked. Copying an evaluation makes you its owner: a model none of your providers offers is kept, marked `Unavailable`, and the copy says so.
 5. `Datasets`: link datasets of the evaluation's output family, or with none yet. `New Dataset` creates one here with the output family chosen in `Scoring`. You can link more later from the evaluation's `Dataset` tab.
 
@@ -128,12 +128,33 @@ The `Settings` card holds how the agents run during an evaluation.
 
 In both modes, an agent whose output format is JSON delivers bare JSON, as in a chat. In Full Loop, an entry whose agent run fails is recorded with its error and scored 0.
 
+### Compare with the way people work without an agent
+
+To see what your agents add over the way people work without them, handing the document and a prompt to a general-purpose model, use the `Without an agent` card of the `Configuration` tab (select `Edit configuration`). It adds two kinds of subject beside the agents: a bare model, which the platform runs, and imported answers, which you collect yourself in a chat application.
+
+#### Bare model
+
+Add a bare model with the `Bare model` kind. A bare model receives each entry's prompt and files and nothing else: no persona, tool, knowledge base or memory, and no instruction that nobody will answer its questions. It runs once per model of the evaluation, and on each agent's own model when `Use agent's own model` is on, so each agent reads beside the same model bare. Its answers are judged and scored like an agent's, and you can mark it as the `Baseline` to compare the agents with it.
+
+- `System prompt`: optional. Left empty, the model receives the entry alone, as in a chat window.
+- `Temperature`: optional, from 0 to 2. Left empty, the vendors' default, 1.
+
+Both are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
+
+The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
+
+#### Imported answers
+
+To measure the chat application itself (ChatGPT, Claude, Gemini, as people use them), add a subject with the `Imported answers` kind, then select `Import answers` on it. The dialog lists each entry's prompt and the names of its files: give them to the application as a person would, paste each answer, and say where the answers come from (for example `ChatGPT app, GPT-5`). `Import and score` stores the answers as one run, named after that label, and scores it like any other run: the same judge and metrics, and it can be the `Baseline`. An entry left empty is left out of the run, which shows how many entries were answered.
+
+Nothing runs on the platform for imported answers: the `Run` button skips them, a run of imported answers cannot be replayed or re-run (import new answers instead, or `Re-score` it), and it has no performance measure, so it is left out of Overall Performance. Its runs are labeled `Imported answers`.
+
 In both modes, a run measures the model it names: every model call of the evaluated agent goes to that model, and the agents it hands work to in Full Loop run on their own models alone. The failover to another provider or to the fallback model, and the switch to a cheaper model when a budget runs out, keep a chat answering but do not apply to an evaluation run. When the provider refuses the model, for example because its key or gateway policy does not allow it, each entry fails with that error, is left out of the scores, and a run where no entry could be scored ends `Failed`.
 
 ### Run mode and timeout
 
 - `Run Mode`: `Parallel`, the default, starts a launch's runs together, a limited number at a time; `Sequential` runs them one after another.
-- `Execution Timeout (s)`: how long one launch may take, all its runs together (3600 by default).
+- `Execution Timeout (s)`: how long a launch may go without finishing an entry (3600 by default). Every finished entry restarts the count, so a launch that keeps progressing runs to its end, however many runs and entries it has. Past it, its runs fail and can be resumed.
 
 ### Prediction reuse
 
@@ -210,6 +231,7 @@ Some entries are measured but left out of the scores, and the run says how many 
     An entry the run's figures leave out (a platform error or a judge failure) is left out here too; an answer the scorer could not read counts as everything missing.
 - **Review a STIX bundle**: on a `STIX Bundle` entry, `Review bundle` (on an entry's line in a run), `Review bundles` (on an entry's line in `Compare`) or an entry of `Compare models` or `Compare evaluations` opens the expected bundle against the answers, object by object as the scorer compares them: by type, on the report text, side by side, as a relationship graph and as a knowledge graph. An object named differently from the expected one (another name or alias, an ATT&CK id, a defanged value) is shown next to it as a near-miss; it still counts as missed and spurious in the score.
 - `Re-run full`, on a completed run, and `Replay`, on a failed or cancelled one, start a new run with the same versions and pinned dataset versions. `Re-run full` never reuses answers; `Replay` follows `Prediction Reuse`. The original run is not changed.
+- `Resume`, on a failed run, or the play button of a batch for all its failed runs, finishes the same run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. A placebo comparison's run and a run of imported answers cannot be resumed.
 - `Re-score` scores a run's stored answers again with the current scoring settings and replaces its scores. The agents do not run again; the judge, when on, calls its model again.
 - **Tags** label an evaluation, its agents and its runs. A run's tags merge the three: the run's win over the agent's, which win over the evaluation's.
 - `Search Runs`, on the `Evaluations` page, finds runs across every evaluation by a minimum score on any of the three scores, by tag, or baselines only.

@@ -23,8 +23,9 @@ administrator chooses, ``dry_run`` first.
 
 What it never touches, whatever the threshold:
 
-- a file a video needs (``retention.files_in_use``: an image scene, a
-  backdrop, what a ready render drew);
+- a file a live object names (``file_retention.referenced``): a video (an
+  image scene, a backdrop, what a ready render drew), a saved presentation or
+  report, an open work item, a workset item, an active shared state;
 - a recording or AI shot a video's timeline names, one marked "Keep its
   media", one a repair is made from, one not ready (recording, failed: the
   regular sweep's grace handles those);
@@ -94,11 +95,11 @@ async def _sizes(db: AsyncSession, file_ids: Iterable[object]) -> tuple[int, int
 
 
 async def _agent_check(db: AsyncSession, before: datetime, *, dry_run: bool, limit: int) -> dict[str, Any]:
-    """Check files made before *before* that no video uses, oldest first, at most *limit*."""
+    """Check files made before *before* that no live object names, oldest first, at most *limit*."""
     from app.llm.base import AGENT_CHECK_FILE_SOURCE
     from app.models.file_attachment import FileAttachment
     from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
-    from app.services.video_studio.retention import files_in_use
+    from app.services.file_retention import referenced
 
     tally = {"count": 0, "bytes": 0, "kept_in_use": 0, "objects_left": 0, "more": False}
     after: tuple[datetime, uuid.UUID] | None = None
@@ -114,7 +115,7 @@ async def _agent_check(db: AsyncSession, before: datetime, *, dry_run: bool, lim
         if not rows:
             break
         after = (rows[-1][1], rows[-1][0])
-        used = await files_in_use(db, [row[0] for row in rows])
+        used = await referenced(db, [row[0] for row in rows])
         tally["kept_in_use"] += len(used)
         wanted = [row for row in rows if str(row[0]) not in used]
         tally["count"] += len(wanted)

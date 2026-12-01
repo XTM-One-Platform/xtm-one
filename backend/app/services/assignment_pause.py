@@ -527,6 +527,11 @@ async def resume_assignment(
         request=request,
         extra={"note": note} if note else None,
     )
+    # An answer recorded while nothing of this agent could apply it is applied now (#3127),
+    # once the resume commits: Enable fleet, Resume, the toggle all pass here.
+    from app.services.work_item_answer_consumers import schedule_replay_after_commit
+
+    schedule_replay_after_commit(db, assignment)
 
 
 def _transition_details(

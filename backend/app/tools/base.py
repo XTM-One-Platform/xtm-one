@@ -2469,10 +2469,31 @@ def _capture_ingested(file_ref: object) -> None:
         captured.append(file_ref)
 
 
+class IngestCapture(list):
+    """The files a ``to_workspace_path`` call brought in, and the stored rows it created.
+
+    :attr:`stored_ids` names the conversation files the call itself stored
+    (a new ``FileAttachment`` row, never one it reused): once the content is
+    in the workspace they are a copy nobody asked for, and the sink deletes
+    them (#3168).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stored_ids: set[str] = set()
+
+
+def note_ingest_stored(file_id: object) -> None:
+    """Record that the running ``to_workspace_path`` call stored the conversation file *file_id*."""
+    captured = _ingest_capture.get()
+    if isinstance(captured, IngestCapture) and file_id:
+        captured.stored_ids.add(str(file_id).removeprefix("file-"))
+
+
 @contextmanager
 def capturing_ingest() -> Iterator[list]:
     """Collect, for the body, every file a tool brings into the turn (fetched or produced)."""
-    captured: list = []
+    captured: list = IngestCapture()
     token = _ingest_capture.set(captured)
     try:
         yield captured

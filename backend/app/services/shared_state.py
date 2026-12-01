@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -170,15 +171,28 @@ _HIDDEN_KEY = (
 )
 
 
-async def _key_held_out_of_sight(db, uid: uuid.UUID | None, key: str) -> bool:
-    """Whether the user scope's unique ``(user_id, key)`` slot is taken by an
-    entry the agent's lookup could not reach (its owner agent keeps it out)."""
-    if uid is None:
+async def _key_held_out_of_sight(
+    db: AsyncSession, uid: uuid.UUID | None, key: str, owner_agent_id: uuid.UUID | None = None
+) -> bool:
+    """Whether a unique slot of *key* is taken by an entry the agent's lookup
+    could not reach (its owner agent keeps it out): the user scope's
+    ``(user_id, key)`` or the company-managed ``(owner_agent_id, key)``."""
+    slots = []
+    if uid is not None:
+        slots.append(SharedState.user_id == uid)
+    if owner_agent_id is not None:
+        slots.append(
+            and_(
+                SharedState.is_company_managed.is_(True),
+                SharedState.owner_agent_id == owner_agent_id,
+            )
+        )
+    if not slots:
         return False
     return (
         await db.execute(
             select(SharedState.id).where(
-                SharedState.user_id == uid,
+                or_(*slots),
                 SharedState.key == key,
                 SharedState.workspace_id.is_(None),
             )
@@ -318,7 +332,7 @@ def size_warning(value: object) -> str | None:
     )
 
 
-def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
+def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
     """Drop the oldest items an archive already held until *value* fits the hard limit.
 
     Used on an archive write, so an archive never outgrows the limit. Every
@@ -330,8 +344,10 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
     the caller asked to keep). Answers the count dropped; raises ``ValueError``
     when the archive cannot fit without dropping what this write archives, so
     the archive write, and the write of the source behind it, are refused.
+    *evicted*, when given, receives every item dropped (#2859), so the caller
+    can refuse the eviction or report it.
     """
-    trimmed = _trim_archive_lists(value, appended)
+    trimmed = _trim_archive_lists(value, appended, evicted)
     hard = settings.shared_state_value_hard_limit_chars
     if not hard or hard <= 0:
         return trimmed
@@ -348,11 +364,19 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
             candidates.append((stamp if isinstance(stamp, str) else "", name, index))
     candidates.sort()
     cut: dict[str, set[int]] = {}
-    for _stamp, name, index in candidates:
-        if excess <= 0:
+    position = 0
+    while True:
+        # Each drop is estimated as the item and its ", " separator; the drop
+        # that empties a list saves no separator, so the size is measured again
+        # after each pass and the next oldest items go until it really fits (#3342).
+        while excess > 0 and position < len(candidates):
+            _stamp, name, index = candidates[position]
+            position += 1
+            excess -= value_size(value[name][index]) + 2
+            cut.setdefault(name, set()).add(index)
+        excess = value_size(_without_indexes(value, cut)) - hard
+        if excess <= 0 or position >= len(candidates):
             break
-        excess -= value_size(value[name][index]) + 2
-        cut.setdefault(name, set()).add(index)
     if excess > 0:
         raise ValueError(
             "the archive cannot hold these items under the hard limit of "
@@ -360,15 +384,26 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
             "nothing was written: archive fewer items per write, or to a new archive key"
         )
     for name, indexes in cut.items():
+        if evicted is not None:
+            evicted.extend(item for i, item in enumerate(value[name]) if i in indexes)
         value[name] = [item for i, item in enumerate(value[name]) if i not in indexes]
     return trimmed + sum(len(indexes) for indexes in cut.values())
 
 
-def _trim_archive_lists(value: dict[str, object], appended: dict[str, int]) -> int:
+def _without_indexes(value: dict[str, Any], cut: dict[str, set[int]]) -> dict[str, Any]:
+    """*value* with the items at the *cut* indexes of each list left out, key order kept."""
+    return {
+        name: [item for i, item in enumerate(items) if i not in cut[name]] if name in cut else items
+        for name, items in value.items()
+    }
+
+
+def _trim_archive_lists(value: dict[str, object], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
     """Drop the oldest items of each archive list past ``shared_state_list_max_items``.
 
     An archive is bounded in items as well as in size (#11696): the items this
-    write archives are kept, the oldest ones before them go first.
+    write archives are kept, the oldest ones before them go first. *evicted*,
+    when given, receives the items dropped (#2859).
     """
     cap = settings.shared_state_list_max_items
     if not cap or cap <= 0:
@@ -379,8 +414,39 @@ def _trim_archive_lists(value: dict[str, object], appended: dict[str, int]) -> i
             continue
         keep = max(cap, min(len(items), appended.get(name, 0)))
         dropped += len(items) - keep
+        if evicted is not None:
+            evicted.extend(items[: len(items) - keep])
         value[name] = items[len(items) - keep :]
     return dropped
+
+
+def archive_eviction_refusal(size: int, evicted: Sequence[Any]) -> str:
+    """The refusal of an archive write that would evict what the archive already holds (#2859)."""
+    chars = sum(value_size(item) for item in evicted)
+    return (
+        f"the archive holds {size} characters; fitting this write under its caps "
+        f"(hard limit {settings.shared_state_value_hard_limit_chars} characters, "
+        f"{settings.shared_state_list_max_items} items per list) would evict its "
+        f"{len(evicted)} oldest item(s) ({chars} characters); nothing was written and the "
+        "source is untouched: archive to a new archive_key, or pass archive_evict=true to "
+        "accept the loss"
+    )
+
+
+def archive_eviction_note(evicted: Sequence[Any]) -> str:
+    """The archive's note naming each item an accepted eviction dropped (#2859)."""
+    parts = []
+    for item in evicted:
+        if isinstance(item, dict):
+            source = item.get("source_key") or "-"
+            at = item.get("archived_at") or item.get(ARCHIVE_STAMP) or "-"
+        else:
+            source, at = "-", "-"
+        parts.append(f"{source} {at} {value_size(item)} chars")
+    chars = sum(value_size(item) for item in evicted)
+    return (
+        f"evicted {len(evicted)} oldest item(s) ({chars} characters) to fit, archive_evict accepted: {'; '.join(parts)}"
+    )
 
 
 def compact_value(value: dict[str, object]) -> tuple[dict[str, object], int]:
@@ -2495,6 +2561,7 @@ async def upsert_state(
     archive_fit: bool = False,
     path_appends: Sequence[tuple[Sequence[str], list[Any]]] | None = None,
     unset_guard_chars: int | None = None,
+    archive_evict: bool = False,
 ) -> dict:
     """Create or update the shared-state entry for ``key`` (idempotent).
 
@@ -2515,6 +2582,13 @@ async def upsert_state(
     ``archive_dropped``. ``archive_fit`` marks that archive write: an archive
     at its cap drops its oldest entries, the rolled ones included, instead of
     refusing (:func:`fit_archive`).
+
+    Archive evictions (#2859): an explicit archive write (``archive`` without
+    ``archive_fit``) that would drop items the archive already holds, to fit
+    the hard limit or the list cap, is refused (:func:`archive_eviction_refusal`,
+    nothing written) unless ``archive_evict``; an accepted eviction is counted
+    in ``archive_trimmed`` and ``archive_trimmed_chars`` and named in the
+    archive's notes log (:func:`archive_eviction_note`).
 
     Lifecycle (#11696): ``lease`` marks the entry a lease (default: an entry
     CREATED by ``hold="take"`` is one); a lease entry is resolved when its
@@ -2623,6 +2697,8 @@ async def upsert_state(
             for name, items in append.items()
         }
     archive_trimmed: list[int] = []
+    # What an archive write evicted from the archive, and its note (#2859).
+    archive_evicted: list[Any] = []
     policy_set = None if retention is None else retention_shape(retention)
     if policy_set and policy_set.get("archive_key") == key:
         raise ValueError("retention archive_key must name another key than the entry's own")
@@ -2812,6 +2888,7 @@ async def upsert_state(
             if unset_value is not None:
                 new_value = unset_value
         archive_trimmed.clear()
+        archive_evicted.clear()
         rolled_out.clear()
         held_open.clear()
         spilled_out.clear()
@@ -2839,11 +2916,12 @@ async def upsert_state(
         if new_value is not None:
             if archive and append:
                 appended_counts = {name: len(items) for name, items in append.items()}
-                archive_trimmed.append(
-                    fit_archive(new_value, appended_counts)
-                    if archive_fit
-                    else _trim_to_hard_limit(new_value, appended_counts)
-                )
+                if archive_fit:
+                    archive_trimmed.append(fit_archive(new_value, appended_counts))
+                else:
+                    archive_trimmed.append(_trim_to_hard_limit(new_value, appended_counts, archive_evicted))
+                    if archive_evicted and not archive_evict:
+                        raise ValueError(archive_eviction_refusal(value_size(state.value), archive_evicted))
             refusal = size_limit_refusal(
                 value_size(state.value),
                 new_value,
@@ -2894,7 +2972,11 @@ async def upsert_state(
                 hold_notes.append("lease released: entry resolved")
         entries = [
             {"at": now.isoformat(), "agent_id": acting_agent_id or None, "note": text[:2000]}
-            for text in (*hold_notes, *([note] if note else []))
+            for text in (
+                *hold_notes,
+                *([note] if note else []),
+                *([archive_eviction_note(archive_evicted)] if archive_evicted else []),
+            )
         ]
         if entries:
             log = list(state.notes or [])
@@ -2954,6 +3036,8 @@ async def upsert_state(
             out["size_warning"] = warning
         if archive_trimmed and archive_trimmed[0]:
             out["archive_trimmed"] = archive_trimmed[0]
+        if archive_evicted:
+            out["archive_trimmed_chars"] = sum(value_size(item) for item in archive_evicted)
         out.update(rolled_answer)
         out.update(spilled_answer)
         out.update(overflow_answer)
@@ -3212,14 +3296,17 @@ async def upsert_state(
             try:
                 await db.commit()
             except IntegrityError:
-                # A concurrent first-touch won the unique constraint - reload
-                # and apply our changes as an update instead.
+                # A concurrent first-touch won a unique index - the per-user
+                # one, or for a company-managed entry the per-owner-agent one
+                # whoever its creator - reload and apply our changes as an
+                # update of the winning row instead.
+                tried_owner = state.owner_agent_id if is_company_managed else None
                 await db.rollback()
                 state = (
                     await db.execute(_visible_state_query(uid, key, readable, writer))
                 ).scalars().first()
                 if state is None:
-                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key):
+                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key, tried_owner):
                         raise CompanyManagedKeyHiddenError(_HIDDEN_KEY) from None
                     raise
                 _refuse_scope_switch(state)
@@ -3373,7 +3460,7 @@ async def resolve_state_by_id(
 
 
 async def release_ended_run_holds(
-    *, limit: int = 500, run_ids: Sequence | None = None
+    *, limit: int = 500, run_ids: Sequence[Any] | None = None, deadline: float | None = None
 ) -> int:
     """Release every shared-state hold whose holding run has ended.
 
@@ -3387,6 +3474,8 @@ async def release_ended_run_holds(
     still not alive), so an entry taken over between the read and the write is
     never touched. A system write: it runs with no writer. *run_ids* scopes the
     sweep to those holders; an empty or unreadable list releases nothing.
+    *deadline* (a ``time.monotonic()`` instant) bounds the pass (#2582): past
+    it the released entries are committed and the rest waits for the next pass.
     Returns how many entries were released.
     """
     from sqlalchemy import update
@@ -3416,6 +3505,9 @@ async def release_ended_run_holds(
             return 0
         holders = await holding_runs(db, [row[1] for row in rows])
         for state_id, run_id, notes, is_lease in (tuple(row) + (None,) * (4 - len(row)) for row in rows):
+            if deadline is not None and time.monotonic() > deadline:
+                logger.info("Shared-state hold release stopped at its time budget: the rest waits for the next pass")
+                break
             holder = holders.get(run_id)
             if holder is not None and holder.alive:  # came back between the reads
                 continue

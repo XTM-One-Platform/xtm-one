@@ -623,6 +623,7 @@ ee:
   - frontend/src/pages/settings/scanned-tools.ts
   - frontend/src/pages/xtm-one/ModelConfigWarnings.tsx
   - frontend/src/pages/xtm-one/ctem/BriefingCard.tsx
+  - frontend/src/pages/xtm-one/ctem/briefing-source*.ts  # the briefing finding source label (#3039)
   - frontend/src/types/traces.ts
   # By precaution (EE can still become CE, never the other way): the channel bots agents
   # speak through, and the post-processing of what an agent sends.
@@ -665,6 +666,7 @@ ee:
   - frontend/src/pages/settings/PronunciationLexiconSection.tsx
   - frontend/src/pages/settings/RenderRetentionSection.tsx
   - frontend/src/pages/settings/MusicGenerationSection.tsx
+  - frontend/src/pages/settings/MediaFallbackField.tsx
   - frontend/src/pages/settings/AgentRunsSettings.tsx
   - frontend/src/pages/settings/WorkspaceKnowledgeSettingsCard.tsx
   - frontend/src/pages/xtm-one/ExposureBriefing.tsx
@@ -760,12 +762,14 @@ ce:
   - frontend/src/components/dashboard-grid
   - frontend/src/components/groups
   - frontend/src/components/integrations
+  - frontend/src/components/module-run-as
   - frontend/src/components/ui/charts
   - frontend/src/components/users
   - frontend/src/dev
   - frontend/src/i18n
   - frontend/src/lib/commands
   - frontend/src/pages/dashboard
+  - frontend/src/pages/integration-detail/abliteration
   - frontend/src/pages/integration-detail/lmstudio
   - frontend/src/pages/integration-detail/opencrq
   - frontend/src/pages/integration-detail/openrouter

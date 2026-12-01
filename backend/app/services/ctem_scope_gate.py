@@ -35,7 +35,17 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from app.services.ctem_primary_assets import PrimaryAssetIndex, contains_word, link_basis
+from app.services.ctem_primary_assets import (
+    PrimaryAssetIndex,
+    contains_word,
+    is_family_word,
+    is_generic_word,
+    is_url_like,
+    link_basis,
+    match_kind,
+    one_word_in_title,
+    reference_names,
+)
 from app.services.organization_context import (
     PROFILE_ASSET_CAP,
     AssetEntry,
@@ -71,6 +81,24 @@ PROVING_VERDICTS: frozenset[str] = frozenset({"exposed", "exploitable", "proven"
 PROVING_PATHS: frozenset[str] = frozenset({"proven_exploitable", "mitigation_regression"})
 #: The criticality a risk scenario gives an asset it holds when OpenCRQ names none.
 SCENARIO_DEFAULT_CRITICALITY = "high"
+#: #2542: how an OpenCTI software read of the gate went (``reconcile.cve_lookup`` / ``threat_lookup``).
+#: ``read``: it answered. ``not needed``: the evidence resolved the subject, nothing was read.
+#: ``not applicable``: the signal names no CVE (no OpenCTI threat id). ``not read``: needed, not taken
+#: by this pass. Any other value is why OpenCTI could not answer (``ctem_cve_software.LOOKUP_*``).
+LOOKUP_READ = "read"
+LOOKUP_NOT_NEEDED = "not needed"
+LOOKUP_NOT_APPLICABLE = "not applicable"
+LOOKUP_NOT_READ = "not read"
+#: The lookups that settle a decision; any other one leaves it incomplete (#2542).
+LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE})
+#: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
+#: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
+#: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
+VERSION_RULE = 3044
+#: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
+THREAT_STIX_TYPES: frozenset[str] = frozenset(
+    {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
+)
 
 _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 
@@ -92,11 +120,60 @@ class SignalFacts:
     cve_software: tuple[str, ...] = ()
     #: #2171: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     cve_lookup: str = ""
+    #: #2523: the software (name or CPE) OpenCTI says a threat subject targets or uses, read by the
+    #: store with the recorder's own access when the evidence alone does not resolve the threat.
+    threat_software: tuple[str, ...] = ()
+    #: #2523: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    threat_lookup: str = ""
+    #: #2631: the CVSS, EPSS and KEV OpenCTI holds on the vulnerabilities the signal names, read by the
+    #: store when the policy sets a score minimum and the evidence carries no score.
+    cve_cvss: float | None = None
+    cve_epss: float | None = None
+    cve_kev: bool = False
+    #: #2966: where ``cve_cvss`` and ``cve_epss`` were read: ``"opencti"`` (also when empty) or ``"opencrq"``,
+    #: the recorder's OpenCRQ CVE knowledge base read for a score OpenCTI does not hold.
+    cve_cvss_source: str = ""
+    cve_epss_source: str = ""
+    #: #2631: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    score_lookup: str = ""
+    #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    opencrq_score_lookup: str = ""
+    #: #2829: the fixed versions OpenCTI holds on the signal's CVEs (one per release branch), read by the
+    #: store when the evidence names none and a CVE reached inventory software with no version proven.
+    cve_fixes: tuple[str, ...] = ()
+    #: #2829: where they came from: ``opencti_remediates`` or ``course_of_action`` (``""`` when none).
+    cve_fix_source: str = ""
+    #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
+    fix_lookup: str = ""
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
 ASSET_EVIDENCE_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "urls", "ips")
+#: #2701: ``reconcile.scope`` of a signal whose evidence names its assets: those assets are the whole reach.
+EVIDENCE_ASSETS_SCOPE = "evidence_assets"
+#: #2890: the most unmatched evidence assets a decision record keeps.
+UNMATCHED_ASSETS_CAP = 50
+#: #3162: the related signal ids a decision record keeps, ``related_signals_total`` counting them all.
+RELATED_SIGNALS_KEPT = 10
+#: #3162: the primary asset hops a decision record keeps; ``primary_assets_total`` and
+#: ``primary_asset_totals`` count them all (a decision stays under 5 KB, never one hop per device: a hop is
+#: about 300 bytes, so ten of them, the first of each primary asset among them).
+PRIMARY_ASSET_HOPS_KEPT = 10
 SOFTWARE_EVIDENCE_KEYS: tuple[str, ...] = ("software", "products", "cpe")
+
+
+def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hops a decision record keeps (#3162): the first of each primary asset, then the next ones, in order."""
+    first: dict[str, int] = {}
+    for n, hop in enumerate(hops):
+        first.setdefault(str(hop.get("primary_asset_key")), n)
+    picked = sorted(first.values())[:PRIMARY_ASSET_HOPS_KEPT]
+    taken = set(picked)
+    rest = [n for n in range(len(hops)) if n not in taken]
+    picked = sorted([*picked, *rest[: max(0, PRIMARY_ASSET_HOPS_KEPT - len(picked))]])
+    return [hops[n] for n in picked]
+
+
 READ_EVIDENCE_KEYS: tuple[str, ...] = (
     *ASSET_EVIDENCE_KEYS,
     *SOFTWARE_EVIDENCE_KEYS,
@@ -218,6 +295,64 @@ def _float(value: object) -> float | None:
         return None
 
 
+#: #2631: the evidence keys a score is read from, in order: the gate's own, the OpenCTI listener's
+#: (``x_opencti_`` prefix removed), the GitHub advisory listener's.
+CVSS_EVIDENCE_KEYS: tuple[str, ...] = ("cvss", "cvss_base_score", "cvss_score")
+EPSS_EVIDENCE_KEYS: tuple[str, ...] = ("epss", "epss_score")
+KEV_EVIDENCE_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
+
+
+def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    """The first number *evidence* holds under *keys* (a ``{"score": x}`` object read too)."""
+    for key in keys:
+        value = evidence.get(key)
+        if isinstance(value, dict):
+            value = value.get("score")
+        if isinstance(value, bool):
+            continue
+        number = _float(value)
+        if number is not None:
+            return number
+    return None
+
+
+def _kev(evidence: dict[str, Any]) -> bool:
+    """Whether *evidence* flags the vulnerability in CISA KEV (a ``"true"`` string read too)."""
+    for key in KEV_EVIDENCE_KEYS:
+        value = evidence.get(key)
+        if value is True or (isinstance(value, str) and value.strip().lower() == "true"):
+            return True
+    return False
+
+
+def signal_scores(facts: SignalFacts) -> dict[str, Any]:
+    """#2631: the CVSS, EPSS and KEV of a signal, each with where it was read.
+
+    The evidence first (any key of :data:`CVSS_EVIDENCE_KEYS` / :data:`EPSS_EVIDENCE_KEYS`),
+    then the vulnerability in OpenCTI, then the OpenCRQ CVE knowledge base (``facts.cve_*``,
+    read by the store, #2966); ``None`` when none holds it, never a silent pass.
+    """
+    out: dict[str, Any] = {}
+    for name, keys, remote, source in (
+        ("cvss", CVSS_EVIDENCE_KEYS, facts.cve_cvss, facts.cve_cvss_source),
+        ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
+    ):
+        value = _score(facts.evidence, keys)
+        if value is not None:
+            out[name], out[f"{name}_source"] = value, "evidence"
+        elif remote is not None:
+            out[name], out[f"{name}_source"] = remote, source or "opencti"
+        else:
+            out[name], out[f"{name}_source"] = None, None
+    out["kev"] = _kev(facts.evidence) or facts.cve_kev
+    return out
+
+
+def scores_in_evidence(evidence: dict[str, Any]) -> bool:
+    """#2631: whether *evidence* carries both a CVSS and an EPSS (the store then reads nothing)."""
+    return _score(evidence, CVSS_EVIDENCE_KEYS) is not None and _score(evidence, EPSS_EVIDENCE_KEYS) is not None
+
+
 def _verdict(evidence: dict[str, Any]) -> str:
     return str(evidence.get("verdict") or "").strip().lower()
 
@@ -259,6 +394,16 @@ class Resolution:
     primary_asset_totals: dict[str, dict[str, int]] = field(default_factory=dict)
     #: #1720: the software references the organization's software and shipped products were matched against.
     software_refs: list[str] = field(default_factory=list)
+    #: #2701: ``evidence_assets`` when the evidence names the assets: the reach is those assets alone,
+    #: the software only labels and version-checks them; ``""`` when the software sets the reach.
+    scope: str = ""
+    #: #2777: the profile assets joined only because their product list names a typed software row:
+    #: they say the product is present, never that an affected version runs.
+    product_assets: list[str] = field(default_factory=list)
+    #: #2890: the asset values the evidence names that match no profile asset, asset group, primary asset
+    #: or inventory asset, each once by its stable key, in the evidence's own spelling. They are a fact
+    #: about exposure (a source sees a host the inventory lacks), never a match, so they never resolve.
+    unmatched_assets: list[str] = field(default_factory=list)
 
     @property
     def resolved(self) -> bool:
@@ -303,15 +448,155 @@ def host_owned_domain(profile: OrganizationProfile, ref: str) -> str:
     return _under_owned(profile, host)
 
 
-def _product_matches(product: str, ref: str) -> bool:
-    """A software product named in a software reference (a name, or a CPE's product part)."""
+def _product_matches(product: str, ref: str, *, profile_row: bool = True) -> bool:
+    """A software product named in a software reference (a name, or a CPE's product part).
+
+    #2628: a bare OS or vendor family (``Windows``, ``Linux``) names only itself, never
+    ``Windows Server`` or ``Linux Kernel``; #2685: nor does a bare generic word (``Client``).
+    #2777: the one-word rule (``one_word_names_reference``) applies to profile software rows
+    only; a shipped product and its vendor (``shipped_match``) pass ``profile_row=False``.
+    """
     p, r = product.strip().lower(), ref.strip().lower()
     if not p or not r:
         return False
+    # #2711: a compound package name or long title names a profile product only by its full name,
+    # else ``Mail`` (a profile product) would join the references through ``mail-mcp-bridge``.
+    named = reference_names(product, ref)
+    if named is not None:
+        return named
     if r.startswith("cpe:"):
         parts = r.split(":")
-        r = parts[4] if len(parts) > 4 else r
+        # #2777: a CPE's product part joins its words with ``_``: ``unified_communications_manager``
+        # is named by the profile row ``Unified Communications Manager``.
+        r = (parts[4] if len(parts) > 4 else r).replace("_", " ")
+        p = p.replace("_", " ")
+    if (is_family_word(p) or is_generic_word(p)) and p != r.replace("_", " "):
+        return False
+    # #2679: a URL or host name label (a web-app shortcut row) names only itself.
+    if p != r and (is_url_like(p) or is_url_like(r)):
+        return False
+    if profile_row and not ref.strip().lower().startswith("cpe:") and not one_word_names_reference(p, ref):
+        return False
     return contains_word(p, r)
+
+
+def one_word_names_reference(product: str, ref: str) -> bool:
+    """Whether a one-word profile *product* may name the multi-word reference *ref* (#2777 point 5).
+
+    One word never names a product of two words or more by being one of them: ``unified`` (an npm
+    package) is not ``Unified Communications Manager``. It names *ref* only as its whole name, or as
+    the product word after the vendor of a two-word name (``Firefox`` in ``Mozilla Firefox``). A
+    product of several words, or a reference of one name word (versions left out), keeps the
+    whole-word rule.
+    """
+    words = [w for w in _TOKEN_WORDS.findall(product.strip().lower()) if w]
+    if len(words) != 1:
+        return True
+    # Name words split on spaces: a joined token (``nginx_plus``) stays one word and the whole-word rule.
+    named = ["".join(_TOKEN_WORDS.findall(w)) for w in _name_words_of(ref)]
+    named = [w for w in named if w and not w.isdigit()]
+    if len(named) < 2:
+        return True
+    return len(named) == 2 and named[-1] == words[0]
+
+
+#: #2777: the word tokens of a profile product name.
+_TOKEN_WORDS = re.compile(r"[a-z0-9]+")
+
+
+def _name_words_of(ref: str) -> tuple[str, ...]:
+    from app.services.ctem_primary_assets import _name_tokens
+
+    return _name_tokens(str(ref or ""))
+
+
+#: #2628: the paths whose subject is a vulnerability on software the organization may run.
+VERSION_PATHS: frozenset[str] = frozenset({"new_vulnerability"})
+#: #2780: the paths whose subject is a threat matched to the inventory by its software names.
+THREAT_PATHS: frozenset[str] = frozenset({"relevant_threat"})
+
+
+def name_only_hop(hop: dict[str, Any]) -> bool:
+    """Whether an inventory hop rests on a software name alone (#2780): no version verified, no CPE,
+    no vendor and product. A possible exposure that sets no criticality on a threat path."""
+    return not hop.get("version_verified") and bool(hop.get("reference")) and hop.get("match") == "name"
+
+
+def threat_profile_match(product: str, ref: str) -> bool:
+    """Whether software *ref* a threat names is the typed profile *product*, beyond one shared word (#2780).
+
+    The product's full name, a CPE, or a reference whose vendor and product words are the product's:
+    ``express`` (a profile npm row) is not ``Express 7 0`` (a hardware family), and a profile product
+    met only by one word never widens the reach of the threat as a new reference.
+    """
+    if " ".join(product.split()).casefold() == " ".join(ref.split()).casefold():
+        return True
+    if not _product_matches(product, ref) or one_word_in_title(product, ref):
+        return False
+    return match_kind(ref, product) != "name"
+
+
+def version_not_verified(facts: SignalFacts, resolution: Resolution) -> int:
+    """How many inventory assets an unproven CVE match reached, 0 when the match is proven (#2628).
+
+    A ``new_vulnerability`` signal resolved only through the inventory software index
+    (no asset key, no typed software row, no shipped product or repository, no proof)
+    names a product family at most: when no reached asset reports the product from an
+    installed row with a version, nobody verified the running version, so it goes to
+    ``to_validate``. A versioned installed row, a typed software row, an asset or
+    repository the signal names, or a proving verdict keeps today's path to a case.
+    """
+    if not version_unverified_reach(facts, resolution):
+        return 0
+    if _verdict(facts.evidence) in PROVING_VERDICTS:
+        return 0
+    return max(1, sum(int(row.get("assets") or 0) for row in resolution.primary_asset_totals.values()))
+
+
+def name_only_reach(resolution: Resolution, *, typed_products: bool = True) -> bool:
+    """Whether *resolution* reached the organization by a software name alone (#2628, #2685).
+
+    Only inventory software chains, each naming the software it matched, none from an
+    installed row that reports a version, and no asset key, typed software row (a bare
+    family excepted), repository or domain: nobody verified the organization runs it.
+    *typed_products* False (#2777) reads a typed software row, and the profile assets it
+    joined, as presence only: the hops' ``version_verified`` flags decide.
+    """
+    if not resolution.primary_assets:
+        return False
+    named_assets = (
+        resolution.assets
+        if typed_products
+        else [a for a in resolution.assets if a.name not in resolution.product_assets]
+    )
+    # A typed software row that is a bare family (``Windows``) proves no product either.
+    if (
+        named_assets
+        or resolution.groups
+        or resolution.named_primary_assets
+        or (typed_products and any(not is_family_word(p) for p in resolution.products))
+        or resolution.repositories
+        or resolution.domains
+        or resolution.hosted_domains
+    ):
+        return False
+    hits = resolution.primary_assets
+    if not all(str(hit.get("software") or "") for hit in hits):
+        return False
+    return not any(hit.get("version_verified") for hit in hits)
+
+
+def version_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether a CVE reached the organization with no running version proven (#2628, #2777).
+
+    A name-only reach, or on a ``new_vulnerability`` signal a reach through typed software
+    rows whose hops are none ``version_verified``: a typed row proves the product is present,
+    not that an affected version runs. An asset, group, primary asset, repository or domain
+    the subject or its evidence names keeps today's path.
+    """
+    if facts.trigger_path not in VERSION_PATHS:
+        return False
+    return name_only_reach(resolution) or name_only_reach(resolution, typed_products=False)
 
 
 def _cpe_vendor_product(ref: str) -> tuple[str, str] | None:
@@ -351,9 +636,9 @@ def shipped_match(entry: ShippedProduct, ref: str) -> str:
         return "product" if product_ok and (not entry.vendor or named[0] == _cpe_token(entry.vendor)) else ""
     if text.lower() == entry.product.lower():
         return "product"
-    if not _product_matches(entry.product, text):
+    if not _product_matches(entry.product, text, profile_row=False):
         return ""
-    return "product" if entry.vendor and _product_matches(entry.vendor, text) else ""
+    return "product" if entry.vendor and _product_matches(entry.vendor, text, profile_row=False) else ""
 
 
 #: #1720: the relationships of a threat that name the software it reaches (OpenCTI ``targets``,
@@ -409,6 +694,58 @@ def runs_in_profile(profile: OrganizationProfile, name: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def evidence_fixed_version(evidence: dict[str, Any]) -> str | None:
+    """The fixed version a signal's evidence carries (its own, else its case fix's), ``None`` when unknown (#2747)."""
+    fix = evidence.get("case_fix")
+    for value in (evidence.get("fixed_version"), fix.get("fixed_version") if isinstance(fix, dict) else None):
+        text = str(value or "").strip()
+        if text:
+            return text[:100]
+    return None
+
+
+def evidence_branch_fixes(evidence: dict[str, Any]) -> list[str]:
+    """Every fixed version the evidence names, one per release branch when OpenCTI knows several (#2777).
+
+    Read from ``fixed_versions`` (a list, or a mapping by platform or branch) of the evidence and
+    of its case fix, after the single ``fixed_version``; ``[]`` when none is known.
+    """
+    found: list[str] = []
+    fix = evidence.get("case_fix")
+    for holder in (evidence, fix if isinstance(fix, dict) else {}):
+        many = holder.get("fixed_versions")
+        values = many.values() if isinstance(many, dict) else many if isinstance(many, (list, tuple)) else ()
+        for value in (holder.get("fixed_version"), *values):
+            text = str(value or "").strip()[:100]
+            if text and text not in found:
+                found.append(text)
+    return found
+
+
+#: #2829: ``reconcile.fixed_version_source`` values: the evidence, OpenCTI's ``remediates`` Software,
+#: a Course of Action naming a version, or nothing known.
+FIX_SOURCE_EVIDENCE = "evidence"
+FIX_SOURCE_REMEDIATES = "opencti_remediates"
+FIX_SOURCE_COURSE_OF_ACTION = "course_of_action"
+FIX_SOURCE_NONE = "none"
+
+
+def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
+    """#2829: the fixed versions the gate checks a versionless reference on, and where they came from (pure).
+
+    The evidence's own (:func:`evidence_branch_fixes`) first; else the ones the store read from
+    OpenCTI (``remediates`` Software, else a Course of Action); else ``([], "none")``, and a
+    versionless reference stays unverified (#2747).
+    """
+    found = evidence_branch_fixes(facts.evidence)
+    if found:
+        return found, FIX_SOURCE_EVIDENCE
+    read = [v for v in dict.fromkeys(str(f).strip()[:100] for f in facts.cve_fixes) if v]
+    if read and facts.cve_fix_source in {FIX_SOURCE_REMEDIATES, FIX_SOURCE_COURSE_OF_ACTION}:
+        return read, facts.cve_fix_source
+    return [], FIX_SOURCE_NONE
+
+
 def resolve(
     profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None = None
 ) -> Resolution:
@@ -419,22 +756,37 @@ def resolve(
     they or their groups support.
     """
     out = Resolution()
+    evidence_keys = {k for k in (stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)) if k}
     keys = [stable_key(facts.subject_ref), stable_key(facts.source_external_id)]
     keys += [stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)]
     keys = [k for k in dict.fromkeys(keys) if k]
     out.keys = keys
     wanted = set(keys)
+    # #2701: whether an asset, group or primary asset was named by the evidence itself (not the subject).
+    narrow = False
     for asset in profile.assets_exposure:
-        if {stable_key(asset.name), stable_key(asset.external_id)} & wanted - {""}:
+        names = {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""}
+        if names & wanted:
             out.assets.append(asset)
+            narrow = narrow or bool(names & evidence_keys)
     for group in profile.asset_groups:
-        if {stable_key(group.name), stable_key(group.external_id)} & wanted - {""}:
+        names = {stable_key(group.name), stable_key(group.external_id)} - {""}
+        if names & wanted:
             out.groups.append(group.name)
+            narrow = narrow or bool(names & evidence_keys)
     # CTEM-29: the primary assets a tracked organization's services support, named in the evidence.
     named = {n.strip().lower() for n in _evidence_list(facts.evidence, "primary_assets")}
     for pa in profile.primary_assets:
-        if {stable_key(pa.name), stable_key(pa.opencrq_asset_id)} & wanted - {""} or pa.name.lower() in named:
+        names = {stable_key(pa.name), stable_key(pa.opencrq_asset_id)} - {""}
+        if names & wanted or pa.name.lower() in named:
             out.named_primary_assets.append(pa.name)
+            narrow = narrow or bool(names & evidence_keys) or pa.name.lower() in named
+    if not narrow and evidence_keys and primary_assets is not None:
+        # An inventory asset the profile's capped list does not hold still names the reach.
+        narrow = any(evidence_keys & r.keys for r in primary_assets.reachers)
+    out.unmatched_assets = _unmatched_evidence_assets(profile, facts, primary_assets)
+    if narrow:
+        out.scope = EVIDENCE_ASSETS_SCOPE
     if facts.subject_kind == "identity":
         owned = owned_domain_of(profile, facts.subject_ref)
         if owned:
@@ -450,25 +802,70 @@ def resolve(
         software += threat_software(facts.evidence)
     # #2171: the software OpenCTI says has the CVEs the signal names.
     software += [s for s in facts.cve_software if str(s or "").strip()]
+    # #2523: the software OpenCTI says the threat targets or uses.
+    software += [s for s in facts.threat_software if str(s or "").strip()]
     software = list(dict.fromkeys(software))
     out.software_refs = software
+    # #2780: on a threat path a profile product is resolved by more than one shared word.
+    matches = threat_profile_match if facts.trigger_path in THREAT_PATHS else _product_matches
     for entry in profile.software:
-        if any(
-            _product_matches(entry.product, ref) or (entry.cpe and entry.cpe.lower() == ref.lower()) for ref in software
-        ):
+        if any(matches(entry.product, ref) or (entry.cpe and entry.cpe.lower() == ref.lower()) for ref in software):
             out.products.append(entry.product)
-    _resolve_shipped(profile, software, out)
-    _resolve_repositories(profile, software, out)
+    if not narrow:
+        # #2701: named assets are the whole reach; the software adds no repository of its own.
+        _resolve_shipped(profile, software, out)
+        _resolve_repositories(profile, software, out)
     if primary_assets is not None:
         refs = list(dict.fromkeys([*software, *out.products]))
-        out.primary_assets = primary_assets.reach(refs, keys)
-        out.primary_asset_totals = primary_assets.totals(refs, keys)
-    if out.products:
+        # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
+        # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
+        by_word = facts.trigger_path not in THREAT_PATHS
+        out.primary_assets = primary_assets.reach(
+            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None, titles_by_word=by_word
+        )
+        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow, titles_by_word=by_word)
+    if out.products and not narrow:
         names = {p.lower() for p in out.products}
         for asset in profile.assets_exposure:
             if asset not in out.assets and names & {t.lower() for t in asset.products}:
                 out.assets.append(asset)
+                out.product_assets.append(asset.name)
     return out
+
+
+def unmatched_assets_skipped(profile: OrganizationProfile) -> bool:
+    """#2890 review: whether the profile's asset list is too short to call an evidence host absent."""
+    return len(profile.assets_exposure) >= PROFILE_ASSET_CAP
+
+
+def _unmatched_evidence_assets(
+    profile: OrganizationProfile, facts: SignalFacts, primary_assets: PrimaryAssetIndex | None
+) -> list[str]:
+    """#2890: the evidence asset values no profile asset, group, primary asset or inventory asset names.
+
+    Each once by :func:`stable_key` (``ghost-1`` and ``GHOST-1`` are one host), in the first spelling
+    the evidence gives; the subject reference and the source id are never part of it. Empty when the
+    profile's asset list is cut at its model cap: an inventory host past the cap and linked to no primary
+    asset is in none of the sets read here, so absence cannot be told (``unmatched_assets_skipped``).
+    """
+    if unmatched_assets_skipped(profile):
+        return []
+    known: set[str] = set()
+    for asset in profile.assets_exposure:
+        known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
+    for group in profile.asset_groups:
+        known |= {stable_key(group.name), stable_key(group.external_id)}
+    for pa in profile.primary_assets:
+        known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
+    if primary_assets is not None:
+        for reacher in primary_assets.reachers:
+            known |= reacher.keys
+    out: dict[str, str] = {}
+    for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
+        key = stable_key(value)
+        if key and key not in known:
+            out.setdefault(key, value)
+    return list(out.values())
 
 
 def _resolve_shipped(profile: OrganizationProfile, software: list[str], out: Resolution) -> None:
@@ -536,13 +933,20 @@ def _resolve_repositories(profile: OrganizationProfile, software: list[str], out
             out.assets.append(asset)
 
 
-def _confidence(facts: SignalFacts, related: list[RelatedSignal]) -> tuple[str, list[str], bool]:
+def _confidence(
+    facts: SignalFacts, related: list[RelatedSignal], *, name_only: bool = False
+) -> tuple[str, list[str], bool]:
+    """``(confidence, lenses, proven)`` of a signal.
+
+    #2685: KEV proves exploitation in the wild, not that the organization runs the product:
+    a KEV CVE reached by a software name alone, or not reached (*name_only*), is not proven by its KEV flag.
+    """
     lenses = sorted({facts.lens, *(r.lens for r in related if r.verdict not in CONTRADICTING_VERDICTS)})
     proven = (
         facts.trigger_path in PROVING_PATHS
         or _verdict(facts.evidence) in PROVING_VERDICTS
         or any(r.verdict in PROVING_VERDICTS for r in related)
-        or bool(facts.evidence.get("kev"))
+        or (not name_only and (_kev(facts.evidence) or facts.cve_kev))
     )
     if proven or len(lenses) >= 3:
         return "high", lenses, proven
@@ -552,14 +956,25 @@ def _confidence(facts: SignalFacts, related: list[RelatedSignal]) -> tuple[str, 
 # ── scope gate ─────────────────────────────────────────────────────────
 
 
-def _primary_assets_of(profile: OrganizationProfile, resolution: Resolution) -> list[tuple[str, str]]:
-    """``(name, criticality)`` of the primary assets the resolved assets and groups run."""
+def _primary_assets_of(
+    profile: OrganizationProfile, resolution: Resolution, *, threat: bool = False
+) -> list[tuple[str, str]]:
+    """``(name, criticality)`` of the primary assets the resolved assets and groups run.
+
+    *threat* (#2780): on a threat path a name-only hop (:func:`name_only_hop`) sets no criticality either.
+    """
     names = {a.name.lower() for a in resolution.assets} | {a.group.lower() for a in resolution.assets if a.group}
     # #1773: the groups an asset joins by rule count as its groups too.
     names |= {g.name.lower() for a in resolution.assets for g in groups_of(profile, a)}
     names |= {g.lower() for g in resolution.groups}
     named = {n.lower() for n in resolution.named_primary_assets}
-    linked = {str(h["primary_asset_key"]) for h in resolution.primary_assets}
+    # #2680: a hop reached only by a bare OS family reference is a possible exposure, never a
+    # running product: it sets no scope criticality.
+    linked = {
+        str(h["primary_asset_key"])
+        for h in resolution.primary_assets
+        if not h.get("family_only") and not (threat and name_only_hop(h))
+    }
     out: list[tuple[str, str]] = []
     for pa_row in profile.primary_assets:
         if (
@@ -569,6 +984,20 @@ def _primary_assets_of(profile: OrganizationProfile, resolution: Resolution) -> 
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def _threshold_source(policy: Any) -> str:
+    """Where the scope threshold comes from: ``policy`` when the policy sets one, else ``default``.
+
+    A stored profile is dumped with its defaults (``model_dump``), so every reloaded policy carries
+    ``scope_min_criticality`` in ``model_fields_set``: that set alone cannot tell a chosen threshold
+    from the default. The threshold is the policy's only when it is set and differs from the field's
+    default; a policy holding the default value reads ``default``, which is the value it applies.
+    """
+    default = type(policy).model_fields["scope_min_criticality"].default
+    if "scope_min_criticality" in policy.model_fields_set and policy.scope_min_criticality != default:
+        return "policy"
+    return "default"
 
 
 def _primary_asset_basis(sources: list[dict[str, Any]], criticality: str | None) -> str | None:
@@ -595,6 +1024,34 @@ def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence:
 
 def _cve_ids(facts: SignalFacts) -> list[str]:
     return signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
+def threat_opencti_id(facts: SignalFacts) -> str:
+    """#2523: the OpenCTI id of a threat signal's subject, ``""`` when it has none (pure).
+
+    Only an OpenCTI-recorded threat of :data:`THREAT_STIX_TYPES` carries one: its
+    source external id (the internal id, #2505), else the STIX id of its evidence.
+    """
+    if facts.subject_kind != "threat" or facts.source_provider != "opencti":
+        return ""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    if str(evidence.get("stix_type") or "").strip().lower() not in THREAT_STIX_TYPES:
+        return ""
+    return str(facts.source_external_id or evidence.get("stix_id") or "").strip()
+
+
+def lookup_value(recorded: str, *, applicable: bool, resolved: bool) -> str:
+    """#2542: the explicit ``cve_lookup`` / ``threat_lookup`` of a decision, never empty (pure).
+
+    *recorded* is what the store wrote in the facts (``""`` when it took no read);
+    *applicable* whether the signal has something to read (a CVE, an OpenCTI threat
+    id); *resolved* whether the subject resolved without the read.
+    """
+    if recorded:
+        return recorded
+    if not applicable:
+        return LOOKUP_NOT_APPLICABLE
+    return LOOKUP_NOT_NEEDED if resolved else LOOKUP_NOT_READ
 
 
 def _accepted(
@@ -654,7 +1111,20 @@ def decide(
     scenarios = scenarios or ScenarioIndex()
     policy = profile.prioritization_policy
     resolution = resolve(profile, facts, primary_assets)
-    confidence, lenses, proven = _confidence(facts, related)
+    # #2542: every decision says how each OpenCTI software read went, never None; a read the subject
+    # needed and OpenCTI did not answer leaves an unresolved decision incomplete (retried by the store).
+    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(_cve_ids(facts)), resolved=resolution.resolved)
+    threat_lookup = lookup_value(
+        facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
+    )
+    incomplete = not resolution.resolved and any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
+    fixes, fix_source = signal_fixes(facts)
+    # #2685: KEV proves the organization runs nothing; an unresolved or name-only subject is not proven by it.
+    # #2777: nor is a CVE reached through typed software rows when no hop is version_verified.
+    unproven_reach = (
+        not resolution.resolved or name_only_reach(resolution) or version_unverified_reach(facts, resolution)
+    )
+    confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
     if _verdict(facts.evidence) in CONTRADICTING_VERDICTS:
         contradicted.insert(0, "this signal")
@@ -667,17 +1137,24 @@ def decide(
             "source_provider": facts.source_provider,
             "verdict": _verdict(facts.evidence) or None,
             "cves": _cve_ids(facts),
-            "related_signals": [
-                {"id": r.id, "lens": r.lens, "provider": r.source_provider, "verdict": r.verdict or None}
-                for r in related
-            ],
+            # #3162: ids only, the first ones, and how many there are (contradicted_by names the dissenters).
+            "related_signals": [r.id for r in related[:RELATED_SIGNALS_KEPT]],
+            "related_signals_total": len(related),
         },
         "reconcile": {
             "keys": resolution.keys,
+            # #2701: "evidence_assets" when the evidence named the assets and the software widened nothing.
+            "scope": resolution.scope or None,
             # UX r2 B7 on #1995: each name once, and whether the profile's asset list was cut at its
             # model cap (more assets may match than the list holds: a reader never counts it as the total).
             "assets": list(dict.fromkeys(a.name for a in resolution.assets)),
             "assets_capped": len(profile.assets_exposure) >= PROFILE_ASSET_CAP,
+            # #2890: the hosts the evidence names that the inventory lacks, apart from the matched assets,
+            # and how many were cut past the cap.
+            "unmatched_assets": resolution.unmatched_assets[:UNMATCHED_ASSETS_CAP],
+            "unmatched_assets_more": max(0, len(resolution.unmatched_assets) - UNMATCHED_ASSETS_CAP),
+            # #2890 review: the list was not computed because the profile's asset list is capped.
+            "unmatched_assets_skipped": unmatched_assets_skipped(profile),
             "asset_groups": resolution.groups,
             "primary_assets_named": resolution.named_primary_assets,
             "products": resolution.products,
@@ -686,9 +1163,18 @@ def decide(
             "software_refs": resolution.software_refs,
             # #2171: the software read from OpenCTI for the signal's CVEs, and how that read went.
             "cve_software": list(facts.cve_software),
-            "cve_lookup": facts.cve_lookup or None,
+            "cve_lookup": cve_lookup,
+            # #2523: the software read from OpenCTI for a threat subject, and how that read went.
+            "threat_software": list(facts.threat_software),
+            "threat_lookup": threat_lookup,
+            # #2829: the fixed versions a versionless reference was checked on, where they came from,
+            # and how the OpenCTI fix read went ("" when the store took none).
+            "fixed_versions": fixes,
+            "fixed_version_source": fix_source,
+            "fix_lookup": facts.fix_lookup or None,
             "hosted_under": resolution.hosted_domains,
-            "primary_assets": resolution.primary_assets,
+            "primary_assets": _kept_hops(resolution.primary_assets),
+            "primary_assets_total": len(resolution.primary_assets),
             "inventory_links_read": bool(primary_assets is not None and primary_assets.loaded),
             # #1979: the real counts behind the chains, and whether the inventory read was cut.
             "primary_asset_totals": resolution.primary_asset_totals,
@@ -696,12 +1182,16 @@ def decide(
             "lenses": lenses,
             "confidence": confidence,
             "proven": proven,
+            # #2685: KEV says exploited in the wild, apart from whether the organization runs it.
+            "exploited_in_wild": bool(_kev(facts.evidence) or facts.cve_kev),
             "contradicted_by": contradicted,
         },
         "scope": None,
         "policy_checks": [],
         "severity": None,
         "sla_hours": None,
+        # #2542: an OpenCTI software read the subject needed did not answer; the store retries it.
+        "incomplete": incomplete,
     }
 
     def done(
@@ -717,6 +1207,9 @@ def decide(
         frontend translates (dev-docs/ctem-loop-visibility.md section 3)."""
         record["outcome"], record["state"], record["reason"] = outcome, OUTCOME_STATE[outcome], reason
         record["reason_code"], record["reason_params"] = code, dict(params or {})
+        if code == "version_not_verified":
+            # #3044: the version rule this decision was taken under; the store decides an older one again.
+            record["version_rule"] = VERSION_RULE
         return Decision(outcome=outcome, reason=reason, severity=severity, record=record)
 
     if contradicted:
@@ -750,6 +1243,20 @@ def decide(
             params={"keys": len(resolution.keys), "software": len(resolution.software_refs)},
         )
 
+    unverified = version_not_verified(facts, resolution)
+    if unverified:
+        # #2628: a CVE reached only through inventory software whose running version nobody
+        # verified (no asset key; #2777: a typed software row proves presence only) is a candidate, never a case.
+        # #2829: when the OpenCTI fix read failed, the store retries it (``recheck_lookup_failed``).
+        if facts.fix_lookup and facts.fix_lookup not in LOOKUP_SETTLED:
+            record["incomplete"] = True
+        return done(
+            "to_validate",
+            "version not verified: the CVE matched inventory software only, no running version proven",
+            code="version_not_verified",
+            params={"assets": unverified},
+        )
+
     # Scope criticality: assets, their primary assets, the risk scenarios holding them.
     sources: list[dict[str, str]] = []
     for asset in resolution.assets:
@@ -760,7 +1267,8 @@ def decide(
         inherited = effective_criticality(profile, asset)
         if inherited in ASSET_TO_SCOPE:
             sources.append({"from": "asset_group", "name": asset.name, "criticality": ASSET_TO_SCOPE[inherited]})
-    pa_rows = _primary_assets_of(profile, resolution)
+    threat_path = facts.trigger_path in THREAT_PATHS
+    pa_rows = _primary_assets_of(profile, resolution, threat=threat_path)
     chains: dict[str, list[dict[str, Any]]] = {}
     for hit in resolution.primary_assets:
         chains.setdefault(str(hit["primary_asset_key"]), []).append(hit)
@@ -796,11 +1304,35 @@ def decide(
         "sources": sources,
         "threshold": threshold,
         # #1591 S3: where the threshold comes from (the policy's scope field, else its default).
-        "threshold_source": "policy" if "scope_min_criticality" in policy.model_fields_set else "default",
+        "threshold_source": _threshold_source(policy),
         "require_risk_scenario": policy.require_risk_scenario,
         "opencrq": {"connected": scenarios.connected, "note": "" if scenarios.connected else scenarios.note},
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],
     }
+    # #2780: the threat hops kept as possible exposures, none of which sets the criticality.
+    name_only = [h for h in resolution.primary_assets if threat_path and name_only_hop(h) and not h.get("family_only")]
+    if name_only:
+        record["scope"]["name_only_hops"] = len(name_only)
+    if name_only and not criticality:
+        # Only software-name hops reach the organization: a candidate to validate, never a case.
+        assets = len({h["asset"] for h in name_only})
+        return done(
+            "to_validate",
+            "version not verified: the threat matched inventory software by name only, no running product proven",
+            code="version_not_verified",
+            params={"assets": assets, "kind": "name_only_threat_reach"},
+        )
+    if threat_path and unproven_reach and not proven and confidence == "low" and resolution.primary_assets:
+        # #3198: no hop is version verified and the subject and its evidence name no asset, group,
+        # primary asset or repository: a threat whose software list only meets products present
+        # somewhere (``vendor_product`` hops on presence alone) is a candidate, never a case.
+        assets = len({h["asset"] for h in resolution.primary_assets if not h.get("family_only")})
+        return done(
+            "to_validate",
+            "version not verified: the threat matched inventory software with no running version proven",
+            code="version_not_verified",
+            params={"assets": max(1, assets), "kind": "unverified_threat_reach"},
+        )
     checks: list[dict[str, Any]] = record["policy_checks"]
 
     accepted = _accepted(profile, facts, resolution, today)
@@ -813,25 +1345,55 @@ def decide(
             params={"owner": str(accepted["owner"]), "until": str(accepted["expires_on"])},
         )
 
-    # CVE-bearing signals: the score thresholds of the policy.
-    kev = bool(facts.evidence.get("kev"))
-    cvss, epss = _float(facts.evidence.get("cvss")), _float(facts.evidence.get("epss"))
+    # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
+    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
+    # follows ``missing_score``.
+    scores = signal_scores(facts)
     if record["inputs"]["cves"] or facts.subject_kind == "vulnerability":
-        if kev and policy.kev_always_in:
+        record["reconcile"]["score_lookup"] = facts.score_lookup or (
+            LOOKUP_NOT_NEEDED if scores_in_evidence(facts.evidence) else LOOKUP_NOT_READ
+        )
+        if facts.opencrq_score_lookup:
+            record["reconcile"]["score_lookup_opencrq"] = facts.opencrq_score_lookup
+        if scores["kev"] and policy.kev_always_in:
             checks.append({"rule": "kev_always_in", "value": True, "passed": True})
         else:
-            for rule, value, minimum in (("cvss_min", cvss, policy.cvss_min), ("epss_min", epss, policy.epss_min)):
+            for rule, name, minimum in (("cvss_min", "cvss", policy.cvss_min), ("epss_min", "epss", policy.epss_min)):
                 if minimum is None:
                     continue
+                value = scores[name]
+                score = name.upper()
                 if value is None:
+                    hold_missing = policy.missing_score == "hold"
                     checks.append(
-                        {"rule": rule, "value": None, "threshold": minimum, "passed": True, "note": "not scored"}
+                        {
+                            "rule": rule,
+                            "value": None,
+                            "threshold": minimum,
+                            "passed": not hold_missing,
+                            "note": "no score read",
+                            "missing_score": policy.missing_score,
+                        }
                     )
+                    if hold_missing:
+                        return done(
+                            "watchlist",
+                            f"no score read: {score} held for validation (policy minimum {minimum})",
+                            code="score_missing",
+                            params={"score": score, "minimum": minimum},
+                        )
                     continue
                 passed = value >= minimum
-                checks.append({"rule": rule, "value": value, "threshold": minimum, "passed": passed})
+                checks.append(
+                    {
+                        "rule": rule,
+                        "value": value,
+                        "threshold": minimum,
+                        "passed": passed,
+                        "source": scores[f"{name}_source"],
+                    }
+                )
                 if not passed:
-                    score = rule.split("_")[0].upper()
                     return done(
                         "watchlist",
                         f"{score} {value} below the policy minimum {minimum}",

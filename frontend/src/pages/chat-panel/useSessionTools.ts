@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAgents } from "@/hooks/api/useAgentApi";
+import { useAgent, useAgents } from "@/hooks/api/useAgentApi";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useCustomTools } from "@/hooks/api/useCustomToolApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
@@ -153,6 +153,8 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
   );
   const availableKBs = useMemo(() => knowledgeBases ?? [], [knowledgeBases]);
   const agent = agentId ? agents?.find((a) => a.id === agentId) : undefined;
+  // What the agent lends the person (the detail answers it): "Enable all" keeps it on.
+  const { data: agentDetail, isFetched: agentDetailSettled } = useAgent(agentId ?? "");
 
   const defaultsFor = useCallback(
     (forAgentId: string | null): DefaultToolSets | null => {
@@ -216,16 +218,20 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
 
   const enableAll = useCallback(() => {
     // Every suite the picker offers, keeping a suite it does not show as configured.
-    // Before the registry is known the offered list is empty: the picker keeps
-    // the action disabled, and nothing runs here either.
-    if (!builtinToolsReady) return;
+    // Before the registry is known the offered list is empty, and before the
+    // agent's detail has answered (or failed: it then lends nothing here) what
+    // it lends is unknown: the picker keeps the action disabled, and nothing
+    // runs here either.
+    if (!builtinToolsReady || (agentId && !agentDetailSettled)) return;
     const offered = offeredInChat(!!agentId, agent).map((tool) => tool.id);
     setBuiltinIds((prev) => [...new Set([...prev, ...offered])]);
     setCustomToolIds(enabledCustomTools.map((t) => t.id));
-    setIntegrationIds(connectedIntegrations.map((i) => i.id));
+    // What the agent lends (the rows the picker lists for it) stays on.
+    const lent = (agentDetail?.lent_integrations ?? []).map((i) => i.id);
+    setIntegrationIds([...new Set([...lent, ...connectedIntegrations.map((i) => i.id)])]);
     setMcpServerIds(enabledMCPServers.map((s) => s.id));
     setKbIds(availableKBs.map((kb) => kb.id));
-  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs]);
+  }, [builtinToolsReady, offeredInChat, agentId, agent, enabledCustomTools, connectedIntegrations, enabledMCPServers, availableKBs, agentDetail, agentDetailSettled]);
 
   const disableAll = useCallback(() => {
     apply({ builtin: [], custom: [], integration: [], mcp: [], kb: [] });

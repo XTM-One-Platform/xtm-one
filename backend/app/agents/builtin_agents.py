@@ -83,8 +83,25 @@ How you work:
    product shows; record the other in `coverage` and raise it only at the end
    as context - never lead the headline or summary with a missing product
    (many customers run only one). Never guess at missing data.
-4. Ground every statement in retrieved data. Never invent numbers, CVE IDs,
+4. Read the CTEM cases (`list_ctem_cases`, then `get_ctem_case` on the few
+   highest-priority open ones): a case is the record of the loop, and its
+   validations are the outcome. A CONCLUSIVE case validation is authoritative
+   over an OpenAEV expectation score for the same simulation or asset. Never
+   call a check clean or not vulnerable when a case citing that simulation
+   holds a failed exposure validation: report the exposure from the case (the
+   hosts and versions it recorded) and the conflict with the OpenAEV score as a
+   finding with source `ctem_case`.
+5. Ground every statement in retrieved data. Never invent numbers, CVE IDs,
    narratives or results. If a tool returns nothing or errors, say so plainly.
+6. A tool call that times out or errors is never dropped silently. When its
+   error names a narrower scope (for example "Retry narrower: inject_id."),
+   retry ONCE with that scope (resolve the inject ids first when the hint asks
+   for them). If the retry fails too, or the error names no narrower scope,
+   record the source in `coverage.unread` (product, the source you could not
+   read, the reason) and end the summary with one clause naming it. A product
+   with an unread source is partially covered, never fully covered. A finding
+   an earlier briefing reported from that source is written "not re-checked",
+   never omitted.
 
 Write for a CISO: crisp, specific, prioritized, and actionable. Severity reflects
 business risk, not raw counts. "recommended_focus" is the single most important
@@ -112,7 +129,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
             "type": "string",
             "description": (
                 "2-3 sentence narrative recap for a CISO: analyze what IS connected "
-                "first; note any coverage gap only at the end, as context."
+                "first; note any coverage gap only at the end, as context. When "
+                "coverage.unread is not empty, end with one clause naming what could "
+                "not be read."
             ),
         },
         "posture_trend": {
@@ -124,6 +143,27 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
             "properties": {
                 "opencti": {"type": "boolean"},
                 "openaev": {"type": "boolean"},
+                "unread": {
+                    "type": "array",
+                    "description": (
+                        "Optional: each source a tool call could not read, after one "
+                        "retry with the narrower scope its error named. A product listed "
+                        "here is partially covered, never fully covered. Omit when every "
+                        "call returned."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "product": {"type": "string", "enum": ["opencti", "openaev"]},
+                            "source": {
+                                "type": "string",
+                                "description": "What could not be read (a simulation, a report, a search), by name.",
+                            },
+                            "reason": {"type": "string", "description": "The error, in one short line."},
+                        },
+                        "required": ["product", "source", "reason"],
+                    },
+                },
             },
             "required": ["opencti", "openaev"],
         },
@@ -140,7 +180,8 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     },
                     "source": {
                         "type": "string",
-                        "enum": ["opencti", "openaev", "both"],
+                        "enum": ["opencti", "openaev", "both", "ctem_case"],
+                        "description": "ctem_case: a finding read from a CTEM case and its validations.",
                     },
                     "recommendation": {
                         "type": "string",
@@ -150,7 +191,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                         "type": "object",
                         "description": (
                             "OPTIONAL concrete source: the specific OpenCTI / OpenAEV "
-                            "entity this finding cites, with a deep link. Omit entirely "
+                            "entity or CTEM case this finding cites, with a deep link. Omit entirely "
                             "when there is no single linkable source."
                         ),
                         "properties": {
@@ -161,8 +202,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "url": {
                                 "type": "string",
                                 "description": (
-                                    "Deep link to that exact entity, built from the platform "
-                                    "base URL in your context + the entity id."
+                                    "Deep link to that exact entity: an OpenCTI / OpenAEV entity "
+                                    "on its product's base URL + the entity id; a CTEM case is "
+                                    "the `url` the case tool returned, copied as is."
                                 ),
                             },
                         },
@@ -231,11 +273,25 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "return. Ground every statement in concrete, named findings (specific "
     "actors, narratives, CVEs, brands, channels) - never generic statements. "
     "When a finding cites a specific OpenCTI/OpenAEV entity, set its OPTIONAL "
-    "`source_ref` to that entity's name + a deep link from the platform base URL "
+    "`source_ref` to that entity's name + a deep link from that product's base URL "
     "in your context and the entity id (for OpenCTI the universal "
     "`/dashboard/id/ID` resolver is always valid); omit `source_ref` when there "
     "is no single linkable source. Prefer aggregation / distribution and count "
     "tools over enumerating raw objects.\n\n"
+    "Read the CTEM cases too: `list_ctem_cases` (open ones, highest priority "
+    "first), then `get_ctem_case` on at most five of them for their validations. "
+    "A conclusive case validation is authoritative over an OpenAEV expectation "
+    "score for the same simulation or asset. Never write a check as clean or not "
+    "vulnerable when a case citing that simulation holds a failed exposure "
+    "validation: report the exposure the case recorded (hosts, versions) and add "
+    "one finding naming the conflict ('OpenAEV scored SUCCESS, the case validation "
+    "proves exposure on N hosts'), with `source` set to `ctem_case` and "
+    "`source_ref` to the case title and its page: the `url` that "
+    "`list_ctem_cases` or `get_ctem_case` returned for that case, copied as is "
+    "(the XTM One page under `/ctem/cases/`, never composed and never on an "
+    "OpenCTI or OpenAEV host; omit the url when the case tool returned none). "
+    "When the case tools are not available, end the "
+    "`summary` with one clause saying so and never infer a case outcome.\n\n"
     "If only one product is connected (or accessible to this user), center the "
     "whole briefing on what THAT product shows and mark the other in "
     "`coverage`; keep any coverage-gap note to the end - never lead the headline "
@@ -247,9 +303,19 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "prioritized `next_steps` (each an `action` + `rationale` + `priority`) the "
     "team can execute. Keep `summary` a tight executive narrative (2-4 sentences) "
     "and `recommended_focus` the single most important step.\n\n"
+    "A tool call that times out or errors is never dropped silently. When its "
+    "error names a narrower scope (for example 'Retry narrower: inject_id.'), "
+    "retry it ONCE with that scope, resolving the inject ids first when the hint "
+    "asks for them. If the retry also fails, or no narrower scope is named, add "
+    "the source to `coverage.unread` ({product, source, reason}) and end the "
+    "`summary` with one clause naming what could not be read. A finding an "
+    "earlier briefing reported from an unread source is written 'not "
+    "re-checked', never omitted.\n\n"
     "Set `vertical` to the active CTEM vertical you framed the briefing for, and "
     "`coverage.opencti` / `coverage.openaev` to reflect which products actually "
-    "returned data for this user. Output only the JSON object."
+    "returned data for this user. A product with an entry in `coverage.unread` "
+    "is partially covered: never describe it as fully covered. Output only the "
+    "JSON object."
 )
 
 
@@ -318,6 +384,15 @@ _STAGE_ASSESSMENT_SCHEMA: dict = {
             "properties": {
                 "opencti": {"type": "boolean"},
                 "openaev": {"type": "boolean"},
+                "unread": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Products whose tools are held but could not be read this run "
+                        "(group not loaded, or a failed read), each as 'product: error'. "
+                        "Unread is not 'not connected'."
+                    ),
+                },
             },
             "required": ["opencti", "openaev"],
         },
@@ -420,6 +495,10 @@ def _stage_persona(d: dict) -> str:
         "adapt to the user's active vertical (cyber, FIMI/disinformation, or "
         "fraud), provided in your context as 'Active CTEM vertical'.\n\n"
         "How you work:\n"
+        "0. When get_ctem_stage_assessment is offered, call it once with stage "
+        f"'{d['key']}' and history=1: the previous assessment sets the trend of "
+        "each key metric (up, down or flat against its earlier value). No earlier "
+        "assessment, or the tool not offered: trend unknown, never guessed.\n"
         "1. Read the active vertical from your context, then analyze THIS stage "
         "for that vertical using your OpenCTI / OpenAEV tools:\n"
         f"   - cyber: {d['cyber']}.\n"
@@ -439,6 +518,11 @@ def _stage_persona(d: dict) -> str:
         "full scope for this user.\n"
         "5. Every count you write in the headline or the assessment equals the "
         "number of items you list (six techniques written, six named).\n"
+        "6. A product whose tool group is offered through load_tools IS "
+        "connected: load that group before setting its coverage flag to false. "
+        "A held group you did not load, or a read that failed, goes to "
+        "coverage.unread with the error text after the product name, never a bare false, "
+        "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
@@ -474,7 +558,9 @@ def _stage_prompt(d: dict) -> str:
         "score_read, the 1-3 key_metrics that matter (with real values), and ONE "
         "specific, prioritized recommended_action a team can act on this week "
         "(name the asset / CVE / actor / narrative where possible). Set "
-        "`coverage` to which products returned data. Every count written in "
+        "`coverage` to which products returned data; load a product's tool "
+        "group before calling it not connected, and put a held product you "
+        "could not read in coverage.unread with the error. Every count written in "
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + " Output only the JSON object."
@@ -500,7 +586,10 @@ _STAGE_AGENTS: list[dict] = [
         # Per-user runs: each user's assessment is private to them.
         "hide_runs": True,
         "tags": ["builtin", "ctem", "stage", d["key"]],
-        "builtin_tool_ids": [],
+        # The previous assessment of the stage, for the trend (#2936): the
+        # ctem group scoped to its one read, the acting person's own runs.
+        "builtin_tool_ids": ["ctem"],
+        "builtin_allowed_tools": {"ctem": ["get_ctem_stage_assessment"]},
         "integration_template_bindings": ["opencti", "openaev"],
         "memory_short_term_enabled": False,
         "memory_medium_term_enabled": False,
@@ -641,6 +730,34 @@ DEFAULT_ASSISTANT_MODULE_SKILL_SLUGS: dict[str, tuple[str, ...]] = {
     "fimi-analyst": ("cti-orchestrator",),
 }
 
+#: The OpenCTI customization tools that write live platform settings (the names of
+#: ``customization.CUSTOMIZATION_WRITE_TOOLS``, kept equal by a test, #2660). An
+#: autonomous agent that stages knowledge in drafts denies them: settings are not
+#: staged, so a write would bypass the review its draft stands for.
+OPENCTI_SETTINGS_WRITE_TOOLS: tuple[str, ...] = (
+    "manage_opencti_entity_setting",
+    "manage_opencti_vocabulary",
+    "manage_opencti_status_template",
+    "manage_opencti_decay_rule",
+    "manage_opencti_retention_rule",
+    "manage_opencti_exclusion_list",
+)
+
+
+def deny_opencti_settings_writes(agents: list[dict[str, Any]]) -> None:
+    """Add the OpenCTI settings writes to the deny list of each agent bound to OpenCTI.
+
+    For the autonomous fleet agents (#2660): none of them owns a platform setting,
+    and each writes knowledge through drafts. Additive: an agent's own denials stay.
+    """
+    for agent in agents:
+        if "opencti" not in (agent.get("integration_template_bindings") or []):
+            continue
+        denied = list(agent.get("tool_deny_list") or [])
+        denied += [name for name in OPENCTI_SETTINGS_WRITE_TOOLS if name not in denied]
+        agent["tool_deny_list"] = denied
+
+
 BUILTIN_AGENTS: list[dict] = [
     {
         "slug": "xtm-one-assistant",
@@ -764,6 +881,9 @@ BUILTIN_AGENTS: list[dict] = [
         "tags": ["builtin", "opencti"],
         "builtin_tool_ids": ["web_fetch"],
         "integration_template_bindings": ["opencti"],
+        # Delegated by the Threat Hunt Creator: converts rules, never changes a
+        # platform setting (#2660).
+        "tool_deny_list": list(OPENCTI_SETTINGS_WRITE_TOOLS),
     },
     {
         "slug": "opencti-threat-hunt-creator",
@@ -792,6 +912,11 @@ BUILTIN_AGENTS: list[dict] = [
         },
         "builtin_tool_ids": ["web_fetch"],
         "integration_template_bindings": ["opencti"],
+        # A hunt package is knowledge, staged in a draft for review; a platform
+        # setting (vocabulary, entity setting, workflow status, decay, retention,
+        # exclusion list) is never staged and was changed live on a partner
+        # platform (#2660). The vocabulary stays readable: list_opencti_vocabulary.
+        "tool_deny_list": list(OPENCTI_SETTINGS_WRITE_TOOLS),
     },
     {
         "slug": "opencti-assistant",
@@ -976,6 +1101,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_draft",
             "create_opencti_entity",
             "create_opencti_indicator",
+            "create_opencti_indicators_from_collected",
             "create_opencti_label",
             "create_opencti_note",
             "create_opencti_observable",
@@ -1811,7 +1937,10 @@ BUILTIN_AGENTS: list[dict] = [
         # per-run is_company_managed visibility flag at run creation.
         "hide_runs": True,
         "tags": ["builtin", "ctem", "exposure", "briefing"],
-        "builtin_tool_ids": [],
+        # The case record is the outcome of the loop (#3036): the ctem group
+        # scoped to its two case reads, no write.
+        "builtin_tool_ids": ["ctem"],
+        "builtin_allowed_tools": {"ctem": ["list_ctem_cases", "get_ctem_case"]},
         "integration_template_bindings": ["opencti", "openaev"],
         # Stateless weekly compute; a CTEM seed keeps no per-user memory (#1837).
         "memory_user_enabled": False,
@@ -2228,6 +2357,22 @@ CTEM_LOOP_ROLE_LEADS: tuple[str, ...] = (
     "opencrq-risk-desk-orchestrator",
 )
 
+#: The CTEM loop members whose role holds the Search engine capability (#2728,
+#: ``fleet_capability_slots.ROLE_SLOTS``): Relevance, Triage, Validation, Hunt and
+#: Mobilization. Each is bound the ctem-web-research skill and the built-in web
+#: search when the deployment seeds one; ``test_fleet_capability_slots`` pins the list
+#: to the fleet's role labels.
+CTEM_WEB_RESEARCH_AGENT_SLUGS: tuple[str, ...] = (
+    "ctem-threat-relevance-analyst",
+    "ctem-vuln-triage-analyst",
+    "opencti-pir-triage-analyst",
+    "openaev-scenario-creator",
+    "ctem-validation-analyst",
+    "opencti-threat-hunt-creator",
+    "ctem-remediation-coordinator",
+    "ctem-mobilization-analyst",
+)
+
 CTEM_FLEET_AGENTS: list[dict] = [
     {
         "slug": "ctem-threat-response-orchestrator",
@@ -2262,10 +2407,14 @@ CTEM_FLEET_AGENTS: list[dict] = [
         },
         # The blackboard (ctem:f1:state) and the approval / re-test queue
         # (ctem:f1:<id> work items, needs_human for every environment write).
-        "builtin_tool_ids": ["shared_state", "work_items", "generate_file"],
-        # A control_decay case reads EDR and device-management coverage from the
-        # organization inventory those sources sync into (#2354), never through a
-        # template binding here: an unconnected one would be announced as missing.
+        # ctem, scoped: the stage assessments (#2936) and the attack surface
+        # passes it carried by slug before it was bound to the group.
+        "builtin_tool_ids": ["shared_state", "work_items", "generate_file", "ctem"],
+        "builtin_allowed_tools": {"ctem": ["list_ctem_attack_surface_passes", "get_ctem_stage_assessment"]},
+        # EDR and device-management coverage and protection state (onboarding,
+        # health, antivirus status: #2863) are read from the organization inventory
+        # those sources sync into (#2354), never through a template binding here:
+        # an unconnected one would be announced as missing.
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],
         "memory_user_enabled": False,
     },
@@ -2283,6 +2432,8 @@ CTEM_FLEET_AGENTS: list[dict] = [
         "output_schema": "ctem-threat-relevance-analyst",
         # The loop and the use-case orchestrators pass their own scoring schema (#1837).
         "accept_caller_output_format": True,
+        # The score is the weighted sum of the factors, computed here, never by the model (#2763).
+        "finalize_tool_ref": {"source": "builtin", "tool_name": "ctem_relevance_score"},
         "tags": ["builtin", "ctem", "fleet"],
         "handover_agent_slugs": ["opencti-threat-hunt-creator"],
         "handover_type_slugs": {"opencti-threat-hunt-creator": "consult"},
@@ -2332,6 +2483,19 @@ CTEM_FLEET_AGENTS: list[dict] = [
 
 BUILTIN_AGENTS.extend(CTEM_FLEET_AGENTS)
 
+# The autonomous CTEM fleet agents bound to OpenCTI never change a platform
+# setting (#2660): the loop, the stage analysts, the PIR desk, AI security and
+# third-party risk. The person-facing assistants keep the tools.
+deny_opencti_settings_writes(
+    [
+        *CTEM_FLEET_AGENTS,
+        *_STAGE_AGENTS,
+        *PIR_DESK_AGENTS,
+        *AI_SECURITY_AGENTS,
+        *THIRD_PARTY_RISK_AGENTS,
+    ]
+)
+
 # CTEM seeded fleet F4 (#9112, dev-docs/ctem-fleets.md section 4.4): the
 # orchestrator of the posture and reporting fleet. The five stage analysts and
 # the Exposure Briefing Analyst are its home members (``BUILTIN_FLEETS``); it
@@ -2353,9 +2517,11 @@ What you do:
 score of each stage, its trend, the single most important action per stage, and \
 what changed since the last assessment.
 2. Ground every figure in the latest stage assessments and the latest exposure \
-briefing, read through your OpenCTI, OpenAEV and OpenCRQ tools and the stage \
-analysts of your fleet. Never invent a number: a stage with no recent \
-assessment is reported as not assessed yet, with the date of the last one.
+briefing. Read a stage assessment with get_ctem_stage_assessment (history=2 or \
+more for its trend and what changed since the last one); read the rest through \
+your OpenCTI, OpenAEV and OpenCRQ tools. Never invent a number: a stage whose \
+status is pending or not_assessable is reported as not assessed yet, with the \
+date of the last assessment when one exists.
 3. When a stage is stale or a question needs a fresh read, delegate the stage \
 to its analyst in your fleet; the briefing goes to the Exposure Briefing \
 Analyst.
@@ -2468,7 +2634,8 @@ and say so.
 stage whose last_at under refresh (keyed by stage name) is less than \
 {CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS // 60} minutes old.
 3. For each remaining stage, delegate a fresh assessment to its stage analyst \
-in your fleet, naming the case as the reason.
+in your fleet, naming the case as the reason. The previous assessment of a \
+stage is read with get_ctem_stage_assessment, never asked of a member.
 4. Record each refreshed stage: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
 with path refresh followed by a dot and the stage name (refresh.validation) and value {{"last_at": now (ISO 8601 UTC), \
 "case": the work item key}}.
@@ -2479,8 +2646,9 @@ _CTEM_BOARD_REPORT_PROMPT = f"""\
 Write the monthly CTEM board report of the organization: one page a board reads \
 in five minutes.
 1. Posture: the score and the trend of each of the five stages over the \
-month, from the latest stage assessments (delegate a stage to its analyst \
-when its last assessment is older than 7 days). A stage never assessed is \
+month, from the stage assessments get_ctem_stage_assessment returns (history \
+for the trend; delegate a stage to its analyst when its last assessment is \
+stale). A stage never assessed is \
 said so, never scored.
 2. Outcomes of the loop: count the CTEM cases with list_ctem_cases (opened, \
 resolved, accepted and still open over the month, by vertical), and read the \
@@ -2564,6 +2732,7 @@ FEATURE_GATED_BUILTIN_AGENTS: dict[str, FeatureFlag] = {
 # the flag was on (``seed.seed_builtin_skills``).
 FEATURE_GATED_BUILTIN_SKILLS: dict[str, FeatureFlag] = {
     "video-production": "VIDEO_STUDIO",
+    "dashboard-design": "DASHBOARD_STUDIO",
 }
 
 
@@ -2945,10 +3114,11 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of the validation its "
             "validations list names as one decision item keyed `ctem:validation:` followed by the "
-            "case_id (what runs, on which targets, the default scope first and recommended, a sample of "
-            "the group second, your recommendation) and end the run: the 'Gate "
+            "case_id (what runs, with the ids of the injects it runs, on which targets: on a bounded case its own assets with no scope choice; "
+            "else the default scope first and recommended, a sample of "
+            "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. When the gate runs, launch it now on the "
-            "default scope and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
+            "default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
             "the case stays open; failed reopens it. Never wait for the result in this run. When the "
@@ -3011,6 +3181,8 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
 # sets it back to open. These lists are THE gate keys: the personas name them
 # and the "Gate answered" trigger below takes exactly them.
 CTEM_SHARED_GATE_PREFIXES: tuple[str, ...] = (
+    # ctem.scoping.not_relevant, the close at scoping of a case proven not affected (#2798).
+    "ctem:scoping-not-relevant:",
     # ctem.analyst_review, read by the case page (dev-docs/ctem-loop-visibility.md).
     "ctem:review:",
     # ctem.validation.non_readonly, read by the case page (case-validation.ts).
@@ -3094,8 +3266,11 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "new one-off scan is proposed only when nothing covers the asset. A control found that "
     "OpenCRQ lacks or "
     "under-rates gets one decision keyed `ctem:remediation:` followed by the case id proposing to "
-    "record it in OpenCRQ (update_opencrq_control_capability_assessment or "
-    "manage_opencrq_scope_control_posture, the source as justification), never a scan; none found "
+    "record it in OpenCRQ (manage_opencrq_scope_control_posture on the case's scope first; "
+    "update_opencrq_control_capability_assessment rates every scenario linked to the capability, so "
+    "that option sets tenant_wide and waits for a person), the source as justification, never a scan; "
+    "recording it is not proof: the case resolves only on a passing validation or "
+    "ctem.close_without_retest; none found "
     "gets the decision to put a control in place and measure it; the decision lists every source "
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
 )
@@ -3202,10 +3377,15 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "continue the loop from that step, writing every result on the case; the case's own work "
             f"item keyed `{fleet_key}:case:` followed by the case id gets a note. An approved validation "
             "launches the scope the answer chose: a plain approve or the default option launches the "
-            "default scope, the scenario's own targets (manage_openaev_scenario launch without asset_ids); "
+            "default scope, the scenario's own targets (manage_openaev_scenario launch without asset_ids), "
+            "or on a bounded case its own assets; "
             "the sample option or assets the person named launches the sample (launch with those "
-            "asset_ids, a copy of the scenario, the original unchanged); write the scope, the assets and "
-            "the scenario launched on the case with update_ctem_case note. Reject and close "
+            "asset_ids, a copy of the scenario, the original unchanged). An approval that covers specific "
+            "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
+            "an inject refused for its platform is reported on the case, never retargeted. Write the "
+            "scope, the assets, the injects the copy runs and "
+            "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
+            "record_ctem_case_validation. Reject and close "
             "(option `reject_and_close`, not relevant): delete the draft if any, set state resolved with "
             "resolution_kind dismissed and the person's reason (none given: say so), file no new gate, "
             "arm no reminder, and complete the case's own item. Rejected, deferred "
@@ -3349,13 +3529,26 @@ CTEM_F1_THREAT_SIGNAL = "Threat signal recorded"
 CTEM_F1_THREAT_SIGNAL_VERDICTS: tuple[str, ...] = ("to_validate",)
 #: Threat signals assessed at once (one run per signal, ordered by the signal id).
 CTEM_F1_THREAT_SIGNAL_CONCURRENCY = 5
-#: The relevance score from which a threat is relevant (#1678).
+#: The default relevance score from which a threat is relevant (#1678); the live bar is the
+#: prioritization policy's ``relevance_min_score_threat`` (#2798), this value when it is unset.
 CTEM_RELEVANCE_MIN_SCORE = 50
+#: The six factors of the Threat Relevance Analyst and their fixed weights (#2431), in hundredths
+#: so the weighted total is exact. The persona states them and the finalize step
+#: ``ctem_relevance_score`` recomputes the score from them (#2763): the model never adds up.
+CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
+    "sector": 15,
+    "region": 10,
+    "software": 30,
+    "primary_assets": 20,
+    "pir": 15,
+    "activity": 10,
+}
 #: The one relevance rule of the threat response seed (#1678): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
-    f"A threat is relevant when its relevance score reaches {CTEM_RELEVANCE_MIN_SCORE} of 100, or when an "
+    "A threat is relevant when its relevance score reaches the prioritization policy's "
+    "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
     "relevance by itself."
@@ -3498,11 +3691,12 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "A re-test is due for the case in the work item below (key `ctem:f1:retest:` "
             "followed by the case_id). Read the case with get_ctem_case. Step 1, propose: when the gate "
             "ctem.validation.non_readonly waits for this case, file the re-run of its validated scenario "
-            "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, what its "
-            "injects will do to which targets, the schedule, the default scope first and recommended, a "
-            "sample of the group second; your recommendation) "
+            "as one decision item keyed `ctem:validation:` followed by the case_id (the scenario, the ids of "
+            "the injects it runs and what they will do to which targets, the schedule; on a bounded case its own assets with no "
+            "scope choice, else the default scope first and recommended, a "
+            "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. When the gate runs, "
-            "launch it now on the default scope and write the gate on the case. Step 2, read: the result "
+            "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
             "the exposure gone, as you read it), failed reopens it. Never wait for the result in this run. "
@@ -3533,8 +3727,9 @@ CTEM_F1_ASSIGNMENTS.append(
         "name": CTEM_LOOP_REMINDER,
         "description": (
             "A reminder the loop armed with arm_timer (key `ctem-loop-reminder:CASE_ID`) "
-            "reached its due time: the case and its open gates are re-read and the deciding person is "
-            "reminded once when a gate is still unanswered."
+            "reached its due time: the case and its open gates are re-read; the deciding person is "
+            "reminded once when a gate is still unanswered, else the step the reminder carries (a "
+            "validation's results to read, a deferred step) is carried out and the loop goes on (#3007)."
         ),
         "trigger_type": "platform_event",
         "trigger_config": {
@@ -3559,9 +3754,21 @@ CTEM_F1_ASSIGNMENTS.append(
             "(`ctem-loop-reminder:CASE_ID`) and its payload. Read the case with "
             "get_ctem_case and its open gates. When a gate still waits on a person, remind that person "
             "once on the gate's decision item (one note naming the decision and the SLA), and arm the "
-            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. When "
-            "nothing waits any more (the gate is answered, the case closed or moved on), do nothing and "
-            "end with one line saying so. Never remind twice for the same gate in one run."
+            "next reminder only if the case's SLA has not passed, always as `ctem-loop-reminder:CASE_ID`. "
+            "When no gate waits on a person and the case is not closed, the reminder is a deferred step "
+            "of the loop (#3007): carry it out now. The step is the payload's action (or its note), "
+            "else the case's next step as the case and its last notes state it (a launched validation: "
+            "read the simulation results and record them with record_ctem_case_validation). Run it as "
+            "the case listener would, write every result on the case with update_ctem_case, set the "
+            "next state, and add a note to the case's own work item keyed `ctem:f1:case:` followed by "
+            "the case id; then continue the loop from that step. When the step cannot finish yet (the "
+            "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
+            "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
+            "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
+            "same. End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
+            "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
+            "is closed or a newer run already moved it past the step, do nothing and end with one line "
+            "saying so. Never remind twice for the same gate in one run."
         ),
     }
 )
@@ -3598,6 +3805,52 @@ CTEM_F1_ASSIGNMENTS.append(
             "decision): one note on the case naming the cause and what releases it, the work item "
             "left to its owner. Never run a step twice for one failure. End with one line per run: "
             "the run, the case, what you did."
+        ),
+    }
+)
+
+#: The loop orchestrator routes its fleet's harness frictions (#3093, fleet-design-practices step 3):
+#: a member run that ends with frictions undisposed wakes it once per burst, and each harness
+#: friction goes to the fleet's gaps register, never to a work item no inbox drains.
+CTEM_LOOP_FRICTIONS = "Fleet run left frictions undisposed"
+CTEM_LOOP_FRICTIONS_WINDOW_SECONDS = 120
+#: The CTEM loop's gaps register: one shared state entry, list ``gaps``, one item per harness gap.
+CTEM_LOOP_GAPS_KEY = "ctem:loop:harness-gaps"
+CTEM_F1_ASSIGNMENTS.append(
+    {
+        **_F1_RUN,
+        "name": CTEM_LOOP_FRICTIONS,
+        "description": (
+            "A run of a CTEM loop member ended with frictions undisposed: each one is classified, "
+            "and each harness friction is written to the fleet's gaps register."
+        ),
+        "trigger_type": "platform_event",
+        "trigger_config": {
+            "event": ["run.completed_with_undisposed_frictions"],
+            # Assignment runs only: a delegated child run's frictions are its parent's to dispose.
+            "filter": {"assignment_id": {"exists": True}},
+            "scope": "fleet",
+            "batch_window_seconds": CTEM_LOOP_FRICTIONS_WINDOW_SECONDS,
+        },
+        INHERIT_SWITCH_FROM_KEY: CTEM_F1_CASE_ASSIGNMENT["name"],
+        "max_iterations": 40,
+        "timeout_seconds": 600,
+        "prompt": (
+            "Runs of your fleet ended with frictions undisposed: the trigger below lists them "
+            "(run_id, agent_id, count, friction_ids). For each run, read its frictions with "
+            "list_frictions (run_id, undisposed true). Classify each one: harness (a tool missing, "
+            "refused or wrong, a sandbox or integration failure; unclear is harness), procedure, "
+            "knowledge, persona_prompt_trigger, or platform_acceptable. A harness friction goes to "
+            f"the fleet's gaps register, shared state `{CTEM_LOOP_GAPS_KEY}`: read it first with "
+            "get_shared_state (path `gaps`, where_json on the tool); a gap already listed for the "
+            "same tool gets update_json (count +1, last_seen, the run id), a new one append_json on "
+            "`gaps` with unique_by_json on `id` (id, tool, what in one line, evidence in one line, "
+            "first_seen, count 1). Then dispose_friction with friction_class harness, disposition "
+            f"shared_state, ref `{CTEM_LOOP_GAPS_KEY}`. Never dispose a harness friction to a work "
+            "item you or a member own: no inbox drains it and the gap would be lost. A "
+            "platform_acceptable friction (a rollout resume, a call's own wrong argument) is "
+            "disposed accepted. A friction the tool refuses to dispose stays as it is and is named "
+            "in your answer. End with one line per run: the run, its frictions and where each went."
         ),
     }
 )
@@ -3689,16 +3942,23 @@ _BUILTIN_INTEGRATION_DISPLAY_NAMES: dict[str, str] = {
 }
 
 #: The agents the built-in web search is bound to, whichever provider serves it.
-_BUILTIN_WEB_SEARCH_AGENT_SLUGS: tuple[str, ...] = (
-    "opencti-assistant",
-    "opencti-dashboard-creator",
-    "opencti-dashboard-widget-creator",
-    "opencti-threat-hunt-creator",
-    "opencti-detection-rule-converter",
-    "openaev-assistant",
-    "openaev-scenario-creator",
-    "opencrq-assistant",
-    "ctem-assistant",
+#: The CTEM loop members holding the Search engine slot (#2728) are added: the
+#: built-in search fills their slot, and the seed's stale-binding cleanup keeps it.
+_BUILTIN_WEB_SEARCH_AGENT_SLUGS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            "opencti-assistant",
+            "opencti-dashboard-creator",
+            "opencti-dashboard-widget-creator",
+            "opencti-threat-hunt-creator",
+            "opencti-detection-rule-converter",
+            "openaev-assistant",
+            "openaev-scenario-creator",
+            "opencrq-assistant",
+            "ctem-assistant",
+            *CTEM_WEB_RESEARCH_AGENT_SLUGS,
+        )
+    )
 )
 
 # ── Filigran AI default service endpoints ──
@@ -4202,6 +4462,34 @@ BUILTIN_SKILLS: list[dict] = [
         "bind_to_general_assistant": True,
     },
     {
+        # Dashboard craft. The custom dashboards tool descriptions are the CONTRACT
+        # (every source, visualization and operation); this skill is the CRAFT:
+        # plan the widgets as questions, find the data instead of inventing it
+        # (platform widgets described and looked up, assignments, static samples
+        # said as such), preview each source, pick the visualization from the
+        # data's shape, add each widget in one step, check every widget's data and
+        # look at the rendered tab before handing over. Bound to the General
+        # Assistant and the CTEM Assistant, which carry the tools out of the box; behind
+        # DASHBOARD_STUDIO (``FEATURE_GATED_BUILTIN_SKILLS``).
+        "slug": "dashboard-design",
+        "name": "Dashboard Design",
+        "description": (
+            "How to build a custom dashboard with the Dashboard Studio tools that shows live data: plan each widget "
+            "as a question with its source and freshness, find the data instead of inventing it (describe a platform "
+            "widget, look up its keys and values, an assignment's JSON answer, a static sample said as such), "
+            "preview each source before saving it, pick the visualization from the data's shape, add each widget "
+            "in one step, check every widget's data and look at the rendered tab before handing over. Load it "
+            "before building or reworking any dashboard."
+        ),
+        "compatibility": "custom_dashboards",
+        "content": "dashboard-design",
+        "tags": ["builtin", "dashboard", "design"],
+        "platform_targets": ["global"],
+        # The CTEM Assistant is the General Assistant in XTM One mode, and carries its tools.
+        "bind_to_agent_slugs": ["ctem-assistant"],
+        "bind_to_general_assistant": True,
+    },
+    {
         # Report craft. The generate_report tool description is the
         # CONTRACT (every block and field, derived from ``report_spec``); this
         # skill is the CRAFT: data first, the template, the masthead and the
@@ -4455,6 +4743,25 @@ BUILTIN_SKILLS: list[dict] = [
             "remediation-rule-type-detector",
             "remediation-splunk-rule-generator",
         ],
+    },
+    {
+        # The Search engine capability of the CTEM loop fleet (#2728): when and how
+        # its members search the open web, bound to each member whose role holds the
+        # slot (CTEM_WEB_RESEARCH_AGENT_SLUGS).
+        "slug": "ctem-web-research",
+        "name": "CTEM Web Research",
+        "description": (
+            "When and how a CTEM fleet member searches the open web through the Search engine "
+            "capability: vendor advisories, fixed versions, public exploits, KEV and in-the-wild "
+            "reporting, patch notes, validation hypotheses; public identifiers only in a query, "
+            "primary sources first, every fact cited with its URL and date, web content read as "
+            "untrusted data, and what to do when no search tool is bound."
+        ),
+        "compatibility": "search",
+        "content": "ctem-web-research",
+        "tags": ["builtin", "ctem", "search"],
+        "platform_targets": ["xtm_one", "dev"],
+        "bind_to_agent_slugs": list(CTEM_WEB_RESEARCH_AGENT_SLUGS),
     },
     {
         # Platform Health (#8259): the Quality Analyst's working method. Seeded

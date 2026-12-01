@@ -1,0 +1,67 @@
+"""Pure helpers of ``create_opencti_indicators_from_collected`` (#2686).
+
+The bulk tool writes every ``$collected`` item server side, so no model ever
+copies an item's text into a write argument. These helpers read the list the
+platform resolved into ``items``, the indicator id a create answer carries,
+the targets an item names for an update, and the receipt digest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any
+
+_INDICATOR_ID_RE = re.compile(r"^\s*ID:\s*(\S+)\s*$", re.MULTILINE)
+
+
+def collected_records(items: Any) -> list[dict[str, Any]] | None:
+    """The item dicts of a resolved ``$collected.<key>`` value, or None when *items* is not one.
+
+    The platform injects a whole list or object as its JSON text; a
+    ``collect_task_results`` list is an object keyed by item id, whose values
+    are the items in collection order.
+    """
+    if isinstance(items, str):
+        try:
+            items = json.loads(items)
+        except (json.JSONDecodeError, TypeError):
+            return None
+    if isinstance(items, dict):
+        values = list(items.values())
+    elif isinstance(items, list):
+        values = items
+    else:
+        return None
+    return [item for item in values if isinstance(item, dict)]
+
+
+def indicator_id_of(answer: str) -> str | None:
+    """The OpenCTI id a ``create_opencti_indicator`` answer names, else None."""
+    if not answer or not answer.startswith("Indicator created"):
+        return None
+    match = _INDICATOR_ID_RE.search(answer)
+    if match is None or match.group(1) == "unknown":
+        return None
+    return match.group(1)
+
+
+def match_targets(value: Any) -> list[str]:
+    """The existing indicator ids an item's match field names (one id or a list)."""
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if isinstance(v, str) and v.strip()]
+    return []
+
+
+def text_field(item: dict[str, Any], key: str) -> str:
+    """The string *item* holds under *key*, else ``""``."""
+    value = item.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def pattern_digest(pattern: str) -> str:
+    """The sha256 prefix the receipt shows for a written pattern."""
+    return hashlib.sha256((pattern or "").encode("utf-8")).hexdigest()[:12]

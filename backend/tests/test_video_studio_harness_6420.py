@@ -185,7 +185,8 @@ def slow_page(monkeypatch):
     async def cdp(_page):
         return _Cdp()
 
-    rb = SimpleNamespace(page=page, goto=nothing, context=SimpleNamespace(add_init_script=nothing, new_cdp_session=cdp))
+    context = SimpleNamespace(add_init_script=nothing, new_cdp_session=cdp, on=lambda *_args: None)
+    rb = SimpleNamespace(page=page, goto=nothing, context=context)
 
     @asynccontextmanager
     async def profile_browser(**_kwargs):

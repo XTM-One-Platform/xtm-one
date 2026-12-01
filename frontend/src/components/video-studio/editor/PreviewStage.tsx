@@ -58,6 +58,7 @@ import {
   VolumeX,
 } from "lucide-react";
 
+import { STUDIO_STAGE_BACKDROP } from "@/components/studio/StudioChrome";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tip } from "@/components/ui/tooltip";
@@ -66,7 +67,7 @@ import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import type { VideoPreview, VideoPreviewDocument, VideoPreviewState } from "@/types";
 
-import { duckGainAt, formatTimecode, sceneJump, spokenOffsets } from "./video-editor-model";
+import { bedStep, duckGainAt, formatTimecode, holdsForBed, sceneJump, spokenOffsets } from "./video-editor-model";
 import { usePlayheadTime, type Playhead, type Skim } from "./playhead";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
@@ -163,6 +164,11 @@ export function PreviewStage({
   const musicUrl = hold(music?.key, music?.url);
   const musicRef = useRef(music);
   musicRef.current = music;
+  // Where the bed under its current URL is: being prepared and loaded, able to play, or failed (said on the stage).
+  const [bedState, setBedState] = useState<{ url: string; state: "loading" | "ready" | "failed" } | null>(null);
+  const bedStatus = musicUrl ? (bedState?.url === musicUrl ? bedState.state : "loading") : null;
+  const bedStatusRef = useRef(bedStatus);
+  bedStatusRef.current = bedStatus;
   const [compositor, setCompositor] = useState<Compositor | null>(null);
   const [loaded, setLoaded] = useState<VideoPreviewDocument | null>(null);
   const loadedRef = useRef(loaded);
@@ -280,8 +286,14 @@ export function PreviewStage({
     const total = () => loadedRef.current?.duration ?? 0;
     let from = playhead.get() >= total() - 0.05 ? 0 : playhead.get();
     playhead.set(from);
-    let startedAt = performance.now();
+    const pressedAt = performance.now();
+    let startedAt = pressedAt;
     let expected = from;
+    // A bed still being prepared (its first request makes it) holds the start a few seconds, so the music plays
+    // from the first frame; past the hold the video starts and the bed joins where it is once it can play.
+    const holding = (now: number) =>
+      holdsForBed(bedStatusRef.current === "failed" || !musicRef.current ? null : audioRef.current, now - pressedAt);
+    let started = false;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
       const music = musicRef.current;
@@ -296,8 +308,10 @@ export function PreviewStage({
       if (!audio || !musicRef.current) return;
       if (audio.playbackRate !== rate) audio.playbackRate = rate;
       audio.volume = level(t);
-      if (Math.abs(audio.currentTime - t) > 0.25) audio.currentTime = t;
-      if (audio.paused) void audio.play().catch(() => undefined);
+      // A bed that cannot play here yet is left to load: seeking it again every frame restarts its seek.
+      const step = bedStep(audio, t);
+      if (step.seek) audio.currentTime = t;
+      if (step.play) void audio.play().catch(() => undefined);
     };
     // Each narration plays while the playhead is inside it, from where the playhead is.
     const voices = voiceRefs.current;
@@ -315,14 +329,28 @@ export function PreviewStage({
         if (voice.paused) void voice.play().catch(() => undefined);
       }
     };
-    compositor.setPlaying(true);
-    syncAudio(from);
-    syncVoices(from);
+    const start = (now: number) => {
+      started = true;
+      startedAt = now;
+      compositor.setPlaying(true);
+      syncAudio(from);
+      syncVoices(from);
+    };
+    if (!holding(pressedAt)) start(pressedAt);
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
         from = playhead.get();
         startedAt = now;
+      }
+      if (!started) {
+        // Held for the bed: the clock stays where Play was pressed (or where a seek put it meanwhile).
+        expected = from;
+        if (holding(now)) {
+          frame = requestAnimationFrame(tick);
+          return;
+        }
+        start(now);
       }
       let t = from + ((now - startedAt) / 1000) * rate;
       const end = total();
@@ -357,7 +385,7 @@ export function PreviewStage({
         boxRef.current = node;
         stageRef.current = node;
       }}
-      className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,color-mix(in_srgb,_var(--text-default-primary)_calc(0.05_*_100%),_transparent),transparent_70%)]"
+      className={cn("relative flex min-h-0 flex-1 items-center justify-center overflow-hidden", STUDIO_STAGE_BACKDROP)}
       data-testid="video.editor.stage"
     >
       <div
@@ -393,6 +421,23 @@ export function PreviewStage({
         // One row for the stage's chips: on a narrow stage the second wraps under the first, never over it.
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2" data-testid="video.editor.stageChips">
           <ApproximateInsertsBadge plan={loaded} playhead={playhead} />
+          {bedStatus === "failed" && (
+            <Chip
+              label={t_i18n("The music could not be loaded")}
+              severity="critical"
+              startIcon={<Icon name="triangle-alert" size={16} />}
+              className="min-w-0"
+              data-testid="video.editor.musicFailed"
+            />
+          )}
+          {bedStatus === "loading" && playing && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
+              data-testid="video.editor.musicLoading"
+            >
+              <Spinner size="sm" tone="inherit" /> {t_i18n("Loading the music")}
+            </span>
+          )}
           {previewing && (
             <span className="ml-auto inline-flex animate-appear-late items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur">
               <Spinner size="sm" tone="inherit" /> {t_i18n("Updating the preview")}
@@ -409,7 +454,11 @@ export function PreviewStage({
           src={musicUrl}
           preload="auto"
           className="hidden"
-          onError={() => lose(musicUrl)}
+          onCanPlay={() => setBedState({ url: musicUrl, state: "ready" })}
+          onError={() => {
+            setBedState({ url: musicUrl, state: "failed" });
+            lose(musicUrl);
+          }}
           data-testid="video.editor.music"
         />
       )}

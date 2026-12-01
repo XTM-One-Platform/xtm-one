@@ -11,7 +11,7 @@ import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { type HotTone, ToneBadge } from "@/components/ui/tone-badge";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemCasePriority, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { type CtemCasePriority, type CtemCaseState, isClosedCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO } from "@/lib/constants";
 import { formatList } from "@/lib/format-list";
@@ -100,12 +100,14 @@ export function CasePriorityChip({ priority }: { priority: CtemCasePriority }) {
  * place (#2004): the case keeps its members, priority and SLA; the version is
  * validated first. Neutral, so it never reads as a priority or a state. The
  * reason is the DS tooltip, on hover and on keyboard focus, never the native
- * title (UX round 1 B1 on #2007).
+ * title (UX round 1 B1 on #2007). Only while the case is open: a closed case
+ * (mitigated and watching, resolved, accepted risk) is not worked, so it is
+ * never "to validate" (#2731).
  */
-export function CaseToValidateChip({ unverified }: { unverified?: boolean }) {
+export function CaseToValidateChip({ unverified, state }: { unverified?: boolean; state: CtemCaseState }) {
   const { t_i18n } = useFormatter();
   const tabIndex = useTriggerTabIndex();
-  if (!unverified) return null;
+  if (!unverified || isClosedCaseState(state)) return null;
   return (
     <Tip content={t_i18n("Running version not verified: validate it before acting on the case.")}>
       <span tabIndex={tabIndex} className={`inline-flex shrink-0 ${TIP_WRAP_FOCUS_RING}`} data-testid="ctem-case-to-validate">
@@ -168,6 +170,31 @@ export function useCasesEmptyLabel(
     );
   }
   return { label: sentences.join(" "), unread: true };
+}
+
+/**
+ * The platform group owning a case as a team (#2577, shown since #2586), next to
+ * its lead in the case header: the DS users icon and the team name, cut with an
+ * ellipsis, under ONE tooltip that names the team in full and says what a team
+ * owner means (UX r1 B1 on #2587: no TruncatedText tooltip inside the Tip).
+ * Nothing when a person owns the case.
+ */
+export function CaseOwnerTeam({ name }: { name: string | null | undefined }) {
+  const { t_i18n } = useFormatter();
+  const tabIndex = useTriggerTabIndex();
+  if (!name) return null;
+  return (
+    <Tip content={t_i18n("{team}: the team owns this case, every member sees it as theirs.", { team: name })}>
+      <span
+        tabIndex={tabIndex}
+        className={`inline-flex min-w-0 max-w-[200px] items-center gap-1 text-default-secondary ${TIP_WRAP_FOCUS_RING}`}
+        data-testid="ctem-case-owner-team"
+      >
+        <Icon name="users" size={16} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{name}</span>
+      </span>
+    </Tip>
+  );
 }
 
 /** The owner as the DS Avatar and their name, or "Unassigned" in secondary text. */

@@ -92,7 +92,19 @@ CASE_PRIORITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
 #: ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
 ISSUE_SOURCES: tuple[str, ...] = ("opencti", "openaev", "signal")
 #: How a resolved case was closed. ``dismissed``: a person answered a gate "reject and close" (#2252).
-RESOLUTION_KINDS: tuple[str, ...] = ("not_exposed", "mitigated", "fixed", "accepted_risk", "dismissed")
+#: ``not_relevant``: an agent closed it as out of scope (#2675). ``closed_by_decision``: resolved with
+#: no kind given and no passing validation, the default (#2675): a resolved case never has none.
+RESOLUTION_KINDS: tuple[str, ...] = (
+    "not_exposed",
+    "mitigated",
+    "fixed",
+    "accepted_risk",
+    "dismissed",
+    "not_relevant",
+    "closed_by_decision",
+)
+#: The kind of a case resolved with none given and no passing validation reference (#2675).
+DEFAULT_RESOLUTION_KIND = "closed_by_decision"
 #: Severity from the scope gate (P1 most urgent).
 CASE_SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 #: What a validation reference says.
@@ -142,6 +154,11 @@ class CtemCase(Base):
     state_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    #: The platform group owning the case as a team (#2577), routed from an asset group or primary asset
+    #: owned by that group; ``owner_user_id`` is then the team's lead. ``None`` when a person owns it.
+    owner_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("groups.id", ondelete="SET NULL"), nullable=True
     )
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     accepted_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
@@ -222,6 +239,8 @@ class CtemCaseEvent(Base):
     #: | stalled (the case waited on nobody past the stall window: to ``nobody``, reason since when, #1736)
     #: | applied_change (a fix applied through an integration under ctem.production_change: from the
     #:   integration, to the kind, reason what was pushed, evidence ``{ids, rollback}`` as JSON, #2061)
+    #: | evidence_request (a fact scoping could not read: to ``open`` or ``answered``, reason what to
+    #:   confirm, evidence the assets, #2798)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

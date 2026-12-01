@@ -126,7 +126,7 @@ def build_organization_context_tool(
                     rows = (
                         cats.tracked_rows(tracked)
                         if not found_category.field
-                        else cats.rows_of(profile, found_category)
+                        else cats.agent_rows_of(profile, found_category)
                     )
                     org_id = getattr(row, "organization_id", None)
                     if found_category.name == "assets_exposure" and isinstance(org_id, uuid.UUID):

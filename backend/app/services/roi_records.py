@@ -214,12 +214,49 @@ async def resolve_declaration(
     if fleet_id is not None:
         subjects.append((SUBJECT_FLEET, fleet_id))
     rows = await _declarations_of(db, subjects)
-    return pick_declaration(
+    picked = pick_declaration(
         assignment=rows.get(SUBJECT_ASSIGNMENT),
         agent=rows.get(SUBJECT_AGENT),
         output_schema=output_schema,
         fleet=rows.get(SUBJECT_FLEET),
     )
+    if picked is None and fleet_id is not None:
+        # A built-in fleet nobody customized counts what it ships with (#3251), last as a fleet row would.
+        default = await builtin_fleet_declaration(db, fleet_id)
+        if default is not None:
+            return ResolvedDeclaration(
+                unit=default["unit"],
+                count_mode=default["count_mode"],
+                count_path=default["count_path"],
+                units_per_count=default["units_per_count"],
+                source=SOURCE_FLEET,
+            )
+    return picked
+
+
+#: ``per_work_item`` selector of a CTEM case item (#3251): the case's own type counts once it is decided.
+SELECT_CTEM_CASE_DECIDED = "ctem_case_decided"
+
+#: Built-in fleet slug -> the declaration it ships with (#3251); overridable, Reset to default comes back to it.
+BUILTIN_FLEET_ROI_DECLARATIONS: dict[str, dict[str, Any]] = {
+    "ctem-loop": {
+        "unit": roi.CTEM_CASE_UNIT,
+        "count_mode": COUNT_PER_WORK_ITEM,
+        "count_path": SELECT_CTEM_CASE_DECIDED,
+        "units_per_count": 1,
+    },
+}
+
+
+async def builtin_fleet_declaration(db: AsyncSession, fleet_id: uuid.UUID) -> dict[str, Any] | None:
+    """The declaration a built-in fleet ships with (a copy), ``None`` for any other fleet."""
+    from app.models.fleet import Fleet
+
+    fleet = await db.get(Fleet, fleet_id)
+    if fleet is None or not getattr(fleet, "is_builtin", False):
+        return None
+    default = BUILTIN_FLEET_ROI_DECLARATIONS.get(getattr(fleet, "slug", None) or "")
+    return dict(default) if default is not None else None
 
 
 #: ``per_work_item`` selectors in ``count_path`` (#10412): only the done items that match count.
@@ -230,13 +267,16 @@ SELECT_RESULT_CONTAINS = "result_contains:"
 def work_item_selector_error(count_path: str | None) -> str | None:
     """Why *count_path* is not a ``per_work_item`` selector, ``None`` when empty or valid."""
     path = (count_path or "").strip()
-    if not path or path == SELECT_PULL_REQUEST_MERGED:
+    if not path or path in (SELECT_PULL_REQUEST_MERGED, SELECT_CTEM_CASE_DECIDED):
         return None
     if path.startswith(SELECT_RESULT_CONTAINS):
         if any(t.strip() for t in path[len(SELECT_RESULT_CONTAINS) :].split("|")):
             return None
         return "result_contains: needs at least one text, several separated by |"
-    return f"a per_work_item selector is {SELECT_PULL_REQUEST_MERGED} or {SELECT_RESULT_CONTAINS}TEXT|TEXT"
+    return (
+        f"a per_work_item selector is {SELECT_PULL_REQUEST_MERGED}, {SELECT_CTEM_CASE_DECIDED}"
+        f" or {SELECT_RESULT_CONTAINS}TEXT|TEXT"
+    )
 
 
 def units_of_work_item(declaration: ResolvedDeclaration, *, payload: Any, result: str | None) -> int:
@@ -261,6 +301,79 @@ def units_of_work_item(declaration: ResolvedDeclaration, *, payload: Any, result
         needles = [t.strip().casefold() for t in path[len(SELECT_RESULT_CONTAINS) :].split("|") if t.strip()]
         return declaration.units_per_count if text and any(n in text for n in needles) else 0
     return 0
+
+
+#: The case states a decision has been taken in (#3251): a fix decided and mobilised, or the case closed.
+CTEM_DECIDED_STATES: frozenset[str] = frozenset(
+    {"remediating", "validating", "mitigated_watching", "resolved", "accepted_risk"}
+)
+_CASE_KEY = re.compile(r":case:([0-9a-fA-F-]{36})$")
+
+
+def ctem_case_id_of(correlation_key: str | None) -> uuid.UUID | None:
+    """The case id of a ``<key>:case:<id>`` work item, ``None`` for any other key (pure)."""
+    found = _CASE_KEY.search(correlation_key or "")
+    if found is None:
+        return None
+    try:
+        return uuid.UUID(found.group(1))
+    except ValueError:
+        return None
+
+
+def ctem_case_decision(case: Any | None, declaration: ResolvedDeclaration) -> tuple[str, int]:
+    """``(unit, units)`` a CTEM case item counts under the ``ctem_case_decided`` selector (pure, #3251).
+
+    The unit is the case's own type (:func:`roi.ctem_case_unit` of its ``trigger_path``). A case that
+    is gone (merged into another) or not decided yet counts 0: read from the case state, never from text.
+    """
+    if case is None:
+        return declaration.unit, 0
+    unit = roi.ctem_case_unit(getattr(case, "trigger_path", None))
+    if getattr(case, "state", None) not in CTEM_DECIDED_STATES:
+        return unit, 0
+    return unit, declaration.units_per_count
+
+
+async def ctem_case_counted(
+    db: AsyncSession, case_id: uuid.UUID, *, excluding_work_item_id: uuid.UUID | None = None
+) -> bool:
+    """Whether a decision of *case_id* already has a record (#3251): a case counts once, reopened or not."""
+    from app.models.work_item import WorkItem
+
+    query = (
+        select(RoiRunRecord.id)
+        .join(WorkItem, WorkItem.id == RoiRunRecord.work_item_id)
+        .where(
+            WorkItem.correlation_key.like(f"%:case:{case_id}"),
+            RoiRunRecord.unit.like(f"{roi.CTEM_CASE_UNIT}%"),
+            RoiRunRecord.units > 0,
+        )
+        .limit(1)
+    )
+    if excluding_work_item_id is not None:
+        query = query.where(RoiRunRecord.work_item_id != excluding_work_item_id)
+    return (await db.execute(query)).scalar() is not None
+
+
+async def units_of_ctem_case_item(
+    db: AsyncSession, declaration: ResolvedDeclaration, *, work_item_id: uuid.UUID, correlation_key: str | None
+) -> tuple[str, int]:
+    """``(unit, units)`` of a done CTEM case item under the ``ctem_case_decided`` selector (#3251).
+
+    0 for an item that names no case, a merged-away case, a case not decided, or a case whose
+    decision another item already counted.
+    """
+    from app.models.ctem_case import CtemCase
+
+    case_id = ctem_case_id_of(correlation_key)
+    if case_id is None:
+        return declaration.unit, 0
+    case = await db.get(CtemCase, case_id)
+    unit, units = ctem_case_decision(case, declaration)
+    if units > 0 and await ctem_case_counted(db, case_id, excluding_work_item_id=work_item_id):
+        return unit, 0
+    return unit, units
 
 
 #: Summaries a run ends with when a gate skipped it: it ran no agent and
@@ -371,6 +484,8 @@ async def record_work_item_units(
     agent_id: uuid.UUID | None,
     payload: Any = None,
     result: str | None = None,
+    correlation_key: str | None = None,
+    cancelled_by_close: bool = False,
 ) -> RoiRunRecord | None:
     """Write the ``per_work_item`` record of a work item that reached ``done``.
 
@@ -379,8 +494,15 @@ async def record_work_item_units(
     (:func:`units_of_work_item`, #10412); one record per work item, a second
     call writes nothing. Best effort in its own savepoint: a failure is logged and never
     fails the completion.
+
+    *cancelled_by_close*: the CTEM case loop item a close of its case cancelled
+    (``ctem_case_delete.cancel_case_work``, #3251). It counts under the
+    ``ctem_case_decided`` selector only, from the case state; under any other
+    selector a cancelled item never counts.
     """
     if agent_id is None:
+        return None
+    if cancelled_by_close and ctem_case_id_of(correlation_key) is None:
         return None
     try:
         from app.models.agent import Agent
@@ -398,7 +520,18 @@ async def record_work_item_units(
             )
         if declaration is None or declaration.count_mode != COUNT_PER_WORK_ITEM:
             return None
-        units = units_of_work_item(declaration, payload=payload, result=result)
+        unit = declaration.unit
+        ctem_selector = (declaration.count_path or "").strip() == SELECT_CTEM_CASE_DECIDED
+        if cancelled_by_close and not ctem_selector:
+            return None
+        if ctem_selector:
+            # The case's own type, from its state (#3251).
+            async with db.begin_nested():
+                unit, units = await units_of_ctem_case_item(
+                    db, declaration, work_item_id=work_item_id, correlation_key=correlation_key
+                )
+        else:
+            units = units_of_work_item(declaration, payload=payload, result=result)
         if units <= 0:
             return None
         from app.services.roi_ledger import person_of_work_item
@@ -413,7 +546,7 @@ async def record_work_item_units(
             "user_id": person,
             "attribution": attribution,
             "fleet_id": fleet_id,
-            "unit": declaration.unit[:64],
+            "unit": unit[:64],
             "units": units,
             "llm_cost": 0.0,
             "duration_s": 0.0,
@@ -592,6 +725,11 @@ def _records_query(
         query = query.where(RoiRunRecord.fleet_id == fleet_id)
     if since is not None:
         query = query.where(RoiRunRecord.created_at >= since)
+    # A fleet's records are counted from its last factory reset (#2580), as the report counts them,
+    # whatever the filter (agent, fleet, none): the list and its count mirror the figures.
+    from app.services.fleet_value_marks import counted_clause
+
+    query = query.where(counted_clause(RoiRunRecord.created_at, RoiRunRecord.fleet_id))
     if outcome == roi.OUTCOME_UNREVIEWED:
         query = query.where(RoiRunRecord.outcome.is_(None))
     elif outcome is not None:

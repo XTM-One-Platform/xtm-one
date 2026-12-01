@@ -4,6 +4,11 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
@@ -14,6 +19,18 @@ def test_every_path_has_a_description_and_a_sources_row() -> None:
     assert set(sources.PATH_DESCRIPTIONS) == set(TRIGGER_PATHS)
     assert set(sources.PATH_SOURCES) == set(TRIGGER_PATHS)
     assert all(s.kind in sources.SOURCE_KINDS for row in sources.PATH_SOURCES.values() for s in row)
+
+
+_LANG = Path(__file__).resolve().parents[2] / "frontend/src/i18n/lang"
+
+
+@pytest.mark.parametrize("lang", ["en", "fr", "es", "ja"])
+def test_every_source_event_has_a_catalog_entry(lang: str) -> None:
+    # The UI translates these English lines with t_i18n (UX round 2 on #2796, B2): a missing key shows English.
+    catalog = json.loads((_LANG / f"{lang}.json").read_text(encoding="utf-8"))
+    lines = {s.event for row in sources.PATH_SOURCES.values() for s in row}
+    missing = sorted(line for line in lines if line not in catalog)
+    assert missing == [], (lang, missing)
 
 
 def test_every_listener_row_is_named_as_a_listener_source_of_its_path() -> None:
@@ -71,6 +88,31 @@ def test_one_status_per_path_a_provisioned_source_says_it() -> None:
     assert sources.path_status([{"bound": False, "not_set_up": True}, {"bound": False, "off": True}]) == "not_set_up"
 
 
+def test_a_cases_reader_of_a_connected_provider_reads_on_never_not_set_up() -> None:
+    """UX round 1 on #2592, B1: the cases recompute needs no set-up, so a path whose other sources are
+    on reads Enabled; an excluded reader reads Not used here; no reader without its provider."""
+    assert sources.reader_pairs({"opencti": {"i1"}, "openaev": {"i2"}, "github": {"i3"}}) == {
+        ("opencti", "cases_reader"),
+        ("openaev", "cases_reader"),
+    }
+    path = next(
+        p
+        for p, row in sources.PATH_SOURCES.items()
+        if any(s.provider == "opencti" and s.kind == "cases_reader" for s in row)
+    )
+    on = {(s.provider, s.kind) for s in sources.PATH_SOURCES[path] if s.provider == "opencti"}
+    bound = sources.BoundSources(on | sources.reader_pairs({"opencti": {"i1"}}))
+    row = sources.path_sources(path, bound)
+    reader = next(s for s in row if s["kind"] == "cases_reader")
+    assert reader["bound"] is True and reader["not_set_up"] is False
+    assert sources.path_status([s for s in row if s["provider"] == "opencti"]) == "enabled"
+
+    bound.excluded = {path: {("opencti", "cases_reader")}}
+    reader = next(s for s in sources.path_sources(path, bound) if s["kind"] == "cases_reader")
+    assert reader["bound"] is False and reader["excluded"] is True and reader["not_set_up"] is False
+    assert sources.reader_pairs({}) == set()
+
+
 def test_a_source_off_reads_off_and_never_bound() -> None:
     bound = sources.BoundSources({("opencti", "listener")})
     bound.off.add(("opencrq", "pass"))
@@ -102,9 +144,13 @@ def test_the_catalog_carries_sources_status_and_activity() -> None:
         "off": False,
         "not_set_up": False,
         "error_count": 0,
+        "errors": [],
+        "not_configured": False,
         "excluded": False,
         "available": False,
         "also_feeds": ["credential_leak"],
+        # #2736: the integrations the source reads; none when the caller asked for none.
+        "integrations": [],
     }
     assert rows["new_exposure"]["last_signal_at"] is None
 
@@ -132,7 +178,77 @@ def test_each_source_carries_its_own_30_day_activity() -> None:
 
 def test_the_catalog_without_activity_keeps_its_former_shape_plus_sources() -> None:
     row = ctem_signals.path_catalog()[0]
-    assert {"id", "label", "default_lens", "listener", "description", "sources", "status", "capabilities"} == set(row)
+    # #2506: plus the sources enabled / available counts of the path list.
+    assert {
+        "id",
+        "label",
+        "default_lens",
+        "listener",
+        "description",
+        "sources",
+        "status",
+        "capabilities",
+        "sources_enabled",
+        "sources_available",
+    } == set(row)
+
+
+def test_a_source_in_error_carries_its_reason_last_attempt_and_fix_on_its_path() -> None:
+    """#2637: an error on a path says why, when it was last tried and what fixes it, in the path answer."""
+    from app.services.ctem_platform_sources import error_detail
+
+    bound = sources.BoundSources()
+    bound.error[("opencti", "listener")] = 1
+    bound.error_details[("opencti", "listener")] = [
+        error_detail(
+            "i-1",
+            "the run-as user is deactivated or no longer exists: pick another run-as",
+            {"status": "error", "checked_at": "2026-11-27T15:00:00+00:00"},
+            enabled=True,
+        )
+    ]
+    row = sources.path_sources("third_party_event", bound)
+    assert row[0]["error_count"] == 1 and sources.path_status(row) == "error"
+    (detail,) = row[0]["errors"]
+    assert detail["reason_code"] == "run_as_inactive"
+    assert detail["last_attempt_at"] == "2026-11-27T15:00:00+00:00"
+    assert detail["fix"] and detail["fix_route"]
+
+
+def test_a_source_off_for_a_missing_setting_reads_not_configured_never_error() -> None:
+    """#2637: a source never switched on for a missing setting is no error: its path counts no error."""
+    bound = sources.BoundSources()
+    bound.not_set_up.add(("opencti", "listener"))
+    bound.not_configured.add(("opencti", "listener"))
+    row = sources.path_sources("third_party_event", bound)
+    assert row[0]["not_configured"] is True and row[0]["error_count"] == 0 and row[0]["errors"] == []
+    assert sources.path_status(row) != "error"
+
+
+def test_the_agent_tool_reads_the_same_status_and_errors_as_the_page() -> None:
+    """#2637: list_ctem_signal_sources answers each path's status and each source's state and error."""
+    from app.services.builtin_tools.ctem_signals import signal_sources_report
+    from app.services.ctem_platform_sources import error_detail
+
+    bound = sources.BoundSources()
+    bound.error[("opencti", "listener")] = 1
+    bound.error_details[("opencti", "listener")] = [
+        error_detail(
+            "i-1", "objects not removed: trigger t-1", {"checked_at": "2026-11-27T15:00:00+00:00"}, enabled=False
+        )
+    ]
+    report = signal_sources_report(bound, "third_party_event")
+    (path,) = report["paths"]
+    assert path["path"] == "third_party_event" and path["status"] == "error" and path["sources_in_error"] == 1
+    (source,) = path["sources"]
+    assert source["state"] == "error" and source["errors"][0]["reason_code"] == "objects_not_removed"
+
+    quiet = sources.BoundSources()
+    quiet.not_set_up.add(("opencti", "listener"))
+    quiet.not_configured.add(("opencti", "listener"))
+    (path,) = signal_sources_report(quiet, "third_party_event")["paths"]
+    assert path["sources_in_error"] == 0 and path["sources"][0]["state"] == "not_configured"
+    assert "errors" not in path["sources"][0]
 
 
 def test_the_code_paths_name_the_fleet_capability_that_feeds_them() -> None:
