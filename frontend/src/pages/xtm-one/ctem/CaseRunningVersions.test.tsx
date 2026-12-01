@@ -231,5 +231,29 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(versionSourceName("something-else")).toBe("something-else");
     // #1357: a module under its pre-rename key reads under its current name.
     expect(versionSourceName("openbas")).toBe("OpenAEV");
+    expect(versionSourceName("validation")).toBe("Validation");
+    expect(versionSourceName(undefined)).toBe("Unknown");
+  });
+
+  it("draws versions a validation read, and a row served without sources, without crashing (#3316)", () => {
+    // The shape the backend served before #3316: a singular `source`, no `sources` list.
+    const legacy = { version: "156.0.8078.79", asset_count: 1, source: "validation" } as unknown as CtemCaseRunningVersions["versions"][number];
+    draw({
+      productLabel: "Google Chrome",
+      fixedVersion: null,
+      versions: {
+        product_label: "Google Chrome",
+        fixed_version: null,
+        versions: [{ version: "155.0.1", asset_count: 1, sources: ["validation"] }, legacy],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation"],
+      },
+    });
+    const rows = screen.getAllByTestId("ctem-case-running-version-row");
+    expect(rows).toHaveLength(2);
+    const validated = rows.find((r) => within(r).queryByText("155.0.1"))!;
+    expect(within(validated).getByText("Validation")).toBeInTheDocument();
   });
 });

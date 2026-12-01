@@ -98,9 +98,57 @@ async def test_a_conclusive_exposure_check_with_running_versions_clears_to_valid
     running = version_match.with_validated_versions(None, case.validations)
     assert running is not None
     assert running["validated"][0]["version"] == "156.0.8078.79" and running["validated"][0]["ref"] == "sim-1"
-    assert running["versions"] == [{"version": "156.0.8078.79", "asset_count": 1, "source": "validation"}]
+    assert running["versions"] == [{"version": "156.0.8078.79", "asset_count": 1, "sources": ["validation"]}]
     match = version_match.version_match(running, product_label="Chrome", fixed_version="157.0", affected="< 157.0")
     assert not match["running"].startswith(version_match.UNKNOWN)
+
+
+def test_validated_rows_keep_the_running_versions_shape_the_case_page_reads() -> None:
+    """#3316: a validated-only answer has every row's ``sources`` list and the totals of ``for_case``."""
+    validations = [
+        {
+            "provider": "openaev",
+            "ref": "sim-1",
+            "at": "2026-11-29T07:00:00+00:00",
+            "evidence_type": "exposure",
+            "conclusive": True,
+            "running_versions": [*CHROME, {"asset": "host-b", "product": "Chrome", "version": "155.0.1"}],
+        }
+    ]
+    running = version_match.with_validated_versions(None, validations)
+    assert running is not None
+    rows = running["versions"]
+    assert len(rows) == 2
+    for row in rows:
+        assert isinstance(row["version"], str) and isinstance(row["asset_count"], int)
+        assert row["sources"] == [version_match.VALIDATION_SOURCE]
+        assert "source" not in row
+    assert running["version_count"] == 2 and running["more_versions"] == 0
+    assert running["asset_count"] == 2 and running["sources"] == ["validation"]
+
+
+def test_an_inventory_answer_with_versions_is_kept_as_is() -> None:
+    inventory = {
+        "versions": [{"version": "157.0", "asset_count": 3, "sources": ["intune"]}],
+        "asset_count": 3,
+        "version_count": 1,
+        "more_versions": 0,
+        "sources": ["intune"],
+    }
+    validations = [
+        {
+            "provider": "openaev",
+            "ref": "sim-1",
+            "at": "x",
+            "evidence_type": "exposure",
+            "conclusive": True,
+            "running_versions": CHROME,
+        }
+    ]
+    running = version_match.with_validated_versions(inventory, validations)
+    assert running is not None
+    assert running["versions"] == inventory["versions"] and running["sources"] == ["intune"]
+    assert running["validated"][0]["version"] == "156.0.8078.79"
 
 
 @pytest.mark.asyncio
