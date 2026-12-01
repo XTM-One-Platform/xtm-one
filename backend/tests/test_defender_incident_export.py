@@ -226,12 +226,12 @@ async def test_an_inverted_window_is_refused(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_default_call_keeps_todays_text(monkeypatch):
-    page = {"value": [_incident(1)], "@odata.nextLink": f"{_URL}?$skiptoken=p50"}
-    graph = _Graph([page])
+    graph = _Graph([{"value": [_incident(1)]}])
 
     result = await _run(monkeypatch, graph, "list_defender_incidents")
 
-    assert graph.calls[0]["params"] == {"$top": 25, "$orderby": "createdDateTime desc"}
+    # No $orderby: /security/incidents does not support it (#3345).
+    assert graph.calls[0]["params"] == {"$top": 25}
     assert len(graph.calls) == 1
     expected = df.format_entity_list(
         [_incident(1)],
@@ -243,6 +243,63 @@ async def test_default_call_keeps_todays_text(monkeypatch):
     )
     assert result.content == expected
     assert "page_token" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_plain_call_follows_the_next_link_graph_answers_with_a_short_page(monkeypatch):
+    # #3345: Graph applied $filter page by page; page 1 carried one active
+    # incident and a nextLink, page 2 the four others.
+    graph = _Graph(
+        [
+            {"value": [_incident(1)], "@odata.nextLink": f"{_URL}?$skiptoken=p1"},
+            {"value": [_incident(n) for n in (18, 19, 20, 25)]},
+        ]
+    )
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", status="active", count=50)
+
+    assert not result.is_error
+    assert len(graph.calls) == 2
+    assert graph.calls[0]["params"] == {"$top": 50, "$filter": "status eq 'active'"}
+    assert graph.calls[1]["url"] == f"{_URL}?$skiptoken=p1"
+    for n in (1, 18, 19, 20, 25):
+        assert f"#{n} [high]" in result.content
+    # Sorted newest first client-side, as the dropped $orderby asked.
+    assert result.content.index("#25 [high]") < result.content.index("#1 [high]")
+    assert "More incidents remain" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_plain_call_sends_no_orderby(monkeypatch):
+    graph = _Graph([{"value": []}])
+
+    await _run(monkeypatch, graph, "list_defender_incidents", status="active", count=10)
+
+    assert "$orderby" not in graph.calls[0]["params"]
+
+
+@pytest.mark.asyncio
+async def test_plain_call_says_more_remain_when_count_is_reached_before_the_last_page(monkeypatch):
+    graph = _Graph(
+        [
+            {"value": [_incident(1), _incident(2)], "@odata.nextLink": f"{_URL}?$skiptoken=p2"},
+            {"value": [_incident(3)], "@odata.nextLink": f"{_URL}?$skiptoken=p3"},
+        ]
+    )
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", count=3)
+
+    assert len(graph.calls) == 2
+    assert f"More incidents remain: call again with page_token={_URL}?$skiptoken=p3" in result.content
+
+
+@pytest.mark.asyncio
+async def test_plain_call_cut_inside_a_page_says_more_remain(monkeypatch):
+    graph = _Graph([{"value": [_incident(n) for n in range(3)]}])
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", count=2)
+
+    assert "More incidents remain past count=2" in result.content
 
 
 @pytest.mark.asyncio
