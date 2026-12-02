@@ -187,7 +187,7 @@ No setting is needed for the **built-in music library**: its tracks are composed
 
 ### Decision model
 
-The **Decision Model** section of **Settings → AI Models**, below Speech Generation, picks the decision model agents use to act on the page of an embedded chat (Ask Ariane in OpenCTI): open a report, switch a tab, type a search term. A decision model chooses among options instead of writing text; at each step it picks the next element to click or field to type into from the page's current state. Clef Flash served by a local Ollama is one; OpenRouter, OpenAI and the Filigran AI Gateway serve others.
+The **Decision Model** section of **Settings → AI Models**, below Speech Generation, picks the decision model agents use to act on the page of an embedded chat (Ask Ariane in OpenCTI): open a report, switch a tab, type a search term. A decision model chooses among options instead of writing text; at each step it picks the next element to click or field to type into from the page's current state. Clef Flash served by a local Ollama is one; OpenRouter, OpenAI, MeraGPT (`decider-1`) and the Filigran AI Gateway serve others.
 
 Only the decision models your providers report are offered in the list, each with its provider; nothing is enabled for them on the provider's card, which lists chat models only:
 

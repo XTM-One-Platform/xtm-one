@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
 from app.llm import video_served
+from app.llm.abliteration_provider import AbliterationProvider
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.attribution import (
     config_identity,
@@ -75,6 +76,7 @@ from app.llm.identity import set_llm_caller
 from app.llm.kling_provider import KlingProvider
 from app.llm.litellm_provider import LiteLLMProvider
 from app.llm.lmstudio_provider import LMStudioProvider
+from app.llm.meragpt_provider import MeraGPTProvider
 from app.llm.mistral_provider import MistralProvider
 from app.llm.model_capabilities import decline_fallback_models
 from app.llm.model_limits import resolve_provider_max_output_tokens
@@ -930,6 +932,9 @@ PROVIDER_MAP = {
     "seedance": SeedanceProvider,
     "runway": RunwayProvider,
     "vertex_ai": VertexAIProvider,
+    # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
+    AbliterationProvider.provider_name: AbliterationProvider,
+    MeraGPTProvider.provider_name: MeraGPTProvider,
     # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
     LMStudioProvider.provider_name: LMStudioProvider,
 }

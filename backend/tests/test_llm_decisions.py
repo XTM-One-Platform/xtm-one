@@ -243,6 +243,8 @@ def test_the_decision_providers_and_the_format_each_speaks():
         "lmstudio": DECISIONS_OPENAI,
         "openrouter": DECISIONS_SYSTEM_ONE,
         "ollama": DECISIONS_SYSTEM_ONE,
+        # MeraGPT's decider-1 answers on /v1/systemone (TypeSafe's schema).
+        "meragpt": DECISIONS_SYSTEM_ONE,
     }
 
 

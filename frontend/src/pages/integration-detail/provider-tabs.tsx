@@ -19,15 +19,19 @@
  * one must not pull its page into the entry bundle.
  */
 import type { ReactNode } from "react";
-import { Boxes, Database, FileCode2, FolderKanban, Gauge, KeyRound, ShieldAlert, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Boxes, Database, FileCode2, FolderKanban, Gauge, KeyRound, ReceiptText, ShieldAlert, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { Integration } from "@/types";
 import {
   AbliterationModelsTab,
+  AbliterationPlatformProviderCard,
   AbliterationPoliciesTab,
   AbliterationProjectsTab,
   AbliterationUsageTab,
   LMStudioModelsTab,
   LMStudioPlatformProviderCard,
+  MeraGPTModelsTab,
+  MeraGPTPlatformProviderCard,
+  MeraGPTRequestsTab,
   NovaRulesTab,
   OpenAPISpecTab,
   OpenCrqVersionCard,
@@ -154,6 +158,25 @@ export const PROVIDER_EXTRA_TABS: Record<string, ProviderExtraTab[]> = {
       render: (integration) => <AbliterationModelsTab integration={integration} />,
     },
   ],
+  // The MeraGPT console: its catalog of task models and the platform LLM
+  // provider it feeds, and the lookup of one request's cost by its id (MeraGPT
+  // serves no usage listing). For the people who manage the integration.
+  meragpt: [
+    {
+      key: "models",
+      label: "Models",
+      icon: Boxes,
+      visible: integrationManagersOnly,
+      render: (integration) => <MeraGPTModelsTab integration={integration} />,
+    },
+    {
+      key: "requests",
+      label: "Requests",
+      icon: ReceiptText,
+      visible: integrationManagersOnly,
+      render: (integration) => <MeraGPTRequestsTab integration={integration} />,
+    },
+  ],
   // The Postgres role a Supabase integration's data calls log in as, chosen
   // from what the probe reads, and the functions agents may call. The probe
   // route is for the people who manage the integration, so the tab is too.
@@ -222,6 +245,22 @@ export const PROVIDER_OVERVIEW_CARDS: Record<string, ProviderOverviewCard[]> = {
       key: "platform-provider",
       visible: integrationManagersOnly,
       render: (integration) => <OpenRouterPlatformProviderCard integration={integration} />,
+    },
+  ],
+  // Whether the platform runs on this Abliteration organization's Project API key.
+  abliteration: [
+    {
+      key: "platform-provider",
+      visible: integrationManagersOnly,
+      render: (integration) => <AbliterationPlatformProviderCard integration={integration} />,
+    },
+  ],
+  // Whether the platform runs on this MeraGPT account.
+  meragpt: [
+    {
+      key: "platform-provider",
+      visible: integrationManagersOnly,
+      render: (integration) => <MeraGPTPlatformProviderCard integration={integration} />,
     },
   ],
 };

@@ -133,8 +133,9 @@ async def test_a_precise_title_card_moves_as_the_page_drew_it_before_tokens():
     document = _document([{"type": "title", "title": "Motion that holds", "duration": 4.0}])
     async with _browser() as browser:
         page = await _page(browser, document)
-        # The first word half-way in: 0.22 s into the card plus half of its 0.7 s, eased out (1 - 0.5^3).
-        await _at(page, document, 0, 0.22 + 0.35)
+        # The first word half-way in, eased out (1 - 0.5^3): the logo comes in from 0.05 s for 0.6 s, the headline
+        # starts 0.1 s after the logo is complete (0.75 s), plus half of its 0.7 s.
+        await _at(page, document, 0, 0.05 + 0.6 + 0.1 + 0.35)
         word = await page.evaluate(_FIRST_WORD)
         assert page.errors == []
     assert word == {"opacity": "0.875", "transform": "translateY(5.75px) rotate(0.25deg)", "filter": "blur(1.75px)"}

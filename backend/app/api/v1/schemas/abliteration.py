@@ -15,6 +15,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.api.v1.schemas.integration_llm_feed import FeedStatus
 from app.integrations.providers.abliteration import MAX_DAYS
 
 
@@ -52,8 +53,11 @@ class Credits(BaseModel):
     remaining_usd: float
 
 
-class OverviewResponse(BaseModel):
-    """The account at a glance; a part Abliteration refused comes with its error instead."""
+class OverviewResponse(FeedStatus):
+    """The account at a glance; a part Abliteration refused comes with its error instead.
+
+    With the platform Abliteration LLM provider this integration feeds (``FeedStatus``).
+    """
 
     organization: Organization | None = None
     organization_error: ConsoleError | None = None
