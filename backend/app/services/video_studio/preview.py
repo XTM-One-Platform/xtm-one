@@ -36,6 +36,7 @@ plays, a failure with its reason.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 import uuid
@@ -451,7 +452,7 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     and plays nothing, like an AI shot.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import Bed
+    from app.services.video_studio.music import Bed, source_file_id, warm_preview_bed
 
     music = spec.music
     if music is None or not music.enabled:
@@ -480,6 +481,10 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         payload["url"] = music_bed_url(bed, user)
         # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
         payload["key"] = bed.digest()
+        # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
+        # that cannot play is left to the request, which says why.
+        with contextlib.suppress(RuntimeError):
+            warm_preview_bed(bed, await source_file_id(db, bed))
     return payload
 
 
