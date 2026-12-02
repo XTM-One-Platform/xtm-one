@@ -56,7 +56,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
-use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use chromiumoxide::cdp::browser_protocol::page::{CaptureScreenshotFormat, NavigateParams};
 use chromiumoxide::cdp::browser_protocol::target::{
     CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
 };
@@ -1103,16 +1103,11 @@ impl Session {
             ));
         }
         if !profiles.restores_last_session(profile) {
-            match tokio::time::timeout(SETTING_TIMEOUT, restore_last_session(&browser)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => tracing::warn!(
+            if let Err(err) = restore_last_session(&browser).await {
+                tracing::warn!(
                     "browser_control: could not set the browser to continue where it left off \
                      ({err:#}): closing its window will drop the session cookies"
-                ),
-                Err(_) => tracing::warn!(
-                    "browser_control: the browser's settings did not answer: closing its window \
-                     will drop the session cookies"
-                ),
+                );
             }
         }
         let tabs = launched_tabs(&browser).await?;
@@ -1142,41 +1137,33 @@ const SETTING_TIMEOUT: Duration = Duration::from_secs(10);
 /// through its settings page, in a background tab closed right after.
 async fn restore_last_session(browser: &Browser) -> Result<()> {
     let params = CreateTargetParams::builder()
-        .url("chrome://settings/onStartup")
+        .url("about:blank")
         .background(true)
         .build()
         .map_err(|e| anyhow!("building the settings tab: {e}"))?;
     let page = browser
         .new_page(params)
         .await
-        .context("opening the browser's settings")?;
-    let set = async {
-        // The settings API exists once the page has loaded.
-        let mut ready = false;
-        for _ in 0..50 {
-            let (value, _) = evaluate_value(
-                &page,
-                "typeof chrome === 'object' && !!chrome.settingsPrivate",
-                TAB_CHECK_TIMEOUT,
-            )
+        .context("opening a tab for the browser's settings")?;
+    let set = tokio::time::timeout(SETTING_TIMEOUT, async {
+        // Navigated without waiting for its load: Edge redirects it to
+        // edge://settings, a load the client would wait for in vain.
+        page.execute(NavigateParams::new("chrome://settings/onStartup"))
             .await
-            .unwrap_or_default();
-            if value == Some(Value::Bool(true)) {
-                ready = true;
-                break;
+            .context("opening the browser's settings")?;
+        // Tried again until the page has loaded its settings API.
+        loop {
+            match evaluate_value(&page, RESTORE_LAST_SESSION, TAB_CHECK_TIMEOUT).await {
+                Ok((Some(Value::Bool(true)), _)) => return Ok(()),
+                Ok((Some(Value::Bool(false)), _)) => {
+                    bail!("the browser refused it (a policy may set it)")
+                }
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        if !ready {
-            bail!("its settings page offers no settings API");
-        }
-        let (set, _) = evaluate_value(&page, RESTORE_LAST_SESSION, TAB_CHECK_TIMEOUT).await?;
-        if set != Some(Value::Bool(true)) {
-            bail!("the browser refused it (a policy may set it)");
-        }
-        Ok(())
-    }
-    .await;
+    })
+    .await
+    .unwrap_or_else(|_| Err(anyhow!("its settings page did not answer")));
     let _ = page.close().await;
     set
 }
@@ -1184,6 +1171,7 @@ async fn restore_last_session(browser: &Browser) -> Result<()> {
 /// Sets "continue where you left off" in the settings page; answers whether
 /// it holds.
 const RESTORE_LAST_SESSION: &str = r#"(async () => {
+  if (typeof chrome !== 'object' || !chrome.settingsPrivate) return null;
   const name = 'session.restore_on_startup';
   if ((await chrome.settingsPrivate.getPref(name)).value === 1) return true;
   await chrome.settingsPrivate.setPref(name, 1, '');
