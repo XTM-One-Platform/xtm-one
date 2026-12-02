@@ -53,11 +53,13 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use chromiumoxide::cdp::browser_protocol::target::{GetTargetsParams, TargetId, TargetInfo};
+use chromiumoxide::cdp::browser_protocol::target::{
+    CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
+};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
 use chromiumoxide::error::{CdpError, ChannelError};
 use chromiumoxide::layout::Point;
@@ -1100,6 +1102,19 @@ impl Session {
                 }
             ));
         }
+        if !profiles.restores_last_session(profile) {
+            match tokio::time::timeout(SETTING_TIMEOUT, restore_last_session(&browser)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => tracing::warn!(
+                    "browser_control: could not set the browser to continue where it left off \
+                     ({err:#}): closing its window will drop the session cookies"
+                ),
+                Err(_) => tracing::warn!(
+                    "browser_control: the browser's settings did not answer: closing its window \
+                     will drop the session cookies"
+                ),
+            }
+        }
         let tabs = launched_tabs(&browser).await?;
         let page = page_for(&browser, tabs.first().map(|tab| tab.id.as_str())).await?;
         Ok(Self {
@@ -1115,6 +1130,65 @@ impl Session {
         self.handler.0.is_finished() || self.launched.as_mut().is_some_and(Launched::exited)
     }
 }
+
+/// How long the browser's settings page may take to set
+/// [`restore_last_session`].
+const SETTING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Set the browser's own "continue where you left off" (`session.restore_on_startup`
+/// 1). Without it, on Windows and Linux the browser deletes the session
+/// cookies when a profile's last window closes: `--restore-last-session` only
+/// holds while it starts. The setting is signed by the browser, so it is set
+/// through its settings page, in a background tab closed right after.
+async fn restore_last_session(browser: &Browser) -> Result<()> {
+    let params = CreateTargetParams::builder()
+        .url("chrome://settings/onStartup")
+        .background(true)
+        .build()
+        .map_err(|e| anyhow!("building the settings tab: {e}"))?;
+    let page = browser
+        .new_page(params)
+        .await
+        .context("opening the browser's settings")?;
+    let set = async {
+        // The settings API exists once the page has loaded.
+        let mut ready = false;
+        for _ in 0..50 {
+            let (value, _) = evaluate_value(
+                &page,
+                "typeof chrome === 'object' && !!chrome.settingsPrivate",
+                TAB_CHECK_TIMEOUT,
+            )
+            .await
+            .unwrap_or_default();
+            if value == Some(Value::Bool(true)) {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !ready {
+            bail!("its settings page offers no settings API");
+        }
+        let (set, _) = evaluate_value(&page, RESTORE_LAST_SESSION, TAB_CHECK_TIMEOUT).await?;
+        if set != Some(Value::Bool(true)) {
+            bail!("the browser refused it (a policy may set it)");
+        }
+        Ok(())
+    }
+    .await;
+    let _ = page.close().await;
+    set
+}
+
+/// Sets "continue where you left off" in the settings page; answers whether
+/// it holds.
+const RESTORE_LAST_SESSION: &str = r#"(async () => {
+  const name = 'session.restore_on_startup';
+  if ((await chrome.settingsPrivate.getPref(name)).value === 1) return true;
+  await chrome.settingsPrivate.setPref(name, 1, '');
+  return (await chrome.settingsPrivate.getPref(name)).value === 1;
+})()"#;
 
 impl HandlerTask {
     fn spawn(mut handler: chromiumoxide::Handler) -> Self {
@@ -2334,6 +2408,10 @@ mod tests {
         );
         drop(controller);
         managed_browser::end_all_now();
+        // The browser's own "continue where you left off" is set, as the
+        // browser signs it: on Windows and Linux it keeps the session cookies
+        // when the person closes the window.
+        assert!(Profiles::new(root.clone()).restores_last_session(ALICE));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

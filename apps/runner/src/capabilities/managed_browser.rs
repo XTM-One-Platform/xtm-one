@@ -79,7 +79,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const BROWSER_ARGS: &[&str] = &[
     "--remote-debugging-pipe",
     // Keeps the session cookies (no expiry, as single sign-on often sets)
-    // across launches; the tabs to restore are deleted first ([`Profiles::prepare`]).
+    // across launches, with the setting `browser::restore_last_session` makes
+    // for a window the person closes; the tabs to restore are deleted first
+    // ([`Profiles::prepare`]).
     "--restore-last-session",
     "--no-first-run",
     "--no-default-browser-check",
@@ -141,30 +143,27 @@ impl Profiles {
         }
         // `--restore-last-session` keeps the session cookies; the tabs it
         // would reopen (and load again) are not wanted.
-        let default = path.join("Default");
         for tabs in ["Sessions", "Sessions_Encrypted"] {
-            let _ = std::fs::remove_dir_all(default.join(tabs));
+            let _ = std::fs::remove_dir_all(path.join("Default").join(tabs));
         }
-        keep_preferences(&default)
-            .with_context(|| format!("preparing the preferences of {}", path.display()))?;
         Ok(path)
     }
 }
 
-/// Give a profile preferences before its first launch. The browser counts a
-/// profile without them as new and ignores `--restore-last-session` for it;
-/// on Windows and Linux it then deletes the session cookies when its last
-/// window closes, the sign-ins of the very first launch included.
-fn keep_preferences(default: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(default)?;
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(default.join("Preferences"))
-    {
-        Ok(mut file) => file.write_all(b"{}"),
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(err),
+impl Profiles {
+    /// Whether profile `key` holds the browser's "continue where you left
+    /// off" setting (`session.restore_on_startup` 1), as the browser last
+    /// wrote it.
+    pub(crate) fn restores_last_session(&self, key: &str) -> bool {
+        let default = self.root.join(key).join("Default");
+        ["Secure Preferences", "Preferences"].iter().any(|file| {
+            std::fs::read(default.join(file))
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+                .is_some_and(|prefs| {
+                    prefs.pointer("/session/restore_on_startup") == Some(&serde_json::json!(1))
+                })
+        })
     }
 }
 
@@ -1105,18 +1104,10 @@ mod tests {
             alice.join("Cookies").exists(),
             "a launch keeps what the profile holds"
         );
-        // Another person's profile is another folder, holding only empty
-        // preferences.
+        // Another person's profile is another folder, empty.
         let bob = profiles.prepare("b0b").await.unwrap();
         assert_ne!(bob, alice);
-        let names = |dir: &Path| -> Vec<String> {
-            std::fs::read_dir(dir)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect()
-        };
-        assert_eq!(names(&bob), ["Default"]);
-        assert_eq!(names(&bob.join("Default")), ["Preferences"]);
+        assert_eq!(std::fs::read_dir(&bob).unwrap().count(), 0);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1196,18 +1187,10 @@ mod tests {
             std::fs::create_dir_all(default.join(tabs)).unwrap();
         }
         std::fs::write(default.join("Cookies"), b"x").unwrap();
-        // A new profile gets empty preferences, so the browser restores its
-        // session from the first launch on; the browser's own are kept.
-        assert_eq!(std::fs::read(default.join("Preferences")).unwrap(), b"{}");
-        std::fs::write(default.join("Preferences"), br#"{"profile":{}}"#).unwrap();
         profiles.prepare("a11ce").await.unwrap();
         assert!(!default.join("Sessions").exists());
         assert!(!default.join("Sessions_Encrypted").exists());
         assert!(default.join("Cookies").exists());
-        assert_eq!(
-            std::fs::read(default.join("Preferences")).unwrap(),
-            br#"{"profile":{}}"#
-        );
         assert!(browser_args(&profile)
             .iter()
             .any(|arg| arg == "--restore-last-session"));
