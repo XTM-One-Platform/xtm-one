@@ -163,10 +163,6 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .products { display: flex; flex-wrap: wrap; align-items: center; margin-top: 44px; }
 .card.center .products { justify-content: center; }
 .products img { width: auto; object-fit: contain; will-change: transform, opacity; opacity: 0; }
-.bsweep { position: absolute; top: -20%; bottom: -20%; width: 46%; pointer-events: none; mix-blend-mode: screen;
-  background: linear-gradient(105deg, transparent 0%, rgba(255,255,255,.07) 46%, rgba(255,255,255,.13) 50%, rgba(255,255,255,.07) 54%, transparent 100%); }
-.blayer { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
-.bframe { position: absolute; border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; will-change: transform, opacity; }
 .kicker { font: 700 22px var(--heading-font); letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin-bottom: 26px; }
 .title { font-family: var(--heading-font); font-weight: 800; letter-spacing: -.035em; line-height: 1.02; color: var(--fg); text-wrap: balance; }
 .title .w { display: inline-block; white-space: pre; will-change: transform, opacity, filter; }
@@ -1610,139 +1606,9 @@ function buildRecording(layer, sc) {
   };
 }
 
-// The brand card's depth: three layers of the template's series colours around the words, each drifting at its own
-// speed (a slow parallax), the far one large soft tiles, the middle one outlined squares, the near one small bright
-// tiles; then a light crossing the whole card. Laid out of *keep* (`cardKeepOut`): never over the words. The
-// returned draw's `relayout(keep)` lays the tiles out again, from the same seed, out of a new box: the card measured
-// once its pictures are decoded and drawn at their own size.
-function buildBrandLayers(layer, sc, card, keep) {
-  const series = (S.doc.theme.series || []).length ? S.doc.theme.series : [S.doc.theme.accent, S.doc.theme.accent_2];
-  const unit = Math.min(S.W, S.H);
-  // A tile at (x, y) in shares of the frame, *side* px, drifting at *speed*: the box it sweeps over the whole
-  // scene (left by its drift, up and down by its sway) stays clear of the card's box.
-  const free = (keep, x, y, side, speed) => {
-    const box = { x: x * S.W - speed * unit * BRAND_DRIFT_X, y: y * S.H - speed * unit * BRAND_DRIFT_Y,
-      w: side + speed * unit * BRAND_DRIFT_X, h: side + 2 * speed * unit * BRAND_DRIFT_Y };
-    return !keep || overlapArea(box, keep) <= 0;
-  };
-  const depths = [
-    { kind: 'tile', count: 16, size: [0.05, 0.11], alpha: [0.18, 0.34], speed: 0.35, delay: 0.0 },
-    { kind: 'frame', count: 7, size: [0.06, 0.12], alpha: [0.45, 0.7], speed: 0.7, delay: 0.25 },
-    { kind: 'tile', count: 9, size: [0.018, 0.04], alpha: [0.7, 0.95], speed: 1.25, delay: 0.45 },
-  ];
-  // Built once the card is laid out, drawn under it as before.
-  const hosts = depths.map(() => { const host = el('div', 'blayer'); layer.insertBefore(host, card); return host; });
-  let layers = [];
-  const place = (keep) => {
-    const next = seeded(sc.start + 3.17);
-    layers = depths.map((d, k) => {
-      const host = hosts[k];
-      host.textContent = '';
-      const items = [];
-      for (let i = 0, tries = 0; i < d.count && tries < d.count * 30; tries++) {
-        const side = lerp(d.size[0], d.size[1], next()) * unit;
-        const x = next(), y = next();
-        if (!free(keep, x, y, side, d.speed) || x * S.W + side > S.W || y * S.H + side > S.H) continue;
-        i++;
-        const node = el('div', d.kind === 'frame' ? 'bframe' : 'tile', host);
-        Object.assign(node.style, { left: x * S.W + 'px', top: y * S.H + 'px', width: side + 'px', height: side + 'px' });
-        if (d.kind === 'tile') node.style.backgroundColor = series[Math.floor(next() * series.length)];
-        items.push({ node, alpha: lerp(d.alpha[0], d.alpha[1], next()), delay: d.delay + 0.5 * next(), phase: next() * 6.283 });
-      }
-      return { host, items, speed: d.speed };
-    });
-  };
-  place(keep);
-  const sweep = el('div', 'bsweep');
-  layer.insertBefore(sweep, card);
-  const length = Math.max(sc.end - sc.start, 0.1);
-  let drawnAt = null;
-  const draw = (t) => {
-    drawnAt = t;
-    for (const l of layers) {
-      // A slow drift, faster the nearer the layer: the depth the eye reads.
-      const dx = -l.speed * unit * BRAND_DRIFT_X * (t / length), dy = l.speed * unit * BRAND_DRIFT_Y * Math.sin(t * 0.6);
-      l.host.style.transform = `translate(${dx}px, ${dy}px)`;
-      for (const q of l.items) {
-        const e = out3(prog(t, q.delay, 0.7));
-        q.node.style.opacity = String(q.alpha * e * (0.85 + 0.15 * Math.sin(t * 1.1 + q.phase)));
-        q.node.style.transform = `scale(${0.4 + 0.6 * e}) rotate(${(1 - e) * 18}deg)`;
-      }
-    }
-    const s = prog(t, 0.35, Math.max(length * 0.55, 1.2));
-    sweep.style.opacity = s > 0 && s < 1 ? '1' : '0';
-    sweep.style.left = lerp(-50, 110, inOut(s)) + '%';
-  };
-  // Laid out again out of *keep*, and the frame on screen drawn again with the new tiles.
-  draw.relayout = (keep) => { place(keep); if (drawnAt !== null) draw(drawnAt); };
-  return draw;
-}
-
-// How far the brand card's depth layers drift over a scene, in shares of the frame's short side per unit of speed.
-const BRAND_DRIFT_X = 0.045, BRAND_DRIFT_Y = 0.012;
 // When a card's logo starts coming in, in motion time units; its kicker and headline wait for it to be complete,
 // and CARD_LOGO_SETTLE seconds more (three frames at 30 fps): its last edge pixels settled before any word shows.
 const CARD_LOGO_AT = 0.05, CARD_LOGO_SETTLE = 0.1;
-// The farthest a card's block is drawn under its place while it comes in, in px (the products row).
-const CARD_REVEAL_DROP = 26;
-
-// *measure* run on the card at rest: no transform, clip or blur on it or its blocks (the words and pictures as
-// laid out, not where their reveal has them), the kicker at the widest it draws (*kickerSpacing*); then put back.
-function atRest(card, kicker, kickerSpacing, measure) {
-  // The scene's layer too: a transition moving it never moves the box the tiles are placed out of.
-  // Shown while measured: a scene built ahead and hidden measures nothing.
-  const nodes = [card.parentElement, card, ...card.querySelectorAll('*')];
-  const display = card.parentElement.style.display;
-  card.parentElement.style.display = 'block';
-  const saved = nodes.map(n => [n.style.transform, n.style.clipPath, n.style.filter]);
-  for (const n of nodes) { n.style.transform = 'none'; n.style.clipPath = 'none'; n.style.filter = 'none'; }
-  const spacing = kicker ? kicker.style.letterSpacing : '';
-  if (kicker && kickerSpacing) kicker.style.letterSpacing = kickerSpacing;
-  try { return measure(); } finally {
-    nodes.forEach((n, i) => { [n.style.transform, n.style.clipPath, n.style.filter] = saved[i]; });
-    card.parentElement.style.display = display;
-    if (kicker) kicker.style.letterSpacing = spacing;
-  }
-}
-
-// The box a card draws once laid out - its logo, kicker, headline glyphs, subtitle and products row, whatever its
-// alignment and the frame's shape - grown to *scale* about the card's transform origin, plus a margin: the room
-// the brand card's depth layers keep clear. Null when the card draws nothing.
-function cardKeepOut(card, scale) {
-  // In the scene layer's own pixels, where the tiles are placed, whatever scales the stage on screen.
-  const lr = card.parentElement.getBoundingClientRect(), k = lr.width / S.W || 1;
-  const loc = r => ({ left: (r.left - lr.left) / k, right: (r.right - lr.left) / k, top: (r.top - lr.top) / k,
-    bottom: (r.bottom - lr.top) / k, width: r.width / k, height: r.height / k });
-  const rects = [];
-  for (const child of card.children) {
-    if (child.classList.contains('products')) {
-      // A mark not loaded yet has no width: the row's own box stands for it.
-      const marks = [...child.children].map(img => img.getBoundingClientRect());
-      rects.push(...(marks.every(r => r.width >= 1) ? marks : [child.getBoundingClientRect()]));
-      continue;
-    }
-    if (child.tagName === 'IMG') {
-      // A logo not loaded yet is as wide as it will be but has no height yet: a square box stands for it.
-      const r = child.getBoundingClientRect();
-      rects.push(r.height >= 1 ? r : { left: r.left, top: r.top, right: r.right, bottom: r.top + r.width, width: r.width, height: r.width });
-      continue;
-    }
-    if (!child.textContent.trim()) { rects.push(child.getBoundingClientRect()); continue; }
-    rects.push(...glyphRects(child));
-    // An accent word's gradient box: its glyphs' ink past their line box (a swash, an overhang) included.
-    for (const g of child.querySelectorAll('.grad')) rects.push(...g.getClientRects());
-  }
-  const ink = rects.map(loc).filter(r => r.width >= 1 && r.height >= 1);
-  if (!ink.length) return null;
-  const c = loc(card.getBoundingClientRect());
-  const ox = c.left + (card.classList.contains('center') ? c.width / 2 : 0), oy = c.top + c.height / 2;
-  const x0 = ox + (Math.min(...ink.map(r => r.left)) - ox) * scale, x1 = ox + (Math.max(...ink.map(r => r.right)) - ox) * scale;
-  const y0 = oy + (Math.min(...ink.map(r => r.top)) - oy) * scale, y1 = oy + (Math.max(...ink.map(r => r.bottom)) - oy) * scale;
-  const pad = Math.min(S.W, S.H) * 0.025;
-  // Below it, also the farthest a block's reveal draws it under its place (the products row rises 26 px).
-  const below = CARD_REVEAL_DROP * scale;
-  return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad + below };
-}
 
 function buildCard(layer, sc) {
   const center = sc.type === 'outro' || sc.align !== 'left';
@@ -1789,19 +1655,9 @@ function buildCard(layer, sc) {
   if (sc.cta) { cta = el('div', 'cta', card); cta.textContent = sc.cta; }
   if (sc.url) { url = el('div', 'ctaurl', card); url.textContent = sc.url; }
   const overlays = buildOverlays(layer, sc.overlays);
+  // The brand card draws no decoration of its own: the brand's backdrop, its logo, its words and its products row
+  // (Sam, 2 Dec 2026: no tiles, Filigran brand colours only).
   const fit = frameText(card, sc, overlays, S.H * 0.12, center);
-  // The brand card's depth, laid out of what the card draws once it stands (its logo, headline and products row,
-  // whatever its alignment and the frame's shape), at the largest its drift grows it: never behind the words.
-  const keepOut = () => atRest(card, kicker, cm.kicker === 'track' ? '0.32em' : '', () => cardKeepOut(card, fit * (1 + cm.drift)));
-  const layers = brandCard ? buildBrandLayers(layer, sc, card, keepOut()) : null;
-  // The logo and the product marks are decoded after the card is built, and the card stands where they put it
-  // only then (a centred column moves when the logo takes its height): measured again then, the tiles laid out
-  // anew, before the frame is captured (`renderFrame` waits for S.loads).
-  const pictures = [logo, ...products].filter(Boolean);
-  if (layers && pictures.length) {
-    S.loads.push(Promise.all(pictures.map(img => (img.getAttribute('src') ? img.decode() : Promise.resolve()).catch(() => {})))
-      .then(() => layers.relayout(keepOut())));
-  }
   // The parts the title comes in by - its words, letters or lines (laid out by now) - one after the other.
   const parts = titleParts(title, words, ti.split);
   const logoSeconds = (cm.logo === 'mask' ? 0.9 : 0.6) * T;
@@ -1812,7 +1668,6 @@ function buildCard(layer, sc) {
   const grads = [...title.querySelectorAll('.grad')];
   const draw = (t) => {
     update(t);
-    if (layers) layers(t);
     const life = clamp(t / Math.max(sc.end - sc.start, 0.1), 0, 1);
     card.style.transform = `scale(${fit * (1 + cm.drift * life)})`;
     if (logo) drawLogo(logo, cm.logo, prog(t, CARD_LOGO_AT * T, logoSeconds), E, P);
