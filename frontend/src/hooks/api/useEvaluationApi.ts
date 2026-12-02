@@ -154,6 +154,37 @@ export function useUpdateEvaluation() {
   });
 }
 
+/**
+ * Shows or hides a score column of an evaluation's Activity tab, for everyone who opens
+ * the evaluation. A pick shows at once: the evaluation's cached copy takes it before the
+ * server answers, and the next pick starts from it, even one made before the page renders
+ * again. The saves run one at a time, in the order made, each with the whole list, so the
+ * last is the one kept; the evaluation is read again once the last one settles.
+ */
+export function useToggleActivityColumn(id: string, onError: (error: Error) => void) {
+  const qc = useQueryClient();
+  const queryKey = ["evaluation", id];
+  const mutationKey = ["evaluation-activity-columns", id];
+  const save = useMutation<unknown, Error, string[]>({
+    mutationKey,
+    scope: { id: `evaluation-activity-columns:${id}` },
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: (columns) => api.put(`/evaluations/${id}`, { activity_columns: columns }),
+    // Synchronous, so a pick made right after this one reads it.
+    onMutate: (columns) => {
+      void qc.cancelQueries({ queryKey });
+      qc.setQueryData<EvaluationDetail>(queryKey, (old) => (old ? { ...old, activity_columns: columns } : old));
+    },
+    onError,
+    onSettled: () => (qc.isMutating({ mutationKey }) === 1 ? qc.invalidateQueries({ queryKey }) : undefined),
+  });
+  /** `shown`: the columns the tab shows now, the family's defaults when none was picked. */
+  return (key: string, shown: readonly string[]) => {
+    const current = qc.getQueryData<EvaluationDetail>(queryKey)?.activity_columns ?? shown;
+    save.mutate(current.includes(key) ? current.filter((k) => k !== key) : [...current, key]);
+  };
+}
+
 export function useDeleteEvaluation() {
   const qc = useQueryClient();
   return useMutation<void, Error, string>({

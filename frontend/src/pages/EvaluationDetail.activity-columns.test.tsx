@@ -1,9 +1,9 @@
 // The Activity tab's score columns: a STIX evaluation shows its Bundle, Entity and
-// Relationship F1 by default, and the viewer picks the columns from the "Columns" pill,
-// kept for the family's evaluations.
+// Relationship F1 by default, and the columns picked from the "Columns" pill are kept on
+// the evaluation, the same for everyone who opens it.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -32,6 +32,7 @@ vi.mock("@/hooks/useAiDisabled", async (importOriginal) => ({
 }));
 
 const get = vi.mocked(api.get);
+const put = vi.mocked(api.put);
 
 const RUN: EvaluationRun = {
   id: "r-1",
@@ -115,11 +116,17 @@ const CATALOG = [
   { key: "stix.semantic_validity", label: "Valid STIX 2.1", kind: "quality", direction: "higher_is_better", default_contributor: false },
 ];
 
+let evaluation: Record<string, unknown> = EVALUATION;
+
 beforeEach(() => {
   vi.clearAllMocks();
-  localStorage.clear();
+  evaluation = EVALUATION;
+  put.mockImplementation(((path: string, body: Record<string, unknown>) => {
+    if (path === "/evaluations/e-1") evaluation = { ...evaluation, ...body };
+    return Promise.resolve(evaluation);
+  }) as typeof api.put);
   get.mockImplementation(((path: string) => {
-    if (path === "/evaluations/e-1") return Promise.resolve(EVALUATION);
+    if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
     if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
     if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
     if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
@@ -155,28 +162,60 @@ describe("EvaluationDetail's Activity columns", () => {
     );
   });
 
-  it("adds a column from the Columns pill and keeps the pick for the family's evaluations", async () => {
+  it("adds a column from the Columns pill and keeps it on the evaluation, for everyone who opens it", async () => {
+    // Each save answers when the test says so.
+    const answers: (() => void)[] = [];
+    put.mockImplementation(((path: string, body: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) =>
+        answers.push(() => {
+          if (path === "/evaluations/e-1") evaluation = { ...evaluation, ...body };
+          resolve(evaluation);
+        }),
+      )) as typeof api.put);
+    const shownNow = () => headers().filter((h) => ["Judge Quality", "Entity F1"].includes(h));
     renderActivity();
     await screen.findByText("73.33");
 
     fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     const panel = screen.getByRole("group", { name: "Shown columns" });
+    expect(within(panel).getByText("The columns are the same for everyone who opens this evaluation.")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Judge Quality" }));
     fireEvent.click(within(panel).getByRole("button", { name: "Entity F1" }));
 
+    // Shown at once, before the server answers, the second pick on top of the first.
     expect(await screen.findByText("64")).toBeTruthy();
-    expect(headers()).toContain("Judge Quality");
-    expect(headers()).not.toContain("Entity F1");
-    expect(JSON.parse(localStorage.getItem("copilot-evaluation-activity-columns:STIX_BUNDLE") ?? "[]")).toEqual([
-      "stix.bundle_f1",
-      "stix.relationship_prf",
-      "performance",
-      "judge",
-    ]);
+    expect(shownNow()).toEqual(["Judge Quality"]);
+    // One save at a time, each with the whole list, in the order picked.
+    expect(put).toHaveBeenCalledTimes(1);
+    await act(async () => answers.shift()?.());
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(shownNow()).toEqual(["Judge Quality"]);
+    expect(put).toHaveBeenLastCalledWith("/evaluations/e-1", {
+      activity_columns: ["stix.bundle_f1", "stix.relationship_prf", "performance", "judge"],
+    });
+    // The evaluation is read again once the last save is in, and keeps the pick.
+    const reads = () => get.mock.calls.filter(([path]) => path === "/evaluations/e-1").length;
+    expect(reads()).toBe(1);
+    await act(async () => answers.shift()?.());
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(shownNow()).toEqual(["Judge Quality"]);
   });
 
-  it("reads the viewer's kept pick before the family's defaults", async () => {
-    localStorage.setItem("copilot-evaluation-activity-columns:STIX_BUNDLE", JSON.stringify(["stix.semantic_validity", "quality"]));
+  it("puts the evaluation's columns back and says so when a save fails", async () => {
+    put.mockRejectedValue(new Error("Evaluation not found"));
+    renderActivity();
+    await screen.findByText("73.33");
+
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Judge Quality" }));
+
+    expect(await screen.findByText("Failed to save the columns")).toBeTruthy();
+    await waitFor(() => expect(headers()).not.toContain("Judge Quality"));
+    expect(headers()).toEqual(expect.arrayContaining(["Bundle F1", "Entity F1", "Relationship F1"]));
+  });
+
+  it("shows the columns picked for the evaluation before the family's defaults", async () => {
+    evaluation = { ...EVALUATION, activity_columns: ["stix.semantic_validity", "quality"] };
     renderActivity();
 
     expect(await screen.findByText("58.12")).toBeTruthy();
@@ -186,10 +225,25 @@ describe("EvaluationDetail's Activity columns", () => {
     expect(screen.getByText("N/A")).toBeTruthy();
   });
 
+  it("shows the columns without letting a viewer who cannot edit the evaluation change them", async () => {
+    evaluation = { ...EVALUATION, can_manage: false };
+    renderActivity();
+    await screen.findByText("73.33");
+
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    const panel = screen.getByRole("group", { name: "Shown columns" });
+    expect(within(panel).getByText("Only the people who can edit this evaluation choose its columns.")).toBeTruthy();
+    const judge = within(panel).getByRole("button", { name: "Judge Quality" });
+    expect((judge as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(judge);
+    expect(headers()).not.toContain("Judge Quality");
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("brings the family's columns when the family is set while the tab is open", async () => {
     let family: string | null = null;
     get.mockImplementation(((path: string) => {
-      if (path === "/evaluations/e-1") return Promise.resolve({ ...EVALUATION, family });
+      if (path === "/evaluations/e-1") return Promise.resolve({ ...EVALUATION, family, activity_columns: null });
       if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
       if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
       if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);

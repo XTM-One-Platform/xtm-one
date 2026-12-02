@@ -92,6 +92,7 @@ EVALUATION_SETTINGS: tuple[str, ...] = (
     "reuse_default",
     "overall_quality_metrics",
     "overall_performance_metrics",
+    "activity_columns",
     # The placebo-controlled method: an import drops its ``skill``
     # targets, whose ids name skills of the exporting instance.
     "placebo_config",

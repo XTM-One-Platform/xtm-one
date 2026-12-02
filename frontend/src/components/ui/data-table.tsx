@@ -1856,6 +1856,8 @@ export function ColumnsPill({
   onToggle,
   iconOnly = false,
   countHidden = true,
+  note,
+  readOnly = false,
 }: {
   columns: { key: string; label: string }[];
   hidden: string[];
@@ -1864,6 +1866,10 @@ export function ColumnsPill({
   iconOnly?: boolean;
   /** Whether the pill counts the hidden columns: off where most are hidden by default. */
   countHidden?: boolean;
+  /** A line under the columns: who a pick is kept for, or why none can be made. */
+  note?: ReactNode;
+  /** The panel shows the columns without letting the viewer change them. */
+  readOnly?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
@@ -1892,14 +1898,16 @@ export function ColumnsPill({
                 type="button"
                 key={column.key}
                 aria-pressed={shown}
+                disabled={readOnly}
                 onClick={() => onToggle(column.key)}
-                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left content-compact hover:bg-elevation-hover"
+                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left content-compact enabled:hover:bg-elevation-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span className="min-w-0 flex-1 truncate">{column.label}</span>
                 {shown && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
               </button>
             );
           })}
+          {note && <p className="mt-1 border-t border-elevation-subtle-soft px-2.5 pt-1.5 pb-1 content-caption text-default-secondary">{note}</p>}
         </FilterPillPanel>
       )}
     </div>

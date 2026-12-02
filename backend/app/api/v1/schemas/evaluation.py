@@ -16,7 +16,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
 
 # ---------------------------------------------------------------------------
 # Output extraction
@@ -198,6 +198,20 @@ EVALUATION_RUN_MODES: tuple[str, ...] = ("parallel", "sequential")
 # endpoints cannot drift apart.
 MAX_BULK_RUN_IDS = 200
 
+#: The most score columns an evaluation's Activity tab keeps: an evaluation offers
+#: the three overall scores and its family's quality metrics, a few dozen at most.
+MAX_ACTIVITY_COLUMNS = 32
+
+#: The Activity tab's score columns, shared by everyone who opens the evaluation:
+#: overall scores (``judge``, ``quality``, ``performance``) and metric keys, in the
+#: order they were picked, each once. A key the tab does not offer is not shown, so
+#: none is refused for being unknown: a family change or a retired metric leaves it.
+ActivityColumns = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=128)]],
+    Field(max_length=MAX_ACTIVITY_COLUMNS),
+    AfterValidator(lambda keys: list(dict.fromkeys(keys))),
+]
+
 
 def _retired_quality_weight() -> Any:
     """``quality_weight`` weighed the overall score that was retired, and nothing scores
@@ -288,6 +302,8 @@ class CreateEvaluationRequest(BaseModel):
     # `null` re-adds every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns; null shows the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method; null runs without placebo arms.
     placebo_config: PlaceboConfig | None = None
 
@@ -350,6 +366,8 @@ class UpdateEvaluationRequest(BaseModel):
     # `[]` composes from none, a subset refines. Never normalised.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns: `null` brings back the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method: `null` removes it. Its fit with the
     # execution mode is checked by the route, on the row as the update leaves it.
     placebo_config: PlaceboConfig | None = None
@@ -557,6 +575,9 @@ class EvaluationResponse(BaseModel):
     # would re-add every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns, shared by everyone who opens the
+    # evaluation; null shows the family's defaults.
+    activity_columns: list[str] | None = None
     # Set only when an update's family change conflicts with an already-linked
     # dataset: reported, never auto-resolved.
     family_conflicts: list[EvaluationFamilyConflict] | None = None

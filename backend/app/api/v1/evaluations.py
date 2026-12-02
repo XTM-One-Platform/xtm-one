@@ -639,6 +639,7 @@ async def _build_evaluation_response(
         "reuse_default": evaluation.reuse_default,
         "overall_quality_metrics": evaluation.overall_quality_metrics,
         "overall_performance_metrics": evaluation.overall_performance_metrics,
+        "activity_columns": evaluation.activity_columns,
         "placebo_config": evaluation.placebo_config,
         "tags": evaluation.tags or None,
         "agent_ids": [a["id"] for a in agents],
@@ -4202,6 +4203,10 @@ async def update_evaluation(
     ):
         if field in changed:
             setattr(evaluation, field, getattr(body, field))
+    # The Activity tab's columns name the old family's metrics: a new family
+    # shows its own defaults, unless this update picks the columns too.
+    if evaluation.family != composition_before[2] and "activity_columns" not in changed:
+        evaluation.activity_columns = None
     if body.trigger_config is not None:
         evaluation.trigger_config = _trigger_config_after(body.trigger_config, evaluation.trigger_config)
     await apply_group_share_fields(

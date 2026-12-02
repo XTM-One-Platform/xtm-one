@@ -14,9 +14,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 // The score columns of an evaluation's Activity tab, its pure part: which ones it offers
-// (the three overall scores and the family's quality metrics), which it shows before the
-// viewer picks (the metrics the family's pages lead with: STIX Bundle, Entity and
+// (the three overall scores and the family's quality metrics), which it shows before
+// anyone picks (the metrics the family's pages lead with: STIX Bundle, Entity and
 // Relationship F1), what it asks the runs list for, and the value a run shows in each.
+// A pick is kept on the evaluation, the same for everyone who opens it.
 
 import type { EvaluationRun, MetricCatalogEntry } from "../types/index.ts";
 import { HEADLINE_METRICS } from "./evaluation-comparability.ts";
@@ -75,7 +76,7 @@ export function activityColumns(
 }
 
 /**
- * The columns shown before the viewer picks: the family's lead metrics, the judge's
+ * The columns shown before anyone picks: the family's lead metrics, the judge's
  * score when the judge is on, and Overall Performance (Overall Quality is the lead
  * metrics' mean). A family that leads with none shows the three overall scores.
  */
@@ -85,25 +86,18 @@ export function defaultActivityColumns(family: string | null | undefined, judgeO
   return [...lead, ...(judgeOn ? ["judge"] : []), "performance"];
 }
 
-/** A pick the viewer made during this visit, with the family it was made for. */
-export interface ActivityColumnPick {
-  family: string | null;
-  keys: string[];
-}
-
 /**
- * The chosen columns: the viewer's pick of this visit when it was made for the
- * evaluation's current family, else the pick kept for that family, else its defaults.
- * Read on every render, so a family or a judge setting that changes while the tab is
- * open brings its own columns instead of the ones seeded when it opened.
+ * The chosen columns: the ones picked for the evaluation, shared by everyone who opens
+ * it, else its family's defaults. Read on every render, so a family or a judge setting
+ * that changes while the tab is open brings its own columns: a family change clears the
+ * pick, which named the former family's metrics.
  */
 export function chosenActivityColumns(
-  pick: ActivityColumnPick | null,
+  picked: readonly string[] | null | undefined,
   family: string | null | undefined,
   judgeOn: boolean,
 ): string[] {
-  if (pick && pick.family === (family ?? null)) return pick.keys;
-  return readActivityColumns(family) ?? defaultActivityColumns(family, judgeOn);
+  return picked ? [...picked] : defaultActivityColumns(family, judgeOn);
 }
 
 /** The offered columns that `chosen` names, in the tab's order. */
@@ -139,26 +133,4 @@ export function runMetricValue(
   if (parts.some((counts) => !counts)) return null;
   const value = pooled(parts as Counts[]);
   return value === null ? null : Math.round(value * 100) / 100;
-}
-
-const STORAGE_PREFIX = "copilot-evaluation-activity-columns:";
-
-/** The columns this viewer picked for a family's evaluations, or `null` when none was kept. */
-export function readActivityColumns(family: string | null | undefined): string[] | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_PREFIX + (family ?? ""));
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed) && parsed.every((key) => typeof key === "string") ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Keeps the viewer's columns for a family's evaluations, on this browser. */
-export function writeActivityColumns(family: string | null | undefined, keys: readonly string[]): void {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_PREFIX + (family ?? ""), JSON.stringify(keys));
-  } catch {
-    // Storage refused (private window, quota): the pick holds for this visit only.
-  }
 }

@@ -8422,6 +8422,12 @@ export interface Evaluation {
    */
   overall_quality_metrics: string[] | null;
   overall_performance_metrics: string[] | null;
+  /**
+   * The Activity tab's score columns, the same for everyone who opens the
+   * evaluation: overall scores (`judge`, `quality`, `performance`) and metric
+   * keys. `null` shows the family's defaults; a family change resets it.
+   */
+  activity_columns?: string[] | null;
   // Output family driving package metric selection
   family: EvaluationFamily | null;
   // Cascading tags
@@ -9505,6 +9511,8 @@ export interface CreateEvaluationRequest {
   // inherit-all; omitting the key means "no change".
   overall_quality_metrics?: string[] | null;
   overall_performance_metrics?: string[] | null;
+  /** The Activity tab's score columns: `null` brings back the family's defaults. */
+  activity_columns?: string[] | null;
   // Cascading tags
   tags?: Record<string, string> | null;
   /** Placebo-controlled method: `null` removes it; left out, it is kept. */

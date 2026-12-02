@@ -30,6 +30,7 @@ import {
   useRescoreRunsFromRuns,
   useDeleteEvaluation,
   useUpdateEvaluation,
+  useToggleActivityColumn,
   useAddEvaluationAgents,
   useRemoveEvaluationAgent,
   useSetAgentBaseline,
@@ -159,9 +160,7 @@ import {
   metricKeysToFetch,
   runMetricValue,
   shownColumns,
-  writeActivityColumns,
   type ActivityColumn,
-  type ActivityColumnPick,
 } from "@/lib/evaluation-activity-columns";
 import { ColumnsPill } from "@/components/ui/data-table";
 import type { HeadlineDef, SeriesEncoding } from "@/lib/constants";
@@ -1087,7 +1086,20 @@ function ActivityMetricCell({ run, metricKey, family }: { run: EvaluationRun; me
   return <span className={cn("font-medium content-base", headlineColorClass(value))}>{value}</span>;
 }
 
-function ActivityTab({ evaluationId, family, judgeOn }: { evaluationId: string; family: string | null; judgeOn: boolean }) {
+function ActivityTab({
+  evaluationId,
+  family,
+  judgeOn,
+  pickedColumns,
+  canManage,
+}: {
+  evaluationId: string;
+  family: string | null;
+  judgeOn: boolean;
+  /** The columns picked for the evaluation, `null` for the family's defaults. */
+  pickedColumns: string[] | null | undefined;
+  canManage: boolean;
+}) {
   const aiOff = useAiActionDisabled();
   const aiReason = useAiDisabledReason();
   const { t_i18n, intl } = useFormatter();
@@ -1116,19 +1128,18 @@ function ActivityTab({ evaluationId, family, judgeOn }: { evaluationId: string; 
       setPage(clampedPage);
     }
   }, [page, clampedPage]);
-  // The score columns: the viewer's pick for the family's evaluations, else the family's
-  // lead metrics (STIX: Bundle, Entity and Relationship F1). Both the catalogue and the
-  // choice follow the evaluation's current family, which can be set after the tab opened.
+  // The score columns: the ones picked for the evaluation, the same for everyone who
+  // opens it, else the family's lead metrics (STIX: Bundle, Entity and Relationship F1).
+  // Both the catalogue and the choice follow the evaluation's current family, which can be
+  // set after the tab opened: a family change clears the pick.
   const { data: metricCatalog = [] } = useFamilyMetricCatalog(family);
-  const [columnPick, setColumnPick] = useState<ActivityColumnPick | null>(null);
-  const chosenColumns = chosenActivityColumns(columnPick, family, judgeOn);
+  const chosenColumns = chosenActivityColumns(pickedColumns, family, judgeOn);
   const columnChoices = activityColumns(family, metricCatalog);
   const scoreColumns = shownColumns(columnChoices, chosenColumns);
-  const toggleColumn = (key: string) => {
-    const next = chosenColumns.includes(key) ? chosenColumns.filter((k) => k !== key) : [...chosenColumns, key];
-    setColumnPick({ family, keys: next });
-    writeActivityColumns(family, next);
-  };
+  const canPickColumns = canManage && !aiOff;
+  const toggleColumn = useToggleActivityColumn(evaluationId, (error) =>
+    toast({ title: t_i18n("Failed to save the columns"), description: error.message, variant: "error", durationMs: 10000 }),
+  );
   const columnLabel = (column: ActivityColumn) =>
     column.headline
       ? t_i18n(HEADLINE_LABELS[column.key as keyof typeof HEADLINE_LABELS])
@@ -1327,8 +1338,16 @@ function ActivityTab({ evaluationId, family, judgeOn }: { evaluationId: string; 
         <ColumnsPill
           columns={columnChoices.map((column) => ({ key: column.key, label: columnLabel(column) }))}
           hidden={columnChoices.filter((column) => !chosenColumns.includes(column.key)).map((column) => column.key)}
-          onToggle={toggleColumn}
+          onToggle={(key) => toggleColumn(key, chosenColumns)}
           countHidden={false}
+          readOnly={!canPickColumns}
+          note={
+            !canManage
+              ? t_i18n("Only the people who can edit this evaluation choose its columns.")
+              : aiOff
+                ? aiReason
+                : t_i18n("The columns are the same for everyone who opens this evaluation.")
+          }
         />
         {runs.length > 0 && (
           <div className="flex items-center gap-2">
@@ -3606,6 +3625,8 @@ export default function EvaluationDetail() {
             evaluationId={id!}
             family={evaluation.family}
             judgeOn={evaluation.scorer_selection == null || evaluation.scorer_selection.includes("judge")}
+            pickedColumns={evaluation.activity_columns}
+            canManage={canManage}
           />
         )}
         {tab === "dataset" && <DatasetsTab evaluationId={id!} canManage={canManage} evaluationFamily={evaluation.family} />}
