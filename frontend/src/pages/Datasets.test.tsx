@@ -1,5 +1,5 @@
 // The dataset library explains its concepts in place: a card's badges and
-// counts, the imports, and the fields of the two creation dialogs, each reached with the
+// counts, the imports (GitHub for administrators only), and the fields of the two creation dialogs, each reached with the
 // keyboard as well as the mouse.
 
 import { MemoryRouter } from "react-router-dom";
@@ -16,6 +16,9 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
+
+let isAdmin = false;
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "u-1" }, isAdmin }) }));
 
 let aiEnabled = true;
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
@@ -76,6 +79,7 @@ function dataset(overrides: Partial<Dataset>): Dataset {
 
 beforeEach(() => {
   aiEnabled = true;
+  isAdmin = false;
   get.mockReset();
   get.mockImplementation(async (path: string) => {
     if (path === "/evaluations/families") return FAMILIES;
@@ -141,6 +145,21 @@ describe("Datasets explains its concepts", () => {
 
     await tabTo(user, await screen.findByRole("button", { name: "HuggingFace" }));
     expect((await screen.findByRole("tooltip")).textContent).toContain("each row becomes an entry");
+  });
+
+  it("hides the GitHub import from a user who is not an administrator", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "HuggingFace" });
+    expect(screen.queryByRole("button", { name: "GitHub" })).not.toBeInTheDocument();
+  });
+
+  it("explains the GitHub import to an administrator", async () => {
+    isAdmin = true;
+    const user = userEvent.setup();
+    renderPage();
+
+    await tabTo(user, await screen.findByRole("button", { name: "GitHub" }));
+    expect((await screen.findByRole("tooltip")).textContent).toContain("the assistant reads it");
   });
 
   it("disables both imports with AI off, and says why", async () => {

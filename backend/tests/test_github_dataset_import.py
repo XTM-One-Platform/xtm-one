@@ -412,3 +412,18 @@ async def test_an_import_whose_script_fails_creates_nothing(github):
         await datasets_api.github_import_dataset(body=body, user=User(id=uuid.uuid4()), db=_Session(), _ai_gate=None)
 
     assert refused.value.status_code == 422
+
+
+async def test_a_conversion_is_refused_before_any_read_while_the_code_interpreter_is_off(github, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_code_interpreter", True)
+    # No answer is set up: a read from GitHub would be a 404, not this refusal.
+    body = GitHubConversionPreviewRequest(
+        repository="Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"], code=SCRIPT
+    )
+
+    with pytest.raises(HTTPException) as refused:
+        await datasets_api.github_preview(body=body, user=User(id=uuid.uuid4()), db=_Session(), _ai_gate=None)
+
+    assert refused.value.status_code == 409 and "code interpreter is off" in str(refused.value.detail)

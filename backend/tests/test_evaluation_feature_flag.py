@@ -159,11 +159,12 @@ def test_off_the_registry_still_lists_the_evaluation_tools():
     assert registry >= EVALUATION_TOOLS
 
 
-@pytest.mark.usefixtures("evaluation_enabled")
+@pytest.mark.usefixtures("evaluation_enabled", "code_interpreter_enabled")
 def test_on_an_agent_gets_every_evaluation_tool():
     assert _built_tools() == EVALUATION_TOOLS | {"get_agent_feedback"}
 
 
+@pytest.mark.usefixtures("code_interpreter_enabled")
 async def test_the_offered_catalog_follows_the_gate(monkeypatch):
     from app.api.v1.settings import get_builtin_tool_catalog
 
