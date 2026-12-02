@@ -22885,7 +22885,6 @@
   "owner/name or a github.com link": "owner/name または github.com のリンク",
   "Read the repository": "リポジトリを読む",
   "Repository summary": "リポジトリの概要",
-  "{count} files": "{count} 個のファイル",
   "Top-level folders": "最上位のフォルダー",
   "This repository states no license": "このリポジトリにはライセンスの記載がありません",
   "Its data is not free to redistribute: the dataset's description will say it is for internal evaluation only.": "データは自由に再配布できません。データセットの説明には、内部評価専用であることが記載されます。",

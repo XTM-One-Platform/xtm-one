@@ -22885,7 +22885,6 @@
   "owner/name or a github.com link": "propriétaire/nom ou un lien github.com",
   "Read the repository": "Lire le dépôt",
   "Repository summary": "Résumé du dépôt",
-  "{count} files": "{count} fichiers",
   "Top-level folders": "Dossiers de premier niveau",
   "This repository states no license": "Ce dépôt n'indique aucune licence",
   "Its data is not free to redistribute: the dataset's description will say it is for internal evaluation only.": "Ses données ne sont pas libres de redistribution : la description du jeu de données indiquera qu'il est réservé à l'évaluation interne.",

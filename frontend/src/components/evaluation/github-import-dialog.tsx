@@ -134,7 +134,8 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
             aria-busy={tree.isFetching || undefined}
             className="gap-1.5"
           >
-            {tree.isFetching ? <Spinner size="sm" tone="inherit" /> : <Icon name="folder" size={16} aria-hidden />}
+            {tree.isFetching && <Spinner size="sm" tone="inherit" />}
+            {!tree.isFetching && <Icon name="folder" size={16} aria-hidden />}
             {t_i18n("Read the repository")}
           </Button>
 
@@ -143,7 +144,7 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
           )}
 
           {snapshot && (
-            <section aria-label={t_i18n("Repository summary")} className="space-y-3 rounded-sm border border-default p-4">
+            <section aria-label={t_i18n("Repository summary")} className="space-y-3 rounded-sm border border-elevation-subtle p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={`https://github.com/${snapshot.repository}/tree/${snapshot.commit}`}
@@ -166,7 +167,7 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
               </div>
 
               <p className="content-base text-default-secondary">
-                {t_i18n("{count} files", { count: figures.count(snapshot.files.length) })}
+                {t_i18n("{count, plural, one {# file} other {# files}}", { count: snapshot.files.length })}
               </p>
               {folders.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5" aria-label={t_i18n("Top-level folders")}>
