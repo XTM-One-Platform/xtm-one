@@ -247,6 +247,55 @@ async def test_a_report_runs_the_job_and_stores_its_metrics_and_gpus():
     assert metrics[0].data["values"]["grad_norm"] == 0.7
 
 
+class _CommitDb(FakeDb):
+    def __init__(self, objects: dict[Any, Any], job: TrainingJob):
+        super().__init__(objects)
+        self.job = job
+        self.committed: list[str] = []
+
+    async def commit(self) -> None:
+        self.committed.append(self.job.status)
+
+    async def scalar(self, _query: Any) -> Any:
+        return None
+
+
+def _startable(monkeypatch, dispatch: Any) -> tuple[TrainingJob, _CommitDb]:
+    job = _job("draft")
+    job.train_rows = 10
+    # FakeDb answers by key only: the runner stands for its trainer component too.
+    runner = SimpleNamespace(id=job.runner_id, name="dgx", installed_version="1.3.0")
+    db = _CommitDb({job.runner_id: runner}, job)
+    monkeypatch.setattr(job_service, "is_runner_online", lambda _runner: True)
+    monkeypatch.setattr(job_service, "can_start_jobs", lambda _component: None)
+    monkeypatch.setattr(job_service, "trainer_config", lambda _job: {})
+    monkeypatch.setattr(job_service, "dispatch", dispatch)
+    return job, db
+
+
+async def test_a_start_commits_the_queued_job_before_the_runner_can_receive_it(monkeypatch):
+    seen: list[list[str]] = []
+
+    async def dispatch(_runner: Any, _payload: Any, _user: Any) -> str:
+        seen.append(list(db.committed))
+        return str(uuid.uuid4())
+
+    job, db = _startable(monkeypatch, dispatch)
+    await job_service.start_job(db, job, None)  # type: ignore[arg-type]
+    assert seen == [["queued"]]
+    assert job.status == "queued" and job.start_command_id is not None
+
+
+async def test_a_start_the_runner_cannot_receive_puts_the_job_back_to_draft(monkeypatch):
+    async def dispatch(_runner: Any, _payload: Any, _user: Any) -> str:
+        raise RuntimeError("runner gone")
+
+    job, db = _startable(monkeypatch, dispatch)
+    with pytest.raises(job_service.TrainingJobError, match="runner gone"):
+        await job_service.start_job(db, job, None)  # type: ignore[arg-type]
+    assert db.committed == ["queued", "draft"] and job.status == "draft" and job.started_at is None
+
+
 async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
     job = _job("running")
     db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})

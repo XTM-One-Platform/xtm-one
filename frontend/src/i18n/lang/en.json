@@ -22793,7 +22793,6 @@
   "Loss (smoothed)": "Loss (smoothed)",
   "Loss": "Loss",
   "Max sequence length": "Max sequence length",
-  "Name, base model and dataset are required": "Name, base model and dataset are required",
   "New training job": "New training job",
   "No Docker": "No Docker",
   "No comparison": "No comparison",
@@ -22873,5 +22872,7 @@
   "Back to Training": "Back to Training",
   "Best eval loss": "Best eval loss",
   "Remaining": "Remaining",
-  "Rollback sent to the runner; automatic updates are off for it": "Rollback sent to the runner; automatic updates are off for it"
+  "Rollback sent to the runner; automatic updates are off for it": "Rollback sent to the runner; automatic updates are off for it",
+  "A copy of the job was sent to the runner": "A copy of the job was sent to the runner",
+  "Name, base model, dataset and runner are required": "Name, base model, dataset and runner are required"
 }

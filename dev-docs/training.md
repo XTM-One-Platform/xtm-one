@@ -76,7 +76,9 @@ back do not.
   train / eval / summary, `step`, `values`, `epoch`, `percentage`,
   `elapsed_s`, `remaining_s`, `throughput_tokens_s`, `total_tokens`, VRAM),
   `gpu` (NVML samples: utilisation, memory, temperature, power), `artifact`,
-  `finished`. Non-finite numbers are sent as `null`.
+  `finished`. Non-finite numbers are sent as `null`. The runner rewrites an
+  `artifact` path under `/work` to the same file in the job's directory on the
+  machine: the container is gone once the job ends.
 - SIGTERM stops the training at the next step; the adapter is not written.
 
 ### Version management on the runner
@@ -113,12 +115,18 @@ next automatic attempt (a manual Install retries at once).
 ## Jobs
 
 Statuses: `draft` → `queued` (start command sent) → `running` (first event) →
-`completed` / `failed` / `cancelled`. A failed or cancelled job can be started
-again; a duplicate copies the configuration and the frozen split as a draft.
+`completed` / `failed` / `cancelled`. Only a draft starts: **Run again** on a
+failed or cancelled job duplicates it (configuration and frozen split, as a
+draft) and starts the copy, so the run it recorded stays. The runner is chosen
+when the job is created.
 
 - **Start** checks the runner is online, has the `training` capability, a
-  trainer that may start jobs and no other active job, then sends the
-  `training` command with action `start`. The runner downloads the data, writes
+  trainer that may start jobs and no other active job, commits the job as
+  `queued` (a connected runner gets the command at once and its data download
+  refuses a draft; an undeliverable command puts the job back to draft), then
+  sends the `training` command with action `start`. The runner holds its one
+  job slot from then until the container runs, and frees it on an error or a
+  command timeout. It downloads the data, writes
   `config.json` and runs
   `docker run --rm --gpus all --ipc host -v <job dir>:/work -v <hf cache>:/cache/huggingface xtm-one-trainer:current train ...`
   (`HF_TOKEN` passed through when the runner's environment has one).

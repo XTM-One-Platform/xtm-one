@@ -422,15 +422,19 @@ impl Training {
             }
             state.job = Some(job.clone());
         }
-        match self.prepare_and_spawn(&job, &mut config).await {
-            Ok(()) => Ok(CommandOutcome::completed(
-                json!({"accepted": true, "container": container}),
-            )),
-            Err(err) => {
-                self.state().job = None;
-                Err(err)
-            }
-        }
+        // Released on an error and also when this future is dropped (the
+        // executor's command timeout), or the runner would refuse every later
+        // start and install as though the job still ran.
+        let mut reservation = Reservation {
+            training: self.clone(),
+            job_id: job.job_id.clone(),
+            kept: false,
+        };
+        self.prepare_and_spawn(&job, &mut config).await?;
+        reservation.kept = true;
+        Ok(CommandOutcome::completed(
+            json!({"accepted": true, "container": container}),
+        ))
     }
 
     async fn prepare_and_spawn(
@@ -558,7 +562,10 @@ impl Training {
         mut child: tokio::process::Child,
         mut lines: mpsc::UnboundedReceiver<String>,
     ) {
-        let mut batch = Batch::default();
+        let mut batch = Batch {
+            work_dir: Some(self.root.join("jobs").join(&job.job_id)),
+            ..Batch::default()
+        };
         let mut ticker = tokio::time::interval(FLUSH_EVERY);
         let path = format!("jobs/{}/events", job.job_id);
         let _ = self
@@ -664,6 +671,29 @@ impl Training {
     }
 }
 
+/// A start's hold on the machine's one job slot, until its container runs.
+struct Reservation {
+    training: Arc<Training>,
+    job_id: String,
+    kept: bool,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let mut state = self.training.state();
+        if state
+            .job
+            .as_ref()
+            .is_some_and(|job| job.job_id == self.job_id)
+        {
+            state.job = None;
+        }
+    }
+}
+
 /// What a running job has printed and not sent yet.
 #[derive(Default)]
 struct Batch {
@@ -671,13 +701,24 @@ struct Batch {
     logs: Vec<String>,
     /// The status of the trainer's `finished` event, once seen.
     finished: Option<String>,
+    /// The job's directory on this machine, mounted as `/work` in the container.
+    work_dir: Option<PathBuf>,
 }
 
 impl Batch {
     fn push(&mut self, line: String) {
-        if let Some(event) = parse_event_line(&line) {
+        if let Some(mut event) = parse_event_line(&line) {
             if event["type"] == "finished" {
                 self.finished = event["status"].as_str().map(str::to_string);
+            }
+            // The trainer names its artifact inside the container, which is gone
+            // once the job ends: the platform shows where it is on this machine.
+            if event["type"] == "artifact" {
+                if let (Some(dir), Some(path)) = (&self.work_dir, event["path"].as_str()) {
+                    if let Some(host) = host_path(dir, path) {
+                        event["path"] = json!(host);
+                    }
+                }
             }
             self.events.push(event);
             return;
@@ -708,6 +749,20 @@ fn parse_event_line(line: &str) -> Option<Value> {
     let body: Value = serde_json::from_str(line.strip_prefix(EVENT_PREFIX)?).ok()?;
     body.get("type").and_then(Value::as_str)?;
     Some(body)
+}
+
+/// A path under the container's `/work` mount, as the same file on this machine.
+fn host_path(work_dir: &Path, container_path: &str) -> Option<String> {
+    let rest = container_path.strip_prefix("/work")?;
+    if !(rest.is_empty() || rest.starts_with('/')) || rest.split('/').any(|part| part == "..") {
+        return None;
+    }
+    Some(
+        work_dir
+            .join(rest.trim_start_matches('/'))
+            .display()
+            .to_string(),
+    )
 }
 
 fn parse_image_info(out: &str) -> Value {
@@ -836,6 +891,33 @@ fn parse_nvidia_smi(out: &str) -> Vec<Value> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_cut_off_by_the_command_timeout_frees_the_job_slot() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("xtm-training-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // A docker that never answers: preparation hangs on the image check.
+        let docker = root.join("docker");
+        std::fs::write(&docker, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config: crate::config::RunnerConfig = serde_json::from_value(json!({
+            "server_url": "http://127.0.0.1:9", "runner_id": "r", "platform": "linux"
+        }))
+        .unwrap();
+        let training = Arc::new(Training {
+            api: ApiClient::new(&config, "t".into()).unwrap(),
+            root: root.clone(),
+            docker: docker.display().to_string(),
+            state: Mutex::new(State::default()),
+        });
+        let payload = json!({"job_id": "0b6f7c1e-0000-4000-8000-000000000001", "config": {}});
+        let cut = tokio::time::timeout(Duration::from_millis(200), training.start(&payload)).await;
+        assert!(cut.is_err(), "the start was expected to hang");
+        assert!(training.state().job.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn an_event_line_is_an_event_and_any_other_line_is_log() {
         let mut batch = Batch::default();
@@ -852,6 +934,29 @@ mod tests {
             ]
         );
         assert_eq!(batch.finished.as_deref(), Some("completed"));
+    }
+
+    #[test]
+    fn an_artifact_path_is_reported_where_it_is_on_the_machine() {
+        let dir = Path::new("/var/lib/runner/training/jobs/j1");
+        assert_eq!(
+            host_path(dir, "/work/output/adapter").as_deref(),
+            Some("/var/lib/runner/training/jobs/j1/output/adapter")
+        );
+        assert_eq!(host_path(dir, "/workspace/x"), None);
+        assert_eq!(host_path(dir, "/work/../etc"), None);
+        let mut batch = Batch {
+            work_dir: Some(dir.to_path_buf()),
+            ..Batch::default()
+        };
+        batch.push(
+            r#"XTM-TRAINER-EVENT {"v":1,"type":"artifact","kind":"lora","path":"/work/output/adapter"}"#
+                .into(),
+        );
+        assert_eq!(
+            batch.events[0]["path"],
+            "/var/lib/runner/training/jobs/j1/output/adapter"
+        );
     }
 
     #[test]

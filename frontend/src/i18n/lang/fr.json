@@ -22793,7 +22793,6 @@
   "Loss (smoothed)": "Loss (lissée)",
   "Loss": "Loss",
   "Max sequence length": "Longueur de séquence maximale",
-  "Name, base model and dataset are required": "Le nom, le modèle de base et le jeu de données sont obligatoires",
   "New training job": "Nouveau job d'entraînement",
   "No Docker": "Pas de Docker",
   "No comparison": "Aucune comparaison",
@@ -22873,5 +22872,7 @@
   "Back to Training": "Retour à l'entraînement",
   "Best eval loss": "Meilleure loss d'évaluation",
   "Remaining": "Restant",
-  "Rollback sent to the runner; automatic updates are off for it": "Retour arrière envoyé au runner ; ses mises à jour automatiques sont désactivées"
+  "Rollback sent to the runner; automatic updates are off for it": "Retour arrière envoyé au runner ; ses mises à jour automatiques sont désactivées",
+  "A copy of the job was sent to the runner": "Une copie du job a été envoyée au runner",
+  "Name, base model, dataset and runner are required": "Le nom, le modèle de base, le jeu de données et le runner sont requis"
 }

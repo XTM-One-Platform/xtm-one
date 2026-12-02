@@ -22793,7 +22793,6 @@
   "Loss (smoothed)": "損失（平滑化）",
   "Loss": "損失",
   "Max sequence length": "最大シーケンス長",
-  "Name, base model and dataset are required": "名前、ベースモデル、データセットは必須です",
   "New training job": "新しいトレーニングジョブ",
   "No Docker": "Docker なし",
   "No comparison": "比較なし",
@@ -22873,5 +22872,7 @@
   "Back to Training": "トレーニングに戻る",
   "Best eval loss": "最良の評価損失",
   "Remaining": "残り時間",
-  "Rollback sent to the runner; automatic updates are off for it": "ロールバックをランナーに送信しました。このランナーの自動更新はオフになりました"
+  "Rollback sent to the runner; automatic updates are off for it": "ロールバックをランナーに送信しました。このランナーの自動更新はオフになりました",
+  "A copy of the job was sent to the runner": "ジョブのコピーをランナーに送信しました",
+  "Name, base model, dataset and runner are required": "名前、ベースモデル、データセット、ランナーは必須です"
 }

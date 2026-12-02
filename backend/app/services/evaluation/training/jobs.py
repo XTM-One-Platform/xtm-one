@@ -135,7 +135,13 @@ async def active_job_on_runner(db: AsyncSession, runner_id: uuid.UUID) -> Traini
 
 
 async def start_job(db: AsyncSession, job: TrainingJob, user_id: Any) -> None:
-    """Send the job to its runner. The caller commits."""
+    """Send the job to its runner.
+
+    The job is committed as queued *before* the command can be delivered: a
+    connected runner gets it at once and downloads the job's data, which a job
+    still a draft for other sessions refuses. A command that cannot be sent puts
+    the job back to draft. The caller commits what it adds (the audit entry).
+    """
     if job.status != "draft":
         raise TrainingJobError("Only a draft job can be started; duplicate it to train again.")
     if job.train_rows <= 0:
@@ -152,20 +158,25 @@ async def start_job(db: AsyncSession, job: TrainingJob, user_id: Any) -> None:
     other = await active_job_on_runner(db, runner.id)
     if other is not None:
         raise TrainingJobError(f"The runner is already training '{other.name}'; one job runs at a time.")
-    try:
-        command_id = await dispatch(
-            runner, {"action": "start", "job_id": str(job.id), "config": trainer_config(job)}, user_id
-        )
-    except (PermissionError, RuntimeError) as exc:
-        raise TrainingJobError(str(exc)) from exc
     job.status = "queued"
-    job.start_command_id = uuid.UUID(command_id)
     job.trainer_version = component.installed_version if component else None
     job.phase = None
     job.error = None
     job.progress = {}
     job.started_at = _now()
     job.last_event_at = _now()
+    await db.commit()
+    try:
+        command_id = await dispatch(
+            runner, {"action": "start", "job_id": str(job.id), "config": trainer_config(job)}, user_id
+        )
+    except (PermissionError, RuntimeError) as exc:
+        job.status = "draft"
+        job.started_at = None
+        job.last_event_at = None
+        await db.commit()
+        raise TrainingJobError(str(exc)) from exc
+    job.start_command_id = uuid.UUID(command_id)
 
 
 async def cancel_job(db: AsyncSession, job: TrainingJob, user_id: Any) -> None:

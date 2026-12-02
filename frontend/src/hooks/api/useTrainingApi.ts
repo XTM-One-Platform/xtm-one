@@ -75,9 +75,11 @@ export function useTrainingMetrics(id: string, live: boolean): { rows: TrainingM
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       try {
-        const fresh = await api.get<TrainingMetricRow[]>(`${BASE}/jobs/${id}/metrics?after_id=${lastId.current}`);
-        if (cancelled) return;
-        if (fresh.length) {
+        // A response is a page (the API caps it): read on until one comes back
+        // empty, live or not, so a long finished job shows its whole history.
+        for (;;) {
+          const fresh = await api.get<TrainingMetricRow[]>(`${BASE}/jobs/${id}/metrics?after_id=${lastId.current}`);
+          if (cancelled || !fresh.length) break;
           lastId.current = fresh[fresh.length - 1].id;
           setRows((prev) => prev.concat(fresh));
         }

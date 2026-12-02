@@ -223,7 +223,17 @@ export default function EvaluationTrainingJob() {
       .then(() => toast({ title: done, variant: "success" }))
       .catch((error: unknown) => toast({ title: errorMessage(error, t_i18n("The action failed.")), variant: "error" }));
 
-  const onStart = () => act(start.mutateAsync(job.id), t_i18n("Job sent to the runner"));
+  // A finished job is not started again: its copy is, so the run it recorded stays.
+  const onStart = () =>
+    job.status === "draft"
+      ? act(start.mutateAsync(job.id), t_i18n("Job sent to the runner"))
+      : duplicate
+          .mutateAsync(job.id)
+          .then(async (copy) => {
+            navigate(`/evaluations/training/jobs/${copy.id}`);
+            await act(start.mutateAsync(copy.id), t_i18n("A copy of the job was sent to the runner"));
+          })
+          .catch((error: unknown) => toast({ title: errorMessage(error, t_i18n("The action failed.")), variant: "error" }));
   const onCancel = async () => {
     const ok = await confirm({
       title: t_i18n("Stop this training?"),
@@ -307,7 +317,7 @@ export default function EvaluationTrainingJob() {
               </Button>
             )}
             {canStart && (
-              <Button size="sm" className="gap-1.5" onClick={onStart} disabled={start.isPending}>
+              <Button size="sm" className="gap-1.5" onClick={onStart} disabled={start.isPending || duplicate.isPending}>
                 <Icon name="play" size={16} aria-hidden /> {job.status === "draft" ? t_i18n("Start") : t_i18n("Restart")}
               </Button>
             )}

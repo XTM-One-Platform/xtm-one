@@ -131,8 +131,9 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   );
 
   const submit = () => {
-    if (!name.trim() || !baseModel.trim() || !datasetId) {
-      toast({ title: t_i18n("Name, base model and dataset are required"), variant: "error" });
+    // The job page cannot change the runner of a draft: it is chosen here.
+    if (!name.trim() || !baseModel.trim() || !datasetId || !runnerId) {
+      toast({ title: t_i18n("Name, base model, dataset and runner are required"), variant: "error" });
       return;
     }
     const hyperparameters: Record<string, number> = {};
@@ -153,7 +154,7 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         system_prompt: systemPrompt.trim() || null,
         source_run_id: method === "dpo" ? runId || null : null,
         dpo_max_score: method === "dpo" ? Number(maxScore) : null,
-        runner_id: runnerId || null,
+        runner_id: runnerId,
         hyperparameters,
       },
       {
