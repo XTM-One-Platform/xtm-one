@@ -174,6 +174,9 @@ class PendingEvents:
         self.items.append((name, data, event_id))
 
     def frame(self, case: CtemCase, event_kind: str, at: datetime) -> None:
+        if getattr(case, "demo", False):
+            # A frame goes to every active user's channel; a demo case (#3475) is read by administrators alone.
+            return
         from app.services.ctem_loop_stream import case_frame
 
         self.frames.append(case_frame(str(case.id), case.state, event_kind, at.isoformat()))
@@ -673,6 +676,8 @@ async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: st
                     CtemCase.organization_id == organization_id,
                     CtemCase.vertical == vertical,
                     CtemCase.state.in_(OPEN_STATES),
+                    # A demo case (#3475) takes no signal and no loop step.
+                    CtemCase.demo.is_(False),
                 )
             )
         ).scalars()
@@ -2198,6 +2203,7 @@ async def merge_first_measurement_cases(
                 select(CtemCase).where(
                     CtemCase.vertical == vertical,
                     CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.demo.is_(False),
                     CtemCase.trigger_path == "control_decay",
                 )
             )
@@ -2350,6 +2356,8 @@ async def sweep(
             await db.execute(
                 select(CtemCase).where(
                     CtemCase.state.in_(OPEN_STATES),
+                    # No SLA runs on a demo case (#3475).
+                    CtemCase.demo.is_(False),
                     CtemCase.sla_due_at.is_not(None),
                     CtemCase.sla_due_at <= now,
                     CtemCase.sla_breached_at.is_(None),
@@ -2492,7 +2500,13 @@ async def merge_open_duplicates(
 
     now = now or datetime.now(UTC)
     rows = list(
-        (await db.execute(select(CtemCase).where(CtemCase.vertical == vertical, CtemCase.state.in_(OPEN_STATES))))
+        (
+            await db.execute(
+                select(CtemCase).where(
+                    CtemCase.vertical == vertical, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+                )
+            )
+        )
         .scalars()
         .all()
     )
@@ -2556,7 +2570,7 @@ async def announce_unannounced(db: AsyncSession, *, events: PendingEvents | None
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES), ~done)
+                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), ~done)
                 .order_by(CtemCase.created_at.asc())
                 .limit(ANNOUNCE_BATCH)
             )
@@ -2613,6 +2627,12 @@ async def publish_pending(events: PendingEvents | None) -> int:
 
         frames, events.frames = events.frames, []
         await publish_case_updates(frames)
+    if not events.items:
+        return 0
+    from app.services.ctem_case_demo import drop_demo_events
+
+    # A demo case raises no case event (#3475): no listener, no loop step, no notification.
+    events.items = await drop_demo_events(events.items)
     if not events.items:
         return 0
     from app.services.ctem_case_routing import stamp_owners
