@@ -134,6 +134,72 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     return True
 
 
+#: #3509: the OpenAEV endpoint fields an ``asset_created`` delivery carries as its identity keys.
+ASSET_FACT_FIELDS: tuple[str, ...] = (
+    "asset_name",
+    "asset_hostname",
+    "asset_mac_addresses",
+    "asset_external_reference",
+)
+#: #3509: the most MAC addresses one delivery carries (an endpoint reports one per interface).
+ASSET_MACS_KEPT = 20
+
+
+def asset_facts(body: Any) -> dict[str, Any]:
+    """#3509: the identity keys of an OpenAEV asset read (pure): name, hostname, MACs, external reference."""
+    if not isinstance(body, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for name in ("asset_name", "asset_hostname", "asset_external_reference"):
+        value = str(body.get(name) or "").strip()
+        if value:
+            out[name] = value[:300]
+    macs = body.get("asset_mac_addresses")
+    if isinstance(macs, list):
+        kept = [str(m).strip()[:64] for m in macs if str(m or "").strip()]
+        if kept:
+            out["asset_mac_addresses"] = list(dict.fromkeys(kept))[:ASSET_MACS_KEPT]
+    return out
+
+
+async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> bool:
+    """#3509: write a created asset's name, hostname, MACs and external reference on the normalized event.
+
+    OpenAEV's notification names the asset by id only, and the inventory learns OpenAEV assets at
+    the next asset sync: without these keys a new endpoint never matches the inventory row another
+    source (Intune, Defender) holds for the same machine. The endpoint is read once with the
+    integration owner's credential (``/api/endpoints/{id}``, else ``/api/assets/{id}``). Verified
+    ``asset_created`` deliveries only; a delivery that already carries them is left as is. Never
+    raises; ``True`` when written.
+    """
+    from urllib.parse import quote
+
+    from app.core.config import settings
+
+    meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
+    if not verified or settings.is_copilot_like or event != "asset_created" or not isinstance(meta, dict):
+        return False
+    asset_id = str(meta.get("resource_id") or "").strip()
+    if str(meta.get("resource_type") or "").upper() != "ASSET" or not asset_id:
+        return False
+    if any(meta.get(name) for name in ASSET_FACT_FIELDS):
+        return False
+    facts: dict[str, Any] = {}
+    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
+        try:
+            body = await _read_object(integration_id, path)
+        except Exception:
+            logger.warning("OpenAEV asset %s not read for its identity keys", asset_id, exc_info=True)
+            return False
+        facts = asset_facts(body) if body is not GONE else {}
+        if facts:
+            break
+    if not facts:
+        return False
+    meta.update(facts)
+    return True
+
+
 async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | None:
     from urllib.parse import quote
 

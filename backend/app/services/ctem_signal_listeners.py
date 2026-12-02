@@ -615,6 +615,30 @@ def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
 
 
+def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
+    """#3509: the scope gate's asset keys of a normalized OpenAEV asset delivery (pure).
+
+    ``assets`` its name, ``hostnames`` its hostname, ``macs`` its MAC addresses and
+    ``external_references`` its external reference (the EDR or MDM id OpenAEV was fed with).
+    The IPs are never carried: an address is shared and recycled, it never names one machine.
+    """
+    out: dict[str, list[str]] = {}
+    name = _text(meta.get("asset_name"))
+    if name:
+        out["assets"] = [name[:300]]
+    hostname = _text(meta.get("asset_hostname"))
+    if hostname:
+        out["hostnames"] = [hostname.lower()[:255]]
+    macs = meta.get("asset_mac_addresses")
+    kept = [_text(m)[:64] for m in macs if _text(m)] if isinstance(macs, list) else []
+    if kept:
+        out["macs"] = list(dict.fromkeys(kept))
+    reference = _text(meta.get("asset_external_reference"))
+    if reference:
+        out["external_references"] = [reference[:300]]
+    return out
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -646,6 +670,10 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
             evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
         evidence.update(finding_evidence(meta))
+    if kind == "asset":
+        # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
+        # the inventory row another source holds for the same machine; the dedupe key stays the id.
+        evidence.update(asset_evidence(meta))
     return {
         "external_id": external_id,
         "ref": f"openaev {kind or 'object'} {external_id}",
