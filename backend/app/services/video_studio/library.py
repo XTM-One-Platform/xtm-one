@@ -203,15 +203,15 @@ async def asset_page(
 def owned_files(kind: str, row: VideoTake | VideoClip) -> list:
     """Every file a recording or an AI shot owns: what deleting it deletes."""
     if kind == "take":
-        from app.services.video_studio.take_repair import keyframes_file
+        from app.services.video_studio.cache_retention import take_work_files
         from app.services.video_studio.take_window import frame_list_file
 
-        # Its keyframes too: what a repair of it was made from; and its frame list.
+        # Its keyframes and pacing chunks too: what a repair of it was made from (#3437); and its frame list.
         return [
             row.file_id,
             row.poster_file_id,
             row.contact_sheet_file_id,
-            keyframes_file(row.capture),
+            *take_work_files(getattr(row, "capture", None)),
             frame_list_file(row.capture),
         ]
     from app.services.video_studio import clips
