@@ -3886,6 +3886,11 @@ def register_knowledge(
             obs_type, obs_note = main_observable_type_of(
                 text_field(item, obs_key), call_obs_type, ptype, list_types_items
             )
+            # An item that carries the key with an empty value asks for no type: the
+            # call-level value is not stamped on it, and update mode clears a stored one.
+            obs_cleared = obs_key in item and isinstance(item[obs_key], str) and not item[obs_key].strip()
+            if obs_cleared:
+                obs_type, obs_note = "", "main observable type cleared (item)"
             if mode == "create":
                 if not pattern or not ptype:
                     counts["failed"] += 1
@@ -3931,10 +3936,10 @@ def register_knowledge(
                 patches = [("name", name), ("description", description), ("pattern", pattern)]
                 if item_confidence is not None:
                     patches.append(("confidence", str(item_confidence)))
-                if obs_type:
+                if obs_type or obs_cleared:
                     patches.append(("x_opencti_main_observable_type", obs_type))
                 for field, value in patches:
-                    if not value:
+                    if not value and not (field == "x_opencti_main_observable_type" and obs_cleared):
                         continue
                     answer = await update_opencti_field(entity_id=target, key=field, value=value)
                     if answer.startswith("No change"):
@@ -3955,7 +3960,7 @@ def register_knowledge(
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
                 note = f"; {confidence_note}" if confidence_note else ""
-                if obs_type:
+                if obs_type or obs_cleared:
                     note += f"; {obs_note}"
                 lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}")
         lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))

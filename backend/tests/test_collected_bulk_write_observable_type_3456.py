@@ -113,6 +113,27 @@ async def test_update_mode_patches_the_main_observable_type(monkeypatch: pytest.
     assert not [p for kind, p in sent if kind == "patch" and p["key"] == OBS]
 
 
+@pytest.mark.asyncio
+async def test_update_mode_clears_the_type_of_a_mistyped_behavioural_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #3460: an explicit empty item value repairs a behavioural rule stamped Domain-Name."""
+    sent = _stub(monkeypatch)
+    item = {"pattern": "title: behaviour 0", "source_indicator_ids": ["ind-b"], "main_observable_type": ""}
+    answer = await _handler()(items=[item], mode="update", x_opencti_main_observable_type="Domain-Name")
+    patches = [p for kind, p in sent if kind == "patch" and p["key"] == OBS]
+    assert [(p["id"], p["value"]) for p in patches] == [("ind-b", [""])]
+    assert "main observable type cleared (item)" in answer
+
+
+@pytest.mark.asyncio
+async def test_create_mode_never_stamps_the_call_value_on_an_explicitly_empty_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _stub(monkeypatch)
+    items = [{"name": "b", "pattern": "title: b", "main_observable_type": ""}]
+    await _handler()(items=items, pattern_type="sigma", x_opencti_main_observable_type="Domain-Name")
+    assert _creates(sent)[0].get(OBS) is None
+
+
 def test_main_observable_type_of_rules() -> None:
     assert main_observable_type_of(" Url ", "Domain-Name", "sigma", True)[0] == "Url"
     assert main_observable_type_of("", "Domain-Name", "sigma", True)[0] == ""
