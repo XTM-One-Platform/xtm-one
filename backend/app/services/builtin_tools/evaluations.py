@@ -50,6 +50,7 @@ from app.models.evaluation import (
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.availability import evaluation_enabled
+from app.services.evaluation.github_dataset_tools import GITHUB_DATASET_TOOL_NAMES, github_dataset_tools
 from app.services.evaluation.run_mode import RunMode, load_run_modes
 from app.services.evaluation.subjects import external_subject_of, subject_id
 from app.services.evaluation_comparison import (
@@ -85,6 +86,8 @@ EVALUATION_TOOL_NAMES = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
+        # Import a dataset from a GitHub repository (#3420).
+        *GITHUB_DATASET_TOOL_NAMES,
     }
 )
 
@@ -1061,6 +1064,9 @@ def build_evaluation_tools(
         "compare_evaluation_runs": _compare_evaluation_runs,
         "get_agent_feedback": _get_agent_feedback,
     }
+    github_definitions, github_handlers = github_dataset_tools(user_id)
+    definitions.extend(github_definitions)
+    handlers.update(github_handlers)
     if not include_withheld and not evaluation_enabled():
         definitions = [d for d in definitions if d.name not in EVALUATION_TOOL_NAMES]
     executor = CallableToolExecutor()
