@@ -22727,5 +22727,8 @@
   "Max output": "Sortie max.",
   "Released": "Publié le",
   "Search blocks...": "Rechercher des blocs...",
-  "Classify only": "Classify uniquement"
+  "Classify only": "Classify uniquement",
+  "UTC time: {time}": "Heure UTC : {time}",
+  "Shown in {zone} ({offset}), the time zone of your profile": "Affiché en {zone} ({offset}), le fuseau horaire de votre profil",
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Affiché en {zone} ({offset}), le fuseau horaire de votre navigateur : définissez le vôtre dans votre profil"
 }
