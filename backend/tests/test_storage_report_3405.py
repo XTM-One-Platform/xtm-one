@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import Any
 
 from app.services import storage_report
 
@@ -85,36 +86,80 @@ class _Redis:
         return self.data.get(key)
 
 
-def test_a_report_runs_in_the_background_under_a_run_id(monkeypatch):
+def test_a_report_is_a_durable_execution_under_a_run_id(monkeypatch: Any) -> None:
+    from app.services.orchestration_adapters.storage_report import StorageReportAdapter
+
     redis = _Redis()
+    queued: list[dict[str, Any]] = []
+    woken: list[bool] = []
 
     async def client():
         return redis
 
     async def build(_db, *, prefix=""):
+        if prefix == "boom/":
+            raise RuntimeError("listing refused")
         return {"prefix": prefix or None, "objects": 1, "bytes": 7, "attributed_pct": 100.0}
 
     class _Session:
         async def __aenter__(self):
-            return SimpleNamespace()
+            return self
 
         async def __aexit__(self, *_exc):
             return False
 
+        async def commit(self) -> None:
+            return None
+
+    async def create_execution(_db: Any, *, adapter: str, payload: dict[str, Any], max_attempts: int) -> None:
+        queued.append({"adapter": adapter, "payload": payload, "max_attempts": max_attempts})
+
+    async def wake() -> None:
+        woken.append(True)
+
     monkeypatch.setattr("app.core.redis.redis_client", client)
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
+    monkeypatch.setattr("app.services.orchestration_engine.create_execution", create_execution)
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", wake)
     monkeypatch.setattr(storage_report, "build", build)
+    adapter = StorageReportAdapter()
+    ctx: Any = SimpleNamespace()
 
     async def scenario():
         started = await storage_report.start(prefix="traces/")
         assert started["status"] == "running" and started["prefix"] == "traces/"
-        await asyncio.gather(*storage_report._RUNNING)
+        # Queued for a worker, never a task of the serving process.
+        assert queued[0]["adapter"] == "storage_report" and queued[0]["max_attempts"] == 1 and woken
+        first: Any = SimpleNamespace(payload=queued[0]["payload"])
+        result = await adapter.execute(ctx, first)
+        assert result.kind == "completed"
         return started["run_id"], await storage_report.read(started["run_id"])
 
     run_id, done = asyncio.run(scenario())
     assert done["status"] == "done" and done["run_id"] == run_id and done["bytes"] == 7
     assert asyncio.run(storage_report.read("nope")) is None
     assert json.loads(redis.data[f"storage_report:{run_id}"])["prefix"] == "traces/"
+
+    async def failing() -> dict[str, Any] | None:
+        await storage_report.start(prefix="boom/")
+        payload = queued[-1]["payload"]
+        execution: Any = SimpleNamespace(payload=payload)
+        result = await adapter.execute(ctx, execution)
+        assert result.kind == "failed" and not result.retryable
+        return await storage_report.read(payload["run_id"])
+
+    failed = asyncio.run(failing())
+    assert failed is not None and failed["status"] == "failed"
+
+    async def dead_lettered() -> dict[str, Any] | None:
+        await storage_report.start()
+        payload = queued[-1]["payload"]
+        execution: Any = SimpleNamespace(payload=payload, last_error="deadline")
+        await adapter.on_dead_letter(ctx, execution)
+        return await storage_report.read(payload["run_id"])
+
+    lost = asyncio.run(dead_lettered())
+    assert lost is not None and lost["status"] == "failed" and lost["error"] == "deadline"
 
 
 def test_the_tool_is_admin_only_and_reads_a_run(monkeypatch):

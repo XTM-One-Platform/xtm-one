@@ -26,9 +26,10 @@ the event loop. Each object is attributed:
 3. else ``unattributed``, with its top prefix: what the orphan audit looks at.
 
 The report says how much of the bucket it attributed (``attributed_pct``).
-A listing of a large bucket outlives a tool call, so :func:`start` runs it in
-the background under a run id and keeps the figures in Redis for
-:data:`KEEP` (:func:`read`).
+A listing of a large bucket outlives a tool call and a serving process, so
+:func:`start` queues it as a durable orchestration execution (adapter
+:data:`ADAPTER`, run by a worker, never by the process that served the call)
+under a run id and keeps the figures in Redis for :data:`KEEP` (:func:`read`).
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ KEEP = timedelta(days=1)
 #: The largest unattributed prefixes and objects a report names.
 TOP = 20
 _KEY = "storage_report:{}"
+#: The orchestration adapter that runs a report (``orchestration_adapters/storage_report.py``).
+ADAPTER = "storage_report"
 
 #: Working prefixes no file row names, longest first wins (:func:`prefix_category`).
 PREFIX_CATEGORIES: tuple[tuple[str, str], ...] = (
@@ -184,9 +187,7 @@ async def build(db: Any, *, prefix: str = "", listing: Iterator[tuple[str, int, 
     return {"prefix": prefix or None, **tally.report()}
 
 
-# ── In the background, under a run id ─────────────────────────────────────
-
-_RUNNING: set[asyncio.Task] = set()
+# ── A durable execution, under a run id ───────────────────────────────────
 
 
 async def _store(run_id: str, body: dict[str, Any]) -> None:
@@ -203,10 +204,14 @@ async def read(run_id: str) -> dict[str, Any] | None:
     return json.loads(raw) if raw else None
 
 
-async def _run(run_id: str, prefix: str, started: str) -> None:
+async def run(payload: dict[str, Any]) -> bool:
+    """Build the report an execution carries and store it; ``True`` when it is done, ``False`` when it failed."""
     from app.core.database import async_session
     from app.core.utils import format_exception_message
 
+    run_id = str(payload["run_id"])
+    prefix = str(payload.get("prefix") or "")
+    started = str(payload.get("started_at") or "")
     try:
         async with async_session() as db:
             figures = await build(db, prefix=prefix)
@@ -222,19 +227,32 @@ async def _run(run_id: str, prefix: str, started: str) -> None:
         )
     except Exception as exc:
         logger.error("Storage report %s failed: %s", run_id, format_exception_message(exc), exc_info=True)
-        await _store(
-            run_id,
-            {"run_id": run_id, "status": "failed", "started_at": started, "error": format_exception_message(exc)},
-        )
+        await fail(payload, format_exception_message(exc))
+        return False
+    return True
+
+
+async def fail(payload: dict[str, Any], error: str) -> None:
+    """Mark the report an execution carries ``failed`` (an error, or the execution dead-lettered)."""
+    run_id = str(payload["run_id"])
+    await _store(
+        run_id,
+        {"run_id": run_id, "status": "failed", "started_at": payload.get("started_at"), "error": error},
+    )
 
 
 async def start(*, prefix: str = "") -> dict[str, Any]:
-    """Start a report in the background; answers its run id (read it with :func:`read`)."""
+    """Queue a report as an orchestration execution; answers its run id (read it with :func:`read`)."""
+    from app.core.database import async_session
+    from app.services.orchestration_engine import create_execution, notify_orchestration_wake
+
     run_id = uuid.uuid4().hex
     started = datetime.now(UTC).isoformat()
     body = {"run_id": run_id, "status": "running", "started_at": started, "prefix": prefix or None}
     await _store(run_id, body)
-    task = asyncio.create_task(_run(run_id, prefix, started), name=f"storage-report-{run_id}")
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
+    payload = {"run_id": run_id, "prefix": prefix, "started_at": started}
+    async with async_session() as db:
+        await create_execution(db, adapter=ADAPTER, payload=payload, max_attempts=1)
+        await db.commit()
+    await notify_orchestration_wake()
     return body

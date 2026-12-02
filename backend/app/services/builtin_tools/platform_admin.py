@@ -822,19 +822,16 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=GET_PLATFORM_STORAGE_REPORT,
             description=(
-                "What fills the object store: bytes and objects per category (file:<source> by the file row, "
-                "tombstone:<source> for a deleted file whose object stayed, the working prefixes such as "
-                "figure_stills, render_segments, voice_cache, sandbox_workspaces, traces; unattributed for the "
-                "rest) and per prefix, attributed_pct, the largest unattributed prefixes and objects. One listing "
-                "of the bucket, in the background: a call without run_id starts it and answers its run_id; call "
-                "again with run_id until status is done (kept one day). Reads only. Administrators only (403 "
-                "otherwise)."
+                "What fills the object store: bytes and objects per category (file:<source>, "
+                "tombstone:<source>, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
+                "unattributed prefixes and objects. No run_id: starts a report, answers its run_id; with run_id: "
+                "its state until done (kept one day). Reads only. Admins only."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "run_id": {"type": "string", "description": "A report started before: read its state."},
-                    "prefix": {"type": "string", "description": "Only the objects under it (default: the bucket)."},
+                    "run_id": {"type": "string", "description": "A started report."},
+                    "prefix": {"type": "string", "description": "Only the objects under it."},
                 },
                 "additionalProperties": False,
             },
