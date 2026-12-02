@@ -502,6 +502,8 @@ async def add_launch_runs(
     the flow's version, which the run stamps again when it starts. Each
     external subject (#2508) gets one run per model of ``plan.external_models``;
     a placebo launch with one is refused too.
+
+    Every run of the call shares one ``launch_id`` (#3286): one call is one launch.
     """
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning
@@ -516,6 +518,7 @@ async def add_launch_runs(
             agent_id, plan.skip_llm_agent_ids, model_list, default_mid
         )
         agent_models.extend((agent_id, model_id) for model_id in models)
+    launch_id = uuid.uuid4()
 
     def _run(agent_id: uuid.UUID, model_id: str, **arm: object) -> EvaluationRun:
         persona_version, prompt_versions, config_versions, skill_versions = snapshots.get(
@@ -536,6 +539,7 @@ async def add_launch_runs(
             pinned_dataset_versions=pinned or None,
             tags=dict(tags) if tags else None,
             owner_execution_id=owner_execution_id,
+            launch_id=launch_id,
             **arm,
         )
         db.add(run)
@@ -563,6 +567,7 @@ async def add_launch_runs(
                     pinned_dataset_versions=pinned or None,
                     tags=dict(tags) if tags else None,
                     owner_execution_id=owner_execution_id,
+                    launch_id=launch_id,
                 )
                 db.add(run)
                 runs.append(run)
@@ -579,6 +584,7 @@ async def add_launch_runs(
                     pinned_dataset_versions=pinned or None,
                     tags=dict(tags) if tags else None,
                     owner_execution_id=owner_execution_id,
+                    launch_id=launch_id,
                 )
                 db.add(run)
                 runs.append(run)
