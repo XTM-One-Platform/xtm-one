@@ -79,6 +79,8 @@ const START_AHEAD_S = 2;
 const STARVED_AHEAD_S = 0.25;
 /** How often the load gate reads the sources: a few times a second, never every frame. */
 const GATE_EVERY_MS = 250;
+/** How far a waiting sound may stand from the playhead before the gate sends it there (the followers' seek gap). */
+const CUE_GAP_S = 0.5;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -366,6 +368,21 @@ export function PreviewStage({
         follow(voice, offset);
       }
     };
+    // While the gate waits, each sound is sent to where the playhead stands (paused, one seek at a time), so a
+    // seek target it has not loaded yet is asked for: the gate never waits on a range nothing requests.
+    const cue = (sound: HTMLAudioElement, target: number) => {
+      if (sound.seeking || !Number.isFinite(target) || target < 0) return;
+      if (Number.isFinite(sound.duration) && target >= sound.duration) return;
+      if (Math.abs(sound.currentTime - target) > CUE_GAP_S) sound.currentTime = target;
+    };
+    const cueSounds = (t: number) => {
+      const audio = audioRef.current;
+      if (audio && musicRef.current) cue(audio, t);
+      for (const [sceneId, offset] of spokenOffsets(spokenRef.current, t)) {
+        const voice = voices.get(sceneId);
+        if (voice && offset !== null) cue(voice, offset);
+      }
+    };
     const hush = () => {
       compositor.setPlaying(false);
       bed?.pause();
@@ -398,6 +415,7 @@ export function PreviewStage({
           compositor.setPlaying(true);
           syncSounds(from);
         }
+        if (!running && lack) cueSounds(from);
         const next = running ? null : lack;
         if (next !== waiting) {
           waiting = next;

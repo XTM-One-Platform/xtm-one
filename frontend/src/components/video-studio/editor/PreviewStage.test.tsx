@@ -305,6 +305,60 @@ describe("PreviewStage across the editor's plans", () => {
     }
   });
 
+  it("sends a bed to a seek target it has not loaded while the gate waits, and plays from there once it holds", async () => {
+    let now = 0;
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue(undefined);
+    const step = (ms: number) =>
+      act(() => {
+        now += ms;
+        for (const callback of frames.splice(0)) callback(now);
+      });
+    const ranges = (...spans: [number, number][]) => ({
+      length: spans.length,
+      start: (i: number) => spans[i][0],
+      end: (i: number) => spans[i][1],
+    });
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan({ music: bed("1") }), playhead);
+      await settle();
+      const music = screen.getByTestId("video.editor.music") as HTMLAudioElement;
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
+      Object.defineProperty(music, "duration", { configurable: true, value: 60 });
+      // Ready at its start, the first seconds loaded only.
+      let loaded = ranges([0, 2.5]);
+      let ready = 4;
+      Object.defineProperty(music, "readyState", { configurable: true, get: () => ready });
+      Object.defineProperty(music, "buffered", { configurable: true, get: () => loaded });
+      play(plan({ music: bed("1") }));
+      await settle();
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      // A seek to 3 s, a part the bed has not loaded: the gate stops and sends the bed there to ask for it.
+      ready = 1;
+      act(() => playhead.set(3));
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      expect(music.currentTime).toBeCloseTo(3, 5);
+      step(250);
+      expect(playhead.get()).toBe(3);
+      // Loaded there: it plays on from the seek target.
+      loaded = ranges([0, 2.5], [2.9, 10]);
+      ready = 4;
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      step(250);
+      expect(playhead.get()).toBeCloseTo(3.25, 5);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("asks for a new plan when the compositor loses a source", async () => {
     const { compositor, onSourceLost } = mount(plan());
     await settle();

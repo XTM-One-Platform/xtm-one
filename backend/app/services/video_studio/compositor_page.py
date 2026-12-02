@@ -3246,6 +3246,8 @@ window.__xtm = {
       const b = S.built.get(i);
       for (const source of (b ? b.sources : [])) {
         if (!source.scene || !source.active || source.covers.length) continue;
+        // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
+        if (source.video.error) continue;
         if (source.video.seeking || source.video.readyState < 3) return true;
       }
     }
