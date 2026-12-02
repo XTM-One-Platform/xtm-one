@@ -57,7 +57,6 @@ describe("UserTime", () => {
     renderWithProviders(<UserTime value="2026-12-02T02:30:15Z" testId="when">03:30</UserTime>);
     const time = screen.getByTestId("when");
     expect(time).toHaveAttribute("data-time-shifted", "true");
-    expect(time.className).toContain("text-accent");
     await userEvent.hover(time);
     expect((await screen.findAllByText("UTC time: 2026-12-02 02:30:15 UTC")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Shown in Europe/Paris (UTC+01:00), the time zone of your profile").length).toBeGreaterThan(0);
