@@ -146,6 +146,8 @@ def retention_fields(row: VideoTake | VideoClip, *, in_use: bool = False) -> dic
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
         "expired_at": row.expired_at.isoformat() if row.expired_at else None,
         "expires_at": due.isoformat() if due else None,
+        #: A throwaway (``video_studio.temporary``): when the temporary sweep deletes it unless a video keeps it.
+        "temporary_until": row.expires_at.isoformat() if getattr(row, "expires_at", None) else None,
     }
 
 

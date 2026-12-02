@@ -2481,6 +2481,8 @@ def serialize_project(
         "revision": project.revision,
         "scene_count": project.scene_count,
         "estimated_duration_ms": project.estimated_duration_ms,
+        #: A throwaway video: when the temporary sweep deletes it (``video_studio.temporary``); None: kept.
+        "temporary_until": project.expires_at.isoformat() if getattr(project, "expires_at", None) else None,
         "latest_render": serialize_render(latest),
         "ready_render": serialize_render(ready),
         "is_company_managed": bool(project.is_company_managed),

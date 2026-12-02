@@ -75,6 +75,10 @@ class _RetainedMedia:
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: When the retention deleted its media; ``None`` while they exist.
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: A throwaway made for a check (``temporary`` / ``expires_at`` of the tool that made it): the temporary sweep
+    #: (``services/video_studio/temporary.py``) deletes it, row and files, once past, unless a video that is not
+    #: temporary uses it (then it is cleared: the medium became real). ``None``: under the retention above.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class _OwedOutcome:
@@ -96,7 +100,10 @@ class VideoTake(_RetainedMedia, _OwedOutcome, Base):
     """One scripted recording of the backend browser."""
 
     __tablename__ = "video_takes"
-    __table_args__ = (Index("ix_video_takes_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_video_takes_user_created", "user_id", "created_at"),
+        Index("ix_video_takes_expires_at", "expires_at", postgresql_where=sa.text("expires_at IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -154,7 +161,10 @@ class VideoClip(_RetainedMedia, _OwedOutcome, Base):
     """One AI-generated shot (a video model's clip), a scene of a video like a recording."""
 
     __tablename__ = "video_clips"
-    __table_args__ = (Index("ix_video_clips_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_video_clips_user_created", "user_id", "created_at"),
+        Index("ix_video_clips_expires_at", "expires_at", postgresql_where=sa.text("expires_at IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -270,6 +280,7 @@ class VideoProject(VisibilityColumns, Base):
     __table_args__ = (
         Index("ix_video_projects_is_company_managed", "is_company_managed"),
         Index("ix_video_projects_asset_refs_jsonb_gin", sa.text("(asset_refs::jsonb)"), postgresql_using="gin"),
+        Index("ix_video_projects_expires_at", "expires_at", postgresql_where=sa.text("expires_at IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -310,6 +321,10 @@ class VideoProject(VisibilityColumns, Base):
     #: ``{scene id: {digest, render_id, at}}``, the digest of what each was then (``render_checks.scene_digests``).
     #: On the video, not on the preview rows the render retention deletes; NULL until a scene is drawn.
     scene_previews: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    #: A throwaway video (``create_video`` ``temporary`` / ``expires_at``): the temporary sweep
+    #: (``services/video_studio/temporary.py``) deletes it with its renders, and the recordings and AI shots made
+    #: for it that no other video uses, once past. ``None``: kept until deleted.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

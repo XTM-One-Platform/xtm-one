@@ -3002,6 +3002,19 @@ async def _run_autonomous_tick_inner() -> int:
                 await _run_retention_pass(db)
                 await wall_clock_schedule.complete(_drain_claim)
 
+        _tick_clock.mark("6i")
+        # --- 6i. Video Studio throwaways past their expiry (every 5 minutes, #3409) ---
+        _temporary_claim = await wall_clock_schedule.claim(wall_clock_schedule.TEMPORARY_SWEEP)
+        if _temporary_claim is not None:
+            try:
+                from app.services.video_studio import temporary as video_temporary
+
+                await video_temporary.sweep(db)
+            except Exception as e:
+                logger.error("Video Studio temporary sweep error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            await wall_clock_schedule.complete(_temporary_claim)
+
         _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---
         _skills_claim = await wall_clock_schedule.claim(wall_clock_schedule.SKILL_REFRESH)
