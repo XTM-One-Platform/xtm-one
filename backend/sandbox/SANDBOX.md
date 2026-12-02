@@ -151,7 +151,11 @@ Or use `./build-image.sh <image>:<tag>`, which looks up the correct target/args
 for `<image>` in `sandbox-images.json` (the tag is whatever you pass, normally
 the version `OPENSANDBOX_IMAGES` names) — the same script `create-register-images.sh`
 and the CI/scan workflows call, so a new build-arg only needs to be added in
-one place. See
+one place. The script also takes a registry and namespace prefix:
+`./build-image.sh docker.io/xtmone/sandbox-python:<version>` builds the image
+the default `OPENSANDBOX_IMAGES` names. The OpenSandbox server pulls an image
+only when the container engine does not have it, so it then runs the local
+build. See
 [`specs/005-harden-sandbox-images/quickstart.md`](../../specs/005-harden-sandbox-images/quickstart.md).
 
 ---
