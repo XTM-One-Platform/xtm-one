@@ -89,6 +89,8 @@ interface Compositor {
   holds?(t: number, ahead: number): boolean;
   /** Playing: the output time the picture on screen shows, read off its video; null where none plays. */
   clock?(): number | null;
+  /** Playing: whether a video the screen shows cannot show its frame yet (seeking, or no data there). */
+  pictureWaits?(): boolean;
   setMuted(muted: boolean): void;
   /** The transport's speed: the page's videos play at their time map's rate times it. */
   setRate?(rate: number): void;
@@ -406,9 +408,20 @@ export function PreviewStage({
         frame = requestAnimationFrame(tick);
         return;
       }
+      // A video on screen that cannot show its frame yet holds the clock and the sounds where they are: the
+      // picture is never left behind them. It goes on by itself; this is no stop of the gate.
+      if (compositor.pictureWaits?.()) {
+        from = playhead.get();
+        startedAt = now;
+        expected = from;
+        bed?.pause();
+        for (const voice of voices.values()) voice.pause();
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
-      // decodes slower than the wall clock takes the sound and the subtitles with it. A card, a still or a seek
-      // under way reads no time: the wall clock carries on from where the picture was.
+      // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
+      // no time: the wall clock carries on from where the picture was.
       const shown = compositor.clock?.() ?? null;
       if (shown !== null) {
         from = shown;
