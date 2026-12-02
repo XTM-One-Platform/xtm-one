@@ -205,3 +205,31 @@ async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(mon
     names = await versions.running_asset_names(_Db([_dependabot()]), _case())  # type: ignore[arg-type]
     assert names == ["acme/web#a"]
     assert keys_read
+
+
+@pytest.mark.asyncio
+async def test_the_agent_case_read_serves_the_signal_version_with_no_inventory_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
+    from app.services.builtin_tools import ctem_cases
+
+    async def _places(_db: object, _ids: object) -> dict[str, Any]:
+        return {}
+
+    async def _decisions(_case_id: str, *, user_id: str, state: str | None = None) -> list[dict[str, Any]]:
+        return []
+
+    async def _scopes(_db: object, _case: object, _rendered: object) -> None:
+        return None
+
+    monkeypatch.setattr(ctem_case_routing, "catch_up_places", _places)
+    monkeypatch.setattr(ctem_gate_order, "pending_decisions", _decisions)
+    monkeypatch.setattr(ctem_validation_scopes, "for_case", _scopes)
+    case = _case()
+    case.validations = []
+    db = _Db([_dependabot(installed="10.2.6")])
+    extra = await ctem_cases.case_read_extra(db, case, {"issues": []}, None, user_id="u-1")  # type: ignore[arg-type]
+    assert extra["running_versions"]["product_label"] == "minimatch"
+    assert extra["version_match"]["running"].startswith("10.2.6")
+    assert "no asset reports" not in extra["version_match"]["running"]

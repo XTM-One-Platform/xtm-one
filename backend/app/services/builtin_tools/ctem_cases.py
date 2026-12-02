@@ -433,9 +433,17 @@ async def case_read_extra(
     case not asked yet (#2345) and the open decisions the case waits on (#2782).
     """
     from app.services import ctem_case_routing as routing
+    from app.services import ctem_case_versions as case_versions
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
 
+    if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
+        # No asset reports the product: the case's own signals may name the running version (#3244),
+        # and the package of a case opened with no product label (#3485), as match_for_case reads them.
+        signal = await case_versions.signal_versions_for_case(db, case)
+        if signal:
+            history = (running or {}).get("history")
+            running = {**signal, "history": history} if history is not None else signal
     # The running versions a conclusive check read on the hosts (#2980): served and matched.
     running = matching.with_validated_versions(running, getattr(case, "validations", None))
     match = (
