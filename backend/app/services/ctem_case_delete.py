@@ -214,7 +214,9 @@ def _belongs_to(column: Any, payload: Any, case: Any, *, text_column: Any = None
     """
     case_id = str(case.id)
     clauses = [column.contains(case_id), payload[CASE_LINK_FIELD].as_string() == case_id]
-    simulations = case_simulations(case)
+    # A demo case copies its source's validations (#3475): their simulations name the source's
+    # items, so a demo case owns only the rows that name its own id.
+    simulations = [] if getattr(case, "demo", False) else case_simulations(case)
     if simulations:
         clauses.append(payload[SIMULATION_LINK_FIELD].as_string().in_(simulations))
         if text_column is not None:
@@ -348,7 +350,7 @@ async def plan(db: AsyncSession, case: CtemCase, history: list[CtemCaseEvent]) -
         events=len(history),
         work_items=[i.correlation_key for i in await _open_items(db, case)],
         timers=[t.correlation_key for t in await _armed_timers(db, case)],
-        signals=[str(s.id) for s in await _signals(db, case.id)],
+        signals=[] if getattr(case, "demo", False) else [str(s.id) for s in await _signals(db, case.id)],
         threat_package=threat_package_of(history),
     )
 
@@ -657,7 +659,9 @@ async def delete_cases(
     # The coverages are turned off before any row lock is taken (#1950), all
     # cases at once: a delete refused afterwards (409) leaves them off, which
     # only stops an unattended scenario and is undone with one update.
-    retired = await _retire_coverages(db, actor, [d.threat_package for d in deletions], dry_run=dry_run)
+    # A demo case's threat package is its source's (#3475): its coverage is never touched.
+    packages = [None if getattr(c, "demo", False) else d.threat_package for c, d in zip(cases, deletions, strict=True)]
+    retired = await _retire_coverages(db, actor, packages, dry_run=dry_run)
     for case, deletion, coverage in zip(cases, deletions, retired, strict=True):
         deletion.coverage = coverage
         summaries.append(deletion.summary())
@@ -688,7 +692,8 @@ async def delete_cases(
         )
     released: list[uuid.UUID] = []
     if not dry_run:
-        released = await _release_signals(db, [c.id for c in cases], now=now)
+        # A demo case holds no signal of its own (#3475): nothing goes back to the gate for it.
+        released = await _release_signals(db, [c.id for c in cases if not getattr(c, "demo", False)], now=now)
         for case in cases:
             await db.delete(case)
         await db.flush()

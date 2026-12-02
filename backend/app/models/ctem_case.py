@@ -189,6 +189,10 @@ class CtemCase(Base):
     #: written by the triage step from OpenCRQ: ``{origin, hops, reached, primary, at}``, replaced
     #: whole by each write; ``{}`` until the first read.
     attack_path: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    #: A demo copy (#3475): made by ``clone_ctem_case`` from another case, admin only. The loop,
+    #: its events, tickets, SLA, stall, counts and the default list skip it; a gate answer on it
+    #: is recorded and nothing runs; deleting it never sends signals back to the gate.
+    demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

@@ -22897,5 +22897,9 @@
   "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.": "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.",
   "The code interpreter is off": "The code interpreter is off",
   "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.": "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.",
-  "Turn it on in the security options": "Turn it on in the security options"
+  "Turn it on in the security options": "Turn it on in the security options",
+  "Demo (case badge)": "Demo",
+  "Show demo cases": "Show demo cases",
+  "Demo copies are outside the loop and in no count": "Demo copies are outside the loop and in no count",
+  "Show demo cases: {state}": "Show demo cases: {state}"
 }

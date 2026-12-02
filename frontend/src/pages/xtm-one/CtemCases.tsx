@@ -57,6 +57,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
+import { CASES_DEMO_PARAM, CaseFixTitle, CasesDemoSwitch, readShowDemo } from "./ctem/CasesDemoSwitch";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -86,10 +87,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function CtemCases() {
   const { t_i18n, intl } = useFormatter();
-  const { data, isLoading, isError, refetch } = useCtemCases();
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  // Administrators' "Show demo cases" filter (#3475), in the URL so a link keeps it.
+  const showDemo = isAdmin && readShowDemo(searchParams.get(CASES_DEMO_PARAM));
+  const { data, isLoading, isError, refetch } = useCtemCases({ includeDemo: showDemo });
   const setParam = (key: string, value: string | null) =>
     setSearchParams(
       (prev) => {
@@ -198,7 +201,9 @@ export default function CtemCases() {
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
       // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />,
+      // A demo copy carries its "Demo" mark inline with the title, inside the same cap
+      // (UX round 1 B1 and round 2 B3 on #3477).
+      cell: (c) => <CaseFixTitle title={c.title} demo={c.demo} />,
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
     },
@@ -457,6 +462,13 @@ export default function CtemCases() {
             <CasesViewsPill />
             {/* #1951: administrators only, at the toolbar's 32 px like Group by and Views. */}
             <CaseOpeningSwitch />
+            <CasesDemoSwitch
+              checked={showDemo}
+              onChange={(on) => {
+                setParam(CASES_DEMO_PARAM, on ? "1" : null);
+                setSelected([]);
+              }}
+            />
           </>
         }
         defaultSort={{ key: "priority", direction: "desc" }}
