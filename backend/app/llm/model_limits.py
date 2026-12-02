@@ -523,6 +523,21 @@ def resolve_provider_max_output_tokens(provider: object, model: str | None) -> i
     )
 
 
+def resolve_provider_answer_budget(provider: object, model: str | None) -> int:
+    """The ``max_tokens`` an answer of *model* on *provider* is given: its whole
+    output room.
+
+    The chain of :func:`resolve_provider_max_output_tokens` with the hard
+    fallback, so a model with no known ceiling gets the room the agentic loop
+    gives it, never an unbounded request.
+    """
+    return resolve_effective_max_output_tokens(
+        model=model or getattr(provider, "default_model", None),
+        overrides=getattr(provider, "max_output_tokens_overrides", None),
+        provider_default=getattr(provider, "max_output_tokens", None),
+    ) or _FALLBACK_MAX_OUTPUT_TOKENS
+
+
 def retry_output_budget(provider: object, model: str | None, budget: int) -> int:
     """The budget for retrying an answer cut at *budget* output tokens.
 

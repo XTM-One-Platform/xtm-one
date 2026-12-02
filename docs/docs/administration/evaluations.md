@@ -209,6 +209,7 @@ Some entries are measured but left out of the scores, and the run says how many 
 
 - **Execution anomalies**: an entry that failed with a transient provider error (an overload, a rate limit, a server error) or that the platform could not run. They say nothing about the agent: re-run them.
   - An agent with `Skip LLM` whose `Prepare tool` or `Finalize tool` refused or returned an error (no input, no licence, an integration without a base URL) is one the platform could not run. The entry shows the tool's message; fix the configuration and run again. Its answer is never reused.
+  - An answer of a bare model or of `LLM Only` cut at its first output budget is asked again with all the room the model has. Still cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
 - **Judge failures**: a verdict the judge could not deliver, or cut at its output budget. The entry keeps its other metrics.
 - An entry with no value for a counted metric is left out of that metric, and the run lists the reasons.
 

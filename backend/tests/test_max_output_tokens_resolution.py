@@ -13,6 +13,8 @@ admin override -> metadata snapshot -> model-family floor -> provider flat
 default -> hard fallback, shared by the agentic loop and the failover clamp.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.llm.anthropic_provider import AnthropicProvider
@@ -320,6 +322,20 @@ def test_agent_loop_resolver_none_model_uses_provider_default_model():
     provider.default_model = "claude-opus-4-8-20260901"  # newer than the snapshot
     assert provider.max_output_tokens == 8_192  # stale flat default
     assert _resolve_effective_max_tokens(provider, None) == 64_000
+
+
+@pytest.mark.parametrize(
+    "model", ["claude-sonnet-5-5", "claude-opus-4-8-20260901", "totally-unknown", None]
+)
+def test_an_answer_gets_the_room_the_agentic_loop_gives_its_model(model):
+    """An evaluation's cut answer is retried with this room
+    (``cut_answers.cut_retry_budget(full_room=True)``): one rule with the loop's."""
+    from app.llm.model_limits import resolve_provider_answer_budget
+
+    provider = SimpleNamespace(default_model=None, max_output_tokens=None, max_output_tokens_overrides=None)
+    assert resolve_provider_answer_budget(provider, model) == _resolve_effective_max_tokens(provider, model)
+    assert resolve_provider_answer_budget(provider, "totally-unknown") == _FALLBACK_MAX_OUTPUT_TOKENS
+    assert resolve_provider_answer_budget(provider, "claude-sonnet-5-5") == 128_000
 
 
 def test_failover_clamp_uses_full_chain():

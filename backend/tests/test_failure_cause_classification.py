@@ -117,6 +117,16 @@ def test_quota_exceeded_is_structural():
     assert result.determination is FailureDetermination.STRUCTURAL
 
 
+def test_an_answer_still_cut_is_its_own_request_shaped_cause():
+    """The model was reached and answered: an answer longer than its room is
+    the request's, never unattributed."""
+    from app.llm.cut_answers import still_cut
+
+    result = classify_run_failure(still_cut("Bare-model evaluation"))
+    assert result.cause is FailureCause.ANSWER_CUT
+    assert result.determination is FailureDetermination.STRUCTURAL
+
+
 def test_exhausted_failover_chain_is_its_own_cause():
     from app.llm.router import AllProvidersFailedError
 
