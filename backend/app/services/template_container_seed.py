@@ -1118,7 +1118,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                             "title": "See it on your own data",
                             "cta": "Book a demo",
                             "url": "filigran.io",
-                            "duration": 6.0,
+                            "duration": 6.5,
                         },
                     },
                     "locked": [
@@ -1195,7 +1195,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         "outro": {"style": "aurora", "show_logo": True},
                     },
                     "overlay_defaults": {"callout": {"style": "dark"}, "badge": {"style": "accent"}},
-                    "intro": {"required": True, "scene": {"kicker": "2026", "duration": 3.4}},
+                    "intro": {"required": True, "scene": {"kicker": "2026", "duration": 4.0}},
                     "brand_name": "THREAD",
                     "outro": {
                         "required": True,
@@ -1374,7 +1374,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     "overlay_defaults": {"badge": {"style": "accent"}, "lower_third": {"style": "glass"}},
                     # A true opening and closing: centred cards with the logo; the watermark waits for the content.
                     # The logo spells Filigran: no kicker says it again.
-                    "intro": {"required": True, "scene": {"duration": 3.6}},
+                    "intro": {"required": True, "scene": {"duration": 4.0}},
                     "brand_name": "Filigran",
                     "outro": {
                         "required": True,
@@ -1425,7 +1425,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "outro": {
                         "required": True,
-                        "scene": {"title": "Uncover threats.\n*Take action.*", "url": "filigran.io", "duration": 4.5},
+                        "scene": {"title": "Uncover threats.\n*Take action.*", "url": "filigran.io", "duration": 5.0},
                     },
                     "brand_name": "Filigran",
                     "locked": ["theme.palette", _MOTION_LOCK],
