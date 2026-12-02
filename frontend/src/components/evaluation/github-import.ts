@@ -20,8 +20,17 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import type { GitHubTreeResponse } from "../../types/index.ts";
 
-/** What an agent must carry to import a GitHub dataset: the platform group's `import_github_dataset`. */
-export const GITHUB_DATASET_IMPORT_JOB = { suite: "platform", fn: "import_github_dataset" } as const;
+/**
+ * What an agent must carry to import a GitHub dataset: every function of the
+ * workflow the hand-off asks for (read the repository and its files, preview
+ * the conversion, import it), as `GITHUB_DATASET_TOOL_NAMES` lists them. An
+ * allow list that keeps only the import would leave the assistant unable to
+ * do what the message asks.
+ */
+export const GITHUB_DATASET_IMPORT_JOB = {
+  suite: "platform",
+  fn: ["inspect_github_repository", "read_github_file", "preview_github_dataset_conversion", "import_github_dataset"],
+} as const;
 
 /**
  * The message sent on arrival, naming the commit read here so the assistant

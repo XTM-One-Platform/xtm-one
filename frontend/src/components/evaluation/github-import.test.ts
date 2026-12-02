@@ -6,7 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { githubImportPrompt, topLevelFolders } from "./github-import.ts";
+import { carriesJob } from "../../lib/tool-agents.ts";
+import { GITHUB_DATASET_IMPORT_JOB, githubImportPrompt, topLevelFolders } from "./github-import.ts";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -31,4 +32,24 @@ test("the message names the repository and the commit that was read", () => {
   const prompt = githubImportPrompt(fill, "owner/name", COMMIT);
   assert.ok(prompt.includes("owner/name"));
   assert.ok(prompt.includes(COMMIT));
+});
+
+test("an agent offered for the import carries the whole workflow, not the import alone", () => {
+  assert.equal(carriesJob(["platform"], null, GITHUB_DATASET_IMPORT_JOB), true);
+  assert.equal(carriesJob(["platform"], { platform: ["import_github_dataset"] }, GITHUB_DATASET_IMPORT_JOB), false);
+  assert.equal(
+    carriesJob(
+      ["platform"],
+      {
+        platform: [
+          "inspect_github_repository",
+          "read_github_file",
+          "preview_github_dataset_conversion",
+          "import_github_dataset",
+        ],
+      },
+      GITHUB_DATASET_IMPORT_JOB,
+    ),
+    true,
+  );
 });
