@@ -76,8 +76,6 @@ CACHE_KIND = "forbidden-frame-words"
 _CACHE_VERSION = 1
 #: Where a scene read whole is kept (its hits): a save reads again only a scene whose content changed (#3471).
 SCENE_CACHE_KIND = "forbidden-scene-reading"
-#: The seconds of a neighbour scene next to the cut a scene preview reads too: its transition plays them.
-TRANSITION_SECONDS = 1.0
 #: How long a scene preview may read its own frames inline; past it, that scene alone is refused as unread.
 PREVIEW_READ_SECONDS = 45.0
 
@@ -438,17 +436,25 @@ def read_later(
     return True
 
 
-def _transition_type(spec: Any, scene: Any) -> str:
-    transition = getattr(scene, "transition", None) or getattr(spec, "default_transition", None)
-    return str(getattr(transition, "type", None) or "auto")
+def _overlap_sources(planned: Mapping[str, Any], output_from: float, output_to: float) -> tuple[float, float] | None:
+    """The recording seconds a planned recording scene plays from *output_from* to *output_to* (seconds of that
+    scene), read off its planned ``time_map``: its speed, idle compression and holds included. ``None`` without one."""
+    from app.services.video_studio.timeline import map_forward
+
+    points = [(float(a), float(b)) for a, b in (planned.get("time_map") or [])]
+    if not points:
+        return None
+    low, high = sorted((map_forward(points, output_from), map_forward(points, output_to)))
+    return low, high
 
 
 def preview_moments(spec: Any, scene_id: str, takes: Mapping[str, Any]) -> dict[str, list[tuple[str, float]]]:
     """The frames a preview of *scene_id* shows that a forbidden text holds on: every frame its own scene is read at,
-    and those of a neighbour within :data:`TRANSITION_SECONDS` of the cut a transition other than a cut plays (the
-    previous scene's last second when *scene_id* comes in by one, the next scene's first second when that one does).
-    Never another scene's."""
-    from app.services.video_studio.timeline import kept_end
+    and those of a neighbour its transitions blend in, as the plan lays them (``timeline.estimate_plan``): the join's
+    planned length (a ``Transition.duration`` up to 2 s, a cut none), mapped through the neighbour's planned time map
+    to recording seconds, so its speed and idle compression are counted. The previous scene's tail when *scene_id*
+    comes in by a transition, the next scene's head when that one does; never another scene's."""
+    from app.services.video_studio import timeline
 
     moments = scene_moments(spec, takes)
     scenes = list(spec.scenes)
@@ -458,24 +464,38 @@ def preview_moments(spec: Any, scene_id: str, takes: Mapping[str, Any]) -> dict[
     found: dict[str, list[tuple[str, float]]] = {}
     if scene_id in moments:
         found[scene_id] = list(moments[scene_id])
-    neighbours = []
-    if index > 0 and _transition_type(spec, scenes[index]) != "cut":
-        neighbours.append((scenes[index - 1], "end"))
-    if index + 1 < len(scenes) and _transition_type(spec, scenes[index + 1]) != "cut":
-        neighbours.append((scenes[index + 1], "start"))
-    for scene, side in neighbours:
-        if scene.id not in moments:
+    neighbours = [n for n in (index - 1, index + 1) if 0 <= n < len(scenes) and scenes[n].id in moments]
+    if not neighbours:
+        return found
+    planned = list(timeline.estimate_plan(spec, dict(takes)).document.get("scenes") or [])
+    if len(planned) != len(scenes):
+        # A plan that does not lay every scene out: each neighbour read whole, never a frame passed over.
+        for n in neighbours:
+            found[scenes[n].id] = list(moments[scenes[n].id])
+        return found
+    for n in neighbours:
+        # The join between the earlier and the later of the two scenes: the later one's transition in.
+        later = max(n, index)
+        blend = float((planned[later].get("transition_in") or {}).get("duration") or 0.0)
+        if blend <= 0:
             continue
-        take = takes[scene.take_id]
-        if side == "start":
-            edge = float(scene.trim_start or 0.0)
-            near = [(take_id, at) for take_id, at in moments[scene.id] if at - edge <= TRANSITION_SECONDS]
+        neighbour = planned[n]
+        length = float(neighbour.get("end") or 0.0) - float(neighbour.get("start") or 0.0)
+        # Output seconds of the neighbour the blend shows: its head when it comes in later, else its tail.
+        window = (0.0, blend) if n > index else (max(length - blend, 0.0), length)
+        span = _overlap_sources(neighbour, *window)
+        items = moments[scenes[n].id]
+        if span is None:
+            near = list(items)
         else:
-            end = kept_end(take, scene)
-            edge = float(end if end is not None else getattr(take, "duration", 0.0) or 0.0)
-            near = [(take_id, at) for take_id, at in moments[scene.id] if edge - at <= TRANSITION_SECONDS]
+            low, high = span
+            # The spread frames may fall between the window's edges: the nearest one outside each edge is kept too.
+            near = [(take_id, at) for take_id, at in items if low <= at <= high]
+            before = [item for item in items if item[1] < low]
+            after = [item for item in items if item[1] > high]
+            near = [*before[-1:], *near, *after[:1]]
         if near:
-            found[scene.id] = near
+            found[scenes[n].id] = sorted(set(near), key=lambda item: item[1])
     return found
 
 

@@ -3532,8 +3532,10 @@ not prompted):
   scene content: a save of another scene never restarts it (issue #3471). The
   whole render's gate holds while any scene is unread; a scene preview never
   does: `render_checks.preview_forbidden_reasons` reads its own frames and its
-  neighbours' within `TRANSITION_SECONDS` of a cut its transitions play
-  (`forbidden_content.preview_moments`, none across a `cut`) inline, bounded by
+  neighbours' frames its transitions blend in, the join's planned length
+  mapped through the neighbour's planned `time_map` so its speed and idle
+  compression count (`forbidden_content.preview_moments`, none across a
+  `cut`), inline, bounded by
   `PREVIEW_READ_SECONDS`; a hit refuses the preview, a frame still unread
   refuses that scene alone.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`

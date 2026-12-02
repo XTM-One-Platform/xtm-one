@@ -146,6 +146,21 @@ def test_a_cut_reads_no_neighbour(ocr, monkeypatch):
     assert set(read) == {"file-10"}
 
 
+def test_a_long_transition_at_a_fast_speed_reads_every_neighbour_frame_it_blends(ocr, monkeypatch):
+    # davidloiret on #3473: a 2 s crossfade into a scene played at 4x shows 8 s of its recording, never 1 s.
+    read, shows = ocr
+    spec = _spec()
+    spec.scenes[4].transition = type(spec.default_transition)(type="crossfade", duration=2.0)
+    spec.scenes[4].speed = 4.0
+    moments = forbidden_content.preview_moments(spec, "s3", _takes())
+    seen = [at for _take_id, at in moments["s4"]]
+    assert max(seen) >= 7.0
+    shows.add("file-4")
+    [reason] = _preview(monkeypatch, spec, "s3", _files())
+    assert "its transition plays scene s4" in reason.message
+    assert "file-4" in read
+
+
 def test_a_scene_read_whole_is_kept_by_its_content(ocr):
     read, _shows = ocr
     spec, takes = _spec(), _takes()
