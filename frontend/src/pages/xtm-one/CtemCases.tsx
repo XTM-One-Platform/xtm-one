@@ -57,7 +57,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
-import { CASES_DEMO_PARAM, CaseDemoBadge, CasesDemoSwitch, readShowDemo } from "./ctem/CasesDemoSwitch";
+import { CASES_DEMO_PARAM, CaseFixTitle, CasesDemoSwitch, readShowDemo } from "./ctem/CasesDemoSwitch";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -201,16 +201,9 @@ export default function CtemCases() {
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
       // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
-      // A demo copy carries its "Demo" mark inline with the title (UX round 1 B1 on #3477).
-      cell: (c) =>
-        c.demo ? (
-          <span className="flex min-w-0 items-center gap-2">
-            <TruncatedText text={c.title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />
-            <CaseDemoBadge demo />
-          </span>
-        ) : (
-          <TruncatedText text={c.title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />
-        ),
+      // A demo copy carries its "Demo" mark inline with the title, inside the same cap
+      // (UX round 1 B1 and round 2 B3 on #3477).
+      cell: (c) => <CaseFixTitle title={c.title} demo={c.demo} />,
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
     },

@@ -16,6 +16,7 @@ import { filterPillClass } from "@/components/ui/filter-pill";
 import { Switch } from "@/components/ui/switch";
 import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 
@@ -33,6 +34,24 @@ export function CaseDemoBadge({ demo }: { demo?: boolean }) {
     <Badge variant="outline" className="shrink-0" data-testid="ctem-case-demo-badge">
       {t_i18n("Demo (case badge)")}
     </Badge>
+  );
+}
+
+/**
+ * The title of a case in the Fix column. The width cap (15rem, 22rem from 1280: #865, #1182) holds the
+ * title AND the "Demo" mark together, the title shrinking inside it, so a demo copy with a long title
+ * keeps the cell width of a live row and the table never scrolls at 1728 (UX round 2 B3 on #3477).
+ */
+export function CaseFixTitle({ title, demo }: { title: string; demo?: boolean }) {
+  if (!demo) return <TruncatedText text={title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />;
+  return (
+    <span
+      className="flex min-w-0 max-w-[15rem] min-[1280px]:max-w-[22rem] items-center gap-2"
+      data-testid="ctem-case-fix-title"
+    >
+      <TruncatedText text={title} className="min-w-0 flex-1 font-medium" />
+      <CaseDemoBadge demo />
+    </span>
   );
 }
 
