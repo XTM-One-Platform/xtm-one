@@ -49,7 +49,16 @@ from app.core.base_path import with_base_path
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
-from app.services.video_studio import beats, lexicon_store, media, motion_design, templates, themes, timeline
+from app.services.video_studio import (
+    beats,
+    lexicon_store,
+    media,
+    motion_design,
+    narration_cues,
+    templates,
+    themes,
+    timeline,
+)
 from app.services.video_studio.spec import (
     SpecProblem,
     VideoSpecError,
@@ -535,9 +544,11 @@ async def _voice(
             url = with_base_path(f"/api/v1/video-studio/voice/{token}")
             spoken[line.scene_id] = {"state": "ready", "seconds": seconds, "audio_url": url, "key": digest}
             if texts := cue_texts.get(line.scene_id):
-                cues = await voice.spoken_cue_lengths(digest, texts)
-                if cues is not None and len(cues) == len(texts):
-                    spoken[line.scene_id]["cues"] = cues
+                bounds = await voice.spoken_cue_bounds(digest, texts)
+                if bounds is not None and len(bounds) == len(texts):
+                    spoken[line.scene_id]["cues"] = tuple(max(0.0, b - a) for a, b in bounds)
+                    # Where each cue is said in the take: the preview plays it laid as the render lays it.
+                    spoken[line.scene_id]["cue_bounds"] = bounds
         elif reason := await voice.failure(digest):
             spoken[line.scene_id] = {"state": "failed", "error": reason}
         else:
@@ -805,6 +816,16 @@ async def build_preview(
         if scene is not None and scene.narration:
             line = narration_lines.get(scene_id, {"state": "none"})
             seconds = line.get("seconds") or timeline.estimate_narration_seconds(scene.narration, timeline.narration_speed(scene, spec))
+            cued = plan.narration_cues.get(scene_id, [])
+            # A take said in cues plays laid as the render lays it (``narration_cues.retime``): each piece of the take
+            # (``from`` to ``to``, seconds of the take) at ``at`` seconds of the line, silence before it.
+            laid = (
+                narration_cues.laid_pieces(line["cue_bounds"], [cue.start for cue in cued], float(seconds))
+                if line.get("cue_bounds")
+                else None
+            )
+            if laid:
+                seconds = max(float(seconds), laid[-1].take_to + laid[-1].shift)
             narration.append(
                 {
                     "scene_id": scene_id,
@@ -828,6 +849,7 @@ async def build_preview(
                         }
                         for cue in plan.narration_cues.get(scene_id, [])
                     ],
+                    "pieces": [piece.as_dict() for piece in laid] if laid else None,
                 }
             )
     music = await _music(db, spec, plan, user)

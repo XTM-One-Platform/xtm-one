@@ -188,6 +188,51 @@ def measured_lengths(take_path: str, texts: Sequence[str]) -> tuple[float, ...] 
     return None if bounds is None else tuple(max(0.0, b - a) for a, b in bounds)
 
 
+@dataclass(frozen=True)
+class LaidPiece:
+    """One cue's piece of a take as :func:`retime` lays it: take seconds ``take_from`` to ``take_to``, played
+    ``shift`` seconds later than in the take (seconds of the laid take: ``take_from + shift`` onwards)."""
+
+    take_from: float
+    take_to: float
+    shift: float
+
+    def as_dict(self) -> dict[str, float]:
+        return {
+            "from": round(self.take_from, 3),
+            "to": round(self.take_to, 3),
+            "at": round(self.take_from + self.shift, 3),
+        }
+
+
+def _shifts(bounds: Sequence[tuple[float, float]], starts: Sequence[float]) -> list[float]:
+    shifts = [max(0.0, (starts[k] - starts[0]) - (bounds[k][0] - bounds[0][0])) for k in range(len(bounds))]
+    # Each shift at least the one before: a cue never moves back into the one before it.
+    for k in range(1, len(shifts)):
+        shifts[k] = max(shifts[k], shifts[k - 1])
+    return shifts
+
+
+def _cut_seconds(bounds: Sequence[tuple[float, float]]) -> list[float]:
+    """Where each cue's piece starts in the take: in the pause before its first word, half-way back to the word
+    before it (the first at 0)."""
+    return [0.0] + [bounds[k][0] - min(0.12, (bounds[k][0] - bounds[k - 1][0]) / 2) for k in range(1, len(bounds))]
+
+
+def laid_pieces(
+    bounds: Sequence[tuple[float, float]], starts: Sequence[float], take_seconds: float
+) -> list[LaidPiece] | None:
+    """How :func:`retime` lays a take of *take_seconds* whose cues are said at *bounds* (:func:`cue_bounds`) so each
+    lands on its placed start (*starts*): each piece and the silence put before it. What a player that plays the
+    take itself (the editor's preview) follows to say each cue where the render says it; ``None`` when the cues
+    and the starts do not match."""
+    if not bounds or len(bounds) != len(starts):
+        return None
+    shifts = _shifts(bounds, starts)
+    cuts = [*_cut_seconds(bounds), max(take_seconds, bounds[-1][1])]
+    return [LaidPiece(cuts[k], cuts[k + 1], shifts[k]) for k in range(len(bounds))]
+
+
 def retime(take_path: str, texts: Sequence[str], starts: Sequence[float], out_path: str) -> list[float] | None:
     """The take at *take_path* written to *out_path* with silence put before each cue, so cue *k*'s first word is
     ``starts[k] - starts[0]`` seconds after the first cue's: one take, one prosody, each cue on its step. Answers the
@@ -204,14 +249,8 @@ def retime(take_path: str, texts: Sequence[str], starts: Sequence[float], out_pa
         shutil.copyfile(take_path, out_path)
         return None
     samples, rate = speech_timing.read_wav(take_path)
-    shifts = [max(0.0, (starts[k] - starts[0]) - (bounds[k][0] - bounds[0][0])) for k in range(len(bounds))]
-    # Each shift at least the one before: a cue never moves back into the one before it.
-    for k in range(1, len(shifts)):
-        shifts[k] = max(shifts[k], shifts[k - 1])
-    # Cut in the pause before each cue's first word: half-way back to the word before it.
-    cuts = [0] + [
-        round((bounds[k][0] - min(0.12, (bounds[k][0] - bounds[k - 1][0]) / 2)) * rate) for k in range(1, len(bounds))
-    ]
+    shifts = _shifts(bounds, starts)
+    cuts = [0] + [round(cut * rate) for cut in _cut_seconds(bounds)[1:]]
     cuts.append(len(samples))
     out = _FloatWav(out_path, rate)
     try:
