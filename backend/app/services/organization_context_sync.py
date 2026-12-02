@@ -419,7 +419,10 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
     so a statement timeout or a database error rolls back the batch alone and never the asset rows
     the sync wrote in the same transaction; a timed-out batch is taken again at half the size, down
     to :data:`RECHECK_MIN_BATCH`. At most :data:`RECHECK_MAX_ROUNDS` per run (the recheck is
-    idempotent: the rest waits for the next run).
+    idempotent: the rest waits for the next run). The primary organization is read in a savepoint
+    of its own too, so a failed lookup leaves the caller's transaction usable. The sync's pending
+    writes are flushed first, outside any savepoint: a failure there is the asset import's own
+    and fails the sync, never a recheck warning.
     """
     from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
@@ -427,14 +430,15 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
 
     if not source:
         return {}
+    await db.flush()
     try:
-        primary = await get_primary(db)
-        if primary is None:
-            return {}
-        await db.flush()
+        async with db.begin_nested():
+            primary = await get_primary(db)
     except Exception as exc:
         logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
         return {"error": format_exception_message(exc)[:300]}
+    if primary is None:
+        return {}
     since = datetime.now(UTC)
     counts: dict[str, int] = {}
     batch = RECHECK_SYNC_BATCH

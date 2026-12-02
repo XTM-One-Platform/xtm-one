@@ -259,7 +259,7 @@ async def test_the_sync_decides_its_source_signals_again_in_batches(monkeypatch:
     counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
     assert calls == [("openaev", osync.RECHECK_SYNC_BATCH)] * 2
     assert counts == {"case": osync.RECHECK_SYNC_BATCH, "to_validate": 2}
-    assert db.savepoints == ["committed", "committed"]
+    assert db.savepoints == ["committed", "committed", "committed"]  # the lookup, then two batches
     assert await osync._recheck_source_unmatched(_SavepointDb(), "") == {}  # type: ignore[arg-type]
 
 
@@ -311,5 +311,24 @@ async def test_a_failed_source_recheck_rolls_back_its_savepoint_only(monkeypatch
     counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
     assert batches[0] == osync.RECHECK_SYNC_BATCH
     assert batches[1] == max(osync.RECHECK_MIN_BATCH, osync.RECHECK_SYNC_BATCH // 2)
-    assert db.savepoints[0] == "rolled back"
+    assert db.savepoints[:2] == ["committed", "rolled back"]  # the lookup, then the timed-out batch
     assert counts == {"case": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_primary_lookup_rolls_back_its_savepoint_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aikido review of #3510: the lookup before the batches runs in a savepoint of its own."""
+    from app.services import ctem_scope_gate_store, organizations
+
+    async def get_primary(_db: Any) -> Any:
+        raise RuntimeError("connection lost")
+
+    async def recheck(*_: Any, **__: Any) -> dict[str, int]:
+        raise AssertionError("no batch after a failed lookup")
+
+    monkeypatch.setattr(organizations, "get_primary", get_primary)
+    monkeypatch.setattr(ctem_scope_gate_store, "recheck_source_unmatched", recheck)
+    db = _SavepointDb()
+    counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
+    assert db.savepoints == ["rolled back"]
+    assert "connection lost" in str(counts["error"])
