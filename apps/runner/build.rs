@@ -32,6 +32,7 @@ const APP_COMMANDS: &[&str] = &[
     "unenroll",
     "set_auto_update",
     "set_cdp_url",
+    "set_attach_browser",
     "set_autostart",
     "open_instance",
     "open_chat",

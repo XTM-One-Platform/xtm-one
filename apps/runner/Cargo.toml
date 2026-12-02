@@ -31,7 +31,7 @@ path = "src/main.rs"
 # can work around a missing .so. Dropping it leaves shell, file ops and
 # browser control, and a binary with no desktop stack to link.
 # `browser` adds real-browser control over CDP (chromiumoxide); enabled by
-# default because the Fidelity audit MVP drives an authenticated browser.
+# default because the Fidelity audit MVP drives a real browser.
 # `self-update` adds the signature-verified download + binary-swap applier
 # (download archive + .sha256 + .minisig, verify, extract, self-replace,
 # re-exec) for the bare-binary / service / MDM install path. Availability
@@ -46,7 +46,7 @@ path = "src/main.rs"
 #   desktop  (default)                                  -> installers + GUI
 #   headless (--no-default-features -f browser,self-update) -> servers, no X11
 default = ["browser", "desktop", "self-update", "gui"]
-browser = ["dep:chromiumoxide"]
+browser = ["dep:chromiumoxide", "dep:getrandom"]
 desktop = ["dep:xcap", "dep:enigo", "dep:image"]
 self-update = [
     "agent-core/self-update",
@@ -76,6 +76,7 @@ tokio = { version = "1", features = [
     "io-util",
     "sync",
     "signal",
+    "net",
 ] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
@@ -128,6 +129,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 chromiumoxide = { version = "0.7", default-features = false, features = [
     "tokio-runtime",
 ], optional = true }
+# The secret path of the relay to the browser the runner launches, and its
+# profile folder names (`capabilities::managed_browser`).
+getrandom = { version = "0.2", optional = true }
 
 # Native desktop app (feature = "gui"). Tauri v2 gives us the chat window (a
 # webview hosting the instance's web app), the tray icon, the connection
@@ -168,13 +172,19 @@ keyring = { version = "3", features = ["windows-native"] }
 # mapped to a network share from a link onto one (`local_paths.rs`), and read
 # the browsers' RemoteDebuggingAllowed policy (`capabilities::browser`), and
 # read the input desktop so `computer_action` refuses input a locked session
-# would drop (`capabilities::input`).
+# would drop (`capabilities::input`), and create the pipes the browser the
+# runner launches speaks DevTools over and wait for it to exit
+# (`capabilities::managed_browser`).
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Registry",
     "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
 

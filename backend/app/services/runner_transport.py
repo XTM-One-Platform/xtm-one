@@ -615,7 +615,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     # The runner's allowed folders and the read cap are added at delivery,
     # from the runner as it is now; the stored payload stays what was
     # asked.
-    payload = delivery_payload(runner, cmd.kind, payload)
+    payload = delivery_payload(runner, cmd.kind, payload, user_id=cmd.user_id)
     await session.commit()
     return {
         "id": str(cmd.id),

@@ -313,8 +313,8 @@ export function spokenOffsets(lines: readonly SpokenLine[], t: number): Map<stri
   return new Map(lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? t - line.start : null]));
 }
 
-/** What the playing loop reads of the music bed's `<audio>` element. */
-export interface BedClock {
+/** What the playing loop reads of a sound's `<audio>` element (the music bed, a narration). */
+export interface SoundClock {
   /** `HTMLMediaElement.readyState`: 1 metadata, 3 data ahead of the current position, 4 enough to play through. */
   readyState: number;
   seeking: boolean;
@@ -323,27 +323,62 @@ export interface BedClock {
 }
 
 const HAVE_FUTURE_DATA = 3;
+const HAVE_ENOUGH_DATA = 4;
+/** How far from where a media element stands its ready state still answers for a window (a step of the 4 Hz gate). */
+const READY_STATE_SPAN_S = 0.5;
 
-/** How long a first play waits for a bed still being prepared before it starts without it (it joins once ready). */
-const MUSIC_START_HOLD_MS = 4000;
+/** Past this gap a sound is moved to the playhead; under it, it is pulled in by its speed (a seek drops sound). */
+const SOUND_RESEEK_S = 0.5;
+/** A paused sound further than this from the playhead is moved before it plays: a seek costs nothing while silent. */
+const SOUND_START_SNAP_S = 0.04;
+/** How much faster or slower than the transport a sound may play while it catches up with the playhead. */
+const CATCH_UP = 0.2;
 
 /**
- * What the playing loop asks of the music bed at *t*, every frame. Nothing while the bed
- * cannot play at its position yet (still loading, or a seek under way): asking it to seek
- * again restarts the seek, so a bed still loading would never sound. Once it can, it is
- * moved to the playhead when it drifted, and played; it joins wherever the video is.
+ * What the playing loop asks of a sound that should be at `target` seconds of itself, every tick. The playhead
+ * is the one clock: the sound follows it and never moves it. Nothing while it cannot play at its position (still
+ * loading, a seek under way): asking it to seek again restarts the seek. A sound about to play (paused) starts
+ * exactly at the playhead. While playing, a small gap is closed by its speed, within CATCH_UP of the transport's
+ * (`rate`); a large one (a seek of the playhead) by a seek.
  */
-export function bedStep(bed: BedClock, t: number, drift = 0.25): { seek: boolean; play: boolean } {
-  if (bed.seeking || bed.readyState < HAVE_FUTURE_DATA) return { seek: false, play: false };
-  return { seek: Math.abs(bed.currentTime - t) > drift, play: bed.paused };
+export function followStep(sound: SoundClock, target: number, rate: number): { seek: boolean; rate: number; play: boolean } {
+  if (sound.seeking || sound.readyState < HAVE_FUTURE_DATA) return { seek: false, rate, play: false };
+  const gap = target - sound.currentTime;
+  if (Math.abs(gap) > SOUND_RESEEK_S || (sound.paused && Math.abs(gap) > SOUND_START_SNAP_S)) {
+    return { seek: true, rate, play: sound.paused };
+  }
+  const pull = Math.max(-CATCH_UP, Math.min(CATCH_UP, gap));
+  return { seek: false, rate: rate * (1 + pull), play: sound.paused };
+}
+
+/** What the load gate reads of a media element: its state and the seconds of it already loaded. */
+export interface LoadedMedia {
+  readyState: number;
+  error: unknown;
+  duration: number;
+  currentTime: number;
+  seeking?: boolean;
+  buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
 }
 
 /**
- * Whether pressing Play still holds the clock for the bed: a bed that cannot play yet,
- * for at most `limitMs`. No bed, or one that failed, holds nothing.
+ * Whether a media element holds its seconds `from` to `to`: loaded in one range (a few hundredths of slack),
+ * or able to play through. One that failed holds (it is said on the stage, never waited on); one still being
+ * prepared holds nothing, however long it takes: the preview never plays ahead of a sound still loading.
+ * Its ready state speaks only of where it stands: it counts for a window that starts there, never during a seek
+ * or for a window elsewhere (a seek target), which its loaded ranges alone answer.
  */
-export function holdsForBed(bed: BedClock | null, waitedMs: number, limitMs = MUSIC_START_HOLD_MS): boolean {
-  return !!bed && bed.readyState < HAVE_FUTURE_DATA && waitedMs < limitMs;
+export function mediaHolds(media: LoadedMedia, from: number, to: number): boolean {
+  if (media.error) return true;
+  const end = Number.isFinite(media.duration) && media.duration > 0 ? Math.min(to, media.duration) : to;
+  if (end - from <= 0.05) return true;
+  const here = !media.seeking && Math.abs(media.currentTime - from) <= READY_STATE_SPAN_S;
+  if (here && media.readyState >= HAVE_ENOUGH_DATA) return true;
+  const ranges = media.buffered;
+  for (let i = 0; ranges && i < ranges.length; i++) {
+    if (ranges.start(i) <= from + 0.05 && ranges.end(i) >= end - 0.05) return true;
+  }
+  return false;
 }
 
 export function insertScene(spec: EditorSpec, scene: EditorScene, at = spec.scenes.length): EditorSpec {
