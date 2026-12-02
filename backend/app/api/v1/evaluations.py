@@ -71,6 +71,7 @@ from app.api.v1.helpers import (
 from app.api.v1.schemas.evaluation import (
     EVALUATION_EXECUTION_MODES,
     EVALUATION_RUN_MODES,
+    MAX_ACTIVITY_COLUMNS,
     AddAgentsRequest,
     AgentTagsResponse,
     AlwaysAskToolsResponse,
@@ -1582,8 +1583,9 @@ async def get_run_metrics_aggregate(
 # The warning reads one evaluation's agents; each costs a few queries.
 MAX_ALWAYS_ASK_AGENT_IDS = 50
 
-# The quality metrics a runs list reads at most: a family's whole catalogue.
-MAX_RUN_LIST_METRIC_KEYS = 32
+# The quality metrics a runs list reads at most: every column the Activity tab
+# keeps, a derived one (STIX Bundle F1) asked through its two parts.
+MAX_RUN_LIST_METRIC_KEYS = 2 * MAX_ACTIVITY_COLUMNS
 
 
 @router.get("/always-ask-tools", response_model=AlwaysAskToolsResponse)

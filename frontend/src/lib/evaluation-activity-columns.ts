@@ -100,6 +100,16 @@ export function chosenActivityColumns(
   return picked ? [...picked] : defaultActivityColumns(family, judgeOn);
 }
 
+/**
+ * The columns after showing or hiding `key`. Given the columns the tab offers (once the
+ * family's catalogue is in), the ones it no longer offers are dropped: a retired metric
+ * or a key of another family does not stay in the evaluation's pick unseen.
+ */
+export function toggledColumns(current: readonly string[], key: string, offered?: readonly string[]): string[] {
+  const kept = offered ? current.filter((k) => offered.includes(k)) : [...current];
+  return kept.includes(key) ? kept.filter((k) => k !== key) : [...kept, key];
+}
+
 /** The offered columns that `chosen` names, in the tab's order. */
 export function shownColumns(columns: readonly ActivityColumn[], chosen: readonly string[]): ActivityColumn[] {
   return columns.filter((column) => chosen.includes(column.key));

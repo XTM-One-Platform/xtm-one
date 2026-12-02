@@ -201,8 +201,22 @@ describe("EvaluationDetail's Activity columns", () => {
     expect(shownNow()).toEqual(["Judge Quality"]);
   });
 
-  it("puts the evaluation's columns back and says so when a save fails", async () => {
+  it.each([
+    ["the evaluation read again", true],
+    ["even when reading the evaluation again fails too", false],
+  ])("puts the saved columns back and says so when a save fails, %s", async (_case, reread) => {
     put.mockRejectedValue(new Error("Evaluation not found"));
+    let reads = 0;
+    get.mockImplementation(((path: string) => {
+      if (path === "/evaluations/e-1") {
+        reads += 1;
+        return reads === 1 || reread ? Promise.resolve(evaluation) : Promise.reject(new Error("Network error"));
+      }
+      if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
+      if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
+      return Promise.resolve([]);
+    }) as typeof api.get);
     renderActivity();
     await screen.findByText("73.33");
 
@@ -210,8 +224,20 @@ describe("EvaluationDetail's Activity columns", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Judge Quality" }));
 
     expect(await screen.findByText("Failed to save the columns")).toBeTruthy();
+    await waitFor(() => expect(reads).toBe(2));
     await waitFor(() => expect(headers()).not.toContain("Judge Quality"));
     expect(headers()).toEqual(expect.arrayContaining(["Bundle F1", "Entity F1", "Relationship F1"]));
+  });
+
+  it("drops the metrics the tab no longer offers with the next pick", async () => {
+    evaluation = { ...EVALUATION, activity_columns: ["gone.metric", "stix.entity_prf"] };
+    renderActivity();
+    expect(await screen.findByText("90.91")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Judge Quality" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/evaluations/e-1", { activity_columns: ["stix.entity_prf", "judge"] }));
   });
 
   it("shows the columns picked for the evaluation before the family's defaults", async () => {

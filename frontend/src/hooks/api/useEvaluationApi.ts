@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, useQueries } from "@tanstack/react-query";
 import { API_BASE, api, getToken } from "@/lib/api";
 import { REFETCH_INTERVAL_FAST, REFETCH_INTERVAL_STANDARD, DEFAULT_CHART_RANGE } from "@/lib/constants";
@@ -22,6 +22,7 @@ import { evaluationRunPollTier } from "@/lib/held";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
 import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { withDerivedMetrics } from "@/lib/evaluation-compare";
+import { toggledColumns } from "@/lib/evaluation-activity-columns";
 import type {
   AgentTagsResponse,
   AnswerSheetEntry,
@@ -165,6 +166,13 @@ export function useToggleActivityColumn(id: string, onError: (error: Error) => v
   const qc = useQueryClient();
   const queryKey = ["evaluation", id];
   const mutationKey = ["evaluation-activity-columns", id];
+  // The columns the server last kept: what the cache goes back to when the last save of
+  // a run fails, even if reading the evaluation again fails too. Not each save's previous
+  // value, which would hide a later pick still on its way.
+  const kept = useRef<string[] | null>(null);
+  const onlySaveInFlight = () => qc.isMutating({ mutationKey }) === 1;
+  const setColumns = (columns: string[] | null) =>
+    qc.setQueryData<EvaluationDetail>(queryKey, (old) => (old ? { ...old, activity_columns: columns } : old));
   const save = useMutation<unknown, Error, string[]>({
     mutationKey,
     scope: { id: `evaluation-activity-columns:${id}` },
@@ -172,16 +180,26 @@ export function useToggleActivityColumn(id: string, onError: (error: Error) => v
     mutationFn: (columns) => api.put(`/evaluations/${id}`, { activity_columns: columns }),
     // Synchronous, so a pick made right after this one reads it.
     onMutate: (columns) => {
+      if (onlySaveInFlight()) kept.current = qc.getQueryData<EvaluationDetail>(queryKey)?.activity_columns ?? null;
       void qc.cancelQueries({ queryKey });
-      qc.setQueryData<EvaluationDetail>(queryKey, (old) => (old ? { ...old, activity_columns: columns } : old));
+      setColumns(columns);
     },
-    onError,
-    onSettled: () => (qc.isMutating({ mutationKey }) === 1 ? qc.invalidateQueries({ queryKey }) : undefined),
+    onSuccess: (_data, columns) => {
+      kept.current = columns;
+    },
+    onError: (error) => {
+      if (onlySaveInFlight()) setColumns(kept.current);
+      onError(error);
+    },
+    onSettled: () => (onlySaveInFlight() ? qc.invalidateQueries({ queryKey }) : undefined),
   });
-  /** `shown`: the columns the tab shows now, the family's defaults when none was picked. */
-  return (key: string, shown: readonly string[]) => {
+  /**
+   * `shown`: the columns the tab shows now, the family's defaults when none was picked;
+   * `offered`: the columns it offers, once the family's catalogue is in.
+   */
+  return (key: string, shown: readonly string[], offered?: readonly string[]) => {
     const current = qc.getQueryData<EvaluationDetail>(queryKey)?.activity_columns ?? shown;
-    save.mutate(current.includes(key) ? current.filter((k) => k !== key) : [...current, key]);
+    save.mutate(toggledColumns(current, key, offered));
   };
 }
 

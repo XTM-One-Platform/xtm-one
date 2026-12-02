@@ -8,6 +8,7 @@ import {
   metricKeysToFetch,
   runMetricValue,
   shownColumns,
+  toggledColumns,
 } from "./evaluation-activity-columns.ts";
 import type { MetricCatalogEntry } from "../types/index.ts";
 
@@ -102,4 +103,15 @@ test("the columns picked for the evaluation stand before the family's defaults, 
   // A pick, even of no column at all, is shown as it was made.
   assert.deepEqual(chosenActivityColumns(["quality"], "STIX_BUNDLE", true), ["quality"]);
   assert.deepEqual(chosenActivityColumns([], "STIX_BUNDLE", true), []);
+});
+
+test("a pick shows or hides one column, and drops the ones the tab no longer offers once it knows them", () => {
+  assert.deepEqual(toggledColumns(["judge", "stix.entity_prf"], "quality"), ["judge", "stix.entity_prf", "quality"]);
+  assert.deepEqual(toggledColumns(["judge", "stix.entity_prf"], "judge"), ["stix.entity_prf"]);
+  // A retired metric left in the pick: kept while the catalogue is not in, dropped after.
+  assert.deepEqual(toggledColumns(["gone.metric", "judge"], "quality"), ["gone.metric", "judge", "quality"]);
+  const offered = activityColumns("STIX_BUNDLE", STIX_CATALOG).map((c) => c.key);
+  assert.deepEqual(toggledColumns(["gone.metric", "judge"], "quality", offered), ["judge", "quality"]);
+  // A pick made only of retired metrics is recovered by the next one.
+  assert.deepEqual(toggledColumns(["gone.metric"], "stix.bundle_f1", offered), ["stix.bundle_f1"]);
 });

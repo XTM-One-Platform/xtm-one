@@ -1132,7 +1132,7 @@ function ActivityTab({
   // opens it, else the family's lead metrics (STIX: Bundle, Entity and Relationship F1).
   // Both the catalogue and the choice follow the evaluation's current family, which can be
   // set after the tab opened: a family change clears the pick.
-  const { data: metricCatalog = [] } = useFamilyMetricCatalog(family);
+  const { data: metricCatalog = [], isSuccess: catalogIn } = useFamilyMetricCatalog(family);
   const chosenColumns = chosenActivityColumns(pickedColumns, family, judgeOn);
   const columnChoices = activityColumns(family, metricCatalog);
   const scoreColumns = shownColumns(columnChoices, chosenColumns);
@@ -1338,7 +1338,7 @@ function ActivityTab({
         <ColumnsPill
           columns={columnChoices.map((column) => ({ key: column.key, label: columnLabel(column) }))}
           hidden={columnChoices.filter((column) => !chosenColumns.includes(column.key)).map((column) => column.key)}
-          onToggle={(key) => toggleColumn(key, chosenColumns)}
+          onToggle={(key) => toggleColumn(key, chosenColumns, catalogIn ? columnChoices.map((column) => column.key) : undefined)}
           countHidden={false}
           readOnly={!canPickColumns}
           note={
