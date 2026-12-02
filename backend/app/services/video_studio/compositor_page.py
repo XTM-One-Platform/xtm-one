@@ -668,7 +668,10 @@ function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
     const gap = video.seeking ? 0 : (t - video.currentTime) / base;
-    const r = clamp(base * (1 + clamp(gap, -0.2, 0.2)), 0.0625, 16);
+    // Within a tenth of a second the video runs free: the host's playhead reads its clock off this video, so a
+    // pull there would only slow it down by the frame the playhead lags behind it.
+    const pull = Math.abs(gap) < 0.1 ? 0 : clamp(gap, -0.2, 0.2);
+    const r = clamp(base * (1 + pull), 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
