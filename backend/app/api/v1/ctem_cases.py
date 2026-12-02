@@ -254,9 +254,11 @@ async def list_ctem_cases(
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
     those trigger paths; ``none`` keeps the cases with no such signal (split, legacy; #2556).
     ``include_demo`` adds the demo copies (#3475), hidden from the list, the board and the counts
-    otherwise. The ``Server-Timing`` header names the time of each phase (#1986).
+    otherwise; administrators only, ignored for anyone else. The ``Server-Timing`` header names
+    the time of each phase (#1986).
     """
     _require_xtm_one()
+    include_demo = include_demo and bool(getattr(user, "is_admin", False))
     signal_types = _signal_type_filter(signal_type)
     phases = view_of.start_timing()
     vertical = normalize_vertical(vertical or getattr(user, "ctem_vertical", None))

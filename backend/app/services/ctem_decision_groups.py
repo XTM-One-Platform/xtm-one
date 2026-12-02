@@ -300,7 +300,8 @@ async def _case_facts(db: AsyncSession, case_id: str) -> CaseFacts | None:
     from app.models.ctem_case import CtemCase
 
     case = await db.get(CtemCase, uuid.UUID(case_id))
-    if case is None:
+    # A demo copy (#3475) is never grouped: its answer is recorded on its history alone.
+    if case is None or bool(getattr(case, "demo", False)):
         return None
     return CaseFacts(
         case_id=case_id,

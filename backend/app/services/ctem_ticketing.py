@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 CORRELATION_PREFIX = "xtm-ctem-"
 #: What the case shows when no ticketing is declared (never an error).
 NOT_CONNECTED = "No ticketing connected"
+#: The reason a demo copy (#3475) answers: no ticket is read, created or linked for it.
+DEMO_CASE = "A demo case has no ticket"
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
@@ -1603,6 +1605,8 @@ async def sync_one(
     """
     from app.services import organization_context as oc
 
+    if bool(getattr(case, "demo", False)):
+        return {"connected": False, "reason": DEMO_CASE, "settings": SETTINGS_PATH}
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}

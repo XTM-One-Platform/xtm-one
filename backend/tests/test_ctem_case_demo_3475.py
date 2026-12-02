@@ -109,6 +109,32 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
     assert published == [str(live)]
 
 
+async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_ticketing as tk
+    from app.services import organization_context as oc
+
+    async def never(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a demo case must not reach the ticketing settings")
+
+    monkeypatch.setattr(oc, "current_version", never)
+    case = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
+    for kwargs in ({"create": True}, {"relink_key": "ITS-1"}, {"recreate": True}):
+        answer = await tk.sync_one(None, case, now=NOW, **kwargs)  # type: ignore[arg-type]
+        assert answer == {"connected": False, "reason": tk.DEMO_CASE, "settings": tk.SETTINGS_PATH}
+
+
+async def test_a_demo_case_gate_joins_no_decision_group() -> None:
+    from app.services import ctem_decision_groups as groups
+
+    staged = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
+
+    class Db:
+        async def get(self, _model: Any, _key: Any) -> CtemCase:
+            return staged
+
+    assert await groups._case_facts(Db(), str(staged.id)) is None  # type: ignore[arg-type]
+
+
 # -- PostgreSQL ------------------------------------------------------------------------------------
 
 

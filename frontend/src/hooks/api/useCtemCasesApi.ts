@@ -729,20 +729,22 @@ export const CTEM_CASES_PAGE = 200;
  * hooks pass no state, owner or priority filter), so their sum is the total; the other pages are
  * read in parallel, one round trip more for every 200 cases, never one after the other. A case
  * seen on two pages (a recompute between two reads) is kept once. The demo copies (#3475) are
- * listed but in no count, so a read whose last page comes back full goes on reading, one page at
- * a time, until a page comes back shorter than {@link CTEM_CASES_PAGE}.
+ * listed but in no count, so a read with `include_demo=true` whose last page comes back full goes
+ * on reading, one page at a time, until a page comes back shorter than {@link CTEM_CASES_PAGE}; a
+ * read without it stops at the counted total.
  */
 export async function readAllCtemCases(query = ""): Promise<CtemCaseList> {
   const path = (offset: number) => `/ctem-cases?limit=${CTEM_CASES_PAGE}&offset=${offset}${query ? `&${query}` : ""}`;
   const first = await api.get<CtemCaseList>(path(0));
   const total = Object.values(first.counts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
-  if (first.cases.length < CTEM_CASES_PAGE) return first;
+  const withDemo = query.includes("include_demo=true");
+  if (first.cases.length < CTEM_CASES_PAGE || (!withDemo && total <= CTEM_CASES_PAGE)) return first;
   const offsets: number[] = [];
   for (let offset = CTEM_CASES_PAGE; offset < total; offset += CTEM_CASES_PAGE) offsets.push(offset);
   const rest = await Promise.all(offsets.map((offset) => api.get<CtemCaseList>(path(offset))));
   // Rows past the counts (the demo copies): read on until a page is short.
   let next = CTEM_CASES_PAGE * (offsets.length + 1);
-  while ((rest.length ? rest[rest.length - 1] : first).cases.length >= CTEM_CASES_PAGE) {
+  while (withDemo && (rest.length ? rest[rest.length - 1] : first).cases.length >= CTEM_CASES_PAGE) {
     rest.push(await api.get<CtemCaseList>(path(next)));
     next += CTEM_CASES_PAGE;
   }

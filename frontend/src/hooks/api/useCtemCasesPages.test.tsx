@@ -102,6 +102,14 @@ describe("readAllCtemCases", () => {
     expect(list.cases).toHaveLength(450);
     expect(get).toHaveBeenCalledTimes(3);
   });
+
+  it("reads no tail page past an exact full page without the demo filter", async () => {
+    // 200 live cases, no demo filter: the first page is the whole list, no empty page is read.
+    get.mockResolvedValue({ vertical: "default", counts: { open: 200 }, cases: ALL.slice(0, 200), details_unavailable: [] } as never);
+    const list = await readAllCtemCases();
+    expect(list.cases).toHaveLength(200);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the case list hooks", () => {
