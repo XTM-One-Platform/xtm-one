@@ -372,12 +372,15 @@ async def run_conversion(
         error=result.get("error") or None,
         output=None,
     )
+    if conversion.error is not None:
+        # A script that failed after write_dataset leaves a dataset its own checks did not
+        # pass (an assertion on the counts, a step not run): never one to preview or import.
+        return conversion
     written = next((f for f in result.get("output_files") or [] if f.get("filename") == DATASET_FILE), None)
     if written is None:
-        if conversion.error is None:
-            conversion.warnings.append(
-                f"The script wrote no {DATASET_FILE} (or one over 15 MB): call write_dataset(entries, ...)."
-            )
+        conversion.warnings.append(
+            f"The script wrote no {DATASET_FILE} (or one over 15 MB): call write_dataset(entries, ...)."
+        )
         return conversion
     try:
         parsed = json.loads(base64.b64decode(written["data_base64"]))

@@ -301,6 +301,28 @@ async def test_a_failing_script_returns_its_traceback():
     assert "KeyError" in (conversion.error or "")
 
 
+async def test_a_script_that_fails_after_writing_its_dataset_hands_nothing_back():
+    script = SCRIPT + "\nassert False, 'the counts do not add up'\n"
+
+    conversion = await gh.run_conversion(script, {"Dataset/Annotations.json": json.dumps(ANNOTATIONS).encode()})
+
+    assert "the counts do not add up" in (conversion.error or "")
+    assert conversion.output is None
+
+
+async def test_an_import_whose_script_fails_after_writing_creates_nothing(github):
+    _repository_answers(github)
+    body = GitHubImportRequest(
+        repository="Mhackiori/STIXnet", commit=COMMIT, paths=["Dataset/Annotations.json"],
+        code=SCRIPT + "\nraise RuntimeError('a step was skipped')\n",
+    )
+
+    with pytest.raises(HTTPException) as refused:
+        await datasets_api.github_import_dataset(body=body, user=User(id=uuid.uuid4()), db=_Session(), _ai_gate=None)
+
+    assert refused.value.status_code == 422 and "a step was skipped" in str(refused.value.detail)
+
+
 async def test_a_script_that_writes_nothing_is_told_how():
     conversion = await gh.run_conversion("print('done')", {"a.txt": b"a"})
 
