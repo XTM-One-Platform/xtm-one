@@ -143,7 +143,7 @@ from app.services.evaluation_continuation import (
     ConversationContinuationService,
     fail_orphaned_episodes,
 )
-from app.services.failure_causes import FailureClassification
+from app.services.failure_causes import FailureClassification, classify_run_failure
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 from app.services.run_ledger import (
@@ -2450,9 +2450,9 @@ async def _single_model_call(
     def _still_cut() -> AnswerStillCutError:
         # A cut answer is not scored as the agent's answer: the case fails,
         # classified ``answer_cut`` - the agent's failure, scored 0, never a
-        # platform error.
+        # platform error. The trace carries the cause the entry is read with.
         error = still_cut(label)
-        _lf_end(trace_ctx, error=str(error), usage=_usage())
+        _lf_end(trace_ctx, error=str(error), usage=_usage(), failure=classify_run_failure(error))
         return error
 
     # Streamed to measure the real time to first token.

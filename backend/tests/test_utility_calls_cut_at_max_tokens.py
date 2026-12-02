@@ -1251,14 +1251,18 @@ async def test_evaluation_cut_twice_fails_the_case_as_the_agent_s_failure(monkey
     from app.services.evaluation.framing import classify_raised_entry
     from app.services.failure_causes import FailureCause
 
+    ended: list[dict] = []
     llm = _Script(("Q3 revenue grew in EM", CUT), ("Q3 revenue grew in EMEA and", CUT))
 
     with pytest.raises(AnswerStillCutError, match="max_tokens") as raised:
-        await _evaluate(monkeypatch, llm)
+        await _evaluate(monkeypatch, llm, ended)
 
     kind, classification = classify_raised_entry(raised.value)
     assert kind is None
     assert classification.cause is FailureCause.ANSWER_CUT
+    # Its trace carries the same cause, so the Trace Explorer finds it by it.
+    (end,) = ended
+    assert end["failure"].cause is FailureCause.ANSWER_CUT
 
 
 async def test_evaluation_trace_carries_the_retry_of_a_cut_stream(monkeypatch):
@@ -1318,6 +1322,7 @@ async def test_evaluation_cut_twice_still_records_what_was_billed(monkeypatch):
     (end,) = ended
     assert "max_tokens" in end["error"]
     assert end["usage"] == {"input_tokens": 600, "output_tokens": 9096}
+    assert end["failure"].cause == "answer_cut"
 
 
 class _ChatFailsAfter(_Script):
