@@ -37,7 +37,6 @@ the cursor moves, how long a scene lasts for its narration) are computed by
 
 from __future__ import annotations
 
-import itertools
 import re
 import uuid
 from dataclasses import dataclass
@@ -486,15 +485,6 @@ class TakeStep(_Strict):
         return self
 
 
-class TakeCue(_Strict):
-    """One sentence the scene will say on a step of the take: the take holds before the next cue's step until it is
-    said (narration-paced recording, #3390)."""
-
-    text: str = Field(min_length=1, max_length=MAX_NARRATION_CHARS)
-    #: The step it is said on (index in ``steps``).
-    at_step: int = Field(ge=0, le=MAX_STEPS - 1)
-
-
 class TakeScript(_Strict):
     """A recording: the browser steps and how the browser is set up."""
 
@@ -548,12 +538,6 @@ class TakeScript(_Strict):
     #: The page state the take starts from (:class:`PageReset`): what its saved session carried over from the
     #: takes before - the address's parameters, the origin's storage - cleared before step 1.
     reset_state: bool | PageReset = True
-    #: The scene's narration cues, each on its step (the scene's ``narration_cues`` with ``at_step``): before a cue's
-    #: step plays, the take holds until the cue before it is said at :attr:`narration_speed`, so each step lands when
-    #: its cue is spoken (``narration_cues.hold_before``, #3390).
-    narration_cues: list[TakeCue] | None = Field(None, min_length=1, max_length=24)
-    #: How fast the voice says :attr:`narration_cues` (the scene's ``narration_speed``, else the voice-over's).
-    narration_speed: float | None = Field(None, ge=0.5, le=2.0)
 
     @field_validator("local_storage")
     @classmethod
@@ -582,12 +566,6 @@ class TakeScript(_Strict):
         (width, height), _ratio = zoomed_window(
             (self.viewport.width, self.viewport.height), float(self.pixel_ratio), self.browser_zoom or 100
         )
-        if self.narration_cues:
-            steps = [cue.at_step for cue in self.narration_cues]
-            if any(step >= len(self.steps) for step in steps):
-                raise ValueError(f"narration_cues: at_step is a step of the take, 0 to {len(self.steps) - 1}")
-            if any(later <= earlier for earlier, later in itertools.pairwise(steps)):
-                raise ValueError("narration_cues: one cue per step, in the order of the steps")
         for index, step in enumerate(self.steps):
             for name, point in (("at", step.at), ("to", step.to)):
                 if isinstance(point, StepPoint) and point.within is None and (point.x > width or point.y > height):
@@ -1258,7 +1236,9 @@ class TitleScene(_SceneBase):
     subtitle: str | None = Field(None, max_length=240)
     kicker: str | None = Field(None, max_length=80)
     duration: float = Field(4.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, three drifting layers of its tiles
+    #: around the words and a light crossing the card.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     align: Literal["center", "left"] = "center"
     show_logo: bool = True
 
@@ -1891,7 +1871,9 @@ class OutroScene(_SceneBase):
     #: A URL or handle shown under it (``filigran.io``).
     url: str | None = Field(None, max_length=120)
     duration: float = Field(5.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, three drifting layers of its tiles
+    #: around the words and a light crossing the card.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     show_logo: bool = True
 
 
@@ -3199,8 +3181,9 @@ def insert_footage(spec: dict) -> dict[str, str]:
 INDEXED_ASSET_KINDS: tuple[str, ...] = ("take", "clip", "music", "file")
 #: The rule ``video_projects.asset_refs`` was written by (``asset_refs_version``): a row written by an older one is
 #: indexed again by the media retention (``retention.index_stale_refs``). 2: the files, the media the AI
-#: shots it plays are made from, and what its ready renders drew.
-ASSET_REFS_VERSION = 2
+#: shots it plays are made from, and what its ready renders drew. 3: what its current, newest-per-quality and kept
+#: ready whole renders drew only (``retention.pinning_renders``): a superseded render pins nothing.
+ASSET_REFS_VERSION = 3
 
 
 def asset_ref(kind: str, asset_id: object) -> str | None:

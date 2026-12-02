@@ -3248,7 +3248,14 @@ the `auto` transitions' `pace dynamic`, a statement's `reveal words`; `fit:
 auto` then also speeds a recording longer than its narration (below). A
 scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
 (`voice.Line.speed`, `voice.line_speed`: the request digest keys on it, the
-voice check's slower retry on the speed it said), and `voiceover.style:
+voice check's slower retry on the speed it said); a speech model that
+ignores the speed it is asked (`speech_takes_speed` False: the ElevenLabs
+`eleven_v4` family, direct or through the gateway, #3402) is sent speed 1
+and its take is time-stretched after synthesis, pitch kept
+(`voice.stretch_of`, `encoder.condition_voice(tempo=)`, the digest keyed
+`stretched`), the `Voice-over:` line saying so, and the `audio_mix` pace
+finding names a speed fix only while the speed can still move that way
+(`mix_check._pace_fix`: at 1.3 or 0.7, rewording alone); and `voiceover.style:
 energetic | calm` sends its preset's words (`voice.STYLE_PRESETS`,
 `voice.delivery`, in the digest too). A recording scene's `frame.fill`
 draws its window edge to edge (`timeline.drawn_frame`: no margin, bar,
@@ -3470,17 +3477,6 @@ not prompted):
   `get_video_recording(recording_id, video_id)` adds each step's
   `on_screen_from` / `on_screen_to` in each scene of that video placing the
   recording. A spec without cues plans exactly as before.
-- **Narration-paced recording (issue #3390).** `record_browser_demo` takes
-  the scene's `narration_cues` (`[{text, at_step}]`, `TakeScript.narration_cues`,
-  one cue per step, in step order) and `narration_speed`. Before a cue's step
-  plays, the take holds until the cue before it is said
-  (`narration_cues.CuePacer`: each cue's paced length,
-  `timeline.estimate_narration_seconds`, from the moment its step showed), and
-  at its end until the last cue is said. The hold is logged on the step's
-  event as `cue_hold` `[start, end]`; `timeline._event_active_windows` keeps
-  it as footage, never an idle pause compressed or cut. Both arguments are
-  kept with the take's script (`take_script.RECORDING_PARAMS`), so a
-  re-record keeps the pacing.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or
@@ -9833,13 +9829,7 @@ stopped or `VIDEO_STUDIO_UNUSED_MEDIA_RETENTION_DAYS` after it was made when no
 save ever named it; `keep` exempts one. `last_used_at` is when to look, not
 the verdict: `save_spec` stamps the spec it stores and the one it replaces, a
 successful render the spec it drew, `DELETE /projects/{id}` the video's last
-spec. A ready recording no save names and not kept is deleted, row and files,
-`VIDEO_STUDIO_UNPLACED_RECORDING_HOURS` (24) after it was made
-(`_purge_unplaced`, `unplaced` in the counts): the takes an agent rejected.
-`recording_cleanup.py` is `delete_video_recordings`: the caller's recordings by
-id or `select: unplaced` older than `older_than_hours`, `dry_run`, refusing by id
-a take a video places, one still recording and one a repair is made from;
-audited. The hourly cleanup loop runs the sweep (bounded batches); before
+spec. The hourly cleanup loop runs the sweep (bounded batches); before
 deleting, it checks that no video needs the asset (`_referenced`, the media
 reference index below, every video, the person's or not) and stamps one a
 video uses instead (`in_use` in its counts). `GET /assets` answers `in_use` / `expires_at: null` for an asset
@@ -9870,15 +9860,29 @@ needs:
   ingredients (`clips.source_refs`, stored on the shot as
   `video_clips.source_refs` by its mapper event; a shot written before is read
   from its params);
-- what its ready renders drew (`video_renders.asset_refs`, the spec a render
-  drew, written as it ends ready): the revision a ready render plays stays
-  needed while the render is, whatever the spec moved on to.
+- what the ready whole renders it plays or keeps drew
+  (`video_renders.asset_refs`, the spec a render drew, written as it ends
+  ready; `retention.pinning_renders`): its current render
+  (`latest_render_id`, what its cards and its public link play), its newest
+  ready render of each quality and a render a manager kept (`keep`). The
+  revision such a render plays stays needed while it is one, whatever the spec
+  moved on to. A superseded ready render (kept 30 days by the render
+  retention) and a scene preview pin nothing: their MP4 stays under the render
+  retention, their sources expire like any medium no video names (from
+  `ASSET_REFS_VERSION` 3, xtm-one #3408; before it every ready render pinned
+  what it drew, and a video rendered after every round of edits held every
+  recording it ever drew). Earlier revisions (`video_project_revisions`) never
+  pin anything: a scene restored from one names the recording or shot it
+  named then, expired once its retention passed.
 
 It is written on every flush of the video by a mapper event
-(`models.video_studio._index_asset_refs`, reading on the flush's connection);
+(`models.video_studio._index_asset_refs`, reading on the flush's connection
+with the row's `latest_render_id`);
 a shot whose sources change indexes the videos naming it again
 (`retention.reindex_users_of`, from the shot's own mapper event); a render
-that ends ready marks its video for indexing (`retention.mark_for_reindex`).
+that ends ready, and a render kept or no longer kept
+(`PATCH /renders/{id}`), marks its video for indexing
+(`retention.mark_for_reindex`).
 The GIN index `ix_video_projects_asset_refs_jsonb_gin` serves it, and
 `retention.uses_media` is the one predicate - over every video for the sweep,
 `in_use`, the bulk deletion and `library.deletion_refusal`, narrowed to what
