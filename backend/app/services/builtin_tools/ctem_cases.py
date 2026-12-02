@@ -1650,7 +1650,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case delete failed", exc_info=True)
             return "Error: the cases could not be deleted right now. Say so; nothing was changed."
 
-    async def _clone(case_id: str = "", demo: bool = True, title: str = "") -> str:
+    async def _clone(case_id: str = "", title: str = "") -> str:
         """#3475: a demo copy of a case as the acting administrator; the source is not changed."""
         from app.core.database import async_session
         from app.models.user import User
@@ -1660,8 +1660,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         wanted = _uuid(case_id)
         if wanted is None:
             return "case_id must be an id list_ctem_cases answers."
-        if not demo:
-            return "Only a demo copy exists: pass demo true."
         try:
             async with async_session() as db:
                 user = await db.get(User, scope) if scope else None
@@ -1942,9 +1940,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_ctem_cases",
             description=(
-                "CTEM cases you can see (exposures grouped by fix), highest priority first, counts by "
-                "state. Null count: unknown for you (aggregates_reason); scope.hidden_cases: refused; "
-                "scope.unjudged_cases: unreadable now (scope.view)."
+                "CTEM cases you can see, top priority first, counts by "
+                "state. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
+                "scope.unjudged_cases: unreadable (scope.view)."
             ),
             input_schema={
                 "type": "object",
@@ -2299,9 +2297,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="merge_ctem_cases",
             description=(
-                "Merge duplicate CTEM cases of one fix into target_id (the case a person holds, else the "
-                "oldest): it keeps its state, owner and SLA and takes their keys, issues and history; a "
-                "reconcile never reopens them."
+                "Merge duplicate CTEM cases of one fix into target_id (held, else oldest): it keeps "
+                "state, owner, SLA, takes keys, issues, history; never reopens them."
             ),
             input_schema={
                 "type": "object",
@@ -2335,15 +2332,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="clone_ctem_case",
-            description=(
-                "Admin: demo copy of a CTEM case (any state) with members and history; source unchanged. "
-                "Outside the loop: no event, ticket, SLA; gate answers only recorded; delete frees no signal."
-            ),
+            description="Admin: demo copy of a CTEM case and history, off the loop.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "demo": {"type": "boolean"},
                     "title": {"type": "string"},
                 },
                 "required": ["case_id"],
@@ -2354,8 +2347,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="record_ctem_case_detection_gap",
             description=(
                 "Detection gap on the CTEM case a simulation validates (case_id, or validation_provider and "
-                "simulation_id). propose records it on the case and files its decision under decision_key; "
-                "answer records the person's answer. No case: file your own decision item."
+                "simulation_id). propose records it, files its decision under decision_key; "
+                "answer records the answer. No case: file your own item."
             ),
             input_schema={
                 "type": "object",

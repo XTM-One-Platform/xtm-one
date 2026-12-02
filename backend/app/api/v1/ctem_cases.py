@@ -978,7 +978,7 @@ async def delete_ctem_case(
 
 
 class CaseClone(BaseModel):
-    """A demo copy of a case (#3475): ``demo`` must be true, ``title`` optional."""
+    """A demo copy of a case (#3475): ``demo`` must be true (the only copy there is), ``title`` optional."""
 
     demo: bool = True
     title: str | None = Field(default=None, max_length=300)

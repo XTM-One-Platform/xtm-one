@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -31,19 +31,19 @@ KEY = "upgrade:apache/tomcat@9.0.98"
 # -- pure ------------------------------------------------------------------------------------------
 
 
-def test_the_gate_of_a_key_is_its_head_without_the_case_id():
+def test_the_gate_of_a_key_is_its_head_without_the_case_id() -> None:
     case_id = uuid.uuid4()
     assert demo.gate_of_key(f"ctem:f1:case-mobilize:{case_id}") == "ctem:f1:case-mobilize"
     assert demo.case_ids_in(f"ctem:f2:mobilize:{case_id}") == [case_id]
     assert demo.case_ids_in(None) == []
 
 
-def test_a_clone_copies_every_loop_column_but_its_own_ids():
+def test_a_clone_copies_every_loop_column_but_its_own_ids() -> None:
     names = {c.name for c in CtemCase.__table__.columns}
     assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "created_at", "updated_at"}
 
 
-async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.MonkeyPatch):
+async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_case_loop as loop
 
     live, staged = uuid.uuid4(), uuid.uuid4()
@@ -83,12 +83,12 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
 
 
 @asynccontextmanager
-async def _database() -> AsyncIterator[async_sessionmaker]:
+async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with scratch_database("ctemcasedemo", tables=ALL_TABLES, extensions=("vector",)) as db:
         yield db.sessions
 
 
-async def _world(session) -> dict[str, Any]:
+async def _world(session: AsyncSession) -> dict[str, Any]:
     org = Organization(id=uuid.uuid4(), name="Org", role="primary")
     admin = User(
         id=uuid.uuid4(), email=f"a-{uuid.uuid4().hex[:8]}@test.local", full_name="A", hashed_password="x", role="admin"
@@ -152,7 +152,19 @@ async def _world(session) -> dict[str, Any]:
     return {"org": org.id, "admin": admin, "resolved": resolved.id, "open": open_case.id, "signal": signal.id}
 
 
-async def _history(session, case_id: uuid.UUID) -> list[tuple[str, str | None]]:
+async def _case(session: AsyncSession, case_id: uuid.UUID) -> CtemCase:
+    found = await session.get(CtemCase, case_id)
+    assert found is not None
+    return found
+
+
+async def _signal(session: AsyncSession, signal_id: uuid.UUID) -> CtemSignal:
+    found = await session.get(CtemSignal, signal_id)
+    assert found is not None
+    return found
+
+
+async def _history(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[str, str | None]]:
     rows = await session.execute(
         select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id).order_by(CtemCaseEvent.at)
     )
@@ -160,42 +172,44 @@ async def _history(session, case_id: uuid.UUID) -> list[tuple[str, str | None]]:
 
 
 @pytest.mark.integration
-async def test_a_clone_of_a_resolved_and_an_open_case_copies_history_and_leaves_the_sources():
+async def test_a_clone_of_a_resolved_and_an_open_case_copies_history_and_leaves_the_sources() -> None:
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
         before = {cid: await _history(session, world[cid]) for cid in ("resolved", "open")}
         clones = {}
         for cid in ("resolved", "open"):
-            source = await session.get(CtemCase, world[cid])
+            source = await _case(session, world[cid])
             clones[cid] = (await demo.clone_case(session, source, actor="admin", now=NOW + timedelta(hours=1))).id
         await session.commit()
         session.expire_all()
         for cid in ("resolved", "open"):
-            source = await session.get(CtemCase, world[cid])
-            clone = await session.get(CtemCase, clones[cid])
+            source = await _case(session, world[cid])
+            clone = await _case(session, clones[cid])
             assert clone.demo is True and source.demo is False
             assert clone.state == source.state and clone.keys == source.keys and clone.title == source.title
             copied = await _history(session, clone.id)
             assert copied[: len(before[cid])] == before[cid]
             assert copied[-1][0] == "note"
             assert await _history(session, world[cid]) == before[cid]  # source history unchanged
-            members = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == clone.id))).scalars()
+            members = (
+                await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == clones[cid]))
+            ).scalars()
             source_members = (
                 await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == world[cid]))
             ).scalars()
             assert sorted((m.source, m.external_id, m.open) for m in members) == sorted(
                 (m.source, m.external_id, m.open) for m in source_members
             )
-        assert (await session.get(CtemSignal, world["signal"])).case_id == world["open"]
+        assert (await _signal(session, world["signal"])).case_id == world["open"]
 
 
 @pytest.mark.integration
-async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked():
+async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked() -> None:
     from app.services import ctem_case_loop as loop
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
-        clone = await demo.clone_case(session, await session.get(CtemCase, world["open"]), actor="admin", now=NOW)
+        clone = await demo.clone_case(session, await _case(session, world["open"]), actor="admin", now=NOW)
         await session.commit()
         default = {c.id for c, _ in await store.list_cases(session, organization_id=world["org"], vertical="cyber")}
         shown = {
@@ -213,30 +227,33 @@ async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked():
 
 
 @pytest.mark.integration
-async def test_a_gate_answer_on_a_demo_case_is_recorded_on_its_history_alone():
+async def test_a_gate_answer_on_a_demo_case_is_recorded_on_its_history_alone() -> None:
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
-        clone = await demo.clone_case(session, await session.get(CtemCase, world["open"]), actor="admin", now=NOW)
+        clone = await demo.clone_case(session, await _case(session, world["open"]), actor="admin", now=NOW)
+        clone_id, state = clone.id, clone.state
         await session.commit()
-        key = f"ctem:f1:case-mobilize:{clone.id}"
+        key = f"ctem:f1:case-mobilize:{clone_id}"
         found = await demo.demo_case_of_key(session, key)
-        assert found is not None and found.id == clone.id
+        assert found is not None and found.id == clone_id
         assert await demo.demo_case_of_key(session, f"ctem:f1:case-mobilize:{world['open']}") is None
-        state = clone.state
-        demo.record_demo_answer(session, found, correlation_key=key, said="[A] Mobilize", by="sam", now=NOW)
+        demo.record_demo_answer(
+            session, found, correlation_key=key, said="[A] Mobilize", by="sam", now=NOW + timedelta(hours=2)
+        )
         await session.commit()
         session.expire_all()
-        history = await _history(session, clone.id)
+        history = await _history(session, clone_id)
         assert history[-1] == ("gate", "answered")
-        assert (await session.get(CtemCase, clone.id)).state == state
+        assert (await _case(session, clone_id)).state == state
 
 
 @pytest.mark.integration
-async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work(monkeypatch: pytest.MonkeyPatch):
+async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work() -> None:
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
-        source = await session.get(CtemCase, world["resolved"])
+        source = await _case(session, world["resolved"])
         clone = await demo.clone_case(session, source, actor="admin", now=NOW)
+        clone_id = clone.id
         session.add_all(
             [
                 WorkItem(
@@ -249,20 +266,20 @@ async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work
                 WorkItem(
                     user_id=world["admin"].id,
                     title="demo",
-                    correlation_key=f"ctem:f1:case-mobilize:{clone.id}",
+                    correlation_key=f"ctem:f1:case-mobilize:{clone_id}",
                     status="blocked",
                 ),
             ]
         )
         await session.commit()
-        cases, _ = await case_delete.select_cases(session, organization_id=world["org"], case_ids=[clone.id])
+        cases, _ = await case_delete.select_cases(session, organization_id=world["org"], case_ids=[clone_id])
         result = await case_delete.delete_cases(session, cases, actor=world["admin"], dry_run=False, now=NOW)
         await session.commit()
         assert result["released_signals"] == []
         assert result["cases"][0]["signals"] == []
         session.expire_all()
-        assert await session.get(CtemCase, clone.id) is None
+        assert await session.get(CtemCase, clone_id) is None
         assert await session.get(CtemCase, world["resolved"]) is not None
-        assert (await session.get(CtemSignal, world["signal"])).state == "case_opened"
+        assert (await _signal(session, world["signal"])).state == "case_opened"
         items = {i.title: i.status for i in (await session.execute(select(WorkItem))).scalars()}
         assert items == {"src": "open", "demo": "cancelled"}

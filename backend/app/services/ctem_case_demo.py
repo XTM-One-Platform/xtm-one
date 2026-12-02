@@ -105,8 +105,8 @@ async def clone_case(
     db.add(clone)
     await db.flush()
     members = (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == source.id))).scalars().all()
-    for row in members:
-        db.add(CtemCaseIssue(case_id=clone.id, source=row.source, external_id=row.external_id, open=row.open))
+    for member in members:
+        db.add(CtemCaseIssue(case_id=clone.id, source=member.source, external_id=member.external_id, open=member.open))
     events = (
         (
             await db.execute(

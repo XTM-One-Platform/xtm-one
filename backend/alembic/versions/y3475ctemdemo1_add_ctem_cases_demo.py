@@ -35,7 +35,7 @@ _TABLE = "ctem_cases"
 _COLUMN = "demo"
 
 
-def _column_exists(conn, table: str, column: str) -> bool:
+def _column_exists(conn: sa.engine.Connection, table: str, column: str) -> bool:
     # Scoped to the active schema: information_schema.columns spans every
     # schema, and a same-named table elsewhere must not skip the ADD COLUMN.
     return bool(

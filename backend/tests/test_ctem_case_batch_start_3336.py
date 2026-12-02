@@ -27,14 +27,16 @@ pytestmark = pytest.mark.asyncio
 
 
 class _Result:
-    def __init__(self, ids: set[uuid.UUID]) -> None:
+    def __init__(self, ids: set[uuid.UUID], *, scalar: bool = False) -> None:
         self._ids = ids
+        self._scalar = scalar
 
     def scalars(self) -> _Result:
-        return self
+        return _Result(self._ids, scalar=True)
 
-    def all(self) -> list[uuid.UUID]:
-        return list(self._ids)
+    def all(self) -> list[Any]:
+        # The existence read answers (id, demo) rows since #3475; none of these cases is a demo copy.
+        return list(self._ids) if self._scalar else [(case_id, False) for case_id in self._ids]
 
 
 class _Db:
