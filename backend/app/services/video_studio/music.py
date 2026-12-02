@@ -1697,6 +1697,33 @@ def _trim_cache() -> None:
         total -= size
 
 
+#: The beds being prepared ahead of their first request (kept referenced until they end).
+_WARMING: dict[str, asyncio.Task[Path | None]] = {}
+
+
+def warm_preview_bed(bed: Bed, file_id: object | None) -> None:
+    """Start preparing *bed* now, when the editor's preview is planned, so a long composition runs before the
+    ``<audio>`` asks for it instead of inside that one request (which a rollout's graceful drain cuts as a 503).
+
+    A bed already on disk, or already being prepared, starts nothing; a failure is logged and left to the request,
+    which prepares it again.
+    """
+    digest = bed.digest()
+    if _cached(digest).exists() or digest in _WARMING or digest in _LOCKS:
+        return
+
+    async def _warm() -> Path | None:
+        try:
+            return await preview_bed(bed, file_id)
+        except Exception:  # the request prepares it again and says why
+            logger.warning("The music bed %s could not be prepared ahead of its request.", digest[:12], exc_info=True)
+            return None
+        finally:
+            _WARMING.pop(digest, None)
+
+    _WARMING[digest] = asyncio.create_task(_warm())
+
+
 async def preview_bed(bed: Bed, file_id: object | None) -> Path:
     """The bed as the editor and the library play it (AAC), prepared once per digest and kept on disk."""
     from app.services.video_studio import assets, encoder
