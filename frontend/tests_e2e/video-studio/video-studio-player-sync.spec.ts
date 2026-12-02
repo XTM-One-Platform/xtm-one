@@ -80,9 +80,25 @@ async function serveSources(page: Page): Promise<{ served: Record<'voice' | 'bed
   await page.route('**/e2e-fixture/*.wav', async (route) => {
     const name = route.request().url().includes('voice') ? 'voice' : 'bed';
     await pressed;
-    await new Promise((resolve) => setTimeout(resolve, SOURCE_DELAY_MS));
-    served[name] = Date.now();
-    await route.fulfill({ status: 200, contentType: 'audio/wav', body: readFileSync(path.join(FIXTURES, `${name}.wav`)) });
+    if (!served[name]) {
+      await new Promise((resolve) => setTimeout(resolve, SOURCE_DELAY_MS));
+      served[name] = Date.now();
+    }
+    // Byte ranges as the backend's media route serves them: the element can seek in the sound.
+    const body = readFileSync(path.join(FIXTURES, `${name}.wav`));
+    const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+    const headers = { 'Accept-Ranges': 'bytes', 'Content-Type': 'audio/wav' };
+    if (!range) {
+      await route.fulfill({ status: 200, headers: { ...headers, 'Content-Length': String(body.length) }, body });
+      return;
+    }
+    const start = Number(range[1]);
+    const end = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+    await route.fulfill({
+      status: 206,
+      headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': String(end - start + 1) },
+      body: body.subarray(start, end + 1),
+    });
   });
   await page.route(`**/api/v1/video-studio/projects/${projectId}/preview`, async (route) => {
     const response = await route.fetch();
@@ -120,6 +136,8 @@ interface Sample {
   picture: number | null;
   voice: number;
   voicePaused: boolean;
+  /** readyState, networkState and seekable end of the voice element, for the failure message. */
+  voiceState: string;
   bed: number;
   bedPaused: boolean;
 }
@@ -128,13 +146,20 @@ async function sample(page: Page): Promise<Sample> {
   const picture = await previewFrame(page).evaluate(
     () => (window as unknown as { __xtm?: { clock?: () => number | null } }).__xtm?.clock?.() ?? null,
   );
-  const [voice, voicePaused] = await page
+  const [voice, voicePaused, voiceState] = await page
     .getByTestId('video.editor.voice')
-    .evaluate((el: HTMLAudioElement) => [el.currentTime, el.paused] as const);
+    .evaluate(
+      (el: HTMLAudioElement) =>
+        [
+          el.currentTime,
+          el.paused,
+          `ready ${el.readyState} network ${el.networkState} seekable ${el.seekable.length ? el.seekable.end(0) : 'none'}`,
+        ] as const,
+    );
   const [bed, bedPaused] = await page
     .getByTestId('video.editor.music')
     .evaluate((el: HTMLAudioElement) => [el.currentTime, el.paused] as const);
-  return { wall: Date.now(), picture, voice, voicePaused, bed, bedPaused };
+  return { wall: Date.now(), picture, voice, voicePaused, voiceState, bed, bedPaused };
 }
 
 test('the editor preview keeps picture and sound together on a throttled connection', async ({ page }) => {
@@ -188,7 +213,7 @@ test('the editor preview keeps picture and sound together on a throttled connect
   for (const s of active) {
     expect(s.voicePaused, `the voice paused at ${s.picture}`).toBe(false);
     expect(s.bedPaused, `the bed paused at ${s.picture}`).toBe(false);
-    expect(Math.abs(s.voice - (s.picture as number)), `voice at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
+    expect(Math.abs(s.voice - (s.picture as number)), `voice at ${s.picture} (${s.voiceState})`).toBeLessThan(MAX_DRIFT_S);
     expect(Math.abs(s.bed - (s.picture as number)), `bed at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
   }
 
