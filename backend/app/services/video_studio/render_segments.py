@@ -95,6 +95,42 @@ def kept_marker_of(render_id: str) -> str:
     return f"{prefix_of(render_id)}{KEPT_FILE}"
 
 
+#: The narration takes a whole render placed, pinned beside it: ``<prefix>/<render id>/_takes.json``. Never a segment,
+#: gone with them (:func:`forget`, :func:`sweep`).
+TAKES_FILE = "_takes.json"
+
+
+def takes_marker_of(render_id: str) -> str:
+    return f"{prefix_of(render_id)}{TAKES_FILE}"
+
+
+async def pin_takes(render_id: str, revision: int, takes: dict[str, dict]) -> None:
+    """Pin the narration *takes* the first attempt of a whole render placed (``voice_recheck.takes_of``), for its
+    *revision*: an attempt on another worker places the same takes (:func:`pinned_takes`), so its narrations last as
+    long, its scene times do not move and its stored segments keep their digest (#3452). Best effort: a take not
+    pinned is placed as the voice cache answers then."""
+    from app.services.file_storage import file_storage
+
+    if not takes:
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="render-takes-") as scratch:
+            local = Path(scratch) / TAKES_FILE
+            local.write_text(json.dumps({"revision": int(revision), "takes": takes}, default=str), encoding="utf-8")
+            await file_storage.upload_path(str(local), takes_marker_of(render_id), "application/json")
+    except Exception as exc:
+        logger.info("Video render %s: its narration takes not pinned: %s", render_id, format_exception_message(exc))
+
+
+async def pinned_takes(render_id: str, revision: int) -> dict[str, dict] | None:
+    """``scene id -> take`` an earlier attempt of the render pinned for the same *revision* (:func:`pin_takes`);
+    ``None`` when none is pinned, it is unread or of another revision."""
+    pinned = await _read_json(takes_marker_of(render_id))
+    if not pinned or pinned.get("revision") != int(revision) or not isinstance(pinned.get("takes"), dict):
+        return None
+    return {str(sid): take for sid, take in pinned["takes"].items() if isinstance(take, dict) and take.get("take")}
+
+
 #: Where a failed render's row (``VideoRender.drawing``) records until when its frames are kept.
 FRAMES_KEPT_UNTIL = "frames_kept_until"
 

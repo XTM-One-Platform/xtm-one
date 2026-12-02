@@ -1669,6 +1669,7 @@ async def _gather_media(
     lines: list[voice.Line] | None = None,
     origin: str | None = None,
     keep: dict[str, dict] | None = None,
+    pinned: dict[str, dict] | None = None,
 ) -> _Media:
     """Download, render and speak what the spec references, with no database session open.
 
@@ -1679,6 +1680,9 @@ async def _gather_media(
     *origin*: the render, as a take that passes keeps it (``Speaker.origin``).
     *keep*: ``scene id -> the take a ready render played`` of each narration a
     splice does not re-check (``voice_check.place_kept``): placed as is.
+    *pinned*: ``scene id -> the take`` an earlier attempt of the same render and
+    revision placed (``render_segments.pinned_takes``): placed again while its
+    narration digest is the same, so a relaunch keeps every scene time (#3452).
     """
     from app.services.presentation_export import render_deck
 
@@ -1836,6 +1840,8 @@ async def _gather_media(
         while index < len(lines):
             line = lines[index]
             kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
+            if kept is None and fallen_to is None:
+                kept = _pinned_take(pinned, line.scene_id, media.voice_digests)
             spoken = (
                 await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
@@ -1879,6 +1885,14 @@ async def _gather_media(
         if accent and accent not in media.notes:
             media.notes.append(accent)
     return media
+
+
+def _pinned_take(pinned: dict[str, dict] | None, scene_id: str, digests: dict[str, str]) -> dict | None:
+    """The take *pinned* for *scene_id* while it was spoken under the narration digest it has now; ``None`` else."""
+    take = (pinned or {}).get(scene_id)
+    if not take or not take.get("digest") or take.get("digest") != digests.get(scene_id):
+        return None
+    return take
 
 
 async def _narration_fallback(user_id: object, failed: Any) -> Any:
@@ -4224,6 +4238,10 @@ async def _run_render(
         if splice is not None and spliced_from is not None
         else None
     )
+    # A whole render places again the takes its first attempt pinned: a relaunch on another worker plans every
+    # narration at the same length, so the segments it stored keep their digest (#3452).
+    whole_render = render_id is not None and not scene_id and keep is None
+    pinned = await render_segments.pinned_takes(render_id, revision) if whole_render else None
     try:
         async with _stage(render_id, "media", report, timings):
             media = await _gather_media(
@@ -4236,7 +4254,12 @@ async def _run_render(
                 lines=lines,
                 origin=origin,
                 keep=keep,
+                pinned=pinned,
             )
+        if whole_render:
+            placed_takes = voice_recheck.takes_of(media.spoken, media.voice_paths, media.voice_digests)
+            if placed_takes != pinned:
+                await render_segments.pin_takes(render_id, revision, placed_takes)
         media.notes[:0] = applied.notes
         theme = themes.build_theme(
             mode=spec.theme.mode,
