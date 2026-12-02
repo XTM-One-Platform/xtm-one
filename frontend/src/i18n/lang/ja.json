@@ -22874,5 +22874,9 @@
   "Remaining": "残り時間",
   "Rollback sent to the runner; automatic updates are off for it": "ロールバックをランナーに送信しました。このランナーの自動更新はオフになりました",
   "A copy of the job was sent to the runner": "ジョブのコピーをランナーに送信しました",
-  "Name, base model, dataset and runner are required": "名前、ベースモデル、データセット、ランナーは必須です"
+  "Name, base model, dataset and runner are required": "名前、ベースモデル、データセット、ランナーは必須です",
+  "Demo (case badge)": "デモ",
+  "Show demo cases": "デモケースを表示",
+  "Demo copies are outside the loop and in no count": "デモコピーはループ外で、どの集計にも含まれません",
+  "Show demo cases: {state}": "デモケースを表示: {state}"
 }
