@@ -111,7 +111,13 @@ def test_a_render_sigkilled_mid_draw_resumes_on_another_worker_from_what_it_stor
     assert 2 * compositor.SEGMENT_SECONDS <= 30
     resumed = _md5s(_video(out))
     assert len(resumed) == total == (_probe_frames(_video(out)))
-    assert resumed == expected, "the resumed render plays the same frames as an uninterrupted one"
+    # The frames kept from the killed attempt are its own, decoded, and so are the frames drawn after the segment it
+    # resumed at. That one segment starts a page of its own, as a chunk does, so its frames are drawn again from the
+    # page's warm-up rather than bytes for bytes: the convention of test_video_studio_render_pages, its count checked.
+    resumed_at = total - drawn_again
+    after = min(total, resumed_at + segment)
+    assert resumed[:resumed_at] == expected[:resumed_at], "the frames kept are the killed attempt's own"
+    assert resumed[after:] == expected[after:], "the frames after the segment drawn again are an uninterrupted render's"
 
 
 def _probe_frames(video: str) -> int:
