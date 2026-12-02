@@ -363,9 +363,10 @@ itself (`capabilities/managed_browser.rs`):
   session cookies included (`--restore-last-session`, the tabs it would
   reopen deleted first): a person signs in once and their scheduled tasks find
   the session, while another person's agents on a shared or company-managed
-  runner get their own profile and never drive it. A new enrollment is a new
-  runner, so it starts from new profiles; unenrolling or `reset` deletes
-  `browser-profiles/`.
+  runner get their own profile and never drive it. Enrolling as another
+  runner (another scope, a revoked machine) deletes `browser-profiles/`, as
+  unenrolling or `reset` do; the same machine enrolled again into its scope
+  stays the same runner and keeps its profiles.
 - **Up to three browsers at once**, one per person (`BROWSERS_KEPT`): two
   people's tasks run side by side without closing each other's browser. A
   fourth person's command closes the browser used least recently (its profile

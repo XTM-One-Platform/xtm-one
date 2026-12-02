@@ -167,8 +167,10 @@ impl RunnerConfig {
     /// A config written before `attach_browser` existed gets the choice
     /// [`Self::attaches_browser`] makes for it, once: written down, it no longer
     /// follows the browsers installed or the environment of a later start.
-    /// Answers whether it changed.
-    fn settle_browser_choice(&mut self) -> bool {
+    /// Made where commands are served (`daemon::serve`), never by a command
+    /// such as `status` run from a shell with another environment. Answers
+    /// whether it changed.
+    pub(crate) fn settle_browser_choice(&mut self) -> bool {
         if self.attach_browser.is_some() {
             return false;
         }
@@ -208,12 +210,8 @@ impl RunnerConfig {
         }
         let raw = std::fs::read_to_string(&path)
             .with_context(|| format!("reading config at {}", path.display()))?;
-        let mut cfg: RunnerConfig = serde_json::from_str(&raw)
+        let cfg: RunnerConfig = serde_json::from_str(&raw)
             .with_context(|| format!("parsing config at {}", path.display()))?;
-        if cfg.settle_browser_choice() {
-            // Best effort: the choice is recomputed on the next load otherwise.
-            let _ = cfg.save();
-        }
         Ok(Some(cfg))
     }
 

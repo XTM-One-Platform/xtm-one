@@ -35,8 +35,8 @@ def test_each_person_gets_a_profile_of_their_own():
     assert str(alice) not in of_alice
 
 
-def test_a_machine_enrolled_again_starts_from_new_profiles():
-    """A new enrollment is a new runner: nothing signed in under the old one is reached."""
+def test_another_runner_starts_from_new_profiles():
+    """A machine enrolled as another runner reaches nothing signed in under the old one."""
     alice = uuid.uuid4()
     old, new = uuid.uuid4(), uuid.uuid4()
     assert _key(old, alice) != _key(new, alice)

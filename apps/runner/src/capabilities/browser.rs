@@ -415,10 +415,14 @@ impl BrowserController {
             Some(at) => at,
             None => {
                 if state.slots.len() >= BROWSERS_KEPT {
-                    let oldest = (0..state.slots.len())
-                        .min_by_key(|&at| state.slots[at].last_used)
-                        .expect("the slots are full");
-                    let mut evicted = state.slots.remove(oldest);
+                    let freed = slot_to_free(
+                        state
+                            .slots
+                            .iter()
+                            .map(|slot| (slot.session.is_some(), slot.last_used)),
+                    )
+                    .expect("the slots are full");
+                    let mut evicted = state.slots.remove(freed);
                     if evicted.session.is_some() {
                         tracing::info!(
                             "browser_control: closing the browser used least recently to make \
@@ -475,6 +479,15 @@ impl BrowserController {
     }
 }
 
+/// The slot that makes room for another person's browser: one with no
+/// browser open, else the one used least recently.
+fn slot_to_free(slots: impl Iterator<Item = (bool, Instant)>) -> Option<usize> {
+    slots
+        .enumerate()
+        .min_by_key(|&(_, (open, last_used))| (open, last_used))
+        .map(|(at, _)| at)
+}
+
 /// The slot of the browser the person started (its only one).
 fn attached_slot(state: &mut State) -> usize {
     if state.slots.is_empty() {
@@ -507,7 +520,11 @@ async fn close_when_idle(state: Weak<Mutex<State>>) {
                 continue;
             }
             if let Some(session) = slot.session.as_ref() {
-                if person_moved(session, &mut slot.seen).await {
+                // One bound for the whole check: it runs under the state lock.
+                let moved =
+                    tokio::time::timeout(TAB_CHECK_TIMEOUT, person_moved(session, &mut slot.seen))
+                        .await;
+                if matches!(moved, Ok(true)) {
                     slot.last_used = Instant::now();
                 }
             }
@@ -539,9 +556,7 @@ async fn close_when_idle(state: Weak<Mutex<State>>) {
 /// move), or, with a window, the window in front.
 async fn person_moved(session: &Session, seen: &mut Vec<(String, String)>) -> bool {
     let mut moved = false;
-    if let Ok(Ok(tabs)) =
-        tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await
-    {
+    if let Ok(tabs) = launched_tabs(&session.browser).await {
         let now: Vec<(String, String)> = tabs.into_iter().map(|tab| (tab.id, tab.url)).collect();
         if now != *seen {
             *seen = now;
@@ -2044,6 +2059,24 @@ mod tests {
         assert_eq!(kept, ["b", "c", "d"]);
         // A slot with no browser open makes room without a notice.
         assert!(state.ended.is_empty());
+    }
+
+    /// A slot whose browser already ended makes room before a running
+    /// browser, even one used less recently.
+    #[test]
+    fn a_slot_with_no_browser_makes_room_first() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        // A running (least recent), B ended, C running.
+        let slots = [(true, at(0)), (false, at(1)), (true, at(2))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        // Every browser running: the least recent.
+        let slots = [(true, at(1)), (true, at(0)), (true, at(2))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        // None running: the least recent.
+        let slots = [(false, at(2)), (false, at(1))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        assert_eq!(slot_to_free(std::iter::empty()), None);
     }
 
     /// The runner drives the browser it is set to, for every command: the

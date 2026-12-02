@@ -211,13 +211,9 @@ fn clear_lock(profile: &Path) {
 
 #[cfg(unix)]
 fn host_name() -> String {
-    let mut name = [0u8; 256];
-    // SAFETY: gethostname(2) writes at most `len` bytes into the buffer.
-    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
-        return String::new();
-    }
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    String::from_utf8_lossy(&name[..end]).into_owned()
+    hostname::get()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Whether `pid` runs a Chromium-based browser (Chrome, Edge, Chromium).
@@ -330,32 +326,64 @@ pub fn end_all_now() {
     for (_, input) in &running {
         close_input(input);
     }
-    wait_exited(running.iter().map(|(pid, _)| *pid), GRACEFUL_EXIT);
-    for (pid, _) in running {
+    for pid in still_running(running.iter().map(|(pid, _)| *pid), GRACEFUL_EXIT) {
         kill_tree_now(pid);
     }
 }
 
 /// Wait up to `budget` for the processes `pids` (children of this process)
-/// to exit.
+/// to exit; answers those still running.
 #[cfg(unix)]
-fn wait_exited(pids: impl Iterator<Item = u32>, budget: Duration) {
-    let mut waiting: Vec<i32> = pids.filter_map(|pid| i32::try_from(pid).ok()).collect();
+fn still_running(pids: impl Iterator<Item = u32>, budget: Duration) -> Vec<u32> {
+    let mut waiting: Vec<u32> = pids.collect();
     let deadline = std::time::Instant::now() + budget;
-    while !waiting.is_empty() && std::time::Instant::now() < deadline {
+    loop {
         // SAFETY: waitpid(2) with WNOHANG on a child pid; it reads no memory
         // (a null status pointer). A child already reaped answers ECHILD.
-        waiting
-            .retain(|&pid| unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == 0);
+        waiting.retain(|&pid| {
+            i32::try_from(pid).is_ok_and(
+                |pid| unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == 0,
+            )
+        });
+        if waiting.is_empty() || std::time::Instant::now() >= deadline {
+            return waiting;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// Windows: a browser whose pipe closed exits within a moment; give it that
-/// moment before the kill (`taskkill` then waits for the tree to end).
-#[cfg(not(unix))]
-fn wait_exited(_pids: impl Iterator<Item = u32>, _budget: Duration) {
-    std::thread::sleep(Duration::from_secs(1));
+/// Windows: wait on each process's handle, within one `budget` for them all.
+#[cfg(windows)]
+fn still_running(pids: impl Iterator<Item = u32>, budget: Duration) -> Vec<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    let deadline = std::time::Instant::now() + budget;
+    pids.filter(|&pid| {
+        // SAFETY: OpenProcess returns a handle this function owns, or null
+        // for a process that is gone.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let millis = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: waits on, then closes, the handle opened above.
+        let exited = unsafe {
+            let exited = WaitForSingleObject(handle, millis) == WAIT_OBJECT_0;
+            CloseHandle(handle);
+            exited
+        };
+        !exited
+    })
+    .collect()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn still_running(pids: impl Iterator<Item = u32>, budget: Duration) -> Vec<u32> {
+    std::thread::sleep(budget);
+    pids.collect()
 }
 
 /// A browser the runner launched: its process and the relay to its pipe,
@@ -376,15 +404,18 @@ impl Launched {
     /// [`EXIT_TIMEOUT`].
     pub(crate) async fn end(mut self) {
         close_input(&self.input);
-        if let Some(mut child) = self.child.take() {
+        // The child stays in `self` while waited for: an end cancelled here
+        // leaves it to the drop, which still lets it shut down, then forgets it.
+        if let Some(child) = self.child.as_mut() {
             if tokio::time::timeout(EXIT_TIMEOUT, child.wait())
                 .await
                 .is_err()
             {
-                kill_tree(self.pid, &mut child).await;
+                kill_tree(self.pid, child).await;
                 let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
             }
         }
+        self.child = None;
         self.relay.abort();
         forget(self.pid);
     }
@@ -708,6 +739,10 @@ struct StopReader {
 impl Drop for StopReader {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        if !cfg!(windows) {
+            // Nothing to cancel: the read ends when the browser closes its end.
+            return;
+        }
         // Cancelled again until the thread ends: one that had not entered its
         // read yet would otherwise block in it once there.
         for _ in 0..20 {

@@ -45,13 +45,19 @@ use crate::status::{RunnerStatus, StatusReporter};
 /// (Ctrl-C / GUI quit) and the updater can end the loop; the transport derives
 /// its own receiver from it.
 pub async fn serve(
-    config: RunnerConfig,
+    mut config: RunnerConfig,
     token: String,
     shutdown_tx: watch::Sender<bool>,
     status: StatusReporter,
     enable_self_update: bool,
 ) -> Result<bool> {
     let shutdown_rx = shutdown_tx.subscribe();
+    if config.settle_browser_choice() {
+        // Best effort: the choice is made again at the next start otherwise.
+        if let Err(err) = config.save() {
+            tracing::warn!("could not write the browser choice to the config: {err:#}");
+        }
+    }
 
     let executor = Arc::new(Executor::new(
         config.browser_target()?,

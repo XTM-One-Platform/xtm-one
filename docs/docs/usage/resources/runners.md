@@ -420,7 +420,8 @@ tab was opened, closed or moved to another page, and it was not in front on
 your screen; it also closes when you close it, when a fourth person needs a
 window, or when the runner stops, and it saves what you signed in to before it
 does. The next page an agent opens starts it again, still signed in.
-Unenrolling the machine deletes these profiles.
+Unenrolling the machine, or enrolling it with a key for another scope,
+deletes these profiles.
 
 To have agents drive a browser you started yourself instead, turn on **Use a
 browser I started** in the app's settings and set its browser CDP URL
