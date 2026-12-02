@@ -18,6 +18,7 @@ import pytest
 
 import app.integrations.providers.opencti.knowledge as knowledge_mod
 from app.integrations.providers.opencti import build_tools
+from app.integrations.providers.opencti import markings as markings_mod
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.opencti.io||test-token"
@@ -131,3 +132,32 @@ async def test_no_marking_writes_no_object_marking(monkeypatch: pytest.MonkeyPat
         ToolCall(id="call-1", name="create_opencti_entity", arguments={"type": "Malware", "name": "Emotet"})
     )
     assert _written_markings(stub.mutations[0]) is None
+
+
+def _page_gql(
+    catalog: list[dict[str, Any]], searched: list[dict[str, Any]], calls: list[dict[str, Any] | None]
+) -> markings_mod.Gql:
+    async def gql(query: str, variables: dict[str, Any] | None = None) -> tuple[dict[str, Any], str | None]:
+        calls.append(variables)
+        nodes = searched if (variables or {}).get("search") else catalog
+        return {"markingDefinitions": {"edges": [{"node": n} for n in nodes]}}, None
+
+    return gql
+
+
+async def test_a_name_past_a_full_catalog_page_is_searched() -> None:
+    """Review on #3481: a full first page does not make a later name unknown."""
+    page = [{**TLP_CLEAR, "id": f"id-{i}", "definition": f"STATEMENT:{i}"} for i in range(markings_mod._CATALOG_SIZE)]
+    calls: list[dict[str, Any] | None] = []
+    resolved, err = await markings_mod.resolve_markings(_page_gql(page, [TLP_CLEAR], calls), ["tlp:clear"])
+    assert err is None
+    assert [n["id"] for n in resolved] == [TLP_CLEAR["id"]]
+    assert calls[-1] == {"first": markings_mod._CATALOG_SIZE, "search": "tlp:clear"}
+
+
+async def test_a_short_catalog_page_does_not_search_again() -> None:
+    calls: list[dict[str, Any] | None] = []
+    resolved, err = await markings_mod.resolve_markings(_page_gql([], [TLP_CLEAR], calls), ["TLP:NOPE"])
+    assert resolved == []
+    assert err is not None and "'TLP:NOPE'" in err
+    assert len(calls) == 1

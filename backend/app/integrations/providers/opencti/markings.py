@@ -95,6 +95,10 @@ async def resolve_markings(gql: Gql, refs: Iterable[Any]) -> tuple[list[dict[str
         if node is None and is_object_id(ref):
             data, lookup_err = await gql(_MARKING_QUERY, {"id": ref})
             node = None if lookup_err else (data or {}).get("markingDefinition")
+        elif node is None and len(catalog) >= _CATALOG_SIZE:
+            # A name past the first page: search it rather than call it unknown.
+            found, search_err = await fetch_markings(gql, ref)
+            node = None if search_err else next((n for n in found if marking_matches(n, ref)), None)
         if node is None:
             missing.append(ref)
         elif all(n.get("id") != node.get("id") for n in resolved):
