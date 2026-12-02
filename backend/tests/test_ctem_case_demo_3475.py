@@ -43,6 +43,19 @@ def test_a_clone_copies_every_loop_column_but_its_own_ids() -> None:
     assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "created_at", "updated_at"}
 
 
+def test_a_demo_case_detail_is_read_by_administrators_alone() -> None:
+    """Aikido on #3477: a non-administrator who knows a demo id is answered not found."""
+    from types import SimpleNamespace
+
+    from app.api.v1.ctem_cases import demo_hidden_from
+
+    copy, live = SimpleNamespace(demo=True), SimpleNamespace(demo=False)
+    admin, member = SimpleNamespace(is_admin=True), SimpleNamespace(is_admin=False)
+    assert demo_hidden_from(copy, member)
+    assert not demo_hidden_from(copy, admin)
+    assert not demo_hidden_from(live, member)
+
+
 def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
     """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
     from app.services import ctem_cases as rules

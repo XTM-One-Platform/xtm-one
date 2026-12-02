@@ -164,6 +164,11 @@ def _with_history(running: dict[str, Any] | None, events: list[Any]) -> dict[str
     return {**running, "history": version_history.history_of(events)}
 
 
+def demo_hidden_from(case: Any, user: Any) -> bool:
+    """True when *case* is a demo copy (#3475) and *user* is not an administrator: answered as not found."""
+    return bool(getattr(case, "demo", False)) and not bool(getattr(user, "is_admin", False))
+
+
 async def visible_case(
     db: AsyncSession,
     case_id: uuid.UUID,
@@ -852,7 +857,8 @@ async def get_ctem_case(
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     async with view_of.timed("case"):
         shown = await visible_case(db, case_id, str(user.id), vertical, read_only=True)
-    if shown is None:
+    # A demo copy is read by administrators alone, as it is listed to them alone (#3475).
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, _, events), rendered = shown
     async with view_of.timed("details"):
