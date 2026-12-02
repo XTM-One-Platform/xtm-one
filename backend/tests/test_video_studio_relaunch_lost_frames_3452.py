@@ -3,8 +3,10 @@
 * ``frames_reached`` reads how far the drawing stood from the percent the relaunch recorded, never from a percent
   that is only the floor an earlier relaunch set;
 * ``record_resumed_from`` writes ``frames_reached``, ``frames_lost`` and ``video_seconds_lost`` beside the frame it
-  resumed from and counts them in ``xtmone_video_render_relaunch_lost_frames_total``;
-* ``relaunch_line`` says the frames drawn again.
+  resumed from;
+* ``relaunch_line`` says the frames drawn again;
+* ``relaunch_totals`` sums them from the render rows, the record ``/metrics`` reads: the render draws in a child
+  process whose own counters no scrape reads.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import uuid
 from types import SimpleNamespace
 
 from app.models.video_studio import JOB_RUNNING
-from app.services import rollout_counters
 from app.services.video_studio import jobs, render_process
 
 
@@ -33,16 +34,6 @@ def _store(monkeypatch, relaunches: list[dict]) -> SimpleNamespace:
     return row
 
 
-def _counted(monkeypatch) -> list[tuple[int, bool]]:
-    counted: list[tuple[int, bool]] = []
-    monkeypatch.setattr(
-        rollout_counters,
-        "count_render_relaunch",
-        lambda *, lost_frames, from_start: counted.append((lost_frames, from_start)),
-    )
-    return counted
-
-
 def test_frames_reached_reads_the_drawing_band_and_ignores_a_floor():
     # 94 % of a 32,426-frame render: (94 - 12) / 76 of its frames, capped at the whole.
     assert render_process.frames_reached([{"progress": 94}], 32426) == 32426
@@ -56,40 +47,63 @@ def test_frames_reached_reads_the_drawing_band_and_ignores_a_floor():
 
 
 async def test_a_relaunch_from_frame_zero_late_in_the_drawing_is_counted_as_lost(monkeypatch):
-    row = _store(monkeypatch, [{"at": None, "progress": 50}])
-    counted = _counted(monkeypatch)
+    row = _store(monkeypatch, [{"at": None, "progress": 50, "version": "1.0"}])
     assert await render_process.record_resumed_from(str(row.id), 0, total=7600, fps=25.0) is True
     entry = row.relaunches[-1]
     assert entry["frames_resumed_from"] == 0
     assert entry["frames_reached"] == 3800 and entry["frames_lost"] == 3800
     assert entry["video_seconds_lost"] == 152.0
-    assert counted == [(3800, True)]
+    assert render_process.relaunch_totals([row.relaunches]) == {("true", "1.0"): (1, 3800)}
     assert "resumed from frame 0 (3,800 frames drawn again, 152 s of video)" in render_process.relaunch_line(
         row.relaunches
     )
 
 
 async def test_a_relaunch_that_kept_its_frames_loses_none(monkeypatch):
-    row = _store(monkeypatch, [{"at": None, "progress": 50}])
-    counted = _counted(monkeypatch)
+    row = _store(monkeypatch, [{"at": None, "progress": 50, "version": "1.0"}])
     assert await render_process.record_resumed_from(str(row.id), 3900, total=7600, fps=25.0) is True
     entry = row.relaunches[-1]
     assert entry["frames_lost"] == 0
-    assert counted == [(0, False)]
+    assert render_process.relaunch_totals([row.relaunches]) == {("false", "1.0"): (1, 0)}
     assert "drawn again" not in render_process.relaunch_line(row.relaunches)
 
 
 async def test_without_a_total_only_the_frame_is_said(monkeypatch):
     row = _store(monkeypatch, [{"at": None, "progress": 50}])
-    counted = _counted(monkeypatch)
     assert await render_process.record_resumed_from(str(row.id), 120) is True
     assert row.relaunches[-1]["frames_resumed_from"] == 120
     assert "frames_lost" not in row.relaunches[-1]
-    assert counted == []
+    assert render_process.relaunch_totals([row.relaunches]) == {}
 
 
-def test_the_counters_count_and_never_raise():
-    before = rollout_counters.RENDER_RELAUNCH_LOST_FRAMES.labels(version=rollout_counters.build_version())._value.get()
-    rollout_counters.count_render_relaunch(lost_frames=25, from_start=True)
-    after = rollout_counters.RENDER_RELAUNCH_LOST_FRAMES.labels(version=rollout_counters.build_version())._value.get()
-    assert after - before == 25
+def test_relaunch_totals_sum_the_rows_per_build_and_skip_what_was_not_measured():
+    rows = [
+        [
+            {"frames_resumed_from": 0, "frames_reached": 3800, "frames_lost": 3800, "version": "a"},
+            {"frames_resumed_from": 3800, "frames_reached": 4000, "frames_lost": 200, "version": "b"},
+        ],
+        [{"frames_resumed_from": 0, "frames_reached": 100, "frames_lost": 100, "version": "a"}],
+        [{"frames_resumed_from": 12}, "not an entry", {"frames_lost": "x"}],
+        None,
+    ]
+    assert render_process.relaunch_totals(rows) == {("true", "a"): (2, 3900), ("false", "b"): (1, 200)}
+
+
+async def test_metrics_sets_the_relaunch_gauges_from_the_render_rows():
+    from app.api.v1 import metrics
+
+    rows = [[{"frames_resumed_from": 0, "frames_reached": 50, "frames_lost": 50, "version": "v1"}]]
+
+    class _Result:
+        def scalars(self):
+            return SimpleNamespace(all=lambda: rows)
+
+    class _Db:
+        async def execute(self, _statement):
+            return _Result()
+
+    await metrics._read_render_relaunches(_Db(), "p")
+    relaunches = metrics.VIDEO_RENDER_RELAUNCHES_GAUGE.labels(from_start="true", version="v1", platform_id="p")
+    lost = metrics.VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.labels(version="v1", platform_id="p")
+    assert relaunches._value.get() == 1
+    assert lost._value.get() == 50

@@ -104,7 +104,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -113,7 +113,6 @@ from typing import TextIO
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_TERMINAL_STATUSES
-from app.services import rollout_counters
 from app.services.orchestration_engine import LeaseExpiry, LeaseLostError
 from app.services.video_studio import (
     compositor,
@@ -1959,13 +1958,37 @@ def frames_reached(relaunches: list[dict], total: int) -> int | None:
     return min(total, int(share * total))
 
 
+def relaunch_totals(rows: Iterable[object]) -> dict[tuple[str, str], tuple[int, int]]:
+    """The relaunches of whole renders whose lost frames were measured (:func:`record_resumed_from`), summed per
+    (``from_start``, ``version``): how many and the frames they drew again. *rows* are ``VideoRender.relaunches``
+    values; an entry without ``frames_lost`` (no total known) is not counted. Read by ``/metrics`` (#3452)."""
+    totals: dict[tuple[str, str], tuple[int, int]] = {}
+    for relaunches in rows:
+        if not isinstance(relaunches, list):
+            continue
+        for entry in relaunches:
+            if not isinstance(entry, dict) or entry.get("frames_lost") is None:
+                continue
+            try:
+                lost = max(0, int(entry["frames_lost"]))
+                from_start = (
+                    int(entry.get("frames_resumed_from") or 0) == 0 and int(entry.get("frames_reached") or 0) > 0
+                )
+            except (TypeError, ValueError):
+                continue
+            key = ("true" if from_start else "false", str(entry.get("version") or "unknown")[:32])
+            count, frames = totals.get(key, (0, 0))
+            totals[key] = (count + 1, frames + lost)
+    return totals
+
+
 async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps: float = 0.0) -> bool:
     """Say on the render's newest relaunch the frame its drawing resumed from: the frames kept from the
     attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written.
 
     With the render's *total* frames, also the frames its drawing had reached (:func:`frames_reached`) and those the
-    relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*), counted in
-    ``xtmone_video_render_relaunch_lost_frames_total`` (#3452)."""
+    relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*). The row is the record ``/metrics`` reads
+    (:func:`relaunch_totals`): this runs in the render's own child process, whose counters no scrape reads (#3452)."""
     try:
         row = await jobs.load("render", render_id)
         relaunches = [dict(entry) for entry in getattr(row, "relaunches", None) or [] if isinstance(entry, dict)]
@@ -1982,7 +2005,6 @@ async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps
             relaunches[-1]["frames_lost"] = lost
             if fps > 0:
                 relaunches[-1]["video_seconds_lost"] = round(lost / fps, 1)
-            rollout_counters.count_render_relaunch(lost_frames=lost, from_start=frame == 0 and reached > 0)
             if lost:
                 logger.warning(
                     "Video render %s: its relaunch resumed from frame %d, about %d frames drawn again",
