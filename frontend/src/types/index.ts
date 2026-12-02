@@ -4920,7 +4920,8 @@ export type RunnerCapability =
   | "computer_action"
   | "run_shell"
   | "file_ops"
-  | "browser_control";
+  | "browser_control"
+  | "training";
 export type RunnerPermissionMode = "restricted" | "full_control";
 type RunnerStatus = "online" | "offline" | "revoked";
 
@@ -17278,4 +17279,154 @@ interface HealthTriggerSettings {
   flow_shadow_min_pairs: number;
   /** Level 2's field (#8255): every write of every Platform Health agent logged, not executed. */
   dry_run: boolean;
+}
+
+// --- Fine-tuning (#3428, dev-docs/training.md) ---
+export type TrainingMethod = "sft" | "dpo";
+export type TrainingAdapter = "lora" | "qlora";
+export type TrainingJobStatus = "draft" | "queued" | "running" | "completed" | "failed" | "cancelled";
+
+/** One GPU as the trainer (NVML) or the runner (nvidia-smi) reported it. */
+export interface TrainingGpu {
+  index?: number | null;
+  name?: string;
+  memory_used_mb?: number;
+  memory_total_mb?: number | null;
+  utilization_pct?: number;
+  temperature_c?: number;
+  power_w?: number;
+  driver_version?: string;
+}
+
+/** The latest progress a job's runner relayed. */
+interface TrainingProgress {
+  step?: number;
+  total_steps?: number;
+  epoch?: number;
+  percentage?: number;
+  elapsed_s?: number;
+  remaining_s?: number;
+  throughput_tokens_s?: number;
+  total_tokens?: number;
+  loss?: number;
+  lr?: number;
+  grad_norm?: number;
+  eval_loss?: number;
+}
+
+export interface TrainingJob {
+  id: string;
+  name: string;
+  description: string | null;
+  status: TrainingJobStatus;
+  method: TrainingMethod;
+  base_model: string;
+  adapter: TrainingAdapter;
+  lr_scheduler_type: string;
+  lora_target_modules: string[] | "all-linear";
+  hyperparameters: Record<string, number>;
+  system_prompt: string | null;
+  dataset_id: string | null;
+  dataset_name: string | null;
+  dataset_version: number | null;
+  dataset_family: string | null;
+  source_run_id: string | null;
+  dpo_max_score: number | null;
+  eval_ratio: number;
+  split_seed: number;
+  train_rows: number;
+  eval_rows: number;
+  eval_entry_ids: string[];
+  runner_id: string | null;
+  runner_name: string | null;
+  runner_online: boolean;
+  trainer_version: string | null;
+  phase: string | null;
+  progress: TrainingProgress;
+  latest_gpus: TrainingGpu[];
+  log_tail: string[];
+  artifact: { kind?: string; path?: string; size_bytes?: number; base_model?: string } | null;
+  error: string | null;
+  exit_code: number | null;
+  cancel_requested_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  last_event_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreateTrainingJobRequest {
+  name: string;
+  description?: string | null;
+  method: TrainingMethod;
+  base_model: string;
+  adapter?: TrainingAdapter;
+  lr_scheduler_type?: string;
+  lora_target_modules?: string[] | "all-linear" | null;
+  hyperparameters?: Record<string, number>;
+  system_prompt?: string | null;
+  dataset_id: string;
+  eval_ratio?: number;
+  split_seed?: number;
+  source_run_id?: string | null;
+  dpo_max_score?: number | null;
+  runner_id?: string | null;
+}
+
+/** One trainer log (train / eval / summary) or GPU sample of a job. */
+export interface TrainingMetricRow {
+  id: number;
+  kind: "train" | "eval" | "summary" | "gpu";
+  step: number | null;
+  data: {
+    values?: Record<string, number>;
+    epoch?: number | null;
+    percentage?: number | null;
+    elapsed_s?: number | null;
+    remaining_s?: number | null;
+    throughput_tokens_s?: number | null;
+    total_tokens?: number | null;
+    total_steps?: number;
+    gpus?: TrainingGpu[];
+  };
+  created_at: string | null;
+}
+
+interface TrainerRelease {
+  image: string;
+  version: string;
+  digest: string | null;
+  min_version: string;
+}
+
+export type TrainerState =
+  | "unknown"
+  | "no_docker"
+  | "not_installed"
+  | "installing"
+  | "failed"
+  | "update_available"
+  | "below_minimum"
+  | "up_to_date";
+
+/** The trainer a runner reported, with the platform's expected release. */
+export interface TrainerComponent {
+  runner_id: string;
+  runner_name: string;
+  runner_online: boolean;
+  runner_platform: string | null;
+  has_training_capability: boolean;
+  state: TrainerState;
+  expected: TrainerRelease;
+  docker_version: string | null;
+  gpus: TrainingGpu[];
+  installed_version: string | null;
+  installed_digests: string[];
+  previous_version: string | null;
+  installing_version: string | null;
+  last_install_error: string | null;
+  running_job_id: string | null;
+  auto_update: boolean;
+  reported_at: string | null;
 }

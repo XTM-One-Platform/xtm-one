@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use tokio::sync::watch;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::api::ApiClient;
 use crate::config::RunnerConfig;
@@ -59,12 +59,27 @@ pub async fn serve(
         }
     }
 
-    let executor = Arc::new(Executor::new(
+    let mut executor = Executor::new(
         config.browser_target()?,
         // The server stamps its own per-command budget; this is the local
         // default when a command carries none.
         120,
-    ));
+    );
+    // Fine-tuning jobs (#3428): the driver reports to the platform itself, so
+    // it holds its own API client; its files live in this machine's data dir.
+    match (
+        ApiClient::new(&config, token.clone()),
+        RunnerConfig::data_dir(),
+    ) {
+        (Ok(api), Ok(dir)) => {
+            executor = executor.with_training(crate::capabilities::training::Training::new(
+                api,
+                dir.join("training"),
+            ));
+        }
+        (Err(err), _) | (_, Err(err)) => warn!("training unavailable on this runner: {err:#}"),
+    }
+    let executor = Arc::new(executor);
 
     // Signature-verified self-update (CLI / bare-binary installs only). `restart`
     // is tripped by the updater once a new binary has been swapped in.

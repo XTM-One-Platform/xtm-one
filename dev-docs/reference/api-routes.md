@@ -100,6 +100,8 @@ The root `AGENTS.md` keeps one line per entry, because every agent session loads
 | `/api/v1/shared-state` | Cross-run shared state store (list, upsert, delete); `ownership` (mine / shared / all) on the list, count and bulk delete |
 | `/api/v1/datasets` | Evaluation dataset CRUD. Behind `EVALUATION` and the copilot or dev mode |
 | `/api/v1/evaluations` | Agent evaluation runs and scoring, the signed resume callback included. Behind `EVALUATION` and the copilot or dev mode |
+| `/api/v1/evaluation-training` | Fine-tuning jobs, their metrics and data, and the trainer on each runner (admin; `dev-docs/training.md`). Behind `EVALUATION`, like `/api/v1/evaluations` |
+| `/api/v1/runners/training` | Runner-credential side of training: trainer reports, job events, the JSONL splits (`dev-docs/training.md`). Registered before `/api/v1/runners` |
 | `/api/v1/intents`, `/api/v1/verticals` | Intent + vertical CRUD and agent bindings (AI capability routing) |
 | `/api/v1/variables` | Variable CRUD (encrypted key-value pairs for assignments) |
 | `/api/v1/presentations` | Agent-generated decks and pages (`api/v1/presentations.py`, `dev-docs/presentations.md`): `GET` the library a page at a time (`limit` / `offset`, `{items, total}`, the last changed first; `search`, `visibility` - `services/library_filters.py`, the Videos tab's rule - and `kind` in SQL, three-tier for admins too), then per deck read, `PATCH` (validated pieces, `expected_revision`), delete, `package` and `import`, `versions`, `comments`, `presence`, `export`, `layout-check`, `slide-layout`, and `public-link` for its managers |

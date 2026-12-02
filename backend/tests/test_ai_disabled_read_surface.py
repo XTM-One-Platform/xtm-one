@@ -836,6 +836,11 @@ def test_the_no_provider_call_exemptions_still_apply():
 # Blocking a cancel leaves nobody
 # able to stop a run in flight, and FR-013 makes cancelling the escape hatch.
 _EXEMPT_OPERATOR_CONTROL = {
+    # Fine-tuning (#3428): stopping a training job, and putting a runner's
+    # previous trainer version back. Both only remove or undo GPU work on the
+    # user's own machine; no model provider is called.
+    "cancel_job",
+    "rollback_trainer",
     "dismiss_run",
     # Closes a request to act on an existing paused run; runs nothing.
     "dismiss_run_action_request",
@@ -1082,6 +1087,13 @@ _EXEMPT_READ_IN_POST = {
 # So the boundary is ownership, not the HTTP verb: your own data stays yours to
 # remove, the platform's AI content freezes.
 _EXEMPT_OWN_DATA_HOUSEKEEPING = {
+    # Fine-tuning (#3428): renaming or deleting a training job, the per-runner
+    # auto-update switch, and asking a runner which trainer it holds. Creating,
+    # starting, duplicating a job and installing the trainer stay gated.
+    "update_job",
+    "delete_job",
+    "update_trainer_settings",
+    "inspect_trainer",
     # Your own custom dashboards: rearranging or deleting one an agent built,
     # sharing it, or bringing back an earlier version. A validated spec edit
     # or a grant, no model call.
@@ -1398,6 +1410,11 @@ _EXEMPT_GATED_IN_HANDLER = {
 # module cannot be listed in ``_NON_AI_MODULES`` the way ``webhooks.py`` is.
 # Same reasoning: the dispatch they reach is gated downstream.
 _EXEMPT_INBOUND_DELIVERY = {
+    # A runner's training reports (#3428): its trainer versions and a job's
+    # metrics and logs. Bookkeeping of work already running on the user's
+    # machine; nothing here starts AI work.
+    "report_component",
+    "report_job_events",
     # An agent account's push endpoint: every trusted entry reaches
     # `agent_accounts/pipeline.process_event`, which asks the background gate
     # before any agent turn.

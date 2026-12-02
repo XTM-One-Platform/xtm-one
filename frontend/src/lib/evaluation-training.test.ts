@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { TrainingMetricRow } from "@/types";
+import {
+  bestValue,
+  emaSmooth,
+  formatDuration,
+  formatMetric,
+  gpuSeries,
+  lastValue,
+  preferenceKeys,
+  stepSeries,
+} from "./evaluation-training";
+
+let nextId = 1;
+function row(kind: TrainingMetricRow["kind"], step: number | null, data: TrainingMetricRow["data"], at?: string): TrainingMetricRow {
+  return { id: nextId++, kind, step, data, created_at: at ?? "2026-12-02T10:00:00Z" };
+}
+
+describe("emaSmooth", () => {
+  it("is debiased: a constant series stays constant from the first point", () => {
+    expect(emaSmooth([2, 2, 2])).toEqual([2, 2, 2]);
+  });
+  it("lags a step change and carries holes", () => {
+    const out = emaSmooth([0, null, 10]);
+    expect(out[0]).toBe(0);
+    expect(out[1]).toBeNull();
+    expect(out[2]).toBeGreaterThan(0);
+    expect(out[2]).toBeLessThan(10);
+  });
+});
+
+describe("stepSeries", () => {
+  it("merges train and eval logs by step and adds the smoothed loss", () => {
+    const points = stepSeries([
+      row("train", 10, { values: { loss: 2, lr: 1e-4, grad_norm: 1.1 }, throughput_tokens_s: 900, epoch: 0.1 }),
+      row("train", 20, { values: { loss: 1 } }),
+      row("eval", 20, { values: { eval_loss: 1.5 } }),
+      row("gpu", null, { gpus: [] }),
+    ]);
+    expect(points.map((p) => p.step)).toEqual([10, 20]);
+    expect(points[0]).toMatchObject({ loss: 2, lr: 1e-4, grad_norm: 1.1, throughput_tokens_s: 900, loss_smoothed: 2 });
+    expect(points[1]).toMatchObject({ loss: 1, eval_loss: 1.5 });
+    expect(points[1].loss_smoothed).toBeGreaterThan(1);
+    expect(lastValue(points, "eval_loss")).toBe(1.5);
+    expect(bestValue(points, "loss")).toEqual({ value: 1, step: 20 });
+  });
+});
+
+describe("preferenceKeys", () => {
+  it("keeps the DPO rewards, margins and log-probabilities, train and eval", () => {
+    const keys = preferenceKeys([
+      row("train", 1, { values: { loss: 1, "rewards/chosen": 0.2, "rewards/margins": 0.4, "logps/rejected": -12 } }),
+      row("eval", 1, { values: { eval_loss: 1, "eval_rewards/accuracies": 0.7 } }),
+    ]);
+    expect(keys).toEqual(["rewards/chosen", "rewards/margins", "logps/rejected", "eval_rewards/accuracies"]);
+  });
+});
+
+describe("gpuSeries", () => {
+  it("lays each GPU's samples on elapsed seconds", () => {
+    const { points, gpus } = gpuSeries([
+      row("gpu", null, { gpus: [{ index: 0, utilization_pct: 90, memory_used_mb: 50, memory_total_mb: 100, temperature_c: 70, power_w: 300 }] }, "2026-12-02T10:00:00Z"),
+      row("gpu", null, { gpus: [{ index: 0, utilization_pct: 95 }, { index: 1, utilization_pct: 10 }] }, "2026-12-02T10:00:10Z"),
+    ]);
+    expect(gpus).toEqual([0, 1]);
+    expect(points[0]).toMatchObject({ t: 0, gpu0_util: 90, gpu0_mem_pct: 50, gpu0_temp: 70, gpu0_power: 300 });
+    expect(points[1]).toMatchObject({ t: 10, gpu0_util: 95, gpu1_util: 10 });
+  });
+});
+
+describe("formatting", () => {
+  it("formats durations and metrics", () => {
+    expect(formatDuration(3725)).toBe("1h 02m");
+    expect(formatDuration(185)).toBe("3m 05s");
+    expect(formatDuration(null)).toBe("—");
+    expect(formatMetric(0.00002)).toBe("2.00e-5");
+    expect(formatMetric(1.25)).toBe("1.25");
+    expect(formatMetric(1234.5)).toBe("1235");
+  });
+});

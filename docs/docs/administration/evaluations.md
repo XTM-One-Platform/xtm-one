@@ -282,6 +282,47 @@ In `Activity`, `Search Runs`, the run detail and `Compare`, a comparison's runs 
 
 The platform tools offer the same: `trigger_evaluation` takes a `placebo` option, `get_evaluation` returns the configuration, and `get_placebo_comparison` reads a comparison and its statistics.
 
+
+## Fine-tune a model
+
+**Evaluations > Training** fine-tunes an open-weight model on a dataset, on the
+GPUs of a machine you enrolled as a runner: a DGX, a workstation, or a
+Kubernetes node running a headless runner.
+
+### Prepare the GPU machine
+
+1. Install Docker, the NVIDIA driver and the NVIDIA container toolkit.
+2. Enroll a headless runner on it and turn on its **Fine-tuning** capability.
+3. Open **Training > Trainer on runners** and click **Install**. The runner
+   pulls the trainer image, checks its version, tests the GPUs, and keeps the
+   previous version so you can **Roll back**. With **Update automatically
+   between jobs**, a new platform version updates the trainer when no job runs.
+   A roll back turns that switch off for the runner, so the next update does not
+   bring back the version you left; turn it on again once a fixed version ships.
+
+Models from gated Hugging Face repositories need `HF_TOKEN` in the runner's
+environment.
+
+### Train
+
+1. Click **New training job**, then pick:
+    - **SFT** to learn the expected answers of the dataset (a STIX bundle
+      dataset teaches the model to answer with the bundle), or **DPO** to
+      prefer the expected answer over the answers an evaluation run scored
+      low;
+    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory);
+    - the share of entries held out for the evaluation, and the runner.
+2. Click **Start**. The job page shows live the loss (raw and smoothed), the
+   evaluation loss, the learning rate, the gradient norm, the throughput, the
+   remaining time, every GPU's use, memory, temperature and power, and the
+   trainer's logs. **Stop** ends the training at the next step.
+3. Compare two jobs on the loss chart, or **Duplicate** a job to try other
+   settings on the same split.
+
+The adapter is written on the runner. Serve it with its base model (the job page
+gives the `vllm serve` line), add the model to an integration, and run an
+evaluation on the held-out entries.
+
 ## Next step
 
 Build a dataset from the questions your agents answer every day, then create an evaluation on it and run it on two models: the `Overview` tells you which one to keep.

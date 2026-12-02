@@ -927,3 +927,11 @@ The package's own contract (result shape, metrics, roll-ups, adding one) is `bac
 ### Suite version
 
 `metric_suite_version()` returns the suite's `__version__`, or `None` (not fail-closed). It is stamped on `evaluation_runs.metric_suite_version` when a run starts scoring, and restamped by every successful rescore; `null` reads as unknown. The bump rule is the README's.
+
+## 15. Training (fine-tuning on a runner)
+
+A dataset version also trains models: Evaluations > Training fine-tunes an
+open-weight model on it (SFT), or on an evaluation run's answers scored at or
+below a threshold (DPO, the rejected side), on a runner's GPUs. The split it
+holds out is frozen on the job so the adapter is evaluated on entries it never
+saw. Contract: `dev-docs/training.md`.

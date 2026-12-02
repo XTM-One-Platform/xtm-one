@@ -30,7 +30,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task;
 use tracing::warn;
 
-use crate::capabilities::{files, jobs, shell};
+use crate::capabilities::{files, jobs, shell, training};
 #[cfg(feature = "desktop")]
 use crate::capabilities::{input, screenshot};
 use crate::host_facts;
@@ -43,6 +43,8 @@ pub struct Executor {
     /// and captures must never overlap. Held for the execution only, not for
     /// the result upload that follows, which may retry for a while.
     turn: Arc<Semaphore>,
+    /// The trainer driver, wired by the daemon (it needs the API client).
+    training: Option<Arc<training::Training>>,
     #[cfg(feature = "browser")]
     browser: crate::capabilities::browser::BrowserController,
 }
@@ -52,9 +54,16 @@ impl Executor {
         Self {
             default_timeout,
             turn: Arc::new(Semaphore::new(1)),
+            training: None,
             #[cfg(feature = "browser")]
             browser: crate::capabilities::browser::BrowserController::new(_browser),
         }
+    }
+
+    /// Serve the `training` command kind through `training`.
+    pub fn with_training(mut self, training: Arc<training::Training>) -> Self {
+        self.training = Some(training);
+        self
     }
 
     pub async fn run(&self, cmd: &Command) -> CommandOutcome {
@@ -113,6 +122,10 @@ impl Executor {
             "shell_job" => jobs::handle(&payload).await,
             "host_facts" => CommandOutcome::completed(host_facts::collect_json().await),
             "browser_control" => self.browser_control(&payload).await,
+            "training" => match &self.training {
+                Some(training) => training.handle(&payload).await,
+                None => CommandOutcome::failed("training is not available on this runner"),
+            },
             other => CommandOutcome::failed(format!("unsupported command kind '{other}'")),
         }
     }
