@@ -68,8 +68,8 @@ import { cn } from "@/lib/utils";
 import type { VideoPreview, VideoPreviewDocument, VideoPreviewState } from "@/types";
 
 import {
-  AUDIO_DRIFT_S,
   bedStep,
+  driftStep,
   duckGainAt,
   formatTimecode,
   mediaHolds,
@@ -309,9 +309,13 @@ export function PreviewStage({
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
   const [buffering, setBuffering] = useState(false);
+  // What the preview plays without, said on the stage: "picture", "voice", "bed" (a source that errored, or that the
+  // wait gave up on). Never silent: a sound or a picture left out is named until the next seek.
+  const [unloaded, setUnloaded] = useState<readonly string[]>([]);
   useEffect(() => {
     if (!compositor || !ready || !playing) {
       setBuffering(false);
+      setUnloaded([]);
       return;
     }
     const total = () => loadedRef.current?.duration ?? 0;
@@ -329,6 +333,17 @@ export function PreviewStage({
     // Sources a wait gave up on (LOAD_WAIT_MAX_MS passed, never loaded): the picture plays without them, no gate waits
     // on them again until the next seek, so a stalled request never pins the playhead.
     const givenUp = new Set<string>();
+    // Narrations that errored where the playhead is: played without, and named on the stage.
+    const errored = new Set<string>();
+    let said = "";
+    const sayUnloaded = () => {
+      const kinds = [...new Set([...givenUp, ...errored].map((key) => key.split(":")[0]))].sort();
+      const next = kinds.join(",");
+      if (next !== said) {
+        said = next;
+        setUnloaded(kinds);
+      }
+    };
     // What of the next `ahead` seconds from `t` is not loaded yet: the footage, each narration's part of it, the bed.
     const pendingAhead = (t: number, ahead: number): string[] => {
       const pending: string[] = [];
@@ -338,6 +353,7 @@ export function PreviewStage({
         if (givenUp.has(key)) continue;
         const window = spokenWindow(line, t, ahead);
         const voice = voices.get(line.scene_id);
+        if (window && voice?.error) errored.add(key);
         if (window && voice && !voice.error && !mediaHolds(voice, window[0], window[1])) pending.push(key);
       }
       const audio = audioRef.current;
@@ -354,12 +370,14 @@ export function PreviewStage({
       if (audio !== bed) bed?.pause();
       bed = audio;
       if (!audio || !musicRef.current) return;
-      if (audio.playbackRate !== rate) audio.playbackRate = rate;
       audio.volume = level(t);
       // A bed that cannot play here yet is left to load: seeking it again every frame restarts its seek.
       const step = bedStep(audio, t);
       if (step.seek) audio.currentTime = t;
       if (step.play) void audio.play().catch(() => undefined);
+      // A small drift is closed by speed, never by a seek (a seek on each frame's jitter clicks).
+      const speed = step.seek || audio.seeking ? rate : driftStep(audio.currentTime, t, rate).rate;
+      if (audio.playbackRate !== speed) audio.playbackRate = speed;
     };
     // Each narration plays while the playhead is inside it, from where the picture is.
     const syncVoices = (t: number) => {
@@ -370,9 +388,11 @@ export function PreviewStage({
           if (!voice.paused) voice.pause();
           continue;
         }
-        voice.playbackRate = rate;
         voice.volume = voiceLevelRef.current;
-        if (!voice.seeking && Math.abs(voice.currentTime - offset) > AUDIO_DRIFT_S) voice.currentTime = offset;
+        // Re-seeked only past AUDIO_RESEEK_S; a smaller drift is closed by a speed nudge, so jitter never clicks.
+        const step = voice.seeking ? { seek: false, rate } : driftStep(voice.currentTime, offset, rate);
+        if (voice.playbackRate !== step.rate) voice.playbackRate = step.rate;
+        if (step.seek) voice.currentTime = offset;
         if (voice.paused) void voice.play().catch(() => undefined);
       }
     };
@@ -391,6 +411,8 @@ export function PreviewStage({
         from = playhead.get();
         startedAt = now;
         givenUp.clear();
+        errored.clear();
+        sayUnloaded();
         if (waitingSince === null) {
           hush();
           waitingSince = now;
@@ -407,9 +429,10 @@ export function PreviewStage({
             frame = requestAnimationFrame(tick);
             return;
           }
-          // Never loaded: play on without these sources, as the bed always did.
+          // Never loaded: play on without these sources, named on the stage, never waited on again before a seek.
           for (const key of pending) givenUp.add(key);
         }
+        sayUnloaded();
         waitingSince = null;
         setBuffering(false);
         startedAt = now;
@@ -446,6 +469,7 @@ export function PreviewStage({
         frame = requestAnimationFrame(tick);
         return;
       }
+      sayUnloaded();
       syncAudio(t);
       syncVoices(t);
       frame = requestAnimationFrame(tick);
@@ -455,6 +479,7 @@ export function PreviewStage({
       cancelAnimationFrame(frame);
       hush();
       setBuffering(false);
+      setUnloaded([]);
     };
   }, [compositor, ready, loop, onTransport, playhead, playing, rate]);
 
@@ -500,7 +525,25 @@ export function PreviewStage({
         // One row for the stage's chips: on a narrow stage the second wraps under the first, never over it.
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2" data-testid="video.editor.stageChips">
           <ApproximateInsertsBadge plan={loaded} playhead={playhead} />
-          {bedStatus === "failed" && (
+          {playing && unloaded.includes("picture") && (
+            <Chip
+              label={t_i18n("The picture could not be loaded")}
+              severity="critical"
+              startIcon={<Icon name="triangle-alert" size={16} />}
+              className="min-w-0"
+              data-testid="video.editor.pictureFailed"
+            />
+          )}
+          {playing && unloaded.includes("voice") && (
+            <Chip
+              label={t_i18n("A voice-over could not be loaded")}
+              severity="critical"
+              startIcon={<Icon name="triangle-alert" size={16} />}
+              className="min-w-0"
+              data-testid="video.editor.voiceFailed"
+            />
+          )}
+          {(bedStatus === "failed" || (playing && unloaded.includes("bed"))) && (
             <Chip
               label={t_i18n("The music could not be loaded")}
               severity="critical"

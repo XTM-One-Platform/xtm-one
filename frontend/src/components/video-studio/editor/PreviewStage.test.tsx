@@ -278,6 +278,18 @@ describe("PreviewStage across the editor's plans", () => {
       expect(playhead.get()).toBeCloseTo(0.33, 5);
       // The voice is put back where the picture is.
       expect(voice.currentTime).toBeCloseTo(0.33, 5);
+      expect(voice.playbackRate).toBe(1);
+      // A drift under the re-seek threshold (120 ms) is closed by speed, never by a seek: jitter never clicks.
+      shown = 0.45;
+      step(16);
+      expect(voice.currentTime).toBeCloseTo(0.33, 5);
+      expect(voice.playbackRate).toBeCloseTo(1.05, 5);
+      // Back within 80 ms: the transport's own speed.
+      voice.currentTime = 0.44;
+      shown = 0.47;
+      step(16);
+      expect(voice.currentTime).toBeCloseTo(0.44, 5);
+      expect(voice.playbackRate).toBe(1);
     } finally {
       vi.restoreAllMocks();
     }
@@ -319,11 +331,15 @@ describe("PreviewStage across the editor's plans", () => {
       step(500);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
       expect(playhead.get()).toBeGreaterThan(0.9);
+      // Played without, never silently: each source left out is named on the stage.
+      expect(screen.getByTestId("video.editor.pictureFailed").textContent).toContain("The picture could not be loaded");
+      expect(screen.getByTestId("video.editor.voiceFailed").textContent).toContain("A voice-over could not be loaded");
       // A seek is a new start: what plays from there is waited for again.
       playhead.set(3);
       step(16);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
       expect(screen.queryByTestId("video.editor.buffering")).toBeNull();
+      expect(screen.queryByTestId("video.editor.pictureFailed")).toBeNull();
       step(500);
       expect(screen.getByTestId("video.editor.buffering")).toBeTruthy();
       expect(playhead.get()).toBe(3);
