@@ -418,9 +418,17 @@ def source_recheck_due(result: dict[str, Any], previous: dict[str, Any]) -> bool
     When this run wrote asset rows, or the previous run of the same sync did: a signal the live
     listener decided while that previous run was between its writes and its commit (it read the
     inventory before them) is taken by this run. Two runs in a row that write nothing never
-    re-gate the same backlog (Aikido review of #3510).
+    re-gate the same backlog (Aikido review of #3510). A run that owed the recheck and did not
+    complete it (a provider error, a failed recheck, an exception) leaves ``source_recheck_pending``
+    on its result, so the obligation survives until a run decides the backlog.
     """
-    return bool(result.get("rows_written") or previous.get("rows_written"))
+    return bool(result.get("rows_written") or previous.get("rows_written") or previous.get("source_recheck_pending"))
+
+
+def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
+    """#3509: mark *result* as still owing the source recheck when this run could not complete it."""
+    if section == "assets" and source_recheck_due(result, previous):
+        result["source_recheck_pending"] = True
 
 
 async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
@@ -493,6 +501,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         if owner is None:
             sync.paused_reason = reason
             result["error"] = reason
+            keep_source_recheck_owed(sync.section, result, previous)
             return result
         if (getattr(sync, "direction", None) or "inbound") == "outbound":
             await _run_outbound(db, sync, owner, result, trigger=trigger)
@@ -555,11 +564,17 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             warning = recheck_warning(result["ctem_rechecked"])
             if warning:
                 result["warning"] = warning
-        if not plan.error and plan.on_records and sync.section == "assets" and source_recheck_due(result, previous):
-            # #3509: the unmatched signals this source recorded before its assets reached the inventory.
-            unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
-            if unmatched:
-                result["ctem_source_rechecked"] = unmatched
+        if plan.on_records and sync.section == "assets" and source_recheck_due(result, previous):
+            if plan.error:
+                # #3509: a provider failure keeps the recheck owed by an earlier write for the next run.
+                result["source_recheck_pending"] = True
+            else:
+                # #3509: the unmatched signals this source recorded before its assets reached the inventory.
+                unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
+                if unmatched:
+                    result["ctem_source_rechecked"] = unmatched
+                if unmatched.get("error"):
+                    result["source_recheck_pending"] = True
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:
@@ -808,6 +823,10 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
                     "error": f"{type(exc).__name__}: {format_exception_message(exc)}"[:500],
                     "transient": is_transient(exc),
                 }
+                # #3509: a recheck the last committed run owed survives this failure.
+                keep_source_recheck_owed(
+                    failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {}
+                )
                 failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
                 failed.last_run_at = now
                 failed.last_result = result

@@ -54,8 +54,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   writes and its commit is taken by the next run of the same sync, which
   rechecks even when it writes nothing (`source_recheck_due` reads
   `rows_written` of this run and of `last_result`); two runs in a row that
-  write nothing never re-gate the backlog. Signals of another source are never
-  read.
+  write nothing never re-gate the backlog. A run that owes the recheck and
+  cannot complete it (a provider error, a failed recheck, an exception) records
+  `source_recheck_pending` on its `last_result`, so the obligation survives
+  until a run decides the backlog. Signals of another source are never read.
 - Identity keys (#3509): an evidence's `macs` (normalized, virtual-interface
   prefixes ignored) and `external_references` match an inventory row's `mac`
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)

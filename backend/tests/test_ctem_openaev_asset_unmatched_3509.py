@@ -340,3 +340,20 @@ def test_two_no_op_runs_in_a_row_never_re_gate_the_backlog() -> None:
     assert osync.source_recheck_due({}, {"rows_written": 3})
     assert not osync.source_recheck_due({"rows_written": 0}, {"rows_written": 0})
     assert not osync.source_recheck_due({}, {})
+
+
+def test_a_failed_run_keeps_the_recheck_an_earlier_write_owed() -> None:
+    """Aikido review of #3510: a provider failure after a write never clears the pending source recheck."""
+    failed: dict[str, Any] = {"error": "provider down"}
+    osync.keep_source_recheck_owed("assets", failed, {"rows_written": 3})
+    assert failed["source_recheck_pending"] is True
+    # The retry writes nothing, yet still owes the recheck; once it ran, the marker is gone.
+    assert osync.source_recheck_due({"rows_written": 0}, failed)
+    assert not osync.source_recheck_due({}, {"rows_written": 0})
+    # A failure that owed nothing marks nothing, and another section never owes it.
+    quiet: dict[str, Any] = {"error": "provider down"}
+    osync.keep_source_recheck_owed("assets", quiet, {})
+    assert "source_recheck_pending" not in quiet
+    other: dict[str, Any] = {}
+    osync.keep_source_recheck_owed("primary_assets", other, {"rows_written": 3})
+    assert "source_recheck_pending" not in other
