@@ -345,17 +345,10 @@ def offered(
     return _moved(drawing, marks, fallbacks) or None
 
 
-async def played(
-    spoken: Sequence[Any], placed: Mapping[str, str], digests: Mapping[str, str], marks: Any, speeds: Mapping[str, float]
-) -> dict:
-    """What a whole render records of its narrations (``VideoRender.drawing``): ``takes`` - each narration *placed*
-    (``scene id -> its WAV``) with its take in the voice cache and the digest its record is kept under (*digests*,
-    ``reuse_index.voice_digests``) - and ``fallbacks`` - each scene playing a fallback take, with its fix and its
-    reuse digest (``render_checks.fallback_digest`` of its ``SceneDigests.said`` in *marks*)."""
-    from app.services.video_studio import render_checks, voice_check
-
-    takes: dict[str, dict] = {}
-    fallbacks: dict[str, dict] = {}
+def takes_of(spoken: Sequence[Any], placed: Mapping[str, str], digests: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """``scene id -> the take it plays``: each narration *placed* with its take in the voice cache and the digest its
+    record is kept under (*digests*), as :func:`played` records it and ``voice_check.place_kept`` places it again."""
+    takes: dict[str, dict[str, Any]] = {}
     for segment in spoken:
         sid, take = segment.scene_id, segment.placed
         if take is None or sid not in placed or not take.object_name:
@@ -373,6 +366,28 @@ async def played(
             # its trim on the last word's time even once its check record places another take.
             takes[sid]["words"] = [list(word) for word in take.words]
             takes[sid]["words_digest"] = take.heard_digest
+    return takes
+
+
+async def played(
+    spoken: Sequence[Any],
+    placed: Mapping[str, str],
+    digests: Mapping[str, str],
+    marks: Any,
+    speeds: Mapping[str, float],
+) -> dict[str, Any]:
+    """What a whole render records of its narrations (``VideoRender.drawing``): ``takes`` - each narration *placed*
+    (``scene id -> its WAV``) with its take in the voice cache and the digest its record is kept under (*digests*,
+    ``reuse_index.voice_digests``) - and ``fallbacks`` - each scene playing a fallback take, with its fix and its
+    reuse digest (``render_checks.fallback_digest`` of its ``SceneDigests.said`` in *marks*)."""
+    from app.services.video_studio import render_checks, voice_check
+
+    takes = takes_of(spoken, placed, digests)
+    fallbacks: dict[str, dict[str, Any]] = {}
+    for segment in spoken:
+        sid, take = segment.scene_id, segment.placed
+        if take is None or sid not in placed or not take.object_name:
+            continue
         summary = segment.summary()
         if voice_check.fallback_kind(summary) is None:
             continue
