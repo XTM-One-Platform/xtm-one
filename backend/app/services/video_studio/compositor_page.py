@@ -2781,10 +2781,11 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
 }
 
 // The output time a scene's video shows: its source time taken back through the time map at the slope around the
-// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still.
+// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still,
+// and on a statement's backdrop video: its payload carries a time map but no output start or end of its own.
 function outputTime(source, now) {
   const sc = source.scene, video = source.video;
-  if (!sc) return null;
+  if (!sc || !Number.isFinite(sc.start) || !Number.isFinite(sc.end)) return null;
   const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
   const rate = mapRate(sc.time_map, x);
   if (!(rate > 0)) return null;
@@ -3232,7 +3233,7 @@ window.__xtm = {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
         const t = outputTime(source, S.T);
-        if (t !== null) return t;
+        if (Number.isFinite(t)) return t;
       }
     }
     return null;

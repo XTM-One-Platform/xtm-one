@@ -470,16 +470,20 @@ test("a sound follows the playhead by its speed and is moved only past a large g
 
 test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {
   const ranges = (...spans: [number, number][]) => ({ length: spans.length, start: (i: number) => spans[i][0], end: (i: number) => spans[i][1] });
-  const loading = { readyState: 1, error: null, duration: 60, buffered: ranges([0, 1]) };
+  const loading = { readyState: 1, error: null, duration: 60, currentTime: 0, buffered: ranges([0, 1]) };
   assert.equal(mediaHolds(loading, 0, 2), false);
   assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 2.5]) }, 0, 2), true);
   // Two ranges that do not join hold nothing between them.
   assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 1], [1.5, 3]) }, 0, 2), false);
   assert.equal(mediaHolds({ ...loading, readyState: 4 }, 0, 2), true);
+  // Its ready state answers for where it stands only: a seek target elsewhere, or a seek under way, needs its ranges.
+  assert.equal(mediaHolds({ ...loading, readyState: 4 }, 30, 32), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, seeking: true }, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, buffered: ranges([0, 1], [29.5, 33]) }, 30, 32), true);
   // Past its end there is nothing to wait for; a failed one is said, never waited on.
   assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 60]) }, 59.5, 61.5), true);
   assert.equal(mediaHolds({ ...loading, error: { code: 2 } }, 0, 2), true);
-  assert.equal(mediaHolds({ readyState: 0, error: null, duration: Number.NaN, buffered: null }, 0, 2), false);
+  assert.equal(mediaHolds({ readyState: 0, error: null, duration: Number.NaN, currentTime: 0, buffered: null }, 0, 2), false);
 });
 
 test("a video's card offers the editor to who may change it and a view to a reader", () => {

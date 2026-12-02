@@ -324,6 +324,8 @@ export interface SoundClock {
 
 const HAVE_FUTURE_DATA = 3;
 const HAVE_ENOUGH_DATA = 4;
+/** How far from where a media element stands its ready state still answers for a window (a step of the 4 Hz gate). */
+const READY_STATE_SPAN_S = 0.5;
 
 /** Past this gap a sound is moved to the playhead; under it, it is pulled in by its speed (a seek drops sound). */
 const SOUND_RESEEK_S = 0.5;
@@ -354,6 +356,8 @@ export interface LoadedMedia {
   readyState: number;
   error: unknown;
   duration: number;
+  currentTime: number;
+  seeking?: boolean;
   buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
 }
 
@@ -361,12 +365,15 @@ export interface LoadedMedia {
  * Whether a media element holds its seconds `from` to `to`: loaded in one range (a few hundredths of slack),
  * or able to play through. One that failed holds (it is said on the stage, never waited on); one still being
  * prepared holds nothing, however long it takes: the preview never plays ahead of a sound still loading.
+ * Its ready state speaks only of where it stands: it counts for a window that starts there, never during a seek
+ * or for a window elsewhere (a seek target), which its loaded ranges alone answer.
  */
 export function mediaHolds(media: LoadedMedia, from: number, to: number): boolean {
   if (media.error) return true;
   const end = Number.isFinite(media.duration) && media.duration > 0 ? Math.min(to, media.duration) : to;
   if (end - from <= 0.05) return true;
-  if (media.readyState >= HAVE_ENOUGH_DATA) return true;
+  const here = !media.seeking && Math.abs(media.currentTime - from) <= READY_STATE_SPAN_S;
+  if (here && media.readyState >= HAVE_ENOUGH_DATA) return true;
   const ranges = media.buffered;
   for (let i = 0; ranges && i < ranges.length; i++) {
     if (ranges.start(i) <= from + 0.05 && ranges.end(i) >= end - 0.05) return true;
