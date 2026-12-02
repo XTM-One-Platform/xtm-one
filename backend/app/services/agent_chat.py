@@ -97,6 +97,12 @@ from app.services.budget_policy import (
 from app.services.chat_turn_guard import ApprovalAbandonedError
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
 from app.services.element_scope import agent_run_scope
+from app.services.evaluation.fingerprint import (
+    DEGRADED_BUDGET_CUT,
+    DEGRADED_KEY,
+    DEGRADED_MCP_UNAVAILABLE,
+    DEGRADED_PIPELINE_STEP_FAILED,
+)
 from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
 from app.services.frictions import binding_friction_scope, current_friction_scope
@@ -3068,6 +3074,9 @@ async def run_agent_chat(
     mcp_manager = None
     integ_exec = None
     _trace_closed = False
+    # The transient states this turn answered in, published to an evaluation
+    # (``DEGRADED_KEY``), which never reuses such an answer (#689).
+    _eval_degraded: list[dict[str, Any]] = []
     from app.services.langfuse_tracing import end_trace
 
     def _finish_trace(**kwargs: Any) -> None:
@@ -5962,6 +5971,13 @@ async def run_agent_chat(
             )
             if _mcp_note:
                 system_prompt = insert_before_safety_anchor(system_prompt, _mcp_note)
+            if mcp_manager is None or mcp_manager.failed_servers:
+                _eval_degraded.append(
+                    {
+                        "kind": DEGRADED_MCP_UNAVAILABLE,
+                        "servers": None if mcp_manager is None else mcp_manager.failed_servers,
+                    }
+                )
 
             # Surface servers whose credential is persistently broken (cross-run
             # Redis auth-failure counter at or above threshold) so the agent does
@@ -7310,6 +7326,7 @@ async def run_agent_chat(
                     if transfer_result.get("agent_id")
                     else _eval_answer_started_at,
                     "tool_names": _eval_tool_names,
+                    DEGRADED_KEY: list(_eval_degraded),
                 }
             )
 
@@ -7741,6 +7758,10 @@ async def run_agent_chat(
                 company_automation=company_automation,
             )
 
+        def _pipeline_step_failed(stage: str, tool_ref: object) -> None:
+            tool = tool_ref.get("tool_name", "") if isinstance(tool_ref, dict) else ""
+            _eval_degraded.append({"kind": DEGRADED_PIPELINE_STEP_FAILED, "stage": stage, "tool": tool})
+
         # ── Pipeline: PREPARE stage ──────────────────────────────────
         _prepare_output: str | None = None
         if agent.prepare_tool_ref:
@@ -7795,15 +7816,18 @@ async def run_agent_chat(
                             _prep_tool_name,
                             _prep_result.content,
                         )
+                        _pipeline_step_failed("prepare", agent.prepare_tool_ref)
                 else:
                     logger.warning(
                         "Pipeline PREPARE tool '%s' could not be loaded",
                         _prep_tool_name,
                     )
+                    _pipeline_step_failed("prepare", agent.prepare_tool_ref)
             except Exception as _prep_err:
                 logger.warning(
                     "Pipeline PREPARE failed: %s", format_exception_message(_prep_err), exc_info=True
                 )
+                _pipeline_step_failed("prepare", agent.prepare_tool_ref)
 
         # Replace the user message with the prepare output
         if _prepare_output:
@@ -8800,6 +8824,8 @@ async def run_agent_chat(
             # extracted TTPs (silently) or a 502. A payload the per-run budget cut
             # short is delivered as it came, ending with the budget message:
             # repairing it would re-serialize a partial payload as a complete one.
+            if answer_cut_by_budget(response):
+                _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
             if response.content and not answer_cut_by_budget(response):
                 from app.services.structured_output import (
                     SCHEMA_VIOLATION_STOP_REASON,
@@ -8916,15 +8942,18 @@ async def run_agent_chat(
                                 _fin_tool_name,
                                 _fin_result.content,
                             )
+                            _pipeline_step_failed("finalize", agent.finalize_tool_ref)
                     else:
                         logger.warning(
                             "Pipeline FINALIZE tool '%s' could not be loaded",
                             _fin_tool_name,
                         )
+                        _pipeline_step_failed("finalize", agent.finalize_tool_ref)
                 except Exception as _fin_err:
                     logger.warning(
                         "Pipeline FINALIZE failed: %s", format_exception_message(_fin_err), exc_info=True
                     )
+                    _pipeline_step_failed("finalize", agent.finalize_tool_ref)
 
             # ── Mandatory transfer: evaluate conditions post-loop ─────
             # Nor on a cancelled turn: this copies ``response.content`` into

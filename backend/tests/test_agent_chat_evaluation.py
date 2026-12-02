@@ -2585,3 +2585,77 @@ async def test_an_evaluated_turns_spawns_are_counted_under_a_scope_of_its_own():
     assert first[0]["cap_scope"]
     # Another turn, another scope: tasks a turn left running never count against the next.
     assert second[0]["cap_scope"] != first[0]["cap_scope"]
+
+
+# --- The transient states an evaluated turn answered in (#689) --------
+
+
+def _answering(content: str = "the answer", stop_reason: str = "end_turn"):
+    from app.llm.base import ChatResponse
+
+    async def _loop(**kwargs):
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        return ChatResponse(content=content, model="fake-model", stop_reason=stop_reason)
+
+    return _loop
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_no_degraded_state_records_none():
+    _text, eval_out = await _run_eval_turn(_answering())
+
+    assert eval_out["degraded"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_run_budget_cut_short_is_recorded():
+    from app.tools.agent_loop import BUDGET_EXHAUSTED_STOP_REASON
+
+    _text, eval_out = await _run_eval_turn(_answering("a partial answer", BUDGET_EXHAUSTED_STOP_REASON))
+
+    assert eval_out["degraded"] == [{"kind": "budget_cut"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("manager", "servers"),
+    [
+        pytest.param(
+            SimpleNamespace(
+                failed_servers=["Shodan"],
+                failed_server_durations={},
+                auth_broken_servers=AsyncMock(return_value=[]),
+            ),
+            ["Shodan"],
+            id="one_server_down",
+        ),
+        # The whole MCP loader failed: every server's tools are missing.
+        pytest.param(None, None, id="loader_failed"),
+    ],
+)
+async def test_an_mcp_server_that_could_not_be_reached_is_recorded(manager, servers):
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-1"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=manager)):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "mcp_unavailable", "servers": servers}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["prepare", "finalize"])
+@pytest.mark.parametrize("loaded", [True, False], ids=["tool_failed", "tool_not_loaded"])
+async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded):
+    """The turn goes on without the step, as in chat; the evaluation is told."""
+    agent = _loop_agent()
+    setattr(agent, f"{stage}_tool_ref", {"tool_name": "step_tool"})
+    failing = _pipeline_exec(ToolResult(tool_call_id="s", content="upstream down", is_error=True))
+    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+
+    async def _load(*_args, **_kwargs):
+        return (step_defs, failing) if loaded else None
+
+    with patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_load):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
