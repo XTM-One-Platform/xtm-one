@@ -49,7 +49,7 @@ export function CaseFixTitle({ title, demo }: { title: string; demo?: boolean })
       className="flex min-w-0 max-w-[15rem] min-[1280px]:max-w-[22rem] items-center gap-2"
       data-testid="ctem-case-fix-title"
     >
-      <TruncatedText text={title} className="min-w-0 flex-1 font-medium" />
+      <TruncatedText text={title} className="min-w-0 font-medium" />
       <CaseDemoBadge demo />
     </span>
   );
