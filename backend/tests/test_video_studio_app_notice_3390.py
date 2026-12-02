@@ -10,7 +10,7 @@ script gets the notices' ``data-notice-variant`` selectors in ``hide``.
 from __future__ import annotations
 
 from app.services.browser_profiles.browser import browser_options
-from app.services.browser_profiles.profiles import clean_browser_options
+from app.services.browser_profiles.profiles import clean_browser_options, updated_browser_options
 from app.services.video_studio import app_notices, timeline
 from app.services.video_studio.capture import _page_css
 from app.services.video_studio.quality import ContentFacts, content_findings
@@ -95,6 +95,14 @@ def test_the_profile_option_is_accepted_and_read():
     assert app_notices.hides_notices(browser_options({"hide_app_notices": "true"}))
     assert not app_notices.hides_notices(browser_options({}))
     assert not app_notices.hides_notices(browser_options({"hide_app_notices": ""}))
+
+
+def test_updating_another_option_keeps_hide_app_notices():
+    stored = {"locale": "en-US", "hide_app_notices": "true"}
+    assert updated_browser_options(stored, {"locale": "fr-FR"}) == {"locale": "fr-FR", "hide_app_notices": "true"}
+    assert updated_browser_options(stored, {"hide_app_notices": ""}) == {"locale": "en-US", "hide_app_notices": ""}
+    cleared = clean_browser_options(updated_browser_options(stored, {"hide_app_notices": ""})) or {}
+    assert cleared["locale"] == "en-US" and "hide_app_notices" not in cleared
 
 
 def test_the_page_read_names_the_stable_selectors():

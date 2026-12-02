@@ -76,3 +76,12 @@ def test_dead_air_in_reads_the_gap_outside_motion_and_voice():
     # Busy: the click 0.7-2.1, the voice 2.1-5.0; silent still 0-0.7 and 5.0-10.0.
     assert longest == pytest.approx(5.0) and since == pytest.approx(5.0)
     assert pace.dead_air_in({"time_map": [[0, 0]]}, take, None) == (0.0, 0.0)
+
+
+def test_the_silence_between_narration_cues_is_dead_air():
+    planned = {"time_map": [[0.0, 0.0], [10.0, 10.0]], "cursor": {"samples": []}}
+    take = type("T", (), {"events": []})()
+    # The whole narration span 0-10 s, said in two cues 0-2 and 7-10: 2-7 is silent and still.
+    assert pace.dead_air_in(planned, take, (0.0, 10.0)) == (0.0, 0.0)
+    longest, since = pace.dead_air_in(planned, take, (0.0, 10.0), [(0.0, 2.0), (7.0, 10.0)])
+    assert longest == pytest.approx(5.0) and since == pytest.approx(2.0)

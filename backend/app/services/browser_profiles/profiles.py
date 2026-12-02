@@ -176,6 +176,13 @@ def clean_browser_options(value: dict | None) -> dict | None:
     return {k: v for k, v in options.items() if v}
 
 
+def updated_browser_options(stored: dict | None, given: dict[str, str]) -> dict[str, str]:
+    """*stored* updated by *given*: an option given replaces the stored one (an empty value clears it), every other
+    stored option is kept - changing the locale never drops ``hide_app_notices`` (#3390 review)."""
+    kept = {k: v for k, v in dict(stored or {}).items() if v}
+    return {**kept, **given}
+
+
 #: How many other applications one profile may declare, and how long an application's name may be.
 MAX_APPS = 20
 _APP_NAME_MAX = 200

@@ -43,7 +43,7 @@ from __future__ import annotations
 import copy
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -297,10 +297,16 @@ def still_under(planned: dict, take: Any, spoken: tuple[float, float]) -> tuple[
     return round(still, 2), round(longest, 2), round(since, 2)
 
 
-def dead_air_in(planned: dict, take: Any, spoken: tuple[float, float] | None) -> tuple[float, float]:
+def dead_air_in(
+    planned: dict,
+    take: Any,
+    spoken: tuple[float, float] | None,
+    said: Sequence[tuple[float, float]] | None = None,
+) -> tuple[float, float]:
     """``(longest, from)``: the longest stretch of a planned recording scene whose screen is still - the cursor
     still, the page unchanged - while no narration speaks (*spoken*, in seconds of the scene, ``None``: none), and
-    where it starts."""
+    where it starts. *said*, the scene's placed narration cues in seconds of the scene, replaces *spoken* when
+    given: the silence between two cues is not speech (#3390 review)."""
     from app.services.video_studio.timeline import map_inverse
 
     points = [tuple(point) for point in planned.get("time_map") or []]
@@ -313,8 +319,8 @@ def dead_air_in(planned: dict, take: Any, spoken: tuple[float, float] | None) ->
         if end >= points[0][1] and start <= points[-1][1]
     ]
     busy += cursor_moves((planned.get("cursor") or {}).get("samples") or [])
-    if spoken is not None and spoken[1] > spoken[0]:
-        busy.append((float(spoken[0]), float(spoken[1])))
+    voiced = list(said) if said else ([spoken] if spoken is not None else [])
+    busy += [(float(a), float(b)) for a, b in voiced if b > a]
     longest, since, cursor = 0.0, 0.0, 0.0
     for start, end in _merge(busy):
         gap = min(start, length) - cursor
@@ -328,10 +334,18 @@ def dead_air_in(planned: dict, take: Any, spoken: tuple[float, float] | None) ->
     return round(max(0.0, longest), 2), round(since, 2)
 
 
-def report(document: dict, takes: Mapping[str, Any], narration: Mapping[str, tuple[float, float]], spec: Any) -> PaceReport:
+def report(
+    document: dict,
+    takes: Mapping[str, Any],
+    narration: Mapping[str, tuple[float, float]],
+    spec: Any,
+    cues: Mapping[str, Sequence[Any]] | None = None,
+) -> PaceReport:
     """How the planned *document* reads: each scene's length, and each recording scene's still screen while
     its narration (*narration*: ``scene id -> (start, end)`` in seconds of the video) speaks; *takes* the recordings
-    (``timeline.TakeMedia`` by take id), *spec* the effective spec."""
+    (``timeline.TakeMedia`` by take id), *spec* the effective spec. *cues* (``scene id -> [PlacedCue]``, seconds of
+    the video) gives a scene said in narration cues its spoken intervals, so the dead-air gate reads the silence
+    between cues."""
     by_id = {scene.id: scene for scene in spec.scenes}
     scenes, recordings = [], set()
     words = 0
@@ -351,6 +365,7 @@ def report(document: dict, takes: Mapping[str, Any], narration: Mapping[str, tup
         recordings.add(sid)
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
         still, longest, since = still_under(planned, take, local) if span is not None else (0.0, 0.0, 0.0)
-        dead, dead_from = dead_air_in(planned, take, local if span is not None else None)
+        said = [(float(cue.start) - start, float(cue.end) - start) for cue in (cues or {}).get(sid) or ()]
+        dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said)
         scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since, dead, dead_from))
     return PaceReport(scenes, words, round(spoken_seconds, 2), recordings, longest_scene_bound(spec))

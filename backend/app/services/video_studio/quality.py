@@ -2164,7 +2164,7 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             )
     from app.services.video_studio import pace
 
-    pacing = pace.report(document, facts.takes, facts.narration, spec)
+    pacing = pace.report(document, facts.takes, facts.narration, spec, facts.cued)
     for scene_id, words in pacing.flagged():
         add(scene_id, "pace", "advisory", words)
     # A still picture with no narration over it past 2 s: dead air, blocking (#3390).
@@ -2845,7 +2845,7 @@ async def check_content(
             unchecked = (*unchecked, *(f"forbidden texts on {words}" for words in facts.forbidden.unread))
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
-        said = pace.report(plan.document, facts.takes, facts.narration, spec).summary()
+        said = pace.report(plan.document, facts.takes, facts.narration, spec, facts.cued).summary()
         # A beat_sync video whose music lands nothing on a beat: said at the save, not first by the render - as
         # a finding when it can land none at all, as a note while its AI track is being made. A narration
         # placed with a fallback take, with its fix.

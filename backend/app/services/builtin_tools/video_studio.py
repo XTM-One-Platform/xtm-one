@@ -1152,6 +1152,7 @@ def build_video_studio_tools(
             destination,
             repoint_problem,
             serialize_profile,
+            updated_browser_options,
         )
 
         async with async_session() as session:
@@ -1171,9 +1172,10 @@ def build_video_studio_tools(
                 k: v for k, v in (("color_scheme", color_scheme), ("locale", locale), ("timezone", timezone)) if v
             }
             if hide_app_notices is not None:
-                # Kept with the profile's other options; false clears it (``app_notices.HIDE_OPTION``, #3390).
-                kept = {k: v for k, v in dict(profile.browser_options or {}).items() if v} if profile else {}
-                options = {**kept, **options, "hide_app_notices": "true" if hide_app_notices else ""}
+                # False clears it (``app_notices.HIDE_OPTION``, #3390).
+                options["hide_app_notices"] = "true" if hide_app_notices else ""
+            if options and profile is not None:
+                options = updated_browser_options(profile.browser_options, options)
             try:
                 fields = clean_fields(
                     name=name or (profile.name if profile else ""),
