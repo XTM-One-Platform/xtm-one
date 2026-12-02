@@ -22879,5 +22879,9 @@
   "This run has no value for this metric: none of the entries its scores count measured it.": "Esta ejecución no tiene valor para esta métrica: ninguna de las entradas que cuentan sus puntuaciones la midió.",
   "Failed to save the columns": "No se pudieron guardar las columnas",
   "The columns are the same for everyone who opens this evaluation.": "Las columnas son las mismas para todos los que abren esta evaluación.",
-  "Only the people who can edit this evaluation choose its columns.": "Solo las personas que pueden editar esta evaluación eligen sus columnas."
+  "Only the people who can edit this evaluation choose its columns.": "Solo las personas que pueden editar esta evaluación eligen sus columnas.",
+  "Demo (case badge)": "Demo",
+  "Show demo cases": "Mostrar casos de demostración",
+  "Demo copies are outside the loop and in no count": "Las copias de demostración están fuera del ciclo y de todo recuento",
+  "Show demo cases: {state}": "Mostrar casos de demostración: {state}"
 }
