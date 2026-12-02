@@ -161,10 +161,35 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
     assert published == [str(live)]
 
 
+async def test_the_work_item_case_block_hides_a_demo_case_from_non_administrators(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aikido on #3477: a work item linked to a demo case carries its case block for administrators alone."""
+    from types import SimpleNamespace
+
+    import app.api.v1.ctem_cases as api
+    import app.core.database as database
+    from app.services import work_item_ctem_case as item_case
+
+    staged = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[None]:
+        yield None
+
+    async def visible_case(*_args: Any, **_kwargs: Any) -> Any:
+        return (staged, [], []), {"id": str(staged.id)}
+
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(api, "visible_case", visible_case)
+    member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, ctem_vertical=None)
+    admin = SimpleNamespace(id=uuid.uuid4(), is_admin=True, ctem_vertical=None)
+    assert await item_case._visible(staged.id, member) is None
+    assert await item_case._visible(staged.id, admin) == {"id": str(staged.id)}
+
+
 def test_a_demo_case_queues_no_live_frame() -> None:
     """Aikido on #3477: a demo case's frame never reaches the activity channels of every active user."""
-    from datetime import UTC, datetime
-
     from app.services import ctem_case_loop as loop
 
     live = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=False, state="open")
