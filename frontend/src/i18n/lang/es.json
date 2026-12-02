@@ -22874,5 +22874,9 @@
   "Remaining": "Restante",
   "Rollback sent to the runner; automatic updates are off for it": "Reversión enviada al runner; sus actualizaciones automáticas están desactivadas",
   "A copy of the job was sent to the runner": "Se envió una copia del trabajo al runner",
-  "Name, base model, dataset and runner are required": "El nombre, el modelo base, el conjunto de datos y el runner son obligatorios"
+  "Name, base model, dataset and runner are required": "El nombre, el modelo base, el conjunto de datos y el runner son obligatorios",
+  "Demo (case badge)": "Demo",
+  "Show demo cases": "Mostrar casos de demostración",
+  "Demo copies are outside the loop and in no count": "Las copias de demostración están fuera del ciclo y de todo recuento",
+  "Show demo cases: {state}": "Mostrar casos de demostración: {state}"
 }

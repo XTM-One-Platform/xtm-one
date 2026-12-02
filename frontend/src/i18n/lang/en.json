@@ -22874,5 +22874,9 @@
   "Remaining": "Remaining",
   "Rollback sent to the runner; automatic updates are off for it": "Rollback sent to the runner; automatic updates are off for it",
   "A copy of the job was sent to the runner": "A copy of the job was sent to the runner",
-  "Name, base model, dataset and runner are required": "Name, base model, dataset and runner are required"
+  "Name, base model, dataset and runner are required": "Name, base model, dataset and runner are required",
+  "Demo (case badge)": "Demo",
+  "Show demo cases": "Show demo cases",
+  "Demo copies are outside the loop and in no count": "Demo copies are outside the loop and in no count",
+  "Show demo cases: {state}": "Show demo cases: {state}"
 }
