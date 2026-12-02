@@ -42,8 +42,9 @@ def _has_table(conn, name: str) -> bool:
     )
 
 
-def _uuid(name: str, **kwargs) -> sa.Column:
-    return sa.Column(name, postgresql.UUID(as_uuid=True), **kwargs)
+def _uuid(name: str, *args, **kwargs) -> sa.Column:
+    """A UUID column; *args* carries its constraints, such as a ``ForeignKey``."""
+    return sa.Column(name, postgresql.UUID(as_uuid=True), *args, **kwargs)
 
 
 def _ts(name: str, **kwargs) -> sa.Column:
