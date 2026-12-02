@@ -257,6 +257,55 @@ def _unresolved(document: dict) -> Counter:
     return counts
 
 
+#: How the description names a kind of span left out.
+_DROPPED = {"<unlabelled>": "unlabelled span(s)", "url-without-link": "url span(s) holding no link"}
+
+
+def description(entries: list[dict], left_out: Counter, unresolved: Counter) -> str:
+    """The dataset's description: its source, its license, and every way the reference
+    departs from the published annotations, with this build's counts."""
+    bundles = [json.loads(e["expected_answer"])["objects"] for e in entries]
+    relationships = sum(1 for objects in bundles for o in objects if o["type"] == "relationship")
+    objects = sum(len(o) for o in bundles) - relationships
+    dropped = {k.split(":", 1)[1]: n for k, n in left_out.items() if k.startswith("entity:")}
+    dropped_relations = sum(n for k, n in left_out.items() if k.startswith("relation:"))
+    unnamed = sorted(k.split(":", 1)[1] for k in left_out if k.startswith("country-not-in-opencti:"))
+    lines = [
+        f"STIXnet (Marchiori et al., ARES 2023): {len(entries)} reports, one per MITRE ATT&CK group, "
+        f"manually annotated in LabelStudio ({SOURCE}). Each entry attaches the report as text; its "
+        f"expected answer is a STIX 2.1 bundle built from the annotations ({objects} objects, "
+        f"{relationships} relationships in all).",
+        "",
+        "License: the STIXnet repository states none. Internal evaluation only; do not redistribute.",
+        "",
+        "How the annotations were converted (scripts/stix_benchmark_stixnet.py):",
+        "- Mentions are merged: one object per annotated entity (same type and folded name), whatever "
+        "the number of its spans; a link annotated on several mentions is one relationship.",
+        "- Relationships go through the STIX extraction's relationship matrix, as for the other research "
+        "datasets (doccano_to_stix).",
+        "- Locations are typed region (OpenCTI's regions, the STIX region vocabulary, a continent) or "
+        "country, and named as OpenCTI's geography names them: \"Russia\" and \"Russian\" become "
+        "\"Russian Federation\", \"US\" becomes \"United States of America\", a demonym the country it names.",
+        "- Identities are typed sector when OpenCTI's sectors name them or they are written in lower case "
+        "(\"healthcare\", \"universities\"), else organization.",
+        "- Passive relations are read the active way (used-by and used-in become uses, targeted-by becomes "
+        "targets), a relation annotated right-to-left is read from its target, deliver becomes delivers, "
+        "have becomes has.",
+        "- intrusion-set and threat-actor are both intrusion sets; a vulnerability is a CVE when it is one; "
+        "sha256s become files by SHA-256, file_paths files by name; a url span holding several links is "
+        "one url per link.",
+        "- Left out: " + ", ".join(f"{n} {_DROPPED.get(label, label + ' span(s)')}" for label, n in sorted(dropped.items()))
+        + f", and the {dropped_relations} relation(s) that pointed to them."
+        + (f" Not named as a country by OpenCTI, hence left out: {', '.join(unnamed)}." if unnamed else ""),
+        f"- Kept as annotated although outside the relationship matrix: {sum(unresolved.values())} of "
+        f"{relationships} relationships (e.g. tool delivers malware); an extraction under the ontology "
+        "cannot produce them, which caps relationship recall.",
+        "- The annotations are not corrected otherwise: some software (Windows, Microsoft Office) is "
+        "annotated as an identity and kept as an organization.",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("annotations", type=Path, help="STIXnet Dataset/Annotations.json")
@@ -294,12 +343,7 @@ def main() -> None:
     manifest = {
         "format": "filigran-dataset-v1", "version": 2,
         "dataset": {"name": f"STIX extraction - STIXnet ({len(entries)} ATT&CK group reports)", "family": "STIX_BUNDLE",
-                    "description": (
-                        f"STIXnet (Marchiori et al., ARES 2023), manual LabelStudio annotations ({SOURCE}). "
-                        "The repository states no license: internal evaluation only, do not redistribute. "
-                        "Reference: one object per annotated entity, relationships through the extraction's "
-                        "relationship matrix; locations typed country or region and identities sector or "
-                        "organization by name (scripts/stix_benchmark_stixnet.py).")},
+                    "description": description(entries, left_out, unresolved)},
         "entries": entries, "files": files,
     }
     buffer = io.BytesIO()
