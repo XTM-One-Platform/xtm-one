@@ -37,7 +37,7 @@ async def test_get_ctem_case_serves_the_case_page(monkeypatch: pytest.MonkeyPatc
     async def _places(_db: Any, _ids: Any) -> dict[str, Any]:
         return {}
 
-    async def _decisions(_case_id: str, *, user_id: str, state: str | None = None) -> list[dict[str, Any]]:
+    async def _decisions(_case_id: str, *, user_id: str, **_kwargs: Any) -> list[dict[str, Any]]:
         return []
 
     async def _scopes(_db: Any, _case: Any, _rendered: Any) -> None:

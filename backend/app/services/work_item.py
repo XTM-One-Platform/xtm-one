@@ -2355,6 +2355,10 @@ async def create_work_item(
 
         written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # A CTEM decision records the fixed version of its case it is filed for (#3484).
+        from app.services.ctem_decision_retarget import with_filed_for_version
+
+        payload = await with_filed_for_version(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262).
         structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
         ask_warnings += composed_warnings
