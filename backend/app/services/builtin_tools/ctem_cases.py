@@ -50,6 +50,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "bulk_update_ctem_cases",
     "merge_ctem_cases",
     "delete_ctem_cases",
+    "clone_ctem_case",
     "record_ctem_case_detection_gap",
 )
 _SOURCE = "builtin:ctem_cases"
@@ -1649,6 +1650,44 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case delete failed", exc_info=True)
             return "Error: the cases could not be deleted right now. Say so; nothing was changed."
 
+    async def _clone(case_id: str = "", demo: bool = True, title: str = "") -> str:
+        """#3475: a demo copy of a case as the acting administrator; the source is not changed."""
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services import ctem_case_demo
+        from app.services import ctem_cases_store as store
+
+        wanted = _uuid(case_id)
+        if wanted is None:
+            return "case_id must be an id list_ctem_cases answers."
+        if not demo:
+            return "Only a demo copy exists: pass demo true."
+        try:
+            async with async_session() as db:
+                user = await db.get(User, scope) if scope else None
+                if user is None or not getattr(user, "is_admin", False):
+                    return "Refused: cloning a CTEM case needs an administrator as the acting person."
+                org_id, _vertical = await _context(db)
+                if org_id is None:
+                    return "No organization is set up yet: there are no cases."
+                found = await store.get_case(db, wanted, organization_id=org_id)
+                if found is None:
+                    return f"No case {case_id}."
+                clone = await ctem_case_demo.clone_case(db, found[0], actor=str(agent_id or user.id), title=title)
+                await db.commit()
+                return _dump(
+                    {
+                        "id": str(clone.id),
+                        "source_id": str(wanted),
+                        "demo": True,
+                        "state": clone.state,
+                        "title": clone.title,
+                    }
+                )
+        except Exception:
+            logger.warning("CTEM case clone failed", exc_info=True)
+            return "Error: the case could not be cloned right now. Say so; nothing was changed."
+
     async def _detection_gap(
         action: str = "propose",
         case_id: str = "",
@@ -1889,6 +1928,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     executor.register("bulk_update_ctem_cases", _bulk_update)
     executor.register("merge_ctem_cases", _merge)
     executor.register("delete_ctem_cases", _delete)
+    executor.register("clone_ctem_case", _clone)
     executor.register("list_ctem_cases", _list)
     executor.register("get_ctem_case", _get)
     executor.register("create_ctem_case", _create)
@@ -2290,6 +2330,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "dry_run": {"type": "boolean"},
                 },
                 "required": [],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="clone_ctem_case",
+            description=(
+                "Admin: demo copy of a CTEM case (any state) with members and history; source unchanged. "
+                "Outside the loop: no event, ticket, SLA; gate answers only recorded; delete frees no signal."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string"},
+                    "demo": {"type": "boolean"},
+                    "title": {"type": "string"},
+                },
+                "required": ["case_id"],
             },
             source=_SOURCE,
         ),

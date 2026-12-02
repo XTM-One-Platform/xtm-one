@@ -1377,7 +1377,8 @@ async def sync_cases(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.organization_id == row.organization_id)
+                # A demo case never opens or syncs an external ticket (#3475).
+                .where(CtemCase.organization_id == row.organization_id, CtemCase.demo.is_(False))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SYNC_BATCH)
             )
@@ -1779,7 +1780,8 @@ async def apply_inbound_status(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.organization_id == row.organization_id)
+                # A demo case never opens or syncs an external ticket (#3475).
+                .where(CtemCase.organization_id == row.organization_id, CtemCase.demo.is_(False))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SYNC_BATCH)
             )

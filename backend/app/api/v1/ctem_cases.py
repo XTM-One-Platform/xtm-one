@@ -241,6 +241,7 @@ async def list_ctem_cases(
     signal_type: list[str] | None = Query(default=None, max_length=len(TRIGGER_PATHS) + 1),
     limit: int = Query(default=50, ge=1, le=store.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
+    include_demo: bool = Query(default=False),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -252,7 +253,8 @@ async def list_ctem_cases(
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
     those trigger paths; ``none`` keeps the cases with no such signal (split, legacy; #2556).
-    The ``Server-Timing`` header names the time of each phase (#1986).
+    ``include_demo`` adds the demo copies (#3475), hidden from the list, the board and the counts
+    otherwise. The ``Server-Timing`` header names the time of each phase (#1986).
     """
     _require_xtm_one()
     signal_types = _signal_type_filter(signal_type)
@@ -277,7 +279,7 @@ async def list_ctem_cases(
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
     async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
+        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical, include_demo=include_demo)
     view = await list_view(db, str(user.id), vertical)
     # A case deleted between the case read and the view read is gone, never hidden (#2113).
     async with view_of.timed("gone"):
@@ -973,6 +975,34 @@ async def delete_ctem_case(
     if not cases:
         raise HTTPException(status_code=404, detail="Case not found")
     return await _delete(db, admin, cases, reason, dry_run)
+
+
+class CaseClone(BaseModel):
+    """A demo copy of a case (#3475): ``demo`` must be true, ``title`` optional."""
+
+    demo: bool = True
+    title: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/{case_id}/clone")
+async def clone_ctem_case(
+    case_id: uuid.UUID,
+    body: CaseClone,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Copy one case into a demo case, administrators only (#3475); the source is not changed."""
+    _require_xtm_one()
+    from app.services import ctem_case_demo
+
+    if not body.demo:
+        raise HTTPException(status_code=422, detail="Only a demo copy exists: demo must be true")
+    found = await store.get_case(db, case_id, organization_id=await _organization_id(db))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    clone = await ctem_case_demo.clone_case(db, found[0], actor=str(admin.id), title=body.title)
+    await db.commit()
+    return {"id": str(clone.id), "source_id": str(case_id), "demo": True, "state": clone.state, "title": clone.title}
 
 
 @router.patch("/{case_id}")

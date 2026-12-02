@@ -1,0 +1,268 @@
+"""Demo copies of CTEM cases (#3475): clone with history, outside the loop, delete without side effects."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
+from app.models.organization import Organization
+from app.models.user import User
+from app.models.work_item import WorkItem
+from app.services import ctem_case_delete as case_delete
+from app.services import ctem_case_demo as demo
+from app.services import ctem_case_run_start as run_start
+from app.services import ctem_cases_store as store
+from tests.scratch_database import ALL_TABLES, scratch_database
+
+NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+KEY = "upgrade:apache/tomcat@9.0.98"
+
+
+# -- pure ------------------------------------------------------------------------------------------
+
+
+def test_the_gate_of_a_key_is_its_head_without_the_case_id():
+    case_id = uuid.uuid4()
+    assert demo.gate_of_key(f"ctem:f1:case-mobilize:{case_id}") == "ctem:f1:case-mobilize"
+    assert demo.case_ids_in(f"ctem:f2:mobilize:{case_id}") == [case_id]
+    assert demo.case_ids_in(None) == []
+
+
+def test_a_clone_copies_every_loop_column_but_its_own_ids():
+    names = {c.name for c in CtemCase.__table__.columns}
+    assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "created_at", "updated_at"}
+
+
+async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.MonkeyPatch):
+    from app.services import ctem_case_loop as loop
+
+    live, staged = uuid.uuid4(), uuid.uuid4()
+
+    async def demo_ids(_db: Any, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        return {staged} & set(ids)
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[None]:
+        yield None
+
+    published: list[str] = []
+
+    async def publish(name: str, data: dict[str, Any], event_id: str) -> bool:
+        published.append(data["case_id"])
+        return True
+
+    async def stamp(_items: Any) -> None:
+        return None
+
+    import app.core.database as database
+    import app.services.ctem_case_routing as routing
+    import app.services.platform_events as platform_events
+
+    monkeypatch.setattr(demo, "demo_ids", demo_ids)
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(platform_events, "publish", publish)
+    monkeypatch.setattr(routing, "stamp_owners", stamp)
+    pending = loop.PendingEvents()
+    pending.add(loop.CASE_OPENED, {"case_id": str(live), "object_type": "ctem_case"}, "a")
+    pending.add(loop.CASE_OPENED, {"case_id": str(staged), "object_type": "ctem_case"}, "b")
+    assert await loop.publish_pending(pending) == 1
+    assert published == [str(live)]
+
+
+# -- PostgreSQL ------------------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _database() -> AsyncIterator[async_sessionmaker]:
+    async with scratch_database("ctemcasedemo", tables=ALL_TABLES, extensions=("vector",)) as db:
+        yield db.sessions
+
+
+async def _world(session) -> dict[str, Any]:
+    org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+    admin = User(
+        id=uuid.uuid4(), email=f"a-{uuid.uuid4().hex[:8]}@test.local", full_name="A", hashed_password="x", role="admin"
+    )
+    session.add_all([org, admin])
+    await session.flush()
+    resolved = CtemCase(
+        organization_id=org.id,
+        vertical="cyber",
+        title="Upgrade Windows",
+        remediation_kind="upgrade",
+        keys=["upgrade:microsoft/windows@latest"],
+        pinned_issues=[],
+        state="resolved",
+        state_since=NOW,
+        resolution_kind="fixed",
+        validations=[{"provider": "openaev", "ref": "sim-1", "result": "passed"}],
+    )
+    open_case = CtemCase(
+        organization_id=org.id,
+        vertical="cyber",
+        title="Upgrade Tomcat",
+        remediation_kind="upgrade",
+        keys=[KEY],
+        pinned_issues=[],
+        state="waiting_decision",
+        state_since=NOW,
+        severity="P1",
+        sla_due_at=NOW - timedelta(hours=1),
+    )
+    session.add_all([resolved, open_case])
+    await session.flush()
+    session.add_all(
+        [
+            CtemCaseIssue(case_id=resolved.id, source="opencti", external_id="vuln--1", open=False),
+            CtemCaseIssue(case_id=open_case.id, source="signal", external_id="s-1", open=True),
+            CtemCaseEvent(case_id=resolved.id, at=NOW, actor="system", kind="created", to_value="k"),
+            CtemCaseEvent(
+                case_id=resolved.id, at=NOW + timedelta(minutes=1), actor="system", kind="state", to_value="resolved"
+            ),
+            CtemCaseEvent(
+                case_id=open_case.id, at=NOW, actor="system", kind="created", to_value=KEY, reason="signal s-1"
+            ),
+        ]
+    )
+    signal = CtemSignal(
+        organization_id=org.id,
+        trigger_path="new_vulnerability",
+        lens="inside",
+        source_provider="opencti",
+        subject_kind="software",
+        subject_ref="cpe:/a:apache:tomcat",
+        dedupe_key=f"d-{uuid.uuid4().hex[:8]}",
+        state="case_opened",
+        case_id=open_case.id,
+        recorded_via="listener",
+        recorded_by="system",
+    )
+    session.add(signal)
+    await session.commit()
+    return {"org": org.id, "admin": admin, "resolved": resolved.id, "open": open_case.id, "signal": signal.id}
+
+
+async def _history(session, case_id: uuid.UUID) -> list[tuple[str, str | None]]:
+    rows = await session.execute(
+        select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id).order_by(CtemCaseEvent.at)
+    )
+    return [(r.kind, r.to_value) for r in rows.scalars()]
+
+
+@pytest.mark.integration
+async def test_a_clone_of_a_resolved_and_an_open_case_copies_history_and_leaves_the_sources():
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        before = {cid: await _history(session, world[cid]) for cid in ("resolved", "open")}
+        clones = {}
+        for cid in ("resolved", "open"):
+            source = await session.get(CtemCase, world[cid])
+            clones[cid] = (await demo.clone_case(session, source, actor="admin", now=NOW + timedelta(hours=1))).id
+        await session.commit()
+        session.expire_all()
+        for cid in ("resolved", "open"):
+            source = await session.get(CtemCase, world[cid])
+            clone = await session.get(CtemCase, clones[cid])
+            assert clone.demo is True and source.demo is False
+            assert clone.state == source.state and clone.keys == source.keys and clone.title == source.title
+            copied = await _history(session, clone.id)
+            assert copied[: len(before[cid])] == before[cid]
+            assert copied[-1][0] == "note"
+            assert await _history(session, world[cid]) == before[cid]  # source history unchanged
+            members = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == clone.id))).scalars()
+            source_members = (
+                await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == world[cid]))
+            ).scalars()
+            assert sorted((m.source, m.external_id, m.open) for m in members) == sorted(
+                (m.source, m.external_id, m.open) for m in source_members
+            )
+        assert (await session.get(CtemSignal, world["signal"])).case_id == world["open"]
+
+
+@pytest.mark.integration
+async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked():
+    from app.services import ctem_case_loop as loop
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        clone = await demo.clone_case(session, await session.get(CtemCase, world["open"]), actor="admin", now=NOW)
+        await session.commit()
+        default = {c.id for c, _ in await store.list_cases(session, organization_id=world["org"], vertical="cyber")}
+        shown = {
+            c.id
+            for c, _ in await store.list_cases(
+                session, organization_id=world["org"], vertical="cyber", include_demo=True
+            )
+        }
+        assert clone.id not in default and clone.id in shown
+        assert clone.id not in {c.id for c in await loop._open_cases(session, world["org"], "cyber")}
+        verdict = await run_start.case_start(session, clone.id)
+        assert verdict.proceed is False and verdict.error == run_start.CASE_DEMO
+        kept = await run_start.events_start(session, [{"object_type": "ctem_case", "object_id": str(clone.id)}])
+        assert kept.events == [] and kept.changed is True
+
+
+@pytest.mark.integration
+async def test_a_gate_answer_on_a_demo_case_is_recorded_on_its_history_alone():
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        clone = await demo.clone_case(session, await session.get(CtemCase, world["open"]), actor="admin", now=NOW)
+        await session.commit()
+        key = f"ctem:f1:case-mobilize:{clone.id}"
+        found = await demo.demo_case_of_key(session, key)
+        assert found is not None and found.id == clone.id
+        assert await demo.demo_case_of_key(session, f"ctem:f1:case-mobilize:{world['open']}") is None
+        state = clone.state
+        demo.record_demo_answer(session, found, correlation_key=key, said="[A] Mobilize", by="sam", now=NOW)
+        await session.commit()
+        session.expire_all()
+        history = await _history(session, clone.id)
+        assert history[-1] == ("gate", "answered")
+        assert (await session.get(CtemCase, clone.id)).state == state
+
+
+@pytest.mark.integration
+async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work(monkeypatch: pytest.MonkeyPatch):
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        source = await session.get(CtemCase, world["resolved"])
+        clone = await demo.clone_case(session, source, actor="admin", now=NOW)
+        session.add_all(
+            [
+                WorkItem(
+                    user_id=world["admin"].id,
+                    title="src",
+                    correlation_key="openaev:retest",
+                    payload={"simulation_id": "sim-1"},
+                    status="open",
+                ),
+                WorkItem(
+                    user_id=world["admin"].id,
+                    title="demo",
+                    correlation_key=f"ctem:f1:case-mobilize:{clone.id}",
+                    status="blocked",
+                ),
+            ]
+        )
+        await session.commit()
+        cases, _ = await case_delete.select_cases(session, organization_id=world["org"], case_ids=[clone.id])
+        result = await case_delete.delete_cases(session, cases, actor=world["admin"], dry_run=False, now=NOW)
+        await session.commit()
+        assert result["released_signals"] == []
+        assert result["cases"][0]["signals"] == []
+        session.expire_all()
+        assert await session.get(CtemCase, clone.id) is None
+        assert await session.get(CtemCase, world["resolved"]) is not None
+        assert (await session.get(CtemSignal, world["signal"])).state == "case_opened"
+        items = {i.title: i.status for i in (await session.execute(select(WorkItem))).scalars()}
+        assert items == {"src": "open", "demo": "cancelled"}

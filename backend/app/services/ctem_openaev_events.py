@@ -297,7 +297,7 @@ async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(WAITING_STATES))
+                .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SCAN_LIMIT)
             )

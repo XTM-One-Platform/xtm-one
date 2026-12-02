@@ -22735,5 +22735,8 @@
   "Classify only": "Classify only",
   "UTC time: {time}": "UTC time: {time}",
   "Shown in {zone} ({offset}), the time zone of your profile": "Shown in {zone} ({offset}), the time zone of your profile",
-  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile"
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile",
+  "Show demo cases": "Show demo cases",
+  "Demo copies are outside the loop and in no count": "Demo copies are outside the loop and in no count",
+  "Show demo cases: {state}": "Show demo cases: {state}"
 }

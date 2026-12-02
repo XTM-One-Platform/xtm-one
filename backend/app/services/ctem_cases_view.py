@@ -1392,6 +1392,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "details_unavailable": unavailable,
         # The loop (#857): ids, enums, dates and references only, the same for every viewer.
         "trigger_path": case.trigger_path,
+        # A demo copy (#3475): listed only under the "Show demo cases" filter, outside the loop.
+        "demo": bool(getattr(case, "demo", False)),
         "severity": case.severity,
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,

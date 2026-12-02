@@ -115,6 +115,8 @@ export interface CtemCaseSummary {
   opened_by?: CtemCaseOpenedBy;
   /** The trigger paths of the signals behind the case this reader sees, [] for none (#2556): the Signal type filter. */
   signal_types?: string[];
+  /** A demo copy (#3475): listed only under the "Show demo cases" filter, outside the loop. */
+  demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
@@ -768,10 +770,14 @@ export function useCtemCases(options?: {
    * Merge dialog (#1986), never on open; a list already in the cache shows at once.
    */
   enabled?: boolean;
+  /** Administrators' "Show demo cases" filter (#3475): the demo copies join the list. */
+  includeDemo?: boolean;
 }) {
+  const includeDemo = options?.includeDemo === true;
   return useQuery<CtemCaseList>({
-    queryKey: CTEM_CASE_LIST_KEY,
-    queryFn: () => readAllCtemCases(),
+    // The default list keeps its key (other pages read it from the cache); the demo list has its own.
+    queryKey: includeDemo ? [...CTEM_CASE_LIST_KEY, "demo"] : CTEM_CASE_LIST_KEY,
+    queryFn: () => readAllCtemCases(includeDemo ? "include_demo=true" : ""),
     enabled: options?.enabled ?? true,
     retry: ctemCasesRetry,
     refetchInterval: (query) => ctemCasesPollInterval(query.state.status, query.state.error),

@@ -1504,6 +1504,16 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 - **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
 - **Visibility.** A cycle longer than `CYCLE_WARNING_SECONDS` logs one warning naming its slowest pass; the scheduler tick marks each of its remaining steps (`3a-quater ...`), so its overrun warning names the step that ran long.
 
+### Demo cases (#3475)
+
+A demo case is a copy of a case staged for a recorded walkthrough of the decision flow, outside the loop. Column `ctem_cases.demo` (boolean, default false; migration `y3475ctemdemo1`). Code: `services/ctem_case_demo.py`.
+
+- **Clone.** `clone_ctem_case(case_id, demo=true, title?)` (agent tool) and `POST /ctem-cases/{id}/clone` (body `{demo: true, title?}`), administrators only. The clone takes every loop column of the source (`COPIED_COLUMNS`: state, owner, SLA, tickets, validations, evidence fields, keys), a copy of its members (same `source:external_id` and open flag, by reference: the source issues and signals are untouched) and its whole history (events copied with their times), then one `note` naming the source. Any state, a resolved case included. The source case is never written.
+- **Outside the loop.** Every loop read skips `demo` (open cases for a signal, the control-decay roll-up, the SLA sweep, the stall sweep, the catch-up announce, the owner routing, the routing scan, the ticket sync, the OpenAEV result match, the asset retire pass, the acceptance expiry, the validation ref lookup) and so does the recompute scope (`ctem_cases_store._scope_cases`): a source read never moves a demo case. `ctem_case_loop.publish_pending` drops every `ctem_case.*` event of a demo case (`drop_demo_events`), and `ctem_case_run_start` skips a run about one (`case_demo`).
+- **Hidden.** `GET /ctem-cases` and the counts leave the demo cases out; `include_demo=true` adds them (row field `demo`). The Cases page shows them under the administrators' **Show demo cases** toolbar switch (`?c_demo=1`).
+- **Gate answers recorded only.** A `ctem:` gate item may be filed on a demo case. `work_item.answer_work_item` records its answer on the case history (one `gate` event, to `answered`, the option as evidence) and ends the item `done`: no owner run is dispatched, the case status does not move, no ticket, no event, no loop step.
+- **Delete without side effects.** Deleting a demo case cascades its rows and cancels the items and timers whose key or `ctem_case_id` names it (never by the copied simulation ids, which name the source's items); it releases no signal to the scope gate and turns off no threat-package coverage: both belong to the source.
+
 ## 10. Slices
 
 | Slice | Content | Gate |
