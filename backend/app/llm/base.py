@@ -31,7 +31,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
 from app.core.utils import format_exception_message
-from app.llm.decisions import ChoiceDecision, DecisionsNotSupportedError, decide_choice
+from app.llm.decisions import (
+    ChoiceDecision,
+    DecisionQuestion,
+    DecisionResult,
+    DecisionsNotSupportedError,
+    DecisionState,
+    decide,
+    decide_choice,
+)
 from app.llm.model_limits import known_context_window
 from app.tools.base import ToolCall, ToolDefinition
 
@@ -2685,6 +2693,31 @@ class BaseLLMProvider(ABC):
             state=state,
             instructions=instructions,
             choices=choices,
+            headers=await self._decision_headers(model),
+        )
+
+    async def decide(
+        self,
+        *,
+        model: str,
+        state: DecisionState,
+        questions: list[DecisionQuestion],
+    ) -> DecisionResult:
+        """Ask a decision model (CLM) typed *questions* about *state*, in one call.
+
+        Same client, format and headers as :meth:`decide_choice`.
+        """
+        client = getattr(self, "client", None)
+        if self.decisions_api is None or client is None:
+            raise DecisionsNotSupportedError(
+                f"The {self.provider_name} provider does not serve decision models."
+            )
+        return await decide(
+            client,
+            self.decisions_api,
+            model=model,
+            state=state,
+            questions=questions,
             headers=await self._decision_headers(model),
         )
 

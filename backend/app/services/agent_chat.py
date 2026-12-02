@@ -5211,6 +5211,13 @@ async def run_agent_chat(
             )
             composite.add_tools(sx_defs, sx_exec)
 
+        # --- Decision model questions (built-in, opt-in) ---
+        if "decision" in agent_builtin_tool_ids:
+            from app.services.builtin_tools import build_decide_tool
+
+            dc_defs, dc_exec = build_decide_tool(user_id)
+            composite.add_tools(dc_defs, dc_exec)
+
         # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
         # Deliberately not in ``builtin_tool_ids``: the catalog in the system
         # prompt tells the model to call ``load_skill``, so a user who forgot to
