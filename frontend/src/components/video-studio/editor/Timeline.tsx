@@ -691,7 +691,7 @@ export function Timeline({
                       line.state === "failed"
                         ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
                         : late
-                          ? `${t_i18n("Said {seconds} s after its step", { seconds: chip.overrun.toFixed(1) })} ${chip.text}`
+                          ? t_i18n("Said {seconds} s after its step: {text}", { seconds: chip.overrun.toFixed(1), text: chip.text })
                           : line.state === "speaking"
                             ? `${t_i18n("Being spoken...")} ${chip.text}`
                             : chip.text

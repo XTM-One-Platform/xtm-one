@@ -168,7 +168,7 @@ describe("Timeline narration lane", () => {
     expect(px(second.style.left)).toBeGreaterThan(px(first.style.left));
     expect(first.getAttribute("data-overrun")).toBeNull();
     expect(second.getAttribute("data-overrun")).toBe("true");
-    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step Pick the case.");
+    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step: Pick the case.");
   });
 });
 
