@@ -104,7 +104,7 @@ def takes_marker_of(render_id: str) -> str:
     return f"{prefix_of(render_id)}{TAKES_FILE}"
 
 
-async def pin_takes(render_id: str, revision: int, takes: dict[str, dict]) -> None:
+async def pin_takes(render_id: str, revision: int, takes: dict[str, dict[str, Any]]) -> None:
     """Pin the narration *takes* the first attempt of a whole render placed (``voice_recheck.takes_of``), for its
     *revision*: an attempt on another worker places the same takes (:func:`pinned_takes`), so its narrations last as
     long, its scene times do not move and its stored segments keep their digest (#3452). Best effort: a take not
@@ -122,7 +122,7 @@ async def pin_takes(render_id: str, revision: int, takes: dict[str, dict]) -> No
         logger.info("Video render %s: its narration takes not pinned: %s", render_id, format_exception_message(exc))
 
 
-async def pinned_takes(render_id: str, revision: int) -> dict[str, dict] | None:
+async def pinned_takes(render_id: str, revision: int) -> dict[str, dict[str, Any]] | None:
     """``scene id -> take`` an earlier attempt of the render pinned for the same *revision* (:func:`pin_takes`);
     ``None`` when none is pinned, it is unread or of another revision."""
     pinned = await _read_json(takes_marker_of(render_id))

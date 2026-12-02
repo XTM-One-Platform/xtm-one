@@ -1669,7 +1669,7 @@ async def _gather_media(
     lines: list[voice.Line] | None = None,
     origin: str | None = None,
     keep: dict[str, dict] | None = None,
-    pinned: dict[str, dict] | None = None,
+    pinned: dict[str, dict[str, Any]] | None = None,
 ) -> _Media:
     """Download, render and speak what the spec references, with no database session open.
 
@@ -1887,7 +1887,15 @@ async def _gather_media(
     return media
 
 
-def _pinned_take(pinned: dict[str, dict] | None, scene_id: str, digests: dict[str, str]) -> dict | None:
+def _pinnable(spoken: list[Any]) -> list[Any]:
+    """The narrations a relaunch may place again as pinned: those whose check passed in the video's own voice. One
+    that failed or fell back to another voice is spoken again, so the quality gate judges it as on the first attempt."""
+    return [s for s in spoken if s.status == voice_check.PASSED and not s.fallback and s.voice_change is None]
+
+
+def _pinned_take(
+    pinned: dict[str, dict[str, Any]] | None, scene_id: str, digests: dict[str, str]
+) -> dict[str, Any] | None:
     """The take *pinned* for *scene_id* while it was spoken under the narration digest it has now; ``None`` else."""
     take = (pinned or {}).get(scene_id)
     if not take or not take.get("digest") or take.get("digest") != digests.get(scene_id):
@@ -4257,7 +4265,7 @@ async def _run_render(
                 pinned=pinned,
             )
         if whole_render:
-            placed_takes = voice_recheck.takes_of(media.spoken, media.voice_paths, media.voice_digests)
+            placed_takes = voice_recheck.takes_of(_pinnable(media.spoken), media.voice_paths, media.voice_digests)
             if placed_takes != pinned:
                 await render_segments.pin_takes(render_id, revision, placed_takes)
         media.notes[:0] = applied.notes
