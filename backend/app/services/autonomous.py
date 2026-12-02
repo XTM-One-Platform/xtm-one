@@ -1604,14 +1604,10 @@ async def _cleanup_stored_video_work() -> int:
     with what they were drawn from: the backstop for what neither
     cleared. Returns how many objects were deleted.
     """
-    from app.services.video_studio import figure_cache, render_cache, render_ranges, render_segments
+    from app.services.video_studio import figure_cache, render_ranges, render_segments
 
-    return (
-        await figure_cache.sweep_store()
-        + await render_segments.sweep()
-        + await render_ranges.sweep()
-        + await render_cache.sweep()
-    )
+    # The render cache goes with its own retention setting (``_cleanup_video_caches``, #3437).
+    return await figure_cache.sweep_store() + await render_segments.sweep() + await render_ranges.sweep()
 
 
 async def _cleanup_video_caches(db: AsyncSession) -> dict[str, int]:

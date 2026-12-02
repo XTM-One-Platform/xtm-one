@@ -78,6 +78,66 @@ def test_the_voice_cache_keeps_what_a_current_spec_speaks_and_new_takes(monkeypa
     assert sorted(deleted) == sorted([f"{prefix}{D1}.wav", f"{prefix}checks/{D1}.json"])
 
 
+def test_the_voice_cache_keeps_the_take_a_current_check_places_under_another_digest(monkeypatch):
+    deleted = _store(monkeypatch)
+    prefix = "video-studio/voice-cache/"
+    fallback = f"{prefix}{D2}.take-0123456789abcdef.wav"
+    listing = [(f"{prefix}{D1}.wav", 1000, OLD), (fallback, 3000, OLD), (f"{prefix}{D2}.wav", 2000, OLD)]
+
+    async def spoken(_db, _since):
+        return {D1}
+
+    async def record(digest):
+        return {"status": "passed", "placed": fallback} if digest == D1 else None
+
+    from app.services.video_studio import voice_check
+
+    monkeypatch.setattr(cache_retention, "spoken_now", spoken)
+    monkeypatch.setattr(voice_check, "load_record", record)
+    tally = asyncio.run(cache_retention.voice_cache(None, NOW, dry_run=False, limit=10, listing=listing))
+    assert tally["kept_spoken"] == 2 and deleted == [f"{prefix}{D2}.wav"]
+
+
+def test_the_voice_cache_fails_closed_when_a_placed_take_is_unknown(monkeypatch):
+    deleted = _store(monkeypatch)
+
+    async def spoken(_db, _since):
+        return {D1}
+
+    async def broken(_digest):
+        raise RuntimeError("store away")
+
+    from app.services.video_studio import voice_check
+
+    monkeypatch.setattr(cache_retention, "spoken_now", spoken)
+    monkeypatch.setattr(voice_check, "load_record", broken)
+    listing = [(f"video-studio/voice-cache/{D2}.wav", 1000, OLD)]
+    tally = asyncio.run(cache_retention.voice_cache(None, NOW, dry_run=False, limit=10, listing=listing))
+    assert tally["count"] == 0 and "skipped" in tally and deleted == []
+
+
+def test_the_render_cache_goes_with_its_setting_alone(monkeypatch):
+    from app.services import autonomous
+    from app.services.video_studio import render_cache
+
+    assert not hasattr(render_cache, "sweep") and not hasattr(render_cache, "KEPT_DAYS")
+    seen: list[datetime] = []
+
+    async def applied(before, **_kw):
+        seen.append(before)
+        return {"count": 0}
+
+    monkeypatch.setattr(cache_retention, "render_cache", applied)
+    monkeypatch.setattr(cache_retention.settings, "video_studio_render_cache_retention_hours", 0)
+    monkeypatch.setattr(cache_retention.settings, "video_studio_take_keyframes_retention_days", 0)
+    monkeypatch.setattr(cache_retention.settings, "video_studio_voice_cache_retention_days", 0)
+    assert asyncio.run(cache_retention.sweep(None, now=NOW)) == {} and seen == []
+    monkeypatch.setattr(cache_retention.settings, "video_studio_render_cache_retention_hours", 720)
+    asyncio.run(cache_retention.sweep(None, now=NOW))
+    assert seen == [NOW - timedelta(hours=720)]
+    assert "render_cache" not in autonomous._cleanup_stored_video_work.__code__.co_names
+
+
 def test_the_voice_cache_fails_closed_when_what_is_spoken_now_is_unknown(monkeypatch):
     deleted = _store(monkeypatch)
 

@@ -182,6 +182,21 @@ async def spoken_now(db: AsyncSession, since: datetime) -> set[str]:
     return digests
 
 
+async def placed_now(digests: set[str]) -> set[str]:
+    """The cached takes the checks of *digests* place: a narration that passed only on a retry (a fallback, a
+    reframed or slower take, an earlier take reused) is placed from a WAV kept under another digest
+    (``record["placed"]``, what :func:`voice.placed` plays). Raises when a record cannot be read.
+    """
+    from app.services.video_studio import voice_check
+
+    names: set[str] = set()
+    for digest in digests:
+        record = await voice_check.load_record(digest)
+        if record and record.get("placed"):
+            names.add(str(record["placed"]))
+    return names
+
+
 async def voice_cache(
     db: AsyncSession,
     before: datetime,
@@ -191,8 +206,12 @@ async def voice_cache(
     on_batch: _OnBatch = None,
     listing: list[tuple[str, int, datetime | None]] | None = None,
     protected: set[str] | None = None,
+    placed: set[str] | None = None,
 ) -> dict[str, Any]:
-    """The narration takes and check records spoken before *before* no current spec speaks, at most *limit*."""
+    """The narration takes and check records spoken before *before* no current spec speaks, at most *limit*.
+
+    A take a current narration's check places (*placed*, :func:`placed_now`) is kept whatever digest it is under.
+    """
     from app.services.video_studio.voice import _CACHE_PREFIX
 
     prefix = f"{_CACHE_PREFIX}/"
@@ -208,6 +227,7 @@ async def voice_cache(
     if protected is None:
         try:
             protected = await spoken_now(db, before)
+            placed = await placed_now(protected)
         except Exception as exc:  # fail closed: nothing goes when what is spoken now is unknown
             logger.warning(
                 "Voice cache retention skipped: what is spoken now not read: %s", format_exception_message(exc)
@@ -215,10 +235,11 @@ async def voice_cache(
             return {"count": 0, "bytes": 0, "objects_left": 0, "more": False, "skipped": format_exception_message(exc)}
 
     kept = protected
+    kept_names = placed or set()
 
     def wanted() -> Iterator[tuple[str, int]]:
         for name, size, digest in old:
-            if digest in kept:
+            if digest in kept or name in kept_names:
                 tally_skip["kept_spoken"] += 1
                 continue
             yield name, size
