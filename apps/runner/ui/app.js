@@ -230,6 +230,8 @@ function render() {
     // Settings
     setSwitch($("toggle-autostart"), snapshot.autostart);
     setSwitch($("toggle-autoupdate"), config && config.auto_update);
+    setSwitch($("toggle-attach-browser"), config && config.attach_browser);
+    $("cdp-field").hidden = !(config && config.attach_browser);
     $("cdp-url").value = (config && config.cdp_url) || "";
 
     // About
@@ -373,6 +375,18 @@ function wireEvents() {
       await invoke("set_auto_update", { enabled: next });
     } catch (e) {
       setSwitch($("toggle-autoupdate"), !next);
+    }
+  });
+
+  $("toggle-attach-browser").addEventListener("click", async () => {
+    const next = $("toggle-attach-browser").getAttribute("aria-checked") !== "true";
+    setSwitch($("toggle-attach-browser"), next);
+    $("cdp-field").hidden = !next;
+    try {
+      await invoke("set_attach_browser", { enabled: next });
+    } catch (e) {
+      setSwitch($("toggle-attach-browser"), !next);
+      $("cdp-field").hidden = next;
     }
   });
 

@@ -187,6 +187,7 @@ struct PublicConfig {
     runner_id: String,
     platform: String,
     cdp_url: String,
+    attach_browser: bool,
     auto_update: bool,
 }
 
@@ -305,6 +306,7 @@ pub fn run(launch: GuiLaunch) {
             unenroll,
             set_auto_update,
             set_cdp_url,
+            set_attach_browser,
             set_autostart,
             open_instance,
             open_chat,
@@ -471,6 +473,10 @@ fn stop_daemon(state: &AppState) {
         let _ = handle.shutdown_tx.send(true);
         handle.join.abort();
     }
+    // A command still running keeps the stopped loop's browsers: end them, or
+    // the next loop's launch on the same profile would find it held.
+    #[cfg(feature = "browser")]
+    crate::capabilities::managed_browser::end_all_now();
 }
 
 /// Mirror every status transition onto the tray + the panel + the chat window.
@@ -1375,6 +1381,7 @@ fn build_snapshot(app: &AppHandle) -> Snapshot {
         runner_id: c.runner_id.clone(),
         platform: c.platform.clone(),
         cdp_url: c.cdp_url.clone(),
+        attach_browser: c.attaches_browser(),
         auto_update: c.auto_update,
     });
 
@@ -1455,6 +1462,7 @@ fn unenroll(app: AppHandle) -> Result<Snapshot, String> {
         let _ = credential::delete(&config.runner_id);
         let _ = RunnerConfig::delete();
     }
+    RunnerConfig::delete_browser_profiles();
     let _ = app.autolaunch().disable();
     apply_status(&app, &RunnerStatus::NotEnrolled);
     show_panel(&app, "onboarding");
@@ -1478,6 +1486,22 @@ fn set_cdp_url(app: AppHandle, url: String) -> Result<(), String> {
     config.cdp_url = url.trim().to_string();
     config.save().map_err(|e| e.to_string())?;
     // Restart the loop so the new CDP endpoint takes effect immediately.
+    if let Ok(Some(token)) = credential::load(&config.runner_id) {
+        start_daemon(&app, config, token);
+    }
+    Ok(())
+}
+
+/// Drive a browser the person started (at the CDP URL) instead of the one the
+/// runner launches on a profile of its own.
+#[tauri::command]
+fn set_attach_browser(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut config = RunnerConfig::load()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "not enrolled".to_string())?;
+    config.attach_browser = Some(enabled);
+    config.save().map_err(|e| e.to_string())?;
+    // Restart the loop: the browser it drives changes now.
     if let Ok(Some(token)) = credential::load(&config.runner_id) {
         start_daemon(&app, config, token);
     }
@@ -2019,7 +2043,13 @@ async fn apply_update(app: &AppHandle, update: tauri_plugin_updater::Update) -> 
         move || -> std::convert::Infallible {
             restart_or_quit(
                 &restart_gate,
-                || -> std::convert::Infallible { handle.restart() },
+                || -> std::convert::Infallible {
+                    // The restart runs no destructor of the running loop:
+                    // end the browser the runner launched here.
+                    #[cfg(feature = "browser")]
+                    crate::capabilities::managed_browser::end_all_now();
+                    handle.restart()
+                },
                 || -> std::convert::Infallible {
                     quit_now(&handle);
                     park_forever()
@@ -2718,6 +2748,10 @@ fn hold_or_quit(
 
 fn quit_now(app: &AppHandle) {
     stop_daemon(&app.state::<AppState>());
+    // The exit runs no destructor of the stopped loop: end the browser the
+    // runner launched here.
+    #[cfg(feature = "browser")]
+    crate::capabilities::managed_browser::end_all_now();
     app.exit(0);
 }
 
@@ -2926,7 +2960,15 @@ mod tests {
         // an `opener:` path permission.
         for permission in BRIDGE_PERMISSIONS {
             assert!(!permission.ends_with(":default"), "{permission}");
-            for forbidden in ["enroll", "quit", "update", "autostart", "cdp", "get-state"] {
+            for forbidden in [
+                "enroll",
+                "quit",
+                "update",
+                "autostart",
+                "cdp",
+                "attach-browser",
+                "get-state",
+            ] {
                 assert!(!permission.contains(forbidden), "{permission}");
             }
             if let Some(opener) = permission.strip_prefix("opener:") {
