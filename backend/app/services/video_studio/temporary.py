@@ -28,7 +28,10 @@ well within 15 minutes of its expiry:
 * a recording or an AI shot past its expiry is deleted, row and files, unless a
   video uses it: a video that is not temporary makes it real (its
   ``expires_at`` is cleared, the media retention then applies), a temporary
-  one keeps it until that video goes.
+  one keeps it until that video goes (its ``expires_at`` moves to the latest
+  expiry of the videos using it, so the next passes reach the rows behind it);
+* a recording a repair queued or running is made from is kept, its
+  ``expires_at`` moved one :data:`SWEEP_INTERVAL` ahead, until that repair ends.
 
 Each pass handles at most :data:`SWEEP_BATCH` rows per kind; what is left is
 taken by the next pass.
@@ -154,6 +157,7 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None) -> dict:
     """Delete the throwaways past their expiry (see the module). Commits; answers the counts."""
     from app.services.file_cleanup import purge_storage_objects
     from app.services.video_studio import assets, figure_cache, library
+    from app.services.video_studio.retention import repaired_now
 
     now = now or _now()
     done = Swept()
@@ -174,6 +178,7 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None) -> dict:
     for project in projects:
         files.extend(await _delete_video(db, project, done))
     await db.flush()
+    repairing = await repaired_now(db)
     gone: list[tuple[str, VideoTake | VideoClip]] = []
     for kind, model in (("take", VideoTake), ("clip", VideoClip)):
         rows = (
@@ -195,6 +200,13 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None) -> dict:
                 row.expires_at = None
                 done.made_real += 1
             elif users:
+                # Only temporary videos play it: it goes with the last of them, so the next
+                # passes look past it instead of selecting it again.
+                row.expires_at = max(users)
+                done.kept += 1
+            elif kind == "take" and str(row.id) in repairing:
+                # A repair queued or running is made from it: kept until that repair ended.
+                row.expires_at = now + SWEEP_INTERVAL
                 done.kept += 1
             else:
                 gone.append((kind, row))

@@ -120,9 +120,9 @@ def _video(owner, title: str, clip_ids: list, **columns):
 @pytest.mark.integration
 async def test_the_sweep_deletes_what_expired_and_keeps_what_a_video_needs(monkeypatch) -> None:
     import app.models  # noqa: F401 - registers every table on Base.metadata
-    from app.models.video_studio import VideoClip, VideoProject, VideoRender
+    from app.models.video_studio import JOB_READY, VideoClip, VideoProject, VideoRender, VideoTake
     from app.services import file_cleanup
-    from app.services.video_studio import figure_cache
+    from app.services.video_studio import figure_cache, retention
 
     purged: list = []
 
@@ -135,6 +135,12 @@ async def test_the_sweep_deletes_what_expired_and_keeps_what_a_video_needs(monke
 
     monkeypatch.setattr(file_cleanup, "purge_storage_objects", _purge)
     monkeypatch.setattr(figure_cache, "evict", _evict)
+    repairing: set[str] = set()
+
+    async def _repaired_now(_db):
+        return set(repairing)
+
+    monkeypatch.setattr(retention, "repaired_now", _repaired_now)
     past, later = NOW - timedelta(minutes=1), NOW + timedelta(hours=1)
     async with _scratch("video_temporary_sweep") as scratch:
         async with scratch.sessions() as db:
@@ -146,8 +152,13 @@ async def test_the_sweep_deletes_what_expired_and_keeps_what_a_video_needs(monke
             in_throwaway = _clip(maker, expires_at=past)  # expired, only a throwaway video plays it: kept
             not_due = _clip(maker, expires_at=later)  # not due: untouched
             lasting_clip = _clip(maker)  # no expiry: untouched
-            db.add_all([alone, in_lasting, in_throwaway, not_due, lasting_clip])
+            # expired, no video, but a repair is made from it: kept a little longer
+            in_repair = VideoTake(
+                user_id=maker.id, name="Flow", status=JOB_READY, script={}, keep=False, expires_at=past
+            )
+            db.add_all([alone, in_lasting, in_throwaway, not_due, lasting_clip, in_repair])
             await db.flush()
+            repairing.add(str(in_repair.id))
             lasting = _video(maker, "Lasting", [in_lasting.id, lasting_clip.id])
             throwaway_later = _video(maker, "Check later", [in_throwaway.id], expires_at=later)
             throwaway_due = _video(maker, "Check", [lasting_clip.id], expires_at=past)
@@ -164,20 +175,28 @@ async def test_the_sweep_deletes_what_expired_and_keeps_what_a_video_needs(monke
                 "lasting": lasting.id,
                 "throwaway_later": throwaway_later.id,
                 "throwaway_due": throwaway_due.id,
+                "in_repair": in_repair.id,
             }
         async with scratch.sessions() as db:
             counts = await temporary.sweep(db, now=NOW)
-        assert counts == {"videos": 1, "takes": 0, "clips": 1, "kept": 1, "made_real": 1}
+        assert counts == {"videos": 1, "takes": 0, "clips": 1, "kept": 2, "made_real": 1}
         async with scratch.sessions() as db:
             assert await db.get(VideoProject, ids["throwaway_due"]) is None
             assert await db.get(VideoProject, ids["lasting"]) is not None
             assert await db.get(VideoProject, ids["throwaway_later"]) is not None
             assert await db.get(VideoClip, ids["alone"]) is None
             assert (await db.get(VideoClip, ids["in_lasting"])).expires_at is None
-            assert (await db.get(VideoClip, ids["in_throwaway"])).expires_at is not None
+            # Kept until the throwaway using it goes: the next passes look past it.
+            assert (await db.get(VideoClip, ids["in_throwaway"])).expires_at == later
+            assert (await db.get(VideoTake, ids["in_repair"])).expires_at == NOW + temporary.SWEEP_INTERVAL
             assert (await db.get(VideoClip, ids["not_due"])).expires_at is not None
             assert await db.get(VideoClip, ids["lasting_clip"]) is not None
-        # A second pass finds nothing more to do.
+        # A second pass finds nothing more to do: what it kept is no longer due.
         async with scratch.sessions() as db:
             again = await temporary.sweep(db, now=NOW)
-        assert again == {"videos": 0, "takes": 0, "clips": 0, "kept": 1, "made_real": 0}
+        assert again == {"videos": 0, "takes": 0, "clips": 0, "kept": 0, "made_real": 0}
+        # Once the repair ended, the recording goes at the next pass after its new expiry.
+        repairing.clear()
+        async with scratch.sessions() as db:
+            last = await temporary.sweep(db, now=NOW + timedelta(minutes=10))
+        assert last == {"videos": 0, "takes": 1, "clips": 0, "kept": 0, "made_real": 0}
