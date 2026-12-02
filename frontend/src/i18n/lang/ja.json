@@ -22897,5 +22897,9 @@
   "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.": "GitHub リポジトリ {repository} をコミット {commit} の時点で評価用データセットとしてインポートしてください。リポジトリを読み、内容、該当するデータセットのファミリー、必要な変換、ライセンスを説明し、変換をプレビューしてから、私の同意後にインポートしてください。",
   "The code interpreter is off": "コードインタープリターが無効です",
   "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.": "変換はそのサンドボックスで実行されるため、アシスタントはデータセットをプレビューもインポートもできません。",
-  "Turn it on in the security options": "セキュリティオプションで有効にしてください"
+  "Turn it on in the security options": "セキュリティオプションで有効にしてください",
+  "Demo (case badge)": "デモ",
+  "Show demo cases": "デモケースを表示",
+  "Demo copies are outside the loop and in no count": "デモコピーはループ外で、どの集計にも含まれません",
+  "Show demo cases: {state}": "デモケースを表示: {state}"
 }
