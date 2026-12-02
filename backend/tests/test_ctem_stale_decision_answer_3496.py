@@ -11,6 +11,7 @@ card path is covered against PostgreSQL in
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -123,6 +124,9 @@ class _Db:
     def get_bind(self) -> Any:  # not PostgreSQL: the advisory lock is skipped
         return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
 
+    def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
+        return contextlib.nullcontext()
+
 
 # --- stale_retarget -----------------------------------------------------------------------------
 
@@ -156,6 +160,22 @@ async def test_an_unflagged_decision_is_never_stale_and_costs_no_read() -> None:
 def test_the_not_applied_note_names_both_versions() -> None:
     note = retarget.not_applied_note("11.0.1", "11.0.8")
     assert "retargeted from 11.0.1 to 11.0.8" in note and note.startswith("not applied")
+
+
+def test_a_recorded_stale_answer_never_lets_an_agent_lift_the_decision() -> None:
+    from app.services.work_item import DECISION_LIFT_REFUSAL, _refuse_lifting_decision_without_answer
+
+    answer = {"answered_at": NOW.isoformat(), "option": "A"}
+    stale = SimpleNamespace(
+        needs_human=True,
+        status="blocked",
+        payload={"answer": {**answer, retarget.NOT_APPLIED_KEY: retarget.NOT_APPLIED_STALE}},
+    )
+    with pytest.raises(ValueError, match=DECISION_LIFT_REFUSAL[:40]):
+        _refuse_lifting_decision_without_answer(stale, "open")  # type: ignore[arg-type]
+    _refuse_lifting_decision_without_answer(stale, "cancelled")  # type: ignore[arg-type]
+    applied = SimpleNamespace(needs_human=True, status="blocked", payload={"answer": answer})
+    _refuse_lifting_decision_without_answer(applied, "open")  # type: ignore[arg-type]
 
 
 # --- fan_out: a flagged member never receives the group's answer --------------------------------
@@ -270,3 +290,42 @@ async def test_the_retarget_releases_the_flagged_grouped_decisions(monkeypatch: 
     monkeypatch.setattr(groups, "release_stale_members", _release)
     flagged = await retarget.flag_open_decisions(None, SimpleNamespace(id=case_id), old="11.0.1", new="11.0.8", now=NOW)
     assert flagged == [item] and seen == [[item]]
+
+
+class _SavepointDb(_Db):
+    """A session whose savepoint records how it was left (rolled back on an error, released otherwise)."""
+
+    def __init__(self, results: list[Any]) -> None:
+        super().__init__(results)
+        self.savepoints: list[str] = []
+
+    def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
+        return self
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, exc_type: type[BaseException] | None, *_exc: object) -> None:
+        self.savepoints.append("rolled back" if exc_type else "released")
+
+
+@pytest.mark.asyncio
+async def test_the_release_runs_under_a_savepoint_rolled_back_on_a_database_error() -> None:
+    from sqlalchemy.exc import OperationalError
+
+    case_id = uuid.uuid4()
+    item = _member(case_id, uuid.uuid4(), {retarget.FILED_FOR_KEY: "11.0.1"})
+
+    class _Failing(_SavepointDb):
+        async def execute(self, *_a: Any, **_k: Any) -> _Result:
+            raise OperationalError("SELECT work_items", {}, Exception("lock timeout"))
+
+    db = _Failing([])
+    with pytest.raises(OperationalError):
+        await groups.release_stale_members(db, [item], now=NOW)  # type: ignore[arg-type]
+    assert db.savepoints == ["rolled back"]
+    lone = _member(case_id, uuid.uuid4())
+    lone.blocked_reason = None
+    ungrouped = _SavepointDb([])
+    assert await groups.release_stale_members(ungrouped, [lone], now=NOW) == 0  # type: ignore[arg-type]
+    assert ungrouped.savepoints == []

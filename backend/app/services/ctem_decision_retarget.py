@@ -167,6 +167,7 @@ async def flag_open_decisions(db: Any, case: Any, *, old: str | None, new: str |
 
         try:
             # A flagged decision waiting on a group card leaves it (#3496): the group's answer never reaches it.
+            # It runs under its own savepoint: a database error there never poisons the retarget's transaction.
             await release_stale_members(db, flagged, now=now)
         except SQLAlchemyError:
             # The answer paths still refuse it (stale_retarget); the next retarget or prune retries nothing.

@@ -706,16 +706,26 @@ async def release_stale_members(db: AsyncSession, items: Sequence[Any], *, now: 
     Each leaves with its own card back and its retarget note, so the group's
     answer never reaches it. A group left with no member is closed; a mixed
     group keeps its current members and its card is rewritten from them. Each
-    group is locked as :func:`join_group` locks it. The caller commits.
+    group is locked as :func:`join_group` locks it. The writes run under one
+    savepoint (``begin_nested``): a database error rolls them back alone and
+    leaves the retarget's own transaction usable. The caller commits.
     """
-    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY
-
     by_group: dict[uuid.UUID, list[Any]] = {}
     for item in items:
         group_id = _group_id_of(item)
         if group_id is not None:
             by_group.setdefault(group_id, []).append(item)
+    if not by_group:
+        return 0
+    async with db.begin_nested():
+        return await _release_from_groups(db, by_group, now=now)
+
+
+async def _release_from_groups(db: AsyncSession, by_group: dict[uuid.UUID, list[Any]], *, now: datetime) -> int:
+    """The writes of :func:`release_stale_members`, inside its savepoint."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY
+
     released = 0
     for group_id in sorted(by_group, key=str):
         key = (await db.execute(select(WorkItem.correlation_key).where(WorkItem.id == group_id))).scalar_one_or_none()

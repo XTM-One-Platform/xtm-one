@@ -3335,12 +3335,16 @@ def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> Non
     The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
     record the answer and raise it. Cancelling, completing or keeping the item
     blocked stays free, and so does moving on an item whose answer is already
-    recorded (a keep-waiting answer); a person's write is not concerned.
+    recorded (a keep-waiting answer); a person's write is not concerned. An
+    answer recorded but not applied (a decision flagged stale on retarget,
+    #3496) is no answer here: the card stays until it is answered again.
     """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
     if not getattr(item, "needs_human", None) or item.status != "blocked":
         return
     answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
-    if isinstance(answer, dict) and answer.get("answered_at"):
+    if isinstance(answer, dict) and answer.get("answered_at") and not answer.get(NOT_APPLIED_KEY):
         return
     if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
         return
