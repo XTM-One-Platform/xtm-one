@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, time
 from typing import Any, NamedTuple
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -52,8 +53,47 @@ _TEF_MODES = ("manual", "auto")
 #: Rows of a what-if page: the default and the most a call may ask for.
 _WHAT_IF_PAGE = 25
 _WHAT_IF_PAGE_MAX = 100
+#: Runs of a run history page: the default and the most a call may ask for.
+_RUN_HISTORY_PAGE = 20
+_RUN_HISTORY_PAGE_MAX = 100
 
 _ESTIMATE_ACTIONS = ["set", "clear", "revert"]
+
+
+def _parse_moment(value: str, *, end_of_day: bool = False) -> datetime | None:
+    """An ISO 8601 date or date-time as an aware UTC moment; None when it does not parse.
+
+    A bare date stands for the start of that day, or its last instant when *end_of_day*
+    (so ``until=2026-12-01`` keeps the runs of that day). A time without an offset is UTC.
+    """
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            day = datetime.fromisoformat(text).date()
+            return datetime.combine(day, time.max if end_of_day else time.min, tzinfo=UTC)
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
+def _window_bound(value: str, name: str) -> tuple[datetime | None, str | None]:
+    """``(moment, None)`` for a ``since`` / ``until`` argument, ``(None, None)`` when unset, or an error."""
+    if not value or not value.strip():
+        return None, None
+    moment = _parse_moment(value, end_of_day=name == "until")
+    if moment is None:
+        return None, f"{name} must be an ISO 8601 date or date-time (2026-12-01 or 2026-12-01T06:10:00Z)."
+    return moment, None
+
+
+def _in_window(run: dict, start: datetime | None, end: datetime | None) -> bool:
+    """Whether *run* was created inside ``[start, end]``; an undated run is outside any window."""
+    created = run.get("createdAt")
+    moment = _parse_moment(created) if isinstance(created, str) else None
+    if moment is None:
+        return False
+    return (start is None or moment >= start) and (end is None or moment <= end)
 
 
 class _ProfileQuestion(NamedTuple):
@@ -460,10 +500,23 @@ def register(
         return _fmt_run(run)
 
     async def list_opencrq_crq_run_history(
-        risk_scenario_id: str = "", tenant_id: str = ""
+        risk_scenario_id: str = "",
+        tenant_id: str = "",
+        offset: int = 0,
+        limit: int = _RUN_HISTORY_PAGE,
+        since: str = "",
+        until: str = "",
     ) -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
+        start, err = _window_bound(since, "since")
+        if err:
+            return err
+        end, err = _window_bound(until, "until")
+        if err:
+            return err
+        if start and end and start > end:
+            return "since is after until: no run can match."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
@@ -477,15 +530,26 @@ def register(
         runs = runs or []
         if not runs:
             return "No CRQ runs recorded for this risk scenario."
-        lines = [f"CRQ run history ({len(runs)}):"]
-        for r in runs[:20]:
+        total = len(runs)
+        if start or end:
+            runs = [r for r in runs if _in_window(r, start, end)]
+            if not runs:
+                return f"No CRQ run of this risk scenario was created in the window ({total} in all)."
+        size = min(max(int(limit or _RUN_HISTORY_PAGE), 1), _RUN_HISTORY_PAGE_MAX)
+        first = max(int(offset or 0), 0)
+        shown = runs[first : first + size]
+        if not shown:
+            return f"offset {first} is past the end: {len(runs)} matching, {total} in all."
+        lines = [f"CRQ run history ({len(shown)} of {len(runs)}, {total} in all):"]
+        for r in shown:
             lines.append(
                 f"- {r.get('createdAt', 'undated')} (id: {r.get('id')}): "
                 f"ALE mean {_fmt_amount(r.get('aleMean'))}, "
                 f"LEF mean {_fmt_rate(r.get('lefMean'))}"
             )
-        if len(runs) > 20:
-            lines.append(f"... and {len(runs) - 20} more.")
+        following = first + len(shown)
+        if following < len(runs):
+            lines.append(f"... {len(runs) - following} more: call again with offset={following} for the next ones.")
         return "\n".join(lines)
 
     async def get_opencrq_crq_what_if(
@@ -1139,11 +1203,32 @@ def register(
             name="list_opencrq_crq_run_history",
             description=(
                 "List the past CRQ simulation runs of an OpenCRQ risk "
-                "scenario with their headline ALE and LEF means."
+                "scenario, newest first, with their headline ALE and LEF "
+                "means; page with offset and limit, bound by time with since "
+                "and until."
             ),
             input_schema={
                 "type": "object",
-                "properties": {**_scenario_prop, **TENANT_PROP},
+                "properties": {
+                    **_scenario_prop,
+                    **OFFSET_PROP,
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _RUN_HISTORY_PAGE_MAX,
+                        "default": _RUN_HISTORY_PAGE,
+                        "description": "Runs shown per page.",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Only runs created at or after this ISO 8601 date or date-time.",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Only runs created at or before this ISO 8601 date or date-time.",
+                    },
+                    **TENANT_PROP,
+                },
                 "required": ["risk_scenario_id"],
             },
             source=_SOURCE,
