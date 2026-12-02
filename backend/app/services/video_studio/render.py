@@ -4667,6 +4667,11 @@ async def _run_render(
             frame_range or (0, int(plan.document["frames"])),
             media.assets,
         )
+        # A whole render's encoded video is kept beside it: a relaunch past the encode on another worker takes it
+        # back instead of downloading every segment and joining them again (issue #3452).
+        keeps_encoded = frame_range is None and not scene_id
+        if keeps_encoded and await render_segments.restore_encoded(render_id, encoded_as, Path(workdir)):
+            logger.info("Video render %s: the video an attempt before encoded taken back from the store", render_id)
         encoded = await asyncio.to_thread(compositor.encoded_video, workdir, encoded_as)
         # A splice whose frames are drawn from exactly what its ready render's were: that render's MP4, never drawn.
         spliced = (
@@ -4754,6 +4759,8 @@ async def _run_render(
                     media.notes.insert(0, kept_resume_line(resumed_from, fps))
             if encoded is None and spliced is None:
                 await asyncio.to_thread(compositor.keep_encoded, workdir, encoded_as, video_path, drawn, audits)
+                if keeps_encoded:
+                    await render_segments.keep_encoded(render_id, Path(workdir))
         if splice is not None:
             media.notes.insert(
                 0,

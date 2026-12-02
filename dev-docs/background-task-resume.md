@@ -957,6 +957,30 @@ read back (`taken_back_parts`).
 
 Tests: `tests/test_video_studio_heard_place_3452.py`.
 
+## 8octies. A render's encoded video is kept beside it (#3452)
+
+Once a whole render has encoded its frames into the silent video, the worker
+records it in `encoded.json` (`compositor.keep_encoded`). That record lived on
+the worker's disk only, so a relaunch on another worker past the encode (in
+the mux or a check) downloaded every stored segment and joined them again.
+Now `render_segments.keep_encoded` stores the video and then its record under
+`<prefix>/<render id>/_encoded/`, and the next attempt of the same drawing
+digest takes them back (`render_segments.restore_encoded`) before it reads
+`compositor.encoded_video`. A record of another drawing, a video whose size
+differs from the record, a name that is not a plain file name or a store
+down fall back to the join from the segments. The files the insert audits of
+the record name (evidence frames, crops, scenes drawn alone, scenes painted
+black and white) are stored before the record under `_encoded/files/`, the
+stored record names them relative to the working directory (`files`), and
+`restore_encoded` downloads them to the same place on the new worker and
+rewrites the audits to name them there: the insert checks and report read
+them as the first attempt did. A file name that leaves the working directory
+is never followed; a file not read is a proof the checks lack, never a
+failure. A scene range and a scene preview keep theirs on the worker only.
+`forget` and the sweep remove them with the segments.
+
+Tests: `tests/test_video_studio_encoded_kept_3452.py`.
+
 ## 9. Not covered yet
 
 E-mail and other chat entry points: `chat-turn-resilience.md` section 11.
