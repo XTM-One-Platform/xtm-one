@@ -49,7 +49,13 @@ and the executions it runs go on; its presence says `draining`. The shutdown
 hook (`stop_reconciler`) then sets `AdapterContext.stopping`: work that resumes
 elsewhere hands its execution back (`defer(place="head")`, no attempt spent,
 the workers woken), and the reconciler's last word says `stopped` with its
-signal. Before it, the hook lets the Video Studio renders past half their
+signal. That word makes the worker gone, so the reconciler says it only once
+the executions in flight could hand themselves back: 5 s
+(`LEASE_LOSS_STOP_WAIT_SECONDS`), or the longest `stop_hand_back_seconds` of
+an adapter with work in flight here (a Video Studio render or scene preview:
+its open segments closed and stored, then its hand-back written, 25 s), never
+past the termination grace less 5 s of teardown (`stop_wait_seconds`).
+Before it, the hook lets the Video Studio renders past half their
 frames finish, within `VIDEO_STUDIO_RENDER_DRAIN_SECONDS` and the pod's
 termination grace (`render_process.finish_before_stop`).
 

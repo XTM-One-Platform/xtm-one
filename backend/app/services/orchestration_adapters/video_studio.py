@@ -116,6 +116,10 @@ def handed_over_by(worker_id: str) -> dict:
     }
 
 
+#: How long a render's hand-back write (its execution deferred, its stage said) may take once its segments are stored.
+HAND_BACK_WRITE_SECONDS = 10.0
+
+
 #: How long a render a stopping worker hands back is held for a worker of the incoming release: only it
 #: claims the render that long, any worker after - one that went meanwhile never strands it.
 INCOMING_HOLD_SECONDS = 90.0
@@ -719,6 +723,16 @@ class VideoRenderAdapter(_VideoStudioAdapter):
     # A worker lost without a stop request (no out-of-memory sign) costs it no attempt: its frames are kept and it
     # resumes from them, so a rolling deploy that loses nodes does not exhaust max_attempts (bounded by the engine).
     gives_back_silent_losses = True
+
+    # A stopping worker says it stopped only once its render closed and stored its open segments and handed itself
+    # back (``render_process.HANDOVER_CLOSE_SECONDS``, then the hand-back's write): said earlier, a running worker
+    # takes the render back as gone and resumes it without the segments still uploading (#3452).
+    @property
+    def stop_hand_back_seconds(self) -> float:  # type: ignore[override]
+        from app.services.video_studio.render_process import HANDOVER_CLOSE_SECONDS
+
+        return HANDOVER_CLOSE_SECONDS + HAND_BACK_WRITE_SECONDS
+
     # Its slot, idle on a worker, takes scene previews while the preview lane's own are taken: a whole
     # render asked meanwhile waits for that one preview, a render a stopped worker left takes it back.
     lends_idle_slots_to = PREVIEW_ADAPTER
