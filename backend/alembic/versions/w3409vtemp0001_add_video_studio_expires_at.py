@@ -64,9 +64,7 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {_COLUMN} TIMESTAMP WITH TIME ZONE")
     with op.get_context().autocommit_block():
         for table in _TABLES:
-            create_index_in_place(
-                op.get_bind(), _index(table), table, f"({_COLUMN}) WHERE {_COLUMN} IS NOT NULL"
-            )
+            create_index_in_place(op.get_bind(), _index(table), table, f"({_COLUMN}) WHERE {_COLUMN} IS NOT NULL")
 
 
 def downgrade() -> None:

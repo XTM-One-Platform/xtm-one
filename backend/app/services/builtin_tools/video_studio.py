@@ -863,6 +863,17 @@ def _validated(plan: Any, *, clip_id: str | None = None, cooling: Any = None) ->
     )
 
 
+#: ``temporary`` of create_video, record_browser_demo and generate_video_clip (``video_studio.temporary``, #3409).
+_TEMPORARY_PROPERTY = {"description": "Throwaway: true = deleted in 6 h, or an ISO-8601 time"}
+
+
+def _temporary_line(row: Any) -> str:
+    """The line get_video shows for a throwaway video (``video_studio.temporary.expiry_line``)."""
+    from app.services.video_studio.temporary import expiry_line
+
+    return expiry_line(row.expires_at)
+
+
 #: The status of a ``generate_video_clip`` call refused on its arguments before anything reached a provider.
 INVALID_PARAMETERS = "invalid_parameters"
 
@@ -1629,10 +1640,17 @@ def build_video_studio_tools(
         reset_state: Any = None,
         from_recording_id: str | None = None,
         worker_class: str | None = None,
+        temporary: Any = None,
     ) -> ToolResult:
         from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
         from app.services.video_studio import jobs, take_preflight, take_script
+        from app.services.video_studio import temporary as video_temporary
         from app.services.video_studio.spec import VideoSpecError, parse_take_script, validate_take_script
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _result(str(exc), error=True)
 
         given: dict[str, Any] = {
             "profile_id": profile_id,
@@ -1767,6 +1785,7 @@ def build_video_studio_tools(
                     # As given, once refused scripts (a credential typed) are out: what get_video_recording reads back.
                     submitted_script=submitted,
                 )
+                take.expires_at = expiry
                 if target_render:
                     # Made for a screen insert: held to the insert capture floor once recorded (``insert_floor``).
                     from app.services.video_studio import insert_floor
@@ -1793,6 +1812,8 @@ def build_video_studio_tools(
         await jobs.wake()
         rows = await jobs.wait_for("take", [take_id], timeout=_wait_budget(240.0), told_to=conversation_uuid)
         result = await _take_result(rows[0] if rows else None, include_sheet=True)
+        if expiry_said := video_temporary.expiry_line(expiry):
+            sized_text = f"{sized_text}\n{expiry_said}" if sized_text else expiry_said
         if sized_text:
             result.content = f"{sized_text}\n{result.content}"
         return result
@@ -2492,10 +2513,17 @@ def build_video_studio_tools(
         reference_fit: str | None = None,
         accept_attempt: str | None = None,
         restore_take: str | None = None,
+        temporary: Any = None,
         **_ignored: Any,
     ) -> ToolResult:
         from app.models.video_studio import VideoClip
         from app.services.video_studio import jobs, provider_cooling
+        from app.services.video_studio import temporary as video_temporary
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _invalid_parameters(str(exc).rstrip("."))
 
         if accept_attempt and restore_take:
             return _invalid_parameters("give accept_attempt or restore_take, not both")
@@ -2623,7 +2651,8 @@ def build_video_studio_tools(
                         cooling = await provider_cooling.cooling_of(plan.config.id, model=plan.request.model)
                         return _validated(plan, cooling=cooling)
                     clip = await clip_providers.queue_clip(session, user, plan, conversation_id=conversation_uuid)
-                    label, said = plan.label, plan.notes
+                    clip.expires_at = expiry
+                    label, said = plan.label, [*plan.notes, *filter(None, [video_temporary.expiry_line(expiry)])]
             except clip_providers.ClipError as exc:
                 hint = " (video_studio_capabilities lists the video models you can use)" if exc.about_model else ""
                 return _invalid_parameters(f"{str(exc).rstrip('. ')}{hint}", clip_id=str(clip_id) if clip_id else None)
@@ -3714,8 +3743,10 @@ def build_video_studio_tools(
             files.append(FileRef.from_attachment(row))
         return files
 
-    async def _create_or_edit(video_id: str | None, spec: Any, operations: Any) -> ToolResult:
+    async def _create_or_edit(video_id: str | None, spec: Any, operations: Any, *, expiry: Any = None) -> ToolResult:
+        """Create or edit a video; *expiry*: a new throwaway video's ``expires_at`` (``temporary`` of create_video)."""
         from app.services.audit import log_audit
+        from app.services.video_studio import temporary as video_temporary
         from app.services.video_studio.projects import (
             apply_operations,
             can_manage_project,
@@ -3773,6 +3804,8 @@ def build_video_studio_tools(
                 )
                 return _result(str(exc) + f"\nFix the fields named and call again.{shown}", error=True, files=frames)
             saved = result.project
+            if project is None and expiry is not None:
+                saved.expires_at = expiry
             if result.unchanged:
                 # Nothing was written: no revision, no audit entry, no preview out of date.
                 change_text = ("\nChanges asked: " + "; ".join(changes)) if changes else ""
@@ -3834,6 +3867,8 @@ def build_video_studio_tools(
             )
         if result.notes or still_notes:
             change_text += "\n" + "\n".join([*result.notes, *still_notes])
+        if expiry_said := video_temporary.expiry_line(expiry if project is None else None):
+            change_text += "\n" + expiry_said
         render_text = (
             f"Render it with render_video(video_id='{vid}') once the quality check is clean."
             if report.findings
@@ -3852,8 +3887,14 @@ def build_video_studio_tools(
             + VIDEO_MARKER.format(id=vid)
         )
 
-    async def _create_video(spec: Any = None) -> ToolResult:
-        return await _create_or_edit(None, spec, None)
+    async def _create_video(spec: Any = None, temporary: Any = None) -> ToolResult:
+        from app.services.video_studio import temporary as video_temporary
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _result(str(exc), error=True)
+        return await _create_or_edit(None, spec, None, expiry=expiry)
 
     async def _edit_video(video_id: str = "", spec: Any = None, operations: Any = None) -> ToolResult:
         return await _create_or_edit(video_id, spec, operations)
@@ -4014,6 +4055,7 @@ def build_video_studio_tools(
         return _result(
             f"Video **{project.title}** (`{project.id}`), revision {project.revision}, about "
             f"{_fmt_seconds(project.estimated_duration_ms)}.\n"
+            + (f"{_temporary_line(project)}\n" if getattr(project, "expires_at", None) else "")
             + (f"{template_text}{sharing_text}\n" if whole or "spec" in parts else "")
             + spec_text
             + (f"{quality_text}\n" if quality_text else "")
@@ -6104,6 +6146,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         ),
                     },
                     "video_id": {"type": "string", "description": "With target_render: the video whose insert it is."},
+                    "temporary": _TEMPORARY_PROPERTY,
                     "from_recording_id": {
                         "type": "string",
                         "description": (
@@ -6259,6 +6302,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
             input_schema={
                 "type": "object",
                 "properties": {
+                    "temporary": _TEMPORARY_PROPERTY,
                     "clip_id": {
                         "type": "string",
                         "description": (
@@ -7001,7 +7045,11 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ToolDefinition(
             name="create_video",
             description="Create a video project from a timeline spec (validated, references checked). " + spec_help,
-            input_schema={"type": "object", "properties": {"spec": {"type": "object"}}, "required": ["spec"]},
+            input_schema={
+                "type": "object",
+                "properties": {"spec": {"type": "object"}, "temporary": _TEMPORARY_PROPERTY},
+                "required": ["spec"],
+            },
             source=_SOURCE,
         ),
         ToolDefinition(

@@ -247,6 +247,7 @@ A recording or a shot that failed or was cancelled made nothing: it is not liste
 - the media of one no video ever used are deleted some time after they were made (14 days by default);
 - **a rendered video keeps its own MP4**: deleting a recording's footage never touches a video already rendered from it;
 - the card of a recording or a shot no video uses says when its media expire; `Keep its media` exempts a recording or a shot;
+- a video, recording or shot the assistant made as a throwaway for a check (`temporary`) is deleted at the time its answer named, 6 hours after it was made unless another time was asked: a video with its renders, a recording or a shot with its files, unless a video that is kept plays it (it is then kept under the rules above);
 - an expired recording or shot stays listed, marked `Media expired`, with its name, poster and script, so it can be recorded or generated again; a video that still uses it can no longer be rendered until the scene is replaced - or, for an AI shot, until `Generate again` in the inspector makes it again in place, for every video using it.
 
 Deleting a recording or a shot from the `Media` tab removes it and its footage for good. One that no video uses is deleted after a plain confirmation. **One that a video uses is protected**: the confirmation names the videos that use it (and counts the ones you cannot open), and `Delete anyway` stays disabled until you type back the code it shows. The API refuses such a deletion too (`409 media_in_use`) unless it is forced.

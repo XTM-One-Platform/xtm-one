@@ -23,8 +23,8 @@ well within 15 minutes of its expiry:
 
 * a video past its expiry is deleted with its renders, its scene previews and
   their files, like the Studio's Delete (``deletion.delete_video``'s database
-  part, audited as the sweep's), its recordings and shots left to their own
-  expiry or retention;
+  part; no person asked it, so no audit entry: the sweep logs its counts), its
+  recordings and shots left to their own expiry or retention;
 * a recording or an AI shot past its expiry is deleted, row and files, unless a
   video uses it: a video that is not temporary makes it real (its
   ``expires_at`` is cleared, the media retention then applies), a temporary
@@ -132,6 +132,9 @@ async def _delete_video(db: AsyncSession, project: VideoProject, done: Swept) ->
         await jobs.cancel(db, "render", render, reason="The temporary video expired.")
     # Its media count their retention from now, as a video deleted by hand.
     await retention.touch(db, project.spec or {})
+    from app.services.roi_chat_records import record_deleted
+
+    await record_deleted(db, kind="video", deliverable_id=project.id)
     await db.delete(project)
     done.videos += 1
     return files
