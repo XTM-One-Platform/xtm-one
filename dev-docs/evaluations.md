@@ -8,6 +8,7 @@ How the evaluation vertical is built and runs: the design. The rules other code 
 | The metric suite | `backend/app/evaluation_metrics/README.md` |
 | The `EVALUATION` feature flag | `dev-docs/evaluation-feature-flag.md` |
 | Placebo comparisons: does a persona, a Prompt or a skill beat neutral text of its length | `dev-docs/agent-placebo-evaluation.md` |
+| Variants: which change to an agent moves its score (design, proposed) | `dev-docs/evaluation-variants.md` |
 | User documentation | `docs/docs/administration/evaluations.md` |
 | The 1780 design record: stories, requirements, rationale, as delivered (frozen, not maintained) | `specs/027-evaluation/` |
 
