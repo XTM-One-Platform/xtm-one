@@ -3147,6 +3147,11 @@ export const RUNNER_CAPABILITY_CONFIG: Record<
     description: "Drive a real, already-authenticated local browser via CDP.",
     icon: "Globe",
   },
+  training: {
+    label: "Fine-tuning",
+    description: "Install the XTM One trainer image and run fine-tuning jobs on this machine's GPUs (Docker).",
+    icon: "Cpu",
+  },
 };
 
 /** Ordered capability ids for rendering the permission editor consistently. */
@@ -3156,6 +3161,7 @@ export const RUNNER_CAPABILITY_ORDER = [
   "run_shell",
   "file_ops",
   "browser_control",
+  "training",
 ] as const;
 
 /** Display config for the two permission modes. */
@@ -3204,6 +3210,8 @@ export const RUNNER_COMMAND_KIND_LABELS: Record<string, string> = {
   write_file: "Write file",
   list_dir: "List directory",
   browser_control: "Browser control",
+  // Install the trainer, start or cancel a fine-tuning job (#3428).
+  training: "Training",
 };
 
 // --- Evaluation output families ---

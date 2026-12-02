@@ -1,0 +1,297 @@
+"""Fine-tuning (#3428): configuration, data, component state, event ingestion, routes.
+
+Pure tests: the database is a small fake that records what is added, so the
+contract of each piece is pinned without Postgres.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
+from app.services.evaluation.training import component as components
+from app.services.evaluation.training import jobs as job_service
+from app.services.evaluation.training.config import (
+    HYPERPARAMETERS,
+    TrainingConfigError,
+    check_base_model,
+    check_target_modules,
+    resolve_hyperparameters,
+    trainer_config,
+)
+from app.services.evaluation.training.data import dpo_row, sft_row, split_entries, target_text, to_jsonl
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _trainer_module(name: str) -> Any:
+    path = REPO / "apps" / "trainer" / "src" / "xtm_one_trainer" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_trainer_{name}", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # Registered first: a dataclass resolves its module through sys.modules.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# ── Configuration ──────────────────────────────────────────────────────────
+
+
+def test_the_platform_and_the_trainer_check_the_same_hyperparameters():
+    trainer = _trainer_module("config")
+    assert trainer.HYPERPARAMETERS == HYPERPARAMETERS
+    assert trainer.SCHEDULERS == ("linear", "cosine", "constant", "constant_with_warmup")
+    assert set(trainer.METHODS) == {"sft", "dpo"}
+    assert set(trainer.ADAPTERS) == {"lora", "qlora"}
+
+
+def test_a_job_config_is_one_the_trainer_accepts():
+    trainer = _trainer_module("config")
+    job = SimpleNamespace(
+        method="dpo", base_model="Qwen/Qwen3-8B", adapter="qlora", lr_scheduler_type="linear",
+        lora_target_modules=["q_proj", "v_proj"], hyperparameters=resolve_hyperparameters({"lora_r": 8}),
+    )
+    parsed = trainer.parse_config({"job_id": "j", **trainer_config(job)})
+    assert parsed.hyperparameters["lora_r"] == 8
+    assert parsed.lora_target_modules == ["q_proj", "v_proj"]
+
+
+@pytest.mark.parametrize(
+    "raw, message",
+    [({"lora_r": 0}, "lora_r"), ({"learning_rate": "x"}, "number"), ({"bogus": 1}, "Unknown")],
+)
+def test_a_bad_hyperparameter_is_refused_by_name(raw, message):
+    with pytest.raises(TrainingConfigError, match=message):
+        resolve_hyperparameters(raw)
+
+
+def test_base_model_and_target_modules_are_checked():
+    assert check_base_model(" meta-llama/Llama-3.1-8B ") == "meta-llama/Llama-3.1-8B"
+    with pytest.raises(TrainingConfigError):
+        check_base_model("two words")
+    assert check_target_modules(None) == "all-linear"
+    assert check_target_modules([" q_proj "]) == ["q_proj"]
+    with pytest.raises(TrainingConfigError):
+        check_target_modules([])
+
+
+# ── Data ───────────────────────────────────────────────────────────────────
+
+
+def test_the_split_is_seeded_stable_and_keeps_a_training_entry():
+    ids = [str(uuid.UUID(int=i)) for i in range(20)]
+    train, held = split_entries(ids, 0.25, 7)
+    assert len(held) == 5 and len(train) == 15 and not set(train) & set(held)
+    assert split_entries(list(reversed(ids)), 0.25, 7) == (train, held)
+    assert split_entries(ids, 0.25, 8)[1] != held
+    assert split_entries(ids[:1], 0.5, 7) == (ids[:1], [])
+
+
+def test_json_answers_are_learnt_in_one_spelling():
+    bundle = '{"type": "bundle",  "objects": [{"type": "malware", "name": "X"}]}'
+    assert target_text("STIX_BUNDLE", bundle) == '{"objects":[{"name":"X","type":"malware"}],"type":"bundle"}'
+    assert target_text("STRUCTURED_JSON", "not json") == "not json"
+    assert target_text("PROSE", '{"a": 1}') == '{"a": 1}'
+
+
+def test_sft_and_dpo_rows_have_the_trainer_shapes(tmp_path):
+    entry = SimpleNamespace(input_prompt="Extract STIX", expected_answer='{"type":"bundle","objects":[]}')
+    sft = sft_row("You are a CTI analyst.", "STIX_BUNDLE", entry)
+    dpo = dpo_row(None, "STIX_BUNDLE", entry, "I cannot")
+    data = _trainer_module("data")
+    path = tmp_path / "rows.jsonl"
+    path.write_bytes(to_jsonl([sft]))
+    assert data.read_rows(path, "sft") == [sft]
+    path.write_bytes(to_jsonl([dpo]))
+    assert data.read_rows(path, "dpo") == [dpo]
+    assert [m["role"] for m in sft["messages"]] == ["system", "user", "assistant"]
+
+
+# ── Component ──────────────────────────────────────────────────────────────
+
+
+def _component(**over: Any) -> TrainingComponent:
+    base: dict[str, Any] = {
+        "runner_id": uuid.uuid4(), "docker_version": "28.0", "installed_version": "1.2.0",
+        "installing_version": None, "last_install_error": None, "running_job_id": None,
+        "auto_update": True, "last_install_requested_at": None, "reported_at": datetime.now(UTC),
+    }
+    base.update(over)
+    return TrainingComponent(**base)
+
+
+RELEASE = components.TrainerRelease(image="docker.io/xtmone/trainer", version="1.3.0", digest=None, min_version="1.2.0")
+
+
+@pytest.mark.parametrize(
+    "over, state",
+    [
+        ({"installed_version": "1.3.0"}, "up_to_date"),
+        ({}, "update_available"),
+        ({"installed_version": "1.1.0"}, "below_minimum"),
+        ({"installed_version": None}, "not_installed"),
+        ({"installed_version": None, "last_install_error": "boom"}, "failed"),
+        ({"installing_version": "1.3.0"}, "installing"),
+        ({"docker_version": None}, "no_docker"),
+        ({"reported_at": None}, "unknown"),
+    ],
+)
+def test_component_state(over, state):
+    assert components.component_state(_component(**over), RELEASE) == state
+
+
+def test_auto_update_waits_for_the_job_the_lease_and_the_failure_backoff():
+    now = datetime.now(UTC)
+    assert components._due_for_auto_update(_component(), RELEASE, now)
+    assert not components._due_for_auto_update(_component(installed_version="1.3.0"), RELEASE, now)
+    assert not components._due_for_auto_update(_component(running_job_id=uuid.uuid4()), RELEASE, now)
+    assert not components._due_for_auto_update(_component(auto_update=False), RELEASE, now)
+    recent = now - timedelta(minutes=5)
+    assert not components._due_for_auto_update(
+        _component(installing_version="1.3.0", last_install_requested_at=recent), RELEASE, now
+    )
+    assert components._due_for_auto_update(
+        _component(installing_version="1.3.0", last_install_requested_at=now - timedelta(hours=1)), RELEASE, now
+    )
+    assert not components._due_for_auto_update(
+        _component(last_install_error="preflight", last_install_requested_at=now - timedelta(hours=1)), RELEASE, now
+    )
+
+
+def test_the_expected_release_defaults_to_the_platform_version(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trainer_version", "")
+    monkeypatch.setattr(settings, "app_version", "1.261202.4")
+    monkeypatch.setattr(settings, "trainer_min_version", "")
+    release = components.expected_release()
+    assert release.version == "1.261202.4" and release.min_version == "1.261202.4"
+
+
+# ── Event ingestion ────────────────────────────────────────────────────────
+
+
+class FakeDb:
+    def __init__(self, objects: dict[Any, Any] | None = None):
+        self.added: list[Any] = []
+        self.objects = objects or {}
+
+    def add(self, obj: Any) -> None:
+        self.added.append(obj)
+
+    async def get(self, _model: Any, key: Any) -> Any:
+        return self.objects.get(key)
+
+
+def _job(status: str = "queued") -> TrainingJob:
+    return TrainingJob(id=uuid.uuid4(), name="j", status=status, method="sft", base_model="m",
+                       runner_id=uuid.uuid4(), progress={}, log_tail=[])
+
+
+def _event(event_type: str, **fields: Any) -> dict[str, Any]:
+    trainer_events = _trainer_module("events")
+    return json.loads(trainer_events.format_event(event_type, **fields)[len(trainer_events.EVENT_PREFIX):])
+
+
+async def test_a_report_runs_the_job_and_stores_its_metrics_and_gpus():
+    job = _job()
+    component = _component(runner_id=job.runner_id)
+    db = FakeDb({job.runner_id: component})
+    await job_service.ingest_report(db, job, {
+        "status": "running",
+        "events": [
+            _event("started", version="1.3.0"),
+            _event("phase", phase="training", total_steps=200),
+            _event("metric", kind="train", step=10, total_steps=200, percentage=5.0, epoch=0.1,
+                   values={"loss": 1.5, "lr": 2e-4, "grad_norm": 0.7}),
+            _event("metric", kind="eval", step=10, values={"eval_loss": 1.4}),
+            _event("gpu", gpus=[{"index": 0, "name": "GB10", "utilization_pct": 97}]),
+        ],
+        "log_lines": ["loading shards"],
+    })
+    assert job.status == "running" and job.trainer_version == "1.3.0" and job.phase == "training"
+    assert job.progress["loss"] == 1.5 and job.progress["eval_loss"] == 1.4 and job.progress["step"] == 10
+    assert job.latest_gpus[0]["utilization_pct"] == 97
+    assert job.log_tail == ["loading shards"]
+    assert component.running_job_id == job.id
+    metrics = [a for a in db.added if isinstance(a, TrainingJobMetric)]
+    assert [m.kind for m in metrics] == ["train", "eval", "gpu"]
+    assert metrics[0].data["values"]["grad_norm"] == 0.7
+
+
+async def test_a_failed_end_keeps_the_log_tail_as_the_error_and_frees_the_runner():
+    job = _job("running")
+    component = _component(runner_id=job.runner_id, running_job_id=job.id)
+    db = FakeDb({job.runner_id: component})
+    await job_service.ingest_report(db, job, {"log_lines": ["CUDA out of memory"], "status": "failed", "exit_code": 1})
+    assert job.status == "failed" and "CUDA out of memory" in job.error and job.exit_code == 1
+    assert job.finished_at is not None and component.running_job_id is None
+
+
+async def test_the_trainer_error_wins_and_late_reports_are_ignored():
+    job = _job("running")
+    db = FakeDb()
+    await job_service.ingest_report(db, job, {
+        "events": [_event("finished", status="failed", error="ValueError: bad row")], "status": "failed",
+    })
+    assert job.error == "ValueError: bad row"
+    await job_service.ingest_report(db, job, {"status": "running", "log_lines": ["late"]})
+    assert job.status == "failed" and "late" not in (job.log_tail or [])
+
+
+async def test_the_log_tail_is_bounded():
+    job = _job("running")
+    await job_service.ingest_report(FakeDb(), job, {"log_lines": [f"l{i}" for i in range(1000)]})
+    assert len(job.log_tail) == job_service.LOG_TAIL_LINES and job.log_tail[-1] == "l999"
+
+
+async def test_a_job_its_runner_went_silent_on_fails():
+    job = _job("running")
+    job.last_event_at = datetime.now(UTC) - timedelta(hours=2)
+    assert await job_service.reconcile(FakeDb(), job)
+    assert job.status == "failed" and "sent nothing" in job.error
+
+
+async def test_a_queued_job_whose_start_command_failed_fails_with_its_error():
+    job = _job("queued")
+    job.start_command_id = uuid.uuid4()
+    job.last_event_at = datetime.now(UTC)
+    command = SimpleNamespace(status="failed", error="training start: no trainer is installed")
+    assert await job_service.reconcile(FakeDb({job.start_command_id: command}), job)
+    assert job.status == "failed" and "no trainer" in job.error
+
+
+# ── Routes ─────────────────────────────────────────────────────────────────
+
+
+def test_the_routes_are_behind_the_evaluation_flag_and_the_runner_credential():
+    from fastapi.routing import APIRoute
+
+    from app.main import application
+
+    routes = {r.path: r for r in application.routes if isinstance(r, APIRoute) and "training" in r.path}
+    assert "/api/v1/evaluation-training/jobs" in routes
+    assert "/api/v1/runners/training/jobs/{job_id}/events" in routes
+    for path, route in routes.items():
+        deps = {getattr(d.call, "__name__", "") for d in route.dependant.dependencies}
+        if path.startswith("/api/v1/runners/training"):
+            assert "get_current_runner" in deps, path
+        else:
+            assert "require_admin" in deps, path
+
+
+def test_training_is_a_runner_capability_with_its_own_command_kind():
+    from app.models.runner import COMMAND_KIND_CAPABILITY, RUNNER_CAPABILITIES
+
+    assert "training" in RUNNER_CAPABILITIES
+    assert COMMAND_KIND_CAPABILITY["training"] == "training"

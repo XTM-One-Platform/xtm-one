@@ -318,6 +318,7 @@ ee:
   - frontend/src/hooks/api/useRunnerApi.ts
   - frontend/src/hooks/api/useSharedStateApi.ts
   - frontend/src/hooks/api/useSkillApi.ts
+  - frontend/src/hooks/api/useTrainingApi.ts
   - frontend/src/hooks/api/useTemplateContainerApi.ts
   - frontend/src/hooks/api/useToolApprovals.ts
   - frontend/src/hooks/api/useTraceApi.ts
@@ -681,6 +682,8 @@ ee:
   - apps/microsoft-office/**
   - apps/relay/**
   - apps/runner/**
+  # The fine-tuning trainer image the runner installs and drives (#3428).
+  - apps/trainer/**
   # Generates the Office add-in manifests.
   - apps/generate-manifests.sh
 
