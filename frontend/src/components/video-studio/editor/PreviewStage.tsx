@@ -599,8 +599,8 @@ export function PreviewStage({
           measuredAt = now;
           let held = 0;
           for (const probe of BUFFER_PROBES_S) {
-            if (lacking(t, probe * Math.max(1, rate))) break;
-            held = probe * Math.max(1, rate);
+            if (lacking(t, probe)) break;
+            held = probe;
           }
           bufferedRef.current.set(Math.min(total(), t + held));
         }
