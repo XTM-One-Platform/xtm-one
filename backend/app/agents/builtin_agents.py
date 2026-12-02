@@ -4595,6 +4595,25 @@ BUILTIN_SKILLS: list[dict] = [
         "bind_to_general_assistant": True,
     },
     {
+        # The GitHub dataset import (#3420): how an administrator's assistant reads a
+        # repository, explains its mapping and license, converts it and imports it.
+        "slug": "dataset-import-from-github",
+        "name": "Import a dataset from GitHub",
+        "description": (
+            "How to turn a GitHub repository of annotated data into an evaluation "
+            "dataset: read it at one commit, explain what it holds, the family it fits, "
+            "its transformations and license, write the conversion script, preview it "
+            "until the import accepts it, and import once the user agrees."
+        ),
+        "compatibility": "evaluation (inspect_github_repository, preview_github_dataset_conversion)",
+        "content": "dataset-import-from-github",
+        "tags": ["builtin", "evaluation", "datasets", "import"],
+        "platform_targets": ["global"],
+        # The CTEM Assistant answers for the General Assistant in XTM One mode.
+        "bind_to_agent_slugs": ["ctem-assistant"],
+        "bind_to_general_assistant": True,
+    },
+    {
         "slug": "agent-import-fix-suggestions",
         "name": "Agent Import Fix Suggestions",
         "description": (

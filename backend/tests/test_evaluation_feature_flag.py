@@ -29,6 +29,11 @@ EVALUATION_TOOLS = {
     "trigger_evaluation",
     "get_placebo_comparison",
     "compare_evaluation_runs",
+    # The GitHub dataset import (#3420).
+    "inspect_github_repository",
+    "read_github_file",
+    "preview_github_dataset_conversion",
+    "import_github_dataset",
 }
 
 

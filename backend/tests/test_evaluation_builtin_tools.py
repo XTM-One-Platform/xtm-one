@@ -21,6 +21,11 @@ _ALL_TOOL_NAMES = {
     "get_placebo_comparison",
     "compare_evaluation_runs",
     "get_agent_feedback",
+    # The GitHub dataset import (#3420, tests/test_github_dataset_tools.py).
+    "inspect_github_repository",
+    "read_github_file",
+    "preview_github_dataset_conversion",
+    "import_github_dataset",
 }
 
 
