@@ -499,6 +499,7 @@
   "Platform default ({model})": "Platform default ({model})",
   "The provider's default model": "The provider's default model",
   "Being spoken...": "Being spoken...",
+  "Said {seconds} s after its step: {text}": "Said {seconds} s after its step: {text}",
   "The voice-over failed: {reason}": "The voice-over failed: {reason}",
   "No speech model is available to you.": "No speech model is available to you.",
   "Narration shown as captions only": "Narration shown as captions only",

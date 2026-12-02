@@ -659,3 +659,38 @@ export function historyRedo<T>(history: History<T>): History<T> {
   const [present, ...future] = history.future;
   return { past: [...history.past, history.present], present, future };
 }
+
+interface NarrationLine {
+  scene_id: string;
+  start: number;
+  seconds: number;
+  text: string;
+  cues?: { text: string; start: number; seconds: number; overrun: number }[];
+}
+
+interface NarrationChip {
+  key: string;
+  text: string;
+  start: number;
+  seconds: number;
+  /** Seconds the cue is said after its step; 0 on time. */
+  overrun: number;
+}
+
+/**
+ * The narration lane's chips of one scene: a recording said in narration cues
+ * shows one chip per cue, at the time the voice says it and for its spoken
+ * length; any other narration is one chip from its start.
+ */
+export function narrationChips(line: NarrationLine): NarrationChip[] {
+  if (line.cues && line.cues.length > 0) {
+    return line.cues.map((cue, index) => ({
+      key: `${line.scene_id}#${index}`,
+      text: cue.text,
+      start: cue.start,
+      seconds: cue.seconds,
+      overrun: cue.overrun,
+    }));
+  }
+  return [{ key: line.scene_id, text: line.text, start: line.start, seconds: line.seconds, overrun: 0 }];
+}

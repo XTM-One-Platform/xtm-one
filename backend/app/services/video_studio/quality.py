@@ -224,8 +224,12 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
 #: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover). 71: a
 #: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
-#: a narration cue that cannot land on its step, issue #3371.
-QUALITY_REPORT_VERSION = 71
+#: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
+#: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
+#: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390. 74: a recording scene showing the
+#: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
+#: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390.
+QUALITY_REPORT_VERSION = 75
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -313,6 +317,10 @@ FindingKind = Literal[
     "synthesised_transition",
     "accent_drift",
     "narration_sync",
+    "dead_air",
+    "stalled_scroll",
+    "app_notice",
+    "forbidden_content",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -1023,6 +1031,12 @@ class ContentFacts:
     #: references its scene names in ``consistency`` (``reference_drift.drifts_of``): a shot read against none,
     #: or whose frames could not be read, is absent.
     reference_drifts: dict[str, list] = field(default_factory=dict)
+    #: ``take id -> (video file id, the selectors its script hid)`` of each ready recording a scene plays: what the
+    #: video's forbidden contents are checked against (``forbidden_content``, #3390).
+    take_files: dict[str, object] = field(default_factory=dict)
+    take_hides: dict[str, list] = field(default_factory=dict)
+    #: The forbidden texts read on the recording scenes' frames (``forbidden_content.read``).
+    forbidden: object | None = None
 
 
 _CORNERS = ("top left", "top right", "bottom right", "bottom left")
@@ -2046,6 +2060,61 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
                 insert=insert,
                 data={"transitions": made[:12]},
             )
+        # A scroll or wheel step the page itself drew under 20 fps past 0.3 s: it moves, stops, then jumps on screen
+        # whatever the capture kept - blocking at save and at preview, the step and its time named (#3390, scope 9).
+        from app.services.video_studio.scroll_pacing import STALLED_SCROLL_FPS, stalled_scrolls
+
+        if stalled := _shown_stretches(spec, scene_id, take, insert, stalled_scrolls(take.events)):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            said = "; ".join(
+                f"step {item['step']} at {item['t'][0] - offset:.1f}-{item['t'][1] - offset:.1f} s of the scene "
+                f"(take {item['t'][0]:.1f}-{item['t'][1]:.1f} s), the page drew {item['drew']:g} fps"
+                for item in stalled[:6]
+            )
+            add(
+                scene_id,
+                "stalled_scroll",
+                "dense",
+                f"take {take_id[:8]} scrolls with its page drawing under {STALLED_SCROLL_FPS:g} fps on {where}: {said}; "
+                "the scroll moves, stops, then jumps. Fix: record it again with the scroll action, start on the page "
+                "already scrolled, or record at fps 60",
+                insert=insert,
+                data={"scrolls": stalled[:12]},
+            )
+        # The application's own warning or error notice on screen: blocking at save and at preview, the step, its
+        # time in the scene and the notice's box named (#3390, slice 3).
+        from app.services.video_studio.app_notices import notice_stretches, notice_words
+
+        shown_notices = notice_stretches(take.events, float(getattr(take, "duration", 0) or 0) or None)
+        if noticed := _shown_stretches(spec, scene_id, take, insert, shown_notices):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            add(
+                scene_id,
+                "app_notice",
+                "dense",
+                f"take {take_id[:8]} shows the application's own notice on {where}: "
+                f"{notice_words(noticed[:6], offset)}. Fix: record it again on a browser profile with "
+                "hide_app_notices, hide the notice's selector, or trim the scene past it",
+                insert=insert,
+                data={"notices": noticed[:12]},
+            )
+        # A selector the video forbids its take did not hide (``quality.forbid``, #3390, slice 4): blocking.
+        if insert is None and take_id in facts.take_hides:
+            from app.services.video_studio import forbidden_content
+
+            if unhidden := forbidden_content.unhidden_selectors(spec, scene_id, facts.take_hides[take_id]):
+                add(
+                    scene_id,
+                    "forbidden_content",
+                    "dense",
+                    f"take {take_id[:8]} may show content the video forbids on {where}: "
+                    f"{forbidden_content.hit_words(unhidden)}. Fix: record it again with this video's video_id "
+                    "(record_browser_demo hides its forbidden selectors) or add them to the take's hide",
+                    insert=insert,
+                    data={"selectors": [hit.selector for hit in unhidden]},
+                )
         # An animation it captured under 20 fps: said once, on the first scene showing that stretch.
         if take_id not in capture_said and (lows := _shown_lows(spec, scene_id, take, insert)):
             capture_said.add(take_id)
@@ -2095,9 +2164,12 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             )
     from app.services.video_studio import pace
 
-    pacing = pace.report(document, facts.takes, facts.narration, spec)
+    pacing = pace.report(document, facts.takes, facts.narration, spec, facts.cued)
     for scene_id, words in pacing.flagged():
         add(scene_id, "pace", "advisory", words)
+    # A still picture with no narration over it past 2 s: dead air, blocking (#3390).
+    for scene_id, words, data in pacing.dead_air():
+        add(scene_id, "dead_air", "dense", words, data=data)
     # A demo told as a product manager tells it: what its narration reads off the screen, a camera moving for
     # effect, a recording slowed to its narration.
     from app.services.video_studio import demo_grammar
@@ -2190,6 +2262,23 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             add(scene.id, "brand_repeated", "dense", words)
     for scene_id, words in _doubled_pages(spec, scenes.planned):
         add(scene_id, "doubled_ui", "dense", words)
+    # A text the video forbids read on a recording scene's frames (``quality.forbid``, #3390, slice 4): blocking,
+    # the second of the scene and the box named, so removed content cannot come back with a new take.
+    hits = list(getattr(facts.forbidden, "hits", None) or [])
+    for scene in spec.scenes:
+        if scene.type != "recording" or not (shown_hits := [hit for hit in hits if hit.scene_id == scene.id]):
+            continue
+        from app.services.video_studio import forbidden_content
+
+        add(
+            scene.id,
+            "forbidden_content",
+            "dense",
+            f"take {scene.take_id[:8]} shows content the video forbids on scene {scene.id}: "
+            f"{forbidden_content.hit_words(shown_hits[:6], float(scene.trim_start or 0.0))}. Fix: record it again "
+            "without it (hide its selector), or trim the scene past it",
+            data={"texts": [{"text": hit.text, "at": hit.at, "box": hit.box} for hit in shown_hits[:12]]},
+        )
     return _worst_first(findings)
 
 
@@ -2371,6 +2460,9 @@ async def content_facts(db, spec, user) -> ContentFacts:
         if take is not None and take.status == JOB_READY:
             facts.ready_takes.add(take_id)
             facts.takes[take_id] = take_media(take)
+            if take.file_id:
+                facts.take_files[take_id] = take.file_id
+            facts.take_hides[take_id] = list((take.script or {}).get("hide") or [])
     # A track asked to play once that ends early, and an AI track the video outgrew: its length is read.
     plays_ai_track = spec.music is not None and (spec.music.source or ("", ""))[0] == "music"
     if spec.music is not None and spec.music.enabled and (not spec.music.loop or plays_ai_track):
@@ -2738,9 +2830,22 @@ async def check_content(
             demo_grammar.known_names(spec, facts.template),
             read=read_frames,
         )
+        # The texts the video forbids, read by OCR on its recording scenes' frames (#3390, slice 4); a frame not
+        # read is said as unchecked, never taken as clean.
+        from app.services.video_studio import forbidden_content
+
+        try:
+            facts.forbidden = await asyncio.wait_for(
+                forbidden_content.read(spec, facts.takes, facts.take_files), timeout=forbidden_content.READ_SECONDS
+            )
+        except TimeoutError:
+            facts.forbidden = None
+            unchecked = (*unchecked, "the forbidden texts: frames not all read within the save's check")
+        if facts.forbidden is not None and facts.forbidden.unread:
+            unchecked = (*unchecked, *(f"forbidden texts on {words}" for words in facts.forbidden.unread))
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
-        said = pace.report(plan.document, facts.takes, facts.narration, spec).summary()
+        said = pace.report(plan.document, facts.takes, facts.narration, spec, facts.cued).summary()
         # A beat_sync video whose music lands nothing on a beat: said at the save, not first by the render - as
         # a finding when it can land none at all, as a note while its AI track is being made. A narration
         # placed with a fallback take, with its fix.

@@ -16599,6 +16599,16 @@ interface VideoPreviewNarration {
   /** What was spoken, whatever its token: the player keeps its source while it is the same. */
   key?: string | null;
   error?: string | null;
+  /** A recording said in narration cues: each cue where the voice says it, its spoken length, how late it is on its step. */
+  cues?: VideoPreviewNarrationCue[];
+}
+
+interface VideoPreviewNarrationCue {
+  text: string;
+  step: number | null;
+  start: number;
+  seconds: number;
+  overrun: number;
 }
 
 /** `POST /video-studio/projects/{id}/preview`. */

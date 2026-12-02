@@ -3329,6 +3329,41 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
     return found
 
 
+#: A scroll or wheel step whose page drew under this rate for longer than :data:`STALLED_SCROLL_SECONDS` plays as a
+#: scroll that moves, stops, then jumps (the frames between drawn from two keyframes or held): a blocking
+#: ``stalled_scroll`` finding where a scene shows it (issue #3390, scope 9).
+STALLED_SCROLL_FPS = 20.0
+STALLED_SCROLL_SECONDS = 0.3
+#: The steps that scroll the page.
+SCROLL_ACTIONS = frozenset({"scroll", "wheel"})
+
+
+def stalled_scrolls(events: Sequence[dict] | None) -> list[dict]:
+    """The paced scrolls of a take's scroll and wheel steps the page itself drew under :data:`STALLED_SCROLL_FPS`
+    over more than :data:`STALLED_SCROLL_SECONDS`: ``{step, t, drew}``, one each - *drew* the frames a second the page
+    produced over it (``page_limited`` or ``page_drew``). Whatever the capture kept, such a scroll is not smooth on
+    screen: the save check and the scene preview refuse a scene showing it (#3390)."""
+    found: list[dict] = []
+    for event in events or []:
+        if not isinstance(event, dict) or event.get("action") not in SCROLL_ACTIONS:
+            continue
+        for entry in event.get("scrolls") or []:
+            if not isinstance(entry, dict) or not entry.get("paced") or entry.get("discrete"):
+                continue
+            drew = next(
+                (float(entry[key]) for key in ("page_limited", "page_drew") if isinstance(entry.get(key), int | float)),
+                None,
+            )
+            if drew is None or drew >= STALLED_SCROLL_FPS:
+                continue
+            if (span := _window(entry.get("t"))) is None or span[1] - span[0] <= STALLED_SCROLL_SECONDS + 1e-6:
+                continue
+            found.append(
+                {"step": event.get("step"), "t": [round(span[0], 3), round(span[1], 3)], "drew": round(drew, 1)}
+            )
+    return found
+
+
 def synthesised_words(found: Sequence[dict]) -> str:
     """``step 6 at 16.80-17.40 s painted at 4.0 fps (93% of its frames synthesised, 12 held then cut)``, each."""
     said = []

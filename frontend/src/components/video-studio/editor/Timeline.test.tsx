@@ -143,6 +143,35 @@ describe("Timeline toolbar", () => {
   });
 });
 
+describe("Timeline narration lane", () => {
+  it("draws one chip per narration cue at the time it is said, a late cue flagged", () => {
+    const preview = plan(undefined, {});
+    mount({
+      ...preview,
+      narration: [
+        {
+          scene_id: "s1",
+          start: 0.5,
+          seconds: 7,
+          text: "Open the menu. Pick the case.",
+          state: "ready",
+          cues: [
+            { text: "Open the menu.", step: 1, start: 0.5, seconds: 2, overrun: 0 },
+            { text: "Pick the case.", step: 3, start: 4, seconds: 3, overrun: 1.2 },
+          ],
+        },
+      ],
+    });
+    const first = screen.getByRole("button", { name: "Open the menu." });
+    const second = screen.getByRole("button", { name: "Pick the case." });
+    expect(screen.queryByRole("button", { name: "Open the menu. Pick the case." })).toBeNull();
+    expect(px(second.style.left)).toBeGreaterThan(px(first.style.left));
+    expect(first.getAttribute("data-overrun")).toBeNull();
+    expect(second.getAttribute("data-overrun")).toBe("true");
+    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step: Pick the case.");
+  });
+});
+
 describe("Timeline playhead", () => {
   afterEach(() => {
     Reflect.deleteProperty(window, "devicePixelRatio");

@@ -1135,6 +1135,7 @@ def build_video_studio_tools(
         color_scheme: str | None = None,
         locale: str | None = None,
         timezone: str | None = None,
+        hide_app_notices: bool | None = None,
         keepalive_minutes: int | None = None,
         description: str | None = None,
         sign_in_timeout_seconds: int | None = None,
@@ -1151,6 +1152,7 @@ def build_video_studio_tools(
             destination,
             repoint_problem,
             serialize_profile,
+            updated_browser_options,
         )
 
         async with async_session() as session:
@@ -1169,6 +1171,11 @@ def build_video_studio_tools(
             options = {
                 k: v for k, v in (("color_scheme", color_scheme), ("locale", locale), ("timezone", timezone)) if v
             }
+            if hide_app_notices is not None:
+                # False clears it (``app_notices.HIDE_OPTION``, #3390).
+                options["hide_app_notices"] = "true" if hide_app_notices else ""
+            if options and profile is not None:
+                options = updated_browser_options(profile.browser_options, options)
             try:
                 fields = clean_fields(
                     name=name or (profile.name if profile else ""),
@@ -1629,6 +1636,8 @@ def build_video_studio_tools(
         reset_state: Any = None,
         from_recording_id: str | None = None,
         worker_class: str | None = None,
+        narration_cues: Any = None,
+        narration_speed: float | None = None,
     ) -> ToolResult:
         from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
         from app.services.video_studio import jobs, take_preflight, take_script
@@ -1658,6 +1667,8 @@ def build_video_studio_tools(
             "scene": scene,
             "insert": insert,
             "worker_class": worker_class_of.normalized(worker_class),
+            "narration_cues": _json(narration_cues),
+            "narration_speed": narration_speed,
         }
         steps = _json(steps)
         if str(from_recording_id or "").strip():
@@ -1676,6 +1687,7 @@ def build_video_studio_tools(
             record_sign_in, fps, fps_fallback = given.get("record_sign_in"), given.get("fps"), given.get("fps_fallback")
             reset_state, target_render = given.get("reset_state"), given.get("target_render")
             video_id, scene, insert = given.get("video_id"), given.get("scene"), given.get("insert")
+            narration_cues, narration_speed = given.get("narration_cues"), given.get("narration_speed")
         if steps is None:
             return _result("Give the steps, or from_recording_id to record a take again from its script.", error=True)
         # A worker class asked: refused before anything is stored or charged unless a running recording worker is of it.
@@ -1701,6 +1713,8 @@ def build_video_studio_tools(
             ("fps", fps),
             ("fps_fallback", fps_fallback),
             ("reset_state", _json(reset_state)),
+            ("narration_cues", _json(narration_cues)),
+            ("narration_speed", narration_speed),
         ):
             if value is not None:
                 raw[key] = value
@@ -1747,6 +1761,10 @@ def build_video_studio_tools(
                 if isinstance(sized, ToolResult):
                     return sized
                 script, sized_text = sized
+            if video_id:
+                # The selectors the video forbids (``quality.forbid``) hidden in every take recorded for it (#3390).
+                script, forbid_text = await _with_forbidden_hidden(session, user, script, str(video_id))
+                sized_text = "\n".join(text for text in (sized_text, forbid_text) if text)
             take_name = (name or "Demo recording").strip()
             submitted = take_script.submitted(steps, given)
             existing = await same_take(
@@ -1831,6 +1849,28 @@ def build_video_studio_tools(
                 return _result(f"No recording `{recording_id}` you can read to record again.", error=True)
             script = take_script.source_script(getattr(take, "submitted_script", None), take.script, take.profile_id)
             return {"name": take.name, "script": script}
+
+    async def _with_forbidden_hidden(session, user, script: dict, video_id: str) -> tuple[dict, str]:
+        """*script* with the selectors video *video_id* forbids (``forbidden_content.selectors_for``) added to its
+        ``hide``, and the words that say so; unchanged when the video cannot be opened or forbids none."""
+        from app.services.video_studio import forbidden_content
+        from app.services.video_studio.projects import load_visible_project
+        from app.services.video_studio.spec import MAX_SELECTORS, VideoSpecError, parse_video_spec
+
+        project = await load_visible_project(session, video_id, user)
+        if project is None:
+            return script, ""
+        try:
+            selectors = forbidden_content.selectors_for(parse_video_spec(project.spec or {}))
+        except (VideoSpecError, ValueError):
+            return script, ""
+        hide = list(script.get("hide") or [])
+        added = [selector for selector in selectors if selector not in hide][: max(MAX_SELECTORS - len(hide), 0)]
+        if not added:
+            return script, ""
+        return {**script, "hide": [*hide, *added]}, (
+            f"Hidden as video `{video_id}` forbids (quality.forbid): {', '.join(added)}."
+        )
 
     async def _sized_for_render(
         session: Any,
@@ -4319,6 +4359,51 @@ def build_video_studio_tools(
         )
         return _result(render_cleanup.answer_text(outcome), error=refused_only)
 
+    async def _delete_recordings(
+        recording_ids: Any = None,
+        select: Any = None,
+        older_than_hours: Any = None,
+        dry_run: Any = False,
+    ) -> ToolResult:
+        from app.services.audit import log_audit
+        from app.services.file_cleanup import purge_storage_objects
+        from app.services.video_studio import recording_cleanup
+
+        try:
+            ask = recording_cleanup.Ask.parse(
+                recording_ids=recording_ids, select=select, older_than_hours=older_than_hours, dry_run=dry_run
+            )
+        except recording_cleanup.CleanupError as exc:
+            return _result(f"{exc} Nothing was deleted.", error=True)
+        try:
+            async with async_session() as session:
+                user = await _user(session, user_id)
+                if user is None:
+                    return _result("No user to delete recordings for. Nothing was deleted.", error=True)
+                outcome = await recording_cleanup.run(session, user, ask)
+                if outcome.deleted:
+                    await log_audit(
+                        session,
+                        user=user,
+                        action="delete",
+                        entity_type="video_take",
+                        entity_id=None,
+                        entity_name=f"{outcome.deleted} recording(s)",
+                        summary=f"Deleted {outcome.deleted} recording(s) through an agent",
+                        details={
+                            "recording_ids": [i.recording_id for i in outcome.items if i.action == "delete"],
+                            "via_agent": True,
+                        },
+                    )
+                await session.commit()
+        except Exception as exc:
+            logger.error("delete_video_recordings failed: %s", format_exception_message(exc), exc_info=True)
+            return _result("Failed to delete the recordings. Nothing was deleted.", error=True)
+        if outcome.storage_keys:
+            await purge_storage_objects(outcome.storage_keys)
+        refused_only = not ask.dry_run and not outcome.deleted and bool(outcome.refused or outcome.unknown)
+        return _result(recording_cleanup.answer_text(outcome), error=refused_only)
+
     async def _delete_video(video_id: str = "", confirm: Any = False, **_kw: object) -> ToolResult:
         """Delete a video the user OWNS, for good: the Studio's Delete, through the same service.
 
@@ -5317,6 +5402,7 @@ def build_video_studio_tools(
         ("share_video", _share_video),
         ("set_video_public_link", _set_public_link),
         ("delete_video_renders", _delete_renders),
+        ("delete_video_recordings", _delete_recordings),
         ("delete_video", _delete_video),
         ("render_video", _render),
         ("render_video_scene", _render_scene),
@@ -5589,7 +5675,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "move_seconds 0.5, end_hold_ms 300 and fit both ways; auto transitions at the dynamic pace; statements "
         "revealed word by word; the save's quality check says the pace: words a minute, scene lengths, still screen "
         "under the voice), quality? {dismissed? [{kind pace|demo_*, scene_id}] (advisories kept: hidden until that scene "
-        "changes), longest_scene_seconds? (pace bound; 45 s in a demo, else 20)}, format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
+        "changes), longest_scene_seconds? (pace bound; 45 s in a demo, else 20), forbid? [{text|selector, "
+        "scenes?, reason}] (refused at save)}, format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
         "dark|light, background aurora|gradient|mesh|grid|mosaic|solid, accent?, accent_2?, logo_file_id?, watermark? (unset: the "
         "template's corner), motion? {personality precise|calm|energetic|cinematic|playful (how every card, statement, "
         "overlay and motion scene moves; unset, the template's), speed? 0.5-2, title? lines|words|letters, logo? "
@@ -5820,6 +5907,10 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "locale": {"type": "string"},
                     "timezone": {"type": "string"},
+                    "hide_app_notices": {
+                        "type": "boolean",
+                        "description": "Hide the app's warning and error notices in every take.",
+                    },
                     "keepalive_minutes": {
                         "type": "integer",
                         "description": (
@@ -5967,8 +6058,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "ratio for the insert's saved quad at that render quality, keeping the page's layout; a save refuses "
                 "a recording too soft for its quad at the quality the video is made for - ultra before its first "
                 "render - naming the window and pixel ratio to record it at). "
-                "Steps run with human pacing (the cursor glides, typing has a natural rhythm, scrolling is smooth); the "
-                "action log of every step (its element's box, the cursor path) drives the automatic camera, cursor "
+                "Steps run with human pacing; each step's "
+                "log drives the camera, cursor "
                 "and callouts at production. With profile_id the session is checked before step 1 (the "
                 "check_browser_profile_session probe): when start_url does not render the signed-in application, a "
                 "profile that can sign in by itself (credentials and a TOTP secret, or a saved identity-provider "
@@ -6129,6 +6220,12 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                             "insert N); needed when the scene has several."
                         ),
                     },
+                    "narration_cues": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Scene cues [{text, at_step}]: steps wait on them.",
+                    },
+                    "narration_speed": {"type": "number"},
                 },
             },
             source=_SOURCE,
@@ -7151,6 +7248,24 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     },
                 },
                 "required": ["video_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="delete_video_recordings",
+            description=(
+                "Delete your rejected takes with their files: recording_ids, or select: unplaced (your ready recordings "
+                "no video places, not kept, older than older_than_hours). Refused by id: a take a video places, one "
+                "recording, one a repair uses. dry_run lists and deletes nothing. Unplaced takes also go after 24 h."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "recording_ids": {"type": "array", "items": {"type": "string"}},
+                    "select": {"type": "string", "enum": ["unplaced"]},
+                    "older_than_hours": {"type": "number"},
+                    "dry_run": {"type": "boolean"},
+                },
             },
             source=_SOURCE,
         ),
