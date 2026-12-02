@@ -64,6 +64,7 @@ findings rather than failing on them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -2779,9 +2780,68 @@ async def static_reasons(
         *await _soft_reasons(db, spec, quality),
     ]
     if scene_id is not None:
-        # The forbidden texts unread hold every scene: which scene they fall on is not known until they are read.
-        reasons = [reason for reason in reasons if reason.scene_id == scene_id or is_unread_forbidden(reason)]
+        # The film's forbidden texts not read yet hold the whole render, never this preview: the frames it shows are
+        # read now, inline, and only they refuse it (#3471).
+        reasons = [reason for reason in reasons if reason.scene_id == scene_id and not is_unread_forbidden(reason)]
+        reasons += await preview_forbidden_reasons(db, spec, scene_id)
     return reasons
+
+
+async def preview_forbidden_reasons(db: Any, spec: Any, scene_id: str) -> list[GateReason]:
+    """Why a preview of *scene_id* would show a text the video forbids: its own frames and its neighbours' next to
+    the cuts its transitions play, read now (``forbidden_content.read_for_preview``), a hit refused with its second
+    and box, a frame still unread refused as unread for this scene alone (#3471). Never waits on another scene."""
+    from app.services.video_studio import forbidden_content, quality
+
+    if not forbidden_content.forbids_texts(spec):
+        return []
+    ids = [scene.id for scene in spec.scenes]
+    if scene_id not in ids:
+        return []
+    index = ids.index(scene_id)
+    takes, files = await forbidden_content.takes_of(db, spec, ids[max(index - 1, 0) : index + 2])
+    try:
+        reading = await asyncio.wait_for(
+            forbidden_content.read_for_preview(spec, scene_id, takes, files),
+            timeout=forbidden_content.PREVIEW_READ_SECONDS,
+        )
+    except TimeoutError:
+        # What was read is kept frame by frame: the next preview reads on from there.
+        reading = forbidden_content.Reading(
+            unread=[f"scene `{scene_id}`: frames not all read within the preview's check"], unread_scenes=[scene_id]
+        )
+    trims = {scene.id: float(getattr(scene, "trim_start", None) or 0.0) for scene in spec.scenes}
+    reasons = [
+        GateReason(
+            "quality",
+            (
+                f"scene {scene_id} shows"
+                if shown == scene_id
+                else f"scene {scene_id}: its transition plays scene {shown}, which shows"
+            )
+            + f" content the video forbids: {forbidden_content.hit_words(hits[:6], trims.get(shown, 0.0))}. Fix: record "
+            "it again without it "
+            "(hide its selector), or trim the scene past it (forbidden_content, dense)",
+            scene_id,
+        )
+        for shown, hits in _by_scene(reading.hits).items()
+    ]
+    reasons += [
+        GateReason(
+            "quality",
+            f"{quality.FORBIDDEN_UNCHECKED} on {words} (forbidden_content, unread): preview the scene again to read on",
+            scene_id,
+        )
+        for words in reading.unread
+    ]
+    return reasons
+
+
+def _by_scene(hits: list[Any]) -> dict[str, list[Any]]:
+    found: dict[str, list[Any]] = {}
+    for hit in hits:
+        found.setdefault(hit.scene_id, []).append(hit)
+    return found
 
 
 async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: str) -> list[GateReason]:

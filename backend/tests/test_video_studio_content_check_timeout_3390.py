@@ -136,22 +136,35 @@ def test_a_kept_report_is_read_when_the_fresh_check_times_out_again(kept, monkey
     assert render_checks.unread_forbidden_reasons(report.unchecked)
 
 
-def test_a_scene_preview_keeps_the_unread_refusal(monkeypatch):
+def test_a_scene_preview_reads_its_own_frames_not_the_film_unread_refusal(monkeypatch):
+    # The film's unread forbidden texts hold the whole render; a scene preview reads its own frames inline instead
+    # (#3471, which replaced the #3390 rule that every preview kept this refusal).
     unread = render_checks.unread_forbidden_reasons(quality.unjudged_content(40.0, kept=True).unchecked)
     other = render_checks.GateReason("quality", "a finding of another scene", "s2")
+    own = render_checks.GateReason("quality", "scene s1: a finding of its own", "s1")
+    asked: list[str] = []
 
     async def no_media(*_args, **_kwargs):
         return []
 
     async def reasons(*_args, **_kwargs):
-        return [*unread, other]
+        return [*unread, other, own]
+
+    async def its_frames(_db, _spec, scene_id):
+        asked.append(scene_id)
+        return []
 
     monkeypatch.setattr(render_checks, "_media_reasons", no_media)
     monkeypatch.setattr(render_checks, "_soft_reasons", no_media)
     monkeypatch.setattr(render_checks, "_quality_reasons", reasons)
+    monkeypatch.setattr(render_checks, "preview_forbidden_reasons", its_frames)
     monkeypatch.setattr("app.services.video_studio.spec.parse_video_spec", lambda effective: effective)
     kept = asyncio.run(render_checks.static_reasons(None, None, None, {}, quality="1080p", scene_id="s1"))
-    assert kept == unread
+    assert kept == [own]
+    assert asked == ["s1"]
+    # The whole render still holds on them.
+    whole = asyncio.run(render_checks.static_reasons(None, None, None, {}, quality="1080p"))
+    assert all(reason in whole for reason in unread)
 
 
 def test_a_content_check_without_a_revision_is_cancelled_and_said_unjudged(kept, monkeypatch):

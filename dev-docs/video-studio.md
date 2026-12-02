@@ -3524,6 +3524,18 @@ not prompted):
   as unchecked, never clean. A `selector` is added to the `hide` of every take
   `record_browser_demo` records with the video's `video_id`; a scene playing a
   take whose script did not hide it is a blocking `forbidden_content` finding.
+  A scene read whole is kept by its content (`forbidden_content.scene_digest`:
+  its take's file, the seconds its trim and steps keep, the texts holding on
+  it; `render_cache` kind `forbidden-scene-reading`), so a save reads again
+  only the scenes whose recording, trim or texts changed, and the background
+  read (`read_later`) takes only the scenes the save left unread, one task per
+  scene content: a save of another scene never restarts it (issue #3471). The
+  whole render's gate holds while any scene is unread; a scene preview never
+  does: `render_checks.preview_forbidden_reasons` reads its own frames and its
+  neighbours' within `TRANSITION_SECONDS` of a cut its transitions play
+  (`forbidden_content.preview_moments`, none across a `cut`) inline, bounded by
+  `PREVIEW_READ_SECONDS`; a hit refuses the preview, a frame still unread
+  refuses that scene alone.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or
