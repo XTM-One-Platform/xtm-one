@@ -21,7 +21,7 @@ from app.services.builtin_tools.evaluations import EVALUATION_TOOL_NAMES, build_
 from app.services.hitl_whitelist_default import SHIPPED_DEFAULT_WHITELIST
 from app.tools.base import ToolCall
 
-pytestmark = pytest.mark.usefixtures("evaluation_enabled")
+pytestmark = pytest.mark.usefixtures("evaluation_enabled", "code_interpreter_enabled")
 
 COMMIT = "b" * 40
 NAMES = tools_module.GITHUB_DATASET_TOOL_NAMES
@@ -155,3 +155,23 @@ async def test_an_import_answers_with_the_dataset_and_its_source_without_the_scr
     answer = json.loads(result.content)
     assert answer["dataset_id"] == "d1" and answer["entry_count"] == 52
     assert answer["import_source"] == {"kind": "github", "repository": "o/r", "commit": COMMIT}
+
+
+@pytest.mark.parametrize("interpreter_off", [False, True])
+def test_the_conversion_tools_are_withheld_while_the_code_interpreter_is_off(monkeypatch, interpreter_off):
+    """The conversion runs in the code interpreter's sandbox: with it off, the model is
+    offered only what can work, reading the repository."""
+    from app.core.config import settings
+    from app.services.builtin_tool_catalog import withhold_evaluation_tools
+    from app.services.evaluation.github_dataset_tools import GITHUB_CONVERSION_TOOL_NAMES
+
+    monkeypatch.setattr(settings, "disable_code_interpreter", interpreter_off)
+    offered = {d.name for d in build_evaluation_tools(db=object(), user_id="u")[0]}  # type: ignore[arg-type]
+    listed = {d["name"] for d in withhold_evaluation_tools({"platform": [{"name": n} for n in NAMES]})["platform"]}
+    registry = {d.name for d in build_evaluation_tools(db=object(), user_id="u", include_withheld=True)[0]}  # type: ignore[arg-type]
+
+    reading = NAMES - GITHUB_CONVERSION_TOOL_NAMES
+    expected = reading if interpreter_off else NAMES
+    assert offered & NAMES == expected
+    assert listed == expected
+    assert registry >= NAMES

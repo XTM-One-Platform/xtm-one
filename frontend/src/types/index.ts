@@ -8350,6 +8350,22 @@ export interface HFPreviewResponse {
   features: { name: string; type: { _type: string } }[];
 }
 
+/** A GitHub repository at one commit (`GET /datasets/github-tree`, #3420). */
+export interface GitHubTreeResponse {
+  /** `owner/name`. */
+  repository: string;
+  /** The branch, tag or commit asked for; the default branch when none was. */
+  ref: string;
+  /** The 40-hex commit every later read names. */
+  commit: string;
+  default_branch: string;
+  /** The SPDX id GitHub detected; `null` when the repository states no license. */
+  license: string | null;
+  /** GitHub cut the tree short: some files are not listed. */
+  truncated: boolean;
+  files: { path: string; size: number }[];
+}
+
 // --- Evaluations ---
 
 export interface Evaluation {

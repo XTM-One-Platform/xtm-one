@@ -54,6 +54,10 @@ GITHUB_DATASET_TOOL_NAMES = frozenset(
     }
 )
 
+#: The two that run the conversion script in the code interpreter's sandbox: withheld
+#: while the interpreter is off (``build_evaluation_tools``), since they could only fail.
+GITHUB_CONVERSION_TOOL_NAMES = frozenset({"preview_github_dataset_conversion", "import_github_dataset"})
+
 _DEFAULT_TREE_LIMIT = 300
 _MAX_TREE_LIMIT = 2000
 _SOURCE = "builtin:platform"
