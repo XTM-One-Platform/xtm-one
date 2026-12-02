@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import time
 
-from app.services.video_studio import audio_qc, pause_check, quality
+from app.services.video_studio import audio_qc, narration_cues, pause_check, quality, render_checks
 from app.services.video_studio.narration_cues import PlacedCue
 from app.services.video_studio.render_checks import BLOCKING_SEVERITIES, FAIL
+from app.services.video_studio.spec import NarrationCue
 
 FRAGMENTS = [
     ("Our inventory comes from", 0.0, 1.6),
@@ -100,6 +101,35 @@ def test_the_check_runs_well_under_a_second_on_a_long_scene():
     started = time.perf_counter()
     pause_check.heard_pauses("long", text, heard)
     assert time.perf_counter() - started < 1.0
+
+
+def test_a_measured_cue_keeps_its_natural_silence_out_of_the_planned_pause() -> None:
+    """A measured length runs to the next cue's first word: the take's own 0.3 s breath after "from" is in the span,
+    so the gap the picture adds is read from where the voice stops, never from the span's end (review on #3506)."""
+    spans = [(0.0, 1.0, 1.3), (1.3, 3.3, 3.3)]
+    lengths = [b - a for a, b in narration_cues.spans_to_bounds(spans)]
+    tails = narration_cues.spans_to_tails(spans)
+    assert [round(t, 2) for t in tails] == [0.3, 0.0]
+    cues = [
+        NarrationCue(text="Our inventory comes from", at_step=0, at_seconds=None),
+        NarrationCue(text="the tools that already know our estate.", at_step=1, at_seconds=None),
+    ]
+    placed = narration_cues.place(cues, [0.0, 1.3], lengths, gap=0.0, tails=tails)
+    assert round(placed[0].tail, 2) == 0.3
+    # The picture adds nothing: the voice's own 0.3 s breath stays under the limit.
+    assert pause_check.planned_pauses("s", placed) == []
+    # The picture holds the next fragment 0.4 s later: 0.7 s of silence in all, refused as 0.7 s (read from the span's
+    # end it would be 0.4 s, under the limit, and missed).
+    later = narration_cues.place(cues, [0.0, 1.7], lengths, gap=0.0, tails=tails)
+    [pause] = pause_check.planned_pauses("s", later)
+    assert round(pause.seconds, 2) == 0.7
+    assert round(pause.at, 2) == 1.0
+
+
+def test_a_render_failed_on_a_heard_pause_alone_keeps_it_open() -> None:
+    """The kind is an audio kind: a failed render whose only failure is this pause holds it for the next render."""
+    assert pause_check.KIND == render_checks.MID_SENTENCE_PAUSE
+    assert pause_check.KIND in render_checks.AUDIO_KINDS
 
 
 def test_the_kind_is_a_blocking_quality_kind():

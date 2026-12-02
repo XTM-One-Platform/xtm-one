@@ -79,6 +79,9 @@ class PlacedCue:
     collides_with: int | None = None
     #: ``start``: the cue starts on its anchor; ``end``: it ends there (what the sync check compares).
     align: str = "start"
+    #: Seconds of the take's own silence after its last word kept in its span (a measured length runs to the next
+    #: cue's first word); 0 for a paced length. ``end - tail`` is where the voice stops saying it (#3503).
+    tail: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -155,9 +158,10 @@ def cue_lengths(paced: Sequence[float], spoken: float | None) -> list[float]:
     return [spoken * length / total for length in own]
 
 
-def cue_bounds(take_path: str, texts: Sequence[str]) -> list[tuple[float, float]] | None:
-    """Where each cue of *texts* is said in the one take at *take_path*: ``(its first word, the next cue's first word)``,
-    the last to its last word, seconds of the take; ``None`` when the take cannot be read or its words not laid out.
+def cue_spans(take_path: str, texts: Sequence[str]) -> list[tuple[float, float, float]] | None:
+    """Where each cue of *texts* is said in the one take at *take_path*: ``(its first word, its last word's end, the
+    next cue's first word)``, the last cue's third value its last word's end, seconds of the take; ``None`` when the
+    take cannot be read or its words not laid out.
 
     The words are read off the voice itself (``speech_timing.measured_words`` over its voiced runs, the text's clause
     breaks on its pauses): the same measure the planner's lengths (:func:`measured_lengths`) and the stem's cuts
@@ -178,7 +182,34 @@ def cue_bounds(take_path: str, texts: Sequence[str]) -> list[tuple[float, float]
         firsts.append(words[at].start)
         lasts.append(words[at + count - 1].end)
         at += count
-    return [(firsts[k], firsts[k + 1] if k + 1 < len(firsts) else lasts[k]) for k in range(len(firsts))]
+    return [(firsts[k], lasts[k], firsts[k + 1] if k + 1 < len(firsts) else lasts[k]) for k in range(len(firsts))]
+
+
+def cue_bounds(take_path: str, texts: Sequence[str]) -> list[tuple[float, float]] | None:
+    """Where each cue of *texts* is said in the one take at *take_path*: ``(its first word, the next cue's first word)``,
+    the last to its last word, seconds of the take; ``None`` when the take cannot be read or its words not laid out
+    (:func:`cue_spans`)."""
+    spans = cue_spans(take_path, texts)
+    return None if spans is None else spans_to_bounds(spans)
+
+
+def spans_to_bounds(spans: Sequence[tuple[float, float, float]]) -> list[tuple[float, float]]:
+    """``(first word, next cue's first word)`` of each cue span (:func:`cue_spans`)."""
+    return [(first, following) for first, _last, following in spans]
+
+
+def spans_to_tails(spans: Sequence[tuple[float, float, float]]) -> tuple[float, ...]:
+    """The silence each cue's measured length keeps after its last word (:attr:`PlacedCue.tail`)."""
+    return tuple(max(0.0, following - last) for _first, last, following in spans)
+
+
+def measured_cues(take_path: str, texts: Sequence[str]) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
+    """Each cue's measured length (:func:`measured_lengths`) and the silence it keeps after its last word, one read of
+    the take."""
+    spans = cue_spans(take_path, texts)
+    if spans is None:
+        return None
+    return tuple(max(0.0, b - a) for a, b in spans_to_bounds(spans)), spans_to_tails(spans)
 
 
 def measured_lengths(take_path: str, texts: Sequence[str]) -> tuple[float, ...] | None:
@@ -285,6 +316,7 @@ def place(
     *,
     earliest: float = 0.0,
     gap: float = CUE_GAP,
+    tails: Sequence[float] | None = None,
 ) -> list[PlacedCue]:
     """Each cue at its anchor, in order, never overlapping the cue before it (:data:`CUE_GAP` apart), the first never
     before *earliest* (the narration of the scene before, the transition in).
@@ -292,7 +324,8 @@ def place(
     ``align: start`` starts the cue on its anchor, ``end`` ends it there. A cue
     with no anchor follows the one before it. A cue the one before still covers
     starts as soon as that one ends: it is late by :attr:`PlacedCue.overrun`
-    seconds and collides with that cue.
+    seconds and collides with that cue. *tails*: the silence each measured length keeps after its last word
+    (:attr:`PlacedCue.tail`).
     """
     placed: list[PlacedCue] = []
     cursor = max(0.0, earliest)
@@ -313,6 +346,7 @@ def place(
                 overrun if late else 0.0,
                 placed[-1].index if late and placed else None,
                 "end" if align == "end" else "start",
+                min(length, max(0.0, float(tails[index]))) if tails is not None and index < len(tails) else 0.0,
             )
         )
         cursor = start + length

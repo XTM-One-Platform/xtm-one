@@ -136,8 +136,10 @@ def planned_pauses(scene_id: str, placed: Sequence[Any]) -> list[Pause]:
         mark = _mark(words[-1])
         if mark == "sentence":
             continue
-        gap = float(nxt.start) - float(cue.end)
-        pause = Pause(scene_id, _bare(words[-1]), _bare(following[0]), float(cue.end), gap, mark or "word")
+        # A measured cue's span runs to the next cue's first word: its last word ends ``tail`` seconds before (#3503).
+        said_to = float(cue.end) - float(getattr(cue, "tail", 0.0) or 0.0)
+        gap = float(nxt.start) - said_to
+        pause = Pause(scene_id, _bare(words[-1]), _bare(following[0]), said_to, gap, mark or "word")
         if _too_long(pause):
             found.append(pause)
     return found

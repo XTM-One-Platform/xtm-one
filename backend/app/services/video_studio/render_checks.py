@@ -88,7 +88,12 @@ VOICE_SEGMENT, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER, FROZEN = (
 #: A narration another voice said after the video's failed: the closest of its speech model, a failure
 #: like a narration that failed.
 VOICE_FALLBACK = "voice_fallback"
-AUDIO_KINDS = frozenset({VOICE_SEGMENT, VOICE_FALLBACK, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER})
+#: A silence the voice makes inside a sentence of its narration (``pause_check.KIND``, #3503): a failing audio
+#: finding like a stutter, so a render failed on it alone keeps it open for the next render.
+MID_SENTENCE_PAUSE = "mid_sentence_pause"
+AUDIO_KINDS = frozenset(
+    {VOICE_SEGMENT, VOICE_FALLBACK, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER, MID_SENTENCE_PAUSE}
+)
 #: The whole frame dimming for a moment outside any transition (``brightness_dip``): a warning held like a
 #: frozen picture - it refuses another render of the same quality until what dims it is changed or previewed again.
 BRIGHTNESS_DIP = "brightness_dip"

@@ -1972,8 +1972,9 @@ def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced
     media.notes.extend(note for note in spoken.notes if note not in media.notes)
     if spoken.path and (spoken.status != voice_check.FAILED or forced):
         texts = media.cue_texts.get(spoken.scene_id)
-        cues = narration_cues.measured_lengths(spoken.path, texts) if texts else None
-        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0, cues)
+        measured = narration_cues.measured_cues(spoken.path, texts) if texts else None
+        cues, tails = measured if measured is not None else (None, None)
+        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0, cues, tails)
         media.voice_paths[spoken.scene_id] = spoken.path
 
 
