@@ -46,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
 
 #: The read clause every loop pass adds: a demo case is never worked.
 NOT_DEMO = CtemCase.demo.is_(False)
@@ -314,8 +315,10 @@ async def _reset(
     )
     prefix = next((p for p in prefixes if card is not None and str(card.correlation_key).startswith(p)), prefixes[0])
     payload = dict((card.payload if card is not None else None) or {})
-    payload.pop("answer", None)
-    payload.pop("_dispatch_attempts", None)
+    # The copy's card starts clean: no answer, no dispatch count, and no retarget
+    # flag of the source (#3496), which would keep the copy's answer from applying.
+    for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY):
+        payload.pop(stale_key, None)
     payload["ctem_case_id"] = str(clone.id)
     payload[RESET_PAYLOAD_KEY] = next_state(gate, source)
     ask = dict(card.ask) if card is not None and isinstance(card.ask, dict) and card.ask.get("options") else None

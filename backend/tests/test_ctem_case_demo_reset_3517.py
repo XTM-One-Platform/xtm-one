@@ -333,6 +333,46 @@ async def test_a_copy_reset_to_scoping_of_a_case_closed_not_relevant_waits_on_th
 
 
 @pytest.mark.integration
+async def test_a_copy_of_a_card_flagged_stale_on_retarget_starts_unflagged() -> None:
+    from app.services.ctem_decision_retarget import (
+        FILED_FOR_KEY,
+        RETARGETED_TO_KEY,
+        STALE_KEY,
+        stale_retarget,
+    )
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        source_card = await _card(session, world["mobilized"])
+        source_card.payload = {
+            **(source_card.payload or {}),
+            FILED_FOR_KEY: "9.0.98",
+            STALE_KEY: True,
+            RETARGETED_TO_KEY: "9.0.99",
+        }
+        await session.commit()
+        source = await _get(session, world["mobilized"])
+        clone = await demo.clone_case(
+            session,
+            source,
+            actor="admin",
+            now=NOW + timedelta(hours=1),
+            reset_to_gate="mobilize",
+            user_id=world["admin"].id,
+        )
+        clone_id = clone.id
+        await session.commit()
+        session.expire_all()
+        card = await _card(session, clone_id)
+        payload = card.payload or {}
+        assert not {STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY} & set(payload)
+        # The answer reaches the demo replay: the card is not read as a stale decision.
+        assert await stale_retarget(session, card) is None
+        # The source's card keeps its flag.
+        assert (await _card(session, world["mobilized"])).payload[STALE_KEY] is True
+
+
+@pytest.mark.integration
 async def test_a_copy_reset_before_a_validation_launch_approval_drops_the_results() -> None:
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
