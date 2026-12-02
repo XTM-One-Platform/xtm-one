@@ -9853,15 +9853,29 @@ needs:
   ingredients (`clips.source_refs`, stored on the shot as
   `video_clips.source_refs` by its mapper event; a shot written before is read
   from its params);
-- what its ready renders drew (`video_renders.asset_refs`, the spec a render
-  drew, written as it ends ready): the revision a ready render plays stays
-  needed while the render is, whatever the spec moved on to.
+- what the ready whole renders it plays or keeps drew
+  (`video_renders.asset_refs`, the spec a render drew, written as it ends
+  ready; `retention.pinning_renders`): its current render
+  (`latest_render_id`, what its cards and its public link play), its newest
+  ready render of each quality and a render a manager kept (`keep`). The
+  revision such a render plays stays needed while it is one, whatever the spec
+  moved on to. A superseded ready render (kept 30 days by the render
+  retention) and a scene preview pin nothing: their MP4 stays under the render
+  retention, their sources expire like any medium no video names (from
+  `ASSET_REFS_VERSION` 3, xtm-one #3408; before it every ready render pinned
+  what it drew, and a video rendered after every round of edits held every
+  recording it ever drew). Earlier revisions (`video_project_revisions`) never
+  pin anything: a scene restored from one names the recording or shot it
+  named then, expired once its retention passed.
 
 It is written on every flush of the video by a mapper event
-(`models.video_studio._index_asset_refs`, reading on the flush's connection);
+(`models.video_studio._index_asset_refs`, reading on the flush's connection
+with the row's `latest_render_id`);
 a shot whose sources change indexes the videos naming it again
 (`retention.reindex_users_of`, from the shot's own mapper event); a render
-that ends ready marks its video for indexing (`retention.mark_for_reindex`).
+that ends ready, and a render kept or no longer kept
+(`PATCH /renders/{id}`), marks its video for indexing
+(`retention.mark_for_reindex`).
 The GIN index `ix_video_projects_asset_refs_jsonb_gin` serves it, and
 `retention.uses_media` is the one predicate - over every video for the sweep,
 `in_use`, the bulk deletion and `library.deletion_refusal`, narrowed to what
