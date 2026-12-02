@@ -658,6 +658,10 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # writes nothing). Database only - a stored policy, no model call.
     "save_file_retention",
     "preview_file_retention",
+    # The object store's storage report (#3405): an administrator starting a
+    # background count of bytes per category and prefix. It lists objects and
+    # reads rows, writes only its own report, and reaches no model.
+    "start_storage_report",
     # The departments LLM analytics roll usage up to (Settings >
     # Organization > Departments): the mapping, the directory departments of an
     # HR import and the request to resolve the stored usage again. Database
