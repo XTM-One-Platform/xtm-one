@@ -349,6 +349,17 @@ export function takeSpan(line: SpokenLine, a: number, b: number): [number, numbe
 }
 
 /**
+ * Where a line's voice is cued while the load gate waits, `x` seconds into the line: its take second, or in a laid
+ * silence the first second of the next cue, so the take range the gate waits for is requested. `null` past the last cue.
+ */
+export function takeCueAt(line: SpokenLine, x: number): number | null {
+  const take = takeTimeAt(line, x);
+  if (take !== null || !line.pieces) return take;
+  const next = line.pieces.find((piece) => x < piece.at);
+  return next ? next.from : null;
+}
+
+/**
  * Where each spoken line's take is at `t`: `null` for a line not speaking at `t` (narrations never overlap), or
  * in a silence its cues are laid with.
  */

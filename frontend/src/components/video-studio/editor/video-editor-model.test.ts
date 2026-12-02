@@ -69,6 +69,7 @@ import {
   sceneLanding,
   splitScene,
   spokenOffsets,
+  takeCueAt,
   takeSpan,
   takeTimeAt,
   statementLines,
@@ -466,6 +467,15 @@ test("a take said in cues plays laid as the render lays it: silent before each c
   // A take with no pieces plays as it is.
   assert.equal(takeTimeAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
   assert.deepEqual(takeSpan({ scene_id: "x", start: 0, seconds: 4 }, 1, 3), [1, 3]);
+});
+
+test("a take stopped in a laid silence is cued to its next cue, so the gate's range is requested (#3443)", () => {
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeCueAt(line, 1), 1);
+  // In the silence before cue 2: cued to cue 2's first take second, not left where it stopped.
+  assert.equal(takeCueAt(line, 5), 3.18);
+  assert.equal(takeCueAt(line, 20), null);
+  assert.equal(takeCueAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
 });
 
 test("a sound follows the playhead by its speed and is moved only past a large gap", () => {

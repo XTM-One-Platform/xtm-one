@@ -78,6 +78,7 @@ import {
   sameBedLoad as same,
   sceneJump,
   spokenOffsets,
+  takeCueAt,
   takeSpan,
   type BedSlot,
 } from "./video-editor-model";
@@ -501,8 +502,11 @@ export function PreviewStage({
     const cueSounds = (t: number) => {
       const audio = currentBed();
       if (audio && musicRef.current) cue(audio, t);
-      for (const [sceneId, offset] of spokenOffsets(spokenRef.current, t)) {
-        const voice = voices.get(sceneId);
+      // A take said in cues, stopped in a laid silence, is cued to its next cue: the gate waits for that range.
+      for (const line of spokenRef.current) {
+        if (t < line.start || t >= line.start + line.seconds) continue;
+        const voice = voices.get(line.scene_id);
+        const offset = takeCueAt(line, t - line.start);
         if (voice && offset !== null) cue(voice, offset);
       }
     };
