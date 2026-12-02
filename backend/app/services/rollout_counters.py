@@ -29,6 +29,11 @@ time (``xtmone_assignment_queue_depth``, ``..._oldest_age_seconds``,
   seconds from a chat turn's latest cut to the start of its automatic resume,
   the restart latency alone, without the resumed turn's own remaining work.
 
+The relaunches of a whole video render are not counted here: a render draws in
+a short-lived child process whose registry no scrape reads, so ``/metrics``
+sets them from the render rows instead (``render_process.relaunch_totals``,
+#3452).
+
 ``version`` is the build that counts: the short git SHA, else the app version.
 Counters are per process, like every collector of ``core/metrics.py``. The
 increments never raise: a telemetry failure must not reach a resume.
