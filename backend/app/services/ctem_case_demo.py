@@ -319,6 +319,9 @@ async def _reset(
     # flag of the source (#3496), which would keep the copy's answer from applying.
     for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY):
         payload.pop(stale_key, None)
+    # The card is inserted here, past the creation hook: stamp the copy's version as it would (#3484).
+    if clone.fixed_version:
+        payload[FILED_FOR_KEY] = clone.fixed_version
     payload["ctem_case_id"] = str(clone.id)
     payload[RESET_PAYLOAD_KEY] = next_state(gate, source)
     ask = dict(card.ask) if card is not None and isinstance(card.ask, dict) and card.ask.get("options") else None

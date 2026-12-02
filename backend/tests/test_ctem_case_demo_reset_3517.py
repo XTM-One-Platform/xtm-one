@@ -338,6 +338,7 @@ async def test_a_copy_of_a_card_flagged_stale_on_retarget_starts_unflagged() -> 
         FILED_FOR_KEY,
         RETARGETED_TO_KEY,
         STALE_KEY,
+        decision_version,
         stale_retarget,
     )
 
@@ -350,6 +351,7 @@ async def test_a_copy_of_a_card_flagged_stale_on_retarget_starts_unflagged() -> 
             STALE_KEY: True,
             RETARGETED_TO_KEY: "9.0.99",
         }
+        (await _get(session, world["mobilized"])).fixed_version = "9.0.99"
         await session.commit()
         source = await _get(session, world["mobilized"])
         clone = await demo.clone_case(
@@ -365,7 +367,10 @@ async def test_a_copy_of_a_card_flagged_stale_on_retarget_starts_unflagged() -> 
         session.expire_all()
         card = await _card(session, clone_id)
         payload = card.payload or {}
-        assert not {STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY} & set(payload)
+        assert not {STALE_KEY, RETARGETED_TO_KEY} & set(payload)
+        # Stamped with the copy's own version, as the creation hook does for a CTEM card (#3484).
+        assert payload[FILED_FOR_KEY] == "9.0.99"
+        assert decision_version(payload, "9.0.99") == {FILED_FOR_KEY: "9.0.99", "stale": False}
         # The answer reaches the demo replay: the card is not read as a stale decision.
         assert await stale_retarget(session, card) is None
         # The source's card keeps its flag.
