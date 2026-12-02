@@ -1093,3 +1093,12 @@ def evaluation_enabled(monkeypatch):
 
     monkeypatch.setattr(settings, "enabled_features", "EVALUATION")
     monkeypatch.setattr(settings, "platform_mode", "dev")
+
+
+@pytest.fixture
+def code_interpreter_enabled(monkeypatch):
+    """The code interpreter on, which the default test settings turn off: the tools
+    that run code in its sandbox (the GitHub dataset conversion) are offered only then."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_code_interpreter", False)
