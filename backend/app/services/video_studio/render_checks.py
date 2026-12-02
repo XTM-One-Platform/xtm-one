@@ -65,6 +65,7 @@ findings rather than failing on them.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 from dataclasses import dataclass, field
@@ -2238,6 +2239,57 @@ class GateReason:
         return data
 
 
+#: The reason a render or a preview is refused before drawing: two narrations of the plan overlap by more than
+#: ``stitch.ABSORBED_OVERLAP_SECONDS`` (issue #3470).
+NARRATION_OVERLAP = "narration_overlap"
+
+
+def layout_reasons(spans: dict[str, tuple[float, float]], *, scene_id: str | None = None) -> list[GateReason]:
+    """The voice-over of a plan laid out before a frame is drawn (``stitch.lay_out``): one reason per two narrations
+    that overlap by more than the lay-out absorbs, naming both scenes. *spans* are ``scene id -> (start, end)`` in
+    seconds (``TimelinePlan.narration_spans``); with *scene_id*, only the overlaps with its neighbours."""
+    from app.services.video_studio import stitch
+
+    rate = stitch.MIX_RATE
+    ordered = sorted(((sid, float(a), float(b)) for sid, (a, b) in spans.items()), key=lambda s: (s[1], s[0]))
+    reasons: list[GateReason] = []
+    for before, after in itertools.pairwise(ordered):
+        if scene_id is not None and scene_id not in (before[0], after[0]):
+            continue
+        try:
+            stitch.lay_out(
+                ((sid, start, max(0, round((end - start) * rate))) for sid, start, end in (before, after)), rate=rate
+            )
+        except stitch.StitchError as exc:
+            reasons.append(
+                GateReason(
+                    NARRATION_OVERLAP,
+                    f"the voice-over cannot be laid out: {str(exc).rstrip('.')}; lengthen scene {before[0]} or "
+                    "shorten its narration, then preview both scenes (render_video_scene)",
+                    after[0],
+                )
+            )
+    return reasons
+
+
+async def layout_gate(db: Any, effective: dict, user: Any, *, scene_id: str | None = None) -> list[GateReason]:
+    """:func:`layout_reasons` on the plan the render will draw: its narrations at the length they were spoken
+    (``preview.spoken_lengths``), the others at the reading pace. A plan that cannot be made refuses nothing."""
+    from app.services.video_studio import preview, projects
+    from app.services.video_studio.spec import parse_video_spec
+
+    try:
+        spec = parse_video_spec(effective)
+        if not spec.voiceover.enabled or sum(1 for scene in spec.scenes if scene.narration) < 2:
+            return []
+        voices = await preview.spoken_lengths(db, spec, user) if user is not None else {}
+        plan = await projects.estimate(db, effective, voices=voices)
+    except Exception as exc:  # an estimate that cannot be made never stops a render
+        logger.info("Voice-over lay-out not checked before the render: %s", exc)
+        return []
+    return layout_reasons(dict(plan.narration_spans), scene_id=scene_id)
+
+
 #: The reason a refused start names what its pre-render lint wrote before refusing: a quad snapped to its
 #: bezel, saved as a new revision (``projects._lint`` commits it at once).
 SNAPPED = "insert_snapped"
@@ -2803,6 +2855,8 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
     reasons: list[GateReason] = await static_reasons(
         db, project, user, effective, quality=quality, cleared=cleared_shots(spec, passed)
     )
+    # The voice-over laid out before a frame is drawn: an overlap never waits for the mix to refuse it (#3470).
+    reasons.extend(await layout_gate(db, effective, user))
     if spec.voiceover.enabled and any(scene.narration for scene in spec.scenes):
         try:
             target = await voice.resolve(db, user.id, spec.voiceover)
