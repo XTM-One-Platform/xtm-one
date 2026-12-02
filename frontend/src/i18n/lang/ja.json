@@ -11262,6 +11262,8 @@
   "Filter by group": "グループで絞り込む",
   "The music could not be composed": "音楽を作曲できませんでした",
   "The music could not be loaded": "音楽を読み込めませんでした",
+  "A voice-over could not be loaded": "ナレーションを読み込めませんでした",
+  "The picture could not be loaded": "映像を読み込めませんでした",
   "Music source": "音楽のソース",
   "Library": "ライブラリ",
   "AI music": "AI 音楽",
