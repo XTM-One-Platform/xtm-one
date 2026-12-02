@@ -1640,7 +1640,8 @@ async def recheck_source_unmatched(
     An asset sync writes asset records, never a profile version, so :func:`recheck_parked` never
     sees it: a signal a source recorded about an asset it had just created (an OpenAEV
     ``asset_created``) stayed "not in your inventory" after the next sync of that same source
-    brought the asset in. Run after an inbound ``assets`` sync of *source* wrote records: every
+    brought the asset in. Run by every inbound ``assets`` sync run of *source*, in the caller's
+    savepoint (a signal decided while an earlier run was uncommitted is taken by the next): every
     ``to_validate`` / ``subject_unresolved`` signal whose ``source_provider`` is *source*, last
     decided before *since*, is decided again, *batch* per call, oldest first. Signals of another
     source are never read. Idempotent: a decided signal's ``updated_at`` moves past *since*.

@@ -415,9 +415,13 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, 
 async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
     """#3509: decide again the unmatched signals of *source* after its asset sync wrote; never fails the sync.
 
-    In batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint, at most
-    :data:`RECHECK_MAX_ROUNDS` per run (the recheck is idempotent: the rest waits for the next run).
+    In batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint (select, reads and decisions),
+    so a statement timeout or a database error rolls back the batch alone and never the asset rows
+    the sync wrote in the same transaction; a timed-out batch is taken again at half the size, down
+    to :data:`RECHECK_MIN_BATCH`. At most :data:`RECHECK_MAX_ROUNDS` per run (the recheck is
+    idempotent: the rest waits for the next run).
     """
+    from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
     from app.services.organizations import get_primary
 
@@ -433,17 +437,23 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
         return {"error": format_exception_message(exc)[:300]}
     since = datetime.now(UTC)
     counts: dict[str, int] = {}
+    batch = RECHECK_SYNC_BATCH
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
-            decided = await ctem_scope_gate_store.recheck_source_unmatched(
-                db, organization_id=primary.id, source=source, since=since, batch=RECHECK_SYNC_BATCH
-            )
+            async with db.begin_nested():
+                decided = await ctem_scope_gate_store.recheck_source_unmatched(
+                    db, organization_id=primary.id, source=source, since=since, batch=batch
+                )
         except Exception as exc:
+            if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
+                batch = max(RECHECK_MIN_BATCH, batch // 2)
+                logger.info("CTEM unmatched signals of %s: statement timeout, batch now %d", source, batch)
+                continue
             logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
             return {**counts, "error": format_exception_message(exc)[:300]}
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
-        if sum(decided.values()) < RECHECK_SYNC_BATCH:
+        if sum(decided.values()) < batch:
             break
     return counts
 
@@ -529,8 +539,11 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             warning = recheck_warning(result["ctem_rechecked"])
             if warning:
                 result["warning"] = warning
-        if not plan.error and plan.on_records and sync.section == "assets" and result.get("rows_written"):
+        if not plan.error and plan.on_records and sync.section == "assets":
             # #3509: the unmatched signals this source recorded before its assets reached the inventory.
+            # Every run, rows written or not: a signal decided by the live listener while an earlier
+            # run was between its writes and its commit (it read the inventory before them) is taken
+            # by the next run of the source; the select is bounded to that source's unmatched rows.
             unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
             if unmatched:
                 result["ctem_source_rechecked"] = unmatched

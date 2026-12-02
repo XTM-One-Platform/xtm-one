@@ -253,13 +253,63 @@ async def test_the_sync_decides_its_source_signals_again_in_batches(monkeypatch:
     async def get_primary(_db: Any) -> Any:
         return SimpleNamespace(id=uuid.uuid4())
 
-    class _Db:
-        async def flush(self) -> None:
-            return None
+    monkeypatch.setattr(ctem_scope_gate_store, "recheck_source_unmatched", recheck)
+    monkeypatch.setattr(organizations, "get_primary", get_primary)
+    db = _SavepointDb()
+    counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
+    assert calls == [("openaev", osync.RECHECK_SYNC_BATCH)] * 2
+    assert counts == {"case": osync.RECHECK_SYNC_BATCH, "to_validate": 2}
+    assert db.savepoints == ["committed", "committed"]
+    assert await osync._recheck_source_unmatched(_SavepointDb(), "") == {}  # type: ignore[arg-type]
+
+
+class _Savepoint:
+    def __init__(self, log: list[str]) -> None:
+        self._log = log
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, exc_type: Any, *_: Any) -> bool:
+        self._log.append("rolled back" if exc_type else "committed")
+        return False
+
+
+class _SavepointDb:
+    def __init__(self) -> None:
+        self.savepoints: list[str] = []
+
+    async def flush(self) -> None:
+        return None
+
+    def begin_nested(self) -> _Savepoint:
+        return _Savepoint(self.savepoints)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_source_recheck_rolls_back_its_savepoint_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aikido review of #3510: a recheck error never fails the transaction holding the sync's asset rows."""
+    from app.services import ctem_scope_gate_store, organizations
+
+    batches: list[int] = []
+
+    async def recheck(_db: Any, *, organization_id: Any, source: str, since: Any, batch: int) -> dict[str, int]:
+        batches.append(batch)
+        if len(batches) == 1:
+            raise RuntimeError("canceling statement due to statement timeout")
+        if len(batches) == 2:
+            return {"case": 1}
+        raise RuntimeError("connection lost")
+
+    async def get_primary(_db: Any) -> Any:
+        return SimpleNamespace(id=uuid.uuid4())
 
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_source_unmatched", recheck)
     monkeypatch.setattr(organizations, "get_primary", get_primary)
-    counts = await osync._recheck_source_unmatched(_Db(), "openaev")  # type: ignore[arg-type]
-    assert calls == [("openaev", osync.RECHECK_SYNC_BATCH)] * 2
-    assert counts == {"case": osync.RECHECK_SYNC_BATCH, "to_validate": 2}
-    assert await osync._recheck_source_unmatched(_Db(), "") == {}  # type: ignore[arg-type]
+    monkeypatch.setattr("app.core.utils.is_statement_timeout", lambda exc: "statement timeout" in str(exc))
+    db = _SavepointDb()
+    counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
+    assert batches[0] == osync.RECHECK_SYNC_BATCH
+    assert batches[1] == max(osync.RECHECK_MIN_BATCH, osync.RECHECK_SYNC_BATCH // 2)
+    assert db.savepoints[0] == "rolled back"
+    assert counts == {"case": 1}

@@ -40,14 +40,18 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   older one is left as it is and decided again at its next sighting. A signal
   it confirms opens its case at the next case sweep, grouped by case key,
   never one case per host.
-- After an inbound asset sync wrote asset records (#3509): an asset sync writes
-  records, never a profile version, so the pass above never sees it. The sync
-  run decides again the `to_validate` / `subject_unresolved` signals of its own
-  source (`source_provider` equal to the sync's source) last decided before the
-  run (`recheck_source_unmatched`, 100 per savepoint, 50 batches per run at
-  most, `ctem_source_rechecked` in the run's result): an OpenAEV
-  `asset_created` signal decided before the next OpenAEV asset sync matches once
-  that sync brings the asset in. Signals of another source are never read.
+- After an inbound asset sync (#3509): an asset sync writes records, never a
+  profile version, so the pass above never sees it. Every run of an inbound
+  `assets` sync decides again the `to_validate` / `subject_unresolved` signals
+  of its own source (`source_provider` equal to the sync's source) last decided
+  before the run (`recheck_source_unmatched`, 100 per savepoint, halved on a
+  statement timeout, 50 batches per run at most, `ctem_source_rechecked` in the
+  run's result): an OpenAEV `asset_created` signal decided before the next
+  OpenAEV asset sync matches once that sync brings the asset in. Each batch runs
+  in its own savepoint, so a recheck error never rolls back the asset rows the
+  sync wrote. A signal the live listener decides while a run is between its
+  writes and its commit is taken by the next run of the source, which rechecks
+  even when it writes nothing. Signals of another source are never read.
 - Identity keys (#3509): an evidence's `macs` (normalized, virtual-interface
   prefixes ignored) and `external_references` match an inventory row's `mac`
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
