@@ -8053,6 +8053,42 @@ call.</p>
 <td>— (derived)</td>
 <td>How long an agent's <code>computer_use</code> call waits for a command's result. Unset: as long as the machine may take to report it, counted from the command's delivery - its execution limit (<code>RUNNER_COMMAND_DEFAULT_TIMEOUT_SECONDS</code> + 30 s, the wait for its turn on the machine included), then the 50 s it retries a result upload through a platform restart, plus 5 s. That is 205 s with the default limit, and it ends before the command's lease, so a command the wait gives up on is never sent to the machine again. A number: a fixed wait of that many seconds from dispatch. Either way a call never waits past the time the agent run allows one tool call (300 s at most): when that limit comes first, the tool stops 5 s before it and tells the agent the command may still finish, its output then landing in the machine's command history. <strong>Upgrading:</strong> the default used to be a fixed 180 s, which could end before a command near its limit whose upload rode out a restart had reported (see <code>UPGRADING.md</code>); set <code>180</code> to keep it.</td>
 </tr>
+<tr>
+<td><code>TRAINER_IMAGE</code></td>
+<td>No</td>
+<td><code>docker.io/xtmone/trainer</code></td>
+<td>Image repository of the fine-tuning trainer the runners pull (Evaluations &gt; Training). Point it at a mirror for air-gapped GPU machines.</td>
+</tr>
+<tr>
+<td><code>TRAINER_VERSION</code></td>
+<td>No</td>
+<td>— (the platform version)</td>
+<td>Trainer version the runners are expected to hold. Empty means the version of this platform.</td>
+</tr>
+<tr>
+<td><code>TRAINER_IMAGE_DIGEST</code></td>
+<td>No</td>
+<td>—</td>
+<td><code>sha256:</code> digest the pulled trainer image must have; a runner refuses an image with another digest. Empty means not pinned.</td>
+</tr>
+<tr>
+<td><code>TRAINER_MIN_VERSION</code></td>
+<td>No</td>
+<td>— (the expected version)</td>
+<td>A runner with an older trainer cannot start a training job until it is updated.</td>
+</tr>
+<tr>
+<td><code>TRAINER_AUTO_UPDATE</code></td>
+<td>No</td>
+<td><code>true</code></td>
+<td>Install the expected trainer on idle runners automatically, never during a job; each runner can opt out on the Trainers tab.</td>
+</tr>
+<tr>
+<td><code>TRAINING_STALE_AFTER_SECONDS</code></td>
+<td>No</td>
+<td><code>900</code></td>
+<td>A queued or running training job that reports nothing for this long is marked failed.</td>
+</tr>
 </tbody>
 </table>
 <div class="admonition note">
@@ -8719,7 +8755,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 09:13:00 UTC"><span class="timeago" datetime="2026-12-02T09:13:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 09:13:00 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 19:12:43 UTC"><span class="timeago" datetime="2026-12-02T19:12:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 19:12:43 UTC">2026-12-02</span>
   </span>
 
     
@@ -8747,14 +8783,14 @@ call.</p>
     
     <nav>
       
-        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
-          
-          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
-        </a>
-      
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
           
           <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
+        </a>
+      
+        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
+          
+          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
         </a>
       
         <a href="https://github.com/nicogigi92" class="md-author" title="@nicogigi92">
