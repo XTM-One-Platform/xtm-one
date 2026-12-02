@@ -9660,7 +9660,13 @@ a statement whose backdrop shot is not ready shows the brand backdrop and
 says so (`backdrop: true`). A recording or clip scene carries `preview_name`
 (the take's name, the shot's name or prompt): the timeline names a scene by
 its title, its first line, then that, and the type ("Recording") only last,
-so a made recording never reads as one being recorded. The editor polls the preview every 5 s while
+so a made recording never reads as one being recorded. An uploaded video (a
+clip scene's `file_id`, a screen insert's source file, a statement's video
+backdrop) plans on its real numbers (`preview.uploaded_video`: probed once,
+kept by file under the bezel tracker's `insert-bezel-media` render cache
+kind, the 4 s `_ClipPlaceholder` only when the file cannot be read), so a
+trim past the 4th second plays forward as the render will (#3462;
+`test_video_studio_preview_uploaded_clip.py`). The editor polls the preview every 5 s while
 something is being made, every 20 s while a shot is failed (the assistant may
 generate it again from the rail), every 10 min otherwise (fresh tokens), and
 at once after `Generate again` or a lost media URL.
