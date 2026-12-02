@@ -745,6 +745,10 @@ async def _open_case_for_family(
                     reason="a higher fixed version of the same package in the same repository (#3197)",
                 )
             )
+            # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
+            from app.services.ctem_decision_retarget import flag_open_decisions
+
+            await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
         return case
     return None
 

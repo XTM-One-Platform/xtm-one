@@ -460,7 +460,10 @@ async def case_read_extra(
         extra["catch_up"] = place
     # The open decisions the case waits on, whatever their key (#2782): the agent sees what the page shows.
     extra["pending_decisions"] = await ctem_gate_order.pending_decisions(
-        str(case.id), user_id=user_id, state=getattr(case, "state", None)
+        str(case.id),
+        user_id=user_id,
+        state=getattr(case, "state", None),
+        fixed_version=getattr(case, "fixed_version", None),
     )
     from app.services import ctem_validation_scopes
 
