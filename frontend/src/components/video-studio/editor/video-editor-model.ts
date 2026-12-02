@@ -665,7 +665,8 @@ interface NarrationLine {
   start: number;
   seconds: number;
   text: string;
-  cues?: { text: string; start: number; seconds: number; overrun: number }[];
+  state?: string;
+  cues?: { text: string; step?: number | null; start: number; seconds: number; overrun: number; measured?: boolean }[];
 }
 
 interface NarrationChip {
@@ -675,14 +676,20 @@ interface NarrationChip {
   seconds: number;
   /** Seconds the cue is said after its step; 0 on time. */
   overrun: number;
+  /** The step of the take the cue is tied to; null for a narration not said in cues. */
+  step: number | null;
+  /** Its length is the reading pace, not measured in the spoken take. */
+  estimated: boolean;
 }
 
 /**
  * The narration lane's chips of one scene: a recording said in narration cues
- * shows one chip per cue, at the time the voice says it and for its spoken
- * length; any other narration is one chip from its start.
+ * shows one chip per cue, at the time the voice says it and for its length
+ * measured in the spoken take (estimated at the reading pace until then); any
+ * other narration is one chip from its start, estimated until it is spoken.
  */
 export function narrationChips(line: NarrationLine): NarrationChip[] {
+  const spoken = line.state === "ready";
   if (line.cues && line.cues.length > 0) {
     return line.cues.map((cue, index) => ({
       key: `${line.scene_id}#${index}`,
@@ -690,7 +697,46 @@ export function narrationChips(line: NarrationLine): NarrationChip[] {
       start: cue.start,
       seconds: cue.seconds,
       overrun: cue.overrun,
+      step: cue.step ?? null,
+      estimated: !(spoken && cue.measured),
     }));
   }
-  return [{ key: line.scene_id, text: line.text, start: line.start, seconds: line.seconds, overrun: 0 }];
+  return [{ key: line.scene_id, text: line.text, start: line.start, seconds: line.seconds, overrun: 0, step: null, estimated: !spoken }];
+}
+
+/** A silence of a narrated scene the lane draws: no narration is said over it. */
+interface NarrationGap {
+  key: string;
+  start: number;
+  seconds: number;
+}
+
+/** The shortest silence inside a narrated scene the lane draws, in seconds. */
+const NARRATION_GAP_SECONDS = 2;
+
+/**
+ * The silences longer than {@link NARRATION_GAP_SECONDS} inside each scene that
+ * has a narration: between two of its chips, before its first one and after
+ * its last one, within the scene's span. A scene without narration has none.
+ */
+export function narrationGaps(
+  lines: readonly NarrationLine[],
+  scenes: readonly { id?: string | null; start: number; end: number }[],
+): NarrationGap[] {
+  const chips = lines.flatMap((line) => narrationChips(line));
+  const gaps: NarrationGap[] = [];
+  for (const line of lines) {
+    const scene = scenes.find((candidate) => candidate.id === line.scene_id);
+    if (!scene) continue;
+    const spans = chips
+      .map((chip) => [Math.max(chip.start, scene.start), Math.min(chip.start + chip.seconds, scene.end)] as const)
+      .filter(([from, to]) => to > from)
+      .sort((a, b) => a[0] - b[0]);
+    let cursor = scene.start;
+    for (const [from, to] of [...spans, [scene.end, scene.end] as const]) {
+      if (from - cursor > NARRATION_GAP_SECONDS) gaps.push({ key: `${line.scene_id}@${cursor.toFixed(2)}`, start: cursor, seconds: from - cursor });
+      cursor = Math.max(cursor, to);
+    }
+  }
+  return gaps;
 }

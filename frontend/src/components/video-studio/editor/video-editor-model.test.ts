@@ -56,6 +56,7 @@ import {
   moveScene,
   musicSourcePatch,
   narrationChips,
+  narrationGaps,
   plannedType,
   playsBuild,
   quadMatrix,
@@ -535,7 +536,8 @@ test("a dismissal is listed with its scene, restored one by one or all at once, 
 
 test("a narration said in cues is one chip per cue, where the voice says it; any other narration is one chip", () => {
   const line = { scene_id: "T1", start: 2, seconds: 64.8, text: "All of it" };
-  assert.deepEqual(narrationChips(line), [{ key: "T1", text: "All of it", start: 2, seconds: 64.8, overrun: 0 }]);
+  assert.deepEqual(narrationChips(line), [{ key: "T1", text: "All of it", start: 2, seconds: 64.8, overrun: 0, step: null, estimated: true }]);
+  assert.equal(narrationChips({ ...line, state: "ready" })[0].estimated, false);
   assert.deepEqual(narrationChips({ ...line, cues: [] }), narrationChips(line));
   const cued = narrationChips({
     ...line,
@@ -549,6 +551,50 @@ test("a narration said in cues is one chip per cue, where the voice says it; any
     [
       ["T1#0", "Open the menu.", 2, 3.1, 0],
       ["T1#1", "Pick the case.", 9.4, 4.2, 1.5],
+    ],
+  );
+});
+
+test("a cue is measured only once its take is spoken and measured; its step travels with it", () => {
+  const cues = [
+    { text: "Open the menu.", step: 1, start: 2, seconds: 3.1, overrun: 0, measured: true },
+    { text: "Pick the case.", step: 4, start: 9.4, seconds: 4.2, overrun: 0, measured: false },
+  ];
+  const line = { scene_id: "T1", start: 2, seconds: 20, text: "Open the menu. Pick the case.", cues };
+  assert.deepEqual(
+    narrationChips({ ...line, state: "ready" }).map((chip) => [chip.step, chip.estimated]),
+    [
+      [1, false],
+      [4, true],
+    ],
+  );
+  assert.deepEqual(
+    narrationChips({ ...line, state: "none" }).map((chip) => chip.estimated),
+    [true, true],
+  );
+});
+
+test("a silence over 2 s inside a narrated scene is a gap; a shorter one and an unnarrated scene are not", () => {
+  const scenes = [
+    { id: "T1", start: 0, end: 30 },
+    { id: "quiet", start: 30, end: 40 },
+  ];
+  const line = {
+    scene_id: "T1",
+    start: 1,
+    seconds: 20,
+    text: "x",
+    cues: [
+      { text: "a", start: 1, seconds: 3, overrun: 0 },
+      { text: "b", start: 5, seconds: 2, overrun: 0 },
+      { text: "c", start: 15, seconds: 4, overrun: 0 },
+    ],
+  };
+  assert.deepEqual(
+    narrationGaps([line], scenes).map((gap) => [gap.start, gap.seconds]),
+    [
+      [7, 8],
+      [19, 11],
     ],
   );
 });
