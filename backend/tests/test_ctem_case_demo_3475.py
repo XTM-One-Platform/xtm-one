@@ -56,6 +56,34 @@ def test_a_demo_case_detail_is_read_by_administrators_alone() -> None:
     assert not demo_hidden_from(live, member)
 
 
+def test_every_case_write_route_hides_a_demo_case_from_non_administrators() -> None:
+    """Aikido on #3477: the routes that change a named case answer a demo copy as not found to a non-administrator."""
+    import inspect
+
+    from app.api.v1 import ctem_cases as api
+
+    for route in (
+        api.bulk_update_ctem_cases,
+        api.merge_ctem_cases,
+        api.update_ctem_case,
+        api.record_ctem_case_validation,
+        api.relink_ctem_case_ticket,
+    ):
+        assert "demo_hidden_from(" in inspect.getsource(route), route.__name__
+
+
+def test_the_case_tools_read_a_demo_case_for_administrators_alone() -> None:
+    """Aikido on #3477: the tools' single case read (get, update, validation, ticket) answers a demo copy to administrators alone."""
+    import inspect
+
+    from app.services.builtin_tools import ctem_cases as tools
+
+    source = inspect.getsource(tools.build_ctem_case_tools)
+    shown = source[source.index("async def _shown(") : source.index("async def _view_only(")]
+    assert 'getattr(case, "demo", False)' in shown
+    assert '"is_admin"' in shown
+
+
 def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
     """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
     from app.services import ctem_cases as rules

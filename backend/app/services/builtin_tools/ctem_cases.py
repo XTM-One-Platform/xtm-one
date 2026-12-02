@@ -585,6 +585,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if found is None:
             return None
         case, rows, events = found
+        if getattr(case, "demo", False):
+            # A demo copy (#3475) is read and written by administrators alone, as on the API.
+            from app.models.user import User
+
+            actor = await db.get(User, scope) if scope is not None else None
+            if actor is None or not getattr(actor, "is_admin", False):
+                return None
         # This case's members only (#2092): an older view or the case's own read answers while
         # a drain rebuilds the whole view, never a whole build on the call.
         members = [f"{r.source}:{r.external_id}" for r in rows]

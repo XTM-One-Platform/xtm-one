@@ -88,7 +88,7 @@ def api(monkeypatch):
     async def _primary(_db):
         return SimpleNamespace(id=ORG)
 
-    async def _list(_db, *, organization_id, vertical):
+    async def _list(_db, *, organization_id, vertical, **_options):
         assert organization_id == ORG
         return [(seen.case, rows)]
 

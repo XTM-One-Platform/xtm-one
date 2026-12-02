@@ -414,7 +414,7 @@ async def bulk_update_ctem_cases(
     failed: list[dict[str, str]] = []
     for case_id in dict.fromkeys(body.case_ids):
         shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-        if shown is None:
+        if shown is None or demo_hidden_from(shown[0][0], user):
             failed.append({"id": str(case_id), "reason": "Case not found"})
             continue
         (case, rows, _), _ = shown
@@ -488,7 +488,7 @@ async def merge_ctem_cases(
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     for case_id in [body.target_id, *body.case_ids]:
         found = await visible_case(db, case_id, str(user.id), vertical)
-        if found is None:
+        if found is None or demo_hidden_from(found[0][0], user):
             raise HTTPException(status_code=404, detail="Case not found")
         await require_acts_on(db, user, found[0][1], vertical)
     try:
@@ -1024,7 +1024,8 @@ async def update_ctem_case(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    # A demo copy is written by administrators alone, as it is read by them alone (#3475).
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
@@ -1054,7 +1055,7 @@ async def record_ctem_case_validation(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
@@ -1102,7 +1103,7 @@ async def relink_ctem_case_ticket(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
