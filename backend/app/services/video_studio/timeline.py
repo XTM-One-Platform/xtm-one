@@ -511,6 +511,10 @@ def _event_active_windows(events: list[dict]) -> list[tuple[float, float]]:
         t1 = float(event.get("t1") or t0)
         if scrolled := _scroll_window(event):
             windows.append(scrolled)
+        # A hold a narration-paced take made so its cue is said (#3390): footage the voice covers, never compressed.
+        held = event.get("cue_hold")
+        if isinstance(held, list) and len(held) == 2 and float(held[1]) > float(held[0]):
+            windows.append((float(held[0]), float(held[1])))
         if action == "wait":
             continue
         if action == "pause":

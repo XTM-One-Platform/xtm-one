@@ -3470,6 +3470,17 @@ not prompted):
   `get_video_recording(recording_id, video_id)` adds each step's
   `on_screen_from` / `on_screen_to` in each scene of that video placing the
   recording. A spec without cues plans exactly as before.
+- **Narration-paced recording (issue #3390).** `record_browser_demo` takes
+  the scene's `narration_cues` (`[{text, at_step}]`, `TakeScript.narration_cues`,
+  one cue per step, in step order) and `narration_speed`. Before a cue's step
+  plays, the take holds until the cue before it is said
+  (`narration_cues.CuePacer`: each cue's paced length,
+  `timeline.estimate_narration_seconds`, from the moment its step showed), and
+  at its end until the last cue is said. The hold is logged on the step's
+  event as `cue_hold` `[start, end]`; `timeline._event_active_windows` keeps
+  it as footage, never an idle pause compressed or cut. Both arguments are
+  kept with the take's script (`take_script.RECORDING_PARAMS`), so a
+  re-record keeps the pacing.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or

@@ -150,7 +150,7 @@ from app.services.browser_profiles.browser import (
     seed_storage_script,
 )
 from app.services.browser_profiles.profiles import ProfileSnapshot
-from app.services.video_studio import canvas_alone, page_settle, pointer, take_state
+from app.services.video_studio import canvas_alone, narration_cues, page_settle, pointer, take_state
 from app.services.video_studio.spec import (
     LOCATOR_ACTIONS,
     MIN_VIEWPORT_WIDTH,
@@ -2836,11 +2836,20 @@ async def record_take(
         await rb.page.mouse.move(recorder.x, recorder.y)
         await asyncio.sleep(0.5)
         truncated_at: int | None = None
+        # Narration-paced: a cue's step waits until the cue before it is said (#3390).
+        pacer = (
+            narration_cues.CuePacer(script.narration_cues, script.narration_speed) if script.narration_cues else None
+        )
         try:
             total = len(script.steps)
             for index, step in enumerate(script.steps):
                 if progress:
                     await progress(10 + int(70 * index / max(total, 1)), f"Step {index + 1}/{total}: {step.action}")
+                held_for_cue: list[float] | None = None
+                if pacer is not None and (wait := pacer.wait_before(index, recorder.now())) > 0:
+                    hold_from = recorder.now()
+                    await asyncio.sleep(min(wait, max(0.0, max_seconds - hold_from)))
+                    held_for_cue = [round(hold_from, 3), round(recorder.now(), 3)]
                 started = recorder.now()
                 if started >= max_seconds:
                     truncated_at = index
@@ -2851,6 +2860,11 @@ async def record_take(
                     async with bound:
                         await recorder.run_step(index, step)
                         await recorder.log_canvases(index)
+                    if pacer is not None and recorder.events and recorder.events[-1].get("step") == index:
+                        last = recorder.events[-1]
+                        if held_for_cue is not None:
+                            last["cue_hold"] = held_for_cue
+                        pacer.shown(index, float(last.get("ta", last.get("t0")) or started))
                 except TakeError:
                     raise
                 except Exception as exc:
@@ -2925,7 +2939,10 @@ async def record_take(
                         failed.attached.append((name, f"step {index}: the canvas read for {label}"))
                     raise failed from exc
             if truncated_at is None:
-                await asyncio.sleep(script.end_hold_ms / 1000)
+                end_wait = pacer.wait_at_end(recorder.now()) if pacer is not None else 0.0
+                await asyncio.sleep(
+                    max(script.end_hold_ms / 1000, min(end_wait, max(0.0, max_seconds - recorder.now())))
+                )
             else:
                 notes.append(truncation_note(script, truncated_at, max_seconds))
         except StepFailedError as failed:

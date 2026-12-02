@@ -1629,6 +1629,8 @@ def build_video_studio_tools(
         reset_state: Any = None,
         from_recording_id: str | None = None,
         worker_class: str | None = None,
+        narration_cues: Any = None,
+        narration_speed: float | None = None,
     ) -> ToolResult:
         from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
         from app.services.video_studio import jobs, take_preflight, take_script
@@ -1658,6 +1660,8 @@ def build_video_studio_tools(
             "scene": scene,
             "insert": insert,
             "worker_class": worker_class_of.normalized(worker_class),
+            "narration_cues": _json(narration_cues),
+            "narration_speed": narration_speed,
         }
         steps = _json(steps)
         if str(from_recording_id or "").strip():
@@ -1676,6 +1680,7 @@ def build_video_studio_tools(
             record_sign_in, fps, fps_fallback = given.get("record_sign_in"), given.get("fps"), given.get("fps_fallback")
             reset_state, target_render = given.get("reset_state"), given.get("target_render")
             video_id, scene, insert = given.get("video_id"), given.get("scene"), given.get("insert")
+            narration_cues, narration_speed = given.get("narration_cues"), given.get("narration_speed")
         if steps is None:
             return _result("Give the steps, or from_recording_id to record a take again from its script.", error=True)
         # A worker class asked: refused before anything is stored or charged unless a running recording worker is of it.
@@ -1701,6 +1706,8 @@ def build_video_studio_tools(
             ("fps", fps),
             ("fps_fallback", fps_fallback),
             ("reset_state", _json(reset_state)),
+            ("narration_cues", _json(narration_cues)),
+            ("narration_speed", narration_speed),
         ):
             if value is not None:
                 raw[key] = value
@@ -6013,8 +6020,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "ratio for the insert's saved quad at that render quality, keeping the page's layout; a save refuses "
                 "a recording too soft for its quad at the quality the video is made for - ultra before its first "
                 "render - naming the window and pixel ratio to record it at). "
-                "Steps run with human pacing (the cursor glides, typing has a natural rhythm, scrolling is smooth); the "
-                "action log of every step (its element's box, the cursor path) drives the automatic camera, cursor "
+                "Steps run with human pacing; each step's "
+                "log drives the camera, cursor "
                 "and callouts at production. With profile_id the session is checked before step 1 (the "
                 "check_browser_profile_session probe): when start_url does not render the signed-in application, a "
                 "profile that can sign in by itself (credentials and a TOTP secret, or a saved identity-provider "
@@ -6175,6 +6182,12 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                             "insert N); needed when the scene has several."
                         ),
                     },
+                    "narration_cues": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Scene cues [{text, at_step}]: steps wait on them.",
+                    },
+                    "narration_speed": {"type": "number"},
                 },
             },
             source=_SOURCE,
