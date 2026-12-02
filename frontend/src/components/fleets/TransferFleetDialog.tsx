@@ -52,12 +52,23 @@ export function TransferFleetDialog({
   const transfer = useTransferFleet(fleet.id);
   const [confirmSharingElement, confirmSharing] = useCredentialSharingConfirm();
   // The same cache entries as the fleet page: the agents that move are the home members its owner owns.
-  const { data: members } = useFleetMembers(fleet.id);
-  const { data: agents } = useAgents({ scope: "all" });
+  const { data: members, isError: membersFailed } = useFleetMembers(fleet.id);
+  const { data: agents, isError: agentsFailed } = useAgents({ scope: "all" });
   const [includeAgents, setIncludeAgents] = useState(true);
   const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
 
   const submit = async ({ userId, keepAccess }: TransferOwnershipChoice) => {
+    // The agents that move are previewed before they are sent: never send them unpreviewed.
+    if (includeAgents && (members === undefined || agents === undefined)) {
+      setError({
+        message:
+          membersFailed || agentsFailed
+            ? t_i18n("The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.")
+            : t_i18n("The fleet's agents are still loading. Try again in a moment."),
+        detail: null,
+      });
+      return;
+    }
     const ownerOf = new Map((agents ?? []).map((a) => [a.id, a]));
     const moving = includeAgents
       ? (members ?? [])

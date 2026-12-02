@@ -2080,16 +2080,19 @@ async def keep_former_owner_access(
 ) -> None:
     """After an owner transfer, re-normalise the per-user grants for the new owner.
 
-    A grant naming the new owner confers nothing any more and is dropped. With
-    *keep*, the former owner keeps a ``config`` grant (edit, no chats), so the
-    person who built the entity can still maintain it.
+    A grant naming the new owner confers nothing any more and is dropped. Any
+    grant already naming the former owner (a stale one, from before they owned
+    it) is dropped too; with *keep* alone they get a ``config`` grant (edit, no
+    chats), so the person who built the entity can still maintain it.
     """
     ids = [str(u) for u in (getattr(entity, "shared_user_ids", None) or [])]
     permissions = dict(getattr(entity, "shared_user_permissions", None) or {})
     former = _canonical_uuid(former_owner_id) if former_owner_id else None
+    if former:
+        ids = [u for u in ids if _canonical_uuid(u) != former]
+        permissions = {key: value for key, value in permissions.items() if _canonical_uuid(key) != former}
     if keep and former and former != _canonical_uuid(entity.user_id):
-        if former not in {_canonical_uuid(u) for u in ids}:
-            ids.append(former)
+        ids.append(former)
         permissions[former] = SHARE_PERMISSION_CONFIG
     entity.shared_user_ids, entity.shared_user_permissions = await normalize_user_grants(
         db,

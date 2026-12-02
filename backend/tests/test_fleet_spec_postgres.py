@@ -10,7 +10,8 @@
 * **Refused:** an agent the caller cannot manage blocks the apply (nothing
   written) unless ``allow_partial``.
 * **Partial:** a partial apply over a live fleet leaves out the members it
-  cannot resolve and keeps them in the fleet, never removes them.
+  cannot resolve and keeps them in the fleet, never removes them; an
+  unresolved orchestrator stays the orchestrator.
 * **Company-managed:** the export of a company-managed fleet applied back is
   refused whole, dry run included, never a plan that strips its members.
 """
@@ -244,3 +245,23 @@ async def test_a_partial_apply_keeps_the_members_it_cannot_resolve() -> None:
             )
         ).scalars().all()
         assert set(homes) == {a.id for a in agents}
+
+
+async def test_a_partial_apply_keeps_an_orchestrator_it_cannot_resolve() -> None:
+    async with _database() as session:
+        alice = await _user(session, "alice")
+        bob = await _user(session, "bob")
+        fleet_id, agents = await _office(session, alice)
+        spec = _spec_of(await _call(alice, "export_fleet_spec", fleet_id=fleet_id))
+        ea = agents[0]
+        # Alice no longer manages the orchestrator: its member is unresolved.
+        ea.user_id = bob.id
+        await session.commit()
+
+        answer = await _call(alice, "apply_fleet_spec", spec=spec, dry_run=False, allow_partial=True)
+        assert answer.startswith("Applied.") and "Unresolved" in answer, answer
+        assert "keeps its current one" in answer, answer
+        fleet = (
+            await session.execute(select(Fleet).where(Fleet.id == uuid.UUID(fleet_id)).execution_options(populate_existing=True))
+        ).scalar_one()
+        assert fleet.orchestrator_agent_id == ea.id

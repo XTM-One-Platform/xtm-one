@@ -22964,5 +22964,7 @@
   "{owner} now owns \"{name}\".": "{owner} es ahora propietario de \"{name}\".",
   "{count, plural, =0 {No agent moved with it.} one {# agent moved with it.} other {# agents moved with it.}}": "{count, plural, =0 {Ningún agente la acompañó.} one {# agente la acompañó.} other {# agentes la acompañaron.}}",
   "These members stay with their owner: {names}.": "Estos miembros se quedan con su propietario: {names}.",
-  "Fleet transferred": "Flota transferida"
+  "Fleet transferred": "Flota transferida",
+  "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "No se pudieron cargar los agentes de la flota, así que no se pueden comprobar los que se transfieren. Vuelva a intentarlo o desactive su transferencia.",
+  "The fleet's agents are still loading. Try again in a moment.": "Los agentes de la flota aún se están cargando. Vuelva a intentarlo en un momento."
 }

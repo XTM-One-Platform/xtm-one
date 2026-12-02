@@ -119,4 +119,28 @@ describe("TransferFleetDialog", () => {
     expect(await screen.findByText("You are not allowed to transfer this fleet.")).toBeTruthy();
     expect(post).toHaveBeenCalledWith("/fleets/f1/transfer", { user_id: "bob", keep_access: true, include_agents: true });
   });
+
+  it("never moves the agents unpreviewed when the fleet's members could not be loaded", async () => {
+    const user = userEvent.setup();
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      if (path === "/fleets/f1/members") throw Object.assign(new Error("Not allowed"), { status: 403 });
+      return answer(path);
+    });
+    answerTransfer(async () => TRANSFERRED);
+    open();
+    await pickBob(user);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/fleets/f1/members"));
+    await user.click(screen.getByRole("button", { name: "Transfer" }));
+
+    expect(await screen.findByText(/could not be loaded, so the ones that move cannot be checked/)).toBeTruthy();
+    expect(post).not.toHaveBeenCalledWith("/fleets/f1/transfer", expect.anything());
+
+    // Without the agents, nothing needs previewing: the fleet alone moves.
+    await user.click(screen.getByRole("switch", { name: "Transfer its agents too" }));
+    await user.click(screen.getByRole("button", { name: "Transfer" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/fleets/f1/transfer", { user_id: "bob", keep_access: false, include_agents: false }),
+    );
+  });
 });

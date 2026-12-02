@@ -22964,5 +22964,7 @@
   "{owner} now owns \"{name}\".": "{owner} now owns \"{name}\".",
   "{count, plural, =0 {No agent moved with it.} one {# agent moved with it.} other {# agents moved with it.}}": "{count, plural, =0 {No agent moved with it.} one {# agent moved with it.} other {# agents moved with it.}}",
   "These members stay with their owner: {names}.": "These members stay with their owner: {names}.",
-  "Fleet transferred": "Fleet transferred"
+  "Fleet transferred": "Fleet transferred",
+  "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.",
+  "The fleet's agents are still loading. Try again in a moment.": "The fleet's agents are still loading. Try again in a moment."
 }

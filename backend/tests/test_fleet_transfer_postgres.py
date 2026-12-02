@@ -11,6 +11,8 @@
 * **Agent:** the agent transfer alone, its assignments with it; the agent page
   (``GET /agents/{id}``) serves ``can_transfer`` to its owner and an
   administrator, never to a ``config`` grantee.
+* **Stale grant:** without kept access, a grant already naming the former
+  owner (left from before they owned it) is dropped too.
 * **Together:** a handover between two members that move together survives a
   transfer without kept access.
 * **Slug:** picking a fleet slug holds the owner's slug lock until commit, so
@@ -323,3 +325,27 @@ async def test_picking_a_fleet_slug_holds_the_owners_slug_lock_until_commit() ->
         await first.commit()
         assert (await second.execute(try_lock, {"key": key})).scalar_one() is True
         await second.rollback()
+
+
+async def test_without_keep_access_a_stale_grant_of_the_former_owner_is_dropped() -> None:
+    async with _database() as session:
+        alice = await _user(session, "alice")
+        bob = await _user(session, "bob")
+        carol = await _user(session, "carol")
+        lead = await _agent(session, alice, "Lead")
+        await session.commit()
+        fleet = await _fleet(session, alice, [lead])
+        # A grant naming Alice, left from before she owned the fleet, and Carol's.
+        fleet.shared_user_ids = [str(alice.id), str(carol.id)]
+        fleet.shared_user_permissions = {str(alice.id): "config", str(carol.id): "read_only"}
+        await session.commit()
+
+        await transfer_fleet(
+            session, actor=alice, fleet=fleet, new_owner_id=str(bob.id), keep_access=False, include_agents=False
+        )
+        await session.commit()
+
+        await session.refresh(fleet)
+        assert fleet.user_id == bob.id
+        assert fleet.shared_user_ids == [str(carol.id)]
+        assert fleet.shared_user_permissions == {str(carol.id): "read_only"}

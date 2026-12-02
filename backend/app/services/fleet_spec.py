@@ -585,9 +585,15 @@ async def _apply(
 
     orchestrator_key = body.get("orchestrator")
     target = resolved.get(str(orchestrator_key)) if orchestrator_key else None
-    if orchestrator_key and target is None:
-        plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet has none")
     wanted_orchestrator = target.id if target is not None else None
+    if orchestrator_key and target is None:
+        if fleet.orchestrator_agent_id is not None:
+            # Left out like any unresolved reference: the fleet keeps its
+            # current orchestrator (a member removed above no longer is one).
+            plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet keeps its current one")
+            wanted_orchestrator = fleet.orchestrator_agent_id
+        else:
+            plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet has none")
     if fleet.orchestrator_agent_id != wanted_orchestrator:
         await set_orchestrator(db, fleet, wanted_orchestrator)
         plan.add("fleet", fleet.slug, "update", "orchestrator")
