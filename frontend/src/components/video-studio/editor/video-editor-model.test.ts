@@ -69,6 +69,8 @@ import {
   sceneLanding,
   splitScene,
   spokenOffsets,
+  takeSpan,
+  takeTimeAt,
   statementLines,
   updateScene,
   updateVideo,
@@ -446,6 +448,24 @@ test("the preview plays each spoken narration from its own start, one at a time"
   // Its end is the next line's business: nothing speaks between two narrations.
   assert.deepEqual([...spokenOffsets(lines, 4.55)], [["a", null], ["b", null]]);
   assert.equal(spokenOffsets(lines, 6.1).get("b"), 0);
+});
+
+test("a take said in cues plays laid as the render lays it: silent before each cue, each cue on its step (#3443)", () => {
+  // Take: cue 1 said 0-3 s, cue 2 from 3.3 s; the render puts cue 2 at 10 s of the line (6.7 s of silence before it).
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeTimeAt(line, 1), 1);
+  // The laid silence: nothing is said, the take waits where it stopped.
+  assert.equal(takeTimeAt(line, 5), null);
+  assert.equal(spokenOffsets([line], 2 + 5).get("rec"), null);
+  // Cue 2's first word (3.3 s of the take) is said 10 s into the line, not 3.3 s.
+  assert.ok(Math.abs((takeTimeAt(line, 10) ?? 0) - 3.3) < 1e-9);
+  assert.ok(Math.abs((spokenOffsets([line], 12).get("rec") ?? 0) - 3.3) < 1e-9);
+  // The gate asks the take for what the window plays, the silence left out.
+  const [a, b] = takeSpan(line, 2, 12);
+  assert.ok(Math.abs(a - 2) < 1e-9 && Math.abs(b - 5.3) < 1e-9);
+  // A take with no pieces plays as it is.
+  assert.equal(takeTimeAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+  assert.deepEqual(takeSpan({ scene_id: "x", start: 0, seconds: 4 }, 1, 3), [1, 3]);
 });
 
 test("a sound follows the playhead by its speed and is moved only past a large gap", () => {

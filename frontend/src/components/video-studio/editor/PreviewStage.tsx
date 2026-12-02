@@ -67,7 +67,7 @@ import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import type { VideoPreview, VideoPreviewDocument, VideoPreviewState } from "@/types";
 
-import { duckGainAt, followStep, formatTimecode, mediaHolds, sceneJump, spokenOffsets } from "./video-editor-model";
+import { duckGainAt, followStep, formatTimecode, mediaHolds, sceneJump, spokenOffsets, takeSpan } from "./video-editor-model";
 import { usePlayheadTime, type Playhead, type Skim } from "./playhead";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
@@ -331,7 +331,10 @@ export function PreviewStage({
         const start = Math.max(t, line.start);
         const end = Math.min(t + ahead, line.start + line.seconds);
         const voice = voices.get(line.scene_id);
-        if (end > start && voice && !mediaHolds(voice, start - line.start, end - line.start)) return "media";
+        if (end <= start || !voice) continue;
+        // A take said in cues: the take seconds this window plays, its laid silences left out.
+        const [takeFrom, takeTo] = takeSpan(line, start - line.start, end - line.start);
+        if (!mediaHolds(voice, takeFrom, takeTo)) return "media";
       }
       return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
     };

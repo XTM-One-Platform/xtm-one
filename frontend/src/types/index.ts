@@ -16615,6 +16615,17 @@ interface VideoPreviewNarration {
   error?: string | null;
   /** A recording said in narration cues: each cue where the voice says it, its spoken length, how late it is on its step. */
   cues?: VideoPreviewNarrationCue[];
+  /**
+   * A take said in cues, laid as the render lays it: each piece of the take (`from` to `to`, seconds of the take)
+   * plays at `at` seconds of the line, silence before it. Absent: the take plays as it is.
+   */
+  pieces?: NarrationPiece[] | null;
+}
+
+interface NarrationPiece {
+  from: number;
+  to: number;
+  at: number;
 }
 
 interface VideoPreviewNarrationCue {

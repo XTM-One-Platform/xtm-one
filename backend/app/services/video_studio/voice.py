@@ -831,34 +831,42 @@ async def spoken_seconds(digest: str) -> float | None:
     return seconds
 
 
-#: ``(take name, cue texts) -> each cue's length measured in it``: a take never changes under its name.
-_CUE_LENGTHS: OrderedDict[tuple[str, tuple[str, ...]], tuple[float, ...] | None] = OrderedDict()
-_CUE_LENGTHS_KEPT = 512
+#: ``(take name, cue texts) -> where each cue is said in it``: a take never changes under its name.
+_CUE_BOUNDS: OrderedDict[tuple[str, tuple[str, ...]], tuple[tuple[float, float], ...] | None] = OrderedDict()
+_CUE_BOUNDS_KEPT = 512
 
 
-async def spoken_cue_lengths(digest: str, texts: Sequence[str]) -> tuple[float, ...] | None:
-    """How long each cue of *texts* holds in the take a narration spoken under *digest* plays
-    (``narration_cues.measured_lengths``, what the render lays the cues with); ``None`` when it was never spoken or its
+async def spoken_cue_bounds(digest: str, texts: Sequence[str]) -> tuple[tuple[float, float], ...] | None:
+    """Where each cue of *texts* is said in the take a narration spoken under *digest* plays
+    (``narration_cues.cue_bounds``, what the render lays the cues with); ``None`` when it was never spoken or its
     words cannot be laid out on the cues."""
     from app.services.video_studio import narration_cues
 
     name = await placed(digest)
     key = (name, tuple(texts))
-    if key in _CUE_LENGTHS:
-        _CUE_LENGTHS.move_to_end(key)
-        return _CUE_LENGTHS[key]
+    if key in _CUE_BOUNDS:
+        _CUE_BOUNDS.move_to_end(key)
+        return _CUE_BOUNDS[key]
     workdir = tempfile.mkdtemp(prefix="xtm-voice-cues-")
     try:
         path = os.path.join(workdir, "voice.wav")
         if not await fetch(name, path):
             return None
-        lengths = await asyncio.to_thread(narration_cues.measured_lengths, path, list(texts))
+        found = await asyncio.to_thread(narration_cues.cue_bounds, path, list(texts))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
-    _CUE_LENGTHS[key] = lengths
-    while len(_CUE_LENGTHS) > _CUE_LENGTHS_KEPT:
-        _CUE_LENGTHS.popitem(last=False)
-    return lengths
+    bounds = tuple(found) if found is not None else None
+    _CUE_BOUNDS[key] = bounds
+    while len(_CUE_BOUNDS) > _CUE_BOUNDS_KEPT:
+        _CUE_BOUNDS.popitem(last=False)
+    return bounds
+
+
+async def spoken_cue_lengths(digest: str, texts: Sequence[str]) -> tuple[float, ...] | None:
+    """How long each cue of *texts* holds in the take a narration spoken under *digest* plays
+    (``narration_cues.measured_lengths``: from its first word to the next cue's, the last to its last word)."""
+    bounds = await spoken_cue_bounds(digest, texts)
+    return None if bounds is None else tuple(max(0.0, b - a) for a, b in bounds)
 
 
 async def fetch(name: str, out_path: str) -> bool:

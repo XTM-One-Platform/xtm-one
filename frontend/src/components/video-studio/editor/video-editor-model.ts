@@ -301,16 +301,61 @@ export function duckGainAt(points: readonly (readonly [number, number])[] | null
   return points[points.length - 1][1];
 }
 
+/** A piece of a take said in cues: take seconds `from` to `to`, played at `at` seconds of its line. */
+interface SpokenPiece {
+  from: number;
+  to: number;
+  at: number;
+}
+
 /** A narration the preview can play: where it starts and how long it lasts, in output seconds. */
 export interface SpokenLine {
   scene_id: string;
   start: number;
   seconds: number;
+  /** A take said in cues, laid as the render lays it (silence before each cue); absent: played as it is. */
+  pieces?: readonly SpokenPiece[] | null;
 }
 
-/** How far into each spoken line `t` is: `null` for a line not speaking at `t` (narrations never overlap). */
+/**
+ * Where in its take a line is `x` seconds into it: the take's own second, or `null` in a silence the render lays
+ * before a cue. A take played as it is answers `x`.
+ */
+export function takeTimeAt(line: SpokenLine, x: number): number | null {
+  const pieces = line.pieces;
+  if (!pieces || pieces.length === 0) return x;
+  for (const piece of pieces) {
+    const shift = piece.at - piece.from;
+    if (x < piece.at) return null;
+    if (x < piece.to + shift) return x - shift;
+  }
+  return null;
+}
+
+/** The take seconds a line's `a` to `b` plays (its silences left out): what the load gate asks of its voice. */
+export function takeSpan(line: SpokenLine, a: number, b: number): [number, number] {
+  const pieces = line.pieces;
+  if (!pieces || pieces.length === 0) return [a, b];
+  const clampTo = (x: number) => {
+    let take = 0;
+    for (const piece of pieces) {
+      const shift = piece.at - piece.from;
+      if (x < piece.at) return take;
+      take = Math.min(x - shift, piece.to);
+    }
+    return take;
+  };
+  return [clampTo(a), clampTo(b)];
+}
+
+/**
+ * Where each spoken line's take is at `t`: `null` for a line not speaking at `t` (narrations never overlap), or
+ * in a silence its cues are laid with.
+ */
 export function spokenOffsets(lines: readonly SpokenLine[], t: number): Map<string, number | null> {
-  return new Map(lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? t - line.start : null]));
+  return new Map(
+    lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? takeTimeAt(line, t - line.start) : null]),
+  );
 }
 
 /** What the playing loop reads of a sound's `<audio>` element (the music bed, a narration). */
