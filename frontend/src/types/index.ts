@@ -8562,6 +8562,11 @@ export interface EvaluationRun {
   // sibling runs and the penalty factor.
   quality_contributions: Record<string, number>;
   performance_contributions: Record<string, number>;
+  // The runs list only, for the quality metrics it was asked for (`metricKeys` of
+  // `useEvaluationRuns`), on a completed run: its own figure (0-100, no spread penalty),
+  // and a pooled one's summed `[numerator, denominator]`. Absent means none, never 0.
+  metric_values?: Record<string, number>;
+  metric_counts?: Record<string, [number, number]>;
   // The entries Overall Quality considers, those it covers, and per reason how many it
   // leaves out. `null` on a run scored before it was recorded.
   quality_coverage?: QualityCoverage | null;

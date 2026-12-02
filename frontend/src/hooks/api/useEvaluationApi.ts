@@ -449,14 +449,18 @@ export function useEvaluationRuns(
     refetchInterval?: number | false;
     /** Leave a placebo comparison's runs out, on the server, so they never fill the page. */
     excludeComparisons?: boolean;
+    /** Quality metrics whose figure each completed run carries (`metric_values`, `metric_counts`). */
+    metricKeys?: readonly string[];
   },
 ) {
   const exclude = !!options?.excludeComparisons;
+  const metricKeys = options?.metricKeys ?? [];
+  const metricParams = metricKeys.map((key) => `&metric_keys=${encodeURIComponent(key)}`).join("");
   return useQuery<EvaluationRun[]>({
-    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude],
+    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude, metricKeys.join(",")],
     queryFn: () =>
       api.get(
-        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}`,
+        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}${metricParams}`,
       ),
     enabled: !!evaluationId,
     refetchInterval: options?.refetchInterval,

@@ -4808,3 +4808,139 @@ async def test_the_sql_and_python_counting_rules_agree_on_every_kind_of_row():
         assert {combo for combo, row in rows.items() if row.id in kept} == {
             combo for combo, row in rows.items() if counts_in_headlines(row)
         }
+
+
+# --- The Activity tab's metric columns: each run's own figure --------------------
+
+ENTITY_F1 = "stix.entity_prf"
+
+
+def test_a_pooled_metric_keeps_the_counts_its_run_value_divides():
+    """The Activity tab adds two pooled metrics' counts up into one (STIX Bundle F1), so
+    the run's value carries the sums it divides. An averaged metric has none."""
+    out = reduce_grouped_metrics(
+        {ENTITY_F1: [100.0, 0.0], QUALITY_HIGHER: [100.0, 50.0]},
+        counts={ENTITY_F1: [(10, 10), (0, 1)]},
+    )
+    assert out[ENTITY_F1].value == pytest.approx(90.91)
+    assert out[ENTITY_F1].counts == (10, 11)
+    assert out[QUALITY_HIGHER].counts is None
+
+
+@pytest.mark.asyncio
+async def test_no_quality_metric_asked_reads_nothing():
+    """A performance key or an unknown one is no column: nothing is read for it."""
+    from app.services.evaluation.aggregation import run_quality_figures
+
+    run_id = uuid.uuid4()
+    figures = await run_quality_figures(None, [run_id], [PERF_LOWER, "not.a.metric"])  # type: ignore[arg-type]
+    assert figures == {run_id: {}}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_run_s_quality_figures_are_its_own_without_the_spread_penalty():
+    """The column states what the run measured: the entries' mean of an averaged metric
+    (75, not the 62.5 the headline takes after its spread penalty), the pooled share of a
+    pooled one with its counts; a metric the run never measured is absent, never 0."""
+    from app.services.evaluation.aggregation import run_quality_figures
+
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            _, run = await _seed_judge_off_run(
+                session, [{QUALITY_HIGHER: 100.0, PERF_LOWER: 1.0}, {QUALITY_HIGHER: 50.0, PERF_LOWER: 3.0}]
+            )
+            results = (
+                await session.execute(select(EvaluationResult.id).where(EvaluationResult.run_id == run.id))
+            ).scalars().all()
+            for result_id, (value, numerator, denominator) in zip(
+                sorted(results), [(100.0, 10, 10), (0.0, 0, 1)], strict=True
+            ):
+                session.add(
+                    EvaluationMetric(
+                        run_id=run.id,
+                        result_id=result_id,
+                        key=ENTITY_F1,
+                        value=value,
+                        numerator=numerator,
+                        denominator=denominator,
+                    )
+                )
+            await session.commit()
+
+            figures = (
+                await run_quality_figures(
+                    session, [run.id], [QUALITY_HIGHER, ENTITY_F1, PERF_LOWER, "stix.relationship_prf"]
+                )
+            )[run.id]
+
+        assert figures[QUALITY_HIGHER].value == 75.0
+        assert figures[QUALITY_HIGHER].counts is None
+        assert (figures[ENTITY_F1].value, figures[ENTITY_F1].counts) == (pytest.approx(90.91), (10, 11))
+        assert PERF_LOWER not in figures, "a performance metric is not a column"
+        assert "stix.relationship_prf" not in figures
+    finally:
+        await cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("metric_keys", [None, [ENTITY_F1, QUALITY_HIGHER]], ids=["none_asked", "asked"])
+async def test_the_runs_list_serves_the_asked_figures_of_its_completed_runs(monkeypatch, metric_keys):
+    """One read for the page, of its completed runs only; a running run's row has none."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import evaluations as evaluations_api
+
+    done = SimpleNamespace(id=uuid.uuid4(), status="completed")
+    running = SimpleNamespace(id=uuid.uuid4(), status="running")
+
+    class _Page:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [done, running]))
+
+    figures = AsyncMock(
+        return_value={
+            done.id: {
+                ENTITY_F1: AggregatedMetric(ENTITY_F1, 90.91, 2, HIGHER_IS_BETTER, counts=(10, 11)),
+                QUALITY_HIGHER: AggregatedMetric(QUALITY_HIGHER, 75.0, 2, HIGHER_IS_BETTER),
+            }
+        }
+    )
+    monkeypatch.setattr(evaluations_api, "run_quality_figures", figures)
+    monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
+    monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(evaluations_api, "load_run_modes", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        "app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={})
+    )
+
+    async def _build(_db, run, **_kwargs):
+        return {"id": str(run.id)}
+
+    monkeypatch.setattr(evaluations_api, "_build_run_response", _build)
+
+    rows = await evaluations_api.list_runs(
+        evaluation_id=str(uuid.uuid4()),
+        agent_id=None,
+        model_id=None,
+        limit=20,
+        offset=0,
+        exclude_comparisons=False,
+        metric_keys=metric_keys,
+        user=SimpleNamespace(id=uuid.uuid4(), is_admin=True),
+        db=_Page(),
+    )
+
+    by_id = {row["id"]: row for row in rows}
+    assert by_id[str(running.id)]["metric_values"] == {}
+    if metric_keys is None:
+        figures.assert_not_awaited()
+        assert by_id[str(done.id)]["metric_values"] == {}
+        return
+    figures.assert_awaited_once()
+    assert figures.await_args.args[1:] == ([done.id], metric_keys)
+    assert by_id[str(done.id)]["metric_values"] == {ENTITY_F1: 90.91, QUALITY_HIGHER: 75.0}
+    assert by_id[str(done.id)]["metric_counts"] == {ENTITY_F1: [10, 11]}

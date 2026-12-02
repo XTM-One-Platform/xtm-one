@@ -149,8 +149,20 @@ import {
   DEFAULT_CHART_RANGE,
   headlineColorClass,
   headlineDef,
+  metricDisplayName,
   seriesEncoding,
 } from "@/lib/constants";
+import {
+  activityColumns,
+  defaultActivityColumns,
+  metricKeysToFetch,
+  readActivityColumns,
+  runMetricValue,
+  shownColumns,
+  writeActivityColumns,
+  type ActivityColumn,
+} from "@/lib/evaluation-activity-columns";
+import { ColumnsPill } from "@/components/ui/data-table";
 import type { HeadlineDef, SeriesEncoding } from "@/lib/constants";
 import type { CorrelationKey, EvaluationExternalSubject, EvaluationFamily, EvaluationRun, EvaluationPlaceboConfig, ExtractorSpec, FamilyInfo, FieldScoringOverrides, HeadlineTrendKey, LinkedDataset } from "@/types";
 import { FIELD_SCORING_MODES, type FieldScoringMode } from "@/types";
@@ -1030,7 +1042,51 @@ function RunIdBadge({ id }: { id: string }) {
   );
 }
 
-function ActivityTab({ evaluationId }: { evaluationId: string }) {
+/** What a derived metric's column states, by its key, read by `t_i18n`. @i18n-keys */
+const DERIVED_METRIC_NOTES = {
+  "stix.bundle_f1":
+    "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.",
+} as const;
+
+/** The note of a derived metric's column, or `null` for a metric the catalogue names. */
+function derivedMetricNote(key: string): string | null {
+  return Object.prototype.hasOwnProperty.call(DERIVED_METRIC_NOTES, key) ? DERIVED_METRIC_NOTES[key as keyof typeof DERIVED_METRIC_NOTES] : null;
+}
+
+/** The Activity tab's notes on its metric columns, read by `t_i18n`. @i18n-keys */
+const ACTIVITY_COLUMN_NOTES = {
+  metricNa: "This run has no value for this metric: none of the entries its scores count measured it.",
+} as const;
+
+/** A metric column's header: its name, and what it measures on hover. */
+function ActivityMetricHeader({ column }: { column: ActivityColumn }) {
+  const { t_i18n } = useFormatter();
+  const derivedNote = derivedMetricNote(column.key);
+  if (derivedNote) return <InfoLabel content={t_i18n(derivedNote)}>{t_i18n(column.label ?? column.key)}</InfoLabel>;
+  return <MetricName metricKey={column.key} fallback={column.label} />;
+}
+
+/** A run's figure on a metric column, as the overall scores show theirs: N/A on a completed run without one. */
+function ActivityMetricCell({ run, metricKey, family }: { run: EvaluationRun; metricKey: string; family: string | null }) {
+  const { t_i18n } = useFormatter();
+  if (run.status === "failed" || run.status === "cancelled") {
+    return <span className="content-compact text-default-secondary">—</span>;
+  }
+  if (run.status !== "completed") {
+    return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+  }
+  const value = runMetricValue(run, metricKey, family);
+  if (value === null) {
+    return (
+      <InfoLabel content={t_i18n(ACTIVITY_COLUMN_NOTES.metricNa)} className="content-compact text-default-secondary italic">
+        {t_i18n("N/A")}
+      </InfoLabel>
+    );
+  }
+  return <span className={cn("font-medium content-base", headlineColorClass(value))}>{value}</span>;
+}
+
+function ActivityTab({ evaluationId, family, judgeOn }: { evaluationId: string; family: string | null; judgeOn: boolean }) {
   const aiOff = useAiActionDisabled();
   const aiReason = useAiDisabledReason();
   const { t_i18n, intl } = useFormatter();
@@ -1059,11 +1115,31 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
       setPage(clampedPage);
     }
   }, [page, clampedPage]);
+  // The score columns: the viewer's pick for the family's evaluations, else the family's
+  // lead metrics (STIX: Bundle, Entity and Relationship F1).
+  const { data: metricCatalog = [] } = useEvaluationMetricCatalog(evaluationId);
+  const [chosenColumns, setChosenColumns] = useState<string[]>(
+    () => readActivityColumns(family) ?? defaultActivityColumns(family, judgeOn),
+  );
+  const columnChoices = activityColumns(family, metricCatalog);
+  const scoreColumns = shownColumns(columnChoices, chosenColumns);
+  const toggleColumn = (key: string) => {
+    const next = chosenColumns.includes(key) ? chosenColumns.filter((k) => k !== key) : [...chosenColumns, key];
+    setChosenColumns(next);
+    writeActivityColumns(family, next);
+  };
+  const columnLabel = (column: ActivityColumn) =>
+    column.headline
+      ? t_i18n(HEADLINE_LABELS[column.key as keyof typeof HEADLINE_LABELS])
+      : derivedMetricNote(column.key)
+        ? t_i18n(column.label ?? column.key)
+        : metricDisplayName(column.key, t_i18n, column.label);
   const { data: runs = [] } = useEvaluationRuns(
     evaluationId,
     ACTIVITY_PAGE_SIZE,
     clampedPage * ACTIVITY_PAGE_SIZE,
-    { refetchInterval: REFETCH_INTERVAL_FAST },
+    // Asked from the pick itself, not the catalogue, so the runs are read once.
+    { refetchInterval: REFETCH_INTERVAL_FAST, metricKeys: metricKeysToFetch(chosenColumns, family) },
   );
   const cancelRun = useCancelEvaluationRun();
   const resumeRuns = useResumeEvaluationRuns();
@@ -1246,7 +1322,13 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
   return (
     <div className="space-y-4">
       {/* Top bar: the bulk actions and the total, once; the pager sits in the footer and never repeats it (#10215 criterion 6, #11191). */}
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-between gap-2">
+        <ColumnsPill
+          columns={columnChoices.map((column) => ({ key: column.key, label: columnLabel(column) }))}
+          hidden={columnChoices.filter((column) => !chosenColumns.includes(column.key)).map((column) => column.key)}
+          onToggle={toggleColumn}
+          countHidden={false}
+        />
         {runs.length > 0 && (
           <div className="flex items-center gap-2">
             {totalRuns > 0 && <TotalChip total={totalRuns} />}
@@ -1385,8 +1467,8 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
                 </div>
               </div>
 
-              {/* Compact results table */}
-              <div className="rounded-sm border border-elevation-subtle-soft overflow-hidden">
+              {/* Compact results table: scrolls sideways when the picked columns outgrow the card. */}
+              <div className="rounded-sm border border-elevation-subtle-soft overflow-x-auto">
                 <table className="w-full content-base">
                   <thead>
                     <tr className="border-b border-elevation-subtle-soft bg-elevation-hover">
@@ -1409,21 +1491,27 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Agent")}</th>
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Model")}</th>
                       <th className="text-left content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">{t_i18n("Versions")}</th>
-                      <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
-                        <InfoLabel content={t_i18n(HEADLINE_NOTES.judge)}>{t_i18n(HEADLINE_LABELS.judge)}</InfoLabel>
-                      </th>
-                      {!batchFullyLegacy && (
-                        <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
-                          <InfoLabel content={t_i18n(HEADLINE_NOTES.quality)}>{t_i18n(HEADLINE_LABELS.quality)}</InfoLabel>
-                        </th>
+                      {/* The score columns the viewer picked, in the tab's order. Overall
+                          Quality has no value on a fully legacy batch, so it is left out there. */}
+                      {scoreColumns.map((column) =>
+                        column.key === "quality" && batchFullyLegacy ? null : (
+                          <th key={column.key} className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
+                            {column.key === "judge" ? (
+                              <InfoLabel content={t_i18n(HEADLINE_NOTES.judge)}>{t_i18n(HEADLINE_LABELS.judge)}</InfoLabel>
+                            ) : column.key === "quality" ? (
+                              <InfoLabel content={t_i18n(HEADLINE_NOTES.quality)}>{t_i18n(HEADLINE_LABELS.quality)}</InfoLabel>
+                            ) : column.key === "performance" ? (
+                              batchFullyLegacy ? (
+                                <InfoLabel content={t_i18n(HEADLINE_NOTES.legacySpeed)}>{t_i18n("Speed (legacy)")}</InfoLabel>
+                              ) : (
+                                <InfoLabel content={t_i18n(HEADLINE_NOTES.performance)}>{t_i18n(HEADLINE_LABELS.performance)}</InfoLabel>
+                              )
+                            ) : (
+                              <ActivityMetricHeader column={column} />
+                            )}
+                          </th>
+                        ),
                       )}
-                      <th className="text-center content-caption font-medium text-default-secondary uppercase tracking-wider px-3 py-2">
-                        {batchFullyLegacy ? (
-                          <InfoLabel content={t_i18n(HEADLINE_NOTES.legacySpeed)}>{t_i18n("Speed (legacy)")}</InfoLabel>
-                        ) : (
-                          <InfoLabel content={t_i18n(HEADLINE_NOTES.performance)}>{t_i18n(HEADLINE_LABELS.performance)}</InfoLabel>
-                        )}
-                      </th>
                       {/* Legacy blended score. Not written for new runs, so shown
                           only where a stored value exists. */}
                       {batchHasLegacyOverall && (
@@ -1547,110 +1635,121 @@ function ActivityTab({ evaluationId }: { evaluationId: string }) {
                             <RunVersionChips run={run} fallback={<span className="content-caption text-default-secondary">—</span>} />
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-center">
-                          {(() => {
-                            if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                            const val = run.score;
-                            if (val !== null && val !== undefined) {
-                              const color = headlineColorClass(val);
-                              return (
-                                <InfoLabel
-                                  content={headlineTip(judgeHeadline(run), t_i18n)}
-                                  className={cn("font-medium content-base", color)}
-                                >
-                                  {val}
-                                </InfoLabel>
-                              );
-                            }
-                            if (run.status === "failed" || run.status === "cancelled") {
-                              return <span className="content-compact text-default-secondary">—</span>;
-                            }
-                            if (run.status === "completed") {
-                              return (
-                                <InfoLabel
-                                  content={t_i18n(...judgeNaNote(run))}
-                                  className="content-compact text-default-secondary italic"
-                                >
-                                  {t_i18n("N/A")}
-                                </InfoLabel>
-                              );
-                            }
-                            return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                          })()}
-                        </td>
-                        {/* Overall Quality: the persisted value, never
-                            recomputed. `null` renders "N/A", never 0. Hidden when
-                            the whole batch is legacy (batchFullyLegacy). */}
-                        {!batchFullyLegacy && (
-                        <td className="px-3 py-2 text-center">
-                          {(() => {
-                            if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                            const q = qualityHeadline(run);
-                            if (q.value !== null) {
-                              return (
-                                <InfoLabel
-                                  content={headlineTip(q, t_i18n)}
-                                  className={cn("font-medium content-base", headlineColorClass(q.value))}
-                                >
-                                  {q.value}
-                                </InfoLabel>
-                              );
-                            }
-                            if (run.status === "failed" || run.status === "cancelled" || isLegacyRun(run)) {
-                              return <span className="content-compact text-default-secondary">—</span>;
-                            }
-                            if (run.status === "completed") {
-                              return (
-                                <InfoLabel content={t_i18n(naReason("quality", run.status))} className="content-compact text-default-secondary italic">
-                                  {t_i18n("N/A")}
-                                </InfoLabel>
-                              );
-                            }
-                            return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                          })()}
-                        </td>
-                        )}
-                        {/* Overall Performance: comparative within this
-                            evaluation, as the tooltip says. An older run falls back
-                            to its legacy `speed_score`, labelled as such, never both. */}
-                        <td className="px-3 py-2 text-center">
-                          {(() => {
-                            if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                            const perf = performanceHeadline(run);
-                            if (perf.value !== null) {
-                              return (
-                                <span className="inline-flex items-baseline justify-center gap-1">
-                                  <InfoLabel
-                                    content={headlineTip(perf, t_i18n)}
-                                    className={cn("font-medium content-base", perf.legacy ? "text-default-secondary" : headlineColorClass(perf.value))}
-                                  >
-                                    {perf.value}
-                                    {perf.legacy && !batchFullyLegacy && (
-                                      <span className="content-caption text-default-secondary ml-1 uppercase tracking-wide">{t_i18n("legacy")}</span>
-                                    )}
-                                  </InfoLabel>
-                                  {/* The run's own duration, not a unit of the comparative score beside it. */}
-                                  {!perf.legacy && run.duration_seconds !== null && (
-                                    <InfoLabel content={t_i18n(EVALUATION_TERMS.runDuration)} className="content-caption text-default-secondary">
-                                      ({run.duration_seconds}s)
+                        {scoreColumns.map((column) => {
+                          if (column.key === "judge") return (
+                            <td key="judge" className="px-3 py-2 text-center">
+                              {(() => {
+                                if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                                const val = run.score;
+                                if (val !== null && val !== undefined) {
+                                  const color = headlineColorClass(val);
+                                  return (
+                                    <InfoLabel
+                                      content={headlineTip(judgeHeadline(run), t_i18n)}
+                                      className={cn("font-medium content-base", color)}
+                                    >
+                                      {val}
                                     </InfoLabel>
-                                  )}
-                                </span>
-                              );
-                            }
-                            if (run.status === "failed" || run.status === "cancelled") {
-                              return <span className="content-compact text-default-secondary">—</span>;
-                            }
-                            if (run.status === "completed") {
-                              return (
-                                <InfoLabel content={t_i18n(naReason("performance", run.status, run))} className="content-compact text-default-secondary italic">
-                                  {t_i18n("N/A")}
-                                </InfoLabel>
-                              );
-                            }
-                            return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
-                          })()}
-                        </td>
+                                  );
+                                }
+                                if (run.status === "failed" || run.status === "cancelled") {
+                                  return <span className="content-compact text-default-secondary">—</span>;
+                                }
+                                if (run.status === "completed") {
+                                  return (
+                                    <InfoLabel
+                                      content={t_i18n(...judgeNaNote(run))}
+                                      className="content-compact text-default-secondary italic"
+                                    >
+                                      {t_i18n("N/A")}
+                                    </InfoLabel>
+                                  );
+                                }
+                                return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                              })()}
+                            </td>
+                          );
+                          // Overall Quality: the persisted value, never recomputed. `null`
+                          // renders "N/A", never 0. Hidden when the whole batch is legacy.
+                          if (column.key === "quality") return batchFullyLegacy ? null : (
+                            <td key="quality" className="px-3 py-2 text-center">
+                              {(() => {
+                                if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                                const q = qualityHeadline(run);
+                                if (q.value !== null) {
+                                  return (
+                                    <InfoLabel
+                                      content={headlineTip(q, t_i18n)}
+                                      className={cn("font-medium content-base", headlineColorClass(q.value))}
+                                    >
+                                      {q.value}
+                                    </InfoLabel>
+                                  );
+                                }
+                                if (run.status === "failed" || run.status === "cancelled" || isLegacyRun(run)) {
+                                  return <span className="content-compact text-default-secondary">—</span>;
+                                }
+                                if (run.status === "completed") {
+                                  return (
+                                    <InfoLabel content={t_i18n(naReason("quality", run.status))} className="content-compact text-default-secondary italic">
+                                      {t_i18n("N/A")}
+                                    </InfoLabel>
+                                  );
+                                }
+                                return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                              })()}
+                            </td>
+                          );
+                          // Overall Performance: comparative within this evaluation, as the
+                          // tooltip says. An older run falls back to its legacy `speed_score`,
+                          // labelled as such, never both.
+                          if (column.key === "performance") return (
+                            <td key="performance" className="px-3 py-2 text-center">
+                              {(() => {
+                                if (run.status === "running") return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                                const perf = performanceHeadline(run);
+                                if (perf.value !== null) {
+                                  return (
+                                    <span className="inline-flex items-baseline justify-center gap-1">
+                                      <InfoLabel
+                                        content={headlineTip(perf, t_i18n)}
+                                        className={cn("font-medium content-base", perf.legacy ? "text-default-secondary" : headlineColorClass(perf.value))}
+                                      >
+                                        {perf.value}
+                                        {perf.legacy && !batchFullyLegacy && (
+                                          <span className="content-caption text-default-secondary ml-1 uppercase tracking-wide">{t_i18n("legacy")}</span>
+                                        )}
+                                      </InfoLabel>
+                                      {/* The run's own duration, not a unit of the comparative score beside it. */}
+                                      {!perf.legacy && run.duration_seconds !== null && (
+                                        <InfoLabel content={t_i18n(EVALUATION_TERMS.runDuration)} className="content-caption text-default-secondary">
+                                          ({run.duration_seconds}s)
+                                        </InfoLabel>
+                                      )}
+                                    </span>
+                                  );
+                                }
+                                if (run.status === "failed" || run.status === "cancelled") {
+                                  return <span className="content-compact text-default-secondary">—</span>;
+                                }
+                                if (run.status === "completed") {
+                                  return (
+                                    <InfoLabel content={t_i18n(naReason("performance", run.status, run))} className="content-compact text-default-secondary italic">
+                                      {t_i18n("N/A")}
+                                    </InfoLabel>
+                                  );
+                                }
+                                return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+                              })()}
+                            </td>
+                          );
+                          // A quality metric of the family: the run's own figure.
+                          return (
+                            <td key={column.key} className="px-3 py-2 text-center">
+                              <ActivityMetricCell run={run} metricKey={column.key} family={family} />
+                            </td>
+                          );
+                        })}
                         {batchHasLegacyOverall && (
                         <td className="px-3 py-2 text-center">
                           {run.status === "running" ? (
@@ -3501,7 +3600,13 @@ export default function EvaluationDetail() {
       {/* Tab Content */}
       <div>
         {tab === "overview" && <OverviewTab evaluationId={id!} />}
-        {tab === "activity" && <ActivityTab evaluationId={id!} />}
+        {tab === "activity" && (
+          <ActivityTab
+            evaluationId={id!}
+            family={evaluation.family}
+            judgeOn={evaluation.scorer_selection == null || evaluation.scorer_selection.includes("judge")}
+          />
+        )}
         {tab === "dataset" && <DatasetsTab evaluationId={id!} canManage={canManage} evaluationFamily={evaluation.family} />}
         {tab === "config" && <ConfigTab evaluation={evaluation} canManage={canManage} />}
       </div>

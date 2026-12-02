@@ -1848,17 +1848,22 @@ function FilterOptionList({
   );
 }
 
-function ColumnsPill({
+/** The "Columns" pill: one toggle per column. Also drawn above a table that is not a
+ *  `DataTable` (an evaluation's Activity runs), so both choose columns alike. */
+export function ColumnsPill({
   columns,
   hidden,
   onToggle,
   iconOnly = false,
+  countHidden = true,
 }: {
   columns: { key: string; label: string }[];
   hidden: string[];
   onToggle: (key: string) => void;
   /** The icon alone, its name in a tooltip and kept as the accessible name (a narrow table). */
   iconOnly?: boolean;
+  /** Whether the pill counts the hidden columns: off where most are hidden by default. */
+  countHidden?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
@@ -1871,7 +1876,7 @@ function ColumnsPill({
       label={iconOnly ? <span className="sr-only">{label}</span> : label}
       open={open}
       className={TOOLBAR_CONTROL_HEIGHT}
-      count={hidden.filter((key) => columns.some((column) => column.key === key)).length}
+      count={countHidden ? hidden.filter((key) => columns.some((column) => column.key === key)).length : 0}
       onClick={() => setOpen(!open)}
     />
   );

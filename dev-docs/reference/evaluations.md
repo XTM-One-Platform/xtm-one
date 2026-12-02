@@ -220,7 +220,7 @@ Admin = `require_admin`; +AI = `require_ai_enabled`; +EE = `require_agentic_ai` 
 | Launch (§8) | `POST /{id}/trigger`, `POST /{id}/trigger-from-runs` (≤ 200 run ids), `POST /runs/{run_id}/replay`, `POST /{id}/resume-runs` (≤ 200 run ids: the failed ones go back to `pending`, the others are left; 409 when none is failed, 409 for a missing version snapshot) | Admin +AI |
 | Re-score (§8) | `POST /runs/{run_id}/rescore`, `POST /{id}/rescore-from-runs` (≤ 200), `POST /runs/{run_id}/results/{result_id}/replay-judge`, `POST /{id}/recalculate-headlines` | Admin +AI |
 | Placebo | `POST /{id}/placebo/estimate`, `GET /{id}/placebo-comparisons`, `GET /placebo-comparisons/{comparison_id}` | Admin |
-| Read runs | `GET /{id}/runs` (`limit` 20, ≤ 100), `GET /{id}/runs/count`, `GET /{id}/chart?range`, `GET /runs/{run_id}` and its `results/{result_id}/traces/{trace_index}/download`, `results/{result_id}/metrics`, `metrics/aggregate`, `params`, `tags`; `GET /runs/diff?run_a&run_b`, `POST /runs/search` | Admin |
+| Read runs | `GET /{id}/runs` (`limit` 20, ≤ 100; `metric_keys`, ≤ 32: each completed run's `metric_values` and pooled `metric_counts` on those quality metrics, `aggregation.run_quality_figures`), `GET /{id}/runs/count`, `GET /{id}/chart?range`, `GET /runs/{run_id}` and its `results/{result_id}/traces/{trace_index}/download`, `results/{result_id}/metrics`, `metrics/aggregate`, `params`, `tags`; `GET /runs/diff?run_a&run_b`, `POST /runs/search` | Admin |
 | Compare evaluations, review a bundle (§13) | `GET /compare?ids&run_ids`, `GET /bundle-review?result_ids`, `POST /bundle-reviews` | Admin |
 | Stop, delete runs | `POST /runs/{run_id}/cancel`, `DELETE /runs/{run_id}`, `DELETE /{id}/runs` | Admin |
 | Write run tags | `PATCH /runs/{run_id}/tags` | Admin +AI |
@@ -451,6 +451,10 @@ Run completion (that run, then the performance pass), batch end, rescore (per ru
 ### Frontend N/A causes
 
 `lib/evaluation-headlines.ts` (`naReason`, `aggregateNaReason`, `judgeNaNote`): a failed or cancelled run is "did not complete", a non-terminal one "still running". Judge Quality: judge off, every verdict failed (`judge_failure_count`), or nothing gradeable. Overall Quality: one generic cause. Overall Performance, most specific first: `comparison_run`, `nothing_selected`, `run_unmeasured`, `too_few_runs`, `only_opt_in_shared`, `no_shared_metric`; a payload without the disclosure reads the generic `no_shared_metric` wording. Aggregate surfaces (`aggregateNaReason`): Judge Quality reads "off" only when every run is judge-off; Overall Quality has one sentence; Overall Performance states `nothing_selected`, `only_opt_in_shared` or `too_few_runs` when any run's disclosure carries it, else `no_shared_metric`. `partialCoverage` shows coverage when `counted < entries`.
+
+### Activity metric columns
+
+The Activity tab's score columns (`lib/evaluation-activity-columns.ts`): the three headlines and the family's quality metrics, plus its derived metrics (`DERIVED_METRICS`, STIX `stix.bundle_f1`) when the catalogue holds both parts. Before the viewer picks, a family with lead metrics (`HEADLINE_METRICS`, the comparison's: STIX Bundle, Entity and Relationship F1) shows them, Judge Quality when the evaluation's judge is on, and Overall Performance; another family shows the three headlines. The pick is kept per viewer and family in `localStorage` (`copilot-evaluation-activity-columns:<family>`). A metric column reads the run's `metric_values` (Stage 1 over the entries that count in headlines, without the spread penalty: `run_quality_figures`); a derived one pools its parts' `metric_counts` (`pooled`), as the comparison does. A completed run with no value reads N/A, never 0.
 
 ## 7. Prediction reuse
 

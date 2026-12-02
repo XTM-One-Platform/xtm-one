@@ -22735,5 +22735,7 @@
   "Classify only": "Solo Classify",
   "UTC time: {time}": "Hora UTC: {time}",
   "Shown in {zone} ({offset}), the time zone of your profile": "Mostrado en {zone} ({offset}), la zona horaria de tu perfil",
-  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Mostrado en {zone} ({offset}), la zona horaria de tu navegador: define la tuya en tu perfil"
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Mostrado en {zone} ({offset}), la zona horaria de tu navegador: define la tuya en tu perfil",
+  "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.": "Un único F1 sobre todo lo que el bundle debe contener, objetos y relaciones contados juntos: las relaciones pesan según su número. Calculado como en la página de comparación.",
+  "This run has no value for this metric: none of the entries its scores count measured it.": "Esta ejecución no tiene valor para esta métrica: ninguna de las entradas que cuentan sus puntuaciones la midió."
 }

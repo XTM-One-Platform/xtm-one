@@ -628,6 +628,13 @@ class EvaluationRunResponse(BaseModel):
     # the two differ by design and the panel needs both.
     quality_contributions: dict[str, float] = {}
     performance_contributions: dict[str, float] = {}
+    # The runs list only, for the quality metrics it was asked for (`metric_keys`), on a
+    # completed run: the run's own figure (0-100: pooled, macro or the entries' mean,
+    # without the spread penalty), and a pooled one's summed `[numerator, denominator]`,
+    # so the Activity tab adds two up into a family's combined metric (STIX Bundle F1).
+    # A metric the run has no value for is absent, never 0.
+    metric_values: dict[str, float] = {}
+    metric_counts: dict[str, list[float]] = {}
     # The entries Overall Quality considers, those it covers, and per reason how many it
     # leaves out: `{entries, counted, left_out: {reason: count}}`. `None` on a run
     # scored before it was recorded, or with no quality headline.
