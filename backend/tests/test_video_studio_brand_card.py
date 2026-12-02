@@ -57,7 +57,7 @@ def test_thread_keeps_its_own_card():
 def test_the_page_draws_the_brand_card_large_layered_and_swept():
     js = compositor_page.PAGE_JS
     css = compositor_page.PAGE_CSS
-    assert "function buildBrandLayers(layer, sc, center)" in js
+    assert "function buildBrandLayers(layer, sc, card, keep)" in js
     assert "const brandCard = sc.style === 'brand';" in js
     # The logo on the frame's width: a fifth of a landscape frame, a third of a portrait one.
     assert "S.W * (S.H > S.W ? 0.36 : 0.2)" in js
@@ -195,3 +195,72 @@ def test_a_logo_reveal_brings_the_brand_tiles_with_the_logo():
         theme={"logo": True}, length=4,
     )
     assert sum(1 for element in drawn["elements"] if element["id"].startswith("tile-")) == 9
+
+
+# ── Retest of 2 Dec 2026 (#3385 reopened): logo before the headline, the accent swept, tiles kept off the words ──
+
+
+def test_the_card_starts_its_kicker_and_headline_once_the_logo_is_in():
+    js = compositor_page.PAGE_JS
+    # One start for the logo, and the words wait for the end of its reveal.
+    assert "const lead = logo ? CARD_LOGO_AT * T + logoSeconds : 0;" in js
+    assert "const kickerAt = logo ? lead : 0.12 * T, titleAt = logo ? lead + 0.1 * T : 0.22 * T;" in js
+    assert "drawLogo(logo, cm.logo, prog(t, CARD_LOGO_AT * T, logoSeconds), E, P)" in js
+    assert "prog(t, titleAt + i * ti.stagger, ti.duration)" in js
+    assert "E(prog(t, kickerAt, 0.55 * T))" in js
+    # The old shared start (headline at 0.22 T beside a logo still being drawn) is gone.
+    assert "prog(t, 0.22 * T + i * ti.stagger" not in js
+
+
+def test_the_brand_layers_keep_off_the_laid_out_card_on_every_layout():
+    js = compositor_page.PAGE_JS
+    # The keep-out is measured on the card once laid out (logo, glyphs, products row), at its largest drift.
+    assert "function cardKeepOut(card, scale)" in js
+    assert "buildBrandLayers(layer, sc, card, cardKeepOut(card, fit * (1 + cm.drift)))" in js
+    # Built after frameText, never before the card has its size and place.
+    build = js.index("const fit = frameText(card, sc, overlays, S.H * 0.12, center);")
+    assert build < js.index("buildBrandLayers(layer, sc, card, cardKeepOut(")
+    # A tile is judged by the whole box its drift sweeps, not by its centre in a fixed centred column.
+    assert "return !keep || overlapArea(box, keep) <= 0;" in js
+    assert "cx > 0.16 && cx < 0.84" not in js
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920)])
+@pytest.mark.parametrize("align", ["center", "left"])
+@pytest.mark.parametrize("personality", ["precise", "calm", "cinematic"])
+def test_a_kinetic_title_writes_nothing_before_its_logo_is_in(size, align, personality):
+    tokens = motion_design.resolve_motion({"personality": personality, "logo": "mask"})
+    drawn = motion_design.compose(
+        _motion("kinetic_title", show_logo=True, kicker="Filigran", align=align), tokens,
+        frame=motion_design.Frame(*size), theme={"logo": True}, length=5,
+    )
+    by_id = {element["id"]: element for element in drawn["elements"]}
+    logo_in = by_id["logo"]["enter"]["at"] + by_id["logo"]["enter"]["duration"]
+    assert by_id["kicker"]["enter"]["at"] >= logo_in - 1e-6
+    assert by_id["title"]["enter"]["at"] > logo_in
+
+
+def test_a_kinetic_title_without_the_logo_keeps_its_timing():
+    tokens = motion_design.resolve_motion({"personality": "precise"})
+    drawn = motion_design.compose(
+        _motion("kinetic_title"), tokens, frame=motion_design.Frame(1920, 1080), theme={"logo": True}, length=5
+    )
+    title = next(element for element in drawn["elements"] if element["id"] == "title")
+    assert title["enter"]["at"] == round(0.22 * tokens["time"], 4)
+
+
+def test_a_logo_reveal_sweeps_its_tagline_accent():
+    drawn = motion_design.compose(
+        _motion("logo_reveal"), motion_design.resolve_motion({"personality": "calm"}),
+        frame=motion_design.Frame(1920, 1080), theme={"logo": True}, length=4,
+    )
+    tagline = next(element for element in drawn["elements"] if element["id"] == "tagline")
+    assert tagline["loop"]["preset"] == "shimmer"
+    assert tagline["loop"]["at"] > tagline["enter"]["at"]
+
+
+def test_the_shimmer_crosses_an_accent_word_drawn_in_its_own_colour():
+    js = compositor_page.PAGE_JS
+    # An accent word (`.hl`) paints var(--accent) over the span: the light is painted through its own glyphs.
+    assert "function sweepAccent(word, on, x, strength)" in js
+    assert "for (const w of it.textSpan.querySelectorAll('.hl')) sweepAccent(w, on, x, strength);" in js
