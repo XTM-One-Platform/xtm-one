@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## OpenSandbox Pool-only mode: `OPENSANDBOX_DIRECT_FALLBACK_ENABLED`
+
+**No migration. Helm chart users: read before upgrading the chart.**
+
+- **New**: `OPENSANDBOX_DIRECT_FALLBACK_ENABLED` (default `true`, unchanged behaviour). `false` keeps every image key bound to a Kubernetes `Pool` (`OPENSANDBOX_K8S_POOL_NAMES`) on its `Pool`: when the `Pool` has no pod to give or its create times out (HTTP 504), the sandbox create fails with an error naming the `Pool`, instead of one direct create from the OpenSandbox server's own pod template, which escapes the `Pool`'s `poolMax`, placement, `nodeSelector` and tolerations.
+- **Helm chart**: the FiligranHQ/helm-xtm-suite chart renders it from `xtmone.opensandboxserver.directFallback`, `false` by default from the chart release that carries it (a custom env value still wins). A deployment that relied on the direct create to absorb a burst sizes its `Pool`s instead (`bufferMin`, `bufferMax`, `poolMax`), or sets `xtmone.opensandboxserver.directFallback: true` to keep the previous behaviour.
+- **Unchanged**: Docker Compose and every image key with no `Pool` binding create their sandboxes as before.
+
 ## `evaluations.speed_tolerance` is dropped
 
 **No action needed.** The migration `e686spdtol01` drops the `evaluations.speed_tolerance` column, which no release since `e1780evp001` reads or writes. Every evaluation keeps its tolerance in `performance_tolerance`, and an exported package that names `speed_tolerance` still imports into it.
