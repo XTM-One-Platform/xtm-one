@@ -107,7 +107,9 @@ def test_a_short_word_is_never_matched_loosely():
 
 
 def test_a_different_long_word_does_not_match():
-    assert forbidden_content.text_hits(_words("integrations", "are", "fine"), [("integration is not working", "r")]) == []
+    assert (
+        forbidden_content.text_hits(_words("integrations", "are", "fine"), [("integration is not working", "r")]) == []
+    )
 
 
 # ── Forbidden content: a long film is read whole ────────────────────────
@@ -155,7 +157,14 @@ def _plan(wait_seconds: float, narration: str | None, *, voice_on: bool = True):
     events = [
         {"step": 0, "action": "click", "t0": 0.2, "ta": 0.6, "t1": 0.7, "ok": True},
         {"step": 1, "action": "wait", "t0": 0.8, "ta": 0.8, "t1": 0.8 + wait_seconds, "ok": True},
-        {"step": 2, "action": "click", "t0": 0.9 + wait_seconds, "ta": 1.2 + wait_seconds, "t1": 1.3 + wait_seconds, "ok": True},
+        {
+            "step": 2,
+            "action": "click",
+            "t0": 0.9 + wait_seconds,
+            "ta": 1.2 + wait_seconds,
+            "t1": 1.3 + wait_seconds,
+            "ok": True,
+        },
     ]
     take = timeline.TakeMedia(TAKE, 2.5 + wait_seconds, 1600, 900, 2.0, 60, 750, events=events)
     scene = {"id": "s1", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}}

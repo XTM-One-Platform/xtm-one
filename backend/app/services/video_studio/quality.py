@@ -2861,14 +2861,18 @@ async def check_content(
         except TimeoutError:
             facts.forbidden = None
             unchecked = (*unchecked, f"{FORBIDDEN_UNCHECKED}: frames not all read within the save's check")
-        if facts.forbidden is not None and facts.forbidden.unread:
-            unchecked = (*unchecked, *(f"{FORBIDDEN_UNCHECKED} on {words}" for words in facts.forbidden.unread))
+        unread = list(getattr(facts.forbidden, "unread", None) or [])
+        if unread:
+            unchecked = (*unchecked, *(f"{FORBIDDEN_UNCHECKED} on {words}" for words in unread))
         if waiting := dead_air_unmeasured(spec, facts):
             unchecked = (
                 *unchecked,
-                *(f"dead air on scene `{sid}`: its narration not spoken yet, read on its drawn preview" for sid in waiting),
+                *(
+                    f"dead air on scene `{sid}`: its narration not spoken yet, read on its drawn preview"
+                    for sid in waiting
+                ),
             )
-        if facts.forbidden is None or facts.forbidden.unread:
+        if facts.forbidden is None or unread:
             # The frames this save could not read are read in the background, into the cache the next check reads;
             # the render gate holds meanwhile (``render_checks._quality_reasons``, #3390 reopened).
             forbidden_content.read_later(spec, facts.takes, facts.take_files)

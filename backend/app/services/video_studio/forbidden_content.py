@@ -172,7 +172,9 @@ def sample_seconds(start: float, end: float, steps: Sequence[float] = ()) -> lis
     count = max(2, min(MOST_FRAMES_PER_SCENE, round(span / SAMPLE_EVERY) + 1))
     step = span / count
     seconds = [start + step * (index + 0.5) for index in range(count)]
-    seconds += [start + edge for edge in EDGE_SECONDS if edge < span] + [end - edge for edge in EDGE_SECONDS if edge < span]
+    seconds += [start + edge for edge in EDGE_SECONDS if edge < span] + [
+        end - edge for edge in EDGE_SECONDS if edge < span
+    ]
     after = [float(at) + AFTER_STEP for at in steps if start < float(at) + AFTER_STEP < end]
     seconds += after[:MOST_STEP_FRAMES]
     return sorted(dict.fromkeys(round(second, 1) for second in seconds))
@@ -279,7 +281,7 @@ async def read(
 
 
 #: ``key -> task`` of the background reads running in this process, one per set of frames.
-_LATER: dict[str, asyncio.Task] = {}
+_LATER: dict[str, asyncio.Task[None]] = {}
 
 
 def read_later(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object]) -> bool:
@@ -290,7 +292,9 @@ def read_later(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object])
     if not moments:
         return False
     key = hashlib.sha256(
-        repr(sorted((sid, str(files.get(take_id)), at) for sid, items in moments.items() for take_id, at in items)).encode()
+        repr(
+            sorted((sid, str(files.get(take_id)), at) for sid, items in moments.items() for take_id, at in items)
+        ).encode()
     ).hexdigest()
     running = _LATER.get(key)
     if running is not None and not running.done():

@@ -771,7 +771,7 @@ async def placed(digest: str) -> str:
         return known[1]
     record = await voice_check.load_record(digest)
     passed = record is not None and record.get("status") == voice_check.PASSED and not voice_check.failed(record)
-    settled = str(record.get("placed") or "") if passed else ""
+    settled = str(record.get("placed") or "") if passed and record is not None else ""
     name = settled or object_name(digest)
     if not settled:
         _PLACED.pop(digest, None)
