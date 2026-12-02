@@ -946,8 +946,8 @@ _FILIGRAN_VIDEO_GUIDANCE = (
     "capability works and what it gives in one or two sentences, never what is clicked or written on screen; name "
     "the product (OpenCTI, OpenAEV, XTM One) the first time it appears and an entity twice at most in the whole "
     "video. One callout per scene at most, the capability's name only; a lower third names a screen, never repeats "
-    "the narration. The opening and closing cards are the brand card (style brand): the logo large, the brand's "
-    "tiles drifting around the words, the product logos lined up under the title; give them a short title with one "
+    "the narration. The opening and closing cards are the brand card (style brand): the logo large on the brand "
+    "backdrop, the product logos lined up under the title; give them a short title with one "
     "*accent* word and leave the design to it."
 )
 _THREAD_VIDEO_GUIDANCE = (
@@ -960,67 +960,26 @@ _THREAD_VIDEO_GUIDANCE = (
 _XTM_ONE_VIDEO_GUIDANCE = (
     "An XTM One video walks a colleague through a workflow of the platform: one goal, the steps in the order "
     "they are done, a narration that says why each step matters. Open on the title card the template adds (the "
-    "brand card: the logo large, the brand's tiles drifting around a short title with one *accent* word, the product "
+    "brand card: the logo large above a short title with one *accent* word, the product "
     "logos lined up under it); close on "
     "your own outro card when there is a next step to give."
 )
 
-# The Filigran videos keep the design-system palette the brand deck wore until
-# the PPT Design System redesign: the deck's new tokens are a deck
-# decision, the video templates are out of its scope and keep their look.
+# The Filigran videos wear the Filigran Brand Deck palette, both schemes, read
+# from the deck itself (Sam, 2 Dec 2026: "it should stick to Filigran branding
+# colour"): the #0A0C1C page, #0D172B surface, Sky Blue #0FBCFF accent. One
+# change only: the accent word's gradient runs brand blue to cyan (Royal Blue
+# 60% #3378FF -> Sky Blue on dark, the deck's G6 #001BDA -> #0FBCFF on light),
+# never the deck's Sky Blue -> Aqua block gradient, which reads green on a
+# moving backdrop. The backdrop's second blob is ``gradient_to``: cyan, not teal.
+_FILIGRAN_DECK_PALETTE, _FILIGRAN_DECK_VARIANTS = _deck_palette("filigran-brand")
 _FILIGRAN_VIDEO_PALETTE: dict[str, Any] = {
-    "background": "#070d18",
-    "surface": "#0d172b",
-    "line": "#1f3965",
-    "foreground": "#f2f2f3",
-    "muted": "#afb0b6",
-    "accent": "#42caff",
-    "info": "#42caff",
-    "success": "#17ab1f",
-    "warning": "#e6700f",
-    "error": "#f14337",
-    "gradient_from": "#42caff",
-    "gradient_to": "#00f0bc",
-    "chart_1": "#42caff",
-    "chart_2": "#00f0bc",
-    "chart_3": "#a47af0",
-    "chart_4": "#f2be3a",
-    "chart_5": "#f2933a",
-    "chart_6": "#7587ff",
-    "brand_1": "hsl(270 100% 65%)",
-    "brand_2": "#0fbcff",
-    "brand_3": "#f2933a",
-    "brand_4": "#7587ff",
-    "heading_font": "'Geologica', system-ui, sans-serif",
-    "body_font": "'IBM Plex Sans', system-ui, sans-serif",
-    "mono_font": "'IBM Plex Mono', ui-monospace, monospace",
+    **_FILIGRAN_DECK_PALETTE,
+    "gradient_from": _FILIGRAN_DECK_PALETTE["chart_3"],
+    "gradient_to": _FILIGRAN_DECK_PALETTE["accent"],
 }
-_FILIGRAN_VIDEO_VARIANTS: dict[str, Any] = {
-    "light": {
-        "background": "#f2f2f3",
-        "surface": "#ffffff",
-        "line": "#cacbce",
-        "foreground": "#18191b",
-        "muted": "#494a50",
-        "accent": "#0015a8",
-        "info": "#0079a8",
-        "success": "#117916",
-        "warning": "#b8550a",
-        "error": "#b8180a",
-        "gradient_from": "#0015a8",
-        "gradient_to": "#009474",
-        "chart_1": "#0015a8",
-        "chart_2": "#009474",
-        "chart_3": "#651fe5",
-        "chart_4": "#eaa510",
-        "chart_5": "#e6700f",
-        "chart_6": "#0079a8",
-        "brand_1": "#5e1ad5",
-        "brand_2": "#0079a8",
-        "brand_3": "#e6700f",
-        "brand_4": "#0015a8",
-    }
-}
+# The light scheme is the deck's own: its G6 gradient is already brand blue to cyan.
+_FILIGRAN_VIDEO_VARIANTS: dict[str, Any] = {"light": dict(_FILIGRAN_DECK_VARIANTS["light"])}
 _THREAD_VIDEO_PALETTE, _ = _deck_palette("thread-brand")
 _XTM_ONE_VIDEO_PALETTE, _ = _deck_palette("xtm-one-brand")
 
@@ -1097,7 +1056,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "scene_defaults": {
                         # Centred on the aurora: set left, the block leaves the right half of the frame empty.
-                        # The brand card: the logo at a fifth of the frame, the brand's tiles drifting around the words.
+                        # The brand card: the logo at a fifth of the frame, the words and the products row, no tiles.
                         "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": {
                             **_RECORDING_LOOK,

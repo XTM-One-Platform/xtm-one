@@ -33,7 +33,8 @@ from __future__ import annotations
 import colorsys
 import re
 
-_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+# An alpha byte is kept as written (the brand deck's muted ink is #FBFBFB at 60%): CSS draws it, the rgb read skips it.
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
 _SHORT_HEX = re.compile(r"^#[0-9a-fA-F]{3}$")
 _FUNC = re.compile(r"^(rgb|rgba|hsl|hsla)\(\s*([^)]*)\)$", re.IGNORECASE)
 

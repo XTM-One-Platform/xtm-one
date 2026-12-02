@@ -1,10 +1,9 @@
-"""The brand card's tiles never stand over its words, in a real Chromium (#3385, reopened twice).
+"""The brand card draws no tile and keeps its logo-first reveal, in a real Chromium (#3385, #3434).
 
 Each frame of a brand title or outro card is drawn by the compositor page itself, its logo and product marks
-served late (decoded after the card is built, as a render's driver serves them), and read back: every tile of
-the three depth layers the frame shows (far tiles, outlined squares, near tiles) must stand outside the box the
-card draws (its logo, kicker, both headline lines with the accent word, its product marks) on every frame of the
-scene, whatever its alignment and the frame's shape. The kicker's first pixel comes at least two frames after the
+served late (decoded after the card is built, as a render's driver serves them), and read back: no frame draws a
+tile, an outlined square or a decoration layer anywhere on the scene (Sam, 2 Dec 2026: "Remove the squares"),
+whatever the card's alignment and the frame's shape. The kicker's first pixel comes at least two frames after the
 logo is final.
 
 Skipped where Playwright's Chromium is not installed; the ``Browser tool (Chromium)`` CI job installs it and
@@ -106,20 +105,12 @@ _READ = """
   const ink = rects.filter(r => r.width >= 1 && r.height >= 1);
   const box = { x0: Math.min(...ink.map(r => r.left)), y0: Math.min(...ink.map(r => r.top)),
     x1: Math.max(...ink.map(r => r.right)), y1: Math.max(...ink.map(r => r.bottom)) };
-  const hits = [];
-  layer.querySelectorAll('.blayer').forEach((host, depth) => {
-    for (const node of host.children) {
-      if (parseFloat(getComputedStyle(node).opacity) <= 0.01) continue;
-      const r = node.getBoundingClientRect();
-      const w = Math.min(r.right, box.x1) - Math.max(r.left, box.x0), h = Math.min(r.bottom, box.y1) - Math.max(r.top, box.y0);
-      if (w > 0.5 && h > 0.5) hits.push({ depth, kind: node.className, rect: [r.left, r.top, r.right, r.bottom].map(Math.round), inside: [Math.round(w), Math.round(h)] });
-    }
-  });
   const logo = card.querySelector('img.logo');
   const kicker = card.querySelector('.kicker');
-  const tiles = layer.querySelectorAll('.blayer > *').length;
+  // Every square the frame could draw: a tile, an outlined frame, a decoration layer.
+  const squares = document.querySelectorAll('.tile, .bframe, .blayer, .bsweep').length;
   return {
-    box: [box.x0, box.y0, box.x1, box.y1].map(Math.round), hits, tiles,
+    box: [box.x0, box.y0, box.x1, box.y1].map(Math.round), squares,
     logo: logo ? { opacity: logo.style.opacity, transform: logo.style.transform, clip: logo.style.clipPath, h: logo.getBoundingClientRect().height } : null,
     kicker: kicker ? parseFloat(kicker.style.opacity || '0') : null,
   };
@@ -185,13 +176,12 @@ def _logo_final(logo: dict | None) -> bool:
 
 
 @pytest.mark.parametrize(("name", "size", "fields"), _CASES, ids=[case[0] for case in _CASES])
-async def test_no_tile_stands_over_the_brand_card_on_any_frame(name, size, fields):
+async def test_the_brand_card_draws_no_square_on_any_frame(name, size, fields):
     frames = await _frames(_document(size, fields))
-    assert all(frame["tiles"] > 0 for frame in frames), f"{name}: the brand card drew no tile"
-    over = {index: frame["hits"] for index, frame in enumerate(frames) if frame["hits"]}
-    assert not over, (
-        f"{name}: tiles inside the card's box {frames[min(over)]['box']} on {len(over)} frame(s), first {min(over)}: {over[min(over)]}"
-    )
+    drawn = {index: frame["squares"] for index, frame in enumerate(frames) if frame["squares"]}
+    assert not drawn, f"{name}: squares drawn on {len(drawn)} frame(s), first {min(drawn)}: {drawn[min(drawn)]}"
+    # The card itself is drawn: its words stand on the frame.
+    assert all(frame["box"][2] > frame["box"][0] for frame in frames[-5:]), name
 
 
 @pytest.mark.parametrize(

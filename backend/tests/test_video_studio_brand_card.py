@@ -5,9 +5,11 @@ What is proven:
 * ``brand`` is a card style the spec takes on a title and an outro, and a template may preset it;
 * the Filigran Product Video, Filigran Brand Film and XTM One Product Video templates draw their title and outro
   in it, and THREAD keeps its own mosaic card;
-* the page draws it: the logo sized on the frame's width (a fifth in landscape, more in portrait), three depth
-  layers drifting at their own speed outside the words' column, a light crossing the card, and the accent word
-  swept on every brand card;
+* the page draws it: the logo sized on the frame's width (a fifth in landscape, more in portrait) and the accent
+  word swept on every brand card, and nothing around the words: no tile, no outlined square, no light layer
+  (Sam, 2 Dec 2026, #3434);
+* the Filigran videos wear the Filigran Brand Deck palette, the accent gradient brand blue to cyan, and the
+  XTM One product mark is the brand purple on both schemes;
 * the products row: the template's product logos (XTM One, OpenCTI, OpenAEV, OpenCRQ, the light variants on a
   light video) are read for a video with a brand card only, never the card's own logo twice, served to the page
   as ``product/<n>`` and drawn staggered under the title.
@@ -54,18 +56,61 @@ def test_thread_keeps_its_own_card():
     assert _scene_defaults("thread-video")["title"]["style"] != "brand"
 
 
-def test_the_page_draws_the_brand_card_large_layered_and_swept():
+def test_the_page_draws_the_brand_card_large_and_swept_with_no_tiles():
     js = compositor_page.PAGE_JS
     css = compositor_page.PAGE_CSS
-    assert "function buildBrandLayers(layer, sc, card, keep)" in js
     assert "const brandCard = sc.style === 'brand';" in js
     # The logo on the frame's width: a fifth of a landscape frame, a third of a portrait one.
     assert "S.W * (S.H > S.W ? 0.36 : 0.2)" in js
-    # Three depths, each drifting at its own speed.
-    assert js.count("speed: ") >= 3
     # The accent word swept on every brand card, whatever the motion personality says.
     assert "cm.accent === 'sweep' || brandCard" in js
-    assert ".card .logo.big" in css and ".bsweep" in css
+    assert ".card .logo.big" in css
+    # No decoration layer is left: no tiles, outlined squares or light sweep layer, no keep-out to place them.
+    for gone in ("buildBrandLayers", "cardKeepOut", "BRAND_DRIFT", "'blayer'", "'bframe'", "'bsweep'"):
+        assert gone not in js, gone
+    for gone in (".blayer", ".bframe", ".bsweep"):
+        assert gone not in css, gone
+
+
+def _palette(slug: str) -> tuple[dict, dict]:
+    entry = next(e for e in BUILTIN_TEMPLATE_CONTAINERS if e["slug"] == slug)
+    return entry["theme_config"], entry["extra_metadata"]["theme_variants"]
+
+
+def test_the_filigran_video_wears_the_brand_deck_palette():
+    video, video_variants = _palette("filigran-video")
+    deck, deck_variants = _palette("filigran-brand")
+    # Every colour is the deck's, the accent gradient alone runs brand blue to cyan (never cyan to Aqua green).
+    assert {k: v for k, v in video.items() if not k.startswith("gradient_")} == {
+        k: v for k, v in deck.items() if not k.startswith("gradient_")
+    }
+    assert (video["background"], video["surface"], video["accent"]) == ("#0a0c1c", "#0d172b", "#0fbcff")
+    assert (video["gradient_from"], video["gradient_to"]) == (deck["chart_3"], deck["accent"]) == ("#3378ff", "#0fbcff")
+    assert video_variants["light"] == deck_variants["light"]
+    assert (video_variants["light"]["gradient_from"], video_variants["light"]["gradient_to"]) == ("#001bda", "#0fbcff")
+
+
+def test_the_filigran_video_theme_draws_no_green_backdrop():
+    video, _ = _palette("filigran-video")
+    theme = themes.build_theme(mode="dark", background_style="aurora", template_palette=video)
+    # The aurora's blobs are the accent and accent_2: both brand blue or cyan.
+    assert theme["accent"] == "#0fbcff" and theme["accent_2"] == "#0fbcff"
+    assert theme["background"] == "#0a0c1c"
+    # The deck's 8-digit muted ink is kept as written.
+    assert theme["muted"] == "#fbfbfb99"
+
+
+def test_the_xtm_one_product_mark_is_brand_purple_on_the_dark_scheme():
+    import re
+    from pathlib import Path
+
+    pack = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "brand_assets" / "filigran"
+    for name in ("xtm-one-logo.svg", "xtm-one-mark.svg"):
+        fills = [f.upper() for f in re.findall(r'<path d="[^"]*"[^>]*\bfill="([^"]*)"', (pack / name).read_text())]
+        assert fills[:4] == ["#A47AF0"] * 4, name
+    # OpenCTI, OpenAEV and OpenCRQ keep the shared brand cyan.
+    for name in ("opencti-logo.svg", "openaev-logo.svg", "opencrq-logo.svg"):
+        assert "#0FBCFF" in (pack / name).read_text().upper(), name
 
 
 class _Rows:
@@ -173,10 +218,8 @@ def test_a_kinetic_title_with_the_logo_opens_at_the_brand_s_level(size):
     by_id = {element["id"]: element for element in drawn["elements"]}
     # The logo at a fifth of a landscape frame's width, more in portrait.
     assert by_id["logo"]["w"] >= (0.36 if frame.portrait else 0.18)
-    # Tiles at three depths, each floating.
-    tiles = [element for element in drawn["elements"] if element["id"].startswith("tile-")]
-    assert len({tile["z"] for tile in tiles}) == 3
-    assert all(tile["loop"]["preset"] == "float" for tile in tiles)
+    # No tiles around the words.
+    assert not any(element["id"].startswith("tile-") for element in drawn["elements"])
     # The accent word swept even when the personality does not sweep it.
     assert by_id["title"]["loop"]["preset"] == "shimmer"
 
@@ -189,15 +232,16 @@ def test_a_kinetic_title_without_the_logo_stays_plain():
     assert not any(element["id"].startswith("tile-") or element["id"] == "logo" for element in drawn["elements"])
 
 
-def test_a_logo_reveal_brings_the_brand_tiles_with_the_logo():
+def test_a_logo_reveal_draws_no_tiles():
     drawn = motion_design.compose(
         _motion("logo_reveal"), motion_design.resolve_motion(None), frame=motion_design.Frame(1920, 1080),
         theme={"logo": True}, length=4,
     )
-    assert sum(1 for element in drawn["elements"] if element["id"].startswith("tile-")) == 9
+    assert not any(element["id"].startswith("tile-") for element in drawn["elements"])
+    assert any(element["id"] == "logo" for element in drawn["elements"])
 
 
-# ── Retest of 2 Dec 2026 (#3385 reopened): logo before the headline, the accent swept, tiles kept off the words ──
+# ── Retest of 2 Dec 2026 (#3385 reopened): logo before the headline, the accent swept ──
 
 
 def test_the_card_starts_its_kicker_and_headline_once_the_logo_is_in():
@@ -210,21 +254,6 @@ def test_the_card_starts_its_kicker_and_headline_once_the_logo_is_in():
     assert "E(prog(t, kickerAt, 0.55 * T))" in js
     # The old shared start (headline at 0.22 T beside a logo still being drawn) is gone.
     assert "prog(t, 0.22 * T + i * ti.stagger" not in js
-
-
-def test_the_brand_layers_keep_off_the_laid_out_card_on_every_layout():
-    js = compositor_page.PAGE_JS
-    # The keep-out is measured on the card once laid out (logo, glyphs, products row), at its largest drift.
-    assert "function cardKeepOut(card, scale)" in js
-    assert "() => cardKeepOut(card, fit * (1 + cm.drift))" in js
-    # Built after frameText, never before the card has its size and place, and laid out again once the logo and
-    # the product marks are decoded (the frame test is test_video_studio_brand_keep_out_chromium.py).
-    build = js.index("const fit = frameText(card, sc, overlays, S.H * 0.12, center);")
-    assert build < js.index("buildBrandLayers(layer, sc, card, keepOut())")
-    assert ".then(() => layers.relayout(keepOut()))" in js
-    # A tile is judged by the whole box its drift sweeps, not by its centre in a fixed centred column.
-    assert "return !keep || overlapArea(box, keep) <= 0;" in js
-    assert "cx > 0.16 && cx < 0.84" not in js
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920)])
