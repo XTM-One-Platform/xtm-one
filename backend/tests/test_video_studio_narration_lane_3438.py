@@ -84,8 +84,8 @@ async def test_cue_lengths_are_measured_once_per_take(monkeypatch: pytest.Monkey
     monkeypatch.setattr(voice, "placed", _placed)
     monkeypatch.setattr(voice, "fetch", _fetch)
     monkeypatch.setattr(
-        "app.services.video_studio.narration_cues.cue_bounds",
-        lambda path, texts: [(float(k), float(k + 1)) for k in range(len(texts))],
+        "app.services.video_studio.narration_cues.cue_spans",
+        lambda path, texts: [(float(k), float(k) + 0.5, float(k + 1)) for k in range(len(texts))],
     )
     voice._CUE_BOUNDS.clear()
     assert await voice.spoken_cue_lengths("d1", ["a", "b"]) == (1.0, 1.0)
