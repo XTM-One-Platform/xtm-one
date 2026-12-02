@@ -442,7 +442,12 @@ function assetUrl(key) {
 // - a URL that stopped answering is reported (`onSourceLost`), so the editor
 //   plans again and the next document brings a fresh one.
 const HOLD_MS = 20 * 60 * 1000;
-const AHEAD_S = 6;
+// The read-ahead window, like a video player's: the scenes of the next AHEAD_S, and at least the next AHEAD_SCENES,
+// are built hidden; their takes load in order of need, LOADING_AT_ONCE at a time, each until it holds PRIME_S.
+const AHEAD_S = 30;
+const AHEAD_SCENES = 2;
+const LOADING_AT_ONCE = 2;
+const PRIME_S = 5;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -483,7 +488,9 @@ function poolVideo(key, owner) {
   const known = S.pool.get(id);
   if (known && known.url === url) return known;
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  // Metadata only until its turn comes (`prepareAhead`) or it is on screen: the takes the playhead reaches first
+  // get the bandwidth, not every take of the read-ahead window at once.
+  video.muted = true; video.playsInline = true; video.preload = 'metadata';
   const entry = { id, base, url, video, drawn: false, standing: false };
   // What stands in for the next new element of the key in the same scene, whichever plan built this one.
   const slot = owner ? key + '\n' + owner : key;
@@ -698,20 +705,39 @@ function previewSource(parent, sc) {
   const heard = sc.preview_audio || {};
   const first = mapTime(sc.time_map, 0);
   // `scene`: what the playing clock (`clock`) and the load gate (`holds`) read its time map from.
-  const source = { video, scene: sc, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [],
-    // Built ahead: at its first frame, decoded before it comes on screen.
-    prime() { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; } };
+  const source = readAhead({ video, scene: sc, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [] }, first);
   const before = S.drawnFor.get(key + '\n' + owner);
   if (!entry.drawn) cover(source, parent, before && before !== entry && before.drawn ? before : null, key);
   S.sources.push(source);
   return {
     show(t, rate) {
       source.active = true;
+      if (video.preload !== 'auto') video.preload = 'auto';
       drive(source, video, t, rate, source.audio, !source.covers.length);
       for (const c of source.covers) if (c.video) drive(source, c.video, t, rate, false, true);
     },
     prime: source.prime,
+    want: source.want,
   };
+}
+
+// A pooled video's part in the read-ahead (`prepareAhead`), from `first`, the source time it shows first:
+// `prime` sends it there, built ahead, so it is decoded before it comes on screen; `want(turn)` (`turn`: a load slot
+// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window back
+// to its metadata, so a take the playhead left (a seek back, a scene played) stops taking the link.
+function readAhead(source, first) {
+  const video = source.video;
+  source.first = first;
+  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  source.want = (turn) => {
+    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (!turn) return false;
+    if (video.preload !== 'auto') video.preload = 'auto';
+    source.prime();
+    return true;
+  };
+  source.rest = () => { if (!source.active && video.paused && video.preload === 'auto') video.preload = 'metadata'; };
+  return source;
 }
 
 // The second layer of a looping end in the preview: its own silent element over the pooled one,
@@ -810,10 +836,15 @@ function previewBuild(host, ins) {
   const video = poolVideo(key).video;
   box.appendChild(video);
   video.style.objectFit = 'fill';
-  const source = { video, audio: false, volume: 0, duck: null, active: false, covers: [] };
-  S.sources.push(source);
   const last = Math.max((ins.build.duration || 0) - 0.01, 0);
-  return { ins, node: box, glow: null, show(t) { source.active = true; drive(source, video, clamp(t - ins.build.t0, 0, last), 1, false, true); } };
+  // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
+  const source = readAhead({ video, insert: true, audio: false, volume: 0, duck: null, active: false, covers: [] }, clamp((ins.t0 || 0) - ins.build.t0, 0, last));
+  S.sources.push(source);
+  return { ins, node: box, glow: null, show(t) {
+    source.active = true;
+    if (video.preload !== 'auto') video.preload = 'auto';
+    drive(source, video, clamp(t - ins.build.t0, 0, last), 1, false, true);
+  } };
 }
 
 // A screen insert's camera push s seconds after it came in, as screen_insert.Zoom draws it: the scale,
@@ -902,9 +933,14 @@ function previewInsert(host, ins, w, h) {
     media = poolVideo(ins.src).video;
     box.appendChild(media);
     // Its source plays at the scene's time, as the render's does, while its build is drawn.
-    const source = { video: media, audio: false, volume: 0, duck: null, active: false, covers: [] };
+    // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
+    const source = readAhead({ video: media, insert: true, audio: false, volume: 0, duck: null, active: false, covers: [] }, mapTime(ins.time_map, ins.t0 || 0));
     S.sources.push(source);
-    show = (t) => { source.active = true; drive(source, media, mapTime(ins.time_map, t), mapRate(ins.time_map, t), false, true); };
+    show = (t) => {
+      source.active = true;
+      if (media.preload !== 'auto') media.preload = 'auto';
+      drive(source, media, mapTime(ins.time_map, t), mapRate(ins.time_map, t), false, true);
+    };
   } else {
     media = el('img', '', box);
     setAsset(media, ins.src);
@@ -2765,18 +2801,35 @@ function build(sc, index) {
   return { layer, update, info: update.info || { fit: 1, reveal_end: 0 }, sources };
 }
 
-// The scenes starting within AHEAD_S of the last one on screen, built hidden: their media load and their videos
-// wait on their first frame, so a scene never comes on screen before it can draw.
+// The read-ahead: the scenes starting within AHEAD_S of the playhead (at least the next AHEAD_SCENES), built hidden,
+// so a scene never comes on screen before it can draw. Their takes load in the order the playhead reaches them,
+// LOADING_AT_ONCE at a time, each to its first PRIME_S; the ones after wait on their metadata until a slot frees.
+// Called on every frame drawn and by the host's load gate (`holds`), so a seek reorders it at once. A video of a
+// built scene neither on screen nor in the window goes back to its metadata (`rest`): only the window takes the link.
 function prepareAhead(T, active, ahead = AHEAD_S) {
+  const reach = Math.max(ahead, AHEAD_S);
   const last = active.length ? active[active.length - 1] : -1;
-  for (let i = last + 1; i < S.scenes.length && S.scenes[i].start - T <= ahead; i++) {
+  const kept = new Set(active);
+  let loading = 0;
+  for (let i = last + 1, n = 0; i < S.scenes.length && (n < AHEAD_SCENES || S.scenes[i].start - T <= reach); i++, n++) {
+    kept.add(i);
     let b = S.built.get(i);
     if (!b) {
       b = build(S.scenes[i], i);
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
-    for (const source of b.sources) source.prime();
+    for (const source of b.sources) {
+      if (!source.want) { if (source.prime) source.prime(); continue; }
+      if (source.want(loading < LOADING_AT_ONCE)) loading++;
+    }
+  }
+  // One element can serve several scenes (an insert's key): it rests only when none of them is kept.
+  const keep = new Set();
+  for (const i of kept) for (const source of (S.built.get(i)?.sources || [])) keep.add(source.video);
+  for (const [i, b] of S.built) {
+    if (kept.has(i)) continue;
+    for (const source of b.sources) if (source.rest && !keep.has(source.video)) source.rest();
   }
 }
 
@@ -3245,7 +3298,7 @@ window.__xtm = {
     for (const i of S.active || []) {
       const b = S.built.get(i);
       for (const source of (b ? b.sources : [])) {
-        if (!source.scene || !source.active || source.covers.length) continue;
+        if (!(source.scene || source.insert) || !source.active || source.covers.length) continue;
         // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
         if (source.video.error) continue;
         if (source.video.seeking || source.video.readyState < 3) return true;
@@ -3265,6 +3318,11 @@ window.__xtm = {
       const b = S.built.get(i);
       if (!b) continue;
       for (const source of b.sources) {
+        // An insert (`readAhead`) holds its first frames, up to PRIME_S, before the clock reaches its scene.
+        if (source.insert) {
+          if (!source.active && !buffers(source.video, source.first, source.first + Math.min(PRIME_S, to - from))) return false;
+          continue;
+        }
         if (source.scene !== sc) continue;
         const a = mapTime(sc.time_map, from - sc.start), z = mapTime(sc.time_map, to - sc.start);
         if (!buffers(source.video, Math.min(a, z), Math.max(a, z))) return false;

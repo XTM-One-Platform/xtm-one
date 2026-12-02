@@ -8,9 +8,9 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
 import type { VideoPreview, VideoPreviewMusic } from "@/types";
 
-import { PreviewStage, type TransportState } from "./PreviewStage";
+import { PreviewStage, Transport, type TransportState } from "./PreviewStage";
 import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource } from "./video-editor-model";
-import { createPlayhead } from "./playhead";
+import { createPlayhead, createSkim } from "./playhead";
 
 // The frame loads no page here: the test hands it a compositor.
 vi.mock("@/lib/base-path", async (importOriginal) => {
@@ -407,36 +407,103 @@ describe("PreviewStage across the editor's plans", () => {
       });
     try {
       const playhead = createPlayhead();
-      const { compositor, play } = mount(plan(), playhead);
+      // A film long enough to stall inside it: 20 s, the second scene running to the end.
+      const long = (): VideoPreview => {
+        const base = plan();
+        const document = { ...base.document!, duration: 20, frames: 600 };
+        document.scenes = [document.scenes[0], { ...document.scenes[1], end: 20 }];
+        return { ...base, duration: 20, document };
+      };
+      const { compositor, play } = mount(long(), playhead);
       let loadedTo = 1;
       const holds = vi.fn((t: number, ahead: number) => t + ahead <= loadedTo);
       (compositor as unknown as { holds: typeof holds }).holds = holds;
       await settle();
       const voice = screen.getByTestId("video.editor.voice");
       Object.defineProperty(voice, "readyState", { configurable: true, value: 4 });
-      play(plan());
+      play(long());
       await settle();
       step(250);
-      // The next two seconds are not loaded: held at the start.
+      // The start buffer (5 s) is not loaded: held at the start, the stage says it buffers.
       expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
-      expect(screen.getByTestId("video.editor.mediaLoading")).toBeTruthy();
+      expect(screen.getByTestId("video.editor.mediaLoading").textContent).toContain("Buffering");
+      // Two seconds loaded is not enough to start any more: a player never starts on a buffer it would drain at once.
       loadedTo = 2.5;
       step(250);
+      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      loadedTo = 5.5;
+      step(250);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
-      // Playing up to where the footage runs out, then stopped there, not ahead of it.
-      for (let i = 0; i < 12; i++) step(250);
+      // Playing up to where the footage runs out, then stopped there, not ahead of it: one stall, not one per chunk.
+      for (let i = 0; i < 24; i++) step(250);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
       const stoppedAt = playhead.get();
-      expect(stoppedAt).toBeGreaterThan(2);
-      expect(stoppedAt).toBeLessThanOrEqual(2.5);
+      expect(stoppedAt).toBeGreaterThan(5);
+      expect(stoppedAt).toBeLessThanOrEqual(5.5);
       step(250);
       expect(playhead.get()).toBe(stoppedAt);
-      loadedTo = 5;
+      // It rebuffers to the start buffer, not to the next chunk.
+      loadedTo = stoppedAt + 2;
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      loadedTo = stoppedAt + 5.5;
       step(250);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
       step(250);
       expect(playhead.get()).toBeCloseTo(stoppedAt + 0.25, 5);
     } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("loads only the narrations of the read-ahead window, and moves it with the playhead", async () => {
+    const playhead = createPlayhead();
+    const base = plan();
+    const far = { ...base.narration[0], scene_id: "s2", start: 90, seconds: 3, key: "said-2", audio_url: "/voice/m?t=1" };
+    const film: VideoPreview = { ...base, duration: 100, document: { ...base.document!, duration: 100, frames: 3000 }, narration: [base.narration[0], far] };
+    mount(film, playhead);
+    await settle();
+    const [near, later] = screen.getAllByTestId("video.editor.voice") as HTMLAudioElement[];
+    expect(near.getAttribute("preload")).toBe("auto");
+    expect(later.getAttribute("preload")).toBe("none");
+    act(() => playhead.set(70));
+    expect(later.getAttribute("preload")).toBe("auto");
+    expect(near.getAttribute("preload")).toBe("none");
+  });
+
+  it("draws how far every source holds past the playhead on the scrubber while playing", async () => {
+    const { step } = drive();
+    try {
+      const playhead = createPlayhead();
+      const buffered = createSkim();
+      const compositor = fakeCompositor();
+      const holds = vi.fn((t: number, ahead: number) => t + ahead <= 3);
+      const view = renderWithProviders(
+        <>
+          <PreviewStage
+            preview={plan()}
+            playhead={playhead}
+            transport={{ ...TRANSPORT, playing: true }}
+            onTransport={() => {}}
+            stateLabel={() => "Being made"}
+            previewing={false}
+            stageRef={{ current: null }}
+            buffered={buffered}
+          />
+          <Transport preview={plan()} playhead={playhead} transport={TRANSPORT} onTransport={() => {}} onFullscreen={() => {}} buffered={buffered} />
+        </>,
+      );
+      const frame = view.container.querySelector("iframe") as HTMLIFrameElement;
+      Object.defineProperty(frame, "contentWindow", { value: { __xtm: { ...compositor, holds } } });
+      fireEvent.load(frame);
+      await settle();
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
+      step(250);
+      // Two of the probes hold (1 s and 2 s), the 5 s one does not.
+      expect(buffered.get()).toBe(2);
+      expect(screen.getByTestId("video.editor.buffered")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
       vi.restoreAllMocks();
     }
   });
