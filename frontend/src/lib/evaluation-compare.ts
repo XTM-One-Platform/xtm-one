@@ -284,8 +284,24 @@ export const DERIVED_METRICS: Record<string, Array<{ key: string; label: string;
   STIX_BUNDLE: [{ key: "stix.bundle_f1", label: "Bundle F1", parts: ["stix.entity_prf", "stix.relationship_prf"] }],
 };
 
+type DerivedMetric = (typeof DERIVED_METRICS)[string][number];
+
+/** One set of a cell's figures with the derived metrics of which it holds both parts
+ *  (counts and tp/fp/fn summed). */
+function withDerivedFigures<T extends Pick<ComparedCell, "metrics" | "counts">>(figures: T, derived: DerivedMetric[]): T {
+  const metrics = { ...figures.metrics };
+  const counts = { ...(figures.counts ?? {}) };
+  for (const d of derived) {
+    const [a, b] = d.parts.map((p) => figures.metrics[p]);
+    if (a && b) metrics[d.key] = [a[0] + b[0], a[1] + b[1]];
+    const [ca, cb] = d.parts.map((p) => figures.counts?.[p]);
+    if (ca && cb) counts[d.key] = [ca[0] + cb[0], ca[1] + cb[1], ca[2] + cb[2]];
+  }
+  return { ...figures, metrics, counts };
+}
+
 /** The comparison with its family's derived metrics added to `metrics` and to every cell
- *  that holds both parts (counts and tp/fp/fn summed). */
+ *  that holds both parts, its counted figures and those it shows for information only. */
 export function withDerivedMetrics(comparison: EvaluationComparison): EvaluationComparison {
   const derived = (DERIVED_METRICS[comparison.family] ?? []).filter(
     (d) => d.parts.every((p) => comparison.metrics.some((m) => m.key === p)) && !comparison.metrics.some((m) => m.key === d.key),
@@ -295,15 +311,8 @@ export function withDerivedMetrics(comparison: EvaluationComparison): Evaluation
     ...comparison,
     metrics: [...derived.map((d) => ({ key: d.key, label: d.label, direction: "higher_is_better" })), ...comparison.metrics],
     cells: comparison.cells.map((cell) => {
-      const metrics = { ...cell.metrics };
-      const counts = { ...(cell.counts ?? {}) };
-      for (const d of derived) {
-        const [a, b] = d.parts.map((p) => cell.metrics[p]);
-        if (a && b) metrics[d.key] = [a[0] + b[0], a[1] + b[1]];
-        const [ca, cb] = d.parts.map((p) => cell.counts?.[p]);
-        if (ca && cb) counts[d.key] = [ca[0] + cb[0], ca[1] + cb[1], ca[2] + cb[2]];
-      }
-      return { ...cell, metrics, counts };
+      const out = withDerivedFigures(cell, derived);
+      return cell.for_info ? { ...out, for_info: withDerivedFigures(cell.for_info, derived) } : out;
     }),
   };
 }

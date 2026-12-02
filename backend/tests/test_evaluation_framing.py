@@ -37,6 +37,7 @@ from app.services.evaluation.framing import (
     refused_main_cause,
     refused_model_calls,
     scored_for_info,
+    stored_refused_calls,
 )
 
 # ── Anomaly detection and aggregate exclusion ─────────────────────────────────────────
@@ -471,6 +472,19 @@ def test_only_a_stored_refusal_record_marks_an_answer_scored_for_info():
     assert not scored_for_info(None)
     assert not scored_for_info({"metric_results": {}})
     assert not scored_for_info({REFUSED_CALLS_KEY: None})
+
+
+def test_a_stored_answer_is_classified_on_its_chain_as_the_fresh_pass_classifies():
+    """An answer stored before it was scored (a resumed callback's) gets the record its
+    chain calls for, unless its row already has it or a transient error took over."""
+    details = {"chain": {"calls": [_model_call(), _model_call("ai_disabled")]}}
+    record = {"causes": {"ai_disabled": 1}, "model_calls": 2}
+    assert stored_refused_calls(details, None) == record
+    assert stored_refused_calls(details, ANOMALY_KIND_CONFIRMATION_SEEKING) == record
+    assert stored_refused_calls(details, ANOMALY_KIND_TRANSIENT_ERROR) is None
+    assert stored_refused_calls({**details, REFUSED_CALLS_KEY: record}, None) is None
+    assert stored_refused_calls({"chain": {"calls": [_model_call()]}}, None) is None
+    assert stored_refused_calls(None, None) is None
 
 
 # ── Autonomous framing and non-interactive fallback wording ───────────────────────────

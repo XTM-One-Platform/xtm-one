@@ -117,6 +117,7 @@ from app.services.evaluation.framing import (
     refused_main_cause,
     refused_model_calls,
     scored_for_info,
+    stored_refused_calls,
 )
 from app.services.evaluation.metric_package import (
     RETRY_COUNT_KEY,
@@ -5459,6 +5460,15 @@ async def score_stored_result(
                 # An anomaly skips the judge, so it is never a judge
                 # failure: clear a stale flag, as the fresh path never sets it.
                 r.is_judge_failure = False
+    # An answer stored before it was scored (a resumed callback's) was never classified
+    # on its chain: its refused model calls make it a platform error, as in the fresh
+    # pass, judged and scored for information only.
+    refused_calls = stored_refused_calls(r.execution_details, r_subtype) if raised is None else None
+    if refused_calls is not None:
+        r_subtype = ANOMALY_KIND_PLATFORM_ERROR
+        r.execution_anomaly_kind = r_subtype
+        r.execution_details = {**(r.execution_details or {}), REFUSED_CALLS_KEY: refused_calls}
+        _log_platform_errors(run, {refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value: 1})
     # Transient-error entries stay zeroed, unjudged and excluded. Confirmation-seeking
     # and non-anomaly rows go on to the recompute below. A resumed answer is new: like a
     # fresh one, it is left unjudged but still gets its quality and metric rows.

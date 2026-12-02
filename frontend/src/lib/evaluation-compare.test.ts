@@ -128,3 +128,32 @@ test("Bundle F1 pools the objects and the relationships of a STIX cell, listed f
   assert.deepEqual(out.cells[0].counts?.["stix.bundle_f1"], [10, 24, 24]);
   assert.equal(withDerivedMetrics(comparison), comparison);
 });
+
+test("Bundle F1 is derived for an answer scored for information only too", async () => {
+  const { withDerivedMetrics } = await import("./evaluation-compare.ts");
+  const parts = { "stix.entity_prf": [14, 41] as [number, number], "stix.relationship_prf": [6, 27] as [number, number] };
+  const stix: EvaluationComparison = {
+    ...comparison,
+    family: "STIX_BUNDLE",
+    metrics: [
+      { key: "stix.entity_prf", label: "Entity F1", direction: "higher_is_better" },
+      { key: "stix.relationship_prf", label: "Relationship F1", direction: "higher_is_better" },
+    ],
+    cells: [
+      { ...comparison.cells[0], metrics: parts },
+      // rb's k1: a platform error whose bundle still came, its figures under for_info only.
+      {
+        ...comparison.cells[2], counted: false, anomaly: "platform_error", metrics: {},
+        for_info: { metrics: { "stix.entity_prf": [4, 41], "stix.relationship_prf": [1, 27] }, counts: { "stix.entity_prf": [2, 3, 15], "stix.relationship_prf": [1, 1, 20] }, judge_score: 30 },
+      },
+    ],
+  };
+  const out = withDerivedMetrics(stix);
+  assert.equal(out.cells[1].metrics["stix.bundle_f1"], undefined);
+  assert.deepEqual(out.cells[1].for_info?.metrics["stix.bundle_f1"], [5, 68]);
+  assert.deepEqual(out.cells[1].for_info?.counts?.["stix.bundle_f1"], [3, 4, 35]);
+  assert.equal(out.cells[1].for_info?.judge_score, 30);
+  assert.deepEqual(forInfoPairs(cellIndex(out), "ra", "rb", "stix.bundle_f1", ["k1"]), [
+    { key: "k1", before: { counts: [20, 68], forInfo: false }, after: { counts: [5, 68], forInfo: true } },
+  ]);
+});

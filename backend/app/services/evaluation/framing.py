@@ -36,6 +36,7 @@ from app.services.failure_causes import (
     FailureClassification,
     classify_run_failure,
 )
+from app.services.run_ledger import CHAIN_KEY
 
 # --- Autonomous-mode directive ---------------------------------------------
 
@@ -291,6 +292,23 @@ def scored_for_info(execution_details: object) -> bool:
     return isinstance(execution_details, Mapping) and isinstance(
         execution_details.get(REFUSED_CALLS_KEY), Mapping
     )
+
+
+def stored_refused_calls(execution_details: object, anomaly_kind: str | None) -> dict | None:
+    """The ``REFUSED_CALLS_KEY`` record a stored answer's chain calls for and its row
+    lacks, or ``None``.
+
+    The fresh pass classifies an answer as it stores it; an answer stored before its
+    scoring (a callback's, whose first turn parked the entry) is classified when it is
+    scored, on the chain its execution record kept. As in the fresh pass, a transient
+    error keeps its own treatment, and only an answer the output's text left unflagged
+    or flagged as confirmation-seeking becomes a platform error.
+    """
+    if anomaly_kind not in (None, ANOMALY_KIND_CONFIRMATION_SEEKING):
+        return None
+    if not isinstance(execution_details, Mapping) or scored_for_info(execution_details):
+        return None
+    return refused_model_calls(execution_details.get(CHAIN_KEY))
 
 
 def detect_execution_error(text: str | None) -> bool:
