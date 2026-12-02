@@ -1136,6 +1136,11 @@ def _is_per_user_fanout(assignment: Assignment) -> bool:
     return bool(assignment.run_as_all_users and assignment.is_company_managed)
 
 
+def _run_memory_lane(run: AssignmentRun, agent: Agent, assignment: Assignment) -> str | None:
+    """The agent-memory lane *run* reads and writes (``assignment_memory_scope``)."""
+    return assignment_memory_scope(run.user_id, agent.user_id, per_user=_is_per_user_fanout(assignment))
+
+
 async def _record_assignment_auth_failure(assignment_id: str) -> int:
     """Increment the consecutive auth-failure run counter for *assignment_id*.
 
@@ -5639,7 +5644,7 @@ async def execute_assignment_run(
                 agent,
                 run.user_id,
                 query=rendered_prompt,
-                started_by=run.triggered_by_user_id,
+                lane=_run_memory_lane(run, agent, assignment),
             )
 
             # ── Knowledge base access (read + write, refined from agent config) ──
@@ -9460,9 +9465,7 @@ async def execute_assignment_run(
                     _agent_medium: bool = agent.memory_medium_term_enabled,
                     _agent_company: bool = agent.is_company_managed,
                     _user_id: str | None = str(run.user_id) if run.user_id else None,
-                    _agent_scope: str | None = assignment_memory_scope(
-                        run.triggered_by_user_id, agent.user_id
-                    ),
+                    _agent_scope: str | None = _run_memory_lane(run, agent, assignment),
                     _user_enabled: bool = agent.memory_user_enabled,
                     _summary: str = loop_result.content,
                     _assignment_name: str = assignment.name,

@@ -686,7 +686,7 @@ async def test_load_memory_context_truncates_combined_oversized_memory(
             db=_FakeDB(),  # type: ignore[arg-type]
             agent=agent,
             user_id=grantee,
-            started_by=grantee,
+            lane=str(grantee),
         )
         # Let the fire-and-forget self-heal task run to completion.
         import asyncio as _aio

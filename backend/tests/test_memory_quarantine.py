@@ -307,7 +307,7 @@ class TestAssignmentPrompt:
             patch("app.services.agent_memory.format_memory_for_prompt", return_value=oversized),
             patch("app.services.persistent_memory.auto_heal_agent_memory", new_callable=AsyncMock),
         ):
-            agent_memory, user_memory = await _load_memory_context(db=None, agent=agent, user_id=None)
+            agent_memory, user_memory = await _load_memory_context(db=None, agent=agent, user_id=None, lane=None)
             import asyncio
 
             if _self_heal_tasks:

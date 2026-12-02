@@ -847,20 +847,26 @@ def _build_elements_context(element_bindings: dict) -> dict[str, str]:
 
 
 def assignment_memory_scope(
-    started_by: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None
+    person: uuid.UUID | str | None,
+    agent_owner_id: uuid.UUID | str | None,
+    *,
+    per_user: bool = False,
 ) -> str | None:
     """The agent-memory lane an assignment run reads and writes.
 
-    *started_by* is the person who started the run (``run.triggered_by_user_id``).
-    A run a person other than the agent's owner started (a grantee's trigger, a
-    flow they run, a per-user fan-out) uses that person's lane, the one their
-    chat with the agent reads. Every other run - the owner's, a schedule's,
-    an event's - uses the agent-level lane (``None``), whose consolidation
-    persists in the pool every user's chat with the agent reads.
+    *person* is who the run acts as (``run.user_id``). A run acting as anyone
+    other than the agent's owner (a grantee's trigger or flow, a schedule of
+    their assignment, a run-as user) uses that person's lane, the one their
+    chat with the agent reads. The owner's runs and runs with no person use
+    the agent-level lane (``None``), whose consolidation persists in the pool
+    every user's chat with the agent reads. A per-user fan-out run
+    (*per_user*) always keeps its target's lane, the owner's included.
     """
-    if started_by is None or str(started_by) == str(agent_owner_id):
+    if person is None:
         return None
-    return str(started_by)
+    if per_user or str(person) != str(agent_owner_id):
+        return str(person)
+    return None
 
 
 async def store_assignment_agent_memory(
@@ -915,13 +921,12 @@ async def _load_memory_context(
     user_id: uuid.UUID | None,
     query: str | None = None,
     *,
-    started_by: uuid.UUID | None = None,
+    lane: str | None,
 ) -> tuple[str, str]:
     """Load agent and user memory context for the assignment prompt.
 
-    The agent's Redis tiers are read from the run's lane
-    (``assignment_memory_scope`` of *started_by*, the person who started
-    the run).
+    The agent's Redis tiers are read from *lane*, the run's lane
+    (``assignment_memory_scope``; ``None`` is the agent-level one).
     Runs independent memory loads concurrently where possible.
     When *query* is provided (the rendered assignment prompt), persistent
     facts are selected by semantic relevance to it instead of pure recency.
@@ -933,12 +938,11 @@ async def _load_memory_context(
     async def _load_agent_mem() -> str:
         if not (agent.memory_short_term_enabled or agent.memory_medium_term_enabled):
             return ""
-        scope_id = assignment_memory_scope(started_by, agent.user_id)
         try:
             from app.services.agent_memory import format_memory_for_prompt, load_memory
 
             return format_memory_for_prompt(
-                await load_memory(str(agent.id), scope_id=scope_id), agent_label=agent.name
+                await load_memory(str(agent.id), scope_id=lane), agent_label=agent.name
             )
         except Exception as e:
             logger.warning(
@@ -1034,7 +1038,7 @@ async def _load_memory_context(
         # manually from a log line no user ever sees.  Throttled per agent and lane
         # inside auto_heal_agent_memory, so this is a cheap no-op on
         # subsequent runs within the throttle window.
-        _schedule_memory_self_heal(agent, assignment_memory_scope(started_by, agent.user_id))
+        _schedule_memory_self_heal(agent, lane)
         logger.warning(
             "Agent '%s' combined memory context (%d chars) exceeds cap "
             "(%d chars) for assignment run — truncating for this run and "

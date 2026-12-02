@@ -970,7 +970,7 @@ async def _release_announcer_draft() -> str:
         memory_persistent_enabled=False,
         memory_user_enabled=True,
     )
-    agent_memory, user_memory_text = await _load_memory_context(db=None, agent=agent, user_id=uuid.UUID(USER_ID))
+    agent_memory, user_memory_text = await _load_memory_context(db=None, agent=agent, user_id=uuid.UUID(USER_ID), lane=None)
     prompt = await _build_system_message(
         db=None,
         agent=agent,

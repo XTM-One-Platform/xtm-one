@@ -1,16 +1,20 @@
 """The agent-memory lane of an assignment run, on PostgreSQL.
 
-A run the agent's owner started, or nobody started (a schedule), writes the
-agent-level lane: its consolidation persists in the pool every user's chat
-with the agent reads. A run a grantee started writes that grantee's lane with
-the agent: its consolidation persists in the grantee's scope, which no other
-user's chat reads. A ``read_only`` grantee changes none of the shared memory.
+A run acting as the agent's owner, or as no one, writes the agent-level lane:
+its consolidation persists in the pool every user's chat with the agent
+reads. A run acting as a grantee (their trigger, their flow, a schedule of
+their assignment) writes that grantee's lane with the agent: its
+consolidation persists in the grantee's scope, which no other user's chat
+reads. A per-user fan-out run keeps its target's lane, the owner's included.
+A ``read_only`` grantee changes none of the shared memory.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -89,24 +93,38 @@ def redis(monkeypatch) -> MemoryRedis:
     return redis
 
 
-def test_only_a_run_a_grantee_started_has_a_lane_of_its_own() -> None:
+def test_the_lane_follows_the_person_the_run_acts_as() -> None:
     owner, grantee = uuid.uuid4(), uuid.uuid4()
     assert assignment_memory_scope(grantee, owner) == str(grantee)
     assert assignment_memory_scope(str(owner), owner) is None
     assert assignment_memory_scope(None, owner) is None
     assert assignment_memory_scope(None, None) is None
+    # A per-user fan-out run keeps its target's lane, the owner's included.
+    assert assignment_memory_scope(owner, owner, per_user=True) == str(owner)
+    assert assignment_memory_scope(grantee, owner, per_user=True) == str(grantee)
 
 
-@pytest.mark.parametrize("started_by", ["owner", "nobody"])
-async def test_an_owner_or_scheduled_run_writes_the_agents_shared_memory(
-    monkeypatch, redis, started_by: str
+def test_a_retried_grantee_run_keeps_the_grantees_lane() -> None:
+    """A retry copies the failed run's ``user_id``, not who started it."""
+    from app.services.assignment_engine import _run_memory_lane
+
+    owner, grantee = uuid.uuid4(), uuid.uuid4()
+    retry: Any = SimpleNamespace(user_id=grantee, triggered_by_user_id=None)
+    agent: Any = SimpleNamespace(user_id=owner)
+    assignment: Any = SimpleNamespace(run_as_all_users=False, is_company_managed=False)
+    assert _run_memory_lane(retry, agent, assignment) == str(grantee)
+
+
+@pytest.mark.parametrize("acting_as", ["owner", "nobody"])
+async def test_an_owner_or_no_person_run_writes_the_agents_shared_memory(
+    monkeypatch, redis, acting_as: str
 ) -> None:
     async with world_database() as (db, session):
         world = await make_world(session, db.sessions)
         monkeypatch.setattr("app.core.database.async_session", db.sessions)
-        starter = world.owner if started_by == "owner" else None
+        person = world.owner if acting_as == "owner" else None
 
-        await _run_assignments(world, assignment_memory_scope(starter, world.owner))
+        await _run_assignments(world, assignment_memory_scope(person, world.owner))
 
         # Redis: the agent-level lane, read by the agent's next owner or
         # scheduled run; no user's chat lane.
@@ -119,11 +137,11 @@ async def test_an_owner_or_scheduled_run_writes_the_agents_shared_memory(
         monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
         async with world.sessions() as session:
             agent = await session.get(Agent, world.agent)
-            scheduled, _ = await _load_memory_context(session, agent, world.owner)
-        assert _CONSOLIDATED in scheduled
+            owners, _ = await _load_memory_context(session, agent, world.owner, lane=None)
+        assert _CONSOLIDATED in owners
 
 
-async def test_a_grantee_started_run_keeps_its_own_lane(monkeypatch, redis) -> None:
+async def test_a_run_acting_as_a_grantee_keeps_its_own_lane(monkeypatch, redis) -> None:
     async with world_database() as (db, session):
         world = await make_world(session, db.sessions)
         monkeypatch.setattr("app.core.database.async_session", db.sessions)
@@ -137,16 +155,14 @@ async def test_a_grantee_started_run_keeps_its_own_lane(monkeypatch, redis) -> N
         assert await _durable_readable_by(world, None) == []
         assert await _durable_readable_by(world, world.other) == [_CONSOLIDATED]
 
-        # The grantee's next run reads it; the owner's and a scheduled one do not.
+        # The grantee's next run reads it; the owner's does not.
         monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
         async with world.sessions() as session:
             agent = await session.get(Agent, world.agent)
-            mine, _ = await _load_memory_context(session, agent, world.other, started_by=world.other)
-            owners, _ = await _load_memory_context(session, agent, world.owner, started_by=world.owner)
-            scheduled, _ = await _load_memory_context(session, agent, world.owner)
+            mine, _ = await _load_memory_context(session, agent, world.other, lane=str(world.other))
+            owners, _ = await _load_memory_context(session, agent, world.owner, lane=None)
         assert _CONSOLIDATED in mine
-        for text in (owners, scheduled):
-            assert _CONSOLIDATED not in text and _SUMMARY not in text
+        assert _CONSOLIDATED not in owners and _SUMMARY not in owners
 
 
 async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeypatch, redis) -> None:
@@ -171,12 +187,14 @@ async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeyp
 # --- Through the real trigger and engine --------------------------------------
 
 
-async def _engine_lane(monkeypatch, trigger: str, *, assignment_owner: str = "owner") -> tuple[dict, str | None]:
+async def _engine_lane(
+    monkeypatch, trigger: str, *, runner: str, assignment_owner: str = "owner"
+) -> tuple[dict, str | None]:
     """Run one assignment of the owner's agent, shared with a group, as *trigger*
-    starts it; the users and the lane its summary was stored in."""
-    from app.models.agent import Agent as AgentModel
+    starts it for *runner*; the users and the lane its summary was stored in."""
     from app.models.assignment import Assignment
     from app.services import assignment_engine
+    from app.services.flow_runner import FlowWalker
     from tests.agentic_gate_stub import stub_agentic_gate
     from tests.scratch_database import ALL_TABLES, scratch_database
     from tests.test_assignment_run_bindings_postgres import (
@@ -192,16 +210,19 @@ async def _engine_lane(monkeypatch, trigger: str, *, assignment_owner: str = "ow
     _stub_scheduling(monkeypatch)
     store = AsyncMock()
     monkeypatch.setattr(assignment_engine, "store_assignment_agent_memory", store)
+    fanout = trigger == "fanout"
     async with scratch_database("runmem", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         users = w["users"]
         agent_id, assignment_id = await _agent(
             db.sessions,
             owner=users["owner"],
-            shared_with=w["analysts"],
+            shared_with=None if fanout else w["analysts"],
+            company=fanout,
             server=w["servers"]["owner"],
             bot=("telegram", w["bots"]["owner"]),
             integration=("notion", w["integrations"]["owner"]),
+            **({"run_as_all_users": True} if fanout else {}),
         )
         async with db.sessions() as s:
             await s.execute(
@@ -209,22 +230,30 @@ async def _engine_lane(monkeypatch, trigger: str, *, assignment_owner: str = "ow
             )
             await s.commit()
 
-        if trigger == "schedule":
+        person = users[runner]
+        if trigger == "manual":
+            await _manual_trigger(db.sessions, assignment_id, person)
+        elif trigger == "flow":
             async with db.sessions() as s:
-                assignment = await s.get(Assignment, assignment_id)
-                agent = await s.get(AgentModel, agent_id)
-                await assignment_engine.trigger_assignment(
-                    assignment,
-                    agent,
-                    payload={"trigger_type": "schedule"},
-                    db=s,
-                    trigger_context={"type": "schedule"},
+                walker: Any = SimpleNamespace(
+                    db=s, _renderer=None, run=SimpleNamespace(id=uuid.uuid4()), user=SimpleNamespace(id=person)
                 )
-            runner = users[assignment_owner]
+                result = await FlowWalker._exec_trigger_assignment(
+                    walker, {"id": "start-it"}, {"assignment_id": str(assignment_id)}
+                )
+            assert result.park is not None, result.error
         else:
-            runner = users[trigger]
-            await _manual_trigger(db.sessions, assignment_id, runner)
-        await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, runner))
+            context = {"schedule": {"type": "schedule"}, "fanout": {"type": "schedule_fanout"}}[trigger]
+            async with db.sessions() as s:
+                await assignment_engine.trigger_assignment(
+                    await s.get(Assignment, assignment_id),
+                    await s.get(Agent, agent_id),
+                    payload={"trigger_type": context["type"]},
+                    db=s,
+                    trigger_context=context,
+                    triggered_by_user_id=person if fanout else None,
+                )
+        await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, person))
         await asyncio.gather(*list(assignment_engine._background_tasks))
 
     store.assert_awaited_once()
@@ -234,22 +263,30 @@ async def _engine_lane(monkeypatch, trigger: str, *, assignment_owner: str = "ow
 
 
 @pytest.mark.asyncio
-async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeypatch):
-    """A group member runs an assignment of the owner's shared agent: the run's
-    summary goes to the member's lane, as it did before."""
-    users, lane = await _engine_lane(monkeypatch, "member")
+@pytest.mark.parametrize("trigger", ["manual", "flow"])
+async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeypatch, trigger: str):
+    """A group member runs an assignment of the owner's shared agent, with
+    `Run Now` or from a flow they run: the run's summary goes to the member's
+    lane, as it did before."""
+    users, lane = await _engine_lane(monkeypatch, trigger, runner="member")
     assert lane == str(users["member"])
 
 
 @pytest.mark.asyncio
-async def test_the_engine_stores_the_owners_run_in_the_agent_level_lane(monkeypatch):
-    _, lane = await _engine_lane(monkeypatch, "owner")
+@pytest.mark.parametrize("trigger", ["manual", "schedule"])
+async def test_the_engine_stores_the_owners_run_in_the_agent_level_lane(monkeypatch, trigger: str):
+    _, lane = await _engine_lane(monkeypatch, trigger, runner="owner")
     assert lane is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("assignment_owner", ["owner", "member"])
-async def test_the_engine_stores_a_scheduled_run_in_the_agent_level_lane(monkeypatch, assignment_owner: str):
-    """Nobody started it: the agent-level lane, whoever the run acts as."""
-    _, lane = await _engine_lane(monkeypatch, "schedule", assignment_owner=assignment_owner)
-    assert lane is None
+async def test_the_engine_stores_a_scheduled_run_of_a_members_assignment_in_the_members_lane(monkeypatch):
+    """Nobody started it, and it acts as the member who owns the assignment."""
+    users, lane = await _engine_lane(monkeypatch, "schedule", runner="member", assignment_owner="member")
+    assert lane == str(users["member"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_the_owners_per_user_fanout_run_in_the_owners_lane(monkeypatch):
+    users, lane = await _engine_lane(monkeypatch, "fanout", runner="owner")
+    assert lane == str(users["owner"])
