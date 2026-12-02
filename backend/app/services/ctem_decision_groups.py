@@ -664,17 +664,100 @@ async def prune_open_groups(db: AsyncSession, *, now: datetime | None = None, li
     return await prune_groups(db, [str(i) for i in ids], now=now or datetime.now(UTC))
 
 
-def _back_to_own_card(item: Any, group: Any, now: datetime) -> None:
-    """Give a member whose gate offers no option for the group's answer its own card back (#2801)."""
+def _back_to_own_card(item: Any, group: Any, now: datetime, *, why: str | None = None) -> None:
+    """Give a member its own card back: no option of its gate fits the group's answer (#2801), or *why* (#3496)."""
     item.needs_human = True
     item.waits_for_user_id = getattr(group, "waits_for_user_id", None)
     item.waits_for_group_ids = getattr(group, "waits_for_group_ids", None)
     item.status = "blocked"
     item.blocked_on = None
     item.blocked_reason = None
-    note = f"Left the grouped decision {group.id}: no option of this case fits its answer; asked on its own card."
+    reason = why or "no option of this case fits its answer"
+    note = f"Left the grouped decision {group.id}: {reason}; asked on its own card."
     item.description = f"{note}\n\n{item.description or ''}".rstrip()
     item.last_activity_at = now
+
+
+def _stale_reason(filed: str, current: str) -> str:
+    return f"the case was retargeted from {filed} to {current} after this decision was filed for {filed}"
+
+
+def _group_id_of(item: Any) -> uuid.UUID | None:
+    """The group a grouped member waits on, from its blocked reason (written by ``create_work_item``)."""
+    reason = getattr(item, "blocked_reason", None)
+    if not isinstance(reason, str) or not reason.startswith(GROUPED_REASON_LEAD):
+        return None
+    try:
+        return uuid.UUID(reason[len(GROUPED_REASON_LEAD) :].strip())
+    except ValueError:
+        return None
+
+
+#: The result of a group card closed because every case in it moved to another fixed version (#3496).
+RETARGETED_GROUP_RESULT = (
+    "No decision left: every case in this grouped decision moved to another fixed version; "
+    "each decision is asked again on its own card."
+)
+
+
+async def release_stale_members(db: AsyncSession, items: Sequence[Any], *, now: datetime) -> int:
+    """Take the grouped decisions a retarget flagged out of their group card (#3496); how many left.
+
+    Each leaves with its own card back and its retarget note, so the group's
+    answer never reaches it. A group left with no member is closed; a mixed
+    group keeps its current members and its card is rewritten from them. Each
+    group is locked as :func:`join_group` locks it. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY
+
+    by_group: dict[uuid.UUID, list[Any]] = {}
+    for item in items:
+        group_id = _group_id_of(item)
+        if group_id is not None:
+            by_group.setdefault(group_id, []).append(item)
+    released = 0
+    for group_id in sorted(by_group, key=str):
+        key = (await db.execute(select(WorkItem.correlation_key).where(WorkItem.id == group_id))).scalar_one_or_none()
+        if not is_group_key(key):
+            continue
+        await _lock(db, str(key))
+        group = (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.id == group_id, WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if group is None:
+            continue
+        leaving = by_group[group_id]
+        gone = {str(i.id) for i in leaving}
+        spec = dict(group.payload or {}).get("group") or {}
+        members = [dict(m) for m in spec.get("members") or [] if isinstance(m, Mapping)]
+        kept = [m for m in members if str(m.get("item_id")) not in gone]
+        for item in leaving:
+            payload = dict(getattr(item, "payload", None) or {})
+            filed = str(payload.get(FILED_FOR_KEY) or "an earlier version")
+            _back_to_own_card(item, group, now, why=_stale_reason(filed, str(payload.get(RETARGETED_TO_KEY))))
+            released += 1
+        if not kept:
+            group.status = "cancelled"
+            group.needs_human = False
+            group.completed_at = now
+            group.result = RETARGETED_GROUP_RESULT
+            group.last_activity_at = now
+            continue
+        stored_keys = spec.get("option_keys")
+        _write_group(
+            group,
+            str(spec.get("kind") or FIRST_MEASURE),
+            str(spec.get("recipient") or ""),
+            kept,
+            now,
+            option_keys=[str(k) for k in stored_keys] if isinstance(stored_keys, list) else None,
+        )
+    return released
 
 
 async def _restore_asks(db: AsyncSession, items: Sequence[Any]) -> None:
@@ -752,10 +835,18 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
+    from app.services.ctem_decision_retarget import stale_retarget
+
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
     returned: list[uuid.UUID] = []
     for item in rows:
+        stale = await stale_retarget(db, item)
+        if stale is not None:
+            # Filed for a version the case left (#3496): never applied, asked again on its own card.
+            _back_to_own_card(item, group, now, why=_stale_reason(*stale))
+            returned.append(item.id)
+            continue
         mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None)
         if mapped is None:
             # No option of its own gate fits the group's answer: it gets its own card back (#2801).

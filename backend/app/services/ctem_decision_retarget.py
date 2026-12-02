@@ -18,6 +18,11 @@ item saying so.
   new version: a gate's question is never edited in place, #1606), and its
   payload ``stale_target`` is set, so the owning agent and the case page see it.
 * :func:`decision_version`: what ``pending_decisions`` answers per decision.
+* :func:`stale_retarget`: read where a person answers (#3496): a decision the
+  retarget flagged is never applied while the case holds another version,
+  on its own card (``work_item.answer_work_item``) or through its group's
+  card (``ctem_decision_groups.fan_out``); a grouped decision flagged at the
+  retarget leaves its group (``ctem_decision_groups.release_stale_members``).
 
 Never fails the write it rides on: an unreadable case leaves the payload as
 given.
@@ -47,6 +52,15 @@ NOTE = (
     "Case retargeted from {old} to {new}: this decision was filed for {old}, which no longer closes the case. "
     "Its options may name {old}: cancel it with a note naming its replacement and file it again for {new}."
 )
+#: Why an answer to a flagged decision is recorded and never applied (#3496).
+NOT_APPLIED_NOTE = (
+    "not applied: the case was retargeted from {old} to {new} after this decision was filed for {old}; "
+    "cancel it and file it again for {new}"
+)
+#: The ``payload.answer`` key set on an answer recorded but not applied for that reason.
+NOT_APPLIED_KEY = "not_applied"
+#: Its value.
+NOT_APPLIED_STALE = "stale_target"
 
 
 def _version(value: object) -> str | None:
@@ -148,7 +162,52 @@ async def flag_open_decisions(db: Any, case: Any, *, old: str | None, new: str |
         item.description = f"{note}\n\n{item.description}" if item.description else note
         item.last_activity_at = now
         flagged.append(item)
+    if flagged:
+        from app.services.ctem_decision_groups import release_stale_members
+
+        try:
+            # A flagged decision waiting on a group card leaves it (#3496): the group's answer never reaches it.
+            await release_stale_members(db, flagged, now=now)
+        except SQLAlchemyError:
+            # The answer paths still refuse it (stale_retarget); the next retarget or prune retries nothing.
+            logger.warning("CTEM case %s: stale grouped decisions not released", case_id, exc_info=True)
     return flagged
+
+
+async def stale_retarget(db: Any, item: Any) -> tuple[str, str] | None:
+    """``(filed version, case version)`` when *item* is a decision the retarget flagged, else ``None``.
+
+    Read where a person answers (#3496). Only a payload with ``stale_target``
+    is read further, so any other item costs no query. The case's live
+    ``fixed_version`` is the reference: a case moved back to the version the
+    decision was filed for makes it current again. An unreadable case falls
+    back to the ``retargeted_to`` the flag recorded, so the answer is not
+    applied on a doubt.
+    """
+    payload = getattr(item, "payload", None)
+    if not isinstance(payload, dict) or not payload.get(STALE_KEY):
+        return None
+    filed = _version(payload.get(FILED_FOR_KEY))
+    current = _version(payload.get(RETARGETED_TO_KEY))
+    case_id = _case_id(getattr(item, "correlation_key", None))
+    if case_id is not None and hasattr(db, "get"):
+        from app.models.ctem_case import CtemCase
+
+        try:
+            case = await db.get(CtemCase, case_id)
+        except Exception:  # the flag stands: never apply on an unreadable case
+            logger.info("CTEM case %s unreadable; stale decision kept stale", case_id, exc_info=True)
+            case = None
+        if case is not None:
+            current = _version(getattr(case, "fixed_version", None)) or current
+    if current is None or current == filed:
+        return None
+    return filed or "an earlier version", current
+
+
+def not_applied_note(filed: str, current: str) -> str:
+    """The words an answer to a flagged decision is recorded with (pure)."""
+    return NOT_APPLIED_NOTE.format(old=filed, new=current)
 
 
 def decision_version(payload: object, fixed_version: object = None) -> dict[str, Any]:
@@ -167,10 +226,15 @@ def decision_version(payload: object, fixed_version: object = None) -> dict[str,
 __all__ = [
     "FILED_FOR_KEY",
     "NOTE",
+    "NOT_APPLIED_KEY",
+    "NOT_APPLIED_NOTE",
+    "NOT_APPLIED_STALE",
     "RETARGETED_TO_KEY",
     "STALE_KEY",
     "decision_version",
     "flag_open_decisions",
+    "not_applied_note",
     "open_decisions",
+    "stale_retarget",
     "with_filed_for_version",
 ]
