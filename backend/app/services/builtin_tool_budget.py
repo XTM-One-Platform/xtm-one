@@ -155,7 +155,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: description was cut to the essentials, total 497,305 on 2 Dec 2026).
 #: Raised to 498,100 for delete_video_recordings, record_browser_demo's narration_cues, save_browser_profile's
 #: hide_app_notices and the video spec's quality.forbid (#3390: +738 over #3405, on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 498_100
+#: Raised to 498,350 for the ``temporary`` argument of create_video, record_browser_demo and
+#: generate_video_clip (#3409: throwaways the sweep deletes, +213, total 498,330 on 2 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 498_350
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -196,8 +198,8 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026); 89,800 with get_video_recording's
     # video_id, each step's on-screen times in a scene (#3371: 89,731 on 1 Dec 2026); 90,300 with
     # delete_video_recordings (#3390: 90,261 on 2 Dec 2026); 90,500 with save_browser_profile's hide_app_notices
-    # (#3390: 90,409 on 2 Dec 2026).
-    "video_studio": 90_500,
+    # (#3390: 90,409 on 2 Dec 2026); 90,750 with temporary on the three tools that make a throwaway (#3409: 90,723 on 2 Dec 2026).
+    "video_studio": 90_750,
 }
 
 #: Where the readout keeps the baseline it measures the delta against,
