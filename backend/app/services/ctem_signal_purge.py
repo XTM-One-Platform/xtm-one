@@ -1203,12 +1203,63 @@ def _route_summary(counts: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+#: Why a purge keeps an artifact a demo copy still records (#3475).
+DEMO_HELD = "kept: a demo case still records it"
+
+
+async def demo_held_artifact_ids(db: AsyncSession) -> set[str]:
+    """The module object ids a demo case records (#3475): a purge never removes them.
+
+    A demo copy carries its source's history, so its threat package and scenarios are the
+    source's objects: the purge leaves the demo case, so it must leave what it shows too.
+    """
+    from app.services import ctem_case_artifacts as artifacts
+
+    rows = await db.execute(
+        select(CtemCaseEvent).where(
+            CtemCaseEvent.kind.in_(_ARTIFACT_KINDS),
+            CtemCaseEvent.case_id.in_(select(CtemCase.id).where(CtemCase.demo.is_(True))),
+        )
+    )
+    history: dict[uuid.UUID, list[CtemCaseEvent]] = {}
+    for row in rows.scalars():
+        history.setdefault(row.case_id, []).append(row)
+    held: set[str] = set()
+    for case_id, events in history.items():
+        for art in artifacts.artifacts_of(str(case_id), events):
+            held.add(str(art["id"]))
+            if art.get("draft"):
+                held.add(str(art["draft"]))
+    return held
+
+
+def split_demo_held(found: list[dict[str, Any]], held: set[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(to_remove, kept)``: *found* without the artifacts a demo case records, and their outcomes (pure)."""
+    keys = ("case_id", "module", "type", "id")
+    to_remove = [a for a in found if str(a["id"]) not in held and str(a.get("draft") or "") not in held]
+    kept = [{k: a[k] for k in keys} | {"action": DEMO_HELD} for a in found if a not in to_remove]
+    return to_remove, kept
+
+
 async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: list[dict[str, Any]]) -> dict[str, Any]:
-    """Remove *found* with the administrator's own OpenCTI and OpenAEV access (#2857); the counts. Never raises."""
+    """Remove *found* with the administrator's own OpenCTI and OpenAEV access (#2857); the counts. Never raises.
+
+    An artifact a demo case still records (#3475) is kept, named: the purge leaves demo cases.
+    """
     from app.services import ctem_case_artifacts as artifacts
 
     if not found:
         return artifacts.tally([])
+    try:
+        async with sessions() as db:
+            held = await demo_held_artifact_ids(db)
+    except Exception:
+        logger.info("CTEM signal purge: demo case artifacts unreadable, every artifact kept", exc_info=True)
+        keys = ("case_id", "module", "type", "id")
+        return artifacts.tally([{k: a[k] for k in keys} | {"action": "kept: demo cases unreadable"} for a in found])
+    found, kept = split_demo_held(found, held)
+    if not found:
+        return artifacts.tally(kept)
     from app.services.ctem_metrics_collector import _user_creds
 
     creds: dict[str, tuple[str, dict[str, str]] | None] = {}
@@ -1219,7 +1270,7 @@ async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: lis
         except Exception:
             logger.info("CTEM signal purge: %s access unreadable", module, exc_info=True)
             creds[module] = None
-    return artifacts.tally(await artifacts.remove_artifacts(creds, found))
+    return artifacts.tally(kept + await artifacts.remove_artifacts(creds, found))
 
 
 class ResyncProgress:

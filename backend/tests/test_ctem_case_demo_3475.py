@@ -468,3 +468,70 @@ async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case(
             patch.setattr(package_live, "_grouping_page_of", lambda package: True)
             result = await package_live.repair_stored_packages(session, world["org"], "u", dry_run=True)
         assert result["checked"] == 1 and read == ["grouping--1"]
+
+
+def test_a_purge_keeps_an_artifact_a_demo_case_records() -> None:
+    from app.services import ctem_signal_purge as purge
+
+    found = [
+        {"case_id": "c1", "module": "opencti", "type": "draft", "id": "d-1"},
+        {"case_id": "c1", "module": "opencti", "type": "grouping", "id": "grouping--9", "draft": "d-1"},
+        {"case_id": "c1", "module": "openaev", "type": "scenario", "id": "sc-1"},
+        {"case_id": "c2", "module": "openaev", "type": "scenario", "id": "sc-2"},
+    ]
+    to_remove, kept = purge.split_demo_held(found, {"d-1", "sc-1"})
+    assert [a["id"] for a in to_remove] == ["sc-2"]
+    assert [(k["id"], k["action"]) for k in kept] == [
+        ("d-1", purge.DEMO_HELD),
+        ("grouping--9", purge.DEMO_HELD),
+        ("sc-1", purge.DEMO_HELD),
+    ]
+
+
+@pytest.mark.integration
+async def test_a_purge_never_removes_the_package_or_scenario_a_demo_copy_shows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ctem_case_artifacts as artifacts
+    from app.services import ctem_signal_purge as purge
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        session.add_all(
+            [
+                CtemCaseEvent(
+                    case_id=world["open"],
+                    at=NOW + timedelta(minutes=2),
+                    actor="system",
+                    kind="threat_package",
+                    to_value="grouping--1",
+                    evidence="https://opencti.test/dashboard/analyses/groupings/grouping--1",
+                ),
+                CtemCaseEvent(
+                    case_id=world["open"],
+                    at=NOW + timedelta(minutes=3),
+                    actor="system",
+                    kind="scenario",
+                    to_value="sc-1",
+                ),
+            ]
+        )
+        await session.flush()
+        await demo.clone_case(session, await _case(session, world["open"]), actor="admin", now=NOW)
+        await session.commit()
+        held = await purge.demo_held_artifact_ids(session)
+        assert {"grouping--1", "sc-1"} <= held
+        source = await _case(session, world["open"])
+        found = await purge._artifacts(session, [source])
+        assert {a["id"] for a in found} >= {"grouping--1", "sc-1"}
+        removed: list[str] = []
+
+        async def remove(creds: Any, arts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            removed.extend(a["id"] for a in arts)
+            return []
+
+        monkeypatch.setattr(artifacts, "remove_artifacts", remove)
+        out = await purge.remove_module_artifacts(sessions, world["admin"].id, found)
+        assert removed == []
+        assert {a["id"] for a in out["artifacts"]} == {a["id"] for a in found}
+        assert all(a["action"] == purge.DEMO_HELD for a in out["artifacts"])
