@@ -2167,9 +2167,13 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     pacing = pace.report(document, facts.takes, facts.narration, spec, facts.cued)
     for scene_id, words in pacing.flagged():
         add(scene_id, "pace", "advisory", words)
-    # A still picture with no narration over it past 2 s: dead air, blocking (#3390).
+    # A still picture with no narration over it past 2 s: dead air, blocking (#3390). A narrated scene whose voice
+    # take was not measured is not judged on the reading pace (``dead_air_unmeasured``): the answer would change with
+    # what the voice cache answered at that call, never with the scene (#3390 reopened).
+    unmeasured = set(dead_air_unmeasured(spec, facts))
     for scene_id, words, data in pacing.dead_air():
-        add(scene_id, "dead_air", "dense", words, data=data)
+        if scene_id not in unmeasured:
+            add(scene_id, "dead_air", "dense", words, data=data)
     # A demo told as a product manager tells it: what its narration reads off the screen, a camera moving for
     # effect, a recording slowed to its narration.
     from app.services.video_studio import demo_grammar
@@ -2721,6 +2725,22 @@ async def _figure_fits(db, user, applied, plan) -> dict:
         return {}
 
 
+def dead_air_unmeasured(spec: Any, facts: ContentFacts) -> list[str]:
+    """The recording scenes whose narration is spoken but whose voice take was not measured (``facts.spoken``): their
+    dead air is read on the drawn preview instead, never on a paced estimate (#3390 reopened)."""
+    if not getattr(getattr(spec, "voiceover", None), "enabled", False):
+        return []
+    return [
+        scene.id
+        for scene in spec.scenes
+        if scene.id and scene.type == "recording" and scene.narration and scene.id not in (facts.spoken or {})
+    ]
+
+
+#: How an unchecked line of the forbidden texts starts: the render gate holds on it (#3390 reopened).
+FORBIDDEN_UNCHECKED = "the forbidden texts"
+
+
 class ContentReport(NamedTuple):
     """What :func:`check_content` read of the saved video: its findings, what the video declares unchecked, and what
     is said of it as a whole (its pace)."""
@@ -2840,9 +2860,18 @@ async def check_content(
             )
         except TimeoutError:
             facts.forbidden = None
-            unchecked = (*unchecked, "the forbidden texts: frames not all read within the save's check")
+            unchecked = (*unchecked, f"{FORBIDDEN_UNCHECKED}: frames not all read within the save's check")
         if facts.forbidden is not None and facts.forbidden.unread:
-            unchecked = (*unchecked, *(f"forbidden texts on {words}" for words in facts.forbidden.unread))
+            unchecked = (*unchecked, *(f"{FORBIDDEN_UNCHECKED} on {words}" for words in facts.forbidden.unread))
+        if waiting := dead_air_unmeasured(spec, facts):
+            unchecked = (
+                *unchecked,
+                *(f"dead air on scene `{sid}`: its narration not spoken yet, read on its drawn preview" for sid in waiting),
+            )
+        if facts.forbidden is None or facts.forbidden.unread:
+            # The frames this save could not read are read in the background, into the cache the next check reads;
+            # the render gate holds meanwhile (``render_checks._quality_reasons``, #3390 reopened).
+            forbidden_content.read_later(spec, facts.takes, facts.take_files)
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
         said = pace.report(plan.document, facts.takes, facts.narration, spec, facts.cued).summary()

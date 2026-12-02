@@ -90,10 +90,12 @@ def test_text_hits_match_a_run_of_words_case_and_spacing_normalised():
 
 
 def test_sample_seconds_spread_over_the_kept_span_and_are_bounded():
+    # The spread frames, plus the scene's first and last second (#3390 reopened).
+    edges = 2 * len(forbidden_content.EDGE_SECONDS)
     seconds = forbidden_content.sample_seconds(2.0, 14.0)
-    assert len(seconds) <= forbidden_content.MOST_FRAMES_PER_SCENE
+    assert len(seconds) <= forbidden_content.MOST_FRAMES_PER_SCENE + edges
     assert all(2.0 < at < 14.0 for at in seconds)
-    assert len(forbidden_content.sample_seconds(0.0, 600.0)) == forbidden_content.MOST_FRAMES_PER_SCENE
+    assert len(forbidden_content.sample_seconds(0.0, 600.0)) == forbidden_content.MOST_FRAMES_PER_SCENE + edges
 
 
 def test_scene_moments_cover_only_scenes_a_text_holds_on():

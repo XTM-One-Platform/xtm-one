@@ -85,6 +85,15 @@ describe("DashboardNotices work-item notice", () => {
     expect(screen.getByTestId("location").textContent).toBe("/tasks/work-items?view=waiting&vis=all");
   });
 
+  it("tags the waiting-for-you banner with data-notice-variant, so a recording's notice watch sees it (#3390)", () => {
+    // The Video Studio's app notice detector and hide_app_notices read [data-notice-variant] alone
+    // (app_notices.py); the banner a demo films is this DashboardNotice, never the WaitingForYou list.
+    waiting.data = { count: 104, oldest: OLDEST };
+    renderNotices();
+    const banner = screen.getByText("104 work items are waiting for you").closest("[data-notice-variant]");
+    expect(banner?.getAttribute("data-notice-variant")).toBe("warning");
+  });
+
   it("draws a count of 1,000 or more compact, the exact count on hover (#10476)", () => {
     waiting.data = { count: 1234, oldest: OLDEST };
     renderNotices();

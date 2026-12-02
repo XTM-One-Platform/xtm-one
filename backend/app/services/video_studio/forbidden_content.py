@@ -18,18 +18,23 @@ name, a notice) lists it in ``spec.quality.forbid`` so a new take cannot bring
 it back. Each entry names a ``text`` or a ``selector``, optionally ``scenes``:
 
 - a ``text`` is read by OCR (``canvas_ocr.read_words``) on frames spread over
-  what each recording scene keeps of its take (:func:`sample_seconds`); a frame
-  showing it, case and whitespace normalised, refuses the scene at save;
+  what each recording scene keeps of its take, its first and last second and the
+  frame after each step (:func:`sample_seconds`); a frame showing it, case,
+  whitespace and edge punctuation normalised and one misread letter forgiven in
+  a long word, refuses the scene at save;
 - a ``selector`` is hidden in every take ``record_browser_demo`` records for
   the video (:func:`selectors_for`), and a scene playing a take whose script
   did not hide it is refused (:func:`unhidden_selectors`).
 
 The frames read are kept by the take's file and the second (``render_cache``):
-a take's frames never change, so a save reads each frame once.
+a take's frames never change, so a save reads each frame once. The frames one
+save could not read are read in the background (:func:`read_later`), and the
+render gate holds while any is unread (``render_checks``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -48,6 +53,11 @@ KIND = "forbidden_content"
 #: Frames read per recording scene, one about every :data:`SAMPLE_EVERY` seconds of what it keeps.
 MOST_FRAMES_PER_SCENE = 8
 SAMPLE_EVERY = 2.0
+#: The seconds of a scene's first and last second read besides (a banner shown about a second at a cut).
+EDGE_SECONDS = (0.25, 0.75)
+#: How long after a step's answer its frame is read, and the steps read per scene at most.
+AFTER_STEP = 0.3
+MOST_STEP_FRAMES = 16
 #: Frames one save reads, every scene together; the rest are read by the next save (their reads are kept).
 MOST_FRAMES_READ = 24
 #: How long one save may read frames: the save's check holds 40 s in all (``quality.QUALITY_CHECK_TIMEOUT_SECS``).
@@ -109,18 +119,38 @@ def _normalised(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
+def _token(text: str) -> str:
+    """One OCR word as compared: normalised, its edge punctuation dropped (``working.`` reads ``working``)."""
+    return re.sub(r"^[^\w]+|[^\w]+$", "", _normalised(text))
+
+
+def _same_word(read: str, wanted: str) -> bool:
+    """Whether an OCR word *read* is the forbidden word *wanted*: equal, or for a word of 6 letters or more one
+    letter misread, dropped or added (``integratlon``), the way OCR slips on a banner's small type."""
+    if read == wanted:
+        return True
+    if len(wanted) < 6 or abs(len(read) - len(wanted)) > 1:
+        return False
+    if len(read) == len(wanted):
+        return sum(a != b for a, b in zip(read, wanted, strict=True)) <= 1
+    short, long_ = (read, wanted) if len(read) < len(wanted) else (wanted, read)
+    return any(long_[:index] + long_[index + 1 :] == short for index in range(len(long_)))
+
+
 def text_hits(words: Sequence[Any], forbidden: Sequence[tuple[str, str]]) -> list[tuple[str, str, tuple]]:
     """``(text, reason, box)`` of each forbidden ``(text, reason)`` the *words* read on one frame show
-    (``canvas_ocr.Word``: text and box): a run of consecutive words equal to it, case and whitespace normalised; its
-    box spans the run."""
-    tokens = [(_normalised(word.text), word) for word in words if _normalised(word.text)]
+    (``canvas_ocr.Word``: text and box): a run of consecutive words equal to it, case, whitespace and edge
+    punctuation normalised, a long word read with one letter off (:func:`_same_word`); its box spans the run."""
+    tokens = [(_token(word.text), word) for word in words if _token(word.text)]
     found: list[tuple[str, str, tuple]] = []
     for text, reason in forbidden:
-        wanted = _normalised(text).split(" ")
+        wanted = [token for token in (_token(part) for part in _normalised(text).split(" ")) if token]
         size = len(wanted)
+        if not size:
+            continue
         for start in range(len(tokens) - size + 1):
             run = tokens[start : start + size]
-            if [token for token, _word in run] != wanted:
+            if not all(_same_word(token, want) for (token, _word), want in zip(run, wanted, strict=True)):
                 continue
             boxes = [word for _token, word in run]
             left, top = min(w.left for w in boxes), min(w.top for w in boxes)
@@ -130,15 +160,31 @@ def text_hits(words: Sequence[Any], forbidden: Sequence[tuple[str, str]]) -> lis
     return found
 
 
-def sample_seconds(start: float, end: float) -> list[float]:
-    """The seconds of the take a scene keeping *start* to *end* is read at: about one every :data:`SAMPLE_EVERY`
-    seconds, :data:`MOST_FRAMES_PER_SCENE` at most, never on the cut itself."""
+def sample_seconds(start: float, end: float, steps: Sequence[float] = ()) -> list[float]:
+    """The seconds of the take a scene keeping *start* to *end* is read at, in order: about one every
+    :data:`SAMPLE_EVERY` seconds (:data:`MOST_FRAMES_PER_SCENE` at most), its first and last second
+    (:data:`EDGE_SECONDS` in from each cut), and :data:`AFTER_STEP` after each step's answer (*steps*, seconds of the
+    take; :data:`MOST_STEP_FRAMES` at most) - so a notice shown a second at a cut or after a click is read. Never on
+    the cut itself."""
     span = max(end - start, 0.0)
     if span <= 0:
         return [round(start, 1)]
     count = max(2, min(MOST_FRAMES_PER_SCENE, round(span / SAMPLE_EVERY) + 1))
     step = span / count
-    return list(dict.fromkeys(round(start + step * (index + 0.5), 1) for index in range(count)))
+    seconds = [start + step * (index + 0.5) for index in range(count)]
+    seconds += [start + edge for edge in EDGE_SECONDS if edge < span] + [end - edge for edge in EDGE_SECONDS if edge < span]
+    after = [float(at) + AFTER_STEP for at in steps if start < float(at) + AFTER_STEP < end]
+    seconds += after[:MOST_STEP_FRAMES]
+    return sorted(dict.fromkeys(round(second, 1) for second in seconds))
+
+
+def _step_answers(take: Any) -> list[float]:
+    """The seconds of the take each step that acted on its page answered at (its event's ``t1``)."""
+    answers = []
+    for event in getattr(take, "events", None) or []:
+        if isinstance(event, dict) and event.get("ok", True) and event.get("t1") is not None:
+            answers.append(float(event["t1"]))
+    return sorted(answers)
 
 
 def scene_moments(spec: Any, takes: Mapping[str, Any]) -> dict[str, list[tuple[str, float]]]:
@@ -156,7 +202,7 @@ def scene_moments(spec: Any, takes: Mapping[str, Any]) -> dict[str, list[tuple[s
         start = float(scene.trim_start or 0.0)
         end = kept_end(take, scene)
         end = float(end if end is not None else getattr(take, "duration", start) or start)
-        found[scene.id] = [(scene.take_id, at) for at in sample_seconds(start, end)]
+        found[scene.id] = [(scene.take_id, at) for at in sample_seconds(start, end, _step_answers(take))]
     return found
 
 
@@ -172,9 +218,12 @@ async def _frame_words(video: Path, at: float, work: str) -> list[Any] | None:
     return await canvas_ocr.read_words(out.read_bytes(), 1.0)
 
 
-async def read(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object]) -> Reading:
+async def read(
+    spec: Any, takes: Mapping[str, Any], files: Mapping[str, object], *, most: int | None = MOST_FRAMES_READ
+) -> Reading:
     """The forbidden texts the recording scenes of *spec* show (*takes*: ``timeline.TakeMedia`` by take id,
-    *files*: each take's video file id), read by OCR. Never raises: a frame not read is said in ``unread``."""
+    *files*: each take's video file id), read by OCR: *most* frames not read before at most (``None``: every one,
+    :func:`read_later`). Never raises: a frame not read is said in ``unread``."""
     from app.services.video_studio import assets, canvas_ocr, render_cache
     from app.services.video_studio.canvas_ocr import Word
 
@@ -202,7 +251,7 @@ async def read(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object])
                     kept = await render_cache.get_json(CACHE_KIND, digest)
                     if isinstance(kept, list):
                         words = [Word(**word) for word in kept if isinstance(word, dict)]
-                    elif read_count < MOST_FRAMES_READ:
+                    elif most is None or read_count < most:
                         if take_id not in videos:
                             video = Path(work) / f"take-{len(videos)}"
                             videos[take_id] = video if await assets.download_file(file_id, str(video)) else None
@@ -227,6 +276,39 @@ async def read(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object])
             if missed:
                 reading.unread.append(f"scene `{scene_id}`: {missed} of its {len(items)} frames not read yet")
     return reading
+
+
+#: ``key -> task`` of the background reads running in this process, one per set of frames.
+_LATER: dict[str, asyncio.Task] = {}
+
+
+def read_later(spec: Any, takes: Mapping[str, Any], files: Mapping[str, object]) -> bool:
+    """Read every frame of *spec*'s recording scenes a save could not, in the background, into the cache the next
+    save reads (issue #3390: a long film is never fully read within one save). One read per set of frames at once;
+    whether one runs now. Never raises."""
+    moments = scene_moments(spec, takes)
+    if not moments:
+        return False
+    key = hashlib.sha256(
+        repr(sorted((sid, str(files.get(take_id)), at) for sid, items in moments.items() for take_id, at in items)).encode()
+    ).hexdigest()
+    running = _LATER.get(key)
+    if running is not None and not running.done():
+        return True
+
+    async def run() -> None:
+        try:
+            await read(spec, takes, files, most=None)
+        except Exception as exc:  # the next save says what is still unread
+            logger.info("Forbidden content background read stopped: %s", format_exception_message(exc))
+        finally:
+            _LATER.pop(key, None)
+
+    try:
+        _LATER[key] = asyncio.get_running_loop().create_task(run())
+    except RuntimeError:  # no loop: the next save reads on
+        return False
+    return True
 
 
 def hit_words(hits: Sequence[Hit], offset: float = 0.0) -> str:

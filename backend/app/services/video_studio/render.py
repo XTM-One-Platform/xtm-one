@@ -2244,6 +2244,7 @@ async def check_render(
     render_fps: float | None = None,
     scene_takes: dict | None = None,
     remix: Callable[[], Awaitable[stitch.Stem | None]] | None = None,
+    spec: Any = None,
 ) -> render_checks.Checks:
     """What the render sounds and looks like, heard and watched back: every finding timed in its MP4.
 
@@ -2408,6 +2409,10 @@ async def check_render(
         except Exception as exc:  # a measure that cannot run is said, never a failed render
             logger.warning("Music level of %s not measured: %s", final_path, format_exception_message(exc))
             checks.notes.append(f"The music's level was not measured ({format_exception_message(exc)[:160]}).")
+    # Dead air read on the plan this video was drawn from, its narrations as placed: the drawn preview says what the
+    # save says, never "all gates green" over a still picture with no voice (#3390 reopened).
+    if spec is not None:
+        checks.findings.extend(dead_air_findings(plan, media, spec, offset=offset, scene_id=scene_id))
     mix = MixInputs(final_path, stem, plan, media, span, scene_id, music, bed_blocks, speeds or {}, loop_at)
     if not watch:
         await _check_mix(checks, mix)
@@ -2523,6 +2528,51 @@ async def check_render(
         checks.notes.append(f"The frames at the cuts were not read ({format_exception_message(exc)[:160]}).")
     await _check_mix(checks, mix)
     return checks
+
+
+def dead_air_findings(
+    plan: Any, media: Any, spec: Any, *, offset: float = 0.0, scene_id: str | None = None
+) -> list[render_checks.Finding]:
+    """A ``dead_air`` failure for each recording scene of the drawn *plan* (*scene_id* alone for a scene preview)
+    holding a still picture with no narration over it past ``pace.DEAD_AIR_SECONDS``: ``pace.report`` on the plan the
+    video was drawn from, its narrations and cues as placed, timed in the MP4 (*offset*: where it starts in the plan).
+    Never raises: a plan it cannot read has none."""
+    from app.services.video_studio import pace
+
+    try:
+        takes = getattr(getattr(media, "plan", None), "takes", None) or {}
+        report = pace.report(
+            plan.document,
+            takes,
+            dict(getattr(plan, "narration_spans", None) or {}),
+            spec,
+            dict(getattr(plan, "narration_cues", None) or {}),
+        )
+    except Exception as exc:  # a reading that cannot run is no finding
+        logger.info("Dead air not read on the drawn plan: %s", format_exception_message(exc))
+        return []
+    starts = {
+        str(scene.get("id") or ""): float(scene.get("start") or 0.0)
+        for scene in plan.document.get("scenes") or []
+        if isinstance(scene, dict)
+    }
+    found = []
+    for sid, words, data in report.dead_air():
+        if scene_id is not None and sid != scene_id:
+            continue
+        at = starts.get(sid, 0.0) + float(data.get("from") or 0.0) - offset
+        found.append(
+            render_checks.Finding(
+                render_checks.DEAD_AIR,
+                max(0.0, at),
+                max(0.0, at + float(data.get("seconds") or 0.0)),
+                sid,
+                f"Scene {sid}: {words}.",
+                render_checks.FAIL,
+                dict(data),
+            )
+        )
+    return found
 
 
 async def _loop_point(bed: music_tracks.Bed, source_path: str | None) -> tuple[float, float, float] | None:
@@ -4673,6 +4723,7 @@ async def _run_render(
                 else None,
                 # A whole render retakes a narration that said another scene's sentence once, before it fails on it.
                 remix=remix if times is None and spliced_from is None else None,
+                spec=spec,
             )
         # The frame of each brightness dip at its darkest and of each double image at its strongest blend,
         # stored with its finding (``_store_proofs``).
