@@ -153,7 +153,8 @@ def test_a_workers_ai_result_envelope_is_unwrapped():
     assert decision.confidence == 0.85
 
 
-def test_a_missing_confidence_falls_back_to_the_label_probability():
+def test_a_missing_confidence_is_the_normalised_margin_of_the_distribution():
+    """(p_max - 1/K) / (1 - 1/K): with two labels, 0.7 is a 0.4 margin over a coin toss."""
     payload = {
         "answers": {
             "label": {
@@ -164,7 +165,7 @@ def test_a_missing_confidence_falls_back_to_the_label_probability():
         }
     }
     decision = parse_choice_response(DECISIONS_SYSTEM_ONE, payload, _CHOICES)
-    assert decision.confidence == 0.7
+    assert decision.confidence == pytest.approx(0.4)
 
 
 def test_probabilities_keep_only_declared_labels_with_unit_values():
@@ -184,7 +185,7 @@ def test_probabilities_keep_only_declared_labels_with_unit_values():
     }
     decision = parse_choice_response(DECISIONS_SYSTEM_ONE, payload, _CHOICES)
     assert decision.probabilities == {"noise": 0.6}
-    assert decision.confidence == 0.6
+    assert decision.confidence == pytest.approx(0.2)
 
 
 @pytest.mark.parametrize(

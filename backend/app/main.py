@@ -80,6 +80,7 @@ from app.api.v1 import (
     dashboard_public,
     dashboard_widget_packs,
     datasets,
+    decision_model,
     decisions,
     desktop_login,
     email_signatures,
@@ -4535,6 +4536,9 @@ application.include_router(
     work_items.router, prefix="/api/v1/work-items", tags=["work-items"]
 )
 application.include_router(decisions.router, prefix="/api/v1/decisions", tags=["decisions"])
+application.include_router(
+    decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"]
+)
 application.include_router(
     shared_state.router, prefix="/api/v1/shared-state", tags=["shared-state"]
 )

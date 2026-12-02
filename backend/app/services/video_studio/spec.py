@@ -1236,7 +1236,9 @@ class TitleScene(_SceneBase):
     subtitle: str | None = Field(None, max_length=240)
     kicker: str | None = Field(None, max_length=80)
     duration: float = Field(4.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, three drifting layers of its tiles
+    #: around the words and a light crossing the card.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     align: Literal["center", "left"] = "center"
     show_logo: bool = True
 
@@ -1869,7 +1871,9 @@ class OutroScene(_SceneBase):
     #: A URL or handle shown under it (``filigran.io``).
     url: str | None = Field(None, max_length=120)
     duration: float = Field(5.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, three drifting layers of its tiles
+    #: around the words and a light crossing the card.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     show_logo: bool = True
 
 
