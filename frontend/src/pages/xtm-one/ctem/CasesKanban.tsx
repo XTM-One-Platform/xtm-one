@@ -25,6 +25,7 @@ import { kanbanColumns, kanbanDropRefusal, kanbanDropUpdate, type KanbanColumnsB
 import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseOwner, CaseStateChip } from "./cases-shared";
 import { caseWaitWho } from "./case-wait";
+import { CaseDemoBadge } from "./CasesDemoSwitch";
 
 const DRAG_TYPE = "application/x-ctem-case";
 
@@ -58,7 +59,14 @@ function KanbanCard({ c, by, now, ownerName, draggable }: { c: CtemCaseSummary; 
         to={`/ctem/cases/${c.id}`}
         className="flex min-w-0 flex-col gap-1.5 p-2.5 hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
-        <TruncatedText text={c.title} className="content-base font-medium" />
+        {c.demo ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <TruncatedText text={c.title} className="content-base font-medium" />
+            <CaseDemoBadge demo />
+          </span>
+        ) : (
+          <TruncatedText text={c.title} className="content-base font-medium" />
+        )}
         <span className="flex min-w-0 flex-wrap items-center gap-2 content-caption text-default-secondary">
           <CaseUrgencyChip severity={c.severity} priority={c.priority} />
           {by === "phase" && <CaseStateChip state={c.state} />}

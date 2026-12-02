@@ -1392,6 +1392,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "details_unavailable": unavailable,
         # The loop (#857): ids, enums, dates and references only, the same for every viewer.
         "trigger_path": case.trigger_path,
+        # A demo copy (#3475): listed only under the "Show demo cases" filter, outside the loop.
+        "demo": bool(getattr(case, "demo", False)),
         "severity": case.severity,
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,
@@ -1919,6 +1921,7 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    A demo case (#3475) is on the page when the caller listed it, never in the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
@@ -1928,6 +1931,9 @@ def list_for_viewer(
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
     counts: dict[str, int] = {}
     for row in rows:
+        # A demo copy (#3475) is listed under the filter but stays in no count.
+        if row.get("demo"):
+            continue
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     if state:
         rows = [r for r in rows if r["state"] == state]

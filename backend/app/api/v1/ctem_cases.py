@@ -164,6 +164,11 @@ def _with_history(running: dict[str, Any] | None, events: list[Any]) -> dict[str
     return {**running, "history": version_history.history_of(events)}
 
 
+def demo_hidden_from(case: Any, user: Any) -> bool:
+    """True when *case* is a demo copy (#3475) and *user* is not an administrator: answered as not found."""
+    return bool(getattr(case, "demo", False)) and not bool(getattr(user, "is_admin", False))
+
+
 async def visible_case(
     db: AsyncSession,
     case_id: uuid.UUID,
@@ -241,6 +246,7 @@ async def list_ctem_cases(
     signal_type: list[str] | None = Query(default=None, max_length=len(TRIGGER_PATHS) + 1),
     limit: int = Query(default=50, ge=1, le=store.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
+    include_demo: bool = Query(default=False),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -252,9 +258,12 @@ async def list_ctem_cases(
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
     those trigger paths; ``none`` keeps the cases with no such signal (split, legacy; #2556).
-    The ``Server-Timing`` header names the time of each phase (#1986).
+    ``include_demo`` adds the demo copies (#3475), hidden from the list, the board and the counts
+    otherwise; administrators only, ignored for anyone else. The ``Server-Timing`` header names
+    the time of each phase (#1986).
     """
     _require_xtm_one()
+    include_demo = include_demo and bool(getattr(user, "is_admin", False))
     signal_types = _signal_type_filter(signal_type)
     phases = view_of.start_timing()
     vertical = normalize_vertical(vertical or getattr(user, "ctem_vertical", None))
@@ -277,7 +286,7 @@ async def list_ctem_cases(
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
     async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
+        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical, include_demo=include_demo)
     view = await list_view(db, str(user.id), vertical)
     # A case deleted between the case read and the view read is gone, never hidden (#2113).
     async with view_of.timed("gone"):
@@ -405,7 +414,7 @@ async def bulk_update_ctem_cases(
     failed: list[dict[str, str]] = []
     for case_id in dict.fromkeys(body.case_ids):
         shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-        if shown is None:
+        if shown is None or demo_hidden_from(shown[0][0], user):
             failed.append({"id": str(case_id), "reason": "Case not found"})
             continue
         (case, rows, _), _ = shown
@@ -479,7 +488,7 @@ async def merge_ctem_cases(
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     for case_id in [body.target_id, *body.case_ids]:
         found = await visible_case(db, case_id, str(user.id), vertical)
-        if found is None:
+        if found is None or demo_hidden_from(found[0][0], user):
             raise HTTPException(status_code=404, detail="Case not found")
         await require_acts_on(db, user, found[0][1], vertical)
     try:
@@ -848,7 +857,8 @@ async def get_ctem_case(
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     async with view_of.timed("case"):
         shown = await visible_case(db, case_id, str(user.id), vertical, read_only=True)
-    if shown is None:
+    # A demo copy is read by administrators alone, as it is listed to them alone (#3475).
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, _, events), rendered = shown
     async with view_of.timed("details"):
@@ -975,6 +985,38 @@ async def delete_ctem_case(
     return await _delete(db, admin, cases, reason, dry_run)
 
 
+class CaseClone(BaseModel):
+    """A demo copy of a case (#3475): ``demo`` must be true (the only copy there is), ``title`` optional."""
+
+    demo: bool = True
+    title: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/{case_id}/clone")
+async def clone_ctem_case(
+    case_id: uuid.UUID,
+    body: CaseClone,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Copy one case into a demo case, administrators only (#3475); the source is not changed."""
+    _require_xtm_one()
+    from app.services import ctem_case_demo
+
+    if not body.demo:
+        raise HTTPException(status_code=422, detail="Only a demo copy exists: demo must be true")
+    found = await store.get_case(db, case_id, organization_id=await _organization_id(db))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    try:
+        clone = await ctem_case_demo.clone_case(db, found[0], actor=str(admin.id), title=body.title)
+    except ctem_case_demo.CloneBusyError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await db.commit()
+    return {"id": str(clone.id), "source_id": str(case_id), "demo": True, "state": clone.state, "title": clone.title}
+
+
 @router.patch("/{case_id}")
 async def update_ctem_case(
     case_id: uuid.UUID,
@@ -986,7 +1028,8 @@ async def update_ctem_case(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    # A demo copy is written by administrators alone, as it is read by them alone (#3475).
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
@@ -1016,7 +1059,7 @@ async def record_ctem_case_validation(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
@@ -1064,7 +1107,7 @@ async def relink_ctem_case_ticket(
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None:
+    if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)

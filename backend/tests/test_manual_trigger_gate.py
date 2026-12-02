@@ -432,6 +432,12 @@ _ROLE_GATES = {
     # delete_ctem_cases is for an administrator only, as DELETE /ctem-cases/{id}
     # and POST /ctem-cases/bulk-delete (#1723): a permission gate on the role.
     ("services/builtin_tools/ctem_cases.py", "_delete"): 1,
+    # clone_ctem_case is for an administrator only, as POST /ctem-cases/{id}/clone (#3475).
+    ("services/builtin_tools/ctem_cases.py", "_clone"): 1,
+    # A demo case is read and written through the tools by an administrator only, as on the API (#3475).
+    ("services/builtin_tools/ctem_cases.py", "_shown"): 1,
+    # get_ctem_case answers a demo case to an administrator only, as GET /ctem-cases/{id} (#3475).
+    ("services/builtin_tools/ctem_read.py", "_get"): 1,
     # The CTEM admin tools (purge, purge job, run a pass, evaluate, signal counts)
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.

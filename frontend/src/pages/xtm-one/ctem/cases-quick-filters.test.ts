@@ -92,6 +92,13 @@ describe("cases quick filters (#1503)", () => {
     expect(caseQuickFilterCount("critical_high", CASES, "open", ["critical_high"], NOW, "me")).toBe(2);
   });
 
+  it("counts no demo copy on any chip, even when the list shows it (#3475, UX round 1 B2 on #3477)", () => {
+    const withDemo = [...CASES, { ...kase({ id: "demo", state: "analyzing", priority: "critical", owner_user_id: "me" }), demo: true }];
+    for (const chip of ["open", "all", "mine", "critical_high"] as const) {
+      expect(caseQuickFilterCount(chip, withDemo, "open", [], NOW, "me")).toBe(caseQuickFilterCount(chip, CASES, "open", [], NOW, "me"));
+    }
+  });
+
   it("labels the open and closed scopes as the cases they hold, never the verb buttons use", () => {
     const catalogs = { en, es, fr, ja } as Record<string, Record<string, string>>;
     for (const scope of ["open", "closed"] as const) {

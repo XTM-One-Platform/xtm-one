@@ -45,6 +45,8 @@ MERGED_INTO_KEY = "merged_into"
 CASE_GONE = "case_gone"
 #: The error of a run skipped because its case is no longer open (#2320).
 CASE_NOT_OPEN = "case_not_open"
+#: The error of a run skipped because its case is a demo copy (#3475).
+CASE_DEMO = "case_demo"
 #: The trigger context key listing the events :func:`events_start` dropped or followed (#3336).
 DROPPED_KEY = "ctem_cases_dropped"
 
@@ -74,7 +76,16 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
     """The start verdict of a run about *case_id* (module docstring)."""
     from app.services import ctem_cases_store as store
 
-    state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalar_one_or_none()
+    found = (await db.execute(select(CtemCase.state, CtemCase.demo).where(CtemCase.id == case_id))).one_or_none()
+    state = found[0] if found is not None else None
+    if found is not None and found[1]:
+        # A demo case is outside the loop (#3475): a run that reached it anyway does nothing.
+        return CaseStart(
+            proceed=False,
+            context={},
+            summary=f"Skipped: case {case_id} is a demo case (outside the loop); no model call.",
+            error=CASE_DEMO,
+        )
     if state is not None:
         if state in OPEN_STATES:
             return CaseStart(proceed=True, context={})
@@ -126,10 +137,10 @@ def event_case(event: dict[str, Any]) -> uuid.UUID | None:
         return None
 
 
-async def _live_case_ids(db: AsyncSession, case_ids: set[uuid.UUID]) -> set[uuid.UUID]:
-    """Which of *case_ids* still exist, in one read."""
-    rows = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(case_ids)))
-    return set(rows.scalars().all())
+async def _live_case_ids(db: AsyncSession, case_ids: set[uuid.UUID]) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Which of *case_ids* still exist, and which of those are demo cases (#3475), in one read."""
+    rows = (await db.execute(select(CtemCase.id, CtemCase.demo).where(CtemCase.id.in_(case_ids)))).all()
+    return {row[0] for row in rows}, {row[0] for row in rows if row[1]}
 
 
 async def events_start(db: AsyncSession, events: list[dict[str, Any]]) -> EventsStart:
@@ -147,14 +158,17 @@ async def events_start(db: AsyncSession, events: list[dict[str, Any]]) -> Events
     case_ids = {case_id for event in events if (case_id := event_case(event)) is not None}
     if not case_ids:
         return EventsStart(events=list(events), notes=[], changed=False)
-    live = await _live_case_ids(db, case_ids)
-    if live == case_ids:
+    live, demo = await _live_case_ids(db, case_ids)
+    if live == case_ids and not demo:
         return EventsStart(events=list(events), notes=[], changed=False)
     listed = {str(case_id) for case_id in live}
     kept: list[dict[str, Any]] = []
     notes: list[str] = []
     for event in events:
         case_id = event_case(event)
+        if case_id is not None and case_id in demo:
+            notes.append(f"case {case_id} dropped: a demo case, outside the loop (#3475)")
+            continue
         if case_id is None or case_id in live:
             kept.append(event)
             continue
@@ -173,6 +187,7 @@ async def events_start(db: AsyncSession, events: list[dict[str, Any]]) -> Events
 
 
 __all__ = [
+    "CASE_DEMO",
     "CASE_GONE",
     "CASE_NOT_OPEN",
     "CHECKED_EVENTS",
