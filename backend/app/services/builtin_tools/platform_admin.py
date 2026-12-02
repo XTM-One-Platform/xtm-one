@@ -57,6 +57,7 @@ from ._shared import logger
 GET_PLATFORM_AI_SETTINGS = "get_platform_ai_settings"
 UPDATE_PLATFORM_AI_SETTINGS = "update_platform_ai_settings"
 PURGE_PLATFORM_STORAGE = "purge_platform_storage"
+GET_PLATFORM_STORAGE_REPORT = "get_platform_storage_report"
 LIST_OAUTH_DEFAULTS = "list_oauth_defaults"
 UPSERT_OAUTH_DEFAULT = "upsert_oauth_default"
 DELETE_OAUTH_DEFAULT = "delete_oauth_default"
@@ -639,6 +640,26 @@ def build_platform_admin_tools(
             logger.error("purge_platform_storage failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the platform storage could not be purged right now; what was deleted before the error stays deleted."
 
+    async def _storage_report(**args: Any) -> str:
+        from app.services import storage_report
+
+        run_id = str(args.get("run_id") or "").strip()
+        try:
+            async with database.async_session() as db:
+                if await _admin(db, user_id) is None:
+                    return _FORBIDDEN
+            if run_id:
+                found = await storage_report.read(run_id)
+                if found is None:
+                    return (
+                        f"Error: no storage report {run_id} (unknown, or older than a day): start one without run_id."
+                    )
+                return json.dumps(found, ensure_ascii=False, default=str)
+            return json.dumps(await storage_report.start(prefix=str(args.get("prefix") or "")), ensure_ascii=False)
+        except Exception as exc:
+            logger.error("get_platform_storage_report failed: %s", format_exception_message(exc), exc_info=True)
+            return "Error: the storage report could not be read right now."
+
     async def _list_oauth_defaults(**_args: Any) -> str:
         from app.api.v1.settings import list_oauth_defaults
 
@@ -799,6 +820,24 @@ def build_platform_admin_tools(
         ),
         ToolDefinition(
             source="builtin:platform_insights",
+            name=GET_PLATFORM_STORAGE_REPORT,
+            description=(
+                "What fills the object store: bytes and objects per category (file:SOURCE, "
+                "tombstone:SOURCE, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
+                "unattributed prefixes and objects. No run_id: starts a report, answers its run_id; with run_id: "
+                "its state until done (kept one day). Reads only. Admins only."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "A started report."},
+                    "prefix": {"type": "string", "description": "Only the objects under it."},
+                },
+                "additionalProperties": False,
+            },
+        ),
+        ToolDefinition(
+            source="builtin:platform_insights",
             name=LIST_OAUTH_DEFAULTS,
             description=(
                 "List the admin OAuth defaults (Settings > Integrations > OAuth Defaults): per provider, whether a client id, a "
@@ -853,6 +892,7 @@ def build_platform_admin_tools(
         GET_PLATFORM_AI_SETTINGS: _get,
         UPDATE_PLATFORM_AI_SETTINGS: _update,
         PURGE_PLATFORM_STORAGE: _purge,
+        GET_PLATFORM_STORAGE_REPORT: _storage_report,
         LIST_OAUTH_DEFAULTS: _list_oauth_defaults,
         UPSERT_OAUTH_DEFAULT: _upsert_oauth_default,
         DELETE_OAUTH_DEFAULT: _delete_oauth_default,
