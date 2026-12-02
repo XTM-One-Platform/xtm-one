@@ -2355,6 +2355,10 @@ async def create_work_item(
 
         written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # A CTEM decision records the fixed version of its case it is filed for (#3484).
+        from app.services.ctem_decision_retarget import with_filed_for_version
+
+        payload = await with_filed_for_version(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262).
         structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
         ask_warnings += composed_warnings
@@ -5458,31 +5462,6 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
-        from app.services import ctem_case_demo
-
-        demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
-        if demo_case is not None:
-            # A gate on a demo case (#3475): the answer is recorded on the case history and the
-            # item ends done; no owner run is dispatched, no ticket, no event, no loop step.
-            ctem_case_demo.record_demo_answer(
-                db, demo_case, correlation_key=item.correlation_key or "", said=said, by=answered_by or "", now=now
-            )
-            previous_status = item.status
-            item.status = "done"
-            item.completed_at = now
-            item.result = ctem_case_demo.DEMO_ANSWER_RESULT.format(case_id=demo_case.id)
-            item.claimed_by_agent_id = None
-            item.claimed_by_run_id = None
-            item.claimed_at = None
-            item.blocked_on = None
-            item.blocked_on_refs = None
-            item.blocked_reason = None
-            item.needs_human = None
-            item.ask = None
-            item.last_activity_at = now
-            await db.commit()
-            await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
-            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
         from app.services import ctem_decision_groups
 
