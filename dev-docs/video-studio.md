@@ -3488,6 +3488,15 @@ not prompted):
   it as footage, never an idle pause compressed or cut. Both arguments are
   kept with the take's script (`take_script.RECORDING_PARAMS`), so a
   re-record keeps the pacing.
+- **Application notices (issue #3390).** `DashboardNotice` carries
+  `data-notice-variant` on its root. Each step of a take logs the warning and
+  error notices it left visible (`notices` `[{variant, x, y, w, h}]`,
+  `app_notices.NOTICES_JS`); a recording scene showing one is a blocking
+  `app_notice` finding at save and at preview (`app_notices.notice_stretches`,
+  quality report version 74), naming the step, its time in the scene and the
+  box. A browser profile's `hide_app_notices` option (`browser_options`,
+  `save_browser_profile(hide_app_notices=true)`) adds those selectors to every
+  take's `hide` stylesheet (`app_notices.with_notices_hidden`).
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or

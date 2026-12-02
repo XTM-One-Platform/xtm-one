@@ -1135,6 +1135,7 @@ def build_video_studio_tools(
         color_scheme: str | None = None,
         locale: str | None = None,
         timezone: str | None = None,
+        hide_app_notices: bool | None = None,
         keepalive_minutes: int | None = None,
         description: str | None = None,
         sign_in_timeout_seconds: int | None = None,
@@ -1169,6 +1170,10 @@ def build_video_studio_tools(
             options = {
                 k: v for k, v in (("color_scheme", color_scheme), ("locale", locale), ("timezone", timezone)) if v
             }
+            if hide_app_notices is not None:
+                # Kept with the profile's other options; false clears it (``app_notices.HIDE_OPTION``, #3390).
+                kept = {k: v for k, v in dict(profile.browser_options or {}).items() if v} if profile else {}
+                options = {**kept, **options, "hide_app_notices": "true" if hide_app_notices else ""}
             try:
                 fields = clean_fields(
                     name=name or (profile.name if profile else ""),
@@ -5873,6 +5878,10 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "locale": {"type": "string"},
                     "timezone": {"type": "string"},
+                    "hide_app_notices": {
+                        "type": "boolean",
+                        "description": "Hide the app's warning and error notices in every take.",
+                    },
                     "keepalive_minutes": {
                         "type": "integer",
                         "description": (

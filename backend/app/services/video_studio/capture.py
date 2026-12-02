@@ -1652,6 +1652,20 @@ class _Recorder:
             and (hidden := await self.hidden()) is not None
         ):
             self.events[-1]["hidden"] = hidden
+        if self.events and self.events[-1].get("step") == index and (notices := await self.notices()) is not None:
+            self.events[-1]["notices"] = notices
+
+    async def notices(self) -> list[dict] | None:
+        """The application's warning and error notices left visible once a step played (``app_notices``, #3390):
+        ``[{variant, x, y, w, h}]``; ``None`` when none shows or the page did not answer (navigating)."""
+        from app.services.video_studio.app_notices import NOTICES_JS, notices_record
+
+        try:
+            read = await self.page.evaluate(NOTICES_JS)
+        except Exception as exc:  # navigating: read again at the next step
+            logger.debug("Notices not read: %s", format_exception_message(exc))
+            return None
+        return notices_record(read)
 
     async def hidden(self) -> dict | None:
         """How many elements the take's ``hide`` selectors match on the page once a step played (the stylesheet of
@@ -2694,6 +2708,11 @@ async def record_take(
         (script.viewport.width, script.viewport.height), float(script.pixel_ratio), script.browser_zoom or 100
     )
     options = profile.options if profile else {}
+    from app.services.video_studio import app_notices
+
+    if app_notices.hides_notices(options):
+        # The profile hides the application's warning and error notices in every take it records (#3390).
+        script = app_notices.with_notices_hidden(script)
     notes: list[str] = []
     signed_in: bool | None = None
     captured: dict = {}

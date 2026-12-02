@@ -168,7 +168,7 @@ def clean_browser_options(value: dict | None) -> dict | None:
         return None
     if not isinstance(value, dict):
         raise ProfileError("browser_options is an object.")
-    allowed = {"color_scheme", "locale", "timezone"}
+    allowed = {"color_scheme", "locale", "timezone", "hide_app_notices"}
     unknown = set(value) - allowed
     if unknown:
         raise ProfileError(f"browser_options accepts {', '.join(sorted(allowed))}.")

@@ -226,8 +226,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
 #: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
 #: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
-#: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390.
-QUALITY_REPORT_VERSION = 73
+#: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390. 74: a recording scene showing the
+#: application's warning or error notice, ``app_notice``, blocking, issue #3390.
+QUALITY_REPORT_VERSION = 74
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -317,6 +318,7 @@ FindingKind = Literal[
     "narration_sync",
     "dead_air",
     "stalled_scroll",
+    "app_notice",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -2071,6 +2073,24 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
                 "already scrolled, or record at fps 60",
                 insert=insert,
                 data={"scrolls": stalled[:12]},
+            )
+        # The application's own warning or error notice on screen: blocking at save and at preview, the step, its
+        # time in the scene and the notice's box named (#3390, slice 3).
+        from app.services.video_studio.app_notices import notice_stretches, notice_words
+
+        shown_notices = notice_stretches(take.events, float(getattr(take, "duration", 0) or 0) or None)
+        if noticed := _shown_stretches(spec, scene_id, take, insert, shown_notices):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            add(
+                scene_id,
+                "app_notice",
+                "dense",
+                f"take {take_id[:8]} shows the application's own notice on {where}: "
+                f"{notice_words(noticed[:6], offset)}. Fix: record it again on a browser profile with "
+                "hide_app_notices, hide the notice's selector, or trim the scene past it",
+                insert=insert,
+                data={"notices": noticed[:12]},
             )
         # An animation it captured under 20 fps: said once, on the first scene showing that stretch.
         if take_id not in capture_said and (lows := _shown_lows(spec, scene_id, take, insert)):
