@@ -285,11 +285,6 @@ export default function EvaluationTrainingJob() {
         }
         actions={
           <>
-            {canStart && (
-              <Button size="sm" className="gap-1.5" onClick={onStart} disabled={start.isPending}>
-                <Icon name="play" size={16} aria-hidden /> {job.status === "draft" ? t_i18n("Start") : t_i18n("Restart")}
-              </Button>
-            )}
             {live && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={onCancel} disabled={cancel.isPending || !!job.cancel_requested_at}>
                 <Icon name="circle-stop" size={16} aria-hidden /> {job.cancel_requested_at ? t_i18n("Stopping") : t_i18n("Stop")}
@@ -309,6 +304,11 @@ export default function EvaluationTrainingJob() {
             {!live && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={onDelete} disabled={remove.isPending}>
                 <Icon name="trash-2" size={16} aria-hidden /> {t_i18n("Delete")}
+              </Button>
+            )}
+            {canStart && (
+              <Button size="sm" className="gap-1.5" onClick={onStart} disabled={start.isPending}>
+                <Icon name="play" size={16} aria-hidden /> {job.status === "draft" ? t_i18n("Start") : t_i18n("Restart")}
               </Button>
             )}
           </>
