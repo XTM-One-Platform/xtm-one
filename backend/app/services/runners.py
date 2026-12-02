@@ -29,10 +29,11 @@ resolver from here, so the dependency only ever points one way.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import case, select
 
@@ -457,7 +458,9 @@ MAX_INLINE_BYTES_KEY = "max_inline_bytes"
 INLINE_TEXT_LIMIT_KEY = "inline_text_limit"
 
 
-def delivery_payload(runner: Runner | None, kind: str, payload: dict | None) -> dict:
+def delivery_payload(
+    runner: Runner | None, kind: str, payload: dict | None, *, user_id: Any = None
+) -> dict:
     """The payload a runner receives: what was asked, plus what the server decides.
 
     * A file command on a restricted runner with an allowed-paths list carries
@@ -487,10 +490,15 @@ def delivery_payload(runner: Runner | None, kind: str, payload: dict | None) -> 
       every non-empty file result refused at upload); the security audit
       reports it.
 
+    * ``browser_control`` names the runner's browser profile of the person the
+      command acts for (*user_id*, :func:`with_browser_profile`).
+
     Applied when the command is delivered, so a held command approved later
     carries the runner's allowed paths as they are then.
     """
     out = dict(payload or {})
+    if kind == "browser_control" and runner is not None:
+        return with_browser_profile(out, runner.id, user_id)
     if kind not in FILE_COMMAND_KINDS:
         return out
     out.pop(ALLOWED_ROOTS_KEY, None)
@@ -519,6 +527,27 @@ def delivery_payload(runner: Runner | None, kind: str, payload: dict | None) -> 
             if inline > requested:
                 out[MAX_INLINE_BYTES_KEY] = inline
         out["max_bytes"] = requested
+    return out
+
+
+#: The payload key naming the profile of the runner's own browser a
+#: ``browser_control`` command uses (:func:`with_browser_profile`).
+BROWSER_PROFILE_KEY = "profile"
+
+
+def with_browser_profile(payload: dict, runner_id: Any, user_id: Any) -> dict:
+    """A ``browser_control`` payload naming the runner's browser profile of the person it acts for.
+
+    One profile per person and runner: an opaque digest of the runner and the
+    command's ``user_id`` (the chatting user, a run's execution identity), or
+    of the runner alone for a command that acts for nobody (a Platform Health
+    run). Another person's agents never drive a person's sign-ins, and a
+    machine enrolled as another runner starts from new profiles. A value
+    already in the payload is replaced, never trusted.
+    """
+    out = dict(payload)
+    owner = f"{runner_id}:user:{user_id}" if user_id else f"{runner_id}:nobody"
+    out[BROWSER_PROFILE_KEY] = hashlib.sha256(owner.encode()).hexdigest()[:32]
     return out
 
 

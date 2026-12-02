@@ -9,7 +9,7 @@ gives you two things in one install:
   (`Ctrl+Alt+Space`).
 - **An assistant that can act on the machine you are sitting at.** From that
   chat, agents can run commands, read and edit files, capture a genuine
-  full-desktop screenshot, and drive a browser you are already logged into - on
+  full-desktop screenshot, and drive a browser - on
   *this* machine, within its permission model, with your approval inline in the
   chat, and with every command audited.
 
@@ -24,8 +24,8 @@ permission model, and both are what the `computer_use` agent tools target.
 Runners exist for the cases a headless browser cannot cover. When an auditor
 wants a screenshot with the real desktop, the OS clock, and the signed-in
 identity - not an AI-generated or headless render - a runner captures the true
-screen of a real session. The same channel lets an agent operate an
-authenticated browser or run a check directly on a workstation or server.
+screen of a real session. The same channel lets an agent operate a real
+browser or run a check directly on a workstation or server.
 
 Runners are **pull-based**: the app connects outbound to XTM One and pulls work.
 The platform never opens a port on your machine, and there is nothing inbound to
@@ -217,8 +217,8 @@ system tray (or menu bar) behind the XTM One icon. From there you can:
 - open the **connection panel**: the machine's name, the enrolled instance URL,
   the app version, and the host facts reported to the platform (OS build,
   available shells, installed browsers, monitors, timezone and locale)
-- change a few settings - automatic updates, launch-at-login, and the browser
-  CDP URL
+- change a few settings - automatic updates, launch-at-login, and whether
+  agents use a browser you started (and its CDP URL)
 - unenroll the machine locally
 
 The same actions are in the app's own menu, so you never have to find the tray
@@ -403,19 +403,45 @@ runners is online, it can:
 - perform **mouse and keyboard** actions
 - **run a shell command**, and keep a long one running in the background (see [Long commands in the background](#long-commands-in-the-background))
 - **read, write, and list files**
-- **control a browser** you already authenticated
+- **control a browser**: a Chrome or Edge window the runner opens, or one you started
 
-Browser control attaches to a browser you started with remote debugging, at
-the browser CDP URL of the app's settings (`http://127.0.0.1:9222` by
-default): start Chrome or Edge with `--remote-debugging-port=9222` and a
-profile of its own (`--user-data-dir=...`; recent versions ignore the port on
-your everyday profile), and sign in there once. The agent acts on one tab and
+The runner opens its own browser window, Chrome or Edge, on a profile of its
+own for each person whose agents use it, kept in its folder and readable by
+the machine's account only, never your everyday profile. Sign in there once
+when an agent needs a session: your profile keeps it, single sign-on sessions
+included, so your scheduled tasks and flows that follow find you signed in. On
+a runner shared with a group or managed by your company, another person's
+agents get a profile and a window of their own and never use what you signed
+in to; up to three people's windows stay open at once. The window says it is
+controlled by automated software. Other programs on the machine cannot drive
+it: the runner talks to it over a private channel, and the browser opens no
+debugging port. A window closes after 10 minutes in which no agent used it, no
+tab was opened, closed or moved to another page, and it was not in front on
+your screen; it also closes when you close it, when a fourth person needs a
+window, or when the runner stops, and it saves what you signed in to before it
+does. The next page an agent opens starts it again, still signed in.
+Unenrolling the machine, or enrolling it with a key for another scope,
+deletes these profiles.
+
+To have agents drive a browser you started yourself instead, turn on **Use a
+browser I started** in the app's settings and set its browser CDP URL
+(`http://127.0.0.1:9222` by default), then start Chrome or Edge with
+`--remote-debugging-port=9222` and a profile of its own (`--user-data-dir=...`;
+recent versions ignore the port on your everyday profile). Any program on the
+machine can drive a browser started that way while it runs, so prefer the
+runner's own. A desktop app connected before this setting existed switches to
+the runner's own browser when it updates: sign in once in the window it opens,
+and close the browser you used to start with a debugging port. A server runner
+(the headless flavor) connected before keeps using the browser you set it up
+with.
+
+The agent acts on one tab and
 keeps it from one command to the next: `list_tabs` shows the open tabs, the one
 the agent drives and the one you used last, and `select_tab` switches to
 another tab (the one you used last when no tab is named), for instance after
 you signed in in a new tab. Opening tabs or signing in in that browser does not
-break the connection; if it drops anyway, the next command reconnects to the
-same tab. When the browser cannot be reached because an administrator policy
+break the connection; if the connection to a browser you started drops anyway,
+the next command reconnects to the same tab. When the browser cannot be reached because an administrator policy
 turns its remote debugging off (`RemoteDebuggingAllowed`), the error says so.
 
 Typing into a page field brings the driven tab to the front and focuses the

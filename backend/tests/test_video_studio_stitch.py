@@ -141,13 +141,43 @@ def test_every_edge_fades_over_ten_milliseconds(tmp_path):
 
 def test_two_narrations_never_overlap_they_are_refused(tmp_path):
     first, _second, a, b = _two_segments(tmp_path)
-    overlap_start = 0.30 + len(first) / RATE - 0.08
-    with pytest.raises(stitch.StitchError, match="80 ms before scene s1's ends"):
+    overlap_start = 0.30 + len(first) / RATE - 1.0
+    out = tmp_path / "stem.wav"
+    with pytest.raises(stitch.StitchError, match="1000 ms before scene s1's ends"):
         stitch.stitch(
             [stitch.Segment("s1", a, 0.30), stitch.Segment("s2", b, overlap_start)],
             duration=4.0,
-            out_path=str(tmp_path / "stem.wav"),
+            out_path=str(out),
         )
+    # Refused at the lay-out, before a sample of the stem is written.
+    assert not out.exists()
+
+
+def test_an_overlap_of_100_ms_or_less_is_absorbed_the_later_narration_waits(tmp_path):
+    first, _second, a, b = _two_segments(tmp_path)
+    planned = 0.30 + len(first) / RATE - 0.05
+    stem = stitch.stitch(
+        [stitch.Segment("s1", a, 0.30), stitch.Segment("s2", b, planned)],
+        duration=4.0,
+        out_path=str(tmp_path / "stem.wav"),
+    )
+    s1, s2 = stem.placements
+    assert s2.first == s1.end
+    assert [(x.previous, x.scene_id) for x in stem.absorbed] == [("s1", "s2")]
+    assert stem.absorbed[0].seconds == pytest.approx(0.05, abs=1e-3)
+    assert "50 ms later than planned" in stem.absorbed[0].sentence()
+
+
+def test_the_lay_out_is_known_before_any_audio_is_read():
+    firsts, absorbed = stitch.lay_out([("a", 0.0, RATE), ("b", 0.95, RATE), ("c", 3.0, RATE)])
+    assert firsts == {"a": 0, "b": RATE, "c": 3 * RATE}
+    assert [(x.previous, x.scene_id, x.seconds) for x in absorbed] == [("a", "b", 0.05)]
+    with pytest.raises(stitch.StitchError, match=r"Scene b's narration starts at 0\.500 s, 500 ms before scene a's"):
+        stitch.lay_out([("a", 0.0, RATE), ("b", 0.5, RATE)])
+    # Exactly at the bound is absorbed; just past it is refused.
+    assert stitch.lay_out([("a", 0.0, RATE), ("b", 0.9, RATE)])[1][0].seconds == pytest.approx(0.1)
+    with pytest.raises(stitch.StitchError):
+        stitch.lay_out([("a", 0.0, RATE), ("b", 0.899, RATE)])
 
 
 def test_the_stem_is_a_float_wav_with_its_sizes_written(tmp_path):

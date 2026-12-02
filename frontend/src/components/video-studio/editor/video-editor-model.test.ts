@@ -29,7 +29,7 @@ import {
 } from "../video-format.ts";
 import {
   adoptDismissalSignatures,
-  bedStep,
+  followStep,
   blankScene,
   canDismiss,
   coverRect,
@@ -47,7 +47,7 @@ import {
   historyRedo,
   historyUndo,
   holdMedia,
-  holdsForBed,
+  mediaHolds,
   insertPlane,
   isDismissPending,
   mapTime,
@@ -448,24 +448,42 @@ test("the preview plays each spoken narration from its own start, one at a time"
   assert.equal(spokenOffsets(lines, 6.1).get("b"), 0);
 });
 
-test("the preview leaves a music bed that cannot play yet to load, then joins it at the playhead", () => {
-  // Still being prepared (the first request makes the bed): no seek, no play, so its load is never restarted.
-  assert.deepEqual(bedStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4), { seek: false, play: false });
-  // A seek under way reports its target while the clock runs on: never asked again.
-  assert.deepEqual(bedStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6), { seek: false, play: false });
-  // Able to play, behind the video: moved to the playhead and played.
-  assert.deepEqual(bedStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2), { seek: true, play: true });
-  // Playing in sync: left alone.
-  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2), { seek: false, play: false });
+test("a sound follows the playhead by its speed and is moved only past a large gap", () => {
+  // Still being prepared: no seek, no play, so its load is never restarted.
+  assert.deepEqual(followStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4, 1), { seek: false, rate: 1, play: false });
+  // A seek under way: never asked again.
+  assert.equal(followStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6, 1).seek, false);
+  // Behind by a little: played faster, never seeked (a seek drops sound and stalls the element).
+  const behind = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.9 }, 2, 1);
+  assert.equal(behind.seek, false);
+  assert.ok(behind.rate > 1 && behind.rate <= 1.2);
+  // Ahead by a little at 2x: played slower than 2x, within the catch-up band.
+  const ahead = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.3 }, 2, 2);
+  assert.ok(ahead.rate < 2 && ahead.rate >= 1.6);
+  // A seek of the playhead: moved, and played.
+  assert.deepEqual(followStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2, 1), { seek: true, rate: 1, play: true });
+  // Paused a little behind (a hold, a restart): moved to the playhead before it plays, never left to catch up.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.1 }, 1.2, 1), { seek: true, rate: 1, play: true });
+  // Paused on the playhead: played from where it is.
+  assert.equal(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.19 }, 1.2, 1).seek, false);
 });
 
-test("pressing Play holds the start for a bed still loading, a few seconds at most", () => {
-  const loading = { readyState: 0, seeking: false, paused: true, currentTime: 0 };
-  assert.equal(holdsForBed(loading, 0), true);
-  assert.equal(holdsForBed(loading, 3999), true);
-  assert.equal(holdsForBed(loading, 4000), false);
-  assert.equal(holdsForBed({ ...loading, readyState: 3 }, 0), false);
-  assert.equal(holdsForBed(null, 0), false);
+test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {
+  const ranges = (...spans: [number, number][]) => ({ length: spans.length, start: (i: number) => spans[i][0], end: (i: number) => spans[i][1] });
+  const loading = { readyState: 1, error: null, duration: 60, currentTime: 0, buffered: ranges([0, 1]) };
+  assert.equal(mediaHolds(loading, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 2.5]) }, 0, 2), true);
+  // Two ranges that do not join hold nothing between them.
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 1], [1.5, 3]) }, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4 }, 0, 2), true);
+  // Its ready state answers for where it stands only: a seek target elsewhere, or a seek under way, needs its ranges.
+  assert.equal(mediaHolds({ ...loading, readyState: 4 }, 30, 32), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, seeking: true }, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, buffered: ranges([0, 1], [29.5, 33]) }, 30, 32), true);
+  // Past its end there is nothing to wait for; a failed one is said, never waited on.
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 60]) }, 59.5, 61.5), true);
+  assert.equal(mediaHolds({ ...loading, error: { code: 2 } }, 0, 2), true);
+  assert.equal(mediaHolds({ readyState: 0, error: null, duration: Number.NaN, currentTime: 0, buffered: null }, 0, 2), false);
 });
 
 test("a video's card offers the editor to who may change it and a view to a reader", () => {

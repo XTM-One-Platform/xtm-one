@@ -661,15 +661,21 @@ function nearestPainted(spans, t) {
   return null;
 }
 
-// A video at the source time `t`: playing at the time map's rate, a drift the eye would see corrected;
+// A video at the source time `t`: playing at the time map's rate, pulled in by its speed toward the host's
+// playhead (the one clock; a seek stalls the picture) and moved only past a gap no speed closes soon;
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
-    const r = clamp(rate * S.rate, 0.0625, 16);
+    const base = rate * S.rate;
+    const gap = video.seeking ? 0 : (t - video.currentTime) / base;
+    // Within a tenth of a second the video runs free: the host's playhead reads its clock off this video, so a
+    // pull there would only slow it down by the frame the playhead lags behind it.
+    const pull = Math.abs(gap) < 0.1 ? 0 : clamp(gap, -0.2, 0.2);
+    const r = clamp(base * (1 + pull), 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
-    if (Math.abs(video.currentTime - t) > 0.3) video.currentTime = t;
+    if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   } else {
@@ -2775,10 +2781,11 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
 }
 
 // The output time a scene's video shows: its source time taken back through the time map at the slope around the
-// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still.
+// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still,
+// and on a statement's backdrop video: its payload carries a time map but no output start or end of its own.
 function outputTime(source, now) {
   const sc = source.scene, video = source.video;
-  if (!sc) return null;
+  if (!sc || !Number.isFinite(sc.start) || !Number.isFinite(sc.end)) return null;
   const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
   const rate = mapRate(sc.time_map, x);
   if (!(rate > 0)) return null;
@@ -3226,10 +3233,25 @@ window.__xtm = {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
         const t = outputTime(source, S.T);
-        if (t !== null) return t;
+        if (Number.isFinite(t)) return t;
       }
     }
     return null;
+  },
+  // Playing: whether a video the screen shows cannot show its frame yet (a seek, or no data at its position):
+  // the host holds its clock and its sounds meanwhile, so the picture is never left behind them.
+  pictureWaits() {
+    if (!S.media || !S.playing) return false;
+    for (const i of S.active || []) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        if (!source.scene || !source.active || source.covers.length) continue;
+        // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
+        if (source.video.error) continue;
+        if (source.video.seeking || source.video.readyState < 3) return true;
+      }
+    }
+    return false;
   },
   // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
   // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.

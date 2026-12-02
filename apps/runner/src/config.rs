@@ -49,9 +49,17 @@ pub struct RunnerConfig {
     /// Long-poll hold time the server told us to use (seconds).
     #[serde(default = "default_long_poll")]
     pub long_poll_timeout_seconds: u64,
-    /// CDP endpoint for real-browser control (feature = "browser").
+    /// CDP endpoint of a browser the person started, driven only when the
+    /// runner attaches ([`RunnerConfig::attaches_browser`], feature = "browser").
     #[serde(default = "default_cdp_url")]
     pub cdp_url: String,
+    /// Drive the browser the person started at `cdp_url` instead of the one
+    /// the runner launches on a profile of its own
+    /// (`capabilities::managed_browser`). Read it through
+    /// [`RunnerConfig::attaches_browser`]: `None` is a config written before
+    /// this field, which attached to `cdp_url` whatever it held.
+    #[serde(default)]
+    pub attach_browser: Option<bool>,
     /// Whether the runner may apply signature-verified self-updates on its own.
     /// Default true: a fleet of thousands stays current without operator touch.
     /// Set false (edit config.json) to only LOG that a newer build exists and
@@ -74,6 +82,17 @@ pub struct RunnerConfig {
     pub launch_at_login: Option<bool>,
 }
 
+/// The browsers `browser_control` may drive ([`RunnerConfig::browser_target`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserTarget {
+    /// The folder holding the profiles of the runner's own browser, one per
+    /// person, each kept across launches.
+    pub profiles_dir: PathBuf,
+    /// The DevTools URL of a browser the person started, driven for every
+    /// command; `None`: the runner's own browser.
+    pub attach_url: Option<String>,
+}
+
 fn default_heartbeat() -> u64 {
     30
 }
@@ -90,6 +109,32 @@ fn default_auto_update() -> bool {
     true
 }
 
+/// Whether the runner's own browser opens a window a person can sign in to: a
+/// desktop build with a browser to launch, a display, and not run as root
+/// (where it refuses to launch).
+#[cfg(feature = "browser")]
+fn own_browser_shows() -> bool {
+    cfg!(feature = "desktop")
+        && has_display()
+        && !crate::capabilities::managed_browser::runs_as_root()
+        && crate::capabilities::managed_browser::can_launch()
+}
+
+/// Linux: a graphical session to open a window on (`DISPLAY` or
+/// `WAYLAND_DISPLAY`); macOS and Windows always have one.
+#[cfg(feature = "browser")]
+fn has_display() -> bool {
+    !cfg!(target_os = "linux")
+        || ["DISPLAY", "WAYLAND_DISPLAY"]
+            .iter()
+            .any(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()))
+}
+
+#[cfg(not(feature = "browser"))]
+fn own_browser_shows() -> bool {
+    false
+}
+
 impl RunnerConfig {
     /// The directory holding the config file (created on demand).
     pub fn config_dir() -> Result<PathBuf> {
@@ -100,6 +145,61 @@ impl RunnerConfig {
 
     fn config_path() -> Result<PathBuf> {
         Ok(Self::config_dir()?.join("config.json"))
+    }
+
+    /// The browser `browser_control` drives: the runner's own, launched on a
+    /// profile under the per-user local data directory (`%LOCALAPPDATA%` on
+    /// Windows), or the one the person started at `cdp_url`.
+    pub fn browser_target(&self) -> Result<BrowserTarget> {
+        Ok(BrowserTarget {
+            profiles_dir: Self::browser_profiles_dir()?,
+            attach_url: self.attaches_browser().then(|| self.cdp_url.clone()),
+        })
+    }
+
+    /// Whether `browser_control` drives the browser at `cdp_url` (a DevTools
+    /// port open) instead of the runner's own (none). Without the setting,
+    /// only where nobody could sign in to the runner's own browser.
+    pub fn attaches_browser(&self) -> bool {
+        self.attach_browser.unwrap_or_else(|| !own_browser_shows())
+    }
+
+    /// A config written before `attach_browser` existed gets the choice
+    /// [`Self::attaches_browser`] makes for it, once: written down, it no longer
+    /// follows the browsers installed or the environment of a later start.
+    /// Made where commands are served (`daemon::serve`), never by a command
+    /// such as `status` run from a shell with another environment. Answers
+    /// whether it changed.
+    pub(crate) fn settle_browser_choice(&mut self) -> bool {
+        if self.attach_browser.is_some() {
+            return false;
+        }
+        self.attach_browser = Some(self.attaches_browser());
+        true
+    }
+
+    /// Where the runner's own browser keeps its profiles: `browser-profiles`
+    /// under the per-user local data folder (`%LOCALAPPDATA%` on Windows).
+    pub fn browser_profiles_dir() -> Result<PathBuf> {
+        let dirs = directories::ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
+            .context("could not resolve an OS local data directory")?;
+        Ok(dirs.data_local_dir().join("browser-profiles"))
+    }
+
+    /// Delete the profiles of the runner's own browser, with every sign-in in
+    /// them: an unenrolled machine keeps none for the next instance it joins.
+    pub fn delete_browser_profiles() {
+        let Ok(dir) = Self::browser_profiles_dir() else {
+            return;
+        };
+        if let Err(err) = std::fs::remove_dir_all(&dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    "could not delete the browser profiles at {}: {err}",
+                    dir.display()
+                );
+            }
+        }
     }
 
     /// Load the persisted config, or `None` if the runner is not yet enrolled.
@@ -199,4 +299,54 @@ pub(crate) fn restrict_permissions(path: &Path) {
 #[cfg(not(unix))]
 pub(crate) fn restrict_permissions(_path: &Path) {
     // Windows: the file inherits the user profile's ACL, which is per-user.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(extra: serde_json::Value) -> RunnerConfig {
+        let mut raw = serde_json::json!({
+            "server_url": "https://one.example",
+            "runner_id": "r1",
+            "platform": "linux",
+        });
+        raw.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(raw).unwrap()
+    }
+
+    #[test]
+    fn a_config_written_before_the_choice_attaches_only_where_nobody_could_sign_in() {
+        // A desktop build with a browser to launch moves to its own browser,
+        // with no DevTools port; elsewhere the install keeps its browser.
+        for extra in [
+            serde_json::json!({}),
+            serde_json::json!({"cdp_url": "http://127.0.0.1:9222"}),
+            serde_json::json!({"cdp_url": "http://chrome:9222"}),
+        ] {
+            assert_eq!(config(extra).attaches_browser(), !own_browser_shows());
+        }
+    }
+
+    #[test]
+    fn the_choice_of_a_config_written_before_it_is_settled_once() {
+        let mut legacy = config(serde_json::json!({}));
+        assert!(legacy.settle_browser_choice(), "written down");
+        assert_eq!(legacy.attach_browser, Some(!own_browser_shows()));
+        assert!(!legacy.settle_browser_choice(), "never recomputed");
+        let mut chosen = config(serde_json::json!({"attach_browser": true}));
+        assert!(!chosen.settle_browser_choice());
+        assert_eq!(chosen.attach_browser, Some(true));
+    }
+
+    #[test]
+    fn the_choice_once_made_wins_over_the_url() {
+        let choice = |attach: bool, url: &str| {
+            config(serde_json::json!({"attach_browser": attach, "cdp_url": url})).attaches_browser()
+        };
+        assert!(choice(true, "http://127.0.0.1:9222"));
+        assert!(!choice(false, "http://chrome:9222"));
+    }
 }

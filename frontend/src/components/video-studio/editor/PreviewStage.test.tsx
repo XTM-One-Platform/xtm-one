@@ -197,9 +197,11 @@ describe("PreviewStage across the editor's plans", () => {
       const { compositor, play } = mount(plan({ music: bed("1") }), playhead);
       await settle();
       const music = screen.getByTestId("video.editor.music") as HTMLAudioElement;
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
       // Cold cache: the bed has no data yet (readyState 0) when Play is pressed.
       play(plan({ music: bed("1") }));
       await settle();
+      step(16);
       expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
       expect(screen.getByTestId("video.editor.musicLoading").textContent).toContain("Loading the music");
       step(500);
@@ -208,7 +210,7 @@ describe("PreviewStage across the editor's plans", () => {
       // The bed is ready: the video and the music start together, from the first frame.
       Object.defineProperty(music, "readyState", { configurable: true, value: 4 });
       fireEvent.canPlay(music);
-      step(16);
+      step(250);
       expect(compositor.setPlaying).toHaveBeenCalledWith(true);
       expect(played).toHaveBeenCalled();
       expect(music.currentTime).toBe(0);
@@ -220,7 +222,7 @@ describe("PreviewStage across the editor's plans", () => {
     }
   });
 
-  it("starts without a bed that never gets ready, and says so when it fails", async () => {
+  it("never plays ahead of a bed still loading, however long it takes; only a bed that failed is left out, and said", async () => {
     let now = 0;
     const frames: FrameRequestCallback[] = [];
     vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -231,16 +233,127 @@ describe("PreviewStage across the editor's plans", () => {
     try {
       const { compositor, play } = mount(plan({ music: bed("1") }));
       await settle();
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
       play(plan({ music: bed("1") }));
       await settle();
-      // Past the hold, the video plays on its own; the bed would join once it can.
+      const step = (ms: number) =>
+        act(() => {
+          now += ms;
+          for (const callback of frames.splice(0)) callback(now);
+        });
+      // Thirty seconds of a bed that cannot play yet: nothing starts, the stage says what it waits for.
+      for (let i = 0; i < 120; i++) step(250);
+      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      expect(screen.getByTestId("video.editor.musicLoading")).toBeTruthy();
+      // It failed: the preview plays without it, and the stage says so.
+      fireEvent.error(screen.getByTestId("video.editor.music"));
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
+      expect(screen.getByTestId("video.editor.musicFailed").textContent).toContain("The music could not be loaded");
+      expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("stops while the picture's footage starves and goes on, from where it stopped, once it holds again", async () => {
+    let now = 0;
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue(undefined);
+    const step = (ms: number) =>
       act(() => {
-        now += 4001;
+        now += ms;
         for (const callback of frames.splice(0)) callback(now);
       });
-      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
-      fireEvent.error(screen.getByTestId("video.editor.music"));
-      expect(screen.getByTestId("video.editor.musicFailed").textContent).toContain("The music could not be loaded");
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan(), playhead);
+      let loadedTo = 1;
+      const holds = vi.fn((t: number, ahead: number) => t + ahead <= loadedTo);
+      (compositor as unknown as { holds: typeof holds }).holds = holds;
+      await settle();
+      const voice = screen.getByTestId("video.editor.voice");
+      Object.defineProperty(voice, "readyState", { configurable: true, value: 4 });
+      play(plan());
+      await settle();
+      step(250);
+      // The next two seconds are not loaded: held at the start.
+      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      expect(screen.getByTestId("video.editor.mediaLoading")).toBeTruthy();
+      loadedTo = 2.5;
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      // Playing up to where the footage runs out, then stopped there, not ahead of it.
+      for (let i = 0; i < 12; i++) step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      const stoppedAt = playhead.get();
+      expect(stoppedAt).toBeGreaterThan(2);
+      expect(stoppedAt).toBeLessThanOrEqual(2.5);
+      step(250);
+      expect(playhead.get()).toBe(stoppedAt);
+      loadedTo = 5;
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      step(250);
+      expect(playhead.get()).toBeCloseTo(stoppedAt + 0.25, 5);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("sends a bed to a seek target it has not loaded while the gate waits, and plays from there once it holds", async () => {
+    let now = 0;
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue(undefined);
+    const step = (ms: number) =>
+      act(() => {
+        now += ms;
+        for (const callback of frames.splice(0)) callback(now);
+      });
+    const ranges = (...spans: [number, number][]) => ({
+      length: spans.length,
+      start: (i: number) => spans[i][0],
+      end: (i: number) => spans[i][1],
+    });
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan({ music: bed("1") }), playhead);
+      await settle();
+      const music = screen.getByTestId("video.editor.music") as HTMLAudioElement;
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
+      Object.defineProperty(music, "duration", { configurable: true, value: 60 });
+      // Ready at its start, the first seconds loaded only.
+      let loaded = ranges([0, 2.5]);
+      let ready = 4;
+      Object.defineProperty(music, "readyState", { configurable: true, get: () => ready });
+      Object.defineProperty(music, "buffered", { configurable: true, get: () => loaded });
+      play(plan({ music: bed("1") }));
+      await settle();
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      // A seek to 3 s, a part the bed has not loaded: the gate stops and sends the bed there to ask for it.
+      ready = 1;
+      act(() => playhead.set(3));
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      expect(music.currentTime).toBeCloseTo(3, 5);
+      step(250);
+      expect(playhead.get()).toBe(3);
+      // Loaded there: it plays on from the seek target.
+      loaded = ranges([0, 2.5], [2.9, 10]);
+      ready = 4;
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      step(250);
+      expect(playhead.get()).toBeCloseTo(3.25, 5);
     } finally {
       vi.restoreAllMocks();
     }

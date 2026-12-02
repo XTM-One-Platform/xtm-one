@@ -125,7 +125,7 @@ E2E_EVERY_PROJECT = re.compile(
     r"^(Dockerfile[^/]*|\.dockerignore|docker-compose[^/]*\.yml|docker/.*"
     r"|backend/(pyproject\.toml|uv\.lock|start-uvicorn\.sh|init-pgvector\.sql)"
     r"|frontend/(package\.json|yarn\.lock|\.yarnrc\.yml|playwright\.config\.ts)"
-    r"|frontend/tests_e2e/(?!a2a/|evaluation/).+(?<!\.spec\.ts)"
+    r"|frontend/tests_e2e/(?!a2a/|evaluation/|video-studio/).+(?<!\.spec\.ts)"
     r"|\.github/workflows/e2e\.yml|\.github/actions/ci-license/.*|\.github/scripts/ci-license-.*|\.github/ci-license-url"
     r"|backend/tests/selection\.py)$"
 )
@@ -136,6 +136,10 @@ E2E_AREAS = {
     "evaluation": (
         re.compile(r"(^|[./_-])evaluations?([./_-]|$)|evaluation_metrics"),
         "frontend/tests_e2e/evaluation/",
+    ),
+    "video-studio": (
+        re.compile(r"(^|[./_-])video[_-]studio([./_-]|$)"),
+        "frontend/tests_e2e/video-studio/",
     ),
 }
 

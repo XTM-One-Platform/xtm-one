@@ -2209,11 +2209,17 @@ async def build_stem(
     if not segments:
         return None
     try:
-        return await asyncio.to_thread(
+        stem = await asyncio.to_thread(
             stitch.stitch, segments, duration=plan.duration, out_path=str(workdir / "voice-stem.wav")
         )
     except stitch.StitchError as exc:
         raise RuntimeError(f"The voice-over could not be laid out: {exc}") from None
+    # An overlap of 100 ms or less is absorbed, never a failure: said as a fact of the render.
+    if media is not None:
+        media.notes.extend(s for s in (a.sentence() for a in stem.absorbed) if s not in media.notes)
+    for absorbed in stem.absorbed:
+        logger.info("Voice-over laid out: %s", absorbed.sentence())
+    return stem
 
 
 async def _retake_drifted(
@@ -2435,13 +2441,23 @@ async def check_render(
     # A take that said another scene's sentence instead of its own text is spoken again once, like a narration that
     # failed its own check, then the sound is mixed and heard again (*remix*); a sentence written once and said twice
     # in its own scene is never retaken, and every finding of the second hearing stands.
+    kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
     if (
         remix is not None
         and scene_id is None
         and audio_qc.drifted_takes(checks.findings)
         and await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress)
     ):
-        stem = await remix()
+        try:
+            stem = await remix()
+        except RuntimeError as exc:
+            # The frames are drawn: a new take that no longer lays out never fails the render. The takes laid out
+            # before stay, the sound is mixed again with them, and their findings stand.
+            media.voice_paths.clear()
+            media.voice_paths.update(kept_paths)
+            media.spoken[:] = kept_spoken
+            media.notes.append(f"The narration spoken again was not placed: {format_exception_message(exc)[:300]}")
+            stem = await remix()
         checks = await hear(stem)
     bed_blocks: list[tuple[float, float]] | None = None
     if music is not None and music.volume > 0:
