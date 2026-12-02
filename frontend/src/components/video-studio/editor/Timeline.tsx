@@ -72,6 +72,7 @@ import {
   formatTimecode,
   holdMedia,
   insertPlane,
+  narrationChips,
   plannedType,
   playsBuild,
   sceneLanding,
@@ -675,35 +676,44 @@ export function Timeline({
             ) : (
               <Mic className="absolute left-1 top-1 h-3 w-3 text-default-secondary" aria-label={t_i18n("Narration")} />
             )}
-            {(preview?.narration ?? []).map((line) => (
-              <button
-                type="button"
-                key={line.scene_id}
-                onClick={() => {
-                  onSelect(line.scene_id);
-                  onSeek(line.start + 0.01);
-                }}
-                title={
-                  line.state === "failed"
-                    ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
-                    : line.state === "speaking"
-                      ? `${t_i18n("Being spoken...")} ${line.text}`
-                      : line.text
-                }
-                data-state={line.state ?? "none"}
-                className={cn(
-                  "absolute top-0.5 h-4 truncate rounded-sm border px-1 text-left text-[9px] leading-4",
-                  line.state === "ready" && "border-accent/40 bg-accent/20",
-                  line.state === "speaking" && "animate-pulse border-dashed border-accent/40 bg-accent/10",
-                  line.state === "failed" && "border-feedback-alert-primary/40 bg-feedback-alert-primary/10 text-feedback-warning-tertiary",
-                  (!line.state || line.state === "none") && "border-dashed border-accent/30 bg-accent/5 text-default-secondary",
-                )}
-                style={{ left: line.start * pps, width: Math.max(line.seconds * pps, 4) }}
-              >
-                {line.state === "failed" && <AlertTriangle className="mr-0.5 inline h-2.5 w-2.5" aria-hidden />}
-                {line.text}
-              </button>
-            ))}
+            {(preview?.narration ?? []).flatMap((line) =>
+              narrationChips(line).map((chip) => {
+                const late = line.state !== "failed" && chip.overrun > 0;
+                return (
+                  <button
+                    type="button"
+                    key={chip.key}
+                    onClick={() => {
+                      onSelect(line.scene_id);
+                      onSeek(chip.start + 0.01);
+                    }}
+                    title={
+                      line.state === "failed"
+                        ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
+                        : late
+                          ? `${t_i18n("Said {seconds} s after its step", { seconds: chip.overrun.toFixed(1) })} ${chip.text}`
+                          : line.state === "speaking"
+                            ? `${t_i18n("Being spoken...")} ${chip.text}`
+                            : chip.text
+                    }
+                    data-state={line.state ?? "none"}
+                    data-overrun={late ? "true" : undefined}
+                    className={cn(
+                      "absolute top-0.5 h-4 truncate rounded-sm border px-1 text-left text-[9px] leading-4",
+                      line.state === "ready" && "border-accent/40 bg-accent/20",
+                      line.state === "speaking" && "animate-pulse border-dashed border-accent/40 bg-accent/10",
+                      line.state === "failed" && "border-feedback-alert-primary/40 bg-feedback-alert-primary/10 text-feedback-warning-tertiary",
+                      (!line.state || line.state === "none") && "border-dashed border-accent/30 bg-accent/5 text-default-secondary",
+                      late && "border-feedback-alert-primary/60 bg-feedback-alert-primary/15",
+                    )}
+                    style={{ left: chip.start * pps, width: Math.max(chip.seconds * pps, 4) }}
+                  >
+                    {(line.state === "failed" || late) && <AlertTriangle className="mr-0.5 inline h-2.5 w-2.5" aria-hidden />}
+                    {chip.text}
+                  </button>
+                );
+              }),
+            )}
           </div>
 
           {preview?.music && (

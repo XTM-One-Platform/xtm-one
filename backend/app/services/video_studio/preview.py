@@ -732,6 +732,17 @@ async def build_preview(
                     "audio_url": line.get("audio_url"),
                     "key": line.get("key"),
                     "error": line.get("error"),
+                    # A recording said in narration cues (#3390): one chip per cue where the voice says it.
+                    "cues": [
+                        {
+                            "text": cue.text,
+                            "step": cue.step,
+                            "start": round(cue.start, 3),
+                            "seconds": round(max(cue.end - cue.start, 0.0), 3),
+                            "overrun": round(cue.overrun, 3),
+                        }
+                        for cue in plan.narration_cues.get(scene_id, [])
+                    ],
                 }
             )
     music = await _music(db, spec, plan, user)

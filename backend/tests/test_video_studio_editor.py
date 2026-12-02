@@ -178,6 +178,8 @@ def test_a_draft_previews_with_its_media_and_says_what_is_still_being_made(monke
     starts = [scene["start"] for scene in document["scenes"]]
     assert starts == sorted(starts) and result["duration"] == document["duration"]
     assert result["narration"][0]["scene_id"] == "intro" and result["narration"][0]["seconds"] > 0
+    # A scene not said in narration cues draws one chip: no cue list (#3390).
+    assert result["narration"][0]["cues"] == []
     assert not any("no voice generated" in note for note in result["notes"])
 
 
