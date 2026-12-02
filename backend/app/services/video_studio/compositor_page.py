@@ -661,15 +661,18 @@ function nearestPainted(spans, t) {
   return null;
 }
 
-// A video at the source time `t`: playing at the time map's rate, a drift the eye would see corrected;
+// A video at the source time `t`: playing at the time map's rate, pulled in by its speed toward the host's
+// playhead (the one clock; a seek stalls the picture) and moved only past a gap no speed closes soon;
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
-    const r = clamp(rate * S.rate, 0.0625, 16);
+    const base = rate * S.rate;
+    const gap = video.seeking ? 0 : (t - video.currentTime) / base;
+    const r = clamp(base * (1 + clamp(gap, -0.2, 0.2)), 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
-    if (Math.abs(video.currentTime - t) > 0.3) video.currentTime = t;
+    if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   } else {
