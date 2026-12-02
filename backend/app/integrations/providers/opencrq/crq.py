@@ -469,13 +469,41 @@ def _fmt_run_changes(changes: dict[str, Any]) -> str:
     notes = []
     if groups:
         notes.append(
-            "A group counts its CVEs or assets: page one with group_category and group_kind (and offset, limit)."
+            "A group counts its CVEs or assets: page one with group_category and group_kind "
+            "(group_from when several share them; offset, limit)."
         )
     return _quarantined(
         "\n".join(header) + f"\nEvents ({len(events)}; direction on the loss side):",
         "\n".join(_fmt_change_event(e) for e in events),
         "CRQ run changes (item labels)",
         *notes,
+    )
+
+
+def _pick_change_group(
+    changes: dict[str, Any], category: str, kind: str, window_from: str
+) -> tuple[dict[str, Any], str]:
+    """The group of a comparison to page: OpenCRQ emits one group per window, so a category
+    and kind can match several groups (several days, or both sides of an intermediate run)."""
+    matches = [
+        e["group"]
+        for e in changes.get("events") or []
+        if e.get("category") == category and (e.get("group") or {}).get("kind") == kind
+    ]
+    if window_from:
+        matches = [g for g in matches if str(g.get("from")) == window_from]
+    if len(matches) == 1:
+        return matches[0], ""
+    if not matches:
+        within = f" from {window_from}" if window_from else ""
+        return {}, (
+            f"No {kind} group{within} in category {category} between these runs: "
+            "call without group_category to see the groups the comparison holds."
+        )
+    windows = "\n".join(f"- group_from={g.get('from')} (to {g.get('to')})" for g in matches)
+    return {}, (
+        f"{len(matches)} {kind} groups in category {category} between these runs, one per window: "
+        f"call again with group_from set to one of them.\n{windows}"
     )
 
 
@@ -689,6 +717,7 @@ def register(
         time_zone: str = "",
         group_category: str = "",
         group_kind: str = "",
+        group_from: str = "",
         offset: int = 0,
         limit: int = _CHANGE_GROUP_PAGE,
         tenant_id: str = "",
@@ -697,6 +726,8 @@ def register(
             return "risk_scenario_id is required."
         if bool(group_category) != bool(group_kind):
             return "group_category and group_kind go together: pass both to page one group, or neither."
+        if group_from and not group_category:
+            return "group_from selects among the groups of group_category and group_kind: pass them too."
         if group_category and group_category not in _CHANGE_CATEGORIES:
             return f"group_category must be one of {', '.join(_CHANGE_CATEGORIES)}."
         if group_kind and group_kind not in _CHANGE_GROUP_KINDS:
@@ -747,19 +778,9 @@ def register(
                 )
             if not group_category:
                 return _fmt_run_changes(changes)
-            group = next(
-                (
-                    e["group"]
-                    for e in changes.get("events") or []
-                    if e.get("category") == group_category and (e.get("group") or {}).get("kind") == group_kind
-                ),
-                None,
-            )
-            if not group:
-                return (
-                    f"No {group_kind} group in category {group_category} between these runs: "
-                    "call without group_category to see the groups the comparison holds."
-                )
+            group, why = _pick_change_group(changes, group_category, group_kind, group_from)
+            if why:
+                return why
             size = min(max(int(limit or _CHANGE_GROUP_PAGE), 1), _CHANGE_GROUP_PAGE_MAX)
             start = max(int(offset or 0), 0)
             page, err = await _trpc(
@@ -1481,6 +1502,7 @@ def register(
                         "description": "With group_kind: page the CVEs or assets of that group.",
                     },
                     "group_kind": {"type": "string", "enum": list(_CHANGE_GROUP_KINDS)},
+                    "group_from": {"type": "string", "description": "Group window start, when several match."},
                     **OFFSET_PROP,
                     "limit": {
                         "type": "integer",

@@ -10,6 +10,7 @@ search, sort and page for getRunChangeGroup). The answers follow its output sche
 from __future__ import annotations
 
 import contextlib
+import copy
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
@@ -241,6 +242,50 @@ async def test_a_group_is_paged_with_the_window_the_comparison_names() -> None:
     assert "Showing 1-1 of 3; call again with offset=1" in out
 
 
+def _with_two_matching_groups() -> dict[str, Any]:
+    changes = _with_input_change()
+    later = copy.deepcopy(changes["events"][1])
+    later["group"].update({"from": "2026-12-02T08:00:00.000Z", "to": "2026-12-02T08:40:00.000Z", "up": 2})
+    changes["events"].append(later)
+    return changes
+
+
+async def test_several_groups_of_one_category_and_kind_are_listed_then_selected_by_window() -> None:
+    answers = {
+        "aleChangeExplain.getRunChanges": _with_two_matching_groups(),
+        "aleChangeExplain.getRunChangeGroup": GROUP_PAGE,
+    }
+    group = {"group_category": "findings-critical", "group_kind": "appeared"}
+    with _recorded_trpc(answers) as calls:
+        listed = await _call(risk_scenario_id=SCENARIO, first_run_id=EARLIER, second_run_id=LATEST, **group)
+    assert [c["procedure"] for c in calls] == ["aleChangeExplain.getRunChanges"]
+    assert "2 appeared groups in category findings-critical" in listed
+    assert "group_from=2026-12-01T09:10:00.000Z (to 2026-12-01T09:50:00.000Z)" in listed
+    assert "group_from=2026-12-02T08:00:00.000Z (to 2026-12-02T08:40:00.000Z)" in listed
+
+    with _recorded_trpc(answers) as calls:
+        await _call(
+            risk_scenario_id=SCENARIO,
+            first_run_id=EARLIER,
+            second_run_id=LATEST,
+            group_from="2026-12-02T08:00:00.000Z",
+            **group,
+        )
+    assert calls[1]["input"]["from"] == "2026-12-02T08:00:00.000Z"
+    assert calls[1]["input"]["to"] == "2026-12-02T08:40:00.000Z"
+
+    with _recorded_trpc(answers) as calls:
+        missing = await _call(
+            risk_scenario_id=SCENARIO,
+            first_run_id=EARLIER,
+            second_run_id=LATEST,
+            group_from="2026-11-30T00:00:00.000Z",
+            **group,
+        )
+    assert [c["procedure"] for c in calls] == ["aleChangeExplain.getRunChanges"]
+    assert "No appeared group from 2026-11-30T00:00:00.000Z in category findings-critical" in missing
+
+
 async def test_a_group_the_comparison_does_not_hold_is_said_and_not_requested() -> None:
     with _recorded_trpc({"aleChangeExplain.getRunChanges": _balance_only()}) as calls:
         out = await _call(
@@ -271,6 +316,7 @@ async def test_runs_opencrq_does_not_compare_are_said_so() -> None:
     ("arguments", "refusal"),
     [
         ({"group_category": "controls"}, "group_category and group_kind go together"),
+        ({"group_from": "2026-12-01T09:10:00.000Z"}, "group_from selects among the groups"),
         ({"group_category": "nope", "group_kind": "left"}, "group_category must be one of"),
         ({"time_zone": "+01:00"}, "time_zone must be an IANA zone name"),
     ],
