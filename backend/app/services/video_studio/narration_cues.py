@@ -280,6 +280,41 @@ def place(
     return placed
 
 
+class CuePacer:
+    """Narration-paced recording (#3390): a take recorded with its scene's cues holds before a cue's step until the cue
+    before it is said, so each step lands when its cue is spoken instead of the voice overrunning the picture.
+
+    The cue's spoken length is the paced estimate the planner uses before a voice exists
+    (``timeline.estimate_narration_seconds``) at the scene's speed; the hold is logged on the step's event as
+    ``cue_hold`` ``[start, end]`` (seconds of the take), which the planner keeps as footage (never an idle pause it
+    compresses or cuts).
+    """
+
+    def __init__(self, cues: Sequence[Any], speed: float | None) -> None:
+        from app.services.video_studio.timeline import estimate_narration_seconds
+
+        rate = float(speed or 1.0)
+        #: ``step -> seconds`` its cue is said for.
+        self.lengths = {int(cue.at_step): estimate_narration_seconds(str(cue.text), rate) for cue in cues}
+        self._said_until: float | None = None
+
+    def wait_before(self, step: int, now: float) -> float:
+        """Seconds the take holds before *step* plays at take second *now*: until the cue said before it ends, when
+        *step* carries a cue; 0 otherwise."""
+        if step not in self.lengths or self._said_until is None:
+            return 0.0
+        return max(0.0, self._said_until + CUE_GAP - now)
+
+    def shown(self, step: int, at: float) -> None:
+        """*step* showed at take second *at*: its cue is said from then."""
+        if step in self.lengths:
+            self._said_until = at + self.lengths[step]
+
+    def wait_at_end(self, now: float) -> float:
+        """Seconds the take holds at its end so its last cue is said over the picture."""
+        return 0.0 if self._said_until is None else max(0.0, self._said_until - now)
+
+
 #: A word said further than this from the moment its step shows is out of sync with the screen, in seconds.
 SYNC_TOLERANCE = 1.5
 #: Words a step label is never matched on: grammar, and the words naming a control or an action rather than what

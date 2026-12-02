@@ -499,6 +499,7 @@
   "Platform default ({model})": "プラットフォームのデフォルト（{model}）",
   "The provider's default model": "プロバイダーの既定のモデル",
   "Being spoken...": "音声を生成中...",
+  "Said {seconds} s after its step: {text}": "ステップの {seconds} 秒後に読み上げ：{text}",
   "The voice-over failed: {reason}": "ナレーション音声の生成に失敗しました: {reason}",
   "No speech model is available to you.": "利用できる音声モデルがありません。",
   "Narration shown as captions only": "ナレーションは字幕のみで表示されます",
@@ -22726,5 +22727,8 @@
   "Max output": "最大出力",
   "Released": "公開日",
   "Search blocks...": "ブロックを検索...",
-  "Classify only": "Classify のみ"
+  "Classify only": "Classify のみ",
+  "UTC time: {time}": "UTC 時刻: {time}",
+  "Shown in {zone} ({offset}), the time zone of your profile": "{zone} ({offset}) で表示（プロフィールのタイムゾーン）",
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "{zone} ({offset}) で表示（ブラウザーのタイムゾーン）: プロフィールでタイムゾーンを設定してください"
 }

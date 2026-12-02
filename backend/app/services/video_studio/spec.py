@@ -37,6 +37,7 @@ the cursor moves, how long a scene lasts for its narration) are computed by
 
 from __future__ import annotations
 
+import itertools
 import re
 import uuid
 from dataclasses import dataclass
@@ -485,6 +486,15 @@ class TakeStep(_Strict):
         return self
 
 
+class TakeCue(_Strict):
+    """One sentence the scene will say on a step of the take: the take holds before the next cue's step until it is
+    said (narration-paced recording, #3390)."""
+
+    text: str = Field(min_length=1, max_length=MAX_NARRATION_CHARS)
+    #: The step it is said on (index in ``steps``).
+    at_step: int = Field(ge=0, le=MAX_STEPS - 1)
+
+
 class TakeScript(_Strict):
     """A recording: the browser steps and how the browser is set up."""
 
@@ -538,6 +548,12 @@ class TakeScript(_Strict):
     #: The page state the take starts from (:class:`PageReset`): what its saved session carried over from the
     #: takes before - the address's parameters, the origin's storage - cleared before step 1.
     reset_state: bool | PageReset = True
+    #: The scene's narration cues, each on its step (the scene's ``narration_cues`` with ``at_step``): before a cue's
+    #: step plays, the take holds until the cue before it is said at :attr:`narration_speed`, so each step lands when
+    #: its cue is spoken (``narration_cues.hold_before``, #3390).
+    narration_cues: list[TakeCue] | None = Field(None, min_length=1, max_length=24)
+    #: How fast the voice says :attr:`narration_cues` (the scene's ``narration_speed``, else the voice-over's).
+    narration_speed: float | None = Field(None, ge=0.5, le=2.0)
 
     @field_validator("local_storage")
     @classmethod
@@ -566,6 +582,12 @@ class TakeScript(_Strict):
         (width, height), _ratio = zoomed_window(
             (self.viewport.width, self.viewport.height), float(self.pixel_ratio), self.browser_zoom or 100
         )
+        if self.narration_cues:
+            steps = [cue.at_step for cue in self.narration_cues]
+            if any(step >= len(self.steps) for step in steps):
+                raise ValueError(f"narration_cues: at_step is a step of the take, 0 to {len(self.steps) - 1}")
+            if any(later <= earlier for earlier, later in itertools.pairwise(steps)):
+                raise ValueError("narration_cues: one cue per step, in the order of the steps")
         for index, step in enumerate(self.steps):
             for name, point in (("at", step.at), ("to", step.to)):
                 if isinstance(point, StepPoint) and point.within is None and (point.x > width or point.y > height):
@@ -2861,8 +2883,45 @@ class DismissedFinding(_Strict):
     signature: str | None = Field(None, max_length=64)
 
 
+#: The most forbidden contents a video lists (``quality.forbid``).
+MAX_FORBIDDEN_CONTENTS = 20
+
+
+class ForbiddenContent(_Strict):
+    """A content the author removed and never wants back on screen (issue #3390, slice 4): ``{text: "Critical
+    finding", reason: "internal alert"}`` or ``{selector: "[data-notice-variant]", scenes: ["s03"]}``.
+
+    A ``text`` is read by OCR on the frames each recording scene keeps, at save (``forbidden_content``); a
+    ``selector`` is hidden in every take recorded for the video (``record_browser_demo`` with its ``video_id``), and
+    a scene playing a take recorded without it hidden is refused. ``scenes`` narrows it to those scenes.
+    """
+
+    text: str | None = Field(None, min_length=2, max_length=200)
+    selector: str | None = Field(None, min_length=1, max_length=300)
+    scenes: list[str] | None = Field(None, min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> ForbiddenContent:
+        if (self.text is None) == (self.selector is None):
+            raise ValueError("a forbidden content names either a text or a selector")
+        return self
+
+    @field_validator("scenes")
+    @classmethod
+    def _scene_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None:
+            for scene_id in value:
+                if not re.fullmatch(SCENE_ID_PATTERN, scene_id):
+                    raise ValueError(f"scene id {scene_id!r} is not a scene id")
+        return value
+
+
 class QualitySettings(_Strict):
     """``quality``: what the author decided about the save's quality check."""
+
+    #: What the author removed and never wants back on screen (:class:`ForbiddenContent`): refused at save.
+    forbid: list[ForbiddenContent] = Field(default_factory=list, max_length=MAX_FORBIDDEN_CONTENTS)
 
     #: The advisories dismissed (:class:`DismissedFinding`): left out of the strip, the save's answer and the
     #: primed fix prompt while their scene is unchanged.

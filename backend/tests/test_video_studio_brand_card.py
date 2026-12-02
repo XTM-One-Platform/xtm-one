@@ -203,7 +203,7 @@ def test_a_logo_reveal_brings_the_brand_tiles_with_the_logo():
 def test_the_card_starts_its_kicker_and_headline_once_the_logo_is_in():
     js = compositor_page.PAGE_JS
     # One start for the logo, and the words wait for the end of its reveal.
-    assert "const lead = logo ? CARD_LOGO_AT * T + logoSeconds : 0;" in js
+    assert "const lead = logo ? CARD_LOGO_AT * T + logoSeconds + CARD_LOGO_SETTLE : 0;" in js
     assert "const kickerAt = logo ? lead : 0.12 * T, titleAt = logo ? lead + 0.1 * T : 0.22 * T;" in js
     assert "drawLogo(logo, cm.logo, prog(t, CARD_LOGO_AT * T, logoSeconds), E, P)" in js
     assert "prog(t, titleAt + i * ti.stagger, ti.duration)" in js
@@ -216,10 +216,12 @@ def test_the_brand_layers_keep_off_the_laid_out_card_on_every_layout():
     js = compositor_page.PAGE_JS
     # The keep-out is measured on the card once laid out (logo, glyphs, products row), at its largest drift.
     assert "function cardKeepOut(card, scale)" in js
-    assert "buildBrandLayers(layer, sc, card, cardKeepOut(card, fit * (1 + cm.drift)))" in js
-    # Built after frameText, never before the card has its size and place.
+    assert "() => cardKeepOut(card, fit * (1 + cm.drift))" in js
+    # Built after frameText, never before the card has its size and place, and laid out again once the logo and
+    # the product marks are decoded (the frame test is test_video_studio_brand_keep_out_chromium.py).
     build = js.index("const fit = frameText(card, sc, overlays, S.H * 0.12, center);")
-    assert build < js.index("buildBrandLayers(layer, sc, card, cardKeepOut(")
+    assert build < js.index("buildBrandLayers(layer, sc, card, keepOut())")
+    assert ".then(() => layers.relayout(keepOut()))" in js
     # A tile is judged by the whole box its drift sweeps, not by its centre in a fixed centred column.
     assert "return !keep || overlapArea(box, keep) <= 0;" in js
     assert "cx > 0.16 && cx < 0.84" not in js

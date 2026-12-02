@@ -55,6 +55,7 @@ import {
   motionCompositionPatch,
   moveScene,
   musicSourcePatch,
+  narrationChips,
   plannedType,
   playsBuild,
   quadMatrix,
@@ -530,4 +531,24 @@ test("a dismissal is listed with its scene, restored one by one or all at once, 
   assert.equal(restoreFinding(base, "pace", sceneId), base);
   assert.deepEqual(restoreAllFindings(both).quality, { dismissed: [] });
   assert.equal(restoreAllFindings(base), base);
+});
+
+test("a narration said in cues is one chip per cue, where the voice says it; any other narration is one chip", () => {
+  const line = { scene_id: "T1", start: 2, seconds: 64.8, text: "All of it" };
+  assert.deepEqual(narrationChips(line), [{ key: "T1", text: "All of it", start: 2, seconds: 64.8, overrun: 0 }]);
+  assert.deepEqual(narrationChips({ ...line, cues: [] }), narrationChips(line));
+  const cued = narrationChips({
+    ...line,
+    cues: [
+      { text: "Open the menu.", start: 2, seconds: 3.1, overrun: 0 },
+      { text: "Pick the case.", start: 9.4, seconds: 4.2, overrun: 1.5 },
+    ],
+  });
+  assert.deepEqual(
+    cued.map((chip) => [chip.key, chip.text, chip.start, chip.seconds, chip.overrun]),
+    [
+      ["T1#0", "Open the menu.", 2, 3.1, 0],
+      ["T1#1", "Pick the case.", 9.4, 4.2, 1.5],
+    ],
+  );
 });

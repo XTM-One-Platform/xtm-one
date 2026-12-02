@@ -51,6 +51,8 @@ RECORDING_PARAMS = (
     "fps",
     "fps_fallback",
     "reset_state",
+    "narration_cues",
+    "narration_speed",
     "target_render",
     "video_id",
     "scene",

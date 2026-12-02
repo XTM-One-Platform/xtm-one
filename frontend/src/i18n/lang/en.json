@@ -499,6 +499,7 @@
   "Platform default ({model})": "Platform default ({model})",
   "The provider's default model": "The provider's default model",
   "Being spoken...": "Being spoken...",
+  "Said {seconds} s after its step: {text}": "Said {seconds} s after its step: {text}",
   "The voice-over failed: {reason}": "The voice-over failed: {reason}",
   "No speech model is available to you.": "No speech model is available to you.",
   "Narration shown as captions only": "Narration shown as captions only",
@@ -22726,5 +22727,8 @@
   "Max output": "Max output",
   "Released": "Released",
   "Search blocks...": "Search blocks...",
-  "Classify only": "Classify only"
+  "Classify only": "Classify only",
+  "UTC time: {time}": "UTC time: {time}",
+  "Shown in {zone} ({offset}), the time zone of your profile": "Shown in {zone} ({offset}), the time zone of your profile",
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile"
 }
