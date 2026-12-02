@@ -87,6 +87,7 @@ from .collected_writes import (
     collected_records,
     confidence_value,
     indicator_id_of,
+    main_observable_type_of,
     match_targets,
     pattern_digest,
     text_field,
@@ -3827,6 +3828,13 @@ def register_knowledge(
         stored more trusted than its sources (OpenCTI would otherwise default
         it to the writing account's maximum). Update mode patches confidence
         only when one is given.
+
+        Main observable type (#3456): an item's own value (``field_map`` key
+        ``x_opencti_main_observable_type``, item key ``main_observable_type``)
+        wins over ``x_opencti_main_observable_type``. On a non-STIX list where
+        some items carry their own type, the call-level value is never stamped
+        on the items that carry none (a behavioural rule is left untyped, never
+        typed as its neighbour). Update mode patches the field when one applies.
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -3848,8 +3856,12 @@ def register_knowledge(
             "pattern": "pattern",
             "pattern_type": "pattern_type",
             "confidence": "confidence",
+            "x_opencti_main_observable_type": "main_observable_type",
         }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
+        obs_key = fmap["x_opencti_main_observable_type"]
+        call_obs_type = x_opencti_main_observable_type.strip()
+        list_types_items = any(text_field(item, obs_key) for item in records)
         markings = list(object_marking or [])
         if not markings and container_id:
             markings, err = await _container_marking_ids(container_id)
@@ -3871,6 +3883,9 @@ def register_knowledge(
             pattern = text_field(item, fmap["pattern"])
             ptype = pattern_type or text_field(item, fmap["pattern_type"])
             digest = pattern_digest(pattern)
+            obs_type, obs_note = main_observable_type_of(
+                text_field(item, obs_key), call_obs_type, ptype, list_types_items
+            )
             if mode == "create":
                 if not pattern or not ptype:
                     counts["failed"] += 1
@@ -3895,7 +3910,7 @@ def register_knowledge(
                     confidence=item_confidence,
                     x_opencti_score=x_opencti_score,
                     x_opencti_detection=x_opencti_detection,
-                    x_opencti_main_observable_type=x_opencti_main_observable_type,
+                    x_opencti_main_observable_type=obs_type,
                     object_marking=markings or None,
                 )
                 created_id = indicator_id_of(answer)
@@ -3904,7 +3919,7 @@ def register_knowledge(
                     lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
                     continue
                 counts["created"] += 1
-                lines.append(f"[{index}] created {created_id}; {confidence_note}; pattern sha256 {digest}")
+                lines.append(f"[{index}] created {created_id}; {confidence_note}; {obs_note}; pattern sha256 {digest}")
                 continue
             targets = match_targets(item.get(match_field))
             if not targets:
@@ -3916,6 +3931,8 @@ def register_knowledge(
                 patches = [("name", name), ("description", description), ("pattern", pattern)]
                 if item_confidence is not None:
                     patches.append(("confidence", str(item_confidence)))
+                if obs_type:
+                    patches.append(("x_opencti_main_observable_type", obs_type))
                 for field, value in patches:
                     if not value:
                         continue
@@ -3938,6 +3955,8 @@ def register_knowledge(
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
                 note = f"; {confidence_note}" if confidence_note else ""
+                if obs_type:
+                    note += f"; {obs_note}"
                 lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}")
         lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
         return "\n".join(lines)
@@ -7217,7 +7236,7 @@ def register_knowledge(
                     "x_opencti_detection": {"type": "boolean", "description": "Flag as detection rules."},
                     "x_opencti_main_observable_type": {
                         "type": "string",
-                        "description": "Main observable type for non-STIX detections.",
+                        "description": "Main observable type; an item's main_observable_type wins, untyped items of a typed non-STIX list stay unset.",
                         "default": "",
                     },
                     "mode": {"type": "string", "enum": ["create", "update"], "default": "create"},
