@@ -103,7 +103,7 @@ flowchart LR
 | Wiring | `agent_chat.py` (after the validator block), `assignment_engine.py` (same), `builtin_tool_catalog.py`, `builtin_tool_aliases.py` (`stix_extractor` → group `cti`), `builtin_tool_groups.py`, `hitl_whitelist_default.py` | Flows and the General Assistant are not wired (phase 5) |
 | Agent | `backend/app/agents/builtin_agents.py` (`cti-stix-extractor`), persona `seed_data/agent_persona/cti-stix-extractor.md` | Scoped to `extract_stix_from_document`; `config.finalize_on_builtin_tool`; not bound to `cti.stix_harvester` yet |
 | Metrics | `backend/app/evaluation_metrics/quality/families/stix_bundle/alignment.py`, routed in `families/routing.py` | Suite version 15.1.0, additive; 16.0.0 identifies objects as OpenCTI's import does |
-| Harness | `backend/scripts/stix_extraction_benchmark.py`, `scripts/stix_benchmark_doccano.py` | Scores through the platform seam (`run_quality`) |
+| Harness | `backend/scripts/stix_extraction_benchmark.py`, `scripts/stix_benchmark_doccano.py`; datasets: `stix_benchmark_azerg.py`, `stix_benchmark_stixnet.py` (STIXnet LabelStudio annotations → `filigran-dataset-v1` ZIP) | Scores through the platform seam (`run_quality`) |
 
 Invariants respected:
 
