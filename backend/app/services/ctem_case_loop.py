@@ -31,6 +31,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1002,12 +1003,20 @@ def _product_label(signal: CtemSignal) -> str | None:
 
     A source reader's fix names it (``case_fix.product_label``); a signal recorded without one
     (a tool call, #2755) gives it by its evidence's ``software`` / ``products``, else by the
-    software subject when that is a plain name, never a composite reference.
+    software subject when that is a plain name, never a composite reference. A dependency
+    alert (Dependabot, #3485) names none of them: its ``affected_package`` is the product,
+    an npm scope (``@scope/name``) kept as is.
     """
     evidence = getattr(signal, "evidence", None)
     fix = evidence.get("case_fix") if isinstance(evidence, dict) else None
     label = str(fix.get("product_label") or "").strip() if isinstance(fix, dict) else ""
-    return (label or signal_product(signal))[:200] or None
+    return (label or signal_product(signal) or affected_package(evidence))[:200] or None
+
+
+def affected_package(evidence: object) -> str:
+    """The package a dependency alert names (its ``affected_package``), empty when none (#3485, pure)."""
+    raw = evidence.get("affected_package") if isinstance(evidence, Mapping) else None
+    return " ".join(raw.split()) if isinstance(raw, str) else ""
 
 
 def _plain_name(value: object) -> str:
@@ -2319,6 +2328,7 @@ async def sweep(
         "retired": 0,
         "owned": 0,
         "merged": 0,
+        "labelled": 0,
     }
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
     # vertical's writer lock first, so their key locks never cross; a listener takes one key lock only.
@@ -2368,12 +2378,65 @@ async def sweep(
         counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
         # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
         counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
+    counts["labelled"] = await backfill_product_labels(db)
     counts["announced"] = await announce_unannounced(db, events=events, now=now)
     # #1736: an open case no gate and no reminder waits on is raised once per stall window.
     from app.services.ctem_case_stall import sweep_stalled
 
     counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
     return counts
+
+
+#: Most open upgrade cases one sweep labels from their signals (#3485).
+LABEL_BACKFILL_BATCH = 200
+
+
+async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFILL_BATCH) -> int:
+    """Name the product of the open upgrade cases opened without one, from their signals (#3485).
+
+    A dependency case opened from a Dependabot alert before #3485 has ``product_label`` null, so
+    its version match reads no inventory row. Only a case with a signal that names an
+    ``affected_package`` is read (capped at *batch*); the label is that package, scope kept.
+    Answers how many cases were labelled. The caller commits.
+    """
+    from app.services.ctem_case_versions import product_label_of
+
+    names_package = (
+        select(CtemSignal.id)
+        .where(CtemSignal.case_id == CtemCase.id, CtemSignal.evidence["affected_package"].astext != "")
+        .exists()
+    )
+    cases = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.remediation_kind == "upgrade",
+                    CtemCase.product_label.is_(None),
+                    names_package,
+                )
+                .limit(batch)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not cases:
+        return 0
+    evidences: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
+    rows = await db.execute(
+        select(CtemSignal.case_id, CtemSignal.evidence).where(CtemSignal.case_id.in_([c.id for c in cases]))
+    )
+    for case_id, evidence in rows.all():
+        if isinstance(evidence, Mapping):
+            evidences.setdefault(case_id, []).append(evidence)
+    labelled = 0
+    for case in cases:
+        if label := product_label_of(evidences.get(case.id, [])):
+            case.product_label = label
+            labelled += 1
+    return labelled
 
 
 async def open_waiting(
