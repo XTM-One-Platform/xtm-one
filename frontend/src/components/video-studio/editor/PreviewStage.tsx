@@ -326,20 +326,26 @@ export function PreviewStage({
       return music ? Math.min(1, Math.max(0, music.volume * duckGainAt(music.duck, t))) : 0;
     };
     const voices = voiceRefs.current;
-    // Whether what plays from `t` for `ahead` seconds is loaded: the footage, each narration's part of it, the bed.
-    const loadedAhead = (t: number, ahead: number) => {
-      if (compositor.holds && !compositor.holds(t, ahead)) return false;
+    // Sources a wait gave up on (LOAD_WAIT_MAX_MS passed, never loaded): the picture plays without them, no gate waits
+    // on them again until the next seek, so a stalled request never pins the playhead.
+    const givenUp = new Set<string>();
+    // What of the next `ahead` seconds from `t` is not loaded yet: the footage, each narration's part of it, the bed.
+    const pendingAhead = (t: number, ahead: number): string[] => {
+      const pending: string[] = [];
+      if (!givenUp.has("picture") && compositor.holds && !compositor.holds(t, ahead)) pending.push("picture");
       for (const line of spokenRef.current) {
+        const key = `voice:${line.scene_id}`;
+        if (givenUp.has(key)) continue;
         const window = spokenWindow(line, t, ahead);
         const voice = voices.get(line.scene_id);
-        if (window && voice && !voice.error && !mediaHolds(voice, window[0], window[1])) return false;
+        if (window && voice && !voice.error && !mediaHolds(voice, window[0], window[1])) pending.push(key);
       }
       const audio = audioRef.current;
-      if (audio && musicRef.current && bedStatusRef.current !== "failed" && !audio.error) {
+      if (!givenUp.has("bed") && audio && musicRef.current && bedStatusRef.current !== "failed" && !audio.error) {
         const end = Number.isFinite(audio.duration) ? audio.duration : t + ahead;
-        if (!mediaHolds(audio, t, Math.min(t + ahead, end))) return false;
+        if (!mediaHolds(audio, t, Math.min(t + ahead, end))) pending.push("bed");
       }
-      return true;
+      return pending;
     };
     // Every frame: a bed whose source changed (another bed, a lost URL) picks up where the picture is.
     let bed: HTMLAudioElement | null = null;
@@ -384,6 +390,7 @@ export function PreviewStage({
         // A seek: the clock goes on from there, once what plays from there is loaded.
         from = playhead.get();
         startedAt = now;
+        givenUp.clear();
         if (waitingSince === null) {
           hush();
           waitingSince = now;
@@ -392,11 +399,16 @@ export function PreviewStage({
       if (waitingSince !== null) {
         expected = from;
         const waited = now - waitingSince;
-        if (!loadedAhead(from, Math.min(START_AHEAD_S, Math.max(total() - from, 0))) && waited < LOAD_WAIT_MAX_MS) {
-          // Said only past a moment: a start from a warm cache shows no chip.
-          if (waited > 250) setBuffering(true);
-          frame = requestAnimationFrame(tick);
-          return;
+        const pending = pendingAhead(from, Math.min(START_AHEAD_S, Math.max(total() - from, 0)));
+        if (pending.length > 0) {
+          if (waited < LOAD_WAIT_MAX_MS) {
+            // Said only past a moment: a start from a warm cache shows no chip.
+            if (waited > 250) setBuffering(true);
+            frame = requestAnimationFrame(tick);
+            return;
+          }
+          // Never loaded: play on without these sources, as the bed always did.
+          for (const key of pending) givenUp.add(key);
         }
         waitingSince = null;
         setBuffering(false);
@@ -427,7 +439,7 @@ export function PreviewStage({
       expected = t;
       playhead.set(t);
       // What plays next is not loaded (a slow connection): wait for it, never play ahead of it.
-      if (!loadedAhead(t, Math.min(PLAY_AHEAD_S, Math.max(end - t, 0)))) {
+      if (pendingAhead(t, Math.min(PLAY_AHEAD_S, Math.max(end - t, 0))).length > 0) {
         from = t;
         hush();
         waitingSince = now;

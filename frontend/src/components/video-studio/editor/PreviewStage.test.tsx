@@ -301,6 +301,37 @@ describe("PreviewStage across the editor's plans", () => {
     }
   });
 
+  it("keeps playing past the longest wait when a stalled source never loads, and waits again after a seek", async () => {
+    const { step } = clockAndMedia();
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan(), playhead);
+      // A stalled request: the footage and the voice never load and never fail.
+      compositor.holds.mockImplementation(() => false);
+      await settle();
+      play(plan());
+      await settle();
+      step(16);
+      step(12001);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      // The running gate does not take the given-up sources back: the playhead moves on.
+      step(500);
+      step(500);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      expect(playhead.get()).toBeGreaterThan(0.9);
+      // A seek is a new start: what plays from there is waited for again.
+      playhead.set(3);
+      step(16);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      expect(screen.queryByTestId("video.editor.buffering")).toBeNull();
+      step(500);
+      expect(screen.getByTestId("video.editor.buffering")).toBeTruthy();
+      expect(playhead.get()).toBe(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("asks for a new plan when the compositor loses a source", async () => {
     const { compositor, onSourceLost } = mount(plan());
     await settle();
