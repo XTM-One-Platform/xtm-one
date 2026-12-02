@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { ok, withAdmin } from '../helpers';
 
@@ -15,7 +16,7 @@ import { ok, withAdmin } from '../helpers';
  * cut into two 2 s scenes.
  */
 
-const FIXTURES = path.join(__dirname, 'fixtures');
+const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url));
 const VOICE_URL = '/e2e-fixture/x3450-voice.wav';
 const BED_URL = '/e2e-fixture/x3450-bed.wav';
 /** How long the fixture server holds the voice and the bed: the preview must wait for them. */
@@ -66,11 +67,19 @@ test.afterAll(async () => {
   );
 });
 
-/** The voice and the bed, held back SOURCE_DELAY_MS; returns when each was served (ms since epoch). */
-async function serveSources(page: Page): Promise<Record<'voice' | 'bed', number>> {
+/**
+ * The voice and the bed, held until `release()` (called right after Play is pressed) and then SOURCE_DELAY_MS more,
+ * so the hold never depends on how long the page took to mount; `served` says when each was sent (ms since epoch).
+ */
+async function serveSources(page: Page): Promise<{ served: Record<'voice' | 'bed', number>; release: () => void }> {
   const served = { voice: 0, bed: 0 };
+  let release!: () => void;
+  const pressed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route('**/e2e-fixture/*.wav', async (route) => {
     const name = route.request().url().includes('voice') ? 'voice' : 'bed';
+    await pressed;
     await new Promise((resolve) => setTimeout(resolve, SOURCE_DELAY_MS));
     served[name] = Date.now();
     await route.fulfill({ status: 200, contentType: 'audio/wav', body: readFileSync(path.join(FIXTURES, `${name}.wav`)) });
@@ -85,7 +94,7 @@ async function serveSources(page: Page): Promise<Record<'voice' | 'bed', number>
     preview.music = { url: BED_URL, key: 'e2e-bed', volume: 0.5, duck: null, source: 'file', state: null };
     await route.fulfill({ response, json: preview });
   });
-  return served;
+  return { served, release };
 }
 
 /** Fast 4G as Chrome DevTools defines it. */
@@ -130,7 +139,7 @@ async function sample(page: Page): Promise<Sample> {
 
 test('the editor preview keeps picture and sound together on a throttled connection', async ({ page }) => {
   test.setTimeout(120_000);
-  const served = await serveSources(page);
+  const { served, release } = await serveSources(page);
   await throttle(page);
   await page.goto(`/videos/${projectId}`);
   const transport = page.getByTestId('video.editor.transport');
@@ -142,8 +151,13 @@ test('the editor preview keeps picture and sound together on a throttled connect
 
   const pressed = Date.now();
   await play.click();
+  release();
 
-  // Nothing plays before the voice and the bed are in: the picture's clock stays at the start.
+  // Nothing plays before the voice and the bed are in: while they are held the picture's clock stays at the start.
+  await page.waitForTimeout(SOURCE_DELAY_MS / 2);
+  const held = await sample(page);
+  expect(served.voice, 'the voice is still held').toBe(0);
+  expect(held.picture ?? 0, 'the picture played while its sound was held').toBeLessThanOrEqual(0.05);
   let started = 0;
   await expect
     .poll(
@@ -168,9 +182,12 @@ test('the editor preview keeps picture and sound together on a throttled connect
     samples.push(s);
     await page.waitForTimeout(SAMPLE_MS);
   }
-  const playing = samples.filter((s) => !s.voicePaused && !s.bedPaused && (s.picture ?? 0) > 0.2);
-  expect(playing.length, 'samples taken while everything played').toBeGreaterThanOrEqual(4);
-  for (const s of playing) {
+  // Every sample of the active window counts: a track that pauses or stops early while the picture runs fails here.
+  const active = samples.filter((s) => (s.picture as number) > 0.2 && (s.picture as number) < 3.6);
+  expect(active.length, 'samples taken while the picture played').toBeGreaterThanOrEqual(4);
+  for (const s of active) {
+    expect(s.voicePaused, `the voice paused at ${s.picture}`).toBe(false);
+    expect(s.bedPaused, `the bed paused at ${s.picture}`).toBe(false);
     expect(Math.abs(s.voice - (s.picture as number)), `voice at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
     expect(Math.abs(s.bed - (s.picture as number)), `bed at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
   }
