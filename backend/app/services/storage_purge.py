@@ -42,6 +42,13 @@ Categories:
   the regular expiry.
 - ``figure_stills``: the editor's figure stills (objects only, drawn again on
   the next preview that misses one; their size is not listed by the store).
+- ``orphan_objects`` (asked by name only, never in the default set; always in
+  the background): objects under the prefixes file rows own
+  (:data:`ORPHAN_PREFIXES`) that no ``FileAttachment`` row names, or whose row
+  is a tombstone (its bytes declared deleted): failed uploads, leftovers of
+  deleted videos and conversations, of any age (#3407). The working prefixes
+  a sweep of their own ages (``storage_report.PREFIX_CATEGORIES``) are never
+  listed here.
 
 A purge larger than one page (:func:`runs_in_background`) outlives a tool
 call: :func:`start` queues it as a durable orchestration execution (adapter
@@ -63,7 +70,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-CATEGORIES = ("agent_check", "unused_recording", "unused_shot", "figure_stills")
+#: Objects no row names (#3407): listed from the bucket, asked by name only.
+ORPHAN = "orphan_objects"
+CATEGORIES = ("agent_check", "unused_recording", "unused_shot", "figure_stills", ORPHAN)
+#: What a purge that names no category covers: every category but the bucket listing.
+DEFAULT_CATEGORIES = tuple(name for name in CATEGORIES if name != ORPHAN)
+#: The prefixes whose every object a file row names when it is stored (``file_storage.upload`` with a
+#: row, ``video_studio.assets``); an object there without a row is an orphan.
+ORPHAN_PREFIXES = ("video-studio/", "chat/", "assignments/", "generated/")
+#: Objects listed and looked up per query by the orphan audit; the largest prefixes it names.
+ORPHAN_PAGE = 1000
+ORPHAN_TOP = 20
 #: Nothing younger is ever purged: a file or a medium a run is still making or about to read.
 FLOOR = timedelta(hours=1)
 #: Rows read and deleted per transaction.
@@ -274,6 +291,83 @@ async def _figure_stills(before: datetime, *, dry_run: bool, limit: int, on_batc
     return tally
 
 
+def _orphan_listing(before: datetime) -> Iterable[tuple[str, int]]:
+    """``(name, size)`` of the objects under :data:`ORPHAN_PREFIXES` modified before *before*, lazily (synchronous).
+
+    The working prefixes under ``video-studio/`` (figure stills, render
+    segments, the voice cache...) are left out: their own sweeps age them.
+    """
+    from app.services.file_storage import file_storage
+    from app.services.storage_report import prefix_category
+
+    for root in ORPHAN_PREFIXES:
+        for name, size, modified in file_storage.iter_objects_sized(root):
+            if prefix_category(name) is not None or modified is None:
+                continue
+            stamp = modified if modified.tzinfo else modified.replace(tzinfo=UTC)
+            if stamp < before:
+                yield name, size
+
+
+async def _orphan_objects(
+    db: AsyncSession,
+    before: datetime,
+    *,
+    dry_run: bool,
+    limit: int,
+    on_batch: _OnBatch = None,
+    listing: Iterable[tuple[str, int]] | None = None,
+) -> dict[str, Any]:
+    """Objects no file row names (or only a tombstone does), modified before *before*, at most *limit*.
+
+    The rows are read per page right before its delete, so a row written
+    since the listing keeps its object. *on_batch* is awaited with the tally so
+    far after each page deleted.
+    """
+    import asyncio
+    import itertools
+
+    from app.services.file_storage import file_storage
+    from app.services.storage_report import _rows, top_prefix
+
+    objects = iter(listing if listing is not None else _orphan_listing(before))
+    tally: dict[str, Any] = {"count": 0, "bytes": 0, "tombstoned": 0, "objects_left": 0, "more": False}
+    prefixes: dict[str, list[int]] = {}
+    while True:
+        page = await asyncio.to_thread(lambda: list(itertools.islice(objects, ORPHAN_PAGE)))
+        if not page:
+            break
+        owned = await _rows(db, [name for name, _size in page])
+        wanted: list[str] = []
+        for name, size in page:
+            found = owned.get(name)
+            if found is not None and not found.startswith("tombstone:"):
+                continue
+            if tally["count"] >= limit:
+                tally["more"] = True
+                break
+            tally["count"] += 1
+            tally["bytes"] += int(size or 0)
+            tally["tombstoned"] += found is not None
+            cell = prefixes.setdefault(top_prefix(name), [0, 0])
+            cell[0], cell[1] = cell[0] + 1, cell[1] + int(size or 0)
+            wanted.append(name)
+        if wanted and not dry_run:
+            tally["objects_left"] += len(wanted) - await file_storage.delete_many(wanted)
+            if on_batch is not None:
+                await on_batch({**tally, "prefixes": _top(prefixes)})
+        if tally["more"]:
+            break
+    tally["prefixes"] = _top(prefixes)
+    return tally
+
+
+def _top(prefixes: dict[str, list[int]]) -> list[dict[str, Any]]:
+    """The :data:`ORPHAN_TOP` prefixes holding the most orphan bytes."""
+    ordered = sorted(prefixes.items(), key=lambda kv: kv[1][1], reverse=True)[:ORPHAN_TOP]
+    return [{"prefix": name, "objects": n, "bytes": size} for name, (n, size) in ordered]
+
+
 def _for_category(on_batch: Callable[[str, dict[str, Any]], Awaitable[None]] | None, name: str) -> _OnBatch:
     """*on_batch* bound to the category *name* (``None`` when there is none)."""
     if on_batch is None:
@@ -307,7 +401,7 @@ async def purge(
     """
     moment = now or datetime.now(UTC)
     before = cutoff(older_than_days, now=moment)
-    wanted = [name for name in (categories or CATEGORIES) if name in CATEGORIES]
+    wanted = [name for name in (categories or DEFAULT_CATEGORIES) if name in CATEGORIES]
     most = max(1, min(int(limit), MOST_LIMIT))
     report: dict[str, Any] = {
         "dry_run": dry_run,
@@ -323,6 +417,8 @@ async def purge(
             tally = await _unused_media(db, "take", before, now=moment, dry_run=dry_run, limit=most, on_batch=batch)
         elif name == "unused_shot":
             tally = await _unused_media(db, "clip", before, now=moment, dry_run=dry_run, limit=most, on_batch=batch)
+        elif name == ORPHAN:
+            tally = await _orphan_objects(db, before, dry_run=dry_run, limit=most, on_batch=batch)
         else:
             tally = await _figure_stills(before, dry_run=dry_run, limit=most, on_batch=batch)
         report["categories"][name] = tally
@@ -339,9 +435,10 @@ async def purge(
 
 
 def runs_in_background(categories: Iterable[str] | None, limit: int) -> bool:
-    """Whether a purge of *categories* at *limit* is larger than one tool call: several categories or a big page."""
-    wanted = [name for name in (categories or CATEGORIES) if name in CATEGORIES]
-    return len(wanted) > 1 or int(limit) > SYNC_LIMIT
+    """Whether a purge of *categories* at *limit* is larger than one tool call: several categories, a big page,
+    or the orphan audit (a listing of the bucket)."""
+    wanted = [name for name in (categories or DEFAULT_CATEGORIES) if name in CATEGORIES]
+    return len(wanted) > 1 or int(limit) > SYNC_LIMIT or ORPHAN in wanted
 
 
 async def _store(run_id: str, body: dict[str, Any]) -> None:
@@ -393,7 +490,7 @@ async def start(
             "run_id": going,
             "error": "a storage purge is already running: read it with its run_id",
         }
-    wanted = [name for name in (categories or CATEGORIES) if name in CATEGORIES]
+    wanted = [name for name in (categories or DEFAULT_CATEGORIES) if name in CATEGORIES]
     started = datetime.now(UTC).isoformat()
     body = {
         "run_id": run_id,
@@ -435,7 +532,7 @@ async def run(payload: dict[str, Any]) -> bool:
     run_id = str(payload["run_id"])
     dry_run = payload.get("dry_run", True) is not False
     older_than_days = float(payload.get("older_than_days") or 0)
-    wanted = list(payload.get("categories") or CATEGORIES)
+    wanted = list(payload.get("categories") or DEFAULT_CATEGORIES)
     body: dict[str, Any] = {
         "run_id": run_id,
         "status": "running",
