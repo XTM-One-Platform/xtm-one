@@ -2247,20 +2247,34 @@ NARRATION_OVERLAP = "narration_overlap"
 def layout_reasons(spans: dict[str, tuple[float, float]], *, scene_id: str | None = None) -> list[GateReason]:
     """The voice-over of a plan laid out before a frame is drawn (``stitch.lay_out``): one reason per two narrations
     that overlap by more than the lay-out absorbs, naming both scenes. *spans* are ``scene id -> (start, end)`` in
-    seconds (``TimelinePlan.narration_spans``); with *scene_id*, only the overlaps with its neighbours."""
+    seconds (``TimelinePlan.narration_spans``); with *scene_id*, only the overlaps with its neighbours.
+
+    The whole sequence is walked as the stem lays it: a narration the lay-out absorbs starts at the previous one's
+    end, so the next pair is checked against that shifted end (two absorbed 50 ms and 100 ms overlaps in a row make
+    150 ms at the third narration). After a refused pair the walk goes on from the later narration's planned start,
+    so every overlap is named in one pass."""
     from app.services.video_studio import stitch
 
     rate = stitch.MIX_RATE
     ordered = sorted(((sid, float(a), float(b)) for sid, (a, b) in spans.items()), key=lambda s: (s[1], s[0]))
     reasons: list[GateReason] = []
+    shifted: float | None = None
     for before, after in itertools.pairwise(ordered):
-        if scene_id is not None and scene_id not in (before[0], after[0]):
-            continue
+        length = max(0, round((before[2] - before[1]) * rate))
+        start = before[1] if shifted is None else shifted
         try:
-            stitch.lay_out(
-                ((sid, start, max(0, round((end - start) * rate))) for sid, start, end in (before, after)), rate=rate
+            firsts, _absorbed = stitch.lay_out(
+                (
+                    (before[0], start, length),
+                    (after[0], after[1], max(0, round((after[2] - after[1]) * rate))),
+                ),
+                rate=rate,
             )
+            shifted = firsts[after[0]] / rate
         except stitch.StitchError as exc:
+            shifted = None
+            if scene_id is not None and scene_id not in (before[0], after[0]):
+                continue
             reasons.append(
                 GateReason(
                     NARRATION_OVERLAP,
@@ -2289,7 +2303,22 @@ async def layout_gate(db: Any, effective: dict, user: Any, *, scene_id: str | No
     except Exception as exc:  # an estimate that cannot be made never stops a render
         logger.info("Voice-over lay-out not checked before the render: %s", exc)
         return []
-    return layout_reasons(dict(plan.narration_spans), scene_id=scene_id)
+    return layout_reasons(laid_spans(plan.narration_spans, voices), scene_id=scene_id)
+
+
+def laid_spans(spans: Any, voices: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    """*spans* (``TimelinePlan.narration_spans``) as the stem writes them. A cued take's span runs from its first
+    cue's first word to its last cue's last word, but the stem lays the whole retimed take from the span's start
+    (``render._cued_segment``, ``narration_cues.retime``): the samples before the first word and after the last one
+    come with it, ``duration - sum(cues)`` seconds of the take, so its end moves by that much."""
+    out: dict[str, tuple[float, float]] = {}
+    for sid, (start, end) in dict(spans).items():
+        voice = voices.get(sid)
+        cues = getattr(voice, "cues", None)
+        duration = getattr(voice, "duration", None)
+        extra = max(0.0, float(duration) - sum(cues)) if cues and duration else 0.0
+        out[sid] = (float(start), float(end) + extra)
+    return out
 
 
 #: The reason a refused start names what its pre-render lint wrote before refusing: a quad snapped to its
