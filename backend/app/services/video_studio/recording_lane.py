@@ -233,6 +233,9 @@ class Wait:
     #: whatever ran beside it (``capture.RelaunchShortError``): it waits for a worker that sustains its fps, up to
     #: :data:`RELAUNCH_MAX_WAIT`, instead of being refused.
     relaunch: bool = False
+    #: What the take a stopped worker left resumes after (:attr:`Slot.resumed`), kept through its wait: once it waits,
+    #: its execution no longer says it was handed back, and its next claim reads it here (#3452).
+    resumed: str | None = None
 
     @property
     def now_load(self) -> Load:
@@ -303,6 +306,7 @@ class Wait:
             "measures": self.measures,
             **({"load": self.load.as_dict()} if self.load is not None else {}),
             **({"relaunch": True} if self.relaunch else {}),
+            **({"resumed": self.resumed} if self.resumed else {}),
         }
 
     @classmethod
@@ -322,6 +326,7 @@ class Wait:
                 measures=int(value.get("measures") or 1),
                 load=Load.of(value.get("load")),
                 relaunch=value.get("relaunch") is True,
+                resumed=str(value["resumed"])[:200] if value.get("resumed") else None,
             )
         except (KeyError, TypeError, ValueError, IndexError):
             return None
@@ -390,6 +395,7 @@ class Slot:
             wanted=float(wanted),
             measures=self.waited.measures + 1 if self.waited is not None else 1,
             relaunch=relaunch or (self.waited is not None and self.waited.relaunch),
+            resumed=self.resumed or (self.waited.resumed if self.waited is not None else None),
         )
 
 
