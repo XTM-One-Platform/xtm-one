@@ -356,6 +356,11 @@ async def describe(db, user_id: object, spec: Any) -> str:
             f" Its style is NOT applied: {target.model} takes no delivery instruction. Name a speech model that does "
             "(video_studio_capabilities lists them; preview_voiceover tries one), or drop the style."
         )
+    if not takes_speed(target):
+        extra += (
+            f" {target.model} ignores the speed it is asked: narration_speed and voiceover.speed are applied by "
+            "time-stretching each take after synthesis, pitch kept."
+        )
     chosen = spoken_voice(target, voiceover.voice)
     return f"Voice-over: {_spoken_by(target)} ({whose}), {f'voice {chosen}' if chosen else 'its default voice'}.{extra}"
 
@@ -637,7 +642,27 @@ def _request(
     pinned = pinned_language(target, language)
     if pinned:
         parts.append(f"language:{pinned}")
+    if stretch_of(target, speed) != 1.0:
+        # A take time-stretched after synthesis is another sound than the unstretched one cached before #3402.
+        parts.append("stretched")
     return _Request(wanted, speed, rendition.text, previous_text, next_text, cache_digest(*parts), rendition, pinned)
+
+
+def takes_speed(target: Any) -> bool:
+    """Whether *target*'s speech model applies the speed it is asked (``speech_takes_speed``); a provider that cannot
+    say is taken at its word as it always was (#3402)."""
+    try:
+        takes = getattr(target.provider, "speech_takes_speed", None)
+        return takes(target.model) is not False if callable(takes) else True
+    except Exception as exc:  # a provider that cannot say keeps the speed it is sent
+        logger.debug("Speech speed support not read: %s", format_exception_message(exc))
+        return True
+
+
+def stretch_of(target: Any, speed: float) -> float:
+    """The tempo a take of *target* is time-stretched by after synthesis: *speed* when its model ignores the speed it
+    is asked (``eleven_v4``, #3402), else 1 (the model applies it)."""
+    return speed if abs(speed - 1.0) > 1e-3 and not takes_speed(target) else 1.0
 
 
 def pinned_language(target: Any, language: str | None) -> str | None:
@@ -710,6 +735,7 @@ def text_digest_of(target, line: Line, voiceover: Any, lexicon: Any = None) -> s
         line.text,
         said.digest() if said else "",
         f"chain{encoder.VOICE_CHAIN_VERSION}",
+        *(("stretched",) if stretch_of(target, clamp_speed(line_speed(line, voiceover))) != 1.0 else ()),
     )
 
 
@@ -879,6 +905,8 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
     rendition = asked.rendition
     rules = tuple(rendition.rules) if rendition is not None else ()
     lexicons = (await provider_lexicon(target, rules),) if rules else ()
+    # A model that ignores the speed it is asked is sent none and its take is time-stretched instead (#3402).
+    stretch = stretch_of(target, asked.speed)
     try:
         result = await target.provider.synthesize_speech(
             SpeechRequest(
@@ -886,7 +914,7 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
                 text=asked.text,
                 voice=asked.voice,
                 style=delivery(style),
-                speed=asked.speed,
+                speed=asked.speed if stretch == 1.0 else 1.0,
                 previous_text=asked.previous_text,
                 next_text=asked.next_text,
                 audio_format="wav",
@@ -904,7 +932,10 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
         raw.write(result.audio)
         raw_path = raw.name
     try:
-        await encoder.condition_voice(raw_path, out_path)
+        if stretch == 1.0:
+            await encoder.condition_voice(raw_path, out_path)
+        else:
+            await encoder.condition_voice(raw_path, out_path, tempo=stretch)
     finally:
         os.unlink(raw_path)
     return result

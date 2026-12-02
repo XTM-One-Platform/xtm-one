@@ -768,17 +768,26 @@ def clip_gain(loudness: float | None) -> float:
     return min(gain_to_reference(loudness), CLIP_MAX_LIFT_DB)
 
 
-async def condition_voice(source_path: str, out_path: str) -> None:
-    """A narration as the mix takes it: :data:`VOICE_CHAIN`, at the reference loudness, 48 kHz stereo float."""
+async def condition_voice(source_path: str, out_path: str, *, tempo: float = 1.0) -> None:
+    """A narration as the mix takes it: :data:`VOICE_CHAIN`, at the reference loudness, 48 kHz stereo float.
+
+    *tempo* other than 1 time-stretches it, pitch kept (``atempo``): the speed of a speech model that ignores the
+    speed it is asked (#3402).
+    """
     chained = f"{out_path}.chain.wav"
+    stretch = _atempo_chain(tempo)
+    chain = f"{VOICE_CHAIN},{stretch}" if stretch else VOICE_CHAIN
     try:
         await ffmpeg(
-            ["-i", source_path, "-af", VOICE_CHAIN, "-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", chained],
+            ["-i", source_path, "-af", chain, "-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", chained],
             timeout=300,
         )
         if (await probe(chained)).duration < 0.05:
             # All of it under the silence threshold: the clip as it came.
-            await ffmpeg(["-i", source_path, "-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", chained], timeout=300)
+            plain = ["-af", stretch] if stretch else []
+            await ffmpeg(
+                ["-i", source_path, *plain, "-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", chained], timeout=300
+            )
         gain = gain_to_reference(await measure_loudness(chained))
         await ffmpeg(["-i", chained, "-af", f"volume={gain:.2f}dB", "-c:a", "pcm_f32le", out_path], timeout=300)
     finally:
