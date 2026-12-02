@@ -30,6 +30,9 @@ class _Graph:
     async def graphql(
         self, client: Any, base_url: str, headers: Any, query: str, variables: Any = None, **_kw: Any
     ) -> tuple[dict[str, Any], str | None]:
+        if "markingDefinitions(" in query:
+            node = {"id": "tlp-amber", "standard_id": "", "definition": "TLP:AMBER"}
+            return {"markingDefinitions": {"edges": [{"node": node}]}}, None
         if "indicatorAdd" in query:
             return {"indicatorAdd": {"id": f"rule-{next(self._ids)}", "name": variables["input"]["name"]}}, None
         if "SourceConfidence" in query:

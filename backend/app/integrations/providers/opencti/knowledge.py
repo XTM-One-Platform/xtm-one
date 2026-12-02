@@ -93,7 +93,7 @@ from .collected_writes import (
     text_field,
 )
 from .draft_scope import not_found_message
-from .markings import resolve_markings
+from .markings import marking_matches, resolve_markings
 from .workflow import (
     WORKFLOW_FILTER_KEY,
     describe_resolution,
@@ -373,7 +373,8 @@ def _container_full_description(file_download_offered: bool) -> str:
 # ── Shared STIX core-object metadata (createdBy / markings / labels / refs) ──
 # Every SDO / SCO / SRO ``*AddInput`` in OpenCTI accepts the same author,
 # marking, label, organization and external-reference fields. They all expect
-# **IDs** (internal or STIX), never display names. Centralised here so every
+# **IDs** (internal or STIX), never display names: markings given by name are
+# resolved first (``_resolve_object_marking``, #3480). Centralised here so every
 # create tool exposes them consistently (instead of each tool silently dropping
 # TLP markings, labels and authorship).
 
@@ -418,10 +419,7 @@ _STIX_METADATA_PROPS: dict[str, Any] = {
     "object_marking": {
         "type": "array",
         "items": {"type": "string"},
-        "description": (
-            "Marking-definition IDs to apply (e.g. a TLP marking). IDs, not "
-            "names."
-        ),
+        "description": "Marking definitions: internal id, STIX id or name such as TLP:CLEAR.",
     },
     "object_label": {
         "type": "array",
@@ -2388,10 +2386,13 @@ def register_knowledge(
             input_data["stop_time"] = stop_time
         if kill_chain_phases:
             input_data["killChainPhases"] = kill_chain_phases
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -2429,6 +2430,7 @@ def register_knowledge(
             f" --{rel.get('relationship_type', relationship_type)}-->"
             f" [{to_obj.get('entity_type', '?')}] {tn}"
             f" (ID: {rel.get('id', 'unknown')})"
+            + (f" Markings: {', '.join(marking_names)}." if marking_names else "")
         )
 
     # ── 8. Create STIX cyber observable ───────────────────────────────
@@ -2492,8 +2494,11 @@ def register_knowledge(
             variables["x_opencti_description"] = x_opencti_description
         if created_by:
             variables["createdBy"] = created_by
-        if object_marking:
-            variables["objectMarking"] = object_marking
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
+        if marking_ids:
+            variables["objectMarking"] = marking_ids
         if object_label:
             variables["objectLabel"] = object_label
         if external_references:
@@ -2508,6 +2513,7 @@ def register_knowledge(
             f" {obs.get('observable_value', value)}"
             f" (ID: {obs.get('id', 'unknown')},"
             f" Score: {obs.get('x_opencti_score', 'N/A')})"
+            + (f" Markings: {', '.join(marking_names)}." if marking_names else "")
         )
 
     # ── 9. Create note ────────────────────────────────────────────────
@@ -2541,10 +2547,13 @@ def register_knowledge(
             input_data["attribute_abstract"] = content[:200]
         if confidence is not None:
             input_data["confidence"] = confidence
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -2561,7 +2570,8 @@ def register_knowledge(
         if err:
             return err
         note = data.get("noteAdd", {})
-        return f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities."
+        marked = f" Markings: {', '.join(marking_names)}." if marking_names else ""
+        return f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities.{marked}"
 
     # ── 10. Update SDO field(s) ───────────────────────────────────────
 
@@ -3729,10 +3739,13 @@ def register_knowledge(
             # previous ``x_create_opencti_observables`` key is not part of
             # IndicatorAddInput and made GraphQL reject the whole mutation.
             input_data["createObservables"] = True
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             object_organization=object_organization,
             external_references=external_references,
@@ -3770,6 +3783,8 @@ def register_knowledge(
             )
         if create_observables:
             lines.append("  Observables created from pattern: Yes")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         return "\n".join(lines)
 
     # ── 19bis. Write collected indicators server side (#2686) ────────────
@@ -3949,12 +3964,16 @@ def register_knowledge(
         obs_key = fmap["x_opencti_main_observable_type"]
         call_obs_type = x_opencti_main_observable_type.strip()
         list_types_items = any(text_field(item, obs_key) for item in records)
-        markings = list(object_marking or [])
+        # Resolved once (#3480): every item then writes the same internal ids.
+        markings, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         if not markings and container_id:
             markings, err = await _container_marking_ids(container_id)
             if err:
                 return err
-        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
+            marking_names = list(markings)
+        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(marking_names) or 'none'}"]
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         link_counts = {"created": 0, "failed": 0}
         relationship_ids: list[str] = []
@@ -4171,10 +4190,13 @@ def register_knowledge(
                 input_data["priority"] = priority
             if case_types:
                 input_data[_CASE_TYPES_FIELDS[container_type]] = case_types
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -4218,6 +4240,8 @@ def register_knowledge(
             lines.append(f"  Types: {', '.join(stored_types)}")
         if object_ids:
             lines.append(f"  Initial objects: {len(object_ids)}")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         created = {
             "id": result.get("id"),
             "standard_id": result.get("standard_id"),
@@ -4302,10 +4326,13 @@ def register_knowledge(
             input_data["tool_types"] = tool_types
         if infrastructure_types and type == "Infrastructure":
             input_data["infrastructure_types"] = infrastructure_types
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -4338,6 +4365,8 @@ def register_knowledge(
             lines.append(f"  Severity: {result['severity']}")
         if result.get("is_family") is not None:
             lines.append(f"  Is family: {result['is_family']}")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         return "\n".join(lines)
 
     # ── 21c. Custom-field filter keys for the NLQ filter agent ───────
@@ -4516,6 +4545,60 @@ def register_knowledge(
                 names |= {str(c.get("name")) for c in ((draft.get("me") or {}).get("capabilitiesInDraft") or [])}
         # Unknown capabilities send the creation: OpenCTI stays the judge.
         return bool(err) or bool(names & _MANDATORY_BYPASS_CAPABILITIES)
+
+    #: Marking definitions this tool set resolved, keyed by each ref form
+    #: (internal id, STIX ids, lower-case name): a bulk write resolves once.
+    _resolved_markings: dict[str, dict[str, Any]] = {}
+
+    async def _resolve_object_marking(
+        object_marking: list[str] | None,
+    ) -> tuple[list[str], list[str], str | None]:
+        """Resolve a create tool's ``object_marking`` refs before the mutation (#3480).
+
+        Each ref is an internal id, a STIX id or a definition name such as
+        TLP:CLEAR (``markings.resolve_markings``). Returns the internal ids to
+        write, the definition names to report, and the resolver's error naming
+        every unresolved ref: OpenCTI drops a name in ``objectMarking`` with no
+        error, so a ref is never passed through raw.
+        """
+        refs = [str(r).strip() for r in object_marking or [] if str(r).strip()]
+        if not refs:
+            return [], [], None
+        unknown = [r for r in refs if r.lower() not in _resolved_markings]
+        if unknown:
+            async with _client(headers, timeout=30) as client:
+
+                async def _marking_gql(
+                    query: str, variables: dict[str, Any] | None = None
+                ) -> tuple[dict[str, Any], str | None]:
+                    return await _graphql(client, base_url, headers, query, variables)
+
+                resolved, err = await resolve_markings(_marking_gql, unknown)
+            if err:
+                return [], [], err
+            for ref in unknown:
+                node = next((n for n in resolved if marking_matches(n, ref)), None)
+                if node is not None:
+                    _resolved_markings[ref.lower()] = node
+                    _resolved_markings[str(node.get("id")).lower()] = node
+        nodes = [_resolved_markings.get(r.lower()) for r in refs]
+        if missing := [r for r, n in zip(refs, nodes, strict=True) if n is None]:
+            return (
+                [],
+                [],
+                (
+                    "Error: no marking definition matches "
+                    + ", ".join(repr(m) for m in missing)
+                    + ". Nothing was written."
+                ),
+            )
+        ids: list[str] = []
+        names: list[str] = []
+        for node in nodes:
+            if node is not None and str(node.get("id")) not in ids:
+                ids.append(str(node.get("id")))
+                names.append(str(node.get("definition") or node.get("id")))
+        return ids, names, None
 
     async def _prepare_create_input(
         entity_type: str, input_data: dict[str, Any], attributes: Any
@@ -7390,7 +7473,7 @@ def register_knowledge(
                     "object_marking": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Marking definition ids for every item.",
+                        "description": "Markings for every item: id, STIX id or name (TLP:CLEAR).",
                     },
                     "container_id": {
                         "type": "string",

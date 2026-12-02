@@ -54,7 +54,8 @@ def is_object_id(ref: str) -> bool:
     return bool(_UUID.match(ref) or _STIX_ID.match(ref))
 
 
-def _marking_matches(node: dict[str, Any], ref: str) -> bool:
+def marking_matches(node: dict[str, Any], ref: str) -> bool:
+    """True when *ref* is the node's internal id, one of its STIX ids or its name."""
     key = ref.strip().lower()
     ids = [node.get("id"), node.get("standard_id"), *(node.get("x_opencti_stix_ids") or [])]
     if key in {str(i).lower() for i in ids if i}:
@@ -90,10 +91,14 @@ async def resolve_markings(gql: Gql, refs: Iterable[Any]) -> tuple[list[dict[str
     resolved: list[dict[str, Any]] = []
     missing: list[str] = []
     for ref in wanted:
-        node = next((n for n in catalog if _marking_matches(n, ref)), None)
+        node = next((n for n in catalog if marking_matches(n, ref)), None)
         if node is None and is_object_id(ref):
             data, lookup_err = await gql(_MARKING_QUERY, {"id": ref})
             node = None if lookup_err else (data or {}).get("markingDefinition")
+        elif node is None and len(catalog) >= _CATALOG_SIZE:
+            # A name past the first page: search it rather than call it unknown.
+            found, search_err = await fetch_markings(gql, ref)
+            node = None if search_err else next((n for n in found if marking_matches(n, ref)), None)
         if node is None:
             missing.append(ref)
         elif all(n.get("id") != node.get("id") for n in resolved):
