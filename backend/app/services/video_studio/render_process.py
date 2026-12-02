@@ -113,6 +113,7 @@ from typing import TextIO
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_PENDING, JOB_TERMINAL_STATUSES
+from app.services import rollout_counters
 from app.services.orchestration_engine import LeaseExpiry, LeaseLostError
 from app.services.video_studio import (
     compositor,
@@ -1933,9 +1934,38 @@ async def record_relaunch(
         return None
 
 
-async def record_resumed_from(render_id: str, frame: int) -> bool:
+#: The progress band a whole render's drawing reports in (``render.frame_progress``: 12 + 76 % of its frames).
+DRAWING_PROGRESS_FIRST, DRAWING_PROGRESS_SPAN = 12, 76
+
+
+def frames_reached(relaunches: list[dict], total: int) -> int | None:
+    """About how far the drawing of a whole render of *total* frames had gone when its newest relaunch took it over,
+    read from the percent that relaunch recorded (``progress``): ``None`` when the percent says nothing of it.
+
+    A percent no higher than an earlier relaunch's is the floor a relaunched render reports
+    (``render.resumed_progress``), never where its drawing stood, so it says nothing. The percent is whole, so the
+    frames reached are a floor within 1 % of *total*.
+    """
+    if total <= 0 or not relaunches:
+        return None
+    try:
+        progress = int(relaunches[-1].get("progress") or 0)
+        floor = max((int(entry.get("progress") or 0) for entry in relaunches[:-1]), default=0)
+    except (TypeError, ValueError):
+        return None
+    if progress <= floor or progress <= DRAWING_PROGRESS_FIRST:
+        return None
+    share = min(1.0, (progress - DRAWING_PROGRESS_FIRST) / DRAWING_PROGRESS_SPAN)
+    return min(total, int(share * total))
+
+
+async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps: float = 0.0) -> bool:
     """Say on the render's newest relaunch the frame its drawing resumed from: the frames kept from the
-    attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written."""
+    attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written.
+
+    With the render's *total* frames, also the frames its drawing had reached (:func:`frames_reached`) and those the
+    relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*), counted in
+    ``xtmone_video_render_relaunch_lost_frames_total`` (#3452)."""
     try:
         row = await jobs.load("render", render_id)
         relaunches = [dict(entry) for entry in getattr(row, "relaunches", None) or [] if isinstance(entry, dict)]
@@ -1943,7 +1973,24 @@ async def record_resumed_from(render_id: str, frame: int) -> bool:
             return False
         if relaunches[-1].get("frames_resumed_from") is not None:
             return False
-        relaunches[-1]["frames_resumed_from"] = max(0, int(frame))
+        frame = max(0, int(frame))
+        relaunches[-1]["frames_resumed_from"] = frame
+        reached = frames_reached(relaunches, int(total or 0))
+        if reached is not None:
+            lost = max(0, reached - frame)
+            relaunches[-1]["frames_reached"] = reached
+            relaunches[-1]["frames_lost"] = lost
+            if fps > 0:
+                relaunches[-1]["video_seconds_lost"] = round(lost / fps, 1)
+            rollout_counters.count_render_relaunch(lost_frames=lost, from_start=frame == 0 and reached > 0)
+            if lost:
+                logger.warning(
+                    "Video render %s: its relaunch resumed from frame %d, about %d frames drawn again",
+                    render_id,
+                    frame,
+                    lost,
+                    extra={"render_id": render_id, "frames_resumed_from": frame, "frames_lost": lost},
+                )
         if (took := _seconds_since(relaunches[-1].get("at"))) is not None:
             # How long the relaunch took to draw again: what a rollout faster than this costs the render.
             relaunches[-1]["drawing_after_seconds"] = took
@@ -2002,6 +2049,12 @@ def relaunch_line(relaunches: list | None) -> str:
         resumed_from = entry.get("frames_resumed_from")
         if resumed_from is not None:
             text += f", resumed from frame {int(resumed_from):,}"
+            lost = entry.get("frames_lost")
+            if isinstance(lost, int) and not isinstance(lost, bool) and lost > 0:
+                # What the relaunch drew again: the frames its drawing had reached past the ones kept (#3452).
+                text += f" ({lost:,} frame{'' if lost == 1 else 's'} drawn again"
+                seconds = entry.get("video_seconds_lost")
+                text += f", {seconds:g} s of video)" if isinstance(seconds, int | float) and seconds > 0 else ")"
             took = entry.get("drawing_after_seconds")
             if isinstance(took, int) and not isinstance(took, bool):
                 text += f" {took:,} s after its relaunch"

@@ -27,7 +27,11 @@ time (``xtmone_assignment_queue_depth``, ``..._oldest_age_seconds``,
   the person waited more than ``frictions.PERSON_VISIBLE_CUT_SECONDS`` (#11924);
 - ``xtmone_chat_turn_resume_start_seconds{version}``: a histogram of the
   seconds from a chat turn's latest cut to the start of its automatic resume,
-  the restart latency alone, without the resumed turn's own remaining work.
+  the restart latency alone, without the resumed turn's own remaining work;
+- ``xtmone_video_render_relaunches_total{from_start, version}`` and
+  ``xtmone_video_render_relaunch_lost_frames_total{version}``: a whole video
+  render whose drawing resumed on another worker, and the frames it had drawn
+  and drew again (``render_process.record_resumed_from``, #3452).
 
 ``version`` is the build that counts: the short git SHA, else the app version.
 Counters are per process, like every collector of ``core/metrics.py``. The
@@ -58,6 +62,17 @@ CHAT_TURN_CUTS = get_or_create_counter(
     "xtmone_chat_turn_cuts_total",
     "Chat turns cut by a platform stop and answered on their automatic resume, by person visibility and build",
     ["visible", "version"],
+)
+
+RENDER_RELAUNCHES = get_or_create_counter(
+    "xtmone_video_render_relaunches_total",
+    "Whole video renders whose drawing resumed on another worker, by whether it resumed from frame 0 and build",
+    ["from_start", "version"],
+)
+RENDER_RELAUNCH_LOST_FRAMES = get_or_create_counter(
+    "xtmone_video_render_relaunch_lost_frames_total",
+    "Frames a whole video render had drawn and drew again after a relaunch on another worker, by build",
+    ["version"],
 )
 
 CHAT_TURN_RESUME_START_SECONDS = get_or_create_histogram(
@@ -92,6 +107,17 @@ def count_resume(entry: str, cause_class: str, *, graceful: bool) -> None:
         ).inc()
     except Exception:
         logger.debug("Resume counter not incremented", exc_info=True)
+
+
+def count_render_relaunch(*, lost_frames: int, from_start: bool) -> None:
+    """One more whole video render resumed on another worker, and the frames it drew again (#3452)."""
+    try:
+        version = build_version()
+        RENDER_RELAUNCHES.labels(from_start="true" if from_start else "false", version=version).inc()
+        if lost_frames > 0:
+            RENDER_RELAUNCH_LOST_FRAMES.labels(version=version).inc(lost_frames)
+    except Exception:
+        logger.debug("Render relaunch counter not incremented", exc_info=True)
 
 
 def count_chat_turn_cut(*, visible: bool) -> None:

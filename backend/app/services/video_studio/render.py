@@ -4617,7 +4617,7 @@ async def _run_render(
                 resumed_said = True
                 from app.services.video_studio.render_process import record_resumed_from
 
-                await record_resumed_from(render_id, tracker.kept)
+                await record_resumed_from(render_id, tracker.kept, total=tracker.total, fps=float(fps or 0))
             stage = tracker.status(percent)
             if watch is not None:
                 await watch.observe(tracker)
