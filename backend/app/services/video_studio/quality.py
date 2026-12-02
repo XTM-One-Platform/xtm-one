@@ -225,8 +225,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover). 71: a
 #: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
 #: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
-#: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390.
-QUALITY_REPORT_VERSION = 72
+#: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
+#: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390.
+QUALITY_REPORT_VERSION = 73
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -315,6 +316,7 @@ FindingKind = Literal[
     "accent_drift",
     "narration_sync",
     "dead_air",
+    "stalled_scroll",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -2047,6 +2049,28 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
                 f"from keyframes, not captured at the take's rate; {again}",
                 insert=insert,
                 data={"transitions": made[:12]},
+            )
+        # A scroll or wheel step the page itself drew under 20 fps past 0.3 s: it moves, stops, then jumps on screen
+        # whatever the capture kept - blocking at save and at preview, the step and its time named (#3390, scope 9).
+        from app.services.video_studio.scroll_pacing import STALLED_SCROLL_FPS, stalled_scrolls
+
+        if stalled := _shown_stretches(spec, scene_id, take, insert, stalled_scrolls(take.events)):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            said = "; ".join(
+                f"step {item['step']} at {item['t'][0] - offset:.1f}-{item['t'][1] - offset:.1f} s of the scene "
+                f"(take {item['t'][0]:.1f}-{item['t'][1]:.1f} s), the page drew {item['drew']:g} fps"
+                for item in stalled[:6]
+            )
+            add(
+                scene_id,
+                "stalled_scroll",
+                "dense",
+                f"take {take_id[:8]} scrolls with its page drawing under {STALLED_SCROLL_FPS:g} fps on {where}: {said}; "
+                "the scroll moves, stops, then jumps. Fix: record it again with the scroll action, start on the page "
+                "already scrolled, or record at fps 60",
+                insert=insert,
+                data={"scrolls": stalled[:12]},
             )
         # An animation it captured under 20 fps: said once, on the first scene showing that stretch.
         if take_id not in capture_said and (lows := _shown_lows(spec, scene_id, take, insert)):
