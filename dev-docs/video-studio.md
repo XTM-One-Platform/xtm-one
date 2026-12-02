@@ -5670,6 +5670,14 @@ app.services.video_studio.render_process <render id>` (it runs
   keeps who asked (`jobs.cancelled_by`: "Cancelled by a@b.c with
   cancel_video_job."). `get_video_recording` answers a failed or cancelled
   take as a status, never a tool error.
+- **A relaunched take says it was relaunched, and after what.** A take a
+  stopped worker left was requeued and finished with no word of the deploy
+  that cut it. `VideoTakeAdapter.execute` reads `resumed_after` before its
+  hold ends and hands it to the lane's slot (`recording_lane.Slot.resumed`);
+  `runners.run_take` writes it in its first stage ("Starting the browser
+  (relaunched after a deploy (a -> b))") and in its notes, recorded again
+  from its script (`TAKE_RECORDED_AGAIN_NOTE`) or finished from its
+  keyframes (`resumed_note`). A take no worker left says nothing of it.
 - **A worker that stops hands its render over.** Render `41a8ae71`
   failed "Lease expired at 38%, no attempt left": a deploy stopped its worker
   and its lease expired. The reconciler hands every adapter the worker's stop

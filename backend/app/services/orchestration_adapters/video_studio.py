@@ -369,7 +369,10 @@ class VideoTakeAdapter(_VideoStudioAdapter):
         job_id = (execution.payload or {}).get("take_id")
         if not job_id:
             return AdapterResult.failed(f"{self.name} execution payload missing take_id", retryable=False)
+        # Read before its hold ends: a take a stopped worker left says what it was relaunched after (#3452).
         wait = recording_lane.wait_of(execution)
+        # Waiting in the lane since, its execution no longer says it was handed back: its wait kept what it resumes after.
+        resumed = resumed_after(execution) or (wait.resumed if wait is not None else None)
         now = datetime.now(UTC)
         if wait is not None:
             load = await recording_lane.load_on(ctx.db, ctx.worker_id, excluding=execution.id)
@@ -392,6 +395,7 @@ class VideoTakeAdapter(_VideoStudioAdapter):
             waited=wait,
             may_wait=wait is None or not wait.expired(now),
             relaunched=relaunched_take(execution),
+            resumed=resumed,
         )
         stopping = getattr(ctx, "stopping", None)
         try:
