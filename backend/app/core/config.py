@@ -3129,6 +3129,16 @@ class Settings(BaseSettings):
     # cold-starts, same as leaving this unset. Empty by default — this is a
     # k8s-specific opt-in, not something every deployment needs.
     opensandbox_k8s_pool_names: Annotated[dict[str, str], NoDecode] = {}
+    # k8s-only: whether a create for a key bound to a Pool (above) may leave its
+    # Pool for a direct create (#9503) when the Pool has no pod to give or its
+    # poolRef create times out (HTTP 504). A direct pod comes from the server's
+    # own template: it escapes the Pool's poolMax, placement, nodeSelector and
+    # tolerations. False keeps every Pool-bound key on its Pool, as the
+    # toolchain-* keys always are: a starved or slow Pool then fails the create
+    # with a readable error and no pod is started. Keys with no Pool binding
+    # are unaffected. True by default (unchanged behaviour); the helm-xtm-suite
+    # chart sets it false for customer deployments.
+    opensandbox_direct_fallback_enabled: bool = True
     # k8s-only: the namespace the OpenSandbox server creates its BatchSandboxes
     # and Pool pods in. Set, the worker's pool reaper
     # (services/sandbox_pool_reaper.py) deletes there, every minute and at once

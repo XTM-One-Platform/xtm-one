@@ -267,11 +267,24 @@ def _server_detail(exc: BaseException) -> str:
     return shown[:_SERVER_DETAIL_CHARS]
 
 
-def _create_timeout_message(image_key: str, attempts: list[float], seconds: float, exc: BaseException) -> str:
-    """What a persistent create timeout tells the agent: the stage, the figures, the server's reason, what to do."""
+def _create_timeout_message(
+    image_key: str, attempts: list[float], seconds: float, exc: BaseException, *, pool_only: str | None = None
+) -> str:
+    """What a persistent create timeout tells the agent: the stage, the figures, the server's reason, what to do.
+
+    *pool_only* names the Pool a create was kept on because direct creates are
+    disabled (``OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false``): the message then
+    says no pod was started outside it.
+    """
     each = ", ".join(f"{s:.0f} s" for s in attempts)
     detail = _server_detail(exc)
     reason = f" The server said: {detail}." if detail else ""
+    if pool_only:
+        reason += (
+            f" The sandbox Pool {pool_only!r} had no pod to give in time and this deployment disables "
+            "direct creates outside the Pool (OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false), so no sandbox "
+            "was started."
+        )
     return (
         f"stage create: the sandbox container for image key {image_key!r} was not ready in time "
         f"({len(attempts)} attempts of {each}, {seconds:.0f} s in all; the OpenSandbox server answered HTTP 504: "
@@ -568,7 +581,11 @@ async def _create_opensandbox(
     the call drops the ``poolRef`` ONCE and creates the sandbox directly from
     the same image, resources, environment and default-deny network policy
     (the server's own pod template), while the reaper heals the Pool. Nothing
-    else changes and the policy is never relaxed.
+    else changes and the policy is never relaxed. With
+    ``OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false`` (Pool-only mode) no key ever
+    leaves its Pool, as the ``toolchain-*`` keys never do: a starved or slow
+    Pool is waited for and a persistent timeout raises
+    :class:`SandboxUnavailableError` without any direct create.
     """
     from datetime import timedelta
 
@@ -619,6 +636,10 @@ async def _create_opensandbox(
     # registry egress policy selects, a direct pod gets the server's template and the namespace
     # deny-all (no DNS, no package registry). Such a create never drops its poolRef.
     pool_bound = pooled and is_pool_bound(image_key)
+    # Pool-only mode (OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false): every Pool-bound key keeps its
+    # poolRef like a toolchain key, so no pod ever starts outside the Pool's poolMax and placement.
+    pool_only = pooled and not pool_bound and not settings.opensandbox_direct_fallback_enabled
+    pool_bound = pool_bound or pool_only
     fell_back = False
     if pooled:
         from app.services.sandbox_pool_reaper import pool_starved, request_reap
@@ -686,7 +707,13 @@ async def _create_opensandbox(
                     exc, "OpenSandbox timed out creating %s sandbox (image=%s): %s", kind_label, image, exc
                 )
                 raise SandboxUnavailableError(
-                    _create_timeout_message(image_key, timed_out, time.monotonic() - started, exc)
+                    _create_timeout_message(
+                        image_key,
+                        timed_out,
+                        time.monotonic() - started,
+                        exc,
+                        pool_only=pool_name if pool_only else None,
+                    )
                 ) from exc
             sidecar = _is_egress_sidecar_failure(exc)
             _observe_create(image_key, "sidecar" if sidecar else "error", pooled, time.monotonic() - attempt_started)
