@@ -1798,6 +1798,47 @@ def require_run_access(
         raise HTTPException(status_code=404, detail="Run not found")
 
 
+def run_transcript_readable(run: AssignmentRun, user_id: uuid.UUID, *, is_admin: bool) -> bool:
+    """Whether a viewer may read a run's tool calls and tool results.
+
+    A company-managed run is visible to every user (``run_visible_filter``)
+    but executes as its run-as user (``user_id``), who may be an
+    administrator: its tool results can carry objects the viewer's own
+    identity cannot read. The transcript of a company-managed run is therefore
+    returned whole only to an administrator and to its run-as user; any other
+    viewer gets the steps without their arguments and results (#3494, #3495).
+    A personal run is unchanged: only its owner or an administrator can open
+    it (``run_visible_filter``).
+    """
+    if is_admin or not run.is_company_managed:
+        return True
+    return run.user_id is not None and run.user_id == user_id
+
+
+def redact_run_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The agentic steps of a run as a viewer without transcript access sees them.
+
+    Tool calls keep their id and name, lose their arguments and the text the
+    model wrote alongside them; tool results are dropped; the final response
+    is kept. Every tool-call step is marked ``redacted``.
+    """
+    shown: list[dict[str, Any]] = []
+    for step in steps:
+        kind = step.get("type")
+        if kind == "tool_result":
+            continue
+        if kind == "tool_calls":
+            calls = [
+                {"id": call.get("id", ""), "name": call.get("name", ""), "arguments": {}}
+                for call in step.get("tool_calls") or []
+                if isinstance(call, dict)
+            ]
+            shown.append({"type": "tool_calls", "content": "", "tool_calls": calls, "redacted": True})
+            continue
+        shown.append(step)
+    return shown
+
+
 def continuing_run_is_company_managed(
     source_is_company_managed: bool | None,
     *,

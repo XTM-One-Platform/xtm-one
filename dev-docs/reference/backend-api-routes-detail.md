@@ -158,7 +158,7 @@ the call site.
 - `DELETE /assignments/{id}/runs` — delete all runs for a assignment
 - `GET /assignments/runs/all` — list all runs across assignments
 - `GET /assignments/runs/count` — get total run count (with optional filters)
-- `GET /assignments/runs/{run_id}` — get a specific run
+- `GET /assignments/runs/{run_id}` — get a specific run. Its `agentic_steps` carry the tool call arguments and tool results whole only for an admin, the owner of a personal run, or the run-as user of a company-managed run (`run_transcript_readable` in `api/v1/helpers.py`); any other viewer of a company-managed run gets `redact_run_steps`: tool calls with their id and name, empty `arguments`, `redacted: true`, no `tool_result` step, the final response and the summary kept (#3494, #3495). The in-run search of the `get_run` tool skips the conversation log under the same rule.
 - `DELETE /assignments/runs/{run_id}` — delete a specific run
 - `DELETE /assignments/runs/purge` — purge old assignment runs (**Admin**)
 - `POST /assignments/runs/cleanup-stale` — cleanup stale/stuck runs (**Admin**)
