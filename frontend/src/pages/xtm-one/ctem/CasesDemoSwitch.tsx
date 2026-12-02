@@ -11,6 +11,7 @@
  * administrators only, in the table toolbar at the 32 px of Group by and Views;
  * in a compact toolbar it drops its visible label and keeps its accessible name.
  */
+import { Badge } from "@/components/ui/badge";
 import { filterPillClass } from "@/components/ui/filter-pill";
 import { Switch } from "@/components/ui/switch";
 import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
@@ -20,6 +21,20 @@ import { useFormatter } from "@/i18n";
 
 /** The URL parameter of the filter: `1` shows the demo cases. */
 export const CASES_DEMO_PARAM = "c_demo";
+
+/**
+ * The "Demo" mark of a demo copy on its row and its board card (UX round 1 B1 on #3477): the copy
+ * reads like its source otherwise, and acting on the wrong row acts on the live case. Null for a live case.
+ */
+export function CaseDemoBadge({ demo }: { demo?: boolean }) {
+  const { t_i18n } = useFormatter();
+  if (!demo) return null;
+  return (
+    <Badge variant="outline" className="shrink-0" data-testid="ctem-case-demo-badge">
+      {t_i18n("Demo (case badge)")}
+    </Badge>
+  );
+}
 
 /** Whether the URL asks for the demo cases (pure). */
 export function readShowDemo(value: string | null | undefined): boolean {

@@ -43,6 +43,36 @@ def test_a_clone_copies_every_loop_column_but_its_own_ids() -> None:
     assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "created_at", "updated_at"}
 
 
+def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
+    """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
+    from app.services import ctem_cases as rules
+    from app.services import ctem_cases_view as view_of
+
+    issue = rules.SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("web-01",))
+    view = view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
+
+    def case(demo_copy: bool) -> tuple[CtemCase, list[CtemCaseIssue]]:
+        row = CtemCase(
+            id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            vertical="cyber",
+            title="tomcat",
+            remediation_kind="upgrade",
+            keys=[KEY],
+            pinned_issues=[],
+            state="analyzing",
+            state_since=NOW,
+            demo=demo_copy,
+        )
+        return row, [CtemCaseIssue(case_id=row.id, source="openaev", external_id="f-1", open=True)]
+
+    live, copy = case(False), case(True)
+    _, alone = view_of.list_for_viewer([live], view)
+    rows, counts = view_of.list_for_viewer([live, copy], view)
+    assert {r["id"] for r in rows} == {str(live[0].id), str(copy[0].id)}
+    assert counts == alone == {"analyzing": 1}
+
+
 async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_case_loop as loop
 
