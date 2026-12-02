@@ -327,19 +327,24 @@ const HAVE_ENOUGH_DATA = 4;
 
 /** Past this gap a sound is moved to the playhead; under it, it is pulled in by its speed (a seek drops sound). */
 const SOUND_RESEEK_S = 0.5;
+/** A paused sound further than this from the playhead is moved before it plays: a seek costs nothing while silent. */
+const SOUND_START_SNAP_S = 0.04;
 /** How much faster or slower than the transport a sound may play while it catches up with the playhead. */
 const CATCH_UP = 0.2;
 
 /**
  * What the playing loop asks of a sound that should be at `target` seconds of itself, every tick. The playhead
  * is the one clock: the sound follows it and never moves it. Nothing while it cannot play at its position (still
- * loading, a seek under way): asking it to seek again restarts the seek. A small gap is closed by its speed,
- * within CATCH_UP of the transport's (`rate`); a large one (a seek of the playhead) by a seek.
+ * loading, a seek under way): asking it to seek again restarts the seek. A sound about to play (paused) starts
+ * exactly at the playhead. While playing, a small gap is closed by its speed, within CATCH_UP of the transport's
+ * (`rate`); a large one (a seek of the playhead) by a seek.
  */
 export function followStep(sound: SoundClock, target: number, rate: number): { seek: boolean; rate: number; play: boolean } {
   if (sound.seeking || sound.readyState < HAVE_FUTURE_DATA) return { seek: false, rate, play: false };
   const gap = target - sound.currentTime;
-  if (Math.abs(gap) > SOUND_RESEEK_S) return { seek: true, rate, play: sound.paused };
+  if (Math.abs(gap) > SOUND_RESEEK_S || (sound.paused && Math.abs(gap) > SOUND_START_SNAP_S)) {
+    return { seek: true, rate, play: sound.paused };
+  }
   const pull = Math.max(-CATCH_UP, Math.min(CATCH_UP, gap));
   return { seek: false, rate: rate * (1 + pull), play: sound.paused };
 }
