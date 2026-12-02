@@ -22875,8 +22875,9 @@
   "Rollback sent to the runner; automatic updates are off for it": "Rollback sent to the runner; automatic updates are off for it",
   "A copy of the job was sent to the runner": "A copy of the job was sent to the runner",
   "Name, base model, dataset and runner are required": "Name, base model, dataset and runner are required",
-  "Demo (case badge)": "Demo",
-  "Show demo cases": "Show demo cases",
-  "Demo copies are outside the loop and in no count": "Demo copies are outside the loop and in no count",
-  "Show demo cases: {state}": "Show demo cases: {state}"
+  "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.": "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.",
+  "This run has no value for this metric: none of the entries its scores count measured it.": "This run has no value for this metric: none of the entries its scores count measured it.",
+  "Failed to save the columns": "Failed to save the columns",
+  "The columns are the same for everyone who opens this evaluation.": "The columns are the same for everyone who opens this evaluation.",
+  "Only the people who can edit this evaluation choose its columns.": "Only the people who can edit this evaluation choose its columns."
 }

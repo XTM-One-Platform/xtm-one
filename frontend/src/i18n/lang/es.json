@@ -22875,8 +22875,9 @@
   "Rollback sent to the runner; automatic updates are off for it": "Reversión enviada al runner; sus actualizaciones automáticas están desactivadas",
   "A copy of the job was sent to the runner": "Se envió una copia del trabajo al runner",
   "Name, base model, dataset and runner are required": "El nombre, el modelo base, el conjunto de datos y el runner son obligatorios",
-  "Demo (case badge)": "Demo",
-  "Show demo cases": "Mostrar casos de demostración",
-  "Demo copies are outside the loop and in no count": "Las copias de demostración están fuera del ciclo y de todo recuento",
-  "Show demo cases: {state}": "Mostrar casos de demostración: {state}"
+  "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.": "Un único F1 sobre todo lo que el bundle debe contener, objetos y relaciones contados juntos: las relaciones pesan según su número. Calculado como en la página de comparación.",
+  "This run has no value for this metric: none of the entries its scores count measured it.": "Esta ejecución no tiene valor para esta métrica: ninguna de las entradas que cuentan sus puntuaciones la midió.",
+  "Failed to save the columns": "No se pudieron guardar las columnas",
+  "The columns are the same for everyone who opens this evaluation.": "Las columnas son las mismas para todos los que abren esta evaluación.",
+  "Only the people who can edit this evaluation choose its columns.": "Solo las personas que pueden editar esta evaluación eligen sus columnas."
 }
