@@ -542,8 +542,8 @@ def with_browser_profile(payload: dict, runner_id: Any, user_id: Any) -> dict:
     command's ``user_id`` (the chatting user, a run's execution identity), or
     of the runner alone for a command that acts for nobody (a Platform Health
     run). Another person's agents never drive a person's sign-ins, and a
-    machine enrolled again starts from new profiles. A value already in the
-    payload is replaced, never trusted.
+    machine enrolled as another runner starts from new profiles. A value
+    already in the payload is replaced, never trusted.
     """
     out = dict(payload)
     owner = f"{runner_id}:user:{user_id}" if user_id else f"{runner_id}:nobody"

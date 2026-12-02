@@ -477,13 +477,12 @@ impl Drop for Launched {
     }
 }
 
-/// Whether this machine has a browser the runner can launch: the `CHROME`
-/// environment variable's executable, or an installed Chrome, Edge or
-/// Chromium. A server that only reaches a browser elsewhere (a sidecar
-/// container) has none.
+/// Whether this machine has a browser the runner can launch: the one
+/// [`pick_browser`] would, so none whose policy refuses remote debugging. A
+/// server that only reaches a browser elsewhere (a sidecar container) has
+/// none.
 pub(crate) fn can_launch() -> bool {
-    std::env::var_os("CHROME").is_some_and(|path| PathBuf::from(path).is_file())
-        || !crate::host_facts::launchable_browsers().is_empty()
+    pick_browser().is_ok()
 }
 
 /// The browser to launch: the `CHROME` environment variable's executable,
