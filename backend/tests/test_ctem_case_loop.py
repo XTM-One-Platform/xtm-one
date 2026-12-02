@@ -222,8 +222,13 @@ async def test_opening_or_joining_a_case_drops_every_cached_view_after_the_commi
         published.append(name)
         return True
 
+    async def no_demo(items):
+        return items
+
     monkeypatch.setattr("app.services.ctem_cases_view.forget_all_views", forget_all)
     monkeypatch.setattr("app.services.platform_events.publish", publish)
+    # The demo-case filter (#3475) reads the database; this unit test has none.
+    monkeypatch.setattr("app.services.ctem_case_demo.drop_demo_events", no_demo)
     events = loop.PendingEvents()
     await loop.open_from_signal(FakeSession(), _signal(), events=events, now=NOW)
     assert await loop.publish_pending(events) == 1

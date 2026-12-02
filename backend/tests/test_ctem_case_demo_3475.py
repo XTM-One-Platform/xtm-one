@@ -161,6 +161,21 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
     assert published == [str(live)]
 
 
+def test_a_demo_case_queues_no_live_frame() -> None:
+    """Aikido on #3477: a demo case's frame never reaches the activity channels of every active user."""
+    from datetime import UTC, datetime
+
+    from app.services import ctem_case_loop as loop
+
+    live = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=False, state="open")
+    staged = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
+    pending = loop.PendingEvents()
+    now = datetime.now(UTC)
+    pending.frame(live, "validated", now)
+    pending.frame(staged, "validated", now)
+    assert [frame["case_id"] for frame in pending.frames] == [str(live.id)]
+
+
 async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_ticketing as tk
     from app.services import organization_context as oc

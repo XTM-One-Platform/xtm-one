@@ -174,6 +174,9 @@ class PendingEvents:
         self.items.append((name, data, event_id))
 
     def frame(self, case: CtemCase, event_kind: str, at: datetime) -> None:
+        if getattr(case, "demo", False):
+            # A frame goes to every active user's channel; a demo case (#3475) is read by administrators alone.
+            return
         from app.services.ctem_loop_stream import case_frame
 
         self.frames.append(case_frame(str(case.id), case.state, event_kind, at.isoformat()))
