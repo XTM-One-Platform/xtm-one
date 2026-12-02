@@ -23,7 +23,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * own layout, so no mapping is chosen here.
  */
 import { useId, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Alert, Icon, Spinner } from "@filigran/design-system";
 import {
   Dialog,
@@ -40,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useGitHubTree } from "@/hooks/api/useDatasetApi";
 import { useToolAgents } from "@/hooks/useToolAgents";
+import { useCodeInterpreterEnabled } from "@/hooks/usePlatformConfig";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { primeChatDraft } from "@/lib/chat-launch";
@@ -64,6 +65,10 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
   const snapshot = tree.data && !tree.isFetching ? tree.data : null;
   const folders = useMemo(() => (snapshot ? topLevelFolders(snapshot.files) : []), [snapshot]);
   const agentId = importers.defaultAgentId ?? (importers.generalAssistantOffered ? CHAT_GENERAL_AGENT_PARAM : null);
+  // The conversion script runs in the code interpreter's sandbox: with it off the
+  // assistant can read the repository but neither preview nor import it.
+  const interpreterOn = useCodeInterpreterEnabled();
+  const canHandOff = !!snapshot && !!agentId && interpreterOn;
 
   const read = () => {
     if (repository.trim()) void tree.refetch();
@@ -76,7 +81,7 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
   };
 
   const handOff = () => {
-    if (!snapshot || !agentId) return;
+    if (!canHandOff || !snapshot || !agentId) return;
     primeChatDraft(githubImportPrompt(t_i18n, snapshot.repository, snapshot.commit), { agentId, autoSend: true });
     close();
     navigate("/chat");
@@ -200,6 +205,20 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
             </section>
           )}
 
+          {snapshot && !interpreterOn && (
+            <Alert
+              severity="warning"
+              title={t_i18n("The code interpreter is off")}
+              description={
+                <>
+                  {t_i18n("The conversion runs in its sandbox, so the assistant could not preview or import the dataset.")}{" "}
+                  <Link to="/settings/security/options" onClick={close} className="text-accent hover:underline">
+                    {t_i18n("Turn it on in the security options")}
+                  </Link>
+                </>
+              }
+            />
+          )}
           {snapshot && !importers.resolving && !agentId && (
             <Alert
               severity="info"
@@ -213,7 +232,7 @@ export function GitHubImportDialog({ open, onClose }: { open: boolean; onClose: 
           <Button variant="ghost" onClick={close}>
             {t_i18n("Cancel")}
           </Button>
-          <Button onClick={handOff} disabled={!snapshot || !agentId} className="gap-1.5">
+          <Button onClick={handOff} disabled={!canHandOff} className="gap-1.5">
             <Icon name="sparkles" size={16} aria-hidden />
             {t_i18n("Convert with the assistant")}
           </Button>

@@ -22895,5 +22895,8 @@
   "Give an agent the Platform tools, or turn them on for the General Assistant.": "エージェントにプラットフォームツールを付与するか、汎用アシスタントで有効にしてください。",
   "Convert with the assistant": "アシスタントで変換",
   "Creates a dataset from a GitHub repository of annotated data: the assistant reads it, explains how it maps onto a dataset and its license, writes the conversion and imports it once you agree. Administrators only.": "注釈付きデータの GitHub リポジトリからデータセットを作成します。アシスタントがリポジトリを読み、データセットへの対応とライセンスを説明し、変換を作成して、あなたの同意後にインポートします。管理者のみ。",
-  "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.": "GitHub リポジトリ {repository} をコミット {commit} の時点で評価用データセットとしてインポートしてください。リポジトリを読み、内容、該当するデータセットのファミリー、必要な変換、ライセンスを説明し、変換をプレビューしてから、私の同意後にインポートしてください。"
+  "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.": "GitHub リポジトリ {repository} をコミット {commit} の時点で評価用データセットとしてインポートしてください。リポジトリを読み、内容、該当するデータセットのファミリー、必要な変換、ライセンスを説明し、変換をプレビューしてから、私の同意後にインポートしてください。",
+  "The code interpreter is off": "コードインタープリターが無効です",
+  "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.": "変換はそのサンドボックスで実行されるため、アシスタントはデータセットをプレビューもインポートもできません。",
+  "Turn it on in the security options": "セキュリティオプションで有効にしてください"
 }

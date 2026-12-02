@@ -25,6 +25,12 @@ const toolAgents = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/useToolAgents", () => ({ useToolAgents: () => toolAgents }));
 
+const platform = vi.hoisted(() => ({ codeInterpreter: true }));
+vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
+  useCodeInterpreterEnabled: () => platform.codeInterpreter,
+}));
+
 /**
  * Importing a dataset from GitHub (#3420): the dialog reads the repository at one
  * commit, shows its folders and license, then hands that commit to the assistant
@@ -68,6 +74,7 @@ beforeEach(() => {
   sessionStorage.clear();
   toolAgents.generalAssistantOffered = true;
   toolAgents.defaultAgentId = null;
+  platform.codeInterpreter = true;
 });
 
 describe("GitHubImportDialog", () => {
@@ -115,6 +122,19 @@ describe("GitHubImportDialog", () => {
     renderDialog();
     await user.type(screen.getByRole("textbox", { name: "Repository" }), "nobody/nothing{Enter}");
     expect(await screen.findByText("Repository not found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Convert with the assistant" })).toBeDisabled();
+  });
+
+  it("says the conversion needs the code interpreter and keeps the hand-off closed while it is off", async () => {
+    platform.codeInterpreter = false;
+    const user = userEvent.setup();
+    renderDialog();
+    await user.type(screen.getByRole("textbox", { name: "Repository" }), "Mhackiori/STIXnet{Enter}");
+    expect(await screen.findByText("The code interpreter is off")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Turn it on in the security options" })).toHaveAttribute(
+      "href",
+      "/settings/security/options",
+    );
     expect(screen.getByRole("button", { name: "Convert with the assistant" })).toBeDisabled();
   });
 
