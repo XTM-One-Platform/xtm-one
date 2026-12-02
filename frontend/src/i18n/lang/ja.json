@@ -22736,6 +22736,7 @@
   "UTC time: {time}": "UTC 時刻: {time}",
   "Shown in {zone} ({offset}), the time zone of your profile": "{zone} ({offset}) で表示（プロフィールのタイムゾーン）",
   "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "{zone} ({offset}) で表示（ブラウザーのタイムゾーン）: プロフィールでタイムゾーンを設定してください",
+  "Demo (case badge)": "デモ",
   "Show demo cases": "デモケースを表示",
   "Demo copies are outside the loop and in no count": "デモコピーはループ外で、どの集計にも含まれません",
   "Show demo cases: {state}": "デモケースを表示: {state}"
