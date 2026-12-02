@@ -126,18 +126,14 @@ def _split_member(member_id: str) -> tuple[str, str]:
     return source, external_id
 
 
-async def _scope_cases(
-    db: AsyncSession, organization_id: uuid.UUID, vertical: str, *, include_demo: bool = False
-) -> list[CtemCase]:
-    """The cases of one vertical; a demo case (#3475) only with *include_demo* (the list's filter).
-
-    The recompute, the split, the merge and the counts never see a demo case: it shares
-    its source's members and keys, so a source read must never move it.
-    """
-    query = select(CtemCase).where(CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
-    if not include_demo:
-        query = query.where(CtemCase.demo.is_(False))
-    return list((await db.execute(query)).scalars())
+async def _scope_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> list[CtemCase]:
+    return list(
+        (
+            await db.execute(
+                select(CtemCase).where(CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
+            )
+        ).scalars()
+    )
 
 
 async def _members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[CtemCaseIssue]]:
@@ -269,9 +265,15 @@ async def apply_recompute(
             # The folded upgrade target moved: the case keeps its members and takes the new key (CTEM-11).
             case.keys = [*(case.keys or []), *(k for k in plan.add_keys if k not in (case.keys or []))]
             if plan.remediation is not None:
+                held = case.fixed_version
                 case.title = plan.remediation.title
                 case.fixed_version = plan.remediation.fixed_version
                 case.fixed_versions = dict(plan.remediation.fixed_versions)
+                if case.fixed_version and case.fixed_version != held:
+                    # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
+                    from app.services.ctem_decision_retarget import flag_open_decisions
+
+                    await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
             for key in plan.add_keys:
                 db.add(_event(case.id, actor, "retargeted", to_value=key, at=now))
         for member_id in plan.add:
@@ -508,11 +510,7 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
     """Return every case whose accepted risk expired to ``new``; answers how many."""
     now = now or datetime.now(UTC)
     rows = (
-        await db.execute(
-            select(CtemCase).where(
-                CtemCase.state == "accepted_risk", CtemCase.accepted_until <= now, CtemCase.demo.is_(False)
-            )
-        )
+        await db.execute(select(CtemCase).where(CtemCase.state == "accepted_risk", CtemCase.accepted_until <= now))
     ).scalars()
     expired = 0
     for case in rows:
@@ -939,13 +937,10 @@ async def merge_cases(
 
 
 async def list_cases(
-    db: AsyncSession, *, organization_id: uuid.UUID, vertical: str, include_demo: bool = False
+    db: AsyncSession, *, organization_id: uuid.UUID, vertical: str
 ) -> list[tuple[CtemCase, list[CtemCaseIssue]]]:
-    """Every case of one vertical with its members; ``ctem_cases_view`` filters it per viewer.
-
-    *include_demo* adds the demo cases (#3475): the list's "Show demo cases" filter only.
-    """
-    cases = await _scope_cases(db, organization_id, vertical, include_demo=include_demo)
+    """Every case of one vertical with its members; ``ctem_cases_view`` filters it per viewer."""
+    cases = await _scope_cases(db, organization_id, vertical)
     members = await _members(db, [c.id for c in cases])
     return [(c, members[c.id]) for c in cases]
 
@@ -1043,7 +1038,7 @@ async def case_ids_for_validation_ref(
         return []
     rows = await db.execute(
         select(CtemCase.id, CtemCase.validations).where(
-            CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+            CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES)
         )
     )
     found: list[uuid.UUID] = []
