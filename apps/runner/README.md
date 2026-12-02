@@ -361,8 +361,11 @@ itself (`capabilities/managed_browser.rs`):
   the payload replaced); a platform that predates it names none, and every
   command shares `default`. Each profile is kept from one launch to the next,
   session cookies included (`--restore-last-session`, the tabs it would
-  reopen deleted first): a person signs in once and their scheduled tasks find
-  the session, while another person's agents on a shared or company-managed
+  reopen deleted first, and empty `Default/Preferences` written before the
+  first launch: the browser ignores the flag for a profile without them, and
+  on Windows and Linux would then drop the session cookies when the window of
+  that first launch closes): a person signs in once and their scheduled
+  tasks find the session, while another person's agents on a shared or company-managed
   runner get their own profile and never drive it. Enrolling as another
   runner (another scope, a revoked machine) deletes `browser-profiles/`, as
   unenrolling or `reset` do; the same machine enrolled again into its scope
