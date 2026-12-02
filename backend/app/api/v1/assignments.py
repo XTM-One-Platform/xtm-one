@@ -75,9 +75,11 @@ from app.api.v1.helpers import (
     parent_is_shown,
     parse_path_id,
     parse_uuid,
+    redact_run_steps,
     require_run_access,
     resolve_list_ownership,
     run_answerable_filter,
+    run_transcript_readable,
     run_visible_filter,
     validate_run_ownership,
     webhook_secret_visible,
@@ -1635,8 +1637,15 @@ async def get_run_detail(
                         "content": msg.get("content", ""),
                     }
                 )
+        # A company-managed run executes as its run-as user: its rendered
+        # prompt (trigger data included), tool calls and results are shown
+        # whole only to an admin or to that user (#3494, #3495); other
+        # viewers keep the step names.
+        transcript_readable = run_transcript_readable(r, user.id, is_admin=user.is_admin)
+        if not transcript_readable:
+            rendered_prompt = None
         if steps:
-            agentic_steps = steps
+            agentic_steps = steps if transcript_readable else redact_run_steps(steps)
 
     _attachments = None
     # Only surface attachment metadata + download URLs to viewers who can
