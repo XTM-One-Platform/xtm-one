@@ -584,6 +584,17 @@ class FileStorageService:
             logger.warning("S3 list failed for prefix %s: %s", prefix, format_exception_message(exc))
             return []
 
+    def iter_objects_sized(self, prefix: str = ""):
+        """``(name, size, last modified)`` of every object under ``prefix`` (``""``: the whole bucket), lazily.
+
+        Synchronous and raising: for a caller that runs it in a thread and
+        aggregates as it goes (the storage report), so a bucket of any size is
+        read in one listing, never one ``stat`` per object, never held whole.
+        """
+        for obj in self.client.list_objects(self._bucket, prefix=prefix or None, recursive=True):
+            if obj.object_name:
+                yield obj.object_name, int(obj.size or 0), obj.last_modified
+
     async def stat(self, object_name: str) -> dict | None:
         """Get object metadata (size, content type, etc.).
 

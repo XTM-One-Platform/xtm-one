@@ -9,6 +9,9 @@
           is locked (``409``).
 ``POST /preview`` a dry run: what the next sweep would delete per category
           under the days given, nothing written.
+``POST /storage-report`` start a report of what fills the object store
+          (``app.services.storage_report``), in the background: its run id;
+``GET  /storage-report/{run_id}`` its state and figures (administrators).
 
 The rules and the sweep live in ``app.services.file_retention``.
 """
@@ -24,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.user import User
-from app.services import file_retention, wall_clock_schedule
+from app.services import file_retention, storage_report, wall_clock_schedule
 from app.services.audit import log_audit
 
 router = APIRouter()
@@ -126,6 +129,27 @@ async def preview_file_retention(
         "total_files": sum(int(t["files"]) for t in report.values()),
         "total_bytes": sum(int(t["bytes"]) for t in report.values()),
     }
+
+
+class StorageReportStart(BaseModel):
+    """Only the objects under this prefix (empty: the whole bucket)."""
+
+    prefix: str = ""
+
+
+@router.post("/storage-report")
+async def start_storage_report(body: StorageReportStart, _user: User = Depends(require_admin)) -> dict[str, Any]:
+    """Start a report of the object store's bytes per category and prefix (administrators); answers its run id."""
+    return await storage_report.start(prefix=body.prefix)
+
+
+@router.get("/storage-report/{run_id}")
+async def read_storage_report(run_id: str, _user: User = Depends(require_admin)) -> dict[str, Any]:
+    """A storage report's state and, once done, its figures (kept one day)."""
+    found = await storage_report.read(run_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Storage report not found")
+    return found
 
 
 @router.get("/rules")
