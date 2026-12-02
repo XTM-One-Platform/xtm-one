@@ -990,6 +990,8 @@ class CaseClone(BaseModel):
 
     demo: bool = True
     title: str | None = Field(default=None, max_length=300)
+    #: #3517: start the copy on this gate pending (scoping, mobilize or validation), with its own card.
+    reset_to_gate: str | None = Field(default=None, max_length=40)
 
 
 @router.post("/{case_id}/clone")
@@ -1009,12 +1011,24 @@ async def clone_ctem_case(
     if found is None:
         raise HTTPException(status_code=404, detail="Case not found")
     try:
-        clone = await ctem_case_demo.clone_case(db, found[0], actor=str(admin.id), title=body.title)
+        clone = await ctem_case_demo.clone_case(
+            db, found[0], actor=str(admin.id), title=body.title, reset_to_gate=body.reset_to_gate, user_id=admin.id
+        )
+    except ctem_case_demo.ResetGateError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ctem_case_demo.CloneBusyError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await db.commit()
-    return {"id": str(clone.id), "source_id": str(case_id), "demo": True, "state": clone.state, "title": clone.title}
+    return {
+        "id": str(clone.id),
+        "source_id": str(case_id),
+        "demo": True,
+        "state": clone.state,
+        "title": clone.title,
+        "reset_to_gate": ctem_case_demo.reset_gate_key(body.reset_to_gate),
+    }
 
 
 @router.patch("/{case_id}")

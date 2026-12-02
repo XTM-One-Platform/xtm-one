@@ -5498,7 +5498,15 @@ async def answer_work_item(
             # A gate on a demo case (#3475): the answer is recorded on the case history and the
             # item ends done; no owner run is dispatched, no ticket, no event, no loop step.
             ctem_case_demo.record_demo_answer(
-                db, demo_case, correlation_key=item.correlation_key or "", said=said, by=answered_by or "", now=now
+                db,
+                demo_case,
+                correlation_key=item.correlation_key or "",
+                said=said,
+                by=answered_by or "",
+                now=now,
+                # A reset copy's card (#3517) replays the gate's next step on the copy alone.
+                replay=(item.payload or {}).get(ctem_case_demo.RESET_PAYLOAD_KEY),
+                label=str(label or ""),
             )
             previous_status = item.status
             item.status = "done"
