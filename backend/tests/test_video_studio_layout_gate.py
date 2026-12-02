@@ -12,7 +12,7 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from app.services.video_studio import preview, projects, render_checks
+from app.services.video_studio import preview, projects, render_checks, timeline
 from app.services.video_studio import spec as spec_module
 
 
@@ -43,14 +43,14 @@ def _wired(monkeypatch, spans, *, voice_on=True):
         return SimpleNamespace(voiceover=SimpleNamespace(enabled=voice_on), scenes=[said_scene, said_scene])
 
     async def spoken(_db, _spec, _user):
-        return {"a": 4.0}
+        return {"a": timeline.VoiceMedia(duration=4.0, cues=(1.5, 2.5))}
 
     async def estimate(_db, _effective, *, voices=None, beats=None):
         said["voices"] = voices
         return SimpleNamespace(narration_spans=spans)
 
     monkeypatch.setattr(spec_module, "parse_video_spec", parse)
-    monkeypatch.setattr(preview, "spoken_lengths", spoken)
+    monkeypatch.setattr(preview, "spoken_voices", spoken)
     monkeypatch.setattr(projects, "estimate", estimate)
     return said
 
@@ -62,8 +62,8 @@ def test_a_one_second_overlap_is_refused_at_pre_flight_in_seconds(monkeypatch):
     assert time.monotonic() - began < 10
     assert [(r.code, r.scene_id) for r in reasons] == [(render_checks.NARRATION_OVERLAP, "V5")]
     assert "scene V4" in reasons[0].message
-    # Planned at the lengths the narrations were spoken, as the render places them.
-    assert said["voices"] == {"a": 4.0}
+    # Planned at the takes as the render places them: a cued take keeps its measured cue lengths, not its total.
+    assert said["voices"] == {"a": timeline.VoiceMedia(duration=4.0, cues=(1.5, 2.5))}
 
 
 def test_a_50_ms_overlap_renders(monkeypatch):

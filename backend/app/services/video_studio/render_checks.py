@@ -2274,7 +2274,8 @@ def layout_reasons(spans: dict[str, tuple[float, float]], *, scene_id: str | Non
 
 async def layout_gate(db: Any, effective: dict, user: Any, *, scene_id: str | None = None) -> list[GateReason]:
     """:func:`layout_reasons` on the plan the render will draw: its narrations at the length they were spoken
-    (``preview.spoken_lengths``), the others at the reading pace. A plan that cannot be made refuses nothing."""
+    (``preview.spoken_voices``, a cued take cue by cue), the others at the reading pace. A plan that cannot be made
+    refuses nothing."""
     from app.services.video_studio import preview, projects
     from app.services.video_studio.spec import parse_video_spec
 
@@ -2282,7 +2283,8 @@ async def layout_gate(db: Any, effective: dict, user: Any, *, scene_id: str | No
         spec = parse_video_spec(effective)
         if not spec.voiceover.enabled or sum(1 for scene in spec.scenes if scene.narration) < 2:
             return []
-        voices = await preview.spoken_lengths(db, spec, user) if user is not None else {}
+        # The takes as the render lays them: a cued recording's cues at their measured lengths (#3438), not its total.
+        voices: dict[str, Any] = dict(await preview.spoken_voices(db, spec, user)) if user is not None else {}
         plan = await projects.estimate(db, effective, voices=voices)
     except Exception as exc:  # an estimate that cannot be made never stops a render
         logger.info("Voice-over lay-out not checked before the render: %s", exc)
