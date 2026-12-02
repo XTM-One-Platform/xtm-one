@@ -22726,5 +22726,8 @@
   "Max output": "Max output",
   "Released": "Released",
   "Search blocks...": "Search blocks...",
-  "Classify only": "Classify only"
+  "Classify only": "Classify only",
+  "UTC time: {time}": "UTC time: {time}",
+  "Shown in {zone} ({offset}), the time zone of your profile": "Shown in {zone} ({offset}), the time zone of your profile",
+  "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile": "Shown in {zone} ({offset}), your browser's time zone: set yours in your profile"
 }

@@ -6,6 +6,7 @@ import { CHAT_GENERAL_AGENT_PARAM, PROVIDER_DISPLAY_NAMES } from "@/lib/constant
 import { isPerIntegrationApiProvider } from "@/lib/tool-scope";
 import { generalAssistantStandIn } from "@/lib/general-assistant-stand-in";
 import { safeHttpUrl } from "@/lib/safe-url";
+import { displayTimeZone } from "@/lib/display-time-zone";
 import { exactCount, exactCurrency, formatCount, formatCurrency, isCompacted } from "@/lib/number-format";
 import type { Agent, Integration, LLMProvider, User } from "@/types";
 import { MODEL_INDEPENDENT } from "@/lib/constants";
@@ -203,6 +204,7 @@ export function formatDate(dateStr: string): string {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: displayTimeZone(),
   });
 }
 
@@ -217,6 +219,7 @@ export function formatDateTime(dateStr: string): string {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: displayTimeZone(),
   });
 }
 
@@ -232,7 +235,7 @@ function toDate(value: string | Date): Date {
  * This is the single source of truth — do NOT inline toLocaleDateString calls.
  */
 export function formatShortDate(date: string | Date): string {
-  return toDate(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return toDate(date).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: displayTimeZone() });
 }
 
 /**
@@ -242,7 +245,7 @@ export function formatShortDate(date: string | Date): string {
  * This is the single source of truth — do NOT inline toLocaleTimeString calls.
  */
 export function formatTime(date: string | Date): string {
-  return toDate(date).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  return toDate(date).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: displayTimeZone() });
 }
 
 /**
@@ -252,7 +255,7 @@ export function formatTime(date: string | Date): string {
  * This is the single source of truth — do NOT inline toLocaleDateString calls with time options.
  */
 export function formatShortDateTime(date: string | Date): string {
-  return toDate(date).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return toDate(date).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: displayTimeZone() });
 }
 
 /**
