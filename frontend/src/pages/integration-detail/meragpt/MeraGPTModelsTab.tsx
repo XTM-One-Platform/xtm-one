@@ -113,7 +113,16 @@ export function MeraGPTModelsTab({ integration }: { integration: Integration }) 
       header: "Offered",
       width: OFFERED_COLUMN_WIDTH,
       interactive: feed.editable,
-      cell: (m) => <OfferedModelCell feed={feed} modelId={m.id} />,
+      // A decision model has no chat form: offered, it could become the chat
+      // default. The provider serves it on System One all the same.
+      cell: (m) =>
+        m.kind === "decision" ? (
+          <Tip content={t_i18n(KIND_HINTS.decision)}>
+            <span className="content-caption text-default-secondary">{t_i18n("Classify only")}</span>
+          </Tip>
+        ) : (
+          <OfferedModelCell feed={feed} modelId={m.id} />
+        ),
       sortValue: (m) => feed.selected.has(m.id),
       csv: (m) => feed.selected.has(m.id),
     },

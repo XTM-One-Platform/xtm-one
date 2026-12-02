@@ -335,3 +335,15 @@ async def test_the_provider_lists_decision_models_apart_from_chat_ones(monkeypat
     assert await provider.list_decision_models() == ["decider-1"]
     assert await provider.list_model_context_windows() == {"decider-1": 32768, "restyler-1": 4096}
     assert await provider.decision_context_window("decider-1") == 32768
+
+
+async def test_a_decision_model_is_never_offered_as_a_chat_model(monkeypatch):
+    """It has no chat form: offered, it could become the provider's chat default."""
+    integration = SimpleNamespace(id="i", provider="meragpt")
+
+    async def _models(db, integration):
+        return client.normalize_catalog(_CATALOG)
+
+    monkeypatch.setattr(console, "_models", _models)
+    catalog = await console._catalog(None, integration)()
+    assert set(catalog) == {"restyler-1"}

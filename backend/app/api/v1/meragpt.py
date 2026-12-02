@@ -186,13 +186,20 @@ async def get_request(
 
 
 def _catalog(db: AsyncSession, integration: Integration) -> feed_routes.CatalogLoader:
-    """The available models, chat and decision alike: a provider config offers both."""
+    """The available chat models: what a provider config offers is its chat catalog.
+
+    A decision model (``decider-1``) has no chat form, and the offered models
+    are where the chat default and a turn's model are picked from: it is never
+    offered. The provider still serves it on System One, where the flow
+    Classify node and the Decision Model setting find it through the
+    provider's own listing (``MeraGPTProvider.list_decision_models``).
+    """
 
     async def load() -> feed_routes.Catalog:
         return {
             m["id"]: {"context_length": m["context_window"]}
             for m in await _models(db, integration)
-            if m["available"]
+            if m["available"] and m["kind"] == "chat"
         }
 
     return load
