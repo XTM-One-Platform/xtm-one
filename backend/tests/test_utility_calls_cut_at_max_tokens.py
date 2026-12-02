@@ -41,7 +41,8 @@ class _Script:
     tool_calls)``, ``(content, stop_reason, tool_calls, usage)`` or
     ``(content, stop_reason, tool_calls, usage, served_model)`` (``"m"`` when
     omitted). No ``max_output_tokens`` and no default model, so the retry
-    budget is exactly twice the first one.
+    budget is exactly twice the first one (an evaluation's, the agentic loop's
+    16 384 fallback).
     """
 
     provider_name = "script"
@@ -1212,25 +1213,59 @@ _CUT_USAGE = {"input_tokens": 300, "output_tokens": 4096}
 _RETRY_USAGE = {"input_tokens": 300, "output_tokens": 5000}
 
 
-async def test_evaluation_retries_a_cut_answer(monkeypatch):
+@pytest.mark.parametrize(
+    ("provider_ceiling", "retry_budget"),
+    [(64_000, 64_000), (None, 16_384)],
+    ids=["the_model_s_ceiling", "the_agentic_loop_s_fallback"],
+)
+async def test_evaluation_retries_a_cut_answer_streamed_with_the_model_s_whole_room(
+    monkeypatch, provider_ceiling, retry_budget
+):
+    """The answer is the deliverable: its retry gets the room the agentic loop
+    gives the model (``resolve_provider_answer_budget``), not twice the first
+    budget, and streams as the first request did."""
     llm = _Script(("Q3 revenue grew in EM", CUT), ("Q3 revenue grew in EMEA.", DONE))
+    llm.max_output_tokens = provider_ceiling
 
     assert await _evaluate(monkeypatch, llm) == "Q3 revenue grew in EMEA."
-    assert llm.budgets == [4096, 8192]
+    assert llm.budgets == [4096, retry_budget]
+    assert all(call.get("stream") for call in llm.calls)
 
 
-async def test_evaluation_cut_twice_fails_the_case(monkeypatch):
+async def test_evaluation_cut_answer_is_not_retried_when_the_model_has_no_more_room(monkeypatch):
+    """A model whose whole room is the first budget: the retry would be the same request."""
+    from app.llm.cut_answers import AnswerStillCutError
+
+    llm = _Script(("Q3 revenue grew in EM", CUT))
+    llm.max_output_tokens = 4096
+
+    with pytest.raises(AnswerStillCutError):
+        await _evaluate(monkeypatch, llm)
+    assert llm.budgets == [4096]
+
+
+async def test_evaluation_cut_twice_fails_the_case_as_the_agent_s_failure(monkeypatch):
+    """The model answered, twice too long: the agent failed the entry (scored 0),
+    never a platform error left out of the run's scores."""
+    from app.llm.cut_answers import AnswerStillCutError
+    from app.services.evaluation.framing import classify_raised_entry
+    from app.services.failure_causes import FailureCause
+
     llm = _Script(("Q3 revenue grew in EM", CUT), ("Q3 revenue grew in EMEA and", CUT))
 
-    with pytest.raises(RuntimeError, match="max_tokens"):
+    with pytest.raises(AnswerStillCutError, match="max_tokens") as raised:
         await _evaluate(monkeypatch, llm)
+
+    kind, classification = classify_raised_entry(raised.value)
+    assert kind is None
+    assert classification.cause is FailureCause.ANSWER_CUT
 
 
 async def test_evaluation_trace_carries_the_retry_of_a_cut_stream(monkeypatch):
-    """A stream that reports no usage leaves the retry's alone on the trace;
+    """A cut stream that reports no usage leaves the retry's alone on the trace;
     one that reports its usage adds it (tested below)."""
     ended: list[dict] = []
-    llm = _Script(
+    llm = _StreamReportsUsage(
         ("Q3 revenue grew in EM", CUT),
         ("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE),
     )
@@ -1266,6 +1301,8 @@ async def test_evaluation_trace_adds_up_both_requests_of_a_cut(monkeypatch):
 
     (end,) = ended
     assert end["usage"] == {"input_tokens": 600, "output_tokens": 9096}
+    # The non-streamed fallback's retry gets the model's whole room too.
+    assert llm.budgets == [4096, 16_384]
 
 
 async def test_evaluation_cut_twice_still_records_what_was_billed(monkeypatch):
@@ -1304,23 +1341,43 @@ class _StreamDownChatFailsAfter(_ChatFailsAfter):
         yield  # pragma: no cover - makes this an async generator
 
 
+class _RetryStreamFails(_Script):
+    """The first stream answers as scripted; the retry's stream reports
+    *usage*, then raises *error*."""
+
+    def __init__(self, error: BaseException, usage: dict, *answers: tuple) -> None:
+        super().__init__(*answers)
+        self._error = error
+        self._usage = usage
+
+    async def chat_stream(self, messages=None, **kwargs):
+        if self.calls:
+            self.calls.append({"messages": messages, "stream": True, **kwargs})
+            kwargs["usage_sink"].report(self._usage)
+            raise self._error
+        async for chunk in super().chat_stream(messages, **kwargs):
+            yield chunk
+
+
 @pytest.mark.parametrize(
     "error", [ConnectionError("provider down"), asyncio.CancelledError()], ids=["error", "cancelled"]
 )
 async def test_evaluation_trace_is_closed_when_the_retry_of_a_cut_stream_fails(monkeypatch, error):
-    """The cut stream was billed: a retry that fails or is cancelled closes the
-    case's trace with the error before the error propagates."""
+    """The cut stream was billed, and what the retry reported: a retry that
+    fails or is cancelled closes the case's trace with the error and that
+    usage before the error propagates."""
     from app.core.utils import format_exception_message
 
     ended: list[dict] = []
-    llm = _ChatFailsAfter(error, ("Q3 revenue grew in EM", CUT))
+    llm = _RetryStreamFails(error, _RETRY_USAGE, ("Q3 revenue grew in EM", CUT))
 
     with pytest.raises(type(error)):
         await _evaluate(monkeypatch, llm, ended)
 
     (end,) = ended
     assert end["error"] == format_exception_message(error)
-    assert llm.budgets == [4096, 8192]
+    assert end["usage"] == _RETRY_USAGE
+    assert llm.budgets == [4096, 16_384]
 
 
 async def test_evaluation_trace_is_closed_when_a_cut_answer_s_retry_is_cancelled(monkeypatch):

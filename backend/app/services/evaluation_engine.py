@@ -47,6 +47,7 @@ from app.llm.base import (
     count_llm_retries,
 )
 from app.llm.cut_answers import (
+    AnswerStillCutError,
     StreamStopReason,
     answer_was_cut,
     chat_retrying_a_cut,
@@ -159,8 +160,9 @@ from app.services.run_ledger import (
 
 logger = logging.getLogger(__name__)
 
-# Output budget of an LLM-only evaluation answer; an answer cut at it is
-# retried once with twice the room and otherwise fails the case.
+# Output budget of an LLM-only or bare-model evaluation answer; an answer cut at
+# it is retried once with the model's whole output room and otherwise fails the
+# case (``answer_cut``, the agent's failure).
 _LLM_ONLY_MAX_TOKENS = 4096
 
 # A crash-path log line must stay bounded: an evaluation matrix can carry
@@ -2381,8 +2383,10 @@ async def _single_model_call(
     Returns ``(text, trace_ids, ttft_ms, local_traces)``: the model's raw text,
     ``local_traces`` the in-process timeline (the trace rows behind
     ``trace_ids`` are flushed asynchronously and may not be queryable yet). An
-    answer cut at the budget is asked once more with the model's output
-    ceiling; one still cut raises, as a failed provider call does.
+    answer cut at the budget is asked once more, streamed, with the model's
+    whole output room (``resolve_provider_answer_budget``); one still cut
+    raises :class:`AnswerStillCutError`, which the entry's classification
+    reads as the agent's failure (``answer_cut``).
     """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
@@ -2443,9 +2447,10 @@ async def _single_model_call(
             _add_usage(total, usage)
         return total
 
-    def _still_cut() -> RuntimeError:
-        # A cut answer is not scored as the agent's answer: the case fails as
-        # it does when the provider call fails.
+    def _still_cut() -> AnswerStillCutError:
+        # A cut answer is not scored as the agent's answer: the case fails,
+        # classified ``answer_cut`` - the agent's failure, scored 0, never a
+        # platform error.
         error = still_cut(label)
         _lf_end(trace_ctx, error=str(error), usage=_usage())
         return error
@@ -2478,7 +2483,12 @@ async def _single_model_call(
             usages.append(partial)
         try:
             response, cut = await chat_retrying_a_cut(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, _chat, label=f"Evaluation ({label})"
+                llm,
+                model_id,
+                _LLM_ONLY_MAX_TOKENS,
+                _chat,
+                label=f"Evaluation ({label})",
+                full_room=True,
             )
         except BaseException as exc:
             if answered or usages:
@@ -2510,20 +2520,38 @@ async def _single_model_call(
             usages.insert(0, streamed)
         if stream_stop.was_cut():
             # Still answering: the retry runs while the trace is current too.
+            # The answer is the deliverable: it is asked again with the model's
+            # whole output room, streamed as the first request was, since an
+            # answer that long can outlive a request silent until its end.
             budget = cut_retry_budget(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})"
+                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})", full_room=True
             )
             if budget is None:
                 raise _still_cut()
+            retry_usage = StreamUsageSink()
+            retry_stop = StreamStopReason(llm)
+            retry_chunks: list[str] = []
             try:
-                retry = await _chat(budget)
+                async for chunk in llm.chat_stream(
+                    messages=messages,
+                    model=model_id,
+                    temperature=temperature,
+                    max_tokens=budget,
+                    usage_sink=retry_usage,
+                ):
+                    retry_chunks.append(chunk)
             except BaseException as exc:
-                # The cut stream was still billed: its failure is recorded.
+                # The cut stream was still billed, and what the retry reported:
+                # its failure is recorded with both.
+                if partial := retry_usage.take():
+                    usages.append(partial)
                 _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
                 raise
-            if answer_was_cut(retry):
+            if reported := retry_usage.take():
+                usages.append(reported)
+            if retry_stop.was_cut():
                 raise _still_cut()
-            output = retry.content or ""
+            output = "".join(retry_chunks)
     finally:
         if _trace_token is not None:
             with contextlib.suppress(Exception):
