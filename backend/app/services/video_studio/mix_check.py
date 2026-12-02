@@ -156,6 +156,20 @@ class ScenePace:
 _CUE_LEAD = 0.15
 
 
+def _pace_fix(slow: bool, what: str, speed: float) -> str:
+    """How a narration (or cue) read too slowly or too fast is fixed: reworded, and its speed changed while the speed
+    can still move that way (``speech.MIN_SPEED`` to ``MAX_SPEED``); at its bound, rewording alone (#3402)."""
+    from app.llm.speech import MAX_SPEED, MIN_SPEED
+
+    if slow:
+        if speed >= MAX_SPEED - 1e-3:
+            return f"tighten {what}: its speed is already at its {MAX_SPEED:g} maximum"
+        return f"tighten {what} or raise its speed (narration_speed, voiceover.speed)"
+    if speed <= MIN_SPEED + 1e-3:
+        return f"shorten {what}: its speed is already at its {MIN_SPEED:g} minimum"
+    return f"shorten {what} or lower its speed (narration_speed, voiceover.speed)"
+
+
 def _voiced(samples: np.ndarray, rate: int, start: float, end: float) -> tuple[float, float] | None:
     """``(from, to)``, the video's seconds, of the first and last voiced run of *samples* between *start* and *end*."""
     from app.services.video_studio.speech_timing import voiced_runs
@@ -360,13 +374,7 @@ def analyse(
                 slow = wpm < SLOW_WPM
                 at = max(voiced[0], offset) - offset
                 said = "the narration" if number is None else f"cue {number} of the narration"
-                fix = (
-                    f"tighten {'the narration' if number is None else 'the cue'} or raise its speed "
-                    "(narration_speed, voiceover.speed)"
-                    if slow
-                    else f"shorten {'the narration' if number is None else 'the cue'} or lower its speed "
-                    "(narration_speed, voiceover.speed)"
-                )
+                fix = _pace_fix(slow, "the narration" if number is None else "the cue", pace.speed)
                 problems.append(
                     MixProblem(
                         "pace_slow" if slow else "pace_fast",

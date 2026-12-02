@@ -3248,7 +3248,14 @@ the `auto` transitions' `pace dynamic`, a statement's `reveal words`; `fit:
 auto` then also speeds a recording longer than its narration (below). A
 scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
 (`voice.Line.speed`, `voice.line_speed`: the request digest keys on it, the
-voice check's slower retry on the speed it said), and `voiceover.style:
+voice check's slower retry on the speed it said); a speech model that
+ignores the speed it is asked (`speech_takes_speed` False: the ElevenLabs
+`eleven_v4` family, direct or through the gateway, #3402) is sent speed 1
+and its take is time-stretched after synthesis, pitch kept
+(`voice.stretch_of`, `encoder.condition_voice(tempo=)`, the digest keyed
+`stretched`), the `Voice-over:` line saying so, and the `audio_mix` pace
+finding names a speed fix only while the speed can still move that way
+(`mix_check._pace_fix`: at 1.3 or 0.7, rewording alone); and `voiceover.style:
 energetic | calm` sends its preset's words (`voice.STYLE_PRESETS`,
 `voice.delivery`, in the digest too). A recording scene's `frame.fill`
 draws its window edge to edge (`timeline.drawn_frame`: no margin, bar,

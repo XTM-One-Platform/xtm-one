@@ -2934,6 +2934,12 @@ class BaseLLMProvider(ABC):
         """Whether speech *model* follows a written delivery instruction (``SpeechRequest.style``); ``None`` when unknown."""
         return None
 
+    def speech_takes_speed(self, model: str) -> bool:
+        """Whether speech *model* applies ``SpeechRequest.speed`` itself; ``True`` by default. A model that ignores it
+        gets its take time-stretched by the Video Studio instead (#3402)."""
+        del model
+        return True
+
     def speech_pronunciation(self, model: str):
         """How speech *model* can be told to say a word (``app.llm.speech.PronunciationSupport``).
 
