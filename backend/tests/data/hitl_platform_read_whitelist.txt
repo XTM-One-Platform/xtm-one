@@ -53,6 +53,7 @@ opencrq:get_opencrq_control_capability
 opencrq:get_opencrq_control_capability_history
 opencrq:get_opencrq_control_validation
 opencrq:get_opencrq_crq_run
+opencrq:get_opencrq_crq_run_changes
 opencrq:get_opencrq_crq_settings
 opencrq:get_opencrq_crq_what_if
 opencrq:get_opencrq_cve
