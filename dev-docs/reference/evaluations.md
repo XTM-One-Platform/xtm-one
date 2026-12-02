@@ -29,7 +29,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 
 | Table | Rules other code relies on |
 |---|---|
-| `datasets` | Visibility column set. `family` NULL is `needs_family`. `label_vocabulary`, `output_schema`: §2. `content_hash` unique: the Hugging Face dedup key, cleared by any entry write. `is_read_only`. `current_version` (0 = never versioned). |
+| `datasets` | Visibility column set. `family` NULL is `needs_family`. `label_vocabulary`, `output_schema`: §2. `content_hash` unique: the Hugging Face dedup key, cleared by any entry write. `is_read_only`. `current_version` (0 = never versioned). `import_source` (JSON, NULL unless imported from a source: §2 GitHub import). |
 | `dataset_entries` | `expected_answer` NOT NULL. `position` unique per dataset (`uq_dataset_entries_position`): an append takes `max + 1` under a row lock on the dataset. `output_schema` overrides the dataset's. |
 | `dataset_versions` | Unique `(dataset_id, version_number)`. `content_hash`, `entry_count`, frozen `output_schema` and `label_vocabulary`. |
 | `dataset_version_entries` | Frozen copy of one entry. `entry_id` FK SET NULL: the snapshot outlives the entry. |
@@ -155,6 +155,7 @@ A version holds the entries (position, description, prompts, expected answer, ev
 | `manifest.json` | 256 MB |
 | Entry file | 40 MB (`MAX_UPLOAD_SIZE_BYTES`); the page refuses a larger file before sending it |
 | Hugging Face import | `row_limit` 1 to 500,000 (default 500,000); a `content_hash` match returns the existing dataset (`reused: true`) |
+| GitHub import | ≤ 200 source files, ≤ 48 MB in all; script ≤ 200,000 characters, 300 s in the sandbox; `dataset.json` ≤ 15 MB (the sandbox's output ceiling); ≤ 500,000 entries |
 
 ### Dataset ZIP
 
@@ -174,6 +175,18 @@ A version holds the entries (position, description, prompts, expected answer, ev
 - A file absent from the ZIP, or whose `sha256` (or legacy `md5`) differs, is skipped with a warning.
 - An entry without `position` takes its list index; tied positions are renumbered `0..n-1` in manifest order, refused when an evaluation import's results name one (§11).
 - Import runs in the caller's transaction; stored files are deleted if it fails.
+- `checked_package_manifest` is the import's validation half, storing nothing: the GitHub conversion preview runs it on the package it would import.
+
+### GitHub import (#3420, `services/evaluation/github_dataset_import.py`)
+
+A repository's files turned into a dataset by a conversion script, never by a parser per format (invariant 18).
+
+- `GET /github-tree` reads the repository at one commit (`ref`, default branch when absent): blobs, default branch, the SPDX id GitHub detected (`null`: none stated), `truncated`. Every later call names that commit (40-hex `commit`).
+- `GET /github-file` shows a file's first 64 KB as text, or `binary: true`.
+- The script is Python run in the code interpreter's sandbox (`execute_python`; the `disable_code_interpreter` option refuses it, 409) after `PRELUDE`: the chosen `paths` mounted as one archive (`attachments/source.zip`), read through `list_files`, `read_text`, `read_json`, `read_bytes`; `write_dataset(entries, **dataset)` writes `dataset.json`. Dataset fields: `name`, `description`, `evaluation_instructions`, `family`, `label_vocabulary`, `output_schema`. Entry fields: `input_prompt`, `expected_answer` (an object or a list is stored as its JSON), `evaluation_prompt`, `description`, `output_schema`, `files` (a path the conversion read, stored once however many entries attach it, or `{filename, content[, content_type]}`). Any other field is refused (422).
+- `POST /github-preview` runs it and checks the package (`build_package` → `checked_package_manifest`), storing nothing; the script's failure, its output streams (last 20,000 characters) and the import's refusal are in the answer (`error`, `stdout`, `stderr`, `warnings`, `validation_error`), never an error status. `POST /github-import` runs it again and imports the package through `import_dataset_package` (one version, the audit naming the repository); a script with no output, or one that fails even after `write_dataset`, is a 422 (a failed conversion hands back no dataset, the preview none either).
+- The dataset's `import_source`: `{kind: "github", repository, ref, commit, paths, license, script}`, set on import only, not exported in a package. The default name is `owner/name @ <commit[:7]>`; the request's `name` and `is_read_only` win over the script.
+- GitHub is read unauthenticated through `fetch_url_bytes` (60 API requests an hour per address; a tree costs three, an import one): a 404 names what is missing, a 403/429 is a 429.
 
 ## 3. API
 
@@ -218,10 +231,10 @@ A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-
 
 | Purpose | Routes | Gate |
 |---|---|---|
-| No AI gate | `GET ""` (`family` also keeps family-less datasets), `GET /{id}`, `GET /{id}/versions[/{n}]`, `GET /for-evaluation/{evaluation_id}`, `GET /{id}/export`, `GET /hf-splits`, `GET /hf-preview`, `DELETE /entries/{entry_id}/files/{file_id}` | Admin |
+| No AI gate | `GET ""` (`family` also keeps family-less datasets), `GET /{id}`, `GET /{id}/versions[/{n}]`, `GET /for-evaluation/{evaluation_id}`, `GET /{id}/export`, `GET /hf-splits`, `GET /hf-preview`, `GET /github-tree`, `GET /github-file`, `DELETE /entries/{entry_id}/files/{file_id}` | Admin |
 | Create | `POST ""` | Admin +EE |
 | AI gate | `PUT`/`DELETE /{id}`, `GET /{id}/seed-ground-truth` (a preview), entries (`POST /{id}/entries`, `PUT`/`DELETE /entries/{entry_id}`, `POST /entries/{entry_id}/upload`), `POST`/`DELETE /{id}/link/{evaluation_id}` (409 on a family conflict) | Admin +AI |
-| Import | `POST /import` (ZIP ≤ 500 MB, ≤ 2 GB declared uncompressed), `POST /hf-import` (≤ 500,000 rows, SSE progress) | Admin +AI |
+| Import | `POST /import` (ZIP ≤ 500 MB, ≤ 2 GB declared uncompressed), `POST /hf-import` (≤ 500,000 rows, SSE progress), `POST /github-preview`, `POST /github-import` (a sandboxed conversion script, §2) | Admin +AI |
 
 ### Request bodies
 
