@@ -815,14 +815,14 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=PURGE_PLATFORM_STORAGE,
             description=(
-                "Apply the storage retention now, with an age threshold: deletes the check files (frames, contact "
-                "sheets, insert crops, screenshots an agent looked at), the media of ready recordings and AI shots "
-                "no video uses (video, keyframes, poster, contact sheet, frames; the library row stays, expired) "
-                "and the editor's figure stills, made more than older_than_days ago (never the last hour). Never "
-                "a file a video needs, a medium its timeline names or marked 'Keep its media', nor a "
-                "video's renders. dry_run (default true) only counts files and bytes per category: run it first. "
-                "At most limit items per category; 'more': call again. Several categories or limit >1000: "
-                "background, answers a run_id (pass it alone to read). Admins only, audited."
+                "Apply the storage retention now, with an age threshold: deletes check files (frames, contact "
+                "sheets, crops, screenshots an agent looked at), the media of ready recordings and AI shots no "
+                "video uses (the library row stays, expired), the editor's figure stills, older than "
+                "older_than_days (never the last hour). Never a file a video needs, a medium its timeline names "
+                "or marked 'Keep its media', nor renders. dry_run (default true) only counts per category: run "
+                "it first. At most limit per category; 'more': call again. Several categories or limit >1000: "
+                "background, answers a run_id (pass it alone to read). orphan_objects (named only, background): "
+                "objects no file row names. Admins only, audited."
             ),
             input_schema={
                 "type": "object",
@@ -831,8 +831,17 @@ def build_platform_admin_tools(
                     "dry_run": {"type": "boolean", "default": True},
                     "categories": {
                         "type": "array",
-                        "items": {"type": "string", "enum": ["agent_check", "unused_recording", "unused_shot", "figure_stills"]},
-                        "description": "Only these (default: all).",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "agent_check",
+                                "unused_recording",
+                                "unused_shot",
+                                "figure_stills",
+                                "orphan_objects",
+                            ],
+                        },
+                        "description": "Only these (default: all but orphan_objects).",
                     },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 5000},
                     "run_id": {"type": "string"},
