@@ -378,6 +378,10 @@ class AgentResponse(BaseModel):
     #: tiers included, so the UI never offers an edit the API refuses.
     #: A built-in stays read-only in XTM One mode whatever this says.
     can_manage: bool = False
+    #: Whether the REQUESTING user may give it to another user
+    #: (``helpers.can_transfer_ownership``: its owner or an administrator,
+    #: never a built-in, never a company-managed agent for a non-admin).
+    can_transfer: bool = False
     #: Why NOBODY may edit it, administrators included, in any mode: set for an
     #: agent of the built-in Platform Health fleet (``HEALTH_READ_ONLY_REFUSAL``),
     #: ``None`` otherwise. The UI hides every write control (integrations and
@@ -514,6 +518,25 @@ class DuplicateAgentResponse(AgentResponse):
 
     warnings: list[str] = []
     memory_entries_copied: int = 0
+
+
+class TransferAgentRequest(BaseModel):
+    """Give an agent to another user (``POST /agents/{id}/transfer``)."""
+
+    #: The new owner, an active user.
+    user_id: str = Field(min_length=1, max_length=64)
+    #: Keep a ``config`` grant (edit, no chats) for the former owner.
+    keep_access: bool = False
+
+
+class TransferAgentResponse(BaseModel):
+    """Who owns the agent now; ``transferred`` false when it already did."""
+
+    agent_id: str
+    owner_id: str
+    owner_name: str | None = None
+    transferred: bool
+    keep_access: bool
 
 
 class CreateAgentRequest(BaseModel):

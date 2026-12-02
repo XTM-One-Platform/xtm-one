@@ -2203,6 +2203,9 @@ export interface Agent {
   /** The requesting user's right to edit it, share tiers included, computed
    *  server-side. Read it through `canManageEntity()`. */
   can_manage?: boolean;
+  /** The requesting user may give it to another user (its owner or an admin,
+   *  never a built-in), computed server-side (`POST /agents/{id}/transfer`). */
+  can_transfer?: boolean;
   /** Why nobody may edit it, administrators included (a Platform Health fleet
    *  agent, #101 S1b); null otherwise. Every write control is hidden then. */
   read_only_reason?: string | null;

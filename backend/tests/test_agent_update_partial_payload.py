@@ -191,6 +191,7 @@ def _response_payload(
     *,
     can_manage,
     can_view_chats,
+    can_transfer=False,
     owner_name=None,
     owner_email=None,
 ):

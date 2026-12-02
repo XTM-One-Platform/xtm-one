@@ -59,7 +59,7 @@ Before a change that lends something to new people, or takes it from people who 
 
 You are asked when you:
 
-- **share** a resource or something that carries one: people, groups, company-managed (a flow's too), lifting an access restriction, an owner transfer (an agent, a flow, a skill, a knowledge base, a prompt, an integration, an MCP server, a custom tool), an agent's public web widget, an agent's channels, sharing an agent's personal integrations with its groups from its `Sharing` card;
+- **share** a resource or something that carries one: people, groups, company-managed (a flow's too), lifting an access restriction, an owner transfer (an agent, a fleet's agents that move with it, a flow, a skill, a knowledge base, a prompt, an integration, an MCP server, a custom tool), an agent's public web widget, an agent's channels, sharing an agent's personal integrations with its groups from its `Sharing` card;
 - **bind** a resource to something shared: an agent's integrations (fixed or per user), pipeline steps, MCP servers, custom tools, channel bots, knowledge bases, skills and prompts, persona, guardrails and human-in-the-loop prompt (variables), an assignment's overrides, trigger, channels, prompt and run-as identity, a flow node, a knowledge base import source, a skill's private source, a prompt's or skill's content, the General Assistant's bindings, knowledge bases and channels;
 - **open a public entry point**: activating a flow with a webhook trigger, resuming a webhook assignment, letting a channel bot answer people without an account, exposing an agent on the platform MCP endpoint or generating its key;
 - **change a group's members**: an administrator adding someone to a group (or removing them) is told what its shares lend them, by name;

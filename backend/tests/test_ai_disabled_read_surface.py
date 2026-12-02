@@ -1494,6 +1494,8 @@ _EXEMPT_DETERMINISTIC_TOOLING = {
     # calls a model and is AI-gated.
     "create_fleet_endpoint",
     "update_fleet",
+    # Giving a fleet to another user: an owner change, no model call.
+    "transfer_fleet_endpoint",
     "delete_fleet",
     "add_fleet_member",
     "update_fleet_member",

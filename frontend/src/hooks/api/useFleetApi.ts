@@ -59,6 +59,8 @@ export interface Fleet {
   access_restricted: boolean;
   /** False on the built-in Platform Health fleet for everyone, administrators included. */
   can_manage: boolean;
+  /** The reader may give it to another user (its owner or an admin, never a built-in). */
+  can_transfer?: boolean;
   /** Why nobody may change it (the Platform Health fleet, #101 S1b); null otherwise. */
   read_only_reason?: string | null;
   member_count: number;
@@ -134,6 +136,53 @@ export interface FleetForkResult {
   /** Always 0: every copied assignment is switched off. */
   assignments_enabled: number;
   warnings: string[];
+}
+
+/** `POST /fleets/{id}/transfer` body (`FleetTransfer`). */
+export interface FleetTransferRequest {
+  user_id: string;
+  /** Keep an edit grant for the former owner, on the fleet and every agent that moves. */
+  keep_access: boolean;
+  /** Move the home member agents the former owner owns with the fleet. */
+  include_agents: boolean;
+}
+
+/** `POST /fleets/{id}/transfer` answer (`FleetTransferResponse`). */
+export interface FleetTransferResult {
+  fleet: Fleet;
+  transferred: boolean;
+  /** Names of the agents that moved with the fleet. */
+  agents_transferred: string[];
+  /** Names of the home members that stayed with their owner. */
+  agents_kept: string[];
+  warnings: string[];
+}
+
+/** One object of a fleet spec apply (`FleetSpecChange`). */
+export interface FleetSpecChange {
+  object: string;
+  name: string;
+  action: "create" | "update" | "add" | "remove" | "unchanged";
+  detail: string;
+}
+
+/** What an apply did, or in a dry run would do (`FleetSpecPlanResponse`). */
+export interface FleetSpecPlan {
+  dry_run: boolean;
+  applied: boolean;
+  fleet_id: string | null;
+  fleet_slug: string;
+  changes: FleetSpecChange[];
+  /** References the importer cannot resolve: they block the apply unless `allow_partial`. */
+  unresolved: string[];
+  warnings: string[];
+}
+
+/** `POST /fleets/apply` body (`FleetSpecApply`): the file's text, YAML or JSON. */
+export interface FleetSpecApplyRequest {
+  spec_text: string;
+  allow_partial: boolean;
+  dry_run: boolean;
 }
 
 /**
@@ -1685,6 +1734,65 @@ export function useForkFleet(fleetId: string) {
   return useMutation<FleetForkResult, Error, FleetForkRequest>({
     mutationFn: (body) => api.post<FleetForkResult>(`/fleets/${fleetId}/fork`, body),
     onSettled: invalidate,
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
+/**
+ * Give a fleet to another user (`POST /fleets/{id}/transfer`): its owner or an
+ * admin; the home members its owner owns move with it on request.
+ */
+export function useTransferFleet(fleetId: string) {
+  const qc = useQueryClient();
+  return useMutation<FleetTransferResult, Error, FleetTransferRequest>({
+    mutationFn: (body) => api.post<FleetTransferResult>(`/fleets/${fleetId}/transfer`, body),
+    // A fleet write's reads (`useInvalidateFleet`), plus the assignments: they follow their agents.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: KEY });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      qc.invalidateQueries({ queryKey: ["assignments"] });
+      qc.invalidateQueries({ queryKey: ["workspaces"] });
+      syncFlowNodeCatalog(qc);
+    },
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
+/**
+ * Export a fleet to import on another XTM One platform: `GET /fleets/{id}/spec`,
+ * the `xtm-one/fleet/v1` spec with every member's agent bundle and no secret,
+ * saved as `<slug>.fleet.json`.
+ */
+export function useExportFleetSpec(fleetId: string) {
+  return useMutation<{ filename: string }, Error, { slug: string }>({
+    mutationFn: async ({ slug }) => {
+      const spec = await api.get<Record<string, unknown>>(`/fleets/${fleetId}/spec`);
+      const filename = fleetSpecFilename(slug);
+      saveBlobAs(new Blob([`${JSON.stringify(spec, null, 2)}\n`], { type: "application/json" }), filename);
+      return { filename };
+    },
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
+/** The file an exported fleet is saved as. */
+function fleetSpecFilename(slug: string): string {
+  const base = slug.trim().replace(/[^a-z0-9-]+/gi, "-").replace(/^-+|-+$/g, "") || "fleet";
+  return `${base}.fleet.json`;
+}
+
+/**
+ * Import a fleet from an exported file (`POST /fleets/apply`): `dry_run` answers
+ * the plan and writes nothing; applied, the fleet and its agents are created as
+ * the caller's own, idempotent by fleet slug and member key.
+ */
+export function useApplyFleetSpec() {
+  const invalidate = useInvalidateFleet();
+  return useMutation<FleetSpecPlan, Error, FleetSpecApplyRequest>({
+    mutationFn: ({ dry_run, ...body }) => api.post<FleetSpecPlan>(`/fleets/apply?dry_run=${dry_run}`, body),
+    onSettled: (plan) => {
+      if (plan && !plan.dry_run) invalidate();
+    },
     meta: OWN_ERROR_TOAST,
   });
 }

@@ -69,6 +69,7 @@ from app.api.v1.helpers import (
     apply_user_share_fields,
     assert_budget_within_ceiling,
     can_manage,
+    can_transfer_ownership,
     get_manageable_entity,
     get_user_agent,
     get_user_group_ids,
@@ -161,6 +162,8 @@ from app.api.v1.schemas.fleet import (
     FleetSpecGenerate,
     FleetSpecGenerateResponse,
     FleetSpecPlanResponse,
+    FleetTransfer,
+    FleetTransferResponse,
     FleetUpdate,
 )
 from app.core.database import get_db
@@ -424,6 +427,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
             shared_user_permissions=f.shared_user_permissions,
             access_restricted=bool(f.access_restricted),
             can_manage=_can_manage_fleet(user, f, user_group_ids),
+            can_transfer=can_transfer_ownership(user, f) and not is_health_fleet(f),
             read_only_reason=HEALTH_READ_ONLY_REFUSAL if is_health_fleet(f) else None,
             member_count=counts.get((f.id, FLEET_ROLE_MEMBER), 0),
             connected_count=counts.get((f.id, FLEET_ROLE_CONNECTED), 0),
@@ -1589,6 +1593,47 @@ async def export_fleet_spec_endpoint(
     user_group_ids = await get_user_group_ids(db, user.id)
     fleet = await _visible_fleet(db, user, fleet_id, user_group_ids)
     return await export_fleet_spec(db, fleet, user, user_group_ids, bundles=bundles)
+
+
+@router.post("/{fleet_id}/transfer", response_model=FleetTransferResponse)
+async def transfer_fleet_endpoint(
+    fleet_id: str,
+    body: FleetTransfer,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _gate: None = Depends(require_agentic_ai_licensed),
+):
+    """Give a fleet to another user: its owner or an administrator (``app.services.fleet_transfer``).
+
+    ``include_agents`` moves the home members the former owner owns with it;
+    ``keep_access`` leaves the former owner a ``config`` grant. A ``config``
+    grantee, a non-admin on a company-managed fleet, a built-in fleet: 403.
+    """
+    from app.services.fleet_transfer import transfer_fleet
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    fleet = await get_manageable_entity(
+        db, Fleet, user, fleet_id, action="transfer", entity_label=_LABEL, user_group_ids=user_group_ids, lock=True
+    )
+    result = await transfer_fleet(
+        db,
+        actor=user,
+        fleet=fleet,
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        include_agents=body.include_agents,
+        request=request,
+    )
+    await db.commit()
+    await db.refresh(fleet)
+    return FleetTransferResponse(
+        fleet=(await _respond(db, user, [fleet], user_group_ids))[0],
+        transferred=result.transferred,
+        agents_transferred=result.agents_transferred,
+        agents_kept=result.agents_kept,
+        warnings=result.warnings,
+    )
 
 
 @router.post("/{fleet_id}/fork", response_model=FleetForkResponse, status_code=status.HTTP_201_CREATED)
