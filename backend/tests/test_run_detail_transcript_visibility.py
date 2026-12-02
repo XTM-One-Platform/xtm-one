@@ -132,6 +132,8 @@ async def test_a_non_admin_stranger_gets_no_tool_result_of_a_company_managed_run
     # The final response and the summary stay visible.
     assert steps[-1] == {"type": "response", "content": "final answer"}
     assert resp.result_summary == "the summary"
+    # The rendered prompt carries the trigger data: hidden too.
+    assert resp.rendered_prompt is None
 
 
 @pytest.mark.asyncio
@@ -139,6 +141,7 @@ async def test_an_admin_keeps_the_full_transcript_of_a_company_managed_run():
     resp = await _detail(run_user_id=uuid.uuid4(), is_company_managed=True, viewer_id=uuid.uuid4(), is_admin=True)
     assert _SECRET in _flat(resp)
     assert "CASE-42" in _flat(resp)
+    assert resp.rendered_prompt == "the rendered prompt"
 
 
 @pytest.mark.asyncio
@@ -146,6 +149,7 @@ async def test_the_run_as_user_keeps_the_full_transcript_of_a_company_managed_ru
     run_as = uuid.uuid4()
     resp = await _detail(run_user_id=run_as, is_company_managed=True, viewer_id=run_as, is_admin=False)
     assert _SECRET in _flat(resp)
+    assert resp.rendered_prompt == "the rendered prompt"
 
 
 @pytest.mark.asyncio
