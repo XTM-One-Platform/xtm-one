@@ -117,6 +117,65 @@ def test_a_working_directory_with_its_own_record_is_left_alone(store: _Store, tm
     assert not asyncio.run(render_segments.restore_encoded("r1", "d1", tmp_path / "b"))
 
 
+def test_the_files_the_insert_audits_name_come_back_on_the_other_worker(store: _Store, tmp_path: Path) -> None:
+    """Review of #3469: the evidence frames, crops, scenes drawn alone and toned scenes the audits name lived on
+    the first worker's disk; they are stored with the video and the audits name them on the second worker's."""
+    first = tmp_path / "worker-a"
+    evidence = first / "segments" / compositor.EVIDENCE_DIR
+    evidence.mkdir(parents=True)
+    for name in ("proof.png", "crop.jpg", "alone.png", "black.png", "white.png"):
+        (evidence / name).write_bytes(name.encode())
+    video = first / "video.mp4"
+    video.write_bytes(b"\x00silent video" * 64)
+    audits = {
+        "insert-1": {
+            "frames": {"3": {"ok": True}},
+            "evidence": {"edge": [{"badness": 1, "frame": 3, "path": str(evidence / "proof.png")}]},
+            "crops": {"3": str(evidence / "crop.jpg")},
+            "alone": {"3": {"file": "alone.png", "path": str(evidence / "alone.png")}},
+            "blend": {"3": {"black": str(evidence / "black.png"), "white": str(evidence / "white.png")}},
+        }
+    }
+    compositor.keep_encoded(first, "d1", str(video), 240, audits)
+    assert asyncio.run(render_segments.keep_encoded("r1", first))
+    # The files go before the record: a record stored names files stored.
+    assert store.order[-1] == render_segments.encoded_of("r1", compositor.ENCODED_FILE)
+
+    second = tmp_path / "worker-b"
+    assert asyncio.run(render_segments.restore_encoded("r1", "d1", second))
+    _video, restored = compositor.encoded_video(second, "d1") or ("", {})
+    part = restored["insert-1"]
+    named = [
+        part["evidence"]["edge"][0]["path"],
+        part["crops"][3],
+        part["alone"][3]["path"],
+        part["blend"]["3"]["black"],
+        part["blend"]["3"]["white"],
+    ]
+    for path in named:
+        assert Path(path).is_relative_to(second), path
+        assert Path(path).read_bytes() == Path(path).name.encode()
+    # The record kept on the first worker is left as it was.
+    assert compositor.encoded_video(first, "d1") is not None
+
+
+def test_a_stored_file_name_outside_the_working_directory_is_never_followed(store: _Store, tmp_path: Path) -> None:
+    store.objects[render_segments.encoded_of("r1", "video.mp4")] = b"v" * 3
+    store.objects[render_segments.encoded_of("r1", compositor.ENCODED_FILE)] = json.dumps(
+        {
+            "digest": "d1",
+            "video": "video.mp4",
+            "size": 3,
+            "frames": 1,
+            "audits": {},
+            "files": ["../escape.png", "/etc/x"],
+        }
+    ).encode()
+    store.objects[render_segments.encoded_of("r1", "files/../escape.png")] = b"x"
+    assert asyncio.run(render_segments.restore_encoded("r1", "d1", tmp_path / "w"))
+    assert not (tmp_path / "escape.png").exists()
+
+
 def test_forget_takes_the_encoded_video_with_the_segments(store: _Store, tmp_path: Path) -> None:
     _encoded(tmp_path / "a")
     asyncio.run(render_segments.keep_encoded("r1", tmp_path / "a"))

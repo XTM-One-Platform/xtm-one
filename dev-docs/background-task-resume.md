@@ -968,9 +968,16 @@ Now `render_segments.keep_encoded` stores the video and then its record under
 digest takes them back (`render_segments.restore_encoded`) before it reads
 `compositor.encoded_video`. A record of another drawing, a video whose size
 differs from the record, a name that is not a plain file name or a store
-down fall back to the join from the segments. A scene range and a scene
-preview keep theirs on the worker only. `forget` and the sweep remove them
-with the segments.
+down fall back to the join from the segments. The files the insert audits of
+the record name (evidence frames, crops, scenes drawn alone, scenes painted
+black and white) are stored before the record under `_encoded/files/`, the
+stored record names them relative to the working directory (`files`), and
+`restore_encoded` downloads them to the same place on the new worker and
+rewrites the audits to name them there: the insert checks and report read
+them as the first attempt did. A file name that leaves the working directory
+is never followed; a file not read is a proof the checks lack, never a
+failure. A scene range and a scene preview keep theirs on the worker only.
+`forget` and the sweep remove them with the segments.
 
 Tests: `tests/test_video_studio_encoded_kept_3452.py`.
 
