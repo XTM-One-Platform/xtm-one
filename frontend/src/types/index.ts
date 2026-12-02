@@ -16623,6 +16623,8 @@ interface VideoPreviewNarrationCue {
   start: number;
   seconds: number;
   overrun: number;
+  /** Its length is measured in the spoken take; false: the reading pace until it is spoken. */
+  measured?: boolean;
 }
 
 /** `POST /video-studio/projects/{id}/preview`. */

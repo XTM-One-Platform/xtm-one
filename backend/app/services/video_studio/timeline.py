@@ -2684,7 +2684,7 @@ def estimate_plan(
     spec: VideoSpec,
     takes: dict[str, TakeMedia],
     clips: dict[str, ClipMedia] | None = None,
-    voices: dict[str, float] | None = None,
+    voices: dict[str, float | VoiceMedia] | None = None,
     *,
     place_inserts: bool = False,
     backdrops: dict[str, ClipMedia | ImageMedia] | None = None,
@@ -2692,16 +2692,21 @@ def estimate_plan(
 ) -> TimelinePlan:
     """:func:`plan` before the render's audio exists: what :func:`estimate_duration` measures.
 
-    *voices* are the narrations already spoken (``scene id -> seconds``): planned at that length, as the
-    render places them; the others at the reading pace (:func:`estimate_narration_seconds`). *place_inserts*
-    places every screen insert on a stand-in source, a quad left to the footage on :data:`STAND_IN_QUAD`:
+    *voices* are the narrations already spoken (``scene id -> seconds``, or a :class:`VoiceMedia` with each cue's
+    length measured in a take said in cues): planned at that length, as the render places them; the others at the
+    reading pace (:func:`estimate_narration_seconds`). *place_inserts* places every screen insert on a stand-in
+    source, a quad left to the footage on :data:`STAND_IN_QUAD`:
     when each comes in and goes, in its scene's seconds, before any source is read; *backdrops* (by scene id) are
     what plays behind the statements, which an estimate otherwise leaves out. *beats* are the music's
     (``beats.video_grid``): a ``beat_sync`` video's cuts land on them, each scene a little longer, as the
     render plans them.
     """
     media = PlanMedia(takes=takes, clips=dict(clips or {}), backdrops=dict(backdrops or {}), beats=beats)
-    media.voices = {scene_id: VoiceMedia(float(seconds)) for scene_id, seconds in (voices or {}).items() if seconds}
+    media.voices = {
+        scene_id: spoken if isinstance(spoken, VoiceMedia) else VoiceMedia(float(spoken))
+        for scene_id, spoken in (voices or {}).items()
+        if (spoken.duration if isinstance(spoken, VoiceMedia) else spoken)
+    }
     if place_inserts:
         spec = with_quads(spec, {}, stand_in=True)
         media.inserts = {key: ImageMedia(1, 1) for key in insert_sources(spec)}

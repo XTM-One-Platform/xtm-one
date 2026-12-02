@@ -462,6 +462,12 @@ async def _voice(
         return {**state, "state": "unavailable", "error": format_exception_message(exc)[:300]}, {}
     digests = [(line, voice.digest_of(target, line, voiceover, lexicon)) for line in lines]
     lengths = await asyncio.gather(*(voice.spoken_seconds(digest) for _line, digest in digests))
+    # A recording said in narration cues: each cue's length measured in its take, as the render lays it (#3438).
+    cue_texts = {
+        scene.id or "": [cue.text for cue in scene.narration_cues]
+        for scene in spec.scenes
+        if scene.type == "recording" and getattr(scene, "narration_cues", None)
+    }
     spoken: dict[str, dict] = {}
     missing: list[tuple[voice.Line, str]] = []
     for (line, digest), seconds in zip(digests, lengths, strict=True):
@@ -469,6 +475,10 @@ async def _voice(
             token, _expires = media.mint_voice_token(digest, user.id)
             url = with_base_path(f"/api/v1/video-studio/voice/{token}")
             spoken[line.scene_id] = {"state": "ready", "seconds": seconds, "audio_url": url, "key": digest}
+            if texts := cue_texts.get(line.scene_id):
+                cues = await voice.spoken_cue_lengths(digest, texts)
+                if cues is not None and len(cues) == len(texts):
+                    spoken[line.scene_id]["cues"] = cues
         elif reason := await voice.failure(digest):
             spoken[line.scene_id] = {"state": "failed", "error": reason}
         else:
@@ -482,10 +492,16 @@ async def _voice(
     return state, spoken
 
 
-async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, float]:
-    """``scene id -> seconds`` of each narration of *spec* already spoken in its voice, read from the voice cache as the
-    editor's preview plans it (:func:`_voice`): the length a render places it at. Nothing is spoken here; a
-    narration not spoken yet, or a voice that cannot be read, has none."""
+def _voice_media(line: dict) -> timeline.VoiceMedia:
+    """A spoken line as the planner reads it: its length and, said in cues, each cue's length in its take."""
+    cues = line.get("cues")
+    return timeline.VoiceMedia(float(line["seconds"]), tuple(cues) if cues else None)
+
+
+async def spoken_voices(db: AsyncSession, spec: Any, user: User) -> dict[str, timeline.VoiceMedia]:
+    """``scene id -> VoiceMedia`` of each narration of *spec* already spoken in its voice, read from the voice cache as
+    the editor's preview plans it (:func:`_voice`): the length a render places it at, and each cue's length in a take
+    said in cues. Nothing is spoken here; a narration not spoken yet, or a voice that cannot be read, has none."""
     from app.core.utils import format_exception_message
 
     try:
@@ -494,7 +510,12 @@ async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, f
     except Exception as exc:  # the reading pace then, as before anything was spoken
         logger.info("Spoken narration lengths not read: %s", format_exception_message(exc))
         return {}
-    return {scene_id: float(line["seconds"]) for scene_id, line in lines.items() if line.get("seconds")}
+    return {scene_id: _voice_media(line) for scene_id, line in lines.items() if line.get("seconds")}
+
+
+async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, float]:
+    """``scene id -> seconds`` of each narration of *spec* already spoken in its voice (:func:`spoken_voices`)."""
+    return {scene_id: voiced.duration for scene_id, voiced in (await spoken_voices(db, spec, user)).items()}
 
 
 async def build_preview(
@@ -659,7 +680,7 @@ async def build_preview(
     voice_state, narration_lines = await _voice(db, spec, user, speak=speak, lexicon=lexicon)
     for scene_id, line in narration_lines.items():
         if line.get("seconds"):
-            plan_media.voices[scene_id] = timeline.VoiceMedia(line["seconds"])
+            plan_media.voices[scene_id] = _voice_media(line)
     # The beats the render lands the cuts and the builds on: the same grid, read from the same analysis.
     plan_media.beats, beat_note = await beats.video_grid(spec, db=db)
     if beat_note:
@@ -732,7 +753,8 @@ async def build_preview(
                     "audio_url": line.get("audio_url"),
                     "key": line.get("key"),
                     "error": line.get("error"),
-                    # A recording said in narration cues (#3390): one chip per cue where the voice says it.
+                    # A recording said in narration cues (#3390, #3438): one chip per cue where the voice says it, its
+                    # length measured in the spoken take (``measured``) or paced until it is spoken.
                     "cues": [
                         {
                             "text": cue.text,
@@ -740,6 +762,7 @@ async def build_preview(
                             "start": round(cue.start, 3),
                             "seconds": round(max(cue.end - cue.start, 0.0), 3),
                             "overrun": round(cue.overrun, 3),
+                            "measured": bool(line.get("cues")),
                         }
                         for cue in plan.narration_cues.get(scene_id, [])
                     ],

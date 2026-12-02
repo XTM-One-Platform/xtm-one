@@ -156,8 +156,8 @@ describe("Timeline narration lane", () => {
           text: "Open the menu. Pick the case.",
           state: "ready",
           cues: [
-            { text: "Open the menu.", step: 1, start: 0.5, seconds: 2, overrun: 0 },
-            { text: "Pick the case.", step: 3, start: 4, seconds: 3, overrun: 1.2 },
+            { text: "Open the menu.", step: 1, start: 0.5, seconds: 2, overrun: 0, measured: true },
+            { text: "Pick the case.", step: 3, start: 4, seconds: 3, overrun: 1.2, measured: true },
           ],
         },
       ],
@@ -168,7 +168,31 @@ describe("Timeline narration lane", () => {
     expect(px(second.style.left)).toBeGreaterThan(px(first.style.left));
     expect(first.getAttribute("data-overrun")).toBeNull();
     expect(second.getAttribute("data-overrun")).toBe("true");
-    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step: Pick the case.");
+    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step: Step 3: Pick the case. (3.0 s, measured in the spoken take)");
+    expect(first.getAttribute("data-estimated")).toBeNull();
+  });
+
+  it("marks a cue not measured yet as estimated, and draws a silence over 2 s of the scene as a gap", () => {
+    const preview = plan(undefined, {});
+    mount({
+      ...preview,
+      narration: [
+        {
+          scene_id: "s1",
+          start: 0.5,
+          seconds: 2,
+          text: "Open the menu.",
+          state: "none",
+          cues: [{ text: "Open the menu.", step: 1, start: 0.5, seconds: 2, overrun: 0, measured: false }],
+        },
+      ],
+    });
+    const chip = screen.getByRole("button", { name: "Open the menu." });
+    expect(chip.getAttribute("data-estimated")).toBe("true");
+    expect(chip.getAttribute("title")).toBe("Step 1: Open the menu. (2.0 s, estimated at the reading pace)");
+    const gaps = screen.getAllByTestId("video.editor.narration-gap");
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0].getAttribute("title")).toBe("No narration for 5.5 s");
   });
 });
 

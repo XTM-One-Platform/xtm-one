@@ -436,7 +436,7 @@ async def _planned_clips(db: AsyncSession, spec: Any) -> dict[str, timeline.Clip
 
 
 async def estimate(
-    db: AsyncSession, effective: dict, *, voices: dict[str, float] | None = None, beats: Any = None
+    db: AsyncSession, effective: dict, *, voices: dict[str, float | timeline.VoiceMedia] | None = None, beats: Any = None
 ) -> timeline.TimelinePlan:
     """The plan of an *effective* spec (the template applied) before its render: its recordings' and shots' lengths,
     its narrations at their spoken length where *voices* (``preview.spoken_lengths``) has them, and its cuts
@@ -488,9 +488,16 @@ async def measured_plan(db: AsyncSession, effective: dict, user: User) -> Measur
     from app.services.video_studio import beats, preview
 
     spec = parse_video_spec(effective)
-    spoken = await preview.spoken_lengths(db, spec, user) if spec.voiceover.enabled else {}
+    # A take said in narration cues places each cue at its length measured in the take, as the render lays it (#3438).
+    voices: dict[str, float | timeline.VoiceMedia] = (
+        dict(await preview.spoken_voices(db, spec, user)) if spec.voiceover.enabled else {}
+    )
+    spoken = {
+        scene_id: voiced.duration if isinstance(voiced, timeline.VoiceMedia) else voiced
+        for scene_id, voiced in voices.items()
+    }
     grid, beat_note = await beats.video_grid(spec, db=db)
-    plan = await estimate(db, effective, voices=spoken, beats=grid)
+    plan = await estimate(db, effective, voices=voices, beats=grid)
     narrated = sum(1 for scene in spec.scenes if scene.narration) if spec.voiceover.enabled else 0
     return MeasuredPlan(plan, spoken, narrated, beat_note)
 

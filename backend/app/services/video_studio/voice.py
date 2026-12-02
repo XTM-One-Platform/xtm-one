@@ -824,6 +824,36 @@ async def spoken_seconds(digest: str) -> float | None:
     return seconds
 
 
+#: ``(take name, cue texts) -> each cue's length measured in it``: a take never changes under its name.
+_CUE_LENGTHS: OrderedDict[tuple[str, tuple[str, ...]], tuple[float, ...] | None] = OrderedDict()
+_CUE_LENGTHS_KEPT = 512
+
+
+async def spoken_cue_lengths(digest: str, texts: Sequence[str]) -> tuple[float, ...] | None:
+    """How long each cue of *texts* holds in the take a narration spoken under *digest* plays
+    (``narration_cues.measured_lengths``, what the render lays the cues with); ``None`` when it was never spoken or its
+    words cannot be laid out on the cues."""
+    from app.services.video_studio import narration_cues
+
+    name = await placed(digest)
+    key = (name, tuple(texts))
+    if key in _CUE_LENGTHS:
+        _CUE_LENGTHS.move_to_end(key)
+        return _CUE_LENGTHS[key]
+    workdir = tempfile.mkdtemp(prefix="xtm-voice-cues-")
+    try:
+        path = os.path.join(workdir, "voice.wav")
+        if not await fetch(name, path):
+            return None
+        lengths = await asyncio.to_thread(narration_cues.measured_lengths, path, list(texts))
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    _CUE_LENGTHS[key] = lengths
+    while len(_CUE_LENGTHS) > _CUE_LENGTHS_KEPT:
+        _CUE_LENGTHS.popitem(last=False)
+    return lengths
+
+
 async def fetch(name: str, out_path: str) -> bool:
     """Whether the take kept under *name* is in the cache: written to *out_path* when it is."""
     from app.services.file_storage import FileNotFoundInStorageError, file_storage
