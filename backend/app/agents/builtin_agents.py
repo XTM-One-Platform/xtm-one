@@ -4609,7 +4609,8 @@ BUILTIN_SKILLS: list[dict] = [
         "content": "dataset-import-from-github",
         "tags": ["builtin", "evaluation", "datasets", "import"],
         "platform_targets": ["global"],
-        "bind_to_agent_slugs": [],
+        # The CTEM Assistant answers for the General Assistant in XTM One mode.
+        "bind_to_agent_slugs": ["ctem-assistant"],
         "bind_to_general_assistant": True,
     },
     {
