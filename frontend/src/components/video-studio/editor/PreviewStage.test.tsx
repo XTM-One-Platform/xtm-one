@@ -66,6 +66,7 @@ function fakeCompositor() {
     render: vi.fn(() => Promise.resolve(true)),
     setPlaying: vi.fn(),
     setMuted: vi.fn(),
+    setRate: vi.fn(),
     onSourceLost: vi.fn((next: (() => void) | null) => {
       listener = next;
     }),
@@ -160,6 +161,12 @@ describe("PreviewStage across the editor's plans", () => {
     update(plan({ title: "Built" }));
     await settle();
     expect(screen.queryByTestId("video.editor.insertsApproximate")).toBeNull();
+  });
+
+  it("hands the transport's speed to the compositor, so the videos play at the speed of the sound", async () => {
+    const { compositor } = mount(plan(), createPlayhead(), false, { ...TRANSPORT, rate: 2 });
+    await settle();
+    expect(compositor.setRate).toHaveBeenLastCalledWith(2);
   });
 
   it("lays the approximate badge and the update chip out in one row, never one over the other", async () => {

@@ -80,6 +80,8 @@ interface Compositor {
   render(index: number): Promise<boolean>;
   setPlaying(playing: boolean): void;
   setMuted(muted: boolean): void;
+  /** The transport's speed: the page's videos play at their time map's rate times it. */
+  setRate?(rate: number): void;
   onSourceLost?(listener: (() => void) | null): void;
 }
 
@@ -276,6 +278,11 @@ export function PreviewStage({
     if (audioRef.current) audioRef.current.muted = transport.muted;
     for (const voice of voiceRefs.current.values()) voice.muted = transport.muted;
   }, [compositor, transport.muted]);
+
+  // The speed reaches the page too: the music and the narrations play at it here, the videos there.
+  useEffect(() => {
+    compositor?.setRate?.(transport.rate);
+  }, [compositor, transport.rate]);
 
   // Playing: the playhead follows the clock; a seek while playing rebases it. A new plan landing meanwhile
   // (a poll, a save) changes no clock: the loop reads the document, the music and the narrations as they are now.
