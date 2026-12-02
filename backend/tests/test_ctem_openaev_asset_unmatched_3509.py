@@ -154,6 +154,30 @@ async def test_a_live_delivery_reads_the_endpoint_once(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+async def test_a_queued_signal_source_delivery_is_stamped_with_the_asset_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ctem_signal_inbox as inbox
+
+    calls: list[str] = []
+
+    def _stub(name: str) -> Any:
+        async def _call(*_args: Any, **_kwargs: Any) -> bool:
+            calls.append(name)
+            return False
+
+        return _call
+
+    for name in ("stamp_reachability_assertion", "stamp_finding_facts", "stamp_asset_facts", "note_event"):
+        monkeypatch.setattr(events, name, _stub(f"events.{name}"))
+    monkeypatch.setattr(listeners, "note_event", _stub("listeners.note_event"))
+    await inbox.record("openaev", "i", "asset_created", _delivery(), verified=True)
+    # The asset facts are written before the listener reads the delivery, as on the assignment path.
+    assert "events.stamp_asset_facts" in calls
+    assert calls.index("events.stamp_asset_facts") < calls.index("listeners.note_event")
+
+
+@pytest.mark.asyncio
 async def test_a_non_endpoint_asset_is_read_as_an_asset(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
