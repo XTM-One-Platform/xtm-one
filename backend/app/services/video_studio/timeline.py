@@ -650,6 +650,42 @@ def with_hold(points: list[tuple[float, float]], hold: float) -> list[tuple[floa
     return [*points, (round(last_out + hold, 6), last_src)]
 
 
+def hold_at(points: list[tuple[float, float]], src: float, seconds: float) -> list[tuple[float, float]]:
+    """The map with *seconds* output seconds held on recording frame *src*, where the map first reaches it: held
+    frames, never slowed footage, everything after it played *seconds* later (#3390)."""
+    if seconds <= 0 or not points:
+        return points
+    at = map_inverse(points, src)
+    before = [point for point in points if point[0] < at - 1e-9]
+    after = [(round(px + seconds, 6), py) for px, py in points if px > at + 1e-9]
+    return [*before, (round(at, 6), src), (round(at + seconds, 6), src), *after]
+
+
+def _shown_at_recording(event: dict) -> float:
+    return float(event.get("ta", event.get("t0") or 0.0) or 0.0)
+
+
+def still_before_step(events: list[dict], step: int, *, floor: float) -> float | None:
+    """The recording second just before *step* starts moving, when the take shows a still picture there (no other
+    action, scroll or wait running into it) after *floor* (the trim): where a cue that overruns may hold the frame
+    rather than land late (#3390). ``None``: the step is not in the take, or motion runs into it."""
+    own = next((e for e in events if e.get("step") == step and e.get("ok", True)), None)
+    if own is None:
+        return None
+    mine = _event_active_windows([own])
+    if not mine:
+        return None
+    # The earlier of its motion and the moment its element shows: the held frame is the one before both.
+    begin = min(mine[0][0], _shown_at_recording(own))
+    if begin <= floor + 1e-6:
+        return None
+    for start, end in _event_active_windows(events):
+        if start <= begin <= end:
+            # The merged window holding the step starts before the step's own: motion runs into it.
+            return begin if start >= begin - 1e-6 else None
+    return None
+
+
 def filled_length(source: float, speed: float, need: float, *, stretch: bool = True) -> float:
     """The output seconds *source* seconds of footage at *speed* play in a scene that needs *need*.
 
@@ -2243,18 +2279,58 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                 fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" and not cued else 0.0,
             )
             played = time_map[-1][0]
+            trimmed_from = float(getattr(scene, "trim_start", 0.0) or 0.0)
             # Only the steps of the interval the scene keeps: a trimmed step never anchors a cue nor the sync check.
             windows = narration_cues.step_windows(
                 take.events,
                 functools.partial(map_inverse, time_map),
                 played,
-                kept=(float(getattr(scene, "trim_start", 0.0) or 0.0), kept_end(take, scene) or take.duration),
+                kept=(trimmed_from, kept_end(take, scene) or take.duration),
             )
+            if cued:
+                cue_floor = max(narration_start - start, overlap * 0.6)
+                placed = _place_cues(scene, spec, voice, windows, floor=cue_floor)
+                # A cue said late over a still picture holds that picture until it is said (#3390): the frame before
+                # its step is held (never slowed footage) and every later step plays that much later.
+                refused: set[int] = set()
+                for _round in range(2 * len(placed)):
+                    late = next((c for c in placed if c.overrun > 0 and c.index not in refused), None)
+                    if late is None:
+                        break
+                    before = placed[late.collides_with] if late.collides_with is not None else None
+                    # Only a cue of an EARLIER step can be waited for: holding before the step both cues share moves both.
+                    earlier = before is not None and before.anchor is not None and late.anchor is not None
+                    earlier = earlier and before.anchor < late.anchor - 1e-6
+                    still = (
+                        still_before_step(take.events, late.step, floor=trimmed_from)
+                        if earlier and late.step is not None
+                        else None
+                    )
+                    if still is None:
+                        refused.add(late.index)
+                        continue
+                    held_map = hold_at(time_map, still, late.overrun)
+                    held_windows = narration_cues.step_windows(
+                        take.events,
+                        functools.partial(map_inverse, held_map),
+                        held_map[-1][0],
+                        kept=(trimmed_from, kept_end(take, scene) or take.duration),
+                    )
+                    held_placed = _place_cues(scene, spec, voice, held_windows, floor=cue_floor)
+                    if held_placed[late.index].overrun >= late.overrun - 0.05:
+                        # The hold did not bring the cue nearer its step: left as an overrun, said below.
+                        refused.add(late.index)
+                        continue
+                    notes.append(
+                        f"Scene {scene.id}: the still picture before step {late.step} is held {late.overrun:.1f} s so "
+                        f"narration cue {late.index + 1} lands on its step."
+                    )
+                    time_map, windows, placed = held_map, held_windows, held_placed
+                    played = time_map[-1][0]
             scene_steps[scene.id or ""] = [
                 dataclasses.replace(w, start=w.start + start, end=w.end + start) for w in windows
             ]
             if cued:
-                placed = _place_cues(scene, spec, voice, windows, floor=max(narration_start - start, overlap * 0.6))
                 notes.extend(narration_cues.overrun_notes(scene.id or "", placed))
                 narration_start = start + placed[0].start
                 narration_length = placed[-1].end - placed[0].start

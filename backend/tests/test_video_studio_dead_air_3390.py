@@ -22,7 +22,14 @@ def _plan(wait_seconds: float, narration: str | None):
     events = [
         {"step": 0, "action": "click", "t0": 0.2, "ta": 0.6, "t1": 0.7, "ok": True},
         {"step": 1, "action": "wait", "t0": 0.8, "ta": 0.8, "t1": 0.8 + wait_seconds, "ok": True},
-        {"step": 2, "action": "click", "t0": 0.9 + wait_seconds, "ta": 1.2 + wait_seconds, "t1": 1.3 + wait_seconds, "ok": True},
+        {
+            "step": 2,
+            "action": "click",
+            "t0": 0.9 + wait_seconds,
+            "ta": 1.2 + wait_seconds,
+            "t1": 1.3 + wait_seconds,
+            "ok": True,
+        },
     ]
     take = timeline.TakeMedia(TAKE, 2.5 + wait_seconds, 1600, 900, 2.0, 60, 750, events=events)
     scene = {"id": "s1", "type": "recording", "take_id": TAKE, "idle": {"mode": "off"}}

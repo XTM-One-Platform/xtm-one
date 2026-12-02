@@ -3322,7 +3322,9 @@ def stalled_scrolls(events: Sequence[dict] | None) -> list[dict]:
                 continue
             if (span := _window(entry.get("t"))) is None or span[1] - span[0] <= STALLED_SCROLL_SECONDS + 1e-6:
                 continue
-            found.append({"step": event.get("step"), "t": [round(span[0], 3), round(span[1], 3)], "drew": round(drew, 1)})
+            found.append(
+                {"step": event.get("step"), "t": [round(span[0], 3), round(span[1], 3)], "drew": round(drew, 1)}
+            )
     return found
 
 

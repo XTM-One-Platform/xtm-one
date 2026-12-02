@@ -24,7 +24,10 @@ def _wheel(step: int, start: float, end: float, drew: float, *, key: str = "page
 
 
 def _events(drew: float = 0.0, seconds: float = 2.5) -> list[dict]:
-    events = [{"step": i, "action": "click", "t0": 1.0 + i * 2, "ta": 1.3 + i * 2, "t1": 1.4 + i * 2, "ok": True} for i in range(11)]
+    events = [
+        {"step": i, "action": "click", "t0": 1.0 + i * 2, "ta": 1.3 + i * 2, "t1": 1.4 + i * 2, "ok": True}
+        for i in range(11)
+    ]
     events.append(_wheel(11, 30.0, 30.0 + seconds, drew))
     return events
 
@@ -80,5 +83,9 @@ def test_only_scroll_and_wheel_steps_count():
     assert scroll_pacing.stalled_scrolls([click]) == []
     scroll = {**click, "action": "scroll"}
     assert scroll_pacing.stalled_scrolls([scroll]) == [{"step": 3, "t": [1.0, 3.0], "drew": 2.0}]
-    discrete = {"step": 4, "action": "wheel", "scrolls": [{"t": [1.0, 3.0], "paced": True, "page_limited": 2.0, "discrete": True}]}
+    discrete = {
+        "step": 4,
+        "action": "wheel",
+        "scrolls": [{"t": [1.0, 3.0], "paced": True, "page_limited": 2.0, "discrete": True}],
+    }
     assert scroll_pacing.stalled_scrolls([discrete]) == []
