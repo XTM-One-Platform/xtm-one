@@ -1069,6 +1069,15 @@ class Bed:
         raw = json.dumps({"v": BED_VERSION, **self.claims()}, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def cache_key(self, file_id: object | None) -> str:
+        """The prepared bed's cache key: the digest and the file the bed is read from, so an AI track composed
+        again in place (a refit keeps its music id, not its file) is never served the earlier take. A built-in
+        track reads no file and keeps its digest."""
+        if not file_id:
+            return self.digest()
+        raw = json.dumps({"bed": self.digest(), "file": str(file_id)}, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
     def score_cues(self):
         from app.services.video_studio.score import Cue
 
@@ -1708,7 +1717,7 @@ def warm_preview_bed(bed: Bed, file_id: object | None) -> None:
     A bed already on disk, or already being prepared, starts nothing; a failure is logged and left to the request,
     which prepares it again.
     """
-    digest = bed.digest()
+    digest = bed.cache_key(file_id)
     if _cached(digest).exists() or digest in _WARMING or digest in _LOCKS:
         return
 
@@ -1725,10 +1734,11 @@ def warm_preview_bed(bed: Bed, file_id: object | None) -> None:
 
 
 async def preview_bed(bed: Bed, file_id: object | None) -> Path:
-    """The bed as the editor and the library play it (AAC), prepared once per digest and kept on disk."""
+    """The bed as the editor and the library play it (AAC), prepared once per digest and source file and kept on
+    disk."""
     from app.services.video_studio import assets, encoder
 
-    digest = bed.digest()
+    digest = bed.cache_key(file_id)
     target = _cached(digest)
     if target.exists():
         os.utime(target, (time.time(), time.time()))

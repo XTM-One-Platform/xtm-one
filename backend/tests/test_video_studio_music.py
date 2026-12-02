@@ -683,6 +683,43 @@ async def _run_once(bed: music.Bed) -> None:
     assert bed.digest() not in music._WARMING
 
 
+def test_a_refit_ai_track_is_prepared_again_from_its_new_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.services.video_studio import assets, encoder
+
+    monkeypatch.setattr(music, "_CACHE_DIR", tmp_path)
+    read: list[object] = []
+
+    async def _download(file_id: object, path: str) -> str:
+        read.append(file_id)
+        Path(path).write_bytes(str(file_id).encode())
+        return path
+
+    async def _make_bed(_bed: music.Bed, wav: str, *, source_path: str | None, workdir: Path) -> None:
+        Path(wav).write_bytes(Path(source_path).read_bytes() if source_path else b"track")
+
+    async def _encode(wav: str, out: str) -> None:
+        Path(out).write_bytes(Path(wav).read_bytes())
+
+    monkeypatch.setattr(assets, "download_file", _download)
+    monkeypatch.setattr(music, "make_bed", _make_bed)
+    monkeypatch.setattr(encoder, "encode_preview_bed", _encode)
+    monkeypatch.setattr(music, "_trim_cache", lambda: None)
+    bed = music.Bed(kind="music", ref="7f3c", duration=30.0)
+
+    first = asyncio.run(music.preview_bed(bed, "file-a"))
+    again = asyncio.run(music.preview_bed(bed, "file-a"))
+    refit = asyncio.run(music.preview_bed(bed, "file-b"))
+
+    assert first == again and first != refit
+    assert read == ["file-a", "file-b"]
+    assert refit.read_bytes() == b"file-b"
+    assert len(list(tmp_path.iterdir())) == 2
+    # A built-in track reads no file and keeps its key.
+    track = music.Bed(kind="track", ref="deep-focus", duration=30.0)
+    assert track.cache_key(None) == track.digest()
+    assert asyncio.run(music.preview_bed(track, None)) == music._cached(track.digest())
+
+
 def test_an_ai_track_being_composed_or_failed_previews_its_state():
     from app.models.video_studio import JOB_FAILED, JOB_RUNNING
 
