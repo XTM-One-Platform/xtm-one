@@ -3181,8 +3181,9 @@ def insert_footage(spec: dict) -> dict[str, str]:
 INDEXED_ASSET_KINDS: tuple[str, ...] = ("take", "clip", "music", "file")
 #: The rule ``video_projects.asset_refs`` was written by (``asset_refs_version``): a row written by an older one is
 #: indexed again by the media retention (``retention.index_stale_refs``). 2: the files, the media the AI
-#: shots it plays are made from, and what its ready renders drew.
-ASSET_REFS_VERSION = 2
+#: shots it plays are made from, and what its ready renders drew. 3: what its current, newest-per-quality and kept
+#: ready whole renders drew only (``retention.pinning_renders``): a superseded render pins nothing.
+ASSET_REFS_VERSION = 3
 
 
 def asset_ref(kind: str, asset_id: object) -> str | None:

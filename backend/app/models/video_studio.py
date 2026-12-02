@@ -324,7 +324,7 @@ def _index_asset_refs(_mapper: object, connection: object, target: VideoProject)
     from app.services.video_studio.retention import media_index
     from app.services.video_studio.spec import ASSET_REFS_VERSION
 
-    target.asset_refs = media_index(connection, dict(target.spec or {}), target.id)
+    target.asset_refs = media_index(connection, dict(target.spec or {}), target.id, target.latest_render_id)
     target.asset_refs_version = ASSET_REFS_VERSION
 
 
