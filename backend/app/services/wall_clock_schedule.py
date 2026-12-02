@@ -92,6 +92,8 @@ class JobStatus:
 HOURLY_MAINTENANCE = Job("hourly_maintenance", timedelta(hours=1), timedelta(minutes=15))
 #: A retention pass that stopped at its cap: one bounded pass per tick until empty.
 RETENTION_DRAIN = Job("retention_drain", timedelta(0), timedelta(minutes=5))
+#: The Video Studio throwaways past their expiry (``video_studio.temporary``, #3409).
+TEMPORARY_SWEEP = Job("video_temporary_sweep", timedelta(minutes=5), timedelta(minutes=5))
 #: The check for stale URL-based skills.
 SKILL_REFRESH = Job("skill_refresh", timedelta(hours=1), timedelta(minutes=15))
 #: The AI adoption metrics sync.
