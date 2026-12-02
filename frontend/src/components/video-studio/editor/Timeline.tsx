@@ -689,10 +689,27 @@ export function Timeline({
             {(preview?.narration ?? []).flatMap((line) =>
               narrationChips(line).map((chip) => {
                 const late = line.state !== "failed" && chip.overrun > 0;
-                const said = chip.step === null ? chip.text : t_i18n("Step {step}: {text}", { step: chip.step, text: chip.text });
-                const length = chip.estimated
-                  ? t_i18n("{seconds} s, estimated at the reading pace", { seconds: chip.seconds.toFixed(1) })
-                  : t_i18n("{seconds} s, measured in the spoken take", { seconds: chip.seconds.toFixed(1) });
+                const values = {
+                  step: chip.step ?? 0,
+                  text: chip.text,
+                  seconds: chip.seconds.toFixed(1),
+                  overrun: chip.overrun.toFixed(1),
+                  measure: chip.estimated ? "estimated" : "measured",
+                };
+                const hint =
+                  line.state === "failed"
+                    ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
+                    : late
+                      ? chip.step === null
+                        ? t_i18n("Said {overrun} s late, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                        : t_i18n("Step {step}, said {overrun} s after it, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                      : line.state === "speaking"
+                        ? chip.step === null
+                          ? t_i18n("Being spoken, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                          : t_i18n("Being spoken, step {step}, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                        : chip.step === null
+                          ? t_i18n("{seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                          : t_i18n("Step {step}, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values);
                 return (
                   <button
                     type="button"
@@ -702,15 +719,7 @@ export function Timeline({
                       onSeek(chip.start + 0.01);
                     }}
                     aria-label={chip.text}
-                    title={
-                      line.state === "failed"
-                        ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
-                        : late
-                          ? `${t_i18n("Said {seconds} s after its step: {text}", { seconds: chip.overrun.toFixed(1), text: said })} (${length})`
-                          : line.state === "speaking"
-                            ? `${t_i18n("Being spoken...")} ${said} (${length})`
-                            : `${said} (${length})`
-                    }
+                    title={hint}
                     data-state={line.state ?? "none"}
                     data-overrun={late ? "true" : undefined}
                     data-estimated={chip.estimated ? "true" : undefined}

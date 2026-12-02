@@ -7,6 +7,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { VideoPreview, VideoPreviewInsert } from "@/types";
 
@@ -168,7 +169,8 @@ describe("Timeline narration lane", () => {
     expect(px(second.style.left)).toBeGreaterThan(px(first.style.left));
     expect(first.getAttribute("data-overrun")).toBeNull();
     expect(second.getAttribute("data-overrun")).toBe("true");
-    expect(second.getAttribute("title")).toBe("Said 1.2 s after its step: Step 3: Pick the case. (3.0 s, measured in the spoken take)");
+    expect(first.getAttribute("title")).toBe("Step 1, 2.0 s, measured in the spoken take: Open the menu.");
+    expect(second.getAttribute("title")).toBe("Step 3, said 1.2 s after it, 3.0 s, measured in the spoken take: Pick the case.");
     expect(first.getAttribute("data-estimated")).toBeNull();
   });
 
@@ -189,10 +191,37 @@ describe("Timeline narration lane", () => {
     });
     const chip = screen.getByRole("button", { name: "Open the menu." });
     expect(chip.getAttribute("data-estimated")).toBe("true");
-    expect(chip.getAttribute("title")).toBe("Step 1: Open the menu. (2.0 s, estimated at the reading pace)");
+    expect(chip.getAttribute("title")).toBe("Step 1, 2.0 s, estimated at the reading pace: Open the menu.");
     const gaps = screen.getAllByTestId("video.editor.narration-gap");
     expect(gaps).toHaveLength(1);
     expect(gaps[0].getAttribute("title")).toBe("No narration for 5.5 s");
+  });
+});
+
+describe("Timeline narration chip title", () => {
+  const cue = { text: "Open the menu.", start: 0.5, seconds: 2, measured: true };
+  const line = (state: "ready" | "speaking", step: number | null, overrun: number) => ({
+    scene_id: "s1",
+    start: 0.5,
+    seconds: 2,
+    text: "Open the menu.",
+    state,
+    cues: [{ ...cue, step, overrun }],
+  });
+  it.each([
+    ["ready", null, 0, "2.0 s, measured in the spoken take: Open the menu."],
+    ["ready", null, 0.8, "Said 0.8 s late, 2.0 s, measured in the spoken take: Open the menu."],
+    ["speaking", null, 0, "Being spoken, 2.0 s, estimated at the reading pace: Open the menu."],
+    ["speaking", 2, 0, "Being spoken, step 2, 2.0 s, estimated at the reading pace: Open the menu."],
+  ] as const)("builds the whole %s title from one catalog phrase (step %s, overrun %s)", (state, step, overrun, title) => {
+    mount({ ...plan(undefined, {}), narration: [line(state, step, overrun)] });
+    expect(screen.getByRole("button", { name: "Open the menu." }).getAttribute("title")).toBe(title);
+  });
+
+  it("writes the Japanese chip titles with their own punctuation, no ASCII bracket or colon", () => {
+    const titles = Object.entries(ja as Record<string, string>).filter(([key]) => key.includes("{measure, select, measured {measured in the spoken take}"));
+    expect(titles).toHaveLength(6);
+    for (const [, value] of titles) expect(value.replace(/\{[^{}]*\}/g, "").replace(/\{[^{}]*\}/g, "")).not.toMatch(/[():]/);
   });
 });
 
