@@ -1626,6 +1626,50 @@ async def recheck_held(
     return await _decide_again(db, rows, now=now, prefetched=prefetched)
 
 
+async def recheck_source_unmatched(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    source: str,
+    since: datetime,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+) -> dict[str, int]:
+    """#3509: the unmatched signals of *source* decided before an asset sync of that source wrote, decided again.
+
+    An asset sync writes asset records, never a profile version, so :func:`recheck_parked` never
+    sees it: a signal a source recorded about an asset it had just created (an OpenAEV
+    ``asset_created``) stayed "not in your inventory" after the next sync of that same source
+    brought the asset in. Run after an inbound ``assets`` sync of *source* wrote records: every
+    ``to_validate`` / ``subject_unresolved`` signal whose ``source_provider`` is *source*, last
+    decided before *since*, is decided again, *batch* per call, oldest first. Signals of another
+    source are never read. Idempotent: a decided signal's ``updated_at`` moves past *since*.
+    The caller (a sync run, which commits its own writes at its end) commits: the OpenCTI reads
+    are taken with ``release=False`` (#2781), never a commit here, and each row is decided in
+    its own savepoint.
+    """
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == source,
+                    CtemSignal.state == "to_validate",
+                    CtemSignal.updated_at < since,
+                    CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+                )
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    await prepare_cve_reads(db, rows, release=False)
+    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+
+
 async def _held_for_recheck(
     db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int
 ) -> list[CtemSignal]:

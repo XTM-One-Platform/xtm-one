@@ -901,7 +901,12 @@ order:
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
      label; `finding_value` is carried and stored for a host, IP or URL type only:
-     a `credentials` value is the secret, never stored nor named in the label); skipped with its reason when that source is
+     a `credentials` value is the secret, never stored nor named in the label; #3509:
+     a live `asset_created` delivery (path 7) gets the asset's `asset_name`, `asset_hostname`,
+     `asset_mac_addresses` and `asset_external_reference` from one `GET /api/endpoints/{id}`
+     read (else `/api/assets/{id}`), `ctem_openaev_events.stamp_asset_facts`, which
+     `_openaev_signal` carries as `assets` / `hostnames` / `macs` / `external_references`
+     evidence, never the IPs); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
      the GitHub and Aikido routes it reads as the administrator who started the

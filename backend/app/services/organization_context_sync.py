@@ -412,6 +412,42 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, 
     return counts
 
 
+async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
+    """#3509: decide again the unmatched signals of *source* after its asset sync wrote; never fails the sync.
+
+    In batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint, at most
+    :data:`RECHECK_MAX_ROUNDS` per run (the recheck is idempotent: the rest waits for the next run).
+    """
+    from app.services import ctem_scope_gate_store
+    from app.services.organizations import get_primary
+
+    if not source:
+        return {}
+    try:
+        primary = await get_primary(db)
+        if primary is None:
+            return {}
+        await db.flush()
+    except Exception as exc:
+        logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
+        return {"error": format_exception_message(exc)[:300]}
+    since = datetime.now(UTC)
+    counts: dict[str, int] = {}
+    for _ in range(RECHECK_MAX_ROUNDS):
+        try:
+            decided = await ctem_scope_gate_store.recheck_source_unmatched(
+                db, organization_id=primary.id, source=source, since=since, batch=RECHECK_SYNC_BATCH
+            )
+        except Exception as exc:
+            logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
+            return {**counts, "error": format_exception_message(exc)[:300]}
+        for state, count in decided.items():
+            counts[state] = counts.get(state, 0) + count
+        if sum(decided.values()) < RECHECK_SYNC_BATCH:
+            break
+    return counts
+
+
 async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: str) -> dict[str, Any]:
     """Run one section sync now and record its result on the row (the caller commits).
 
@@ -493,6 +529,11 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             warning = recheck_warning(result["ctem_rechecked"])
             if warning:
                 result["warning"] = warning
+        if not plan.error and plan.on_records and sync.section == "assets" and result.get("rows_written"):
+            # #3509: the unmatched signals this source recorded before its assets reached the inventory.
+            unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
+            if unmatched:
+                result["ctem_source_rechecked"] = unmatched
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:
