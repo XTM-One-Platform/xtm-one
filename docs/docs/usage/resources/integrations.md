@@ -192,6 +192,7 @@ An agent can see who is in a Teams chat and change the members of a group chat, 
 - A one-on-one chat cannot take new members (Microsoft Teams does not allow it): the agent is told so and nothing changes. Start a group chat with `create_microsoft_chat` instead.
 - Adding and removing are writes: a read-only binding of the integration offers only the listing. A Teams channel Scope(s) removes all three tools, like the other chat tools.
 - They need the delegated permission `ChatMember.ReadWrite`, which the integration now requests. On an integration authorized before, an administrator adds it to the app registration (API permissions, then consent) and the integration is re-authorized (`Re-authorize` on its page); until then Microsoft refuses and the answer names the permission.
+- **Renaming the chat.** `update_microsoft_chat` changes the name (topic) of an existing group or meeting chat, exactly as given, emoji included. The answer is the name Microsoft reports after the change. A one-on-one chat has no name and is refused without any change. It is a write, withheld on a read-only binding and removed by a Teams channel Scope(s); it needs the delegated permission `Chat.ReadWrite`, which the integration already requests, and a refusal names it.
 
 ### Microsoft 365: deleting Teams messages
 
