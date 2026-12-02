@@ -360,6 +360,9 @@ class Slot:
     #: Relaunched after a worker went with its take (``VideoTakeAdapter``, ``relaunched_take``): a pre-flight short
     #: of its fps waits for a worker that sustains it (:attr:`Wait.relaunch`) while it :attr:`may_wait`.
     relaunched: bool = False
+    #: What a take a stopped worker left resumes after (``video_studio.resumed_after``: ``after a deploy (a -> b)``),
+    #: ``None`` for a take no worker left: its notes and its stage say the relaunch (#3452).
+    resumed: str | None = None
 
     async def beside(self) -> Load | None:
         """What runs on its worker beside it now (:func:`load_on`, on a session of its own); ``None`` when unread."""
