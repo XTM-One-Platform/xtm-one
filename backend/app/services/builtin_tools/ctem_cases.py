@@ -1690,7 +1690,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 found = await store.get_case(db, wanted, organization_id=org_id)
                 if found is None:
                     return f"No case {case_id}."
-                clone = await ctem_case_demo.clone_case(db, found[0], actor=str(agent_id or user.id), title=title)
+                try:
+                    clone = await ctem_case_demo.clone_case(db, found[0], actor=str(agent_id or user.id), title=title)
+                except ctem_case_demo.CloneBusyError as exc:
+                    await db.rollback()
+                    return f"Refused: {exc}. Nothing was changed."
                 await db.commit()
                 return _dump(
                     {

@@ -470,6 +470,18 @@ async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case(
         assert result["checked"] == 1 and read == ["grouping--1"]
 
 
+async def test_no_clone_is_made_while_a_signal_purge_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_signal_purge as purge
+
+    async def running() -> bool:
+        return True
+
+    monkeypatch.setattr(purge, "job_running", running)
+    source = CtemCase(organization_id=uuid.uuid4(), vertical="cyber", title="t", remediation_kind="upgrade")
+    with pytest.raises(demo.CloneBusyError, match="signal purge is running"):
+        await demo.clone_case(None, source, actor="admin")  # type: ignore[arg-type]
+
+
 def test_a_purge_keeps_an_artifact_a_demo_case_records() -> None:
     from app.services import ctem_signal_purge as purge
 

@@ -78,6 +78,27 @@ DEMO_ANSWER_RESULT = "Answer recorded on demo case {case_id} (#3475): nothing ru
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
+#: Why a clone is refused while a signal purge runs (#3475).
+PURGE_BUSY = "a signal purge is running: clone the case once it has finished"
+
+
+class CloneBusyError(RuntimeError):
+    """A signal purge runs: a clone now could copy module objects the purge is about to remove."""
+
+
+async def _refuse_during_purge() -> None:
+    """Raise :class:`CloneBusyError` while a signal purge job runs on any pod.
+
+    The purge keeps the module objects a committed demo case records
+    (``ctem_signal_purge.demo_held_artifact_ids``); a clone committed while it
+    runs could miss that read, so none is made then.
+    """
+    from app.services import ctem_signal_purge as purge
+
+    if await purge.job_running():
+        raise CloneBusyError(PURGE_BUSY)
+
+
 def _copy(value: Any) -> Any:
     """A list or dict column copied, never shared with the source row."""
     if isinstance(value, list):
@@ -95,7 +116,10 @@ async def clone_case(
     The members are copied as references (same source and external id, same
     open flag), the history as new rows of the clone in their original order
     and times, then one ``note`` naming the source. *source* is not written.
+    Raises :class:`CloneBusyError` while a signal purge runs, checked before the
+    copy and again after its flush, right before the caller's commit.
     """
+    await _refuse_during_purge()
     now = now or datetime.now(UTC)
     clone = CtemCase(id=uuid.uuid4(), demo=True, created_at=now, updated_at=now)
     for column in COPIED_COLUMNS:
@@ -141,6 +165,7 @@ async def clone_case(
         )
     )
     await db.flush()
+    await _refuse_during_purge()
     return clone
 
 

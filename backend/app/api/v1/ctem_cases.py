@@ -1008,7 +1008,11 @@ async def clone_ctem_case(
     found = await store.get_case(db, case_id, organization_id=await _organization_id(db))
     if found is None:
         raise HTTPException(status_code=404, detail="Case not found")
-    clone = await ctem_case_demo.clone_case(db, found[0], actor=str(admin.id), title=body.title)
+    try:
+        clone = await ctem_case_demo.clone_case(db, found[0], actor=str(admin.id), title=body.title)
+    except ctem_case_demo.CloneBusyError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     await db.commit()
     return {"id": str(clone.id), "source_id": str(case_id), "demo": True, "state": clone.state, "title": clone.title}
 
