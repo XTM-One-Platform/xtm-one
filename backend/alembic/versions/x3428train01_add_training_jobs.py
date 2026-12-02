@@ -6,7 +6,7 @@ installed trainer is one row. Purely additive: three new tables, no change to
 an existing column, so the previous release's pods ignore them.
 
 Revision ID: x3428train01
-Revises: w3343wmcp0001
+Revises: x3420ghds0001
 """
 
 from collections.abc import Sequence
@@ -20,7 +20,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "x3428train01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "w3343wmcp0001"
+down_revision: str | Sequence[str] | None = "x3420ghds0001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
