@@ -758,6 +758,10 @@ async def placed(digest: str) -> str:
     """The take a narration spoken under *digest* plays: the one its last transcript check passed, else its first.
 
     Never another voice's take: a narration the platform's default voice said failed in its own.
+
+    Only a settled answer (a transcript check that passed and placed a take) is kept for :data:`_PLACED_SECONDS`:
+    an answer read before the check settles is read again on the next call, so every worker plans the narration at
+    the length of the same take and the pre-render lint answers the same on an unchanged scene (#3390 reopened).
     """
     from app.services.video_studio import voice_check
 
@@ -767,8 +771,11 @@ async def placed(digest: str) -> str:
         return known[1]
     record = await voice_check.load_record(digest)
     passed = record is not None and record.get("status") == voice_check.PASSED and not voice_check.failed(record)
-    name = str(record.get("placed") or "") if passed else ""
-    name = name or object_name(digest)
+    settled = str(record.get("placed") or "") if passed and record is not None else ""
+    name = settled or object_name(digest)
+    if not settled:
+        _PLACED.pop(digest, None)
+        return name
     _PLACED[digest] = (now + _PLACED_SECONDS, name)
     _PLACED.move_to_end(digest)
     while len(_PLACED) > _SECONDS_KEPT:

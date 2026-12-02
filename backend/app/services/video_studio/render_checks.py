@@ -99,6 +99,9 @@ STATIC_FLICKER = "static_flicker"
 #: A recording's canvas left near empty for longer than a beat, the cursor alone moving (``near_empty``): a step
 #: that hid what it showed - a warning held like a frozen picture, its frame stored with it and a trim proposed.
 NEAR_EMPTY = "near_empty"
+#: A recording scene holding a still picture with no narration over it past ``pace.DEAD_AIR_SECONDS`` (#3390): read
+#: on the drawn preview's and the render's own plan, the narration as placed - the save's ``dead_air`` finding.
+DEAD_AIR = "dead_air"
 #: The warnings a render of the same quality is refused on (:func:`open_findings`), each a scene's preview clears.
 HELD_WARNINGS = frozenset({FROZEN, BRIGHTNESS_DIP, DOUBLE_IMAGE, NEAR_EMPTY})
 #: How loud the music plays (``music_level``): silent, too quiet, a long quiet stretch, lost under the voice.
@@ -222,6 +225,7 @@ KIND_FIXES = {
     DOUBLE_IMAGE: "preview the scene again; report the render with its frame if it still shows two pictures at once",
     STATIC_FLICKER: "record the take again on the current recorder, then preview the scene; report the render with its frame if it still flickers",
     NEAR_EMPTY: "trim the scene so it ends before the step that empties the canvas, or record that step again",
+    DEAD_AIR: "trim it (trim_start, trim_end), cut the pause (idle.mode cut), or say something there (narration_cues)",
     MUSIC_LEVEL: "raise music.volume or choose another track, as its message says",
     AUDIO_MIX: "change the music, the narration or the scene as its message says, then preview the scene",
     SURFACE_LOST: "give the quad on calmer footage, cut the insert short before that moment, or drop track for a static quad",
@@ -2391,12 +2395,30 @@ async def _quality_reasons(project: Any, user: Any, cleared: set[str], *, previe
     report = await quality.check_video_quality(
         project.id, user.id, expected_revision=project.revision, measure=False, measure_layout=True
     )
-    return [
+    reasons = [
         GateReason("quality", f"scene {f.scene_id}: {f.message} ({f.kind}, {f.severity})", f.scene_id)
         for f in report.findings
         if f.severity in BLOCKING_SEVERITIES
         and f.kind != "shot_state"
         and not (f.clip_id and (preview or f.clip_id in cleared))
+    ]
+    return reasons + unread_forbidden_reasons(report.unchecked)
+
+
+def unread_forbidden_reasons(unchecked: Any) -> list[GateReason]:
+    """A gate reason for each frame set of the video's forbidden texts not read yet (``quality.FORBIDDEN_UNCHECKED``):
+    a render waits for the background read rather than pass a frame unread (#3390 reopened)."""
+    from app.services.video_studio import quality
+
+    return [
+        GateReason(
+            "quality",
+            f"{line} (forbidden_content, unread): the frames are being read in the background; check again in a "
+            "minute, or trim the scenes the video forbids texts on",
+            None,
+        )
+        for line in unchecked or ()
+        if str(line).startswith(quality.FORBIDDEN_UNCHECKED)
     ]
 
 
