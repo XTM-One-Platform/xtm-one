@@ -148,12 +148,11 @@ from app.services.builtin_tool_groups import schema_chars
 #: longest scene, +138, total 495,484 on 1 Dec 2026).
 #: Raised to 495,600 for get_video_recording's video_id, each step's on-screen times in a scene (#3371: +82, total
 #: 495,566 on 1 Dec 2026).
-#: Raised to 496,150 for delete_video_recordings, the rejected takes deleted on request (#3390: +528, total
-#: 496,096 on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 496_150
 #: Raised to 496_800 for the decision group's ``decide`` tool (#3397: choice, score and predicate
 #: questions to the decision model, +1,153, opt-in on the agent, total 496,751 on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 496_800
+#: Raised to 497,400 for delete_video_recordings, the rejected takes deleted on request, and
+#: record_browser_demo's narration_cues (#3390: +~590 on 2 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 497_400
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
