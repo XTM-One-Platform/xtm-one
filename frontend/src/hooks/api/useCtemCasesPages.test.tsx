@@ -73,6 +73,35 @@ describe("readAllCtemCases", () => {
     const list = await readAllCtemCases();
     expect(list.cases).toHaveLength(TOTAL);
   });
+
+  it("reads the demo copies listed past the counts (#3475)", async () => {
+    // 190 live cases counted, 30 demo copies listed but in no count: 220 rows.
+    const rows = ALL.slice(0, 220);
+    get.mockImplementation(((path: string) => {
+      const url = new URL(path, "http://x");
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return Promise.resolve({ vertical: "default", counts: { open: 190 }, cases: rows.slice(offset, offset + 200), details_unavailable: [] });
+    }) as never);
+    const list = await readAllCtemCases("include_demo=true");
+    expect(list.cases).toHaveLength(220);
+    expect(get.mock.calls.map(([p]) => p)).toEqual([
+      "/ctem-cases?limit=200&offset=0&include_demo=true",
+      "/ctem-cases?limit=200&offset=200&include_demo=true",
+    ]);
+  });
+
+  it("reads past the counted pages until a page is short (#3475)", async () => {
+    // 400 counted, 450 rows: the counted pages end full at 400, one more page brings the last 50.
+    const rows = ALL.slice(0, 450);
+    get.mockImplementation(((path: string) => {
+      const url = new URL(path, "http://x");
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return Promise.resolve({ vertical: "default", counts: { open: 400 }, cases: rows.slice(offset, offset + 200), details_unavailable: [] });
+    }) as never);
+    const list = await readAllCtemCases("include_demo=true");
+    expect(list.cases).toHaveLength(450);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("the case list hooks", () => {
