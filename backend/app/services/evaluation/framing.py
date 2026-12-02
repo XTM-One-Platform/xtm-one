@@ -188,8 +188,9 @@ PLATFORM_ERROR_REASONING = (
 #
 # - the provider's weather: a transient error, out of every headline (FR-075);
 # - the request or the run's budget, which the agent's configuration shapes (its model,
-#   its prompt, its tools, its iteration budget): the agent failed the entry, 0 in every
-#   headline that measures the answer;
+#   its prompt, its tools, its iteration budget), an answer still cut at the model's whole
+#   output room included: the agent failed the entry, 0 in every headline that measures
+#   the answer;
 # - anything else, ours or unknown (configuration, licence, quota, a bug): left out of
 #   every headline, with its reason. Scoring our failure as the agent's 0 would rank
 #   agents by our incidents.
@@ -208,6 +209,7 @@ _AGENT_CAUSES = frozenset(
         FailureCause.REQUEST_TOO_LARGE,
         FailureCause.MODEL_REJECTED_REQUEST,
         FailureCause.MODEL_DECLINED,
+        FailureCause.ANSWER_CUT,
         FailureCause.RUN_BUDGET_EXHAUSTED,
     }
 )

@@ -137,6 +137,7 @@ import app.models.support_code
 import app.models.task
 import app.models.template_container
 import app.models.tool_approval
+import app.models.training
 import app.models.user
 import app.models.user_deactivation
 import app.models.variable

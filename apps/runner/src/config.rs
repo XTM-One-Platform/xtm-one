@@ -143,6 +143,14 @@ impl RunnerConfig {
         Ok(dirs.config_dir().to_path_buf())
     }
 
+    /// The directory for this machine's local data (training jobs, created on
+    /// demand by their users).
+    pub fn data_dir() -> Result<PathBuf> {
+        let dirs = directories::ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
+            .context("could not resolve an OS data directory")?;
+        Ok(dirs.data_local_dir().to_path_buf())
+    }
+
     fn config_path() -> Result<PathBuf> {
         Ok(Self::config_dir()?.join("config.json"))
     }

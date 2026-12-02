@@ -744,16 +744,13 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
     default model so per-model overrides / snapshot / family limits still
     apply to the effective model instead of falling straight through to the
     provider flat default. Mirrors the failover clamp
-    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`).
+    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`). The rule is
+    :func:`app.llm.model_limits.resolve_provider_answer_budget`, which an
+    evaluation's single model call retries a cut answer with too.
     """
-    from app.llm.model_limits import resolve_effective_max_output_tokens
+    from app.llm.model_limits import resolve_provider_answer_budget
 
-    resolved_model = model or getattr(llm, "default_model", None)
-    return resolve_effective_max_output_tokens(
-        model=resolved_model,
-        overrides=getattr(llm, "max_output_tokens_overrides", None),
-        provider_default=getattr(llm, "max_output_tokens", None),
-    )
+    return resolve_provider_answer_budget(llm, model)
 
 
 # ---------------------------------------------------------------------------

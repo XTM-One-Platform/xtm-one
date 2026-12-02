@@ -11,7 +11,7 @@ Canonical pre-flight: idempotency probe -> terminate_lock_holders ->
 set_lock_timeout -> guarded DDL.
 
 Revision ID: x3488actcol01
-Revises: x3420ghds0001
+Revises: x3428train01
 """
 
 from collections.abc import Sequence
@@ -25,7 +25,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "x3488actcol01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "x3420ghds0001"
+down_revision: str | None = "x3428train01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

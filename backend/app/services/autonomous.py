@@ -2669,6 +2669,27 @@ async def _run_autonomous_tick_inner() -> int:
                     exc_info=True,
                 )
 
+            # Fine-tuning (#3428): install the expected trainer on runners
+            # that are behind and idle, and fail the jobs their runner stopped
+            # reporting on (or never started). Own sessions inside each.
+            from app.services.evaluation.availability import evaluation_enabled
+
+            if evaluation_enabled():
+                try:
+                    from app.services.evaluation.training.component import auto_update_sweep
+                    from app.services.evaluation.training.jobs import stale_job_sweep
+
+                    updates = await auto_update_sweep()
+                    if updates:
+                        logger.info("Sent the trainer update to %d runner(s)", updates)
+                    failed = await stale_job_sweep()
+                    if failed:
+                        logger.info("Failed %d training job(s) their runner stopped reporting on", failed)
+                except Exception as e:
+                    logger.error(
+                        "Training sweep error: %s", format_exception_message(e), exc_info=True
+                    )
+
         _tick_clock.mark("5c")
         # --- 5c. Recover stale/orphaned assignment runs ---
         # Safety net for assignment runs the orchestration engine can't recover
