@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_runner, require_admin, require_agentic_ai
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.utils import fit_copy_name
 from app.models.dataset import Dataset
 from app.models.evaluation import EvaluationRun
 from app.models.runner import Runner
@@ -150,8 +151,10 @@ async def list_jobs(user: User = Depends(require_admin), db: AsyncSession = Depe
     return [await _serialize(db, job) for job in jobs]
 
 
-@router.post("/jobs", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_agentic_ai)])
-async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+@router.post("/jobs", status_code=status.HTTP_201_CREATED)
+async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+):
     try:
         method = check_method(body.method)
         base_model = check_base_model(body.base_model)
@@ -233,9 +236,9 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     job = await _job(db, job_id)
-    if await job_service.reconcile(db, job):
-        await db.commit()
-        await db.refresh(job)
+    await job_service.reconcile(db, job)
+    await db.commit()
+    await db.refresh(job)
     return await _serialize(db, job)
 
 
@@ -291,8 +294,10 @@ async def delete_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/jobs/{job_id}/start", dependencies=[Depends(require_agentic_ai)])
-async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+@router.post("/jobs/{job_id}/start")
+async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+):
     _require_runners()
     job = await _job(db, job_id, lock=True)
     try:
@@ -325,13 +330,15 @@ async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     return await _serialize(db, job)
 
 
-@router.post("/jobs/{job_id}/duplicate", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_agentic_ai)])
-async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+@router.post("/jobs/{job_id}/duplicate", status_code=status.HTTP_201_CREATED)
+async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+):
     """A new draft with the same settings and the same frozen split."""
     source = await _job(db, job_id)
     copy = TrainingJob(
         user_id=user.id,
-        name=f"{source.name} (copy)"[:200],
+        name=fit_copy_name(source.name, TrainingJob.__table__.c.name, suffix=" (copy)"),
         description=source.description,
         status="draft",
         **{
@@ -450,8 +457,10 @@ async def inspect_trainer(runner_id: uuid.UUID, user: User = Depends(require_adm
     return await _runner_action(db, runner_id, user, "inspect")
 
 
-@router.post("/runners/{runner_id}/install", dependencies=[Depends(require_agentic_ai)])
-async def install_trainer(runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+@router.post("/runners/{runner_id}/install")
+async def install_trainer(runner_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+):
     return await _runner_action(db, runner_id, user, "install")
 
 
