@@ -442,7 +442,12 @@ function assetUrl(key) {
 // - a URL that stopped answering is reported (`onSourceLost`), so the editor
 //   plans again and the next document brings a fresh one.
 const HOLD_MS = 20 * 60 * 1000;
-const AHEAD_S = 6;
+// The read-ahead window, like a video player's: the scenes of the next AHEAD_S, and at least the next AHEAD_SCENES,
+// are built hidden; their takes load in order of need, LOADING_AT_ONCE at a time, each until it holds PRIME_S.
+const AHEAD_S = 30;
+const AHEAD_SCENES = 2;
+const LOADING_AT_ONCE = 2;
+const PRIME_S = 5;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -483,7 +488,9 @@ function poolVideo(key, owner) {
   const known = S.pool.get(id);
   if (known && known.url === url) return known;
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  // Metadata only until its turn comes (`prepareAhead`) or it is on screen: the takes the playhead reaches first
+  // get the bandwidth, not every take of the read-ahead window at once.
+  video.muted = true; video.playsInline = true; video.preload = 'metadata';
   const entry = { id, base, url, video, drawn: false, standing: false };
   // What stands in for the next new element of the key in the same scene, whichever plan built this one.
   const slot = owner ? key + '\n' + owner : key;
@@ -700,17 +707,27 @@ function previewSource(parent, sc) {
   // `scene`: what the playing clock (`clock`) and the load gate (`holds`) read its time map from.
   const source = { video, scene: sc, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [],
     // Built ahead: at its first frame, decoded before it comes on screen.
-    prime() { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; } };
+    prime() { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; },
+    // Its turn in the read-ahead (`turn`: a load slot is free): whether it still loads its first PRIME_S, so takes a slot.
+    want(turn) {
+      if (source.active || buffers(video, first, first + PRIME_S)) return false;
+      if (!turn) return false;
+      if (video.preload !== 'auto') video.preload = 'auto';
+      source.prime();
+      return true;
+    } };
   const before = S.drawnFor.get(key + '\n' + owner);
   if (!entry.drawn) cover(source, parent, before && before !== entry && before.drawn ? before : null, key);
   S.sources.push(source);
   return {
     show(t, rate) {
       source.active = true;
+      if (video.preload !== 'auto') video.preload = 'auto';
       drive(source, video, t, rate, source.audio, !source.covers.length);
       for (const c of source.covers) if (c.video) drive(source, c.video, t, rate, false, true);
     },
     prime: source.prime,
+    want: source.want,
   };
 }
 
@@ -2765,18 +2782,25 @@ function build(sc, index) {
   return { layer, update, info: update.info || { fit: 1, reveal_end: 0 }, sources };
 }
 
-// The scenes starting within AHEAD_S of the last one on screen, built hidden: their media load and their videos
-// wait on their first frame, so a scene never comes on screen before it can draw.
+// The read-ahead: the scenes starting within AHEAD_S of the playhead (at least the next AHEAD_SCENES), built hidden,
+// so a scene never comes on screen before it can draw. Their takes load in the order the playhead reaches them,
+// LOADING_AT_ONCE at a time, each to its first PRIME_S; the ones after wait on their metadata until a slot frees.
+// Called on every frame drawn and by the host's load gate (`holds`), so a seek reorders it at once.
 function prepareAhead(T, active, ahead = AHEAD_S) {
+  const reach = Math.max(ahead, AHEAD_S);
   const last = active.length ? active[active.length - 1] : -1;
-  for (let i = last + 1; i < S.scenes.length && S.scenes[i].start - T <= ahead; i++) {
+  let loading = 0;
+  for (let i = last + 1, n = 0; i < S.scenes.length && (n < AHEAD_SCENES || S.scenes[i].start - T <= reach); i++, n++) {
     let b = S.built.get(i);
     if (!b) {
       b = build(S.scenes[i], i);
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
-    for (const source of b.sources) source.prime();
+    for (const source of b.sources) {
+      if (!source.want) { if (source.prime) source.prime(); continue; }
+      if (source.want(loading < LOADING_AT_ONCE)) loading++;
+    }
   }
 }
 

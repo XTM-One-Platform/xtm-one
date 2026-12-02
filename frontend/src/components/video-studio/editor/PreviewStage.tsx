@@ -83,15 +83,29 @@ import {
   takeSpan,
   type BedSlot,
 } from "./video-editor-model";
-import { usePlayheadTime, type Playhead, type Skim } from "./playhead";
+import { createSkim, usePlayheadTime, useSkimTime, type Playhead, type Skim } from "./playhead";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
+/** No buffered range: a store that never holds a time. */
+const NO_BUFFER = createSkim();
 const PREVIEW_PAGE = withBasePath("/api/v1/video-studio/preview-page");
 const PLAYBACK_RATES = ["0.5", "1", "1.5", "2"] as const;
-/** Output seconds every source must hold before Play starts, or before playback resumes after a stop. */
-const START_AHEAD_S = 2;
-/** Playing stops only when a source lacks the next output seconds this short: a stop, then START_AHEAD_S to go on. */
+/**
+ * Output seconds every source must hold before Play starts, or before playback resumes after a stall: a video
+ * player's start buffer. Long enough that a link slower than the media stalls seldom, rebuffering to it once,
+ * never at every chunk; short enough that Play answers in a few seconds.
+ */
+const START_AHEAD_S = 5;
+/** Playing stalls only when a source lacks the next output seconds this short (its buffer ran dry). */
 const STARVED_AHEAD_S = 0.25;
+/** The read-ahead: the narrations within this many output seconds of the playhead load (the compositor page reads the picture's ahead the same way). */
+const READ_AHEAD_S = 30;
+/** The steps the buffered range on the scrubber is measured at, in output seconds past the playhead. */
+const BUFFER_PROBES_S = [1, 2, 5, 10, 20, READ_AHEAD_S] as const;
+/** How often the buffered range is measured, playing. */
+const BUFFER_EVERY_MS = 1000;
+/** The coarse step of the read-ahead's start: the narrations' preload changes once per step, not every frame. */
+const AHEAD_STEP_S = 10;
 /** How often the load gate reads the sources: a few times a second, never every frame. */
 const GATE_EVERY_MS = 250;
 /** How far a waiting sound may stand from the playhead before the gate sends it there (the followers' seek gap). */
@@ -138,6 +152,7 @@ export function PreviewStage({
   previewing,
   stageRef,
   onSourceLost,
+  buffered,
 }: {
   preview: VideoPreview | null;
   playhead: Playhead;
@@ -152,6 +167,8 @@ export function PreviewStage({
   stageRef: React.RefObject<HTMLDivElement | null>;
   /** A media URL stopped answering (an expired token, a replaced file): a new plan brings a fresh one. */
   onSourceLost?: () => void;
+  /** Playing: the output time every source holds up to, unbroken from the playhead (the scrubber draws it). */
+  buffered?: Skim;
 }) {
   const { t_i18n } = useFormatter();
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -425,6 +442,16 @@ export function PreviewStage({
   // A new plan landing meanwhile (a poll, a save) changes no clock: the loop reads the sources as they are now.
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
+  const bufferedRef = useRef(buffered);
+  bufferedRef.current = buffered;
+  // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
+  // wait (`preload="none"`), so the sound under the playhead never shares the link with a whole film's narrations.
+  const [aheadFrom, setAheadFrom] = useState(0);
+  useEffect(() => {
+    const step = () => setAheadFrom(Math.floor(playhead.get() / AHEAD_STEP_S) * AHEAD_STEP_S);
+    step();
+    return playhead.subscribe(step);
+  }, [playhead]);
   const [waitingFor, setWaitingFor] = useState<"music" | "media" | null>(null);
   useEffect(() => {
     if (!compositor || !ready || !playing) return;
@@ -437,6 +464,7 @@ export function PreviewStage({
     let startedAt = 0;
     let expected = from;
     let gatedAt = -Infinity;
+    let measuredAt = -Infinity;
     let waiting: "music" | "media" | null = null;
     const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
@@ -566,6 +594,16 @@ export function PreviewStage({
           waiting = next;
           setWaitingFor(next);
         }
+        // The buffered range: how far past the playhead every source holds, unbroken (the longest probe that holds).
+        if (bufferedRef.current && now - measuredAt >= BUFFER_EVERY_MS) {
+          measuredAt = now;
+          let held = 0;
+          for (const probe of BUFFER_PROBES_S) {
+            if (lacking(t, probe * Math.max(1, rate))) break;
+            held = probe * Math.max(1, rate);
+          }
+          bufferedRef.current.set(Math.min(total(), t + held));
+        }
       }
       if (!running) {
         frame = requestAnimationFrame(tick);
@@ -612,6 +650,7 @@ export function PreviewStage({
       cancelAnimationFrame(frame);
       hush();
       setWaitingFor(null);
+      bufferedRef.current?.set(null);
     };
   }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote]);
 
@@ -685,7 +724,7 @@ export function PreviewStage({
               className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
               data-testid={waitingFor === "music" ? "video.editor.musicLoading" : "video.editor.mediaLoading"}
             >
-              <Spinner size="sm" tone="inherit" /> {t_i18n(waitingFor === "music" ? "Loading the music" : "Loading the preview")}
+              <Spinner size="sm" tone="inherit" /> {t_i18n(waitingFor === "music" ? "Loading the music" : "Buffering")}
             </span>
           )}
           {previewing && (
@@ -712,6 +751,7 @@ export function PreviewStage({
       )}
       {spoken.map((line) => {
         const url = hold(line.key, line.audio_url);
+        const near = line.start + line.seconds >= aheadFrom - 1 && line.start <= aheadFrom + AHEAD_STEP_S + READ_AHEAD_S;
         return (
           <audio
             key={line.scene_id}
@@ -724,7 +764,7 @@ export function PreviewStage({
               voiceRefs.current.set(line.scene_id, node);
             }}
             src={url}
-            preload="auto"
+            preload={near ? "auto" : "none"}
             className="hidden"
             onError={() => url && lose(url)}
             data-testid="video.editor.voice"
@@ -817,9 +857,20 @@ function Clock({ playhead, duration }: { playhead: Playhead; duration: number })
   );
 }
 
-function Scrubber({ playhead, duration, starts }: { playhead: Playhead; duration: number; starts: number[] }) {
+function Scrubber({
+  playhead,
+  duration,
+  starts,
+  buffered,
+}: {
+  playhead: Playhead;
+  duration: number;
+  starts: number[];
+  buffered?: Skim;
+}) {
   const { t_i18n } = useFormatter();
   const time = usePlayheadTime(playhead);
+  const held = useSkimTime(buffered ?? NO_BUFFER);
   const seek = (event: React.PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     playhead.set(Math.min(duration, Math.max(0, ((event.clientX - box.left) / box.width) * duration)));
@@ -847,6 +898,15 @@ function Scrubber({ playhead, duration, starts }: { playhead: Playhead; duration
       className="group relative h-4 min-w-6 flex-1 cursor-pointer"
     >
       <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-elevation-hover" />
+      {held !== null && duration > 0 && held > time && (
+        // What is loaded ahead of the playhead, as a video player shows it: lighter than the part played.
+        <span
+          aria-hidden
+          className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-accent/30"
+          style={{ left: `${share * 100}%`, width: `${(Math.min(1, held / duration) - share) * 100}%` }}
+          data-testid="video.editor.buffered"
+        />
+      )}
       <span className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-accent" style={{ width: `${share * 100}%` }} />
       {duration > 0 &&
         starts.slice(1).map((start) => (
@@ -871,12 +931,15 @@ export function Transport({
   transport,
   onTransport,
   onFullscreen,
+  buffered,
 }: {
   preview: VideoPreview | null;
   playhead: Playhead;
   transport: TransportState;
   onTransport: (patch: Partial<TransportState>) => void;
   onFullscreen: () => void;
+  /** The stage's buffered range, drawn on the scrubber. */
+  buffered?: Skim;
 }) {
   const { t_i18n } = useFormatter();
   const doc = preview?.document;
@@ -936,7 +999,7 @@ export function Transport({
       {/* min-w-fit: the group never shrinks below the time and a 24 px scrubber; only the scrubber gives way. */}
       <div className="mx-2 flex min-w-fit flex-1 items-center gap-3" data-testid="video.editor.timeGroup">
         <Clock playhead={playhead} duration={duration} />
-        <Scrubber playhead={playhead} duration={duration} starts={starts} />
+        <Scrubber playhead={playhead} duration={duration} starts={starts} buffered={buffered} />
       </div>
       <Select value={String(transport.rate)} onValueChange={(value) => onTransport({ rate: Number(value) })}>
         <SelectTrigger className="h-8 w-[72px] shrink-0 content-compact" aria-label={t_i18n("Playback speed")}>

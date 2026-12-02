@@ -220,6 +220,8 @@ export default function VideoEditor() {
 
   const playhead = useMemo(() => createPlayhead(), []);
   const skim = useMemo(() => createSkim(), []);
+  // The stage's buffered range (how far past the playhead every source holds), drawn on the scrubber.
+  const buffered = useMemo(() => createSkim(), []);
   const [transport, setTransport] = useState<TransportState>({ playing: false, rate: 1, loop: false, muted: false });
   const onTransport = useCallback((patch: Partial<TransportState>) => setTransport((t) => ({ ...t, ...patch })), []);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -677,8 +679,16 @@ export default function VideoEditor() {
                 previewing={editor.previewing}
                 stageRef={stageRef}
                 onSourceLost={editor.refreshPreview}
+                buffered={buffered}
               />
-              <Transport preview={preview} playhead={playhead} transport={transport} onTransport={onTransport} onFullscreen={fullscreen} />
+              <Transport
+                preview={preview}
+                playhead={playhead}
+                transport={transport}
+                onTransport={onTransport}
+                onFullscreen={fullscreen}
+                buffered={buffered}
+              />
               <div className={cn("relative shrink-0", timelinePanel.isResizing && "select-none")} style={{ height: timelinePanel.width }}>
                 <PanelResizeHandle
                   panel={timelinePanel}
