@@ -49,10 +49,14 @@ def _finite(value: Any) -> float | None:
 
 
 def log_kind(logs: dict[str, Any]) -> str:
-    """``eval`` for an evaluation log, ``summary`` for the end-of-training one, else ``train``."""
+    """``eval`` for an evaluation log, ``summary`` for the end-of-training one, else ``train``.
+
+    Only the end-of-training log carries ``train_loss``: with per-step token
+    throughput on, transformers puts ``train_runtime`` in every step log too.
+    """
     if any(key.startswith("eval_") for key in logs):
         return "eval"
-    if "train_runtime" in logs:
+    if "train_loss" in logs:
         return "summary"
     return "train"
 

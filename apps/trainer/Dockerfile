@@ -34,7 +34,9 @@ WORKDIR /opt/xtm-one-trainer
 COPY pyproject.toml copyright.md ./
 COPY src ./src
 # NGC pins its own packages through PIP_CONSTRAINT: the trainer pins its own.
-RUN PIP_CONSTRAINT= pip install ".[gpu]" && useradd --create-home --uid 10001 trainer \
+# NGC also ships a torchao older than the one transformers imports when it finds
+# one (`import transformers` then fails); 4-bit goes through bitsandbytes here.
+RUN PIP_CONSTRAINT= pip install ".[gpu]" && (pip uninstall -y torchao || true) && useradd --create-home --uid 10001 trainer \
     && mkdir -p /work /cache/huggingface && chown -R trainer /work /cache
 
 USER trainer

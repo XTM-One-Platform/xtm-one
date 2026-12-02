@@ -109,7 +109,12 @@ impl Training {
     pub async fn handle(self: &Arc<Self>, payload: &Value) -> CommandOutcome {
         let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
         let result = match action {
-            "inspect" => self.inspect().await.map(CommandOutcome::completed),
+            // The platform reads the trainer's state from the component
+            // report, never from a command result: Check posts it too.
+            "inspect" => self
+                .inspect_and_report()
+                .await
+                .map(CommandOutcome::completed),
             "install" => self.install(payload).await,
             "rollback" => self.rollback().await,
             "start" => self.start(payload).await,
@@ -220,14 +225,19 @@ impl Training {
     }
 
     async fn report_component(&self) {
-        match self.inspect().await {
-            Ok(component) => {
-                if let Err(err) = self.api.training_post("component", &component).await {
-                    warn!("training component report failed: {err:#}");
-                }
-            }
-            Err(err) => warn!("training inspect failed: {err:#}"),
+        if let Err(err) = self.inspect_and_report().await {
+            warn!("training inspect failed: {err:#}");
         }
+    }
+
+    /// Inspect, and post the result as the component report (a failed post is
+    /// logged: the next report carries the same state).
+    async fn inspect_and_report(&self) -> Result<Value> {
+        let component = self.inspect().await?;
+        if let Err(err) = self.api.training_post("component", &component).await {
+            warn!("training component report failed: {err:#}");
+        }
+        Ok(component)
     }
 
     // ── install / rollback ──────────────────────────────────────────────────

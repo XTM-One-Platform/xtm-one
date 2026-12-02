@@ -142,3 +142,12 @@ def test_dpo_rewards_and_eval_logs_are_kept_and_nan_dropped():
 
 def test_the_end_of_training_log_is_a_summary():
     assert log_kind({"train_runtime": 10.0, "train_loss": 0.4}) == "summary"
+
+
+def test_a_step_log_with_its_token_throughput_stays_a_train_log():
+    # A step log of transformers 4.57 / TRL 0.24 on a GB10: train_runtime rides
+    # along with train_tokens_per_second, and the loss curve must still get it.
+    step_log = {"loss": 1.4471, "grad_norm": 1.518, "learning_rate": 0.0002, "entropy": 1.747,
+                "num_tokens": 8848.0, "mean_token_accuracy": 0.6, "train_runtime": 6.63,
+                "train_tokens_per_second": 1333.97, "epoch": 0.29}
+    assert log_kind(step_log) == "train"
