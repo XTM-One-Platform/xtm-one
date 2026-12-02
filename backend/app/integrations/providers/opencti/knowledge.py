@@ -298,6 +298,15 @@ def _storage_url(base_url: str, kind: str, file_id: str) -> str:
 #: text that points at it does so only where it is offered.
 _DOWNLOAD_FILE_TOOL = "download_opencti_file"
 
+# The provenance links ``create_opencti_indicators_from_collected`` writes from
+# each converted rule (#3457): ``derived-from`` its source indicators (a
+# built-in Indicator to Indicator relationship of OpenCTI's schema,
+# opencti-graphql src/database/stix.ts), ``indicates`` the threat entities of
+# the package. ``related-to`` is read too, so a source already linked that way
+# by hand is not linked twice.
+_RULE_SOURCE_LINK = "derived-from"
+_RULE_LINK_TYPES = (_RULE_SOURCE_LINK, "related-to", "indicates")
+
 
 def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinition] | None) -> bool:
     """Whether *surface* offers :data:`_DOWNLOAD_FILE_TOOL` under that exact name.
@@ -3797,6 +3806,75 @@ def register_knowledge(
             value = node.get("confidence") if isinstance(node, dict) else None
             known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
 
+    async def _existing_link_targets(rule_id: str) -> tuple[set[tuple[str, str]], str | None]:
+        """The (relationship type, target id) pairs already written from *rule_id* (#3457).
+
+        Both the internal id and the standard id of each target are listed, so
+        a source named either way is recognised.
+        """
+        query = (
+            "query RuleLinks($fromId: [String], $types: [String], $first: Int) {"
+            "  stixCoreRelationships(fromId: $fromId, relationship_type: $types, first: $first) {"
+            "    edges { node { relationship_type to { ... on BasicObject { id }"
+            "      ... on StixObject { standard_id } } } }"
+            "  }"
+            "}"
+        )
+        variables = {"fromId": [rule_id], "types": list(_RULE_LINK_TYPES), "first": 500}
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, variables)
+        if err:
+            return set(), err
+        pairs: set[tuple[str, str]] = set()
+        for node in _edges(data, "stixCoreRelationships"):
+            target = node.get("to") or {}
+            for key in ("id", "standard_id"):
+                if target.get(key):
+                    pairs.add((str(node.get("relationship_type")), str(target[key])))
+        return pairs, None
+
+    async def _link_rule(
+        index: int,
+        rule_id: str,
+        links: list[tuple[str, str]],
+        markings: list[str],
+        existing: set[tuple[str, str]],
+        lines: list[str],
+        relationship_ids: list[str],
+    ) -> tuple[int, int]:
+        """Write each (type, target) of *links* from *rule_id* not in *existing*; (created, failed).
+
+        Created in the same draft context and with the same markings as the
+        rule; a failed link is reported on its own line and never fails the
+        rule itself (#3457).
+        """
+        query = """
+        mutation LinkRule($input: StixCoreRelationshipAddInput!) {
+            stixCoreRelationshipAdd(input: $input) { id }
+        }
+        """
+        created = failed = 0
+        for relationship_type, target in links:
+            if target == rule_id or (relationship_type, target) in existing:
+                continue
+            if relationship_type == _RULE_SOURCE_LINK and ("related-to", target) in existing:
+                continue
+            input_data: dict[str, Any] = {"fromId": rule_id, "toId": target, "relationship_type": relationship_type}
+            if markings:
+                input_data["objectMarking"] = markings
+            async with _client(headers, timeout=30) as client:
+                data, err = await _graphql(client, base_url, headers, query, {"input": input_data})
+            relationship_id = None if err else ((data or {}).get("stixCoreRelationshipAdd") or {}).get("id")
+            if not relationship_id:
+                failed += 1
+                reason = (err or "no relationship id answered").splitlines()[0][:200]
+                lines.append(f"[{index}] link {relationship_type} {target} failed: {reason}")
+                continue
+            created += 1
+            existing.add((relationship_type, target))
+            relationship_ids.append(str(relationship_id))
+        return created, failed
+
     async def create_opencti_indicators_from_collected(
         items: Any = None,
         pattern_type: str = "",
@@ -3810,6 +3888,8 @@ def register_knowledge(
         object_marking: list[str] | None = None,
         container_id: str = "",
         output_key: str = "",
+        indicates_ids: list[str] | None = None,
+        link_sources: bool = True,
     ) -> str:
         """Write one indicator per collected item, verbatim, with no model copy step.
 
@@ -3827,6 +3907,13 @@ def register_knowledge(
         stored more trusted than its sources (OpenCTI would otherwise default
         it to the writing account's maximum). Update mode patches confidence
         only when one is given.
+
+        Provenance (#3457): with ``link_sources`` (default), each written
+        indicator gets a ``derived-from`` relationship to every id of its item's
+        ``source_indicator_ids`` and an ``indicates`` relationship to every id
+        of ``indicates_ids`` (the package's malware, attack patterns, intrusion
+        set), with the indicator's markings. Update mode adds only the missing
+        ones, so a second call creates none. Each item reports its link counts.
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -3857,6 +3944,35 @@ def register_knowledge(
                 return err
         lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        link_counts = {"created": 0, "failed": 0}
+        relationship_ids: list[str] = []
+        indicated = [("indicates", t) for t in match_targets(indicates_ids)] if link_sources else []
+
+        async def link_note(index: int, rule_id: str, sources: list[str], read_existing: bool) -> str:
+            """Link *rule_id* to *sources* and the indicated entities; the answer's link note."""
+            if not link_sources:
+                return ""
+            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + indicated
+            if not links:
+                return "; links: none (no source_indicator_ids, no indicates_ids)"
+            existing: set[tuple[str, str]] = set()
+            if read_existing:
+                existing, err = await _existing_link_targets(rule_id)
+                if err:
+                    link_counts["failed"] += 1
+                    lines.append(f"[{index}] links of {rule_id} not read, none written: {err.splitlines()[0][:200]}")
+                    return "; links: not read"
+            known = sum(
+                1
+                for kind, target in dict.fromkeys(links)
+                if (kind, target) in existing or (kind == _RULE_SOURCE_LINK and ("related-to", target) in existing)
+            )
+            made, failed = await _link_rule(index, rule_id, links, markings, existing, lines, relationship_ids)
+            link_counts["created"] += made
+            link_counts["failed"] += failed
+            kept = f", {known} already present" if read_existing else ""
+            return f"; links: {made} created / {failed} failed{kept}"
+
         source_confidence: dict[str, int | None] = {}
         for index, item in enumerate(records):
             item_confidence, problem = confidence_value(item.get(fmap["confidence"]))
@@ -3904,7 +4020,8 @@ def register_knowledge(
                     lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
                     continue
                 counts["created"] += 1
-                lines.append(f"[{index}] created {created_id}; {confidence_note}; pattern sha256 {digest}")
+                note = await link_note(index, created_id, match_targets(item.get("source_indicator_ids")), False)
+                lines.append(f"[{index}] created {created_id}; {confidence_note}; pattern sha256 {digest}{note}")
                 continue
             targets = match_targets(item.get(match_field))
             if not targets:
@@ -3938,8 +4055,18 @@ def register_knowledge(
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
                 note = f"; {confidence_note}" if confidence_note else ""
-                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}")
-        lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
+                # Matched by its sources, the target is one of them: only the indicated links apply.
+                sources = (
+                    [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
+                )
+                links = await link_note(index, target, sources, True)
+                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{links}")
+        summary = ", ".join(f"{k} {v}" for k, v in counts.items())
+        if link_sources:
+            summary += f"; relationships created {link_counts['created']}, failed {link_counts['failed']}"
+        lines.insert(1, summary)
+        if relationship_ids:
+            lines.append("relationship ids (add them to the container): " + ", ".join(relationship_ids))
         return "\n".join(lines)
 
     # ── 20. Create container ─────────────────────────────────────────
@@ -7192,8 +7319,11 @@ def register_knowledge(
                 "(name, description, pattern taken from the item); mode 'update' patches "
                 "the existing indicator(s) each item names in match_field (default "
                 "source_indicator_ids), to repair a draft. Markings: object_marking, else "
-                "the markings of container_id. Answers per item: index, id, created / "
-                "updated / unchanged / failed with the reason, and the pattern's sha256 prefix."
+                "the markings of container_id. Each written indicator is linked derived-from its "
+                "item's source_indicator_ids and indicates every indicates_ids entity (update mode "
+                "adds only missing links). Answers per item: index, id, created / "
+                "updated / unchanged / failed with the reason, the pattern's sha256 prefix and the "
+                "links created / failed, then the relationship ids to add to the container."
             ),
             input_schema={
                 "type": "object",
@@ -7240,6 +7370,16 @@ def register_knowledge(
                         "type": "string",
                         "description": "Inherit this container's markings when object_marking is empty.",
                         "default": "",
+                    },
+                    "indicates_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Threat entity ids (malware, attack patterns, intrusion set) every rule indicates.",
+                    },
+                    "link_sources": {
+                        "type": "boolean",
+                        "description": "Write the provenance links (default true).",
+                        "default": True,
                     },
                 },
                 "required": ["output_key"],
