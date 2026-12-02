@@ -1136,9 +1136,26 @@ def _is_per_user_fanout(assignment: Assignment) -> bool:
     return bool(assignment.run_as_all_users and assignment.is_company_managed)
 
 
-def _run_memory_lane(run: AssignmentRun, agent: Agent, assignment: Assignment) -> str | None:
+#: ``trigger_context`` marker of a run continuing a run whose agent-memory lane
+#: was a person's: it keeps its own person's lane (``_run_memory_lane``).
+_PRIVATE_MEMORY_LANE_CONTEXT = "private_memory_lane"
+
+
+def _run_memory_lane(run: AssignmentRun, agent: Agent, assignment: Assignment | None) -> str | None:
     """The agent-memory lane *run* reads and writes (``assignment_memory_scope``)."""
-    return assignment_memory_scope(run.user_id, agent.user_id, per_user=_is_per_user_fanout(assignment))
+    private = (assignment is not None and _is_per_user_fanout(assignment)) or bool(
+        (run.trigger_context or {}).get(_PRIVATE_MEMORY_LANE_CONTEXT)
+    )
+    return assignment_memory_scope(run.user_id, agent.user_id, private=private)
+
+
+async def _memory_lane_is_private(db: AsyncSession, run: AssignmentRun) -> bool:
+    """Whether *run* reads and writes a person's agent-memory lane."""
+    agent = await db.get(Agent, run.agent_id)
+    if agent is None:
+        return run.user_id is not None
+    assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+    return _run_memory_lane(run, agent, assignment) is not None
 
 
 async def _record_assignment_auth_failure(assignment_id: str) -> int:
@@ -9477,7 +9494,8 @@ async def execute_assignment_run(
                     # not ``_user_id``: no run_as is carried from this run.
                     # The chained run must be one its identity may read, which
                     # ``trigger_assignment(continues_run=...)`` enforces.
-                    if _agent_short:
+                    # A run acting as no one writes no agent memory.
+                    if _agent_short and _user_id:
                         try:
                             await store_assignment_agent_memory(
                                 agent_id=_agent_id,
@@ -10735,6 +10753,11 @@ async def trigger_assignment(
                 fallback=False,
                 ceiling=run_visible_to_all,
             )
+            # Nor does its memory reach more people: carrying the result of a
+            # run kept in a person's lane, it keeps its own person's lane,
+            # never the agent-level one.
+            if await _memory_lane_is_private(db, continues_run):
+                trigger_context = {**(trigger_context or {}), _PRIVATE_MEMORY_LANE_CONTEXT: True}
         run = AssignmentRun(
             assignment_id=assignment.id,
             agent_id=assignment.agent_id,

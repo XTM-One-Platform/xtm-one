@@ -47,7 +47,9 @@ caller context:
 - **Assignment run** (``assignment_helpers.assignment_memory_scope``): a run
   acting as a person other than the agent's owner uses that person's lane,
   the one their chat with the agent reads; so does every run of a per-user
-  fan-out. The owner's runs and runs with no person use the agent-level lane.
+  fan-out, and every run continuing a run kept in a person's lane. The
+  owner's other runs use the agent-level lane; a run with no person writes
+  no agent memory.
 
 - **Agent-level** (``scope_id=None`` → key ``agent_mem:{tier}:{agent_id}``):
   written by those assignment runs and by the designated agent-level writer

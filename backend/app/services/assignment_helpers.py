@@ -850,21 +850,23 @@ def assignment_memory_scope(
     person: uuid.UUID | str | None,
     agent_owner_id: uuid.UUID | str | None,
     *,
-    per_user: bool = False,
+    private: bool = False,
 ) -> str | None:
     """The agent-memory lane an assignment run reads and writes.
 
     *person* is who the run acts as (``run.user_id``). A run acting as anyone
     other than the agent's owner (a grantee's trigger or flow, a schedule of
     their assignment, a run-as user) uses that person's lane, the one their
-    chat with the agent reads. The owner's runs and runs with no person use
-    the agent-level lane (``None``), whose consolidation persists in the pool
-    every user's chat with the agent reads. A per-user fan-out run
-    (*per_user*) always keeps its target's lane, the owner's included.
+    chat with the agent reads. The owner's runs use the agent-level lane
+    (``None``), whose consolidation persists in the pool every user's chat
+    with the agent reads. A *private* run (a per-user fan-out run, a run
+    continuing a run whose lane was a person's) keeps its person's lane, the
+    owner's included. A run acting as no one reads the agent-level lane and
+    writes no agent memory.
     """
     if person is None:
         return None
-    if per_user or str(person) != str(agent_owner_id):
+    if private or str(person) != str(agent_owner_id):
         return str(person)
     return None
 
