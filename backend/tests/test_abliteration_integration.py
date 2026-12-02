@@ -260,7 +260,7 @@ def _dependency_calls(route: APIRoute) -> set:
 
 def test_every_console_route_calls_abliteration_only_with_ai_on():
     routes = [r for r in console.router.routes if isinstance(r, APIRoute)]
-    assert len(routes) == 13
+    assert len(routes) == 16
     for route in routes:
         assert require_ai_enabled in _dependency_calls(route), route.path
 

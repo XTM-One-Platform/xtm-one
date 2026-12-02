@@ -50,7 +50,9 @@ import app.integrations.providers.lmstudio
 import app.integrations.providers.nova
 import app.integrations.providers.oauth_a2a
 import app.integrations.providers.openapi
+import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
+import app.services.meragpt_llm_provider
 import app.services.openrouter_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,

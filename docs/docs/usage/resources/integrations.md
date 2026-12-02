@@ -88,11 +88,24 @@ For the people who manage the integration, it adds:
 - `Usage` - the organization's prepaid balance and standing, what it spent this month against its monthly spend limit (set, changed or removed here), the cost per day over 7, 30 or 90 days (in total, per project or per line item) and the requests and tokens per model.
 - `Projects` - each project with its cost over the last 30 days and its own monthly spend limit, and, for the project you pick, its API keys: create one (shown once, never stored by the platform) or revoke one.
 - `Policies` - the organization's policies and their state (draft, monitoring, enforcing, paused). They are written, tested and published in the Abliteration Console.
-- `Models` - the models the Project API key may use, with their price per million tokens and context window.
+- `Models` - the models the Project API key may use, with their price per million tokens and context window. An administrator uses it to feed the platform's **Abliteration LLM provider**, as with OpenRouter: offer the models you want, mark the default one, and create the provider - or link an Abliteration provider made in `Settings > AI Models`. The provider runs on the **Project API key**, never the Admin API key (Abliteration refuses it for inference): it keeps a copy of it, replaced whenever the Project API key is replaced in the integration, and the context window of every newly offered model is taken from the catalog. Only a company-managed integration with a Project API key can feed the platform provider.
 
 Creating and revoking keys and changing spend limits is for the holder of the account: an administrator for a company-managed integration, its owner otherwise. Each change is recorded in the audit log.
 
-The integration also ships a ready-made **dashboard**: on its `Overview`, `Create in the Dashboard Studio` makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
+The integration also ships a ready-made **dashboard**: on its `Overview`, `Create in the Dashboard Studio` makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent. The integration's `Overview` says whether the platform runs on it, as for OpenRouter.
+
+### MeraGPT
+
+The MeraGPT integration connects a MeraGPT account - small models that each do one job: typed decisions (`decider-1`), field extraction (`extractor-1`), restyling (`restyler-1`) and search fan-out (`fanout-1`). It takes the account's **API key** (`mg-live-...`, created at meragpt.com/dashboard/keys and shown once). `Test connection` checks the key without spending any credit.
+
+For the people who manage the integration, it adds:
+
+- `Models` - the catalog: what each model does, whether it is a **decision** model (it answers typed questions with probabilities, on TypeSafe's System One API, and has no chat form) or a **chat** model (it answers OpenAI-compatible chat completions, reading the last user message as its input; it calls no tools), its context window, output cap and price per million tokens. An administrator uses it to feed the platform's **MeraGPT LLM provider**: offer the models you want, mark the default one, and create the provider - or link a MeraGPT provider made in `Settings > AI Models`. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here. A decision model offered there can run a flow's `Classify` node or be picked as the platform's Decision Model (see [Settings](../../administration/settings.md)). Only a company-managed integration can feed the platform provider.
+- `Requests` - look up a request the key made by the id MeraGPT answered with (its `id`, or the `X-Request-Id` header): its model, status, latency, input and output tokens, cost, and for a restyle which paragraphs were rewritten. Never the request's text.
+
+MeraGPT is prepaid and publishes no balance or usage API: the spend per day, model and key is read in its own dashboard (meragpt.com/dashboard).
+
+The integration ships a ready-made **dashboard** of its models and prices - available, decision and chat models, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
 
 ### LM Studio
 

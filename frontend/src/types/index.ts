@@ -13396,6 +13396,32 @@ export interface FlowActivateResult {
 
 // ── OpenRouter console (`/integrations/:id/openrouter/...`) ─────────────────
 
+// ── Integration-fed platform LLM providers (`/integrations/:id/<console>/llm-provider`) ──
+
+/** A provider config made in Settings that an integration may adopt and feed. */
+interface LinkableLLMProvider {
+  id: string;
+  display_name: string | null;
+  default_model: string | null;
+}
+
+/** What a console overview says of the platform LLM provider its integration feeds. */
+export interface IntegrationFeedStatus {
+  /** The viewer may feed the platform LLM provider from this integration (an admin, a company-managed integration). */
+  can_link_provider: boolean;
+  /** Why the integration may not feed it, when it may not. */
+  link_refusal: string | null;
+  /** The configs this integration feeds (one at most). */
+  llm_providers: LLMProvider[];
+  /** Configs of the same provider made in Settings, listed when the viewer may link. */
+  adoptable_providers: LinkableLLMProvider[];
+}
+
+/** Create the provider from a selection of models, or adopt an existing config. */
+export type LinkIntegrationProviderRequest =
+  | { provider_config_id: string }
+  | { display_name?: string; available_models: string[]; default_model?: string | null };
+
 // --- Abliteration console (`/integrations/:id/abliteration/...`) ---
 
 /** A part of the Abliteration console the API refused (a missing Admin API key permission names it). */
@@ -13416,7 +13442,7 @@ export interface AbliterationSpendLimit {
   updated_at: string | null;
 }
 
-export interface AbliterationOverview {
+interface AbliterationAccountOverview {
   organization: { id: string | null; name: string | null; created_at: string | null } | null;
   organization_error: AbliterationConsoleError | null;
   balance: { available_usd: number; reserved_usd: number; owed_usd: number; standing_status: AbliterationStanding | null } | null;
@@ -13430,6 +13456,9 @@ export interface AbliterationOverview {
   has_project_key: boolean;
   can_manage_account: boolean;
 }
+
+/** The Abliteration overview, with the platform LLM provider the Project API key feeds. */
+export type AbliterationOverview = AbliterationAccountOverview & IntegrationFeedStatus;
 
 export interface AbliterationSeries {
   name: string;
@@ -13608,6 +13637,60 @@ export interface OpenRouterOverview {
   link_refusal: string | null;
   llm_providers: LLMProvider[];
   adoptable_providers: { id: string; display_name: string | null; default_model: string | null }[];
+}
+
+// ── MeraGPT console (`/integrations/:id/meragpt/...`) ─────────────────────────
+
+export interface MeraGPTConsoleError {
+  code: string;
+  message: string;
+}
+
+export interface MeraGPTOverview extends IntegrationFeedStatus {
+  has_api_key: boolean;
+  /** `null` when there is no key, or the check failed (`key_error` says why). */
+  key_valid: boolean | null;
+  key_error: MeraGPTConsoleError | null;
+}
+
+/** `decision`: served on `/systemone` (a decision model), with no chat form. */
+export type MeraGPTModelKind = "chat" | "decision";
+
+export interface MeraGPTModel {
+  id: string;
+  name: string | null;
+  description: string | null;
+  status: string | null;
+  available: boolean;
+  context_window: number | null;
+  max_output_tokens: number | null;
+  input_per_million: number | null;
+  output_per_million: number | null;
+  /** The model's native endpoint (`/v1/systemone`, `/v1/extract`...). */
+  task_endpoint: string | null;
+  kind: MeraGPTModelKind;
+  release_date: string | null;
+}
+
+export interface MeraGPTRequestBlock {
+  index: number | null;
+  words: number | null;
+  status: string | null;
+  reason: string | null;
+}
+
+/** One MeraGPT request's metadata (never its text). */
+export interface MeraGPTRequest {
+  id: string;
+  model: string | null;
+  status: string | null;
+  latency_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  rewritten: number | null;
+  total: number | null;
+  blocks: MeraGPTRequestBlock[];
 }
 
 // ── LM Studio console (`/integrations/:id/lmstudio`) ─────────────────────────

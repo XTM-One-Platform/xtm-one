@@ -116,6 +116,7 @@ from app.api.v1 import (
     mcp_platform,
     mcp_servers,
     mcp_xtm,
+    meragpt,
     metrics,
     mobile_devices,
     model_announcements,
@@ -4417,6 +4418,10 @@ application.include_router(
 # The Abliteration console: /api/v1/integrations/{id}/abliteration/...
 application.include_router(
     abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The MeraGPT console: /api/v1/integrations/{id}/meragpt/...
+application.include_router(
+    meragpt.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(

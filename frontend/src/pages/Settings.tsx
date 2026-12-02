@@ -2009,6 +2009,12 @@ function SettingsPage() {
                   {newProvider === "openrouter" && (
                     <p className="content-caption text-feedback-success-primary/80">{t_i18n("OpenRouter provides access to hundreds of models (Claude, GPT, Gemini, Llama, Mistral, etc.) through a single API key.")}</p>
                   )}
+                  {newProvider === "abliteration" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter an Abliteration Project API key (ak_...): the Admin API key does not run models.")}</p>
+                  )}
+                  {newProvider === "meragpt" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter a MeraGPT API key (mg-live-...). Its small task models chat without tools; its decision model serves the flows' Classify nodes.")}</p>
+                  )}
                   {newProvider === "custom_openai" && (
                     <p className="content-caption text-default-secondary">{t_i18n("Works with vLLM, TGI, LocalAI, LM Studio, and any OpenAI-compatible endpoint.")}</p>
                   )}
@@ -2194,6 +2200,8 @@ function SettingsPage() {
                         newProvider === "elevenlabs" ? "sk_..." :
                         newProvider === "kling" ? "api-key-kling-..." :
                         newProvider === "runway" ? "key_..." :
+                        newProvider === "abliteration" ? "ak_..." :
+                        newProvider === "meragpt" ? "mg-live-..." :
                         newProvider === "seedance" ? t_i18n("ModelArk API key") :
                         isVertexProvider ? '{"type": "service_account", ...}' :
                         "sk-..."

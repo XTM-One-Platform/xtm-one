@@ -288,6 +288,8 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   runway: "Runway",
   vertex_ai: "Google Vertex AI",
   lmstudio: "LM Studio",
+  abliteration: "Abliteration",
+  meragpt: "MeraGPT",
 };
 
 /** Providers that serve one capability and never chat (the backend's `only_capability`). */
@@ -432,6 +434,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   openapi: "OpenAPI / Swagger",
   openrouter: "OpenRouter",
   abliteration: "Abliteration",
+  meragpt: "MeraGPT",
   ovhcloud: "OVHcloud",
   docusign: "DocuSign",
   google_a2a: "Google Agent Platform A2A",
@@ -914,6 +917,7 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   wordsmith: "/logos/wordsmith.svg",
   openrouter: "/logos/openrouter.svg",
   abliteration: "/logos/abliteration.svg",
+  meragpt: "/logos/meragpt.svg",
   ovhcloud: "/logos/ovhcloud.svg",
   docusign: "/logos/docusign.svg",
   nova: "/logos/nova.svg",

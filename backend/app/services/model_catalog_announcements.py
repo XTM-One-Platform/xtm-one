@@ -188,6 +188,8 @@ _PROVIDER_NAMES = {
     "custom_openai": "Custom OpenAI-compatible",
     "filigran_gateway": "Filigran AI Gateway",
     "lmstudio": "LM Studio",
+    "abliteration": "Abliteration",
+    "meragpt": "MeraGPT",
 }
 
 

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +12,11 @@ import { useAbliterationModels, useAbliterationOverview, useAbliterationPolicies
 import { useFormatter } from "@/i18n";
 import type { AbliterationModel, AbliterationPolicy, Integration } from "@/types";
 import { formatPerMillion, formatTokens } from "../openrouter/openrouter-console";
+import { FeedProviderCard } from "../platform-provider/FeedProviderCard";
+import { FeedSaveBar, OFFERED_COLUMN_WIDTH, OfferedModelCell } from "../platform-provider/OfferedModelCell";
+import { PlatformProviderOverviewCard } from "../platform-provider/PlatformProviderOverviewCard";
+import { useProviderFeed } from "../platform-provider/useProviderFeed";
+import { ABLITERATION_FEED_COPY } from "./abliteration-console";
 import { ConsoleErrorNote } from "./AbliterationUsageTab";
 
 /** A policy's lifecycle state, as a label and a tone; every label is a catalog key. @i18n-keys */
@@ -126,7 +132,8 @@ export function AbliterationPoliciesTab({ integration }: { integration: Integrat
 
 // ---------------------------------------------------------------------------
 // Abliteration models - sub-page under /integrations/:id/models: the models the
-// Project API key's project may use, with their prices and context windows.
+// Project API key's project may use, with their prices and context windows, and
+// the ones the platform Abliteration LLM provider this integration feeds offers.
 // ---------------------------------------------------------------------------
 export function AbliterationModelsTab({ integration }: { integration: Integration }) {
   const { t_i18n, intl } = useFormatter();
@@ -134,6 +141,9 @@ export function AbliterationModelsTab({ integration }: { integration: Integratio
   const overview = useAbliterationOverview(integration.id, !aiOff);
   const hasProjectKey = !!overview.data?.has_project_key;
   const models = useAbliterationModels(integration.id, !aiOff && hasProjectKey);
+  const rows = useMemo(() => models.data?.models ?? [], [models.data]);
+  const catalogOrder = useMemo(() => rows.map((m) => m.id), [rows]);
+  const feed = useProviderFeed("abliteration", integration.id, overview.data, catalogOrder, ABLITERATION_FEED_COPY);
   if (aiOff) return <AiDisabledNotice />;
   const columns: DataTableColumn<AbliterationModel>[] = [
     {
@@ -161,44 +171,72 @@ export function AbliterationModelsTab({ integration }: { integration: Integratio
     { key: "input", header: "Input / 1M", width: 110, align: "right", cell: (m) => formatPerMillion(m.prompt_per_million), sortValue: (m) => m.prompt_per_million ?? -1, csv: (m) => m.prompt_per_million ?? "" },
     { key: "cached", header: "Cached input / 1M", width: 140, align: "right", hideable: true, cell: (m) => formatPerMillion(m.cached_input_per_million), sortValue: (m) => m.cached_input_per_million ?? -1, csv: (m) => m.cached_input_per_million ?? "" },
     { key: "output", header: "Output / 1M", width: 110, align: "right", cell: (m) => formatPerMillion(m.completion_per_million), sortValue: (m) => m.completion_per_million ?? -1, csv: (m) => m.completion_per_million ?? "" },
+    {
+      key: "offered",
+      header: "Offered",
+      width: OFFERED_COLUMN_WIDTH,
+      interactive: feed.editable,
+      cell: (m) => <OfferedModelCell feed={feed} modelId={m.id} />,
+      sortValue: (m) => feed.selected.has(m.id),
+      csv: (m) => feed.selected.has(m.id),
+    },
   ];
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Icon name="boxes" size={16} className="text-accent" />
-          {t_i18n("Models")}
-        </CardTitle>
-        <CardDescription>{t_i18n("The models the Project API key's project may use, priced per million tokens.")}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {overview.data && !hasProjectKey ? (
-          <div className="space-y-3 rounded-sm border border-dashed border-elevation-subtle-soft p-4 content-base text-default-secondary">
-            <p>{t_i18n("The model list needs a Project API key (ak_...), which the Administration API does not take.")}</p>
-            <Button asChild variant="secondary" size="sm">
-              <Link to={`/integrations/${integration.id}/config`}>{t_i18n("Open Configuration")}</Link>
-            </Button>
-          </div>
-        ) : models.error ? (
-          <ConsoleErrorNote error={models.error as Error} />
-        ) : (
-          <DataTable
-            rows={models.data?.models ?? []}
-            columns={columns}
-            layout="fixed"
-            isLoading={models.isLoading || overview.isLoading}
-            rowKey={(m) => m.id}
-            defaultSort={{ key: "name", direction: "asc" }}
-            searchFields={(m) => [m.id, m.name ?? ""]}
-            searchPlaceholder={t_i18n("Search models...")}
-            noFilters="A short catalog of models: the search and the sortable prices find one."
-            exportName="abliteration-models"
-            urlKey="abm_"
-            storageKey="abliteration-models"
-            emptyLabel={t_i18n("No model available to this key")}
-          />
-        )}
-      </CardContent>
-    </Card>
+    <div className="space-y-6">
+      {overview.data && <FeedProviderCard integration={integration} status={overview.data} feed={feed} copy={ABLITERATION_FEED_COPY} />}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Icon name="boxes" size={16} className="text-accent" />
+            {t_i18n("Models")}
+          </CardTitle>
+          <CardDescription>{t_i18n("The models the Project API key's project may use, priced per million tokens.")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {overview.data && !hasProjectKey ? (
+            <div className="space-y-3 rounded-sm border border-dashed border-elevation-subtle-soft p-4 content-base text-default-secondary">
+              <p>{t_i18n("The model list needs a Project API key (ak_...), which the Administration API does not take.")}</p>
+              <Button asChild variant="secondary" size="sm">
+                <Link to={`/integrations/${integration.id}/config`}>{t_i18n("Open Configuration")}</Link>
+              </Button>
+            </div>
+          ) : models.error ? (
+            <ConsoleErrorNote error={models.error as Error} />
+          ) : (
+            <DataTable
+              rows={rows}
+              columns={columns}
+              layout="fixed"
+              isLoading={models.isLoading || overview.isLoading}
+              rowKey={(m) => m.id}
+              defaultSort={{ key: "name", direction: "asc" }}
+              searchFields={(m) => [m.id, m.name ?? ""]}
+              searchPlaceholder={t_i18n("Search models...")}
+              noFilters="A short catalog of models: the search and the sortable prices find one."
+              exportName="abliteration-models"
+              urlKey="abm_"
+              storageKey="abliteration-models"
+              emptyLabel={t_i18n("No model available to this key")}
+              rowClassName={(m) => (feed.selected.has(m.id) ? "bg-accent/[0.04]" : undefined)}
+            />
+          )}
+        </CardContent>
+      </Card>
+      <FeedSaveBar feed={feed} />
+      {feed.dialogs}
+    </div>
   );
+}
+
+/**
+ * On the integration's Overview: whether the platform Abliteration LLM provider
+ * runs on this integration's Project API key, and the way to the Models tab.
+ * Reads the console overview the tabs read (same query); nothing while it
+ * loads, when it fails or with AI off - the console tabs say why.
+ */
+export function AbliterationPlatformProviderCard({ integration }: { integration: Integration }) {
+  const aiOff = useAiActionDisabled();
+  const overview = useAbliterationOverview(integration.id, !aiOff);
+  if (aiOff || !overview.data) return null;
+  return <PlatformProviderOverviewCard integration={integration} status={overview.data} copy={ABLITERATION_FEED_COPY} />;
 }

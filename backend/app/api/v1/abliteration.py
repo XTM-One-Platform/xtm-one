@@ -4,7 +4,8 @@
 
 The organization's balance, spend limit and month-to-date cost; its costs and
 completion usage per day and model; its projects with their spend limits and
-API keys; its policies; the models the Project API key may use.
+API keys; its policies; the models the Project API key may use, and the
+platform Abliteration LLM provider the integration feeds with that key.
 
 Who may do what:
 
@@ -15,7 +16,10 @@ Who may do what:
 * creating and revoking API keys, setting and removing spend limits: the holder
   of the account - an admin for a company-managed integration, the owner for a
   personal one. A ``config`` grantee may replace the integration's credentials
-  but not mint keys or move the organization's spend ceiling.
+  but not mint keys or move the organization's spend ceiling;
+* feeding the platform LLM provider: an admin, from a company-managed
+  integration with a Project API key (``services/abliteration_llm_provider.py``,
+  the routes' logic in ``api/v1/integration_llm_feed.py``).
 
 Abliteration's refusals come back as 424 (429 when it rate limits, 404 for an
 unknown resource, 409 for a conflict) with ``detail = {code, message}``: a
@@ -33,7 +37,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_ai_enabled
+from app.api.deps import get_current_user, require_admin, require_ai_enabled
+from app.api.v1 import integration_llm_feed as feed_routes
 from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
 from app.api.v1.schemas.abliteration import (
     ApiKey,
@@ -54,11 +59,14 @@ from app.api.v1.schemas.abliteration import (
     SpendLimitRequest,
     UsageResponse,
 )
+from app.api.v1.schemas.integration_llm_feed import LinkProviderRequest, ProviderModelsRequest
+from app.api.v1.schemas.settings import LLMProviderResponse
 from app.core.database import get_db
 from app.core.egress import EgressRoute, egress_route
 from app.integrations.providers import abliteration as client
 from app.models.integration import Integration
 from app.models.user import User
+from app.services.abliteration_llm_provider import FEED
 from app.services.audit import log_audit
 from app.services.vault import reveal_field, reveal_json_field
 
@@ -221,6 +229,7 @@ async def get_overview(
             parts[field] = result
     return OverviewResponse(
         **parts,
+        **(await feed_routes.feed_status(db, FEED, integration, user)).model_dump(),
         has_project_key=project_key is not None,
         can_manage_account=_is_account_holder(user, integration),
     )
@@ -558,3 +567,87 @@ async def list_models(
     except client.AbliterationError as exc:
         raise _upstream_failure(exc) from exc
     return ModelsResponse(models=[Model(**m) for m in models])
+
+
+# ---------------------------------------------------------------------------
+# Platform LLM provider (admin, company-managed integration with a Project API key)
+# ---------------------------------------------------------------------------
+
+
+def _catalog(db: AsyncSession, integration: Integration) -> feed_routes.CatalogLoader:
+    """The models the Project API key's project may use, read on the integration's route."""
+
+    async def load() -> feed_routes.Catalog:
+        project_key = await _project_key(integration)
+        if project_key is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "abliteration_project_key_required", "message": client.PROJECT_KEY_REQUIRED_MESSAGE},
+            )
+        try:
+            with egress_route(await _route(db, integration)):
+                models = await client.list_models(project_key)
+        except client.AbliterationError as exc:
+            raise _upstream_failure(exc) from exc
+        return {m["id"]: {"context_length": m["context_length"]} for m in models if m["available"]}
+
+    return load
+
+
+@router.post(
+    "/{integration_id}/abliteration/llm-provider",
+    response_model=LLMProviderResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def link_provider(
+    integration_id: str,
+    body: LinkProviderRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> LLMProviderResponse:
+    """Create the platform Abliteration provider from this integration's Project API key, or adopt one."""
+    integration = await _load(db, user, integration_id)
+    return await feed_routes.link(
+        db, FEED, integration=integration, body=body, catalog=_catalog(db, integration), user=user, request=request
+    )
+
+
+@router.put(
+    "/{integration_id}/abliteration/llm-provider/{config_id}/models",
+    response_model=LLMProviderResponse,
+)
+async def update_provider_models(
+    integration_id: str,
+    config_id: str,
+    body: ProviderModelsRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> LLMProviderResponse:
+    """The models the platform provider fed by this integration offers."""
+    integration = await _load(db, user, integration_id)
+    return await feed_routes.update_models(
+        db, FEED, integration=integration, config_id=config_id, body=body,
+        catalog=_catalog(db, integration), user=user, request=request,
+    )  # fmt: skip
+
+
+@router.delete(
+    "/{integration_id}/abliteration/llm-provider/{config_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def unlink_provider(
+    integration_id: str,
+    config_id: str,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> Response:
+    """Stop feeding the provider from this integration; it keeps its key and models."""
+    integration = await _load(db, user, integration_id)
+    await feed_routes.unlink(db, integration=integration, config_id=config_id, user=user, request=request)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
