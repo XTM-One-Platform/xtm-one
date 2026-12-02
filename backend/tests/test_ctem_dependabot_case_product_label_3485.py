@@ -153,9 +153,11 @@ class _BackfillSession:
         self.cases = cases
         self.signals = signals
         self.calls = 0
+        self.statements: list[Any] = []
 
-    async def execute(self, _statement: object) -> Any:
+    async def execute(self, statement: object) -> Any:
         self.calls += 1
+        self.statements.append(statement)
         if self.calls == 1:
             cases = self.cases
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: cases))
@@ -177,3 +179,29 @@ async def test_the_backfill_reads_no_signal_when_no_case_waits() -> None:
     db = _BackfillSession([], [])
     assert await loop.backfill_product_labels(db) == 0  # type: ignore[arg-type]
     assert db.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_the_backfill_takes_only_string_packages_oldest_case_first() -> None:
+    from sqlalchemy.dialects import postgresql
+
+    db = _BackfillSession([], [])
+    await loop.backfill_product_labels(db)  # type: ignore[arg-type]
+    sql = str(db.statements[0].compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
+    assert "json_typeof" in sql and "btrim" in sql
+    assert "ORDER BY ctem_cases.created_at, ctem_cases.id" in sql
+
+
+@pytest.mark.asyncio
+async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    keys_read: list[object] = []
+
+    async def rows(_db: object, _org: object, keys: object) -> list[tuple[str, str, str]]:
+        keys_read.append(keys)
+        return [("acme/web#a", "", "minimatch"), ("acme/web#b", "", "lodash")]
+
+    monkeypatch.setattr(versions, "_read_running_names", rows)
+    monkeypatch.setattr(versions, "matches_case", lambda label, _vendor, product: label == product)
+    names = await versions.running_asset_names(_Db([_dependabot()]), _case())  # type: ignore[arg-type]
+    assert names == ["acme/web#a"]
+    assert keys_read

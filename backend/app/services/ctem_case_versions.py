@@ -1090,10 +1090,12 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     """The names of the assets running an upgrade *case*'s product (software or OS rows), ``[]`` when none."""
     if getattr(case, "remediation_kind", None) != "upgrade":
         return []
-    keys = product_keys(getattr(case, "product_label", None))
+    # A case opened with no product label is named by its signals' package (#3485).
+    label = await signal_product_label(db, case)
+    keys = product_keys(label)
     if not keys:
         return []
-    family = os_family_of(getattr(case, "product_label", None))
+    family = os_family_of(label)
     try:
         async with db.begin_nested():
             rows = await _read_running_names(db, case.organization_id, keys)
@@ -1101,7 +1103,7 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case running assets unavailable", exc_info=True)
         return []
-    names = [name for name, vendor, product in rows if matches_case(case.product_label, vendor, product)]
+    names = [name for name, vendor, product in rows if matches_case(label, vendor, product)]
     names += [str(a.get("name") or "") for a in os_assets]
     return sorted(dict.fromkeys(n for n in names if n), key=_key)
 
@@ -1119,11 +1121,13 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     answer["version_source"] = "none"
     if getattr(case, "remediation_kind", None) != "upgrade" or not answer["assets"]:
         return answer
-    keys = product_keys(getattr(case, "product_label", None))
+    # A case opened with no product label is named by its signals' package (#3485).
+    label = await signal_product_label(db, case)
+    keys = product_keys(label)
     if not keys:
         return answer
     names = [_key(a["name"]) for a in answer["assets"]]
-    family = os_family_of(getattr(case, "product_label", None))
+    family = os_family_of(label)
     try:
         async with db.begin_nested():
             found = await _read_asset_rows(db, case.organization_id, keys, names, family, getattr(case, "id", None))
@@ -1132,12 +1136,12 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
     counted_assets = {
-        str(r["asset_id"]) for r in found if matches_case(case.product_label, r.get("vendor"), r.get("product"))
+        str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))
     }
-    found = [*found, *os_rows(os_assets, product_label=case.product_label, skip=counted_assets)]
+    found = [*found, *os_rows(os_assets, product_label=label, skip=counted_assets)]
     by_asset = versions_on_assets(
         found,
-        product_label=case.product_label,
+        product_label=label,
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
     )

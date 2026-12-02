@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
@@ -2401,9 +2401,15 @@ async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFI
     """
     from app.services.ctem_case_versions import product_label_of
 
+    package = CtemSignal.evidence["affected_package"]
+    # Only a JSON string with content names a package: a malformed value never holds a batch slot.
     names_package = (
         select(CtemSignal.id)
-        .where(CtemSignal.case_id == CtemCase.id, CtemSignal.evidence["affected_package"].astext != "")
+        .where(
+            CtemSignal.case_id == CtemCase.id,
+            func.json_typeof(package) == "string",
+            func.btrim(package.astext) != "",
+        )
         .exists()
     )
     cases = (
@@ -2416,6 +2422,7 @@ async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFI
                     CtemCase.product_label.is_(None),
                     names_package,
                 )
+                .order_by(CtemCase.created_at, CtemCase.id)
                 .limit(batch)
             )
         )

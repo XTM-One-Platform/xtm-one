@@ -441,7 +441,8 @@ async def case_read_extra(
     match = (
         matching.version_match(
             running,
-            product_label=case.product_label,
+            # #3485: a case opened with no product label is named by the package its signals name.
+            product_label=(running or {}).get("product_label") or case.product_label,
             fixed_version=case.fixed_version,
             # The running versions OpenCTI places as affected or not (#1783), never a range.
             affected=matching.affected_from_outcomes(rendered.get("issues")),
