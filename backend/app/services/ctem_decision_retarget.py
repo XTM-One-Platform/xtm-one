@@ -30,6 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +54,19 @@ def _version(value: object) -> str | None:
     return text or None
 
 
-def _case_id(correlation_key: object, payload: object = None) -> Any:
+def _case_id(correlation_key: object) -> Any:
+    """The case a ``ctem:<x>:<case id>`` key names, from the key alone.
+
+    The key is what the retarget scan selects a decision by, so the filing hook
+    and the scan read the same case: a payload ``case_id`` naming another case
+    is never followed.
+    """
     from app.services.work_item_ctem_case import case_id_of
 
     key = str(correlation_key or "")
     if not key.startswith(DECISION_PREFIX):
         return None
-    return case_id_of(key, payload)
+    return case_id_of(key)
 
 
 async def with_filed_for_version(db: Any, correlation_key: object, payload: dict[str, Any] | None) -> Any:
@@ -67,7 +74,7 @@ async def with_filed_for_version(db: Any, correlation_key: object, payload: dict
     given = payload if isinstance(payload, dict) else {}
     if FILED_FOR_KEY in given:
         return payload
-    case_id = _case_id(correlation_key, given)
+    case_id = _case_id(correlation_key)
     if case_id is None:
         return payload
     from app.models.ctem_case import CtemCase
@@ -84,16 +91,27 @@ async def with_filed_for_version(db: Any, correlation_key: object, payload: dict
 
 
 async def open_decisions(db: Any, case_id: str) -> list[Any]:
-    """The work items keyed ``ctem:<x>:<case id>`` of *case_id* not done nor cancelled."""
-    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    """The open decisions keyed ``ctem:<x>:<case id>`` of *case_id*.
 
-    rows = await db.execute(
-        select(WorkItem).where(
-            WorkItem.correlation_key.like(DECISION_PREFIX + "%" + case_id),
-            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+    A decision is ``needs_human`` or a grouped decision waiting on its group's
+    card (#2451): the predicate of ``ctem_gate_order.open_gate_item_keys``. The
+    case loop's own item (``ctem:f1:case:<case id>``) is no decision and is never
+    read. The read runs in a savepoint, so a failure rolls back only itself.
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+
+    async with db.begin_nested():
+        rows = await db.execute(
+            select(WorkItem).where(
+                or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+                WorkItem.correlation_key.like(DECISION_PREFIX + "%" + case_id),
+                WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            )
         )
-    )
-    return list(rows.scalars())
+        return list(rows.scalars())
 
 
 async def flag_open_decisions(db: Any, case: Any, *, old: str | None, new: str | None, now: datetime) -> list[Any]:
@@ -109,11 +127,18 @@ async def flag_open_decisions(db: Any, case: Any, *, old: str | None, new: str |
     from app.services.work_item import stamped_note
 
     case_id = str(case.id)
+    try:
+        found = await open_decisions(db, case_id)
+    except SQLAlchemyError:
+        # The retarget commits whatever the work-item read answers; a decision left unflagged
+        # still reads stale on the case (decision_version: filed for a version the case no longer holds).
+        logger.warning("CTEM case %s: open decisions unreadable at retarget; none flagged", case_id, exc_info=True)
+        return []
     flagged: list[Any] = []
-    for item in await open_decisions(db, case_id):
+    for item in found:
         key = getattr(item, "correlation_key", None)
         payload = dict(getattr(item, "payload", None) or {})
-        if str(_case_id(key, payload) or "") != case_id:
+        if str(_case_id(key) or "") != case_id:
             continue
         filed = _version(payload.get(FILED_FOR_KEY)) or _version(old)
         if filed is None or filed == target or payload.get(RETARGETED_TO_KEY) == target:

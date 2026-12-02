@@ -263,6 +263,55 @@ async def test_a_ctem_decision_records_the_version_its_case_holds_when_filed() -
     # A version the writer already set is kept.
     kept = {retarget.FILED_FOR_KEY: "11.0.1"}
     assert await retarget.with_filed_for_version(db, f"ctem:evidence:{case_id}", kept) is kept
+    # The key names the case, as the retarget scan reads it: a payload case_id naming another case is not followed.
+    other = {"case_id": str(uuid.uuid4())}
+    assert await retarget.with_filed_for_version(db, f"ctem:evidence:{case_id}", other) == {
+        **other,
+        retarget.FILED_FOR_KEY: "11.0.8",
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_decision_list_flags_nothing_and_never_fails_the_retarget() -> None:
+    from sqlalchemy.exc import OperationalError
+
+    async def _broken(_db: Any, _case_id: str) -> list[Any]:
+        raise OperationalError("select", {}, Exception("lost"))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(retarget, "open_decisions", _broken)
+        flagged = await retarget.flag_open_decisions(
+            None, SimpleNamespace(id=uuid.uuid4()), old="11.0.1", new="11.0.8", now=NOW
+        )
+    assert flagged == []
+
+
+@pytest.mark.asyncio
+async def test_the_open_decision_read_runs_in_a_savepoint_and_reads_decisions_only() -> None:
+    seen: list[str] = []
+
+    class _Savepoint:
+        async def __aenter__(self) -> None:
+            seen.append("savepoint")
+
+        async def __aexit__(self, *_exc: object) -> None:
+            seen.append("released")
+
+    class _Rows:
+        def scalars(self) -> list[Any]:
+            return []
+
+    class _Db:
+        def begin_nested(self) -> _Savepoint:
+            return _Savepoint()
+
+        async def execute(self, statement: Any) -> _Rows:
+            seen.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
+            return _Rows()
+
+    assert await retarget.open_decisions(_Db(), "c1") == []
+    assert seen[0] == "savepoint" and seen[-1] == "released"
+    assert "needs_human" in seen[1] and "blocked_reason" in seen[1]
 
 
 @pytest.mark.asyncio
