@@ -168,6 +168,24 @@ def test_auto_update_waits_for_the_job_the_lease_and_the_failure_backoff():
     )
 
 
+async def test_a_rollback_turns_auto_update_off_so_the_sweep_does_not_undo_it(monkeypatch):
+    component = _component(installed_version="1.3.0")
+    sent: list[dict[str, Any]] = []
+
+    async def dispatch(_runner: Any, payload: dict[str, Any], _user: Any) -> str:
+        sent.append(payload)
+        return "cmd"
+
+    async def found(_db: Any, _runner_id: Any) -> TrainingComponent:
+        return component
+
+    monkeypatch.setattr(components, "dispatch", dispatch)
+    monkeypatch.setattr(components, "get_or_create_component", found)
+    assert await components.request_rollback(None, SimpleNamespace(id=component.runner_id), None) == "cmd"  # type: ignore[arg-type]
+    assert sent == [{"action": "rollback"}]
+    assert not components._due_for_auto_update(component, RELEASE, datetime.now(UTC))
+
+
 def test_the_expected_release_defaults_to_the_platform_version(monkeypatch):
     from app.core.config import settings
 
@@ -227,6 +245,19 @@ async def test_a_report_runs_the_job_and_stores_its_metrics_and_gpus():
     metrics = [a for a in db.added if isinstance(a, TrainingJobMetric)]
     assert [m.kind for m in metrics] == ["train", "eval", "gpu"]
     assert metrics[0].data["values"]["grad_norm"] == 0.7
+
+
+async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
+    job = _job("running")
+    db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
+    await job_service.ingest_report(db, job, {"events": [
+        _event("metric", kind="train", step=40, total_steps=42, percentage=95.2, values={"loss": 1.04}),
+        _event("metric", kind="summary", step=42, total_steps=42, percentage=100.0, elapsed_s=27.0,
+               throughput_tokens_s=3344.0, values={"train_loss": 1.41}),
+    ]})
+    assert job.progress["step"] == 42 and job.progress["percentage"] == 100.0
+    assert job.progress["elapsed_s"] == 27.0 and job.progress["throughput_tokens_s"] == 3344.0
+    assert job.progress["loss"] == 1.04
 
 
 async def test_a_failed_end_keeps_the_log_tail_as_the_error_and_frees_the_runner():

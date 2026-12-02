@@ -438,7 +438,7 @@ async def _runner_action(db: AsyncSession, runner_id: uuid.UUID, user: User, act
         elif action == "install":
             command_id = await components.request_install(db, runner, user.id)
         else:
-            command_id = await components.request_rollback(runner, user.id)
+            command_id = await components.request_rollback(db, runner, user.id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -446,7 +446,11 @@ async def _runner_action(db: AsyncSession, runner_id: uuid.UUID, user: User, act
     await log_audit(
         db, user=user, action="configure", entity_type="training_component", entity_id=str(runner.id),
         entity_name=runner.name, summary=f"Trainer {action} sent to runner '{runner.name}'",
-        details={"expected": components.expected_release().as_dict()} if action == "install" else None,
+        details={"expected": components.expected_release().as_dict()}
+        if action == "install"
+        else {"auto_update": False}
+        if action == "rollback"
+        else None,
     )
     await db.commit()
     return {"command_id": command_id}

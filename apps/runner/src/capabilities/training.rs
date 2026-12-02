@@ -380,7 +380,17 @@ impl Training {
         if self.image_info(PREVIOUS).await.is_none() {
             bail!("no previous trainer version is kept on this machine");
         }
+        // A swap: the version rolled back from stays kept, by its image id, so a
+        // second rollback returns to it.
+        let replaced = self
+            .image_info(CURRENT)
+            .await
+            .and_then(|info| info["image_id"].as_str().map(str::to_string))
+            .filter(|id| !id.is_empty());
         self.retag(PREVIOUS, CURRENT).await?;
+        if let Some(id) = replaced {
+            self.retag(&id, PREVIOUS).await?;
+        }
         self.report_component().await;
         Ok(CommandOutcome::completed(json!({"rolled_back": true})))
     }

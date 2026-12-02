@@ -195,7 +195,7 @@ export function TrainerRunnersPanel() {
                       variant="outline"
                       className="gap-1.5"
                       disabled={!canInstall || !component.previous_version || rollback.isPending}
-                      onClick={() => run(rollback, component.runner_id, t_i18n("Rollback sent to the runner"))}
+                      onClick={() => run(rollback, component.runner_id, t_i18n("Rollback sent to the runner; automatic updates are off for it"))}
                     >
                       <Icon name="rotate-ccw" size={16} aria-hidden /> {t_i18n("Roll back")}
                     </Button>

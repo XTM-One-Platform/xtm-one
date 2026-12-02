@@ -330,7 +330,11 @@ export default function EvaluationTrainingJob() {
         <CardContent className="space-y-2 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 content-compact">
             <span className="text-default-secondary">
-              {job.phase ? t_i18n("Phase: {phase}", { phase: job.phase }) : t_i18n("Waiting for the runner")}
+              {!live
+                ? t_i18n(TRAINING_STATUS_LABEL[job.status])
+                : job.phase
+                  ? t_i18n("Phase: {phase}", { phase: job.phase })
+                  : t_i18n("Waiting for the runner")}
             </span>
             <span className="tabular-nums text-default-primary">
               {progress.total_steps

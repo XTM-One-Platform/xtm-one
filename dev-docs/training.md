@@ -88,7 +88,10 @@ The runner keeps the trainer as local Docker tags:
   it `xtm-one-trainer:current`; the replaced image stays as
   `xtm-one-trainer:previous`. Any failed check leaves `current` untouched and
   reports the error.
-- `rollback`: swap `previous` back to `current`.
+- `rollback`: swap `previous` and `current`, so a second rollback returns to
+  the version left. The platform turns the runner's auto-update off with it, or
+  the next sweep would reinstall the version just rolled back from; the admin
+  turns it back on once a fixed release is pinned.
 - `inspect`: report Docker's version, the GPUs (`nvidia-smi`), the installed and
   previous versions and digests.
 - Install and rollback are refused while a job runs. Both run in the background

@@ -66,6 +66,8 @@ export function TrainingMetricChart({
 }) {
   const present = series.filter((s) => data.some((point) => typeof point[s.key] === "number"));
   const hasRight = present.some((s) => s.axis === "right");
+  const leftDomain = axisDomain(data, present.filter((s) => s.axis !== "right"));
+  const rightDomain = axisDomain(data, present.filter((s) => s.axis === "right"));
   return (
     <ChartCard title={title} icon={icon} hint={hint} summary={summary}>
       {present.length === 0 ? (
@@ -84,9 +86,9 @@ export function TrainingMetricChart({
                 tickFormatter={(value) => (xFormatter ? xFormatter(Number(value)) : String(value))}
                 minTickGap={16}
               />
-              <YAxis yAxisId="left" tick={TICK} stroke="var(--border-elevation-subtle)" width={56} tickFormatter={(v) => yFormatter(Number(v))} domain={["auto", "auto"]} />
+              <YAxis yAxisId="left" tick={TICK} stroke="var(--border-elevation-subtle)" width={56} tickFormatter={(v) => yFormatter(Number(v))} domain={leftDomain} />
               {hasRight && (
-                <YAxis yAxisId="right" orientation="right" tick={TICK} stroke="var(--border-elevation-subtle)" width={56} tickFormatter={(v) => rightFormatter(Number(v))} domain={["auto", "auto"]} />
+                <YAxis yAxisId="right" orientation="right" tick={TICK} stroke="var(--border-elevation-subtle)" width={56} tickFormatter={(v) => rightFormatter(Number(v))} domain={rightDomain} />
               )}
               <Tooltip
                 {...CHART_TOOLTIP_PROPS}
@@ -123,4 +125,31 @@ export function TrainingMetricChart({
       )}
     </ChartCard>
   );
+}
+
+/**
+ * The Y domain of an axis: recharts' own, except for a flat series (one point,
+ * a constant value, or values equal up to float rounding), whose range recharts spreads into identical ticks. Those
+ * share a React key, and the stale labels stay drawn once the range opens up.
+ */
+function axisDomain(data: Record<string, unknown>[], series: ChartSeries[]): [number, number] | ["auto", "auto"] {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const point of data) {
+    for (const s of series) {
+      const value = point[s.key];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
+  }
+  if (!Number.isFinite(min)) return ["auto", "auto"];
+  // Flat within float rounding: a smoothed value equal to the raw one up to the
+  // last bit still spreads into identical ticks.
+  const scale = Math.max(Math.abs(min), Math.abs(max));
+  if (max - min > scale * 1e-9) return ["auto", "auto"];
+  const pad = scale * 0.05 || 1;
+  const mid = (min + max) / 2;
+  return [mid - pad, mid + pad];
 }

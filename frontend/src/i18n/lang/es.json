@@ -22812,7 +22812,6 @@
   "Raw training loss (faint), smoothed (exponential moving average, 0.6) and evaluation loss on the held-out split.": "Pérdida de entrenamiento bruta (tenue), suavizada (media móvil exponencial, 0,6) y pérdida de evaluación en la parte reservada.",
   "Rejected at or below score": "Rechazada con esta puntuación o menos",
   "Restart": "Reiniciar",
-  "Rollback sent to the runner": "Reversión enviada al runner",
   "SFT: learn the expected answers": "SFT: aprender las respuestas esperadas",
   "STIX extraction - Qwen3 8B LoRA": "Extracción STIX - Qwen3 8B LoRA",
   "Scheduler": "Programador",
@@ -22871,5 +22870,8 @@
   "{rows} training rows": "{rows} filas de entrenamiento",
   "{tokens} tokens seen": "{tokens} tokens vistos",
   "Fine-tune a model": "Ajustar un modelo",
-  "Back to Training": "Volver a Entrenamiento"
+  "Back to Training": "Volver a Entrenamiento",
+  "Best eval loss": "Mejor loss de evaluación",
+  "Remaining": "Restante",
+  "Rollback sent to the runner; automatic updates are off for it": "Reversión enviada al runner; sus actualizaciones automáticas están desactivadas"
 }

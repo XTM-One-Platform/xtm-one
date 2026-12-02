@@ -207,8 +207,14 @@ async def request_install(db: AsyncSession, runner: Runner, user_id: Any | None)
     return command_id
 
 
-async def request_rollback(runner: Runner, user_id: Any | None) -> str:
-    return await dispatch(runner, {"action": "rollback"}, user_id)
+async def request_rollback(db: AsyncSession, runner: Runner, user_id: Any | None) -> str:
+    """Swap the previous trainer back. Auto-update is turned off for the runner:
+    the next sweep would otherwise reinstall the version just rolled back from.
+    The caller commits."""
+    command_id = await dispatch(runner, {"action": "rollback"}, user_id)
+    component = await get_or_create_component(db, runner.id)
+    component.auto_update = False
+    return command_id
 
 
 def _due_for_auto_update(component: TrainingComponent, release: TrainerRelease, now: datetime) -> bool:

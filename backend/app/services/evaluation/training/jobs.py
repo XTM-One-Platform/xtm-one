@@ -219,7 +219,9 @@ def _apply_event(db: AsyncSession, job: TrainingJob, event: dict[str, Any], now:
         step = event.get("step") if isinstance(event.get("step"), int) else None
         data = {k: v for k, v in event.items() if k not in ("type", "v", "kind", "step")}
         db.add(TrainingJobMetric(job_id=job.id, kind=metric_kind, step=step, data=data, created_at=now))
-        if metric_kind == "train":
+        if metric_kind in ("train", "summary"):
+            # The summary carries the run's final step, elapsed time and throughput;
+            # its values hold train_loss, not a step loss, so loss stays the last step's.
             job.progress = {**(job.progress or {}), **_progress_from(event)}
         elif metric_kind == "eval" and isinstance(values := event.get("values"), dict):
             eval_loss = values.get("eval_loss")

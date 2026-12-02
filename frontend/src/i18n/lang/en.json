@@ -22812,7 +22812,6 @@
   "Raw training loss (faint), smoothed (exponential moving average, 0.6) and evaluation loss on the held-out split.": "Raw training loss (faint), smoothed (exponential moving average, 0.6) and evaluation loss on the held-out split.",
   "Rejected at or below score": "Rejected at or below score",
   "Restart": "Restart",
-  "Rollback sent to the runner": "Rollback sent to the runner",
   "SFT: learn the expected answers": "SFT: learn the expected answers",
   "STIX extraction - Qwen3 8B LoRA": "STIX extraction - Qwen3 8B LoRA",
   "Scheduler": "Scheduler",
@@ -22871,5 +22870,8 @@
   "{rows} training rows": "{rows} training rows",
   "{tokens} tokens seen": "{tokens} tokens seen",
   "Fine-tune a model": "Fine-tune a model",
-  "Back to Training": "Back to Training"
+  "Back to Training": "Back to Training",
+  "Best eval loss": "Best eval loss",
+  "Remaining": "Remaining",
+  "Rollback sent to the runner; automatic updates are off for it": "Rollback sent to the runner; automatic updates are off for it"
 }
