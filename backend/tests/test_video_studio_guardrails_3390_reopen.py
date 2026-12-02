@@ -119,7 +119,7 @@ def test_a_different_long_word_does_not_match():
 async def test_read_later_reads_every_frame_in_the_background(monkeypatch):
     calls: list = []
 
-    async def fake_read(spec, takes, files, *, most=forbidden_content.MOST_FRAMES_READ):
+    async def fake_read(spec, takes, files, *, most=forbidden_content.MOST_FRAMES_READ, scenes=None):
         calls.append(most)
         return forbidden_content.Reading()
 

@@ -2875,7 +2875,14 @@ async def check_content(
         if facts.forbidden is None or unread:
             # The frames this save could not read are read in the background, into the cache the next check reads;
             # the render gate holds meanwhile (``render_checks._quality_reasons``, #3390 reopened).
-            forbidden_content.read_later(spec, facts.takes, facts.take_files)
+            # Only the scenes this save left unread (every one on a timeout), each once: a save of another scene
+            # never restarts them (#3471).
+            forbidden_content.read_later(
+                spec,
+                facts.takes,
+                facts.take_files,
+                None if facts.forbidden is None else getattr(facts.forbidden, "unread_scenes", None),
+            )
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
         said = pace.report(plan.document, facts.takes, facts.narration, spec, facts.cued).summary()
