@@ -10845,6 +10845,11 @@ async def trigger_assignment(
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, triggered_by_user_id, agent))
     payload = _with_partner_scope(payload)
+    # Started within an evaluation's run (a flow's assignment node it waits
+    # on): the run is served by the models it names, reopened by its worker.
+    from app.llm.provider_access import with_models_pin
+
+    trigger_context = with_models_pin(trigger_context)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:

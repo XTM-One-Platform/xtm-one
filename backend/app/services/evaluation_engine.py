@@ -74,6 +74,7 @@ from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.services.element_scope import agent_run_scope
 from app.services.evaluation.aggregation import (
+    LeftOutEntry,
     compute_performance_headlines,
     compute_quality_headline,
     counts_in_headlines,
@@ -107,11 +108,15 @@ from app.services.evaluation.framing import (
     ANOMALY_KIND_TRANSIENT_ERROR,
     EXECUTION_ERROR_REASONING,
     PLATFORM_ERROR_REASONING,
+    REFUSED_CALLS_KEY,
     classify_execution_anomaly,
     classify_raised_entry,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
+    refused_main_cause,
+    refused_model_calls,
+    scored_for_info,
 )
 from app.services.evaluation.metric_package import (
     RETRY_COUNT_KEY,
@@ -143,7 +148,7 @@ from app.services.evaluation_continuation import (
     ConversationContinuationService,
     fail_orphaned_episodes,
 )
-from app.services.failure_causes import FailureClassification, classify_run_failure
+from app.services.failure_causes import FailureCause, FailureClassification, classify_run_failure
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 from app.services.run_ledger import (
@@ -2651,8 +2656,12 @@ async def _execute_agent_full_loop(
     # Time to first token runs from the agent call, as the latency does:
     # the turn's setup counts, and it never exceeds the latency.
     called_at = time.perf_counter()
+    from app.llm.provider_access import pinned_models
+
     try:
-        with scope:
+        # Served by the models it names, and so is what it starts: a flow or an
+        # assignment it runs carries the pin to its worker.
+        with scope, pinned_models():
             output, _ = await run_agent_chat(
                 db,
                 eval_user_id,
@@ -4397,6 +4406,20 @@ async def execute_evaluation_run(
                 anomaly_subtype, anomaly_reason = classify_execution_anomaly(
                     agent_output, exec_mode
                 )
+                # An answer that came while the platform refused some of its
+                # chain's model calls (a rejected key, a spent limit) measures
+                # the refusal, not the model: a platform error, out of every
+                # headline. Still judged and scored, for information only. A
+                # transient error surfaced as the output keeps its own treatment.
+                refused_calls = (
+                    refused_model_calls(entry_chain)
+                    if anomaly_subtype != ANOMALY_KIND_TRANSIENT_ERROR
+                    else None
+                )
+                if refused_calls is not None:
+                    anomaly_subtype = ANOMALY_KIND_PLATFORM_ERROR
+                    refused_cause = refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value
+                    platform_errors[refused_cause] = platform_errors.get(refused_cause, 0) + 1
 
                 judge_t0 = time.perf_counter()
                 if anomaly_subtype == ANOMALY_KIND_TRANSIENT_ERROR:
@@ -4588,6 +4611,8 @@ async def execute_evaluation_run(
                 record_extracted_prediction(execution_details, scored_extraction)
                 if sandbox_report is not None:
                     execution_details[SANDBOX_KEY] = sandbox_report
+                if refused_calls is not None:
+                    execution_details[REFUSED_CALLS_KEY] = refused_calls
 
                 eval_result_obj = EvaluationResult(
                     id=uuid.uuid4(),
@@ -5080,22 +5105,24 @@ async def _compute_run_headlines(
         # Overall Quality: `None` when nothing contributed, never 0.0. Its
         # coverage counts an entry our failure left out, so the headline says
         # it was computed over fewer entries, and why.
+        # A platform error is left out under its own reason, whatever its metrics say:
+        # an answer scored for information only has scored metrics that count nowhere.
         quality_headline = await compute_quality_headline(
             db,
             run.id,
             eval_row,
             [
-                e.execution_details.get("metric_results")
-                if isinstance(e.execution_details, dict)
-                else None
-                for e in [
-                    *entries,
-                    *(
-                        e
-                        for e in all_entries
-                        if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
-                    ),
-                ]
+                *(
+                    e.execution_details.get("metric_results")
+                    if isinstance(e.execution_details, dict)
+                    else None
+                    for e in entries
+                ),
+                *(
+                    LeftOutEntry(ANOMALY_KIND_PLATFORM_ERROR)
+                    for e in all_entries
+                    if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
+                ),
             ],
         )
         run.quality_score = quality_headline.value
@@ -5435,7 +5462,13 @@ async def score_stored_result(
     # Transient-error entries stay zeroed, unjudged and excluded. Confirmation-seeking
     # and non-anomaly rows go on to the recompute below. A resumed answer is new: like a
     # fresh one, it is left unjudged but still gets its quality and metric rows.
-    unjudged_anomaly = r_subtype is not None and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+    # An answer scored for information only (``scored_for_info``) is judged and scored as
+    # any answer: only its place in the headlines differs, and that stays.
+    unjudged_anomaly = (
+        r_subtype is not None
+        and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+        and not scored_for_info(r.execution_details)
+    )
     if unjudged_anomaly and is_reused:
         return
     # The entry the result was scored against: snapshot first, else live.

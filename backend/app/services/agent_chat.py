@@ -2670,8 +2670,12 @@ async def run_agent_chat(
     # An evaluation run measures the models it runs: no call of its
     # chain goes to another model, by failover or by budget downgrade. A model
     # that fails fails its call: the evaluated turn's fails the entry, and a
-    # run with no entry left to score ends failed.
-    _model_pinned = _evaluation_chain
+    # run with no entry left to score ends failed. The same holds for a turn
+    # an evaluation's run reaches outside its chain, as a flow's agent node
+    # (``pinned_models``).
+    from app.llm.provider_access import models_pinned
+
+    _model_pinned = _evaluation_chain or models_pinned()
 
     if (
         prebuilt_llm is not None

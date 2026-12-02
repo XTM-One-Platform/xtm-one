@@ -1517,6 +1517,17 @@ class ComparedEntry(BaseModel):
     members: list[ComparedEntryMember]
 
 
+class ComparedForInfo(BaseModel):
+    """The figures of an answer the platform's refused model calls left out of every
+    headline: scored as any answer, shown, never pooled."""
+
+    metrics: dict[str, list[float]] = {}
+    counts: dict[str, list[float]] = {}
+    judge_score: float | None = None
+    #: The failure cause that refused the most model calls.
+    cause: str | None = None
+
+
 class ComparedCell(BaseModel):
     """One run's result on one entry: the pooled metrics' ``[numerator, denominator]``."""
 
@@ -1533,6 +1544,8 @@ class ComparedCell(BaseModel):
     #: The scorer could not read the answer.
     unreadable: bool = False
     judge_score: float | None = None
+    #: An uncounted answer scored for information only, else None.
+    for_info: ComparedForInfo | None = None
 
 
 class EvaluationComparisonResponse(BaseModel):
@@ -1573,6 +1586,9 @@ class BundleReviewAnswer(BaseModel):
     #: The suite the answer's run was scored by.
     metric_suite_version: str | None = None
     anomaly: str | None = None
+    #: Left out of every headline as the platform's refused model calls made it, its
+    #: answer scored for information only (its judge score included).
+    for_info: bool = False
     metrics: dict[str, float | None] = {}
     counts: dict[str, list[float]] = {}
     unreadable: bool = False

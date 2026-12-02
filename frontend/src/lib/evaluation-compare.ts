@@ -198,6 +198,40 @@ export function pairedCounts(
   return out;
 }
 
+/** One side of an entry shown for information only: its counts, and whether they are an
+ *  uncounted answer's (`ComparedCell.for_info`). */
+export interface InfoSide {
+  counts: Counts;
+  forInfo: boolean;
+}
+
+/**
+ * The entries of `keys` the paired figures leave out because one side or both is an
+ * answer scored for information only (`ComparedCell.for_info`), when both sides have a
+ * value: shown beside the counted entries, never pooled.
+ */
+export function forInfoPairs(
+  cells: Map<string, Map<string, ComparedCell>>,
+  runA: string,
+  runB: string,
+  metric: string,
+  keys: readonly string[],
+): { key: string; before: InfoSide; after: InfoSide }[] {
+  const side = (cell: ComparedCell | undefined): InfoSide | null => {
+    const counted = cell?.metrics[metric];
+    if (counted) return { counts: counted, forInfo: false };
+    const info = cell?.for_info?.metrics[metric];
+    return info ? { counts: info, forInfo: true } : null;
+  };
+  const out: { key: string; before: InfoSide; after: InfoSide }[] = [];
+  for (const key of keys) {
+    const before = side(cells.get(runA)?.get(key));
+    const after = side(cells.get(runB)?.get(key));
+    if (before && after && (before.forInfo || after.forInfo)) out.push({ key, before, after });
+  }
+  return out;
+}
+
 /** Mean of a run's per-entry cost or agent time on `keys`; `null` when none is recorded. */
 export function perEntryMean(
   cells: Map<string, Map<string, ComparedCell>>,

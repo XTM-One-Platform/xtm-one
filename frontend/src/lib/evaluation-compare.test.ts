@@ -5,6 +5,7 @@ import {
   bootstrap,
   cellIndex,
   comparisonEligibility,
+  forInfoPairs,
   pairedChange,
   pairedCounts,
   perEntryMean,
@@ -77,6 +78,28 @@ test("runs are read on the entries both evaluations share", () => {
   assert.deepEqual(pairedCounts(cells, "ra", "rb", "m", ["k1", "k2"]), { keys: ["k1"], before: [[1, 2]], after: [[2, 2]] });
   assert.equal(perEntryMean(cells, "ra", "cost", ["k1", "k2"]), 0.4);
   assert.equal(perEntryMean(cells, "ra", "seconds", ["k1", "k2"]), 20);
+});
+
+test("an answer scored for information only is paired apart and never pooled", () => {
+  const forInfo: EvaluationComparison = {
+    ...comparison,
+    cells: [
+      ...comparison.cells,
+      // rb's k2: a platform error whose answer still came, its figures under for_info.
+      {
+        run_id: "rb", entry_key: "k2", result_id: "w", counted: false, anomaly: "platform_error", metrics: {}, cost: null, seconds: 8,
+        for_info: { metrics: { m: [0, 2] }, judge_score: 40, cause: "provider_auth_rejected" },
+      },
+    ],
+  };
+  const cells = cellIndex(forInfo);
+  assert.deepEqual(runCounts(cells, "rb", "m", ["k1", "k2"]), [[2, 2]]);
+  assert.deepEqual(pairedCounts(cells, "ra", "rb", "m", ["k1", "k2"]).keys, ["k1"]);
+  assert.deepEqual(forInfoPairs(cells, "ra", "rb", "m", ["k1", "k2"]), [
+    { key: "k2", before: { counts: [2, 2], forInfo: false }, after: { counts: [0, 2], forInfo: true } },
+  ]);
+  // A counted pair is never repeated as a for-info one.
+  assert.deepEqual(forInfoPairs(cellIndex(comparison), "ra", "rb", "m", ["k1", "k2"]), []);
 });
 
 test("only two to four evaluations of one family can be compared", () => {

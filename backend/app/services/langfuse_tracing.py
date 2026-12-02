@@ -3535,6 +3535,23 @@ def record_tool_http_call(
         logger.debug("record_tool_http_call failed: %s", format_exception_message(exc))
 
 
+def _generation_failure(error: BaseException) -> dict[str, Any]:
+    """Why a model generation failed, as the failure classifier reads its exception.
+
+    Kept on the span's metadata (``failure_cause``, ``failure_determination``), so a
+    run's ledger knows whose fault each failed call was even when the code that made
+    the call caught the error and carried on (``run_ledger.calls_from_spans``). Never
+    raises: a span must close whatever the classifier does.
+    """
+    try:
+        from app.services.failure_causes import classify_run_failure
+
+        return classify_run_failure(error).as_trace_metadata()
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("Classifying a failed generation raised", exc_info=True)
+        return {}
+
+
 def _close_observation(
     ctx: dict | None,
     *,
@@ -3653,6 +3670,8 @@ def _close_observation(
             local_metadata = ctx.get("local_metadata") if isinstance(ctx.get("local_metadata"), dict) else {}
             if ttft_ms is not None:
                 local_metadata = {**local_metadata, "ttft_ms": ttft_ms}
+            if isinstance(error, BaseException) and ctx.get("local_span_type") == "GENERATION":
+                local_metadata = {**local_metadata, **_generation_failure(error)}
             span_record: dict[str, Any] = {
                 "id": ctx.get("local_span_id") or uuid.uuid4(),
                 "parent_span_id": ctx.get("local_parent_span_id"),

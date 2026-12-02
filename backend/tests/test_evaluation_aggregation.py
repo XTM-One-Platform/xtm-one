@@ -25,8 +25,10 @@ from app.services.evaluation.aggregation import (
     REASON_NOT_A_DEFAULT_CONTRIBUTOR,
     REASON_NOT_APPLICABLE,
     AggregatedMetric,
+    LeftOutEntry,
     classify_exclusions,
     combine_headline,
+    entry_coverage,
     normalise_across_runs,
     normalise_performance,
     reduce_grouped_metrics,
@@ -4944,3 +4946,19 @@ async def test_the_runs_list_serves_the_asked_figures_of_its_completed_runs(monk
     assert figures.await_args.args[1:] == ([done.id], metric_keys)
     assert by_id[str(done.id)]["metric_values"] == {ENTITY_F1: 90.91, QUALITY_HIGHER: 75.0}
     assert by_id[str(done.id)]["metric_counts"] == {ENTITY_F1: [10, 11]}
+
+
+def test_an_entry_left_out_by_a_marker_counts_under_its_reason_whatever_it_scored():
+    """A platform error whose answer was scored for information only has scored metrics
+    that no headline reads: the coverage counts it out, under ``platform_error``."""
+    scored = {"m": {"status": "scored", "value": 80.0}}
+    coverage = entry_coverage(
+        [scored, {"m": {"status": "unavailable", "detail": {"reason": "reference_empty"}}}, LeftOutEntry("platform_error")],
+        ["m"],
+    )
+    assert coverage is not None
+    assert coverage.as_detail() == {
+        "entries": 3,
+        "counted": 1,
+        "left_out": {"reference_empty": 1, "platform_error": 1},
+    }

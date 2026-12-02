@@ -12093,8 +12093,8 @@
   "The answer cannot be scored.": "The answer cannot be scored.",
   "The answer could not be extracted for scoring.": "The answer could not be extracted for scoring.",
   "The agent's run failed, so it gave no answer.": "The agent's run failed, so it gave no answer.",
-  "The platform could not run the agent.": "The platform could not run the agent.",
-  "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.",
+  "The platform could not run the agent, or refused some of its model calls.": "The platform could not run the agent, or refused some of its model calls.",
+  "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.",
   "{count} left out": "{count} left out",
   "The platform could not run the agent (configuration, licence, quota or a platform error), so the entry says nothing about the agent. Excluded from run scores.": "The platform could not run the agent (configuration, licence, quota or a platform error), so the entry says nothing about the agent. Excluded from run scores.",
   "For a metric marked Macro, the run's value adds up each class's counts over the entries, then averages the classes' F1, so a rare class weighs as much as a frequent one: it can differ from this mean.": "For a metric marked Macro, the run's value adds up each class's counts over the entries, then averages the classes' F1, so a rare class weighs as much as a frequent one: it can differ from this mean.",
@@ -22879,5 +22879,10 @@
   "This run has no value for this metric: none of the entries its scores count measured it.": "This run has no value for this metric: none of the entries its scores count measured it.",
   "Failed to save the columns": "Failed to save the columns",
   "The columns are the same for everyone who opens this evaluation.": "The columns are the same for everyone who opens this evaluation.",
-  "Only the people who can edit this evaluation choose its columns.": "Only the people who can edit this evaluation choose its columns."
+  "Only the people who can edit this evaluation choose its columns.": "Only the people who can edit this evaluation choose its columns.",
+  "{side}, for information only": "{side}, for information only",
+  "A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.": "A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.",
+  "For information only": "For information only",
+  "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.": "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.",
+  "For information only: not counted in the run's scores.": "For information only: not counted in the run's scores."
 }

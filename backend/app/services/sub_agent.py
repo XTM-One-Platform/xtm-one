@@ -83,6 +83,7 @@ from app.core.constants import (
 from app.core.redaction import bind_known_secrets, known_secrets_scoped, redact_known_secrets_for_display
 from app.core.utils import chunked, format_exception_message, safe_uuid
 from app.llm.base import ContextOverflowError, count_llm_retries
+from app.llm.provider_access import MODELS_PINNED_KEY, models_pinned
 from app.models.agent import Agent
 from app.models.sub_agent_task import SubAgentTask
 from app.services.attempt_charges import credit_lost_attempts, task_receipt_token
@@ -1073,6 +1074,9 @@ async def create_sub_agent_task(
                 # And the partner it answers: the run history the task may
                 # read is that partner's own (``a2a.partner_runs``).
                 PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload(),
+                # Delegated within an evaluation's run (a flow's agent node):
+                # the task is served by the models it names, as the run is.
+                MODELS_PINNED_KEY: models_pinned(),
                 **start_budget,
             },
             deadline_at=deadline_at,

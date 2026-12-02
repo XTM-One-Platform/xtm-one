@@ -54,6 +54,7 @@ from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts
 from app.services.evaluation.cross_comparison import COST_KEY
+from app.services.evaluation.framing import scored_for_info
 from app.services.evaluation.metric_package import (
     canonical_stix_bundle,
     is_macro_key,
@@ -448,12 +449,15 @@ async def load_bundle_review(
                 "subject_id": str(subject) if (subject := subject_id(run)) else None,
                 "subject_name": subject_names.get(subject) if subject else None,
                 "created_at": run.created_at.isoformat() if run.created_at else None,
+                # An answer scored for information only shows its judge score too.
                 "judge_score": judge_score(
                     result.score, scorer_selection=run.scorer_selection,
-                    is_judge_failure=result.is_judge_failure, anomaly=result.execution_anomaly_kind,
+                    is_judge_failure=result.is_judge_failure,
+                    anomaly=None if scored_for_info(result.execution_details) else result.execution_anomaly_kind,
                 ),
                 "judge_reasoning": result.evaluator_reasoning if include_text else None,
                 "anomaly": result.execution_anomaly_kind,
+                "for_info": scored_for_info(result.execution_details),
                 "metrics": values[result.id],
                 "counts": metric_counts(_metric_results(result), pooled),
                 "unreadable": is_unreadable(_metric_results(result)),

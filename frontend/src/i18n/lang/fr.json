@@ -12092,8 +12092,8 @@
   "The answer cannot be scored.": "La réponse ne peut pas être évaluée.",
   "The answer could not be extracted for scoring.": "La réponse n'a pas pu être extraite pour l'évaluation.",
   "The agent's run failed, so it gave no answer.": "L'exécution de l'agent a échoué : il n'a donné aucune réponse.",
-  "The platform could not run the agent.": "La plateforme n'a pas pu exécuter l'agent.",
-  "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "La plateforme n'a pas pu exécuter l'agent sur {count} entrées. Elles sont exclues de chaque indicateur : les scores de ce run sont calculés sans elles.",
+  "The platform could not run the agent, or refused some of its model calls.": "La plateforme n'a pas pu exécuter l'agent, ou a refusé certains de ses appels au modèle.",
+  "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "La plateforme n'a pas pu exécuter l'agent, ou a refusé certains de ses appels au modèle, sur {count} entrées. Elles sont exclues de chaque indicateur : les scores de ce run sont calculés sans elles.",
   "{count} left out": "{count} exclues",
   "The platform could not run the agent (configuration, licence, quota or a platform error), so the entry says nothing about the agent. Excluded from run scores.": "La plateforme n'a pas pu exécuter l'agent (configuration, licence, quota ou erreur de la plateforme) : l'entrée ne dit rien de l'agent. Exclu des scores du run.",
   "For a metric marked Macro, the run's value adds up each class's counts over the entries, then averages the classes' F1, so a rare class weighs as much as a frequent one: it can differ from this mean.": "Pour une métrique marquée Macro, la valeur de l'exécution additionne les décomptes de chaque classe sur les entrées, puis fait la moyenne des F1 des classes, si bien qu'une classe rare pèse autant qu'une classe fréquente : elle peut différer de cette moyenne.",
@@ -22879,5 +22879,10 @@
   "This run has no value for this metric: none of the entries its scores count measured it.": "Ce run n’a pas de valeur pour cette métrique : aucune des entrées que comptent ses scores ne l’a mesurée.",
   "Failed to save the columns": "Échec de l'enregistrement des colonnes",
   "The columns are the same for everyone who opens this evaluation.": "Les colonnes sont les mêmes pour tous ceux qui ouvrent cette évaluation.",
-  "Only the people who can edit this evaluation choose its columns.": "Seules les personnes qui peuvent modifier cette évaluation choisissent ses colonnes."
+  "Only the people who can edit this evaluation choose its columns.": "Seules les personnes qui peuvent modifier cette évaluation choisissent ses colonnes.",
+  "{side}, for information only": "{side}, pour information uniquement",
+  "A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.": "Un point estompé sur une ligne pointillée est une réponse que des appels au modèle refusés ont écartée des scores : affichée pour information uniquement, dans aucun chiffre.",
+  "For information only": "Pour information uniquement",
+  "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.": "{refused} des {total} appels au modèle de cette exécution ont été refusés (une clé rejetée, un budget épuisé, un quota ou une licence) : la réponse mesure ce refus, pas le modèle. Exclue des scores de l'exécution et des comparaisons ; ses scores sont affichés pour information uniquement.",
+  "For information only: not counted in the run's scores.": "Pour information uniquement : non compté dans les scores de l'exécution."
 }

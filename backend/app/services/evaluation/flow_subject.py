@@ -198,8 +198,14 @@ async def run_flow_for_entry(
     the flow run. A sandbox copy (level 2) starts through
     ``start_sandbox_flow_run``, its writes intercepted, as case *case_ref*,
     replaying the entry's recordings.
+
+    The run is created inside ``pinned_models``: every model call of it, and
+    of the flows, agents and tasks it reaches, is served by the model it names,
+    never by a failover. A model that fails fails its call, as in an agent's
+    evaluated turn.
     """
     from app.core.database import release_db_connection_before_loop
+    from app.llm.provider_access import pinned_models
     from app.services import orchestration_engine as engine
     from app.services.assignment_pause import FlowOwnerDeactivatedError
     from app.services.flow_runner import (
@@ -221,34 +227,35 @@ async def run_flow_for_entry(
         ) from None
     sandboxed = bool(getattr(flow, "is_sandbox", False))
     try:
-        if sandboxed:
-            from app.services.health.sandbox.copies import sandbox_copy_of
-            from app.services.health.sandbox.runs import start_sandbox_flow_run
+        with pinned_models():
+            if sandboxed:
+                from app.services.health.sandbox.copies import sandbox_copy_of
+                from app.services.health.sandbox.runs import start_sandbox_flow_run
 
-            copy = await sandbox_copy_of(db, flow_id=flow.id)
-            if copy is None:
-                raise FlowSubjectUnavailableError("The sandbox copy is not available.")
-            flow_run = await start_sandbox_flow_run(
-                db,
-                copy,
-                trigger_type=trigger_type,
-                trigger_payload=trigger_payload,
-                case_ref=case_ref,
-                entry_id=entry_id,
-            )
-        else:
-            flow_run = await create_flow_run(
-                db,
-                flow,
-                trigger_type=trigger_type,
-                trigger_payload=trigger_payload,
-                trigger_context={
-                    "source": EVALUATION_TRIGGER_SOURCE,
-                    "evaluation_run_id": str(evaluation_run_id),
-                    "evaluation_entry_id": str(entry_id) if entry_id else None,
-                },
-                user_id=owner_id,
-            )
+                copy = await sandbox_copy_of(db, flow_id=flow.id)
+                if copy is None:
+                    raise FlowSubjectUnavailableError("The sandbox copy is not available.")
+                flow_run = await start_sandbox_flow_run(
+                    db,
+                    copy,
+                    trigger_type=trigger_type,
+                    trigger_payload=trigger_payload,
+                    case_ref=case_ref,
+                    entry_id=entry_id,
+                )
+            else:
+                flow_run = await create_flow_run(
+                    db,
+                    flow,
+                    trigger_type=trigger_type,
+                    trigger_payload=trigger_payload,
+                    trigger_context={
+                        "source": EVALUATION_TRIGGER_SOURCE,
+                        "evaluation_run_id": str(evaluation_run_id),
+                        "evaluation_entry_id": str(entry_id) if entry_id else None,
+                    },
+                    user_id=owner_id,
+                )
     except FlowOwnerDeactivatedError:
         raise FlowSubjectUnavailableError("The flow's owner is deactivated.") from None
     except SandboxRunError as exc:

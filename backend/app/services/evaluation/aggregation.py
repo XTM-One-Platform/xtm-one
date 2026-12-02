@@ -208,6 +208,15 @@ class EntryCoverage:
         return {"entries": self.entries, "counted": self.counted, "left_out": dict(self.left_out)}
 
 
+@dataclass(frozen=True)
+class LeftOutEntry:
+    """An entry :func:`entry_coverage` counts as left out for *reason*, whatever its
+    metrics say: a platform error whose delivered answer was scored for information only
+    has scored metrics that no headline reads."""
+
+    reason: str
+
+
 # --- Stage 1: reduce across data entries -----------------------------------------------
 
 
@@ -1043,17 +1052,21 @@ def entry_coverage(
     """How many entries the mean considers, how many it covers, and why the others are
     left out.
 
-    *entry_metric_results* holds each considered entry's ``metric_results``. An entry is
-    covered when every one of *keys* scored on it. One that is not counts under the reason
-    its first unscored metric gives, the reason stored with an ``unavailable`` or
-    ``skipped`` outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run
-    failed). ``None`` without *keys*: no headline to cover.
+    *entry_metric_results* holds each considered entry's ``metric_results``, or a
+    :class:`LeftOutEntry` for an entry left out whatever it scored. An entry is covered
+    when every one of *keys* scored on it. One that is not counts under the reason its
+    first unscored metric gives, the reason stored with an ``unavailable`` or ``skipped``
+    outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run failed).
+    ``None`` without *keys*: no headline to cover.
     """
     if not keys:
         return None
     counted = 0
     left_out: dict[str, int] = {}
     for results in entry_metric_results:
+        if isinstance(results, LeftOutEntry):
+            left_out[results.reason] = left_out.get(results.reason, 0) + 1
+            continue
         outcomes = results if isinstance(results, dict) else {}
         reason = next(
             (_left_out_reason(outcomes.get(key)) for key in keys if not _scored(outcomes.get(key))),

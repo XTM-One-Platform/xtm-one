@@ -12092,8 +12092,8 @@
   "The answer cannot be scored.": "回答を採点できません。",
   "The answer could not be extracted for scoring.": "採点のために回答を抽出できませんでした。",
   "The agent's run failed, so it gave no answer.": "エージェントの実行が失敗したため、回答がありません。",
-  "The platform could not run the agent.": "プラットフォームがエージェントを実行できませんでした。",
-  "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "プラットフォームが {count} 件のエントリでエージェントを実行できませんでした。これらはすべての指標から除外されるため、この実行のスコアはそれらを含まずに計算されています。",
+  "The platform could not run the agent, or refused some of its model calls.": "プラットフォームがエージェントを実行できなかったか、そのモデル呼び出しの一部を拒否しました。",
+  "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "プラットフォームが {count} 件のエントリでエージェントを実行できなかったか、そのモデル呼び出しの一部を拒否しました。これらはすべての指標から除外されるため、この実行のスコアはそれらを含まずに計算されています。",
   "{count} left out": "{count} 件を除外",
   "The platform could not run the agent (configuration, licence, quota or a platform error), so the entry says nothing about the agent. Excluded from run scores.": "プラットフォームがエージェントを実行できませんでした（設定、ライセンス、クォータ、またはプラットフォームのエラー）。このエントリはエージェントについて何も示しません。実行スコアから除外されます。",
   "For a metric marked Macro, the run's value adds up each class's counts over the entries, then averages the classes' F1, so a rare class weighs as much as a frequent one: it can differ from this mean.": "「マクロ」と表示された指標では、実行の値は各クラスのカウントをエントリ全体で合計してから、クラスごとの F1 を平均するため、まれなクラスも頻出するクラスと同じ重みになり、この平均と異なる場合があります。",
@@ -22879,5 +22879,10 @@
   "This run has no value for this metric: none of the entries its scores count measured it.": "この実行にはこの指標の値がありません。スコアに数えられるエントリのいずれもこれを測定していません。",
   "Failed to save the columns": "列の保存に失敗しました",
   "The columns are the same for everyone who opens this evaluation.": "列は、この評価を開くすべての人に共通です。",
-  "Only the people who can edit this evaluation choose its columns.": "この評価の列を選べるのは、評価を編集できる人だけです。"
+  "Only the people who can edit this evaluation choose its columns.": "この評価の列を選べるのは、評価を編集できる人だけです。",
+  "{side}, for information only": "{side}（参考値）",
+  "A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.": "破線上の薄い点は、拒否されたモデル呼び出しによってスコアから除外された回答です。参考として表示しており、どの数値にも含まれません。",
+  "For information only": "参考値",
+  "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.": "この実行のモデル呼び出し {total} 件のうち {refused} 件が拒否されました（キーの拒否、予算の使い切り、クォータまたはライセンス）。そのため、この回答はモデルではなくその拒否を反映しています。実行のスコアと比較から除外され、スコアは参考としてのみ表示されます。",
+  "For information only: not counted in the run's scores.": "参考値: 実行のスコアには含まれません。"
 }

@@ -29,10 +29,14 @@ from app.services.evaluation.framing import (
     EXECUTION_ERROR_REASONING,
     FILE_ONLY_FALLBACK_PROMPT,
     NO_INPUT_FALLBACK_PROMPT,
+    REFUSED_CALLS_KEY,
     classify_execution_anomaly,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
+    refused_main_cause,
+    refused_model_calls,
+    scored_for_info,
 )
 
 # ── Anomaly detection and aggregate exclusion ─────────────────────────────────────────
@@ -424,6 +428,49 @@ def test_classify_transient_error_takes_precedence_when_both():
 )
 def test_classify_passes_valid_output(text):
     assert classify_execution_anomaly(text, "full_loop") == (None, None)
+
+
+# ── An answer that came while the platform refused model calls ──────
+# How the cause reaches a ledger call: ``test_run_ledger.py``.
+
+
+def _model_call(cause: str | None = None) -> dict:
+    call = {"kind": "model", "name": "extract", "duration_ms": 1.0, "outcome": "error" if cause else "success"}
+    return {**call, "failure_cause": cause} if cause else call
+
+
+def test_the_refused_calls_are_counted_per_cause_among_the_chains_model_calls():
+    chain = {
+        "calls": [
+            _model_call(),
+            _model_call("provider_auth_rejected"),
+            _model_call("provider_auth_rejected"),
+            _model_call("platform_quota_exceeded"),
+            # The model's own request failed: not the platform's refusal.
+            _model_call("context_overflow"),
+            {"kind": "tool", "name": "extract_stix", "duration_ms": 1.0, "outcome": "success"},
+        ]
+    }
+    refused = refused_model_calls(chain)
+    assert refused == {"causes": {"provider_auth_rejected": 2, "platform_quota_exceeded": 1}, "model_calls": 5}
+    assert refused_main_cause(refused) == "provider_auth_rejected"
+    assert scored_for_info({REFUSED_CALLS_KEY: refused})
+
+
+@pytest.mark.parametrize(
+    "chain",
+    [None, {}, {"calls": None}, {"calls": [_model_call(), _model_call("context_overflow")]}],
+)
+def test_a_chain_without_refused_calls_says_nothing(chain):
+    assert refused_model_calls(chain) is None
+
+
+def test_only_a_stored_refusal_record_marks_an_answer_scored_for_info():
+    assert refused_main_cause(None) is None
+    assert refused_main_cause({"causes": {}}) is None
+    assert not scored_for_info(None)
+    assert not scored_for_info({"metric_results": {}})
+    assert not scored_for_info({REFUSED_CALLS_KEY: None})
 
 
 # ── Autonomous framing and non-interactive fallback wording ───────────────────────────

@@ -20,7 +20,7 @@ describe("run badges", () => {
     ["Tool approval", <ToolApprovalBadge run={{ require_tool_approval: true }} />, "Tool approval", "Tool calls that need approval were held"],
     ["Needed approval", <NeededApprovalBadge tools={["create_ticket"]} />, "Needed approval", "Held for approval: create_ticket."],
     ["LLM Only", <RunModeBadge run={{ execution_mode: "llm_only" }} />, "LLM Only", "Only the agent's persona and the entry were sent"],
-    ["platform errors", <PlatformErrorBadge run={{ platform_error_count: 2 }} />, "2 left out", "could not run the agent on 2 entries"],
+    ["platform errors", <PlatformErrorBadge run={{ platform_error_count: 2 }} />, "2 left out", "refused some of its model calls, on 2 entries"],
     [
       "automatic runs paused",
       <AutomaticRunsPausedBadge evaluation={{ enabled: false, trigger_config: { schedule: "0 0 * * 1", on_agent_change: false } }} />,
