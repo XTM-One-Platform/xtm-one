@@ -18,7 +18,7 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   Database, Plus, Upload, Download, ExternalLink,
 } from "lucide-react";
-import { Slider, Spinner } from "@filigran/design-system";
+import { Icon, Slider, Spinner } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,6 +49,8 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import type { Dataset } from "@/types";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
+import { useAuth } from "@/hooks/useAuth";
+import { GitHubImportDialog } from "@/components/evaluation/github-import-dialog";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { Tip } from "@/components/ui/tooltip";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
@@ -66,6 +68,8 @@ const DATASETS_TERMS = {
   datasetCount: "The number of datasets you can see. The search does not change it.",
   huggingFace:
     "Creates a dataset from a split of a HuggingFace dataset: each row becomes an entry, its columns mapped to the entry's fields.",
+  gitHub:
+    "Creates a dataset from a GitHub repository of annotated data: the assistant reads it, explains how it maps onto a dataset and its license, writes the conversion and imports it once you agree. Administrators only.",
   importZip:
     "Creates a dataset from a ZIP exported from a dataset's page, with its entries, files, judge instructions, output family, JSON schema and label vocabulary.",
   split:
@@ -683,6 +687,9 @@ export default function Datasets() {
   const zipInputRef = useRef<HTMLInputElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [hfOpen, setHfOpen] = useState(false);
+  const [gitHubOpen, setGitHubOpen] = useState(false);
+  // The GitHub routes and the assistant's import tools are administrators' only (datasets.py).
+  const { isAdmin } = useAuth();
 
   const handleZipImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -699,6 +706,7 @@ export default function Datasets() {
     <div className="space-y-6">
       <CreateDatasetDialog open={createOpen} onClose={() => setCreateOpen(false)} />
       <HFImportDialog open={hfOpen} onClose={() => setHfOpen(false)} />
+      {isAdmin && <GitHubImportDialog open={gitHubOpen} onClose={() => setGitHubOpen(false)} />}
       <input ref={zipInputRef} type="file" accept=".zip" className="hidden" onChange={handleZipImport} />
 
       <BackButton to="/evaluations" label="Back to Evaluations" />
@@ -710,7 +718,7 @@ export default function Datasets() {
           <p className="mt-2 text-default-secondary">{t_i18n("Manage test datasets for your evaluations.")}</p>
         </div>
         <div className="flex items-center gap-2">
-          {/* Both imports are AI actions the server refuses with AI off (`require_ai_enabled`). */}
+          {/* The imports are AI actions the server refuses with AI off (`require_ai_enabled`). */}
           <AiDisabledTip>
             <Tip content={t_i18n(DATASETS_TERMS.huggingFace)}>
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setHfOpen(true)} disabled={aiOff}>
@@ -718,6 +726,15 @@ export default function Datasets() {
               </Button>
             </Tip>
           </AiDisabledTip>
+          {isAdmin && (
+            <AiDisabledTip>
+              <Tip content={t_i18n(DATASETS_TERMS.gitHub)}>
+                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setGitHubOpen(true)} disabled={aiOff}>
+                  <Icon name="external-link" size={16} aria-hidden /> GitHub
+                </Button>
+              </Tip>
+            </AiDisabledTip>
+          )}
           <AiDisabledTip>
             <Tip content={t_i18n(DATASETS_TERMS.importZip)}>
               <Button

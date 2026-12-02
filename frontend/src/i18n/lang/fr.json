@@ -22879,5 +22879,21 @@
   "This run has no value for this metric: none of the entries its scores count measured it.": "Ce run n’a pas de valeur pour cette métrique : aucune des entrées que comptent ses scores ne l’a mesurée.",
   "Failed to save the columns": "Échec de l'enregistrement des colonnes",
   "The columns are the same for everyone who opens this evaluation.": "Les colonnes sont les mêmes pour tous ceux qui ouvrent cette évaluation.",
-  "Only the people who can edit this evaluation choose its columns.": "Seules les personnes qui peuvent modifier cette évaluation choisissent ses colonnes."
+  "Only the people who can edit this evaluation choose its columns.": "Seules les personnes qui peuvent modifier cette évaluation choisissent ses colonnes.",
+  "Import from GitHub": "Importer depuis GitHub",
+  "The assistant reads the repository, explains how its data maps onto a dataset and what its license allows, writes the conversion and imports it once you agree.": "L'assistant lit le dépôt, explique comment ses données correspondent à un jeu de données et ce que permet sa licence, écrit la conversion et l'importe une fois votre accord donné.",
+  "owner/name or a github.com link": "propriétaire/nom ou un lien github.com",
+  "Read the repository": "Lire le dépôt",
+  "Repository summary": "Résumé du dépôt",
+  "{count} files": "{count} fichiers",
+  "Top-level folders": "Dossiers de premier niveau",
+  "This repository states no license": "Ce dépôt n'indique aucune licence",
+  "Its data is not free to redistribute: the dataset's description will say it is for internal evaluation only.": "Ses données ne sont pas libres de redistribution : la description du jeu de données indiquera qu'il est réservé à l'évaluation interne.",
+  "GitHub listed only part of this repository": "GitHub n'a listé qu'une partie de ce dépôt",
+  "Name the folder that holds the data when the assistant asks.": "Indiquez le dossier qui contient les données quand l'assistant le demande.",
+  "No assistant can import datasets": "Aucun assistant ne peut importer de jeux de données",
+  "Give an agent the Platform tools, or turn them on for the General Assistant.": "Donnez les outils Plateforme à un agent, ou activez-les pour l'assistant général.",
+  "Convert with the assistant": "Convertir avec l'assistant",
+  "Creates a dataset from a GitHub repository of annotated data: the assistant reads it, explains how it maps onto a dataset and its license, writes the conversion and imports it once you agree. Administrators only.": "Crée un jeu de données à partir d'un dépôt GitHub de données annotées : l'assistant le lit, explique comment il correspond à un jeu de données et sa licence, écrit la conversion et l'importe une fois votre accord donné. Réservé aux administrateurs.",
+  "Import the GitHub repository {repository} at commit {commit} as an evaluation dataset. Read it, tell me what it holds, the dataset family it fits, the transformations it needs and its license, then preview the conversion and import it once I agree.": "Importe le dépôt GitHub {repository} au commit {commit} comme jeu de données d'évaluation. Lis-le, dis-moi ce qu'il contient, la famille de jeu de données qui lui correspond, les transformations nécessaires et sa licence, puis prévisualise la conversion et importe-le une fois que j'ai donné mon accord."
 }

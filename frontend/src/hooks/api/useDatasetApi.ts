@@ -24,6 +24,7 @@ import type {
   DatasetEntry,
   DatasetVersion,
   DatasetVersionDetail,
+  GitHubTreeResponse,
   HFPreviewResponse,
   HFSplitsResponse,
   LinkedDataset,
@@ -356,6 +357,21 @@ export function useHFSplits(datasetId: string) {
     queryFn: () =>
       api.get(`/datasets/hf-splits?dataset=${encodeURIComponent(datasetId)}`),
     enabled: false,
+  });
+}
+
+/**
+ * A GitHub repository at one commit (#3420), fetched on demand like `useHFSplits`:
+ * administrators only, the server refuses anyone else.
+ */
+export function useGitHubTree(repository: string, ref: string) {
+  const params = new URLSearchParams({ repository: repository.trim() });
+  if (ref.trim()) params.set("ref", ref.trim());
+  return useQuery<GitHubTreeResponse>({
+    queryKey: ["github-tree", repository.trim(), ref.trim()],
+    queryFn: () => api.get(`/datasets/github-tree?${params.toString()}`),
+    enabled: false,
+    retry: false,
   });
 }
 
