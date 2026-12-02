@@ -184,6 +184,7 @@ def _assignment(*, owner_id, run_as_user_id, is_company_managed=True):
         max_iterations=None,
         user_id=owner_id,
         run_as_user_id=run_as_user_id,
+        run_as_all_users=False,
         is_company_managed=is_company_managed,
     )
 
@@ -196,7 +197,7 @@ async def test_trigger_stamps_run_with_run_as_user_for_automatic_trigger(monkeyp
     owner_id = uuid.uuid4()
     run_as_id = uuid.uuid4()
     assignment = _assignment(owner_id=owner_id, run_as_user_id=run_as_id)
-    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None)
+    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None, user_id=None)
     db = _CaptureDB()
 
     await assignment_engine.trigger_assignment(
@@ -218,7 +219,7 @@ async def test_trigger_prefers_triggering_user_over_run_as(monkeypatch):
     run_as_id = uuid.uuid4()
     triggered_by = uuid.uuid4()
     assignment = _assignment(owner_id=owner_id, run_as_user_id=run_as_id)
-    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None)
+    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None, user_id=None)
     db = _CaptureDB()
 
     await assignment_engine.trigger_assignment(
@@ -241,7 +242,7 @@ async def test_trigger_falls_back_to_owner_without_run_as(monkeypatch):
     _trigger_assignment_fixtures(monkeypatch)
     owner_id = uuid.uuid4()
     assignment = _assignment(owner_id=owner_id, run_as_user_id=None)
-    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None)
+    agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None, user_id=None)
     db = _CaptureDB()
 
     await assignment_engine.trigger_assignment(

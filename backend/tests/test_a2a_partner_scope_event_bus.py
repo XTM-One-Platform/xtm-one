@@ -79,9 +79,10 @@ def trigger(monkeypatch):
             max_iterations=None,
             user_id=uuid.uuid4(),
             run_as_user_id=None,
+            run_as_all_users=False,
             is_company_managed=True,
         )
-        agent = SimpleNamespace(enabled=True, name="Supervisor", max_iterations=None)
+        agent = SimpleNamespace(enabled=True, name="Supervisor", max_iterations=None, user_id=None)
         db = _CaptureDB()
         await assignment_engine.trigger_assignment(assignment, agent, payload=dict(payload), db=db)
         (run,) = db.added

@@ -2048,6 +2048,16 @@ class FlowWalker:
 
         return {"source": SANDBOX_RUN_SOURCE}
 
+    def _private_lane_child_context(self) -> dict:
+        """What a sub-flow this run calls carries when this run was started
+        from work that reads a person's agent memory: the same mark, so the
+        assignments it starts keep a person's lane too."""
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+        if not (self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return {}
+        return {PRIVATE_MEMORY_LANE_CONTEXT: True}
+
     async def _record_sandbox(self) -> None:
         """Carry the burst's sandbox counts onto the run and its report row."""
         if self._sandbox is None:
@@ -4087,7 +4097,7 @@ class FlowWalker:
     ) -> _NodeResult:
         from app.models.agent import Agent
         from app.models.assignment import Assignment
-        from app.services.assignment_engine import trigger_assignment
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, trigger_assignment
 
         assignment = (
             await self.db.execute(
@@ -4146,6 +4156,9 @@ class FlowWalker:
                     "memory_chain": _memory_chain_handoff(),
                 },
                 triggered_by_user_id=self.user.id,
+                # A flow run started from work that reads a person's
+                # agent memory hands it on.
+                carries_private_lane=bool((self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)),
             )
         except HTTPException as exc:
             from app.services.assignment_pause import (
@@ -4865,6 +4878,7 @@ class FlowWalker:
                     or self.run.trigger_type in UNTRUSTED_TRIGGER_TYPES,
                     **({"budget_overrides": child_budget} if child_budget else {}),
                     **self._sandbox_child_context(),
+                    **self._private_lane_child_context(),
                 },
                 user_id=self.user.id,
                 parent_run_id=self.run.id,

@@ -655,7 +655,7 @@ async def run_general_chat(
     if "flow_builder" in ga_builtin_tool_ids:
         from app.services.builtin_tools import build_flow_builder_tool
 
-        fb_defs, fb_exec = build_flow_builder_tool(db, user_id)
+        fb_defs, fb_exec = build_flow_builder_tool(db, user_id, conversation_id=conversation_id)
         composite.add_tools(fb_defs, fb_exec)
 
     if "agent_builder" in ga_builtin_tool_ids:

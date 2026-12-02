@@ -8842,11 +8842,17 @@ def build_agent_builder_tool(
 
             try:
                 from app.services.assignment_engine import (
+                    carried_work_is_private,
+                )
+                from app.services.assignment_engine import (
                     trigger_assignment as _do_trigger,
                 )
 
                 run_scope = manual_trigger_run_scope(assignment, agent, uid)
-                run_id = await _do_trigger(
+                carries_private_lane = await carried_work_is_private(
+                    _db, run_id=run_id, conversation_id=conversation_id
+                )
+                new_run_id = await _do_trigger(
                     assignment=assignment,
                     agent=agent,
                     payload=trigger_payload,
@@ -8860,8 +8866,10 @@ def build_agent_builder_tool(
                     active_run_user_id=run_scope,
                     # Told here how the run ended.
                     owed_conversation_id=owed_conversation_id,
+                    # The run or conversation calling this hands its work on.
+                    carries_private_lane=carries_private_lane,
                 )
-                if run_id is None:
+                if new_run_id is None:
                     refusal = await active_run_refusal(
                         _db, assignment.id, run_scope
                     ) or manual_trigger_skipped(run_scope)
@@ -8873,7 +8881,7 @@ def build_agent_builder_tool(
                 )
                 return (
                     f"Assignment **{assignment.name}** triggered successfully!\n"
-                    f"  • Run ID: `{run_id}`\n"
+                    f"  • Run ID: `{new_run_id}`\n"
                     f"  • Agent: {agent.name}{told}"
                 )
             except AssignmentOwnerDeactivatedError:

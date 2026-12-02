@@ -48,7 +48,8 @@ caller context:
   acting as a person other than the agent's owner uses that person's lane,
   the one their chat with the agent reads; so does every run of a per-user
   fan-out, and every run carrying on the work of a run kept in a person's
-  lane (a chain, a follow-up, a retry, a delegation). The
+  lane or in a conversation (a chain, a follow-up, a retry, a delegation,
+  an assignment a builder tool or a flow starts). The
   owner's other runs use the agent-level lane; a run with no person writes
   no agent memory.
 

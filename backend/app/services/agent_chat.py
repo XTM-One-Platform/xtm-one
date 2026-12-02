@@ -1578,7 +1578,12 @@ def _add_platform_builder_tools(
     if "flow_builder" in agent_builtin_tool_ids and not read_only:
         from app.services.builtin_tools import build_flow_builder_tool
 
-        fb_defs, fb_exec = build_flow_builder_tool(db, actor_id)
+        fb_defs, fb_exec = build_flow_builder_tool(
+            db,
+            actor_id,
+            run_id=run_id,
+            conversation_id=conversation_id if conversation_id and not read_only else None,
+        )
         composite.add_tools(fb_defs, fb_exec)
     if "agent_builder" in agent_builtin_tool_ids:
         from app.services.builtin_tools import build_agent_builder_tool, build_evaluation_tools

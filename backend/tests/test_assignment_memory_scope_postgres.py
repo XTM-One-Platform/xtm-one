@@ -147,6 +147,16 @@ async def test_only_a_run_in_a_persons_lane_reads_their_user_memory(monkeypatch)
     assert (shared_lane, own_lane, seen) == ("", "PRIVATE", [str(person)])
 
 
+def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+    from app.services.flow_runner import FlowWalker
+
+    marked: Any = SimpleNamespace(run=SimpleNamespace(trigger_context={PRIVATE_MEMORY_LANE_CONTEXT: True}))
+    plain: Any = SimpleNamespace(run=SimpleNamespace(trigger_context={"source": "schedule"}))
+    assert FlowWalker._private_lane_child_context(marked) == {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    assert FlowWalker._private_lane_child_context(plain) == {}
+
+
 async def test_an_owner_run_writes_the_agents_shared_memory(monkeypatch, redis) -> None:
     async with world_database() as (db, session):
         world = await make_world(session, db.sessions)
@@ -244,7 +254,7 @@ async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeyp
 
 
 #: The triggers that carry an earlier run's work on (``_engine_runs``).
-_CARRIED = ("chain", "followup", "delegation", "followup_toggled")
+_CARRIED = ("chain", "followup", "delegation", "chat_delegation", "builder", "followup_toggled")
 
 
 async def _engine_runs(
@@ -257,10 +267,12 @@ async def _engine_runs(
     company agent on its schedule, set to `Run As` the member: every user can
     open that run, kept in the member's lane. They then carry its work on, the
     assignment back to running as its owner: as the assignment's own identity
-    (a chain), or as *runner* (a follow-up, a ``delegate_to_assignment`` call
-    the run makes). ``followup_toggled`` first runs the owner's run of a
-    per-user fan-out, then turns the fan-out off and follows that run up as
-    *runner*."""
+    (a chain), or as *runner* (a follow-up, a ``delegate_to_assignment`` or
+    agent-builder ``trigger_assignment`` call the run makes, or a
+    ``delegate_to_assignment`` call made in *runner*'s conversation).
+    ``followup_toggled`` first runs the owner's run of a per-user fan-out, then
+    turns the fan-out off and follows that run up as *runner*. ``flow_private``
+    starts the assignment from a flow run started from private work."""
     from app.models.assignment import Assignment, AssignmentRun
     from app.services import assignment_engine
     from app.services.flow_runner import FlowWalker
@@ -305,10 +317,14 @@ async def _engine_runs(
         person = users[runner] if runner else None
         if trigger == "manual":
             await _manual_trigger(db.sessions, assignment_id, person)
-        elif trigger == "flow":
+        elif trigger in ("flow", "flow_private"):
+            marked = {"private_memory_lane": True} if trigger == "flow_private" else {}
             async with db.sessions() as s:
                 walker: Any = SimpleNamespace(
-                    db=s, _renderer=None, run=SimpleNamespace(id=uuid.uuid4()), user=SimpleNamespace(id=person)
+                    db=s,
+                    _renderer=None,
+                    run=SimpleNamespace(id=uuid.uuid4(), trigger_context=marked),
+                    user=SimpleNamespace(id=person),
                 )
                 result = await FlowWalker._exec_trigger_assignment(
                     walker, {"id": "start-it"}, {"assignment_id": str(assignment_id)}
@@ -341,7 +357,7 @@ async def _engine_runs(
                     .values(run_as_user_id=None, run_as_all_users=False)
                 )
                 await s.commit()
-            if trigger == "delegation":
+            if trigger in ("delegation", "chat_delegation"):
                 from app.services.builtin_tools.work_items import _run_delegate_to_assignment
 
                 monkeypatch.setattr("app.core.database.async_session", db.sessions)
@@ -350,9 +366,21 @@ async def _engine_runs(
                     task="Handle it.",
                     acting_user_id=str(person),
                     delegating_agent_id=str(agent_id),
-                    delegating_run_id=str(source_run),
+                    **(
+                        {"delegating_run_id": str(source_run)}
+                        if trigger == "delegation"
+                        else {"delegating_conversation_id": str(uuid.uuid4())}
+                    ),
                 )
                 assert reply.startswith("Delegated to assignment"), reply
+            elif trigger == "builder":
+                from app.services.builtin_tools import build_agent_builder_tool
+
+                async with db.sessions() as s:
+                    _defs, builder = build_agent_builder_tool(s, str(person), run_id=str(source_run))
+                    reply = await builder.handler("trigger_assignment")(assignment_id=str(assignment_id))
+                    await s.commit()
+                assert "Run ID" in reply, reply
             else:
                 async with db.sessions() as s:
                     await assignment_engine.trigger_assignment(
@@ -457,6 +485,29 @@ async def test_the_engine_keeps_a_run_delegated_by_a_members_run_out_of_the_agen
         monkeypatch, "delegation", runner="admin", assignment_owner="admin", agent_owner="admin"
     )
     assert lane == str(users["admin"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger", ["builder", "chat_delegation"])
+async def test_the_engine_keeps_a_run_started_from_private_work_out_of_the_agent_level_lane(monkeypatch, trigger: str):
+    """The admin owns the company agent and starts one of its assignments
+    from a run kept in a member's lane (the agent builder's
+    ``trigger_assignment``) or from the admin's own conversation
+    (``delegate_to_assignment``): the run stays in the admin's own lane."""
+    users, lane = await _engine_lane(
+        monkeypatch, trigger, runner="admin", assignment_owner="admin", agent_owner="admin"
+    )
+    assert lane == str(users["admin"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_a_run_from_a_flow_started_from_private_work_out_of_the_agent_level_lane(
+    monkeypatch,
+):
+    """A flow run started from a run or conversation that reads a person's
+    lane is marked; the owner's assignment it starts keeps the owner's lane."""
+    users, lane = await _engine_lane(monkeypatch, "flow_private", runner="owner")
+    assert lane == str(users["owner"])
 
 
 @pytest.mark.asyncio

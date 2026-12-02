@@ -159,13 +159,14 @@ def _assignment(*, company: bool, hide_runs: bool | None = None):
         enabled=True,
         user_id=uuid.uuid4(),
         run_as_user_id=None,
+        run_as_all_users=False,
         is_company_managed=company,
         hide_runs=hide_runs,
     )
 
 
 def _agent():
-    return SimpleNamespace(enabled=True, name="Reporter", hide_runs=False)
+    return SimpleNamespace(enabled=True, name="Reporter", hide_runs=False, user_id=uuid.uuid4())
 
 
 async def _created_run(assignment, *, source_company: bool | None, clicker=None):
