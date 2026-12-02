@@ -1128,6 +1128,86 @@ async def test_read_tool_sends_the_current_input_and_shows_the_recorded_values(c
     _assert_no_placeholder_for_a_value(out, answers)
 
 
+def _price_pass(moved: int) -> dict[str, Any]:
+    """A ``jobs.getRun`` answer of a crq-price-recompute run that moved *moved* scenarios (#3429)."""
+    ids = [str(uuid.UUID(int=i + 1)) for i in range(moved)]
+    summary = {
+        "walked": moved + 5,
+        "priced": moved,
+        "unchanged": 5,
+        "moved": ids,
+        "movedCount": moved,
+        "movedAle": [
+            {
+                "riskScenarioId": sid,
+                "aleBefore": 1000 * (i + 1),
+                "aleAfter": 1000 * (i + 1) + 250 * (i + 1),
+                "aleDelta": 250 * (i + 1),
+            }
+            for i, sid in enumerate(ids)
+        ],
+    }
+    return {"id": JOB, "kind": "crq-price-recompute", "currentStep": json.dumps(summary)}
+
+
+def _job_answers(run: dict[str, Any]) -> dict[str, Any]:
+    return {**dict([_fixture("jobs.getJob")]), "jobs.getRun": run}
+
+
+async def test_a_price_pass_step_lists_every_moved_scenario_with_its_ale_delta():
+    run = _price_pass(4)
+    assert len(run["currentStep"]) > 600
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert "Current step: walked 9, priced 4, unchanged 5, movedCount 4" in out
+    assert "Moved scenarios (4, showing 1 to 4;" in out
+    for i in range(4):
+        sid = str(uuid.UUID(int=i + 1))
+        assert out.count(sid) >= 2  # in moved and in its movedAle line
+        assert f"{sid}: {1000 * (i + 1):,} -> {1250 * (i + 1):,} (delta +{250 * (i + 1):,})" in out
+    assert "…" not in out
+    assert "offset=" not in out
+
+
+async def test_a_long_price_pass_step_pages_its_moved_scenarios_by_offset():
+    run = _price_pass(120)
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        first = await _run("get_opencrq_job", job_id=JOB)
+        second = await _run("get_opencrq_job", job_id=JOB, offset=50)
+        third = await _run("get_opencrq_job", job_id=JOB, offset=100)
+    assert "Moved scenarios (120, showing 1 to 50;" in first
+    assert "offset=50" in first
+    assert str(uuid.UUID(int=50)) + ":" in first and str(uuid.UUID(int=51)) + ":" not in first
+    assert "Moved scenarios (120, showing 51 to 100;" in second and "offset=100" in second
+    assert "Moved scenarios (120, showing 101 to 120;" in third
+    assert str(uuid.UUID(int=120)) + ": 120,000 -> 150,000 (delta +30,000)" in third
+    assert "offset=" not in third
+
+
+async def test_a_plain_text_step_under_the_cap_is_shown_whole():
+    text = "Simulating scenario batch " + "x" * 1500 + " end"
+    run = {"id": JOB, "kind": "crq-simulation", "currentStep": text}
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert f"Current step: {text}" in out
+    assert "left out" not in out
+
+
+async def test_a_plain_text_step_over_the_cap_states_what_was_left_out():
+    text = "y" * (opencrq_ops.STEP_TEXT_CAP + 123)
+    run = {"id": JOB, "kind": "crq-simulation", "currentStep": text}
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert "(123 more characters of the step left out)" in out
+
+
+async def test_get_opencrq_job_refuses_a_negative_offset():
+    with _recorded_trpc(opencrq_ops, {}) as calls:
+        out = await _run("get_opencrq_job", job_id=JOB, offset=-1)
+    assert out == "offset must be >= 0."
+    assert calls == []
+
+
 # -- Writes ---------------------------------------------------------------------
 
 
