@@ -1612,17 +1612,17 @@ function buildRecording(layer, sc) {
 
 // The brand card's depth: three layers of the template's series colours around the words, each drifting at its own
 // speed (a slow parallax), the far one large soft tiles, the middle one outlined squares, the near one small bright
-// tiles; then a light crossing the whole card. Laid out of the words' column: never over them.
-function buildBrandLayers(layer, sc, center) {
+// tiles; then a light crossing the whole card. Laid out of *keep* (`cardKeepOut`): never over the words.
+function buildBrandLayers(layer, sc, card, keep) {
   const series = (S.doc.theme.series || []).length ? S.doc.theme.series : [S.doc.theme.accent, S.doc.theme.accent_2];
   const next = seeded(sc.start + 3.17);
   const unit = Math.min(S.W, S.H);
-  const portrait = S.H > S.W;
-  // The words' column, in shares of the frame: nothing is laid inside it.
-  const free = (x, y, w, h) => {
-    const cx = x + w / 2, cy = y + h / 2;
-    if (center) return !(cx > 0.16 && cx < 0.84 && cy > (portrait ? 0.24 : 0.14) && cy < (portrait ? 0.76 : 0.86));
-    return !(cx < 0.66 && cy > 0.12 && cy < 0.88);
+  // A tile at (x, y) in shares of the frame, *side* px, drifting at *speed*: the box it sweeps over the whole
+  // scene (left by its drift, up and down by its sway) stays clear of the card's box.
+  const free = (x, y, side, speed) => {
+    const box = { x: x * S.W - speed * unit * BRAND_DRIFT_X, y: y * S.H - speed * unit * BRAND_DRIFT_Y,
+      w: side + speed * unit * BRAND_DRIFT_X, h: side + 2 * speed * unit * BRAND_DRIFT_Y };
+    return !keep || overlapArea(box, keep) <= 0;
   };
   const depths = [
     { kind: 'tile', count: 16, size: [0.05, 0.11], alpha: [0.18, 0.34], speed: 0.35, delay: 0.0 },
@@ -1631,12 +1631,14 @@ function buildBrandLayers(layer, sc, center) {
   ];
   const layers = [];
   for (const d of depths) {
-    const host = el('div', 'blayer', layer);
+    // Built once the card is laid out, drawn under it as before.
+    const host = el('div', 'blayer');
+    layer.insertBefore(host, card);
     const items = [];
     for (let i = 0, tries = 0; i < d.count && tries < d.count * 30; tries++) {
       const side = lerp(d.size[0], d.size[1], next()) * unit;
       const x = next(), y = next();
-      if (!free(x, y, side / S.W, side / S.H) || x * S.W + side > S.W || y * S.H + side > S.H) continue;
+      if (!free(x, y, side, d.speed) || x * S.W + side > S.W || y * S.H + side > S.H) continue;
       i++;
       const node = el('div', d.kind === 'frame' ? 'bframe' : 'tile', host);
       Object.assign(node.style, { left: x * S.W + 'px', top: y * S.H + 'px', width: side + 'px', height: side + 'px' });
@@ -1645,12 +1647,13 @@ function buildBrandLayers(layer, sc, center) {
     }
     layers.push({ host, items, speed: d.speed });
   }
-  const sweep = el('div', 'bsweep', layer);
+  const sweep = el('div', 'bsweep');
+  layer.insertBefore(sweep, card);
   const length = Math.max(sc.end - sc.start, 0.1);
   return (t) => {
     for (const l of layers) {
       // A slow drift, faster the nearer the layer: the depth the eye reads.
-      const dx = -l.speed * unit * 0.045 * (t / length), dy = l.speed * unit * 0.012 * Math.sin(t * 0.6);
+      const dx = -l.speed * unit * BRAND_DRIFT_X * (t / length), dy = l.speed * unit * BRAND_DRIFT_Y * Math.sin(t * 0.6);
       l.host.style.transform = `translate(${dx}px, ${dy}px)`;
       for (const q of l.items) {
         const e = out3(prog(t, q.delay, 0.7));
@@ -1664,12 +1667,47 @@ function buildBrandLayers(layer, sc, center) {
   };
 }
 
+// How far the brand card's depth layers drift over a scene, in shares of the frame's short side per unit of speed.
+const BRAND_DRIFT_X = 0.045, BRAND_DRIFT_Y = 0.012;
+// When a card's logo starts coming in, in motion time units; its kicker and headline wait for it to be complete.
+const CARD_LOGO_AT = 0.05;
+
+// The box a card draws once laid out - its logo, kicker, headline glyphs, subtitle and products row, whatever its
+// alignment and the frame's shape - grown to *scale* about the card's transform origin, plus a margin: the room
+// the brand card's depth layers keep clear. Null when the card draws nothing.
+function cardKeepOut(card, scale) {
+  const rects = [];
+  for (const child of card.children) {
+    if (child.classList.contains('products')) {
+      // A mark not loaded yet has no width: the row's own box stands for it.
+      const marks = [...child.children].map(img => img.getBoundingClientRect());
+      rects.push(...(marks.every(r => r.width >= 1) ? marks : [child.getBoundingClientRect()]));
+      continue;
+    }
+    if (child.tagName === 'IMG') {
+      // A logo not loaded yet is as wide as it will be but has no height yet: a square box stands for it.
+      const r = child.getBoundingClientRect();
+      rects.push(r.height >= 1 ? r : { left: r.left, top: r.top, right: r.right, bottom: r.top + r.width, width: r.width, height: r.width });
+      continue;
+    }
+    if (!child.textContent.trim()) { rects.push(child.getBoundingClientRect()); continue; }
+    rects.push(...glyphRects(child));
+  }
+  const ink = rects.filter(r => r.width >= 1 && r.height >= 1);
+  if (!ink.length) return null;
+  const c = card.getBoundingClientRect();
+  const ox = c.left + (card.classList.contains('center') ? c.width / 2 : 0), oy = c.top + c.height / 2;
+  const x0 = ox + (Math.min(...ink.map(r => r.left)) - ox) * scale, x1 = ox + (Math.max(...ink.map(r => r.right)) - ox) * scale;
+  const y0 = oy + (Math.min(...ink.map(r => r.top)) - oy) * scale, y1 = oy + (Math.max(...ink.map(r => r.bottom)) - oy) * scale;
+  const pad = Math.min(S.W, S.H) * 0.025;
+  return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+}
+
 function buildCard(layer, sc) {
   const center = sc.type === 'outro' || sc.align !== 'left';
   const update = buildBackground(layer, sc.style === 'minimal' ? 'solid' : S.doc.theme.background_style, sc.start,
     center ? 'center' : 'start');
   const brandCard = sc.style === 'brand';
-  const layers = brandCard ? buildBrandLayers(layer, sc, center) : null;
   const card = el('div', 'card' + (center ? ' center' : ''), layer);
   const marginX = S.W * (center ? 0.1 : 0.09);
   Object.assign(card.style, { left: marginX + 'px', right: marginX + 'px' });
@@ -1711,24 +1749,30 @@ function buildCard(layer, sc) {
   if (sc.url) { url = el('div', 'ctaurl', card); url.textContent = sc.url; }
   const overlays = buildOverlays(layer, sc.overlays);
   const fit = frameText(card, sc, overlays, S.H * 0.12, center);
+  // The brand card's depth, laid out of what the card draws once it stands (its logo, headline and products row,
+  // whatever its alignment and the frame's shape), at the largest its drift grows it: never behind the words.
+  const layers = brandCard ? buildBrandLayers(layer, sc, card, cardKeepOut(card, fit * (1 + cm.drift))) : null;
   // The parts the title comes in by - its words, letters or lines (laid out by now) - one after the other.
   const parts = titleParts(title, words, ti.split);
-  const after = 0.3 * T + parts.length * ti.stagger;
   const logoSeconds = (cm.logo === 'mask' ? 0.9 : 0.6) * T;
+  // The logo first: the kicker and the headline start once its reveal is complete, never beside it.
+  const lead = logo ? CARD_LOGO_AT * T + logoSeconds : 0;
+  const kickerAt = logo ? lead : 0.12 * T, titleAt = logo ? lead + 0.1 * T : 0.22 * T;
+  const after = titleAt + 0.08 * T + parts.length * ti.stagger;
   const grads = [...title.querySelectorAll('.grad')];
   const draw = (t) => {
     update(t);
     if (layers) layers(t);
     const life = clamp(t / Math.max(sc.end - sc.start, 0.1), 0, 1);
     card.style.transform = `scale(${fit * (1 + cm.drift * life)})`;
-    if (logo) drawLogo(logo, cm.logo, prog(t, 0.05 * T, logoSeconds), E, P);
+    if (logo) drawLogo(logo, cm.logo, prog(t, CARD_LOGO_AT * T, logoSeconds), E, P);
     if (kicker) {
-      const p = E(prog(t, 0.12 * T, 0.55 * T));
+      const p = E(prog(t, kickerAt, 0.55 * T));
       kicker.style.opacity = String(p);
       if (cm.kicker !== 'fade') kicker.style.transform = `translateY(${(1 - p) * 18}px)`;
       if (cm.kicker === 'track') kicker.style.letterSpacing = (0.32 - 0.1 * p) + 'em';
     }
-    parts.forEach((nodes, i) => drawTitlePart(nodes, prog(t, 0.22 * T + i * ti.stagger, ti.duration), ti, E, P));
+    parts.forEach((nodes, i) => drawTitlePart(nodes, prog(t, titleAt + i * ti.stagger, ti.duration), ti, E, P));
     if (sub) { const p = E(prog(t, after + 0.15 * T, 0.6 * T)); sub.style.opacity = String(p); sub.style.transform = `translateY(${(1 - p) * 20}px)`; }
     if (rule) rule.style.transform = `scaleX(${E(prog(t, after, 0.8 * T))})`;
     if (cta) {
@@ -1748,8 +1792,8 @@ function buildCard(layer, sc) {
   // When the last block is fully in: the check measures what is left to read it.
   draw.info = {
     fit,
-    reveal_end: Math.max(logo ? 0.05 * T + logoSeconds : 0, kicker ? 0.67 * T : 0,
-      0.22 * T + ti.duration + Math.max(parts.length - 1, 0) * ti.stagger,
+    reveal_end: Math.max(lead, kicker ? kickerAt + 0.55 * T : 0,
+      titleAt + ti.duration + Math.max(parts.length - 1, 0) * ti.stagger,
       sub ? after + 0.75 * T : 0, rule ? after + 0.8 * T : 0, cta ? after + 0.95 * T : 0, url ? after + 1.1 * T : 0,
       products.length ? after + (0.85 + (products.length - 1) * PRODUCT_STAGGER) * T : 0),
   };
@@ -2532,6 +2576,26 @@ function drawParticles(it, t) {
   ctx.globalAlpha = 1;
 }
 
+// A light at *x* % of an accent word (`.hl`, drawn in the accent colour) crossing it while *on*: painted through
+// its glyphs, or through each letter's of a word cut into letters, the band placed on the whole word.
+function sweepAccent(word, on, x, strength) {
+  const leaves = word.children.length ? [...word.children] : [word];
+  const width = Math.max(word.offsetWidth, 1);
+  for (const leaf of leaves) {
+    if (!on) {
+      leaf.style.backgroundImage = ''; leaf.style.color = ''; leaf.style.webkitBackgroundClip = ''; leaf.style.backgroundClip = '';
+      leaf.style.backgroundSize = ''; leaf.style.backgroundPosition = '';
+      continue;
+    }
+    const offset = leaf === word ? 0 : leaf.offsetLeft - word.offsetLeft;
+    leaf.style.color = 'transparent';
+    leaf.style.webkitBackgroundClip = 'text'; leaf.style.backgroundClip = 'text';
+    leaf.style.backgroundImage = `linear-gradient(100deg, var(--accent) 0%, var(--accent) ${x - 14}%, rgba(255,255,255,${strength}) ${x}%, var(--accent) ${x + 14}%, var(--accent) 100%)`;
+    leaf.style.backgroundSize = `${width}px 100%`;
+    leaf.style.backgroundPosition = `${-offset}px 0`;
+  }
+}
+
 // A light crossing a text or a picture, *u* seconds into its loop.
 function shimmerAt(it, u) {
   const loop = it.e.loop, cross = Math.min(1.2, loop.period * 0.4);
@@ -2545,6 +2609,8 @@ function shimmerAt(it, u) {
   }
   if (!it.textSpan) return;
   for (const g of it.textSpan.querySelectorAll('.grad')) sweepGradient(g, on ? local : -1);
+  // An accent word draws its own colour, over the span's: the light crosses it too.
+  for (const w of it.textSpan.querySelectorAll('.hl')) sweepAccent(w, on, x, strength);
   const color = COLOR_VARS[it.e.text.color] || 'var(--fg)';
   const span = it.textSpan;
   if (!on || it.e.text.color === 'gradient') {

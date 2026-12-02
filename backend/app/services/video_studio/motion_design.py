@@ -471,10 +471,15 @@ def _title_end(tokens: dict, at: float, text: str) -> float:
     return at + tokens["title"]["duration"] + (_title_parts(tokens, text) - 1) * tokens["title"]["stagger"]
 
 
+def _logo_seconds(tokens: dict) -> float:
+    """How long a logo takes to come in: longer drawn by a mask."""
+    return (0.9 if tokens["card"]["logo"] == "mask" else 0.6) * tokens["time"]
+
+
 def _logo_enter(tokens: dict, at: float) -> dict:
     mode = tokens["card"]["logo"]
     preset = {"rise": "rise", "fade": "fade", "scale": "pop", "mask": "mask_right"}.get(mode, "rise")
-    return _enter(preset, at, duration=0.6 * tokens["time"] if mode != "mask" else 0.9 * tokens["time"])
+    return _enter(preset, at, duration=_logo_seconds(tokens))
 
 
 def _kicker_enter(tokens: dict, at: float) -> dict:
@@ -514,19 +519,31 @@ def _camera(tokens: dict, length: float) -> dict | None:
 
 
 def _texts_block(
-    scene: MotionScene, tokens: dict, frame: Frame, *, x: float, anchor: str, top: float, title_size: float
+    scene: MotionScene,
+    tokens: dict,
+    frame: Frame,
+    *,
+    x: float,
+    anchor: str,
+    top: float,
+    title_size: float,
+    lead: float | None = None,
 ) -> tuple[list[dict], float]:
-    """Kicker, title and subtitle stacked from *top*, each under the one before; the elements and when the title is in."""
+    """Kicker, title and subtitle stacked from *top*, each under the one before; the elements and when the title is in.
+
+    *lead*: when a logo comes in first, the second its reveal is complete; the kicker and the title start then.
+    """
     t = tokens["time"]
+    kicker_at, title_at = (0.12 * t, 0.22 * t) if lead is None else (lead, lead + 0.1 * t)
     out: list[dict] = []
     above: str | None = None
     if scene.kicker:
         out.append(
             {"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": x, "y": top, "anchor": anchor,
-             "size": round(24 * frame.small_scale, 1), "enter": _kicker_enter(tokens, 0.12 * t)}
+             "size": round(24 * frame.small_scale, 1), "enter": _kicker_enter(tokens, round(kicker_at, 4))}
         )
         above = "kicker"
-    title_at = 0.22 * t
+    title_at = round(title_at, 4)
     title_end = title_at
     if scene.title:
         out.append(
@@ -609,9 +626,10 @@ def _kinetic_title(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, 
         out.append({"id": "logo", "kind": "image", "asset": "logo", "x": x, "y": 0.12 if frame.portrait else 0.14,
                     "anchor": anchor, "width": width, "height": round(frame.square(0.11)[1], 4),
                     "enter": _logo_enter(tokens, 0.05 * t)})
+    # The logo first: the kicker and the title start once its reveal is complete.
     texts, title_end = _texts_block(scene, tokens, frame, x=x, anchor=anchor,
                                     top=(0.34 if branded else 0.32) if not scene.kicker else (0.31 if branded else 0.28),
-                                    title_size=132)
+                                    title_size=132, lead=0.05 * t + _logo_seconds(tokens) if branded else None)
     out.extend(texts)
     if tokens["card"]["rule"] == "draw" and not center:
         out.append({"id": "rule", "kind": "shape", "shape": "line", "stroke": "gradient", "stroke_width": 4.0,
@@ -656,6 +674,10 @@ def _logo_reveal(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, le
                     "size": round(40 * frame.small_scale, 1), "max_width": 0.8, "split": tokens["title"]["split"],
                     "enter": _enter("rise", tagline_at, duration=tokens["title"]["duration"],
                                     stagger=round(tokens["title"]["stagger"] * 0.7, 4))})
+        # The brand's opening sweeps its tagline's accent word, as the cards do, whatever the personality.
+        if tokens["card"]["accent"] == "sweep" or has_logo:
+            tagline_end = _title_end(tokens, tagline_at, tagline)
+            out[-1]["loop"] = {"preset": "shimmer", "period": 3.6, "amount": 0.6, "at": round(tagline_end + 0.2 * t, 4)}
     if scene.kicker:
         out.append({"id": "kicker", "kind": "text", "role": "kicker", "text": scene.kicker, "x": 0.5, "y": 0.16,
                     "anchor": "top", "enter": _kicker_enter(tokens, 0.2 * t)})
