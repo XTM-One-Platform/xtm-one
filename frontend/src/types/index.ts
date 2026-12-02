@@ -8171,7 +8171,7 @@ export interface PlatformObjectListResponse {
 // --- Datasets ---
 
 /** A GitHub import's provenance (#3420): what was read, at which commit, by which script. */
-export interface DatasetImportSource {
+interface DatasetImportSource {
   kind: "github";
   repository: string;
   ref: string;

@@ -27,7 +27,7 @@ from app.models.evaluation import Evaluation
 from app.models.group import Group
 from app.models.user import User
 from app.services.evaluation import github_dataset_import as gh
-from app.services.web_fetch import FetchedBytes
+from app.services.web_fetch import FetchedBytes, FetchResult
 
 COMMIT = "a" * 40
 REPO = gh.Repository("Mhackiori", "STIXnet")
@@ -113,7 +113,19 @@ def github(monkeypatch):
             raise ValueError("Response too large")
         return FetchedBytes(url=url, content=body, content_type="application/json", status_code=200)
 
+    async def fake_stream(url, *, max_bytes, **_kwargs):
+        """A raw file streamed under a cap: its start, and whether there was more."""
+        answer = answers.get(url, 404)
+        if isinstance(answer, int):
+            raise _response(url, answer)
+        body = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+        return FetchResult(
+            url=url, title=None, text="", content_type="text/plain", status_code=200, char_count=0,
+            body=body[:max_bytes], headers={"content-length": str(len(body))}, body_capped=len(body) > max_bytes,
+        )
+
     monkeypatch.setattr("app.services.web_fetch.fetch_url_bytes", fake_fetch)
+    monkeypatch.setattr("app.services.web_fetch.fetch_and_extract", fake_stream)
     return answers
 
 
@@ -204,6 +216,27 @@ def test_a_preview_tells_text_from_binary():
         "path": "a.txt", "size": 5, "binary": False, "content": "hello", "truncated": False,
     }
     assert gh.file_preview("a.bin", b"\x00\x01", 2)["binary"] is True
+    assert gh.file_preview("a.txt", b"hel", None, truncated=True)["truncated"] is True
+
+
+async def test_a_file_larger_than_the_preview_shows_its_start(github):
+    raw = f"{gh.GITHUB_RAW}/Mhackiori/STIXnet/{COMMIT}/big.json"
+    github[raw] = b"x" * (gh.PREVIEW_BYTES * 3)
+
+    preview = await datasets_api.github_file(repository="Mhackiori/STIXnet", commit=COMMIT, path="big.json", _user=None)
+
+    assert preview["content"] == "x" * gh.PREVIEW_BYTES
+    assert (preview["size"], preview["truncated"], preview["binary"]) == (gh.PREVIEW_BYTES * 3, True, False)
+
+
+async def test_files_over_the_source_budget_are_refused_as_too_large(github, monkeypatch):
+    monkeypatch.setattr(gh, "MAX_SOURCE_BYTES", 10)
+    github[f"{gh.GITHUB_RAW}/Mhackiori/STIXnet/{COMMIT}/a"] = b"0123456789abc"
+
+    with pytest.raises(gh.GitHubImportError) as too_large:
+        await gh.read_files(REPO, COMMIT, ["a"])
+
+    assert too_large.value.status_code == 413
 
 
 # --- package -------------------------------------------------------------------

@@ -262,12 +262,36 @@ def _raw_url(repository: Repository, commit: str, path: str) -> str:
     return f"{GITHUB_RAW}/{quote(repository.owner)}/{quote(repository.name)}/{commit}/{quote(clean)}"
 
 
-async def read_file(repository: Repository, commit: str, path: str, *, max_bytes: int) -> bytes:
-    return await _get(_raw_url(repository, commit, path), max_bytes=max_bytes, what=f"file {path!r}")
+@dataclass(frozen=True)
+class FileStart:
+    """At most the first ``max_bytes`` of a repository file."""
+
+    content: bytes
+    #: Reading stopped at ``max_bytes``: the file is longer.
+    capped: bool
+    #: The file's size, when GitHub declared it.
+    size: int | None
 
 
-def file_preview(path: str, data: bytes, size: int) -> dict[str, Any]:
-    """What a person reads of a file: its start as text, or that it is binary."""
+async def read_file(repository: Repository, commit: str, path: str, *, max_bytes: int) -> FileStart:
+    """The file's first *max_bytes* bytes, streamed: a longer file is cut, never refused."""
+    from app.services.web_fetch import fetch_and_extract
+
+    url = _raw_url(repository, commit, path)
+    try:
+        fetched = await fetch_and_extract(url, max_bytes=max_bytes, use_trafilatura=False)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise _source_error(exc, f"file {path!r}") from exc
+    declared = fetched.headers.get("content-length", "")
+    size = int(declared) if declared.isdigit() else None
+    if size is None and not fetched.body_capped:
+        size = len(fetched.body)
+    return FileStart(content=fetched.body, capped=fetched.body_capped, size=size)
+
+
+def file_preview(path: str, data: bytes, size: int | None, *, truncated: bool = False) -> dict[str, Any]:
+    """What a person reads of a file: its start as text, or that it is binary. *size* is
+    ``None`` when unknown; *truncated* says *data* is only the file's start."""
     head = data[:PREVIEW_BYTES]
     binary = b"\x00" in head[:8192]
     text = None
@@ -278,7 +302,8 @@ def file_preview(path: str, data: bytes, size: int) -> dict[str, Any]:
             # A cut multi-byte character at the edge is still text.
             text = head[: exc.start].decode("utf-8") if exc.start >= len(head) - 3 else None
             binary = text is None
-    return {"path": path, "size": size, "binary": binary, "content": text, "truncated": size > len(head)}
+    truncated = truncated or len(data) > len(head) or (size is not None and size > len(head))
+    return {"path": path, "size": size, "binary": binary, "content": text, "truncated": truncated}
 
 
 async def read_files(repository: Repository, commit: str, paths: Sequence[str]) -> dict[str, bytes]:
@@ -296,13 +321,13 @@ async def read_files(repository: Repository, commit: str, paths: Sequence[str]) 
 
     async def one(path: str) -> bytes:
         async with gate:
-            data = await read_file(repository, commit, path, max_bytes=max(1, budget["left"]))
-            budget["left"] -= len(data)
-            if budget["left"] < 0:
+            start = await read_file(repository, commit, path, max_bytes=max(1, budget["left"]))
+            budget["left"] -= len(start.content)
+            if start.capped or budget["left"] < 0:
                 raise GitHubImportError(
                     f"The chosen files exceed {MAX_SOURCE_BYTES // 2**20} MB in all: choose fewer.", 413
                 )
-            return data
+            return start.content
 
     contents = await asyncio.gather(*(one(path) for path in unique))
     return dict(zip(unique, contents, strict=True))

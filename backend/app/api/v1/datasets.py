@@ -586,12 +586,10 @@ async def github_file(
     """The start of one repository file at *commit*, as text (or that it is binary)."""
     try:
         repo = github_import.parse_repository(repository)
-        data = await github_import.read_file(repo, commit, path, max_bytes=github_import.PREVIEW_BYTES + 1)
+        start = await github_import.read_file(repo, commit, path, max_bytes=github_import.PREVIEW_BYTES)
     except github_import.GitHubImportError as exc:
-        if exc.status_code != 413:
-            raise _github_refusal(exc) from None
-        data = b""
-    return github_import.file_preview(path, data[: github_import.PREVIEW_BYTES], len(data))
+        raise _github_refusal(exc) from None
+    return github_import.file_preview(path, start.content, start.size, truncated=start.capped)
 
 
 # ---------------------------------------------------------------------------
