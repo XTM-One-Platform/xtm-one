@@ -8170,6 +8170,18 @@ export interface PlatformObjectListResponse {
 
 // --- Datasets ---
 
+/** A GitHub import's provenance (#3420): what was read, at which commit, by which script. */
+export interface DatasetImportSource {
+  kind: "github";
+  repository: string;
+  ref: string;
+  commit: string;
+  paths: string[];
+  /** The SPDX id GitHub detected; `null` when the repository states no license. */
+  license: string | null;
+  script: string;
+}
+
 export interface Dataset {
   id: string;
   user_id: string | null;
@@ -8192,6 +8204,8 @@ export interface Dataset {
   family_conflicts?: { evaluation_id: string; evaluation_name: string; message: string }[] | null;
   content_hash: string | null;
   current_version: number;
+  /** Where an imported dataset came from; `null` for any other dataset. */
+  import_source?: DatasetImportSource | null;
   is_company_managed: boolean;
   is_read_only: boolean;
   shared_group_ids: string[] | null;
