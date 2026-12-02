@@ -438,8 +438,44 @@ async def _purge_failed(db: AsyncSession, now: datetime, batch: int) -> tuple[in
     return purged, files
 
 
+def unplaced_recordings(owner_id: uuid.UUID | None, older_than: datetime):
+    """SQL: the ready recordings no video places, not kept, made and last used before *older_than*, oldest first;
+    *owner_id* narrows them to one person's (``None``: everyone's, the sweep)."""
+    query = select(VideoTake).where(
+        VideoTake.status == JOB_READY,
+        VideoTake.keep.is_(False),
+        VideoTake.created_at < older_than,
+        or_(VideoTake.last_used_at.is_(None), VideoTake.last_used_at < older_than),
+        ~named_by_a_video(VideoTake, "take"),
+    )
+    if owner_id is not None:
+        query = query.where(VideoTake.user_id == owner_id)
+    return query.order_by(VideoTake.created_at, VideoTake.id)
+
+
+async def _purge_unplaced(db: AsyncSession, now: datetime, batch: int) -> tuple[int, list]:
+    """Delete the recordings no video places past ``video_studio_unplaced_recording_hours``: ``(count, files)``.
+
+    The takes an agent rejected while it iterated on a scene: row and files go,
+    as a deletion from the library does. A recording a repair is made from, or
+    one a video names by the time it is read, stays.
+    """
+    hours = settings.video_studio_unplaced_recording_hours
+    if hours <= 0:
+        return 0, []
+    from app.services.video_studio import library
+
+    rows = (await db.execute(unplaced_recordings(None, now - timedelta(hours=hours)).limit(batch))).scalars().all()
+    if not rows:
+        return 0, []
+    repairing = await repaired_now(db)
+    doomed = [row for row in rows if str(row.id) not in repairing and not await _referenced(db, row.id, "take")]
+    return len(doomed), await library.remove_media(db, [("take", row) for row in doomed])
+
+
 async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = SWEEP_BATCH) -> dict[str, int]:
-    """Purge failed media, expire the media past retention; ``{"purged", "expired", "in_use"}``. Commits.
+    """Purge failed media and unplaced recordings, expire the media past retention;
+    ``{"purged", "unplaced", "expired", "in_use"}``. Commits.
 
     ``in_use`` counts the media past their period that a video still uses:
     stamped now, never expired.
@@ -451,7 +487,9 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = S
     now = now or _now()
     await index_stale_refs(db, batch)
     purged, files = await _purge_failed(db, now, batch)
-    counts = {"purged": purged, "expired": 0, "in_use": 0}
+    unplaced, unplaced_files = await _purge_unplaced(db, now, batch)
+    files.extend(unplaced_files)
+    counts = {"purged": purged, "unplaced": unplaced, "expired": 0, "in_use": 0}
     if used_days <= 0 and unused_days <= 0:
         await db.commit()
         if files:

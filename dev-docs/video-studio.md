@@ -3477,6 +3477,17 @@ not prompted):
   `get_video_recording(recording_id, video_id)` adds each step's
   `on_screen_from` / `on_screen_to` in each scene of that video placing the
   recording. A spec without cues plans exactly as before.
+- **Narration-paced recording (issue #3390).** `record_browser_demo` takes
+  the scene's `narration_cues` (`[{text, at_step}]`, `TakeScript.narration_cues`,
+  one cue per step, in step order) and `narration_speed`. Before a cue's step
+  plays, the take holds until the cue before it is said
+  (`narration_cues.CuePacer`: each cue's paced length,
+  `timeline.estimate_narration_seconds`, from the moment its step showed), and
+  at its end until the last cue is said. The hold is logged on the step's
+  event as `cue_hold` `[start, end]`; `timeline._event_active_windows` keeps
+  it as footage, never an idle pause compressed or cut. Both arguments are
+  kept with the take's script (`take_script.RECORDING_PARAMS`), so a
+  re-record keeps the pacing.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or
@@ -9829,7 +9840,13 @@ stopped or `VIDEO_STUDIO_UNUSED_MEDIA_RETENTION_DAYS` after it was made when no
 save ever named it; `keep` exempts one. `last_used_at` is when to look, not
 the verdict: `save_spec` stamps the spec it stores and the one it replaces, a
 successful render the spec it drew, `DELETE /projects/{id}` the video's last
-spec. The hourly cleanup loop runs the sweep (bounded batches); before
+spec. A ready recording no save names and not kept is deleted, row and files,
+`VIDEO_STUDIO_UNPLACED_RECORDING_HOURS` (24) after it was made
+(`_purge_unplaced`, `unplaced` in the counts): the takes an agent rejected.
+`recording_cleanup.py` is `delete_video_recordings`: the caller's recordings by
+id or `select: unplaced` older than `older_than_hours`, `dry_run`, refusing by id
+a take a video places, one still recording and one a repair is made from;
+audited. The hourly cleanup loop runs the sweep (bounded batches); before
 deleting, it checks that no video needs the asset (`_referenced`, the media
 reference index below, every video, the person's or not) and stamps one a
 video uses instead (`in_use` in its counts). `GET /assets` answers `in_use` / `expires_at: null` for an asset
