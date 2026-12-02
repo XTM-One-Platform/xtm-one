@@ -1141,11 +1141,13 @@ async fn restore_last_session(browser: &Browser) -> Result<()> {
         .background(true)
         .build()
         .map_err(|e| anyhow!("building the settings tab: {e}"))?;
-    let page = browser
-        .new_page(params)
+    // One bound for all of it: it runs under the state lock, while launching.
+    let deadline = Instant::now() + SETTING_TIMEOUT;
+    let page = tokio::time::timeout_at(deadline, browser.new_page(params))
         .await
+        .map_err(|_| anyhow!("its settings tab did not open"))?
         .context("opening a tab for the browser's settings")?;
-    let set = tokio::time::timeout(SETTING_TIMEOUT, async {
+    let set = tokio::time::timeout_at(deadline, async {
         // Navigated without waiting for its load: Edge redirects it to
         // edge://settings, a load the client would wait for in vain.
         page.execute(NavigateParams::new("chrome://settings/onStartup"))
@@ -1164,7 +1166,7 @@ async fn restore_last_session(browser: &Browser) -> Result<()> {
     })
     .await
     .unwrap_or_else(|_| Err(anyhow!("its settings page did not answer")));
-    let _ = page.close().await;
+    let _ = tokio::time::timeout(TAB_CHECK_TIMEOUT, page.close()).await;
     set
 }
 
