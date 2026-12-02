@@ -87,6 +87,8 @@ interface Compositor {
   setPlaying(playing: boolean): void;
   /** Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded. */
   holds?(t: number, ahead: number): boolean;
+  /** Playing: the output time the picture on screen shows, read off its video; null where none plays. */
+  clock?(): number | null;
   setMuted(muted: boolean): void;
   /** The transport's speed: the page's videos play at their time map's rate times it. */
   setRate?(rate: number): void;
@@ -403,6 +405,14 @@ export function PreviewStage({
       if (!running) {
         frame = requestAnimationFrame(tick);
         return;
+      }
+      // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
+      // decodes slower than the wall clock takes the sound and the subtitles with it. A card, a still or a seek
+      // under way reads no time: the wall clock carries on from where the picture was.
+      const shown = compositor.clock?.() ?? null;
+      if (shown !== null) {
+        from = shown;
+        startedAt = now;
       }
       let t = at(now);
       const end = total();
