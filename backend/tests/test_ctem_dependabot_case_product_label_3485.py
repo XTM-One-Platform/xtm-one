@@ -217,7 +217,7 @@ async def test_the_agent_case_read_serves_the_signal_version_with_no_inventory_r
     async def _places(_db: object, _ids: object) -> dict[str, Any]:
         return {}
 
-    async def _decisions(_case_id: str, *, user_id: str, state: str | None = None) -> list[dict[str, Any]]:
+    async def _decisions(_case_id: str, *, user_id: str, **_: object) -> list[dict[str, Any]]:
         return []
 
     async def _scopes(_db: object, _case: object, _rendered: object) -> None:
