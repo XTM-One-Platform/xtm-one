@@ -6,8 +6,7 @@ on:
       image:
         description: >-
           Image to scan. Either a Docker-Hub-published reference
-          (e.g. docker.io/xtmone/sandbox-python:0.9, the form of the app
-          default, or xtmone/sandbox-python:0.9), pulled directly, or a local-only
+          (e.g. docker.io/xtmone/sandbox-python:0.9), pulled directly, or a local-only
           image from backend/sandbox/sandbox-images.json with any tag (e.g.
           sandbox-python-network:scan), which is built first since it has no
           registry copy.
@@ -30,7 +29,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Build image (local-only tags)
-        if: ${{ !startsWith(inputs.image, 'xtmone/') && !startsWith(inputs.image, 'docker.io/xtmone/') }}
+        if: ${{ !startsWith(inputs.image, 'docker.io/xtmone/') }}
         working-directory: backend/sandbox
         env:
           IMAGE: ${{ inputs.image }}
@@ -40,7 +39,7 @@ jobs:
         run: ./build-image.sh "$IMAGE"
 
       - name: Pull image (Docker-Hub-published tags)
-        if: ${{ startsWith(inputs.image, 'xtmone/') || startsWith(inputs.image, 'docker.io/xtmone/') }}
+        if: ${{ startsWith(inputs.image, 'docker.io/xtmone/') }}
         env:
           IMAGE: ${{ inputs.image }}
         run: docker pull "$IMAGE"
