@@ -42,13 +42,19 @@ Categories:
   the regular expiry.
 - ``figure_stills``: the editor's figure stills (objects only, drawn again on
   the next preview that misses one; their size is not listed by the store).
+
+A purge larger than one page (:func:`runs_in_background`) outlives a tool
+call: :func:`start` queues it as a durable orchestration execution (adapter
+:data:`ADAPTER`, run by a worker) under a run id, one per installation at a
+time (:data:`_ACTIVE`), and keeps its progress and tally per category in
+Redis for :data:`KEEP` (:func:`read`) (#3406).
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -65,6 +71,16 @@ BATCH = 500
 #: Default and most items one call purges per category; a call that stops there says ``more``.
 DEFAULT_LIMIT = 5_000
 MOST_LIMIT = 50_000
+#: The largest purge a tool call runs itself: one category, at most this many items.
+SYNC_LIMIT = 1_000
+#: How long a background run's figures are kept after it ends.
+KEEP = timedelta(days=1)
+#: The orchestration adapter that runs a background purge (``orchestration_adapters/storage_purge.py``).
+ADAPTER = "storage_purge"
+_KEY = "storage_purge:{}"
+#: The run id of the background purge running now; expires on its own if a worker dies without the dead letter.
+_ACTIVE = "storage_purge:active"
+_ACTIVE_FOR = timedelta(hours=6)
 
 
 def cutoff(older_than_days: float, *, now: datetime | None = None) -> datetime:
@@ -239,11 +255,13 @@ async def purge(
     categories: Iterable[str] | None = None,
     limit: int = DEFAULT_LIMIT,
     now: datetime | None = None,
+    on_category: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Purge (or, *dry_run*, count) what each category holds older than *older_than_days*; the tally per category.
 
     Each category is at most *limit* items a call (``more`` says another call
-    finds the rest). Commits each batch it deletes.
+    finds the rest). Commits each batch it deletes. *on_category* is awaited
+    with each category's tally as it ends (the progress of a background run).
     """
     moment = now or datetime.now(UTC)
     before = cutoff(older_than_days, now=moment)
@@ -265,8 +283,180 @@ async def purge(
         else:
             tally = await _figure_stills(before, dry_run=dry_run, limit=most)
         report["categories"][name] = tally
+        if on_category is not None:
+            await on_category(name, tally)
     tallies = report["categories"].values()
     report["total_bytes"] = sum(int(t.get("bytes") or 0) for t in tallies)
     report["more"] = any(t.get("more") for t in tallies)
     logger.info("Storage purge (%s): %s", "dry run" if dry_run else "applied", report)
     return report
+
+
+# ── A background run, under a run id (#3406) ──────────────────────────────
+
+
+def runs_in_background(categories: Iterable[str] | None, limit: int) -> bool:
+    """Whether a purge of *categories* at *limit* is larger than one tool call: several categories or a big page."""
+    wanted = [name for name in (categories or CATEGORIES) if name in CATEGORIES]
+    return len(wanted) > 1 or int(limit) > SYNC_LIMIT
+
+
+async def _store(run_id: str, body: dict[str, Any]) -> None:
+    import json
+
+    from app.core.redis import redis_client
+
+    await (await redis_client()).set(_KEY.format(run_id), json.dumps(body, default=str), ex=int(KEEP.total_seconds()))
+
+
+async def read(run_id: str) -> dict[str, Any] | None:
+    """The background purge *run_id* names: ``running`` with the categories done so far, ``done``, ``failed``; ``None`` when unknown or gone."""
+    import json
+
+    from app.core.redis import redis_client
+
+    raw = await (await redis_client()).get(_KEY.format(run_id))
+    return json.loads(raw) if raw else None
+
+
+async def _release(run_id: str) -> None:
+    """Free the one-at-a-time slot if *run_id* still holds it."""
+    from app.core.redis import redis_client
+
+    client = await redis_client()
+    if await client.get(_ACTIVE) == run_id:
+        await client.delete(_ACTIVE)
+
+
+async def start(
+    *,
+    user_id: str,
+    older_than_days: float,
+    dry_run: bool,
+    categories: Iterable[str] | None,
+    limit: int,
+) -> dict[str, Any]:
+    """Queue a purge as an orchestration execution; answers its run id, or the run already going (``busy``)."""
+    from app.core.database import async_session
+    from app.core.redis import redis_client
+    from app.services.orchestration_engine import create_execution, notify_orchestration_wake
+
+    run_id = uuid.uuid4().hex
+    client = await redis_client()
+    if not await client.set(_ACTIVE, run_id, nx=True, ex=int(_ACTIVE_FOR.total_seconds())):
+        going = await client.get(_ACTIVE)
+        return {
+            "status": "busy",
+            "run_id": going,
+            "error": "a storage purge is already running: read it with its run_id",
+        }
+    wanted = [name for name in (categories or CATEGORIES) if name in CATEGORIES]
+    started = datetime.now(UTC).isoformat()
+    body = {
+        "run_id": run_id,
+        "status": "running",
+        "started_at": started,
+        "dry_run": dry_run,
+        "older_than_days": older_than_days,
+        "categories_pending": wanted,
+        "categories": {},
+    }
+    payload = {
+        "run_id": run_id,
+        "user_id": user_id,
+        "older_than_days": older_than_days,
+        "dry_run": dry_run,
+        "categories": wanted,
+        "limit": int(limit),
+        "started_at": started,
+    }
+    try:
+        await _store(run_id, body)
+        async with async_session() as db:
+            await create_execution(db, adapter=ADAPTER, payload=payload, max_attempts=1)
+            await db.commit()
+    except Exception:
+        await _release(run_id)
+        raise
+    await notify_orchestration_wake()
+    return body
+
+
+async def run(payload: dict[str, Any]) -> bool:
+    """Run the purge an execution carries, writing each category's tally as it ends; ``True`` when done."""
+    from app.core.database import async_session
+    from app.core.utils import format_exception_message, safe_uuid
+    from app.models.user import User
+    from app.services.audit import log_audit
+
+    run_id = str(payload["run_id"])
+    dry_run = payload.get("dry_run", True) is not False
+    older_than_days = float(payload.get("older_than_days") or 0)
+    wanted = list(payload.get("categories") or CATEGORIES)
+    body: dict[str, Any] = {
+        "run_id": run_id,
+        "status": "running",
+        "started_at": payload.get("started_at"),
+        "dry_run": dry_run,
+        "older_than_days": older_than_days,
+        "categories_pending": list(wanted),
+        "categories": {},
+    }
+
+    async def progress(name: str, tally: dict[str, Any]) -> None:
+        body["categories"][name] = tally
+        body["categories_pending"] = [c for c in wanted if c not in body["categories"]]
+        await _store(run_id, body)
+
+    try:
+        async with async_session() as db:
+            report = await purge(
+                db,
+                older_than_days=older_than_days,
+                dry_run=dry_run,
+                categories=wanted,
+                limit=int(payload.get("limit") or DEFAULT_LIMIT),
+                on_category=progress,
+            )
+            user_id = safe_uuid(str(payload.get("user_id") or ""))
+            user = await db.get(User, user_id) if user_id is not None else None
+            if not dry_run and user is not None:
+                await log_audit(
+                    db,
+                    user=user,
+                    action="delete",
+                    entity_type="platform_storage",
+                    entity_name="Platform storage",
+                    summary=f"Purged working storage older than {older_than_days:g} days from an agent (background)",
+                    details={"via": "purge_platform_storage", "run_id": run_id, **report},
+                )
+                await db.commit()
+        await _store(
+            run_id,
+            {**body, **report, "status": "done", "categories_pending": [], "ended_at": datetime.now(UTC).isoformat()},
+        )
+    except Exception as exc:
+        logger.error("Storage purge %s failed: %s", run_id, format_exception_message(exc), exc_info=True)
+        await fail(payload, format_exception_message(exc), partial=body["categories"])
+        return False
+    finally:
+        await _release(run_id)
+    return True
+
+
+async def fail(payload: dict[str, Any], error: str, *, partial: dict[str, Any] | None = None) -> None:
+    """Mark the purge an execution carries ``failed``, keeping the categories it finished (deleted stays deleted)."""
+    run_id = str(payload["run_id"])
+    known = await read(run_id) or {}
+    await _store(
+        run_id,
+        {
+            "run_id": run_id,
+            "status": "failed",
+            "started_at": payload.get("started_at"),
+            "dry_run": payload.get("dry_run", True) is not False,
+            "categories": partial if partial is not None else known.get("categories") or {},
+            "error": error,
+        },
+    )
+    await _release(run_id)
