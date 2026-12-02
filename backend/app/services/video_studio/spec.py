@@ -2883,8 +2883,45 @@ class DismissedFinding(_Strict):
     signature: str | None = Field(None, max_length=64)
 
 
+#: The most forbidden contents a video lists (``quality.forbid``).
+MAX_FORBIDDEN_CONTENTS = 20
+
+
+class ForbiddenContent(_Strict):
+    """A content the author removed and never wants back on screen (issue #3390, slice 4): ``{text: "Critical
+    finding", reason: "internal alert"}`` or ``{selector: "[data-notice-variant]", scenes: ["s03"]}``.
+
+    A ``text`` is read by OCR on the frames each recording scene keeps, at save (``forbidden_content``); a
+    ``selector`` is hidden in every take recorded for the video (``record_browser_demo`` with its ``video_id``), and
+    a scene playing a take recorded without it hidden is refused. ``scenes`` narrows it to those scenes.
+    """
+
+    text: str | None = Field(None, min_length=2, max_length=200)
+    selector: str | None = Field(None, min_length=1, max_length=300)
+    scenes: list[str] | None = Field(None, min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> ForbiddenContent:
+        if (self.text is None) == (self.selector is None):
+            raise ValueError("a forbidden content names either a text or a selector")
+        return self
+
+    @field_validator("scenes")
+    @classmethod
+    def _scene_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None:
+            for scene_id in value:
+                if not re.fullmatch(SCENE_ID_PATTERN, scene_id):
+                    raise ValueError(f"scene id {scene_id!r} is not a scene id")
+        return value
+
+
 class QualitySettings(_Strict):
     """``quality``: what the author decided about the save's quality check."""
+
+    #: What the author removed and never wants back on screen (:class:`ForbiddenContent`): refused at save.
+    forbid: list[ForbiddenContent] = Field(default_factory=list, max_length=MAX_FORBIDDEN_CONTENTS)
 
     #: The advisories dismissed (:class:`DismissedFinding`): left out of the strip, the save's answer and the
     #: primed fix prompt while their scene is unchanged.

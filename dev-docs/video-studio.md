@@ -3497,6 +3497,18 @@ not prompted):
   box. A browser profile's `hide_app_notices` option (`browser_options`,
   `save_browser_profile(hide_app_notices=true)`) adds those selectors to every
   take's `hide` stylesheet (`app_notices.with_notices_hidden`).
+- **Per-video forbidden content (issue #3390).** `spec.quality.forbid`
+  `[{text | selector, scenes?, reason}]` (`spec.ForbiddenContent`, at most 20)
+  lists what the author removed. A `text` is read by Tesseract
+  (`canvas_ocr.read_words`) on frames spread over what each recording scene
+  keeps (`forbidden_content.sample_seconds`, at most 8 a scene, 24 a save,
+  20 s, each frame's words kept in `render_cache` kind
+  `forbidden-frame-words`); a run of words equal to it, case and whitespace
+  normalised, is a blocking `forbidden_content` finding naming the second of
+  the scene and the box (quality report version 75). A frame not read is said
+  as unchecked, never clean. A `selector` is added to the `hide` of every take
+  `record_browser_demo` records with the video's `video_id`; a scene playing a
+  take whose script did not hide it is a blocking `forbidden_content` finding.
 - **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
   judges a recording scene's words against its steps: each cue's first word
   against its step, and every other step label (its words without grammar or

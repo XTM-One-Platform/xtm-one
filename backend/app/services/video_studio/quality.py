@@ -227,8 +227,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
 #: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
 #: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390. 74: a recording scene showing the
-#: application's warning or error notice, ``app_notice``, blocking, issue #3390.
-QUALITY_REPORT_VERSION = 74
+#: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
+#: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390.
+QUALITY_REPORT_VERSION = 75
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -319,6 +320,7 @@ FindingKind = Literal[
     "dead_air",
     "stalled_scroll",
     "app_notice",
+    "forbidden_content",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -1029,6 +1031,12 @@ class ContentFacts:
     #: references its scene names in ``consistency`` (``reference_drift.drifts_of``): a shot read against none,
     #: or whose frames could not be read, is absent.
     reference_drifts: dict[str, list] = field(default_factory=dict)
+    #: ``take id -> (video file id, the selectors its script hid)`` of each ready recording a scene plays: what the
+    #: video's forbidden contents are checked against (``forbidden_content``, #3390).
+    take_files: dict[str, object] = field(default_factory=dict)
+    take_hides: dict[str, list] = field(default_factory=dict)
+    #: The forbidden texts read on the recording scenes' frames (``forbidden_content.read``).
+    forbidden: object | None = None
 
 
 _CORNERS = ("top left", "top right", "bottom right", "bottom left")
@@ -2092,6 +2100,21 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
                 insert=insert,
                 data={"notices": noticed[:12]},
             )
+        # A selector the video forbids its take did not hide (``quality.forbid``, #3390, slice 4): blocking.
+        if insert is None and take_id in facts.take_hides:
+            from app.services.video_studio import forbidden_content
+
+            if unhidden := forbidden_content.unhidden_selectors(spec, scene_id, facts.take_hides[take_id]):
+                add(
+                    scene_id,
+                    "forbidden_content",
+                    "dense",
+                    f"take {take_id[:8]} may show content the video forbids on {where}: "
+                    f"{forbidden_content.hit_words(unhidden)}. Fix: record it again with this video's video_id "
+                    "(record_browser_demo hides its forbidden selectors) or add them to the take's hide",
+                    insert=insert,
+                    data={"selectors": [hit.selector for hit in unhidden]},
+                )
         # An animation it captured under 20 fps: said once, on the first scene showing that stretch.
         if take_id not in capture_said and (lows := _shown_lows(spec, scene_id, take, insert)):
             capture_said.add(take_id)
@@ -2239,6 +2262,23 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             add(scene.id, "brand_repeated", "dense", words)
     for scene_id, words in _doubled_pages(spec, scenes.planned):
         add(scene_id, "doubled_ui", "dense", words)
+    # A text the video forbids read on a recording scene's frames (``quality.forbid``, #3390, slice 4): blocking,
+    # the second of the scene and the box named, so removed content cannot come back with a new take.
+    hits = list(getattr(facts.forbidden, "hits", None) or [])
+    for scene in spec.scenes:
+        if scene.type != "recording" or not (shown_hits := [hit for hit in hits if hit.scene_id == scene.id]):
+            continue
+        from app.services.video_studio import forbidden_content
+
+        add(
+            scene.id,
+            "forbidden_content",
+            "dense",
+            f"take {scene.take_id[:8]} shows content the video forbids on scene {scene.id}: "
+            f"{forbidden_content.hit_words(shown_hits[:6], float(scene.trim_start or 0.0))}. Fix: record it again "
+            "without it (hide its selector), or trim the scene past it",
+            data={"texts": [{"text": hit.text, "at": hit.at, "box": hit.box} for hit in shown_hits[:12]]},
+        )
     return _worst_first(findings)
 
 
@@ -2420,6 +2460,9 @@ async def content_facts(db, spec, user) -> ContentFacts:
         if take is not None and take.status == JOB_READY:
             facts.ready_takes.add(take_id)
             facts.takes[take_id] = take_media(take)
+            if take.file_id:
+                facts.take_files[take_id] = take.file_id
+            facts.take_hides[take_id] = list((take.script or {}).get("hide") or [])
     # A track asked to play once that ends early, and an AI track the video outgrew: its length is read.
     plays_ai_track = spec.music is not None and (spec.music.source or ("", ""))[0] == "music"
     if spec.music is not None and spec.music.enabled and (not spec.music.loop or plays_ai_track):
@@ -2787,6 +2830,19 @@ async def check_content(
             demo_grammar.known_names(spec, facts.template),
             read=read_frames,
         )
+        # The texts the video forbids, read by OCR on its recording scenes' frames (#3390, slice 4); a frame not
+        # read is said as unchecked, never taken as clean.
+        from app.services.video_studio import forbidden_content
+
+        try:
+            facts.forbidden = await asyncio.wait_for(
+                forbidden_content.read(spec, facts.takes, facts.take_files), timeout=forbidden_content.READ_SECONDS
+            )
+        except TimeoutError:
+            facts.forbidden = None
+            unchecked = (*unchecked, "the forbidden texts: frames not all read within the save's check")
+        if facts.forbidden is not None and facts.forbidden.unread:
+            unchecked = (*unchecked, *(f"forbidden texts on {words}" for words in facts.forbidden.unread))
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
         said = pace.report(plan.document, facts.takes, facts.narration, spec).summary()

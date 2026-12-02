@@ -1759,6 +1759,10 @@ def build_video_studio_tools(
                 if isinstance(sized, ToolResult):
                     return sized
                 script, sized_text = sized
+            if video_id:
+                # The selectors the video forbids (``quality.forbid``) hidden in every take recorded for it (#3390).
+                script, forbid_text = await _with_forbidden_hidden(session, user, script, str(video_id))
+                sized_text = "\n".join(text for text in (sized_text, forbid_text) if text)
             take_name = (name or "Demo recording").strip()
             submitted = take_script.submitted(steps, given)
             existing = await same_take(
@@ -1843,6 +1847,28 @@ def build_video_studio_tools(
                 return _result(f"No recording `{recording_id}` you can read to record again.", error=True)
             script = take_script.source_script(getattr(take, "submitted_script", None), take.script, take.profile_id)
             return {"name": take.name, "script": script}
+
+    async def _with_forbidden_hidden(session, user, script: dict, video_id: str) -> tuple[dict, str]:
+        """*script* with the selectors video *video_id* forbids (``forbidden_content.selectors_for``) added to its
+        ``hide``, and the words that say so; unchanged when the video cannot be opened or forbids none."""
+        from app.services.video_studio import forbidden_content
+        from app.services.video_studio.projects import load_visible_project
+        from app.services.video_studio.spec import MAX_SELECTORS, VideoSpecError, parse_video_spec
+
+        project = await load_visible_project(session, video_id, user)
+        if project is None:
+            return script, ""
+        try:
+            selectors = forbidden_content.selectors_for(parse_video_spec(project.spec or {}))
+        except (VideoSpecError, ValueError):
+            return script, ""
+        hide = list(script.get("hide") or [])
+        added = [selector for selector in selectors if selector not in hide][: max(MAX_SELECTORS - len(hide), 0)]
+        if not added:
+            return script, ""
+        return {**script, "hide": [*hide, *added]}, (
+            f"Hidden as video `{video_id}` forbids (quality.forbid): {', '.join(added)}."
+        )
 
     async def _sized_for_render(
         session: Any,
@@ -5647,7 +5673,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "move_seconds 0.5, end_hold_ms 300 and fit both ways; auto transitions at the dynamic pace; statements "
         "revealed word by word; the save's quality check says the pace: words a minute, scene lengths, still screen "
         "under the voice), quality? {dismissed? [{kind pace|demo_*, scene_id}] (advisories kept: hidden until that scene "
-        "changes), longest_scene_seconds? (pace bound; 45 s in a demo, else 20)}, format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
+        "changes), longest_scene_seconds? (pace bound; 45 s in a demo, else 20), forbid? [{text|selector, "
+        "scenes?, reason}] (refused at save)}, format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
         "dark|light, background aurora|gradient|mesh|grid|mosaic|solid, accent?, accent_2?, logo_file_id?, watermark? (unset: the "
         "template's corner), motion? {personality precise|calm|energetic|cinematic|playful (how every card, statement, "
         "overlay and motion scene moves; unset, the template's), speed? 0.5-2, title? lines|words|letters, logo? "
