@@ -3492,6 +3492,16 @@ not prompted):
   `get_video_recording(recording_id, video_id)` adds each step's
   `on_screen_from` / `on_screen_to` in each scene of that video placing the
   recording. A spec without cues plans exactly as before.
+- **The editor preview says a cued take as the render lays it (issue #3443).**
+  The preview plays the voice cache's take itself, never a laid copy, so
+  `preview.build_preview` adds `pieces` to each narration said in cues:
+  `narration_cues.laid_pieces` (the same shifts and cut points as
+  `retime`, from `voice.spoken_cue_bounds`) gives each cue's piece of the
+  take (`from`, `to`) and the second of the line it plays at (`at`).
+  `video-editor-model.takeTimeAt` maps the playhead through them (silent in
+  a laid pause) and `takeSpan` gives the load gate the take seconds a window
+  plays. Without them the take ran on from its first cue and finished the
+  scene before its steps (scene A04-S0 of a 1071 s film, 2 Dec 2026).
 - **Narration-paced recording (issue #3390).** `record_browser_demo` takes
   the scene's `narration_cues` (`[{text, at_step}]`, `TakeScript.narration_cues`,
   one cue per step, in step order) and `narration_speed`. Before a cue's step

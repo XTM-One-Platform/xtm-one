@@ -33,6 +33,7 @@ import {
   blankScene,
   canDismiss,
   coverRect,
+  cueMoves,
   customizeBookend,
   dismissedFindings,
   dismissFinding,
@@ -69,6 +70,9 @@ import {
   sceneLanding,
   splitScene,
   spokenOffsets,
+  takeCueAt,
+  takeSpan,
+  takeTimeAt,
   statementLines,
   updateScene,
   updateVideo,
@@ -446,6 +450,47 @@ test("the preview plays each spoken narration from its own start, one at a time"
   // Its end is the next line's business: nothing speaks between two narrations.
   assert.deepEqual([...spokenOffsets(lines, 4.55)], [["a", null], ["b", null]]);
   assert.equal(spokenOffsets(lines, 6.1).get("b"), 0);
+});
+
+test("a take said in cues plays laid as the render lays it: silent before each cue, each cue on its step (#3443)", () => {
+  // Take: cue 1 said 0-3 s, cue 2 from 3.3 s; the render puts cue 2 at 10 s of the line (6.7 s of silence before it).
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeTimeAt(line, 1), 1);
+  // The laid silence: nothing is said, the take waits where it stopped.
+  assert.equal(takeTimeAt(line, 5), null);
+  assert.equal(spokenOffsets([line], 2 + 5).get("rec"), null);
+  // Cue 2's first word (3.3 s of the take) is said 10 s into the line, not 3.3 s.
+  assert.ok(Math.abs((takeTimeAt(line, 10) ?? 0) - 3.3) < 1e-9);
+  assert.ok(Math.abs((spokenOffsets([line], 12).get("rec") ?? 0) - 3.3) < 1e-9);
+  // The gate asks the take for what the window plays, the silence left out.
+  const [a, b] = takeSpan(line, 2, 12);
+  assert.ok(Math.abs(a - 2) < 1e-9 && Math.abs(b - 5.3) < 1e-9);
+  // A take with no pieces plays as it is.
+  assert.equal(takeTimeAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+  assert.deepEqual(takeSpan({ scene_id: "x", start: 0, seconds: 4 }, 1, 3), [1, 3]);
+});
+
+test("a take stopped in a laid silence is cued to its next cue, so the gate's range is requested (#3443)", () => {
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeCueAt(line, 1), 1);
+  // In the silence before cue 2: cued to cue 2's first take second, not left where it stopped.
+  assert.equal(takeCueAt(line, 5), 3.18);
+  assert.equal(takeCueAt(line, 20), null);
+  assert.equal(takeCueAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+});
+
+test("a voice standing on its next cue without that range is sent there, again while it stays missing, so the gate resumes (#3443)", () => {
+  // The laid silence ends where the next piece starts: the paused voice already stands on 3.18 but holds nothing ahead.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, undefined, 1000, 2000), true);
+  // Sent there: not again on the next gate ticks while the range loads, so the gate never loops on seeks.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 3.18, at: 1000 }, 1250, 2000), false);
+  // The range still missing after the retry delay: a stalled load is asked for again.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 3.18, at: 1000 }, 3000, 2000), true);
+  // Sent to another target before: sent to this one at once.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 1, at: 1000 }, 1250, 2000), true);
+  // Holding the range ahead: left where it stands; far from the target: moved.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, true, undefined, 1000, 2000), false);
+  assert.equal(cueMoves(1, 3.18, 0.5, true, { target: 3.18, at: 1000 }, 1250, 2000), true);
 });
 
 test("a sound follows the playhead by its speed and is moved only past a large gap", () => {

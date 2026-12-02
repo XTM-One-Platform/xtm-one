@@ -84,11 +84,12 @@ async def test_cue_lengths_are_measured_once_per_take(monkeypatch: pytest.Monkey
     monkeypatch.setattr(voice, "placed", _placed)
     monkeypatch.setattr(voice, "fetch", _fetch)
     monkeypatch.setattr(
-        "app.services.video_studio.narration_cues.measured_lengths", lambda path, texts: tuple(1.0 for _ in texts)
+        "app.services.video_studio.narration_cues.cue_bounds",
+        lambda path, texts: [(float(k), float(k + 1)) for k in range(len(texts))],
     )
-    voice._CUE_LENGTHS.clear()
+    voice._CUE_BOUNDS.clear()
     assert await voice.spoken_cue_lengths("d1", ["a", "b"]) == (1.0, 1.0)
-    assert await voice.spoken_cue_lengths("d1", ["a", "b"]) == (1.0, 1.0)
+    assert await voice.spoken_cue_bounds("d1", ["a", "b"]) == ((0.0, 1.0), (1.0, 2.0))
     assert calls == ["take-d1"]
 
 
@@ -102,5 +103,5 @@ async def test_a_take_not_in_the_cache_has_no_cue_lengths(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(voice, "placed", _placed)
     monkeypatch.setattr(voice, "fetch", _fetch)
-    voice._CUE_LENGTHS.clear()
+    voice._CUE_BOUNDS.clear()
     assert await voice.spoken_cue_lengths("d2", ["a"]) is None

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -209,6 +210,26 @@ def test_retime_lays_each_cue_on_its_start(tmp_path) -> None:
     runs = speech_timing.voiced_runs(laid, rate)
     assert runs[-1][0] == pytest.approx(4.0, abs=0.05)
     assert len(laid) / rate == pytest.approx(2.5 + shifts[1], abs=0.01)
+
+
+def test_laid_pieces_say_where_retime_puts_each_cue(tmp_path: Path) -> None:
+    """The pieces the editor's preview plays the take by are the ones :func:`retime` writes: each cue's first word at
+    the same second of the laid take (#3443: the preview said a cued take as it is, ahead of its steps)."""
+    source, out = tmp_path / "take.wav", tmp_path / "laid.wav"
+    _wav(source, [(0.0, 1.0), (1.3, 2.3)], 2.5)
+    texts = ["One two three.", "Four five six."]
+    bounds = narration_cues.cue_bounds(str(source), texts)
+    assert bounds is not None
+    pieces = narration_cues.laid_pieces(bounds, [10.0, 14.0], 2.5)
+    assert pieces is not None and len(pieces) == 2
+    assert pieces[0].take_from == 0.0 and pieces[0].shift == 0.0
+    assert pieces[1].take_to == pytest.approx(2.5)
+    narration_cues.retime(str(source), texts, [10.0, 14.0], str(out))
+    laid, rate = speech_timing.read_wav(out)
+    second_word = speech_timing.voiced_runs(laid, rate)[-1][0]
+    assert bounds[1][0] + pieces[1].shift == pytest.approx(second_word, abs=0.05)
+    assert pieces[1].as_dict()["at"] == pytest.approx(pieces[1].take_from + pieces[1].shift, abs=1e-3)
+    assert narration_cues.laid_pieces(bounds, [10.0], 2.5) is None
 
 
 def test_measured_lengths_reads_each_cue_in_the_take(tmp_path) -> None:

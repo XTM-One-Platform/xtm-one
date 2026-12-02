@@ -460,13 +460,15 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     if not running or not running.get("versions"):
         # No asset reports the product: the case's own signals may name the running version (#3244).
         running = await case_versions.signal_versions_for_case(db, case) or running
+    # #3485: a dependency case opened with no product label is named by the package its signals name.
+    label = (running or {}).get("product_label") or case.product_label
     # The running versions a conclusive check read on the hosts complete the inventory's (#2980, #3245).
     running = with_validated_versions(running, validations)
     # No affected range here: the gate is written without a viewer's OpenCTI read; the comparison
     # with the fixed version and the exposure validations decide instead (#3245).
     return version_match(
         running,
-        product_label=case.product_label,
+        product_label=label,
         fixed_version=case.fixed_version,
         validations=validations,
     )
