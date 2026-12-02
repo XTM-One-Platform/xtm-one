@@ -1669,8 +1669,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case delete failed", exc_info=True)
             return "Error: the cases could not be deleted right now. Say so; nothing was changed."
 
-    async def _clone(case_id: str = "", title: str = "") -> str:
-        """#3475: a demo copy of a case as the acting administrator; the source is not changed."""
+    async def _clone(case_id: str = "", title: str = "", reset_to_gate: str = "") -> str:
+        """#3475: a demo copy of a case as the acting administrator; the source is not changed.
+
+        #3517: *reset_to_gate* starts the copy on that gate pending, with its own card.
+        """
         from app.core.database import async_session
         from app.models.user import User
         from app.services import ctem_case_demo
@@ -1691,8 +1694,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if found is None:
                     return f"No case {case_id}."
                 try:
-                    clone = await ctem_case_demo.clone_case(db, found[0], actor=str(agent_id or user.id), title=title)
-                except ctem_case_demo.CloneBusyError as exc:
+                    clone = await ctem_case_demo.clone_case(
+                        db,
+                        found[0],
+                        actor=str(agent_id or user.id),
+                        title=title,
+                        reset_to_gate=reset_to_gate,
+                        user_id=user.id,
+                    )
+                except (ctem_case_demo.CloneBusyError, ctem_case_demo.ResetGateError) as exc:
                     await db.rollback()
                     return f"Refused: {exc}. Nothing was changed."
                 await db.commit()
@@ -1703,6 +1713,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "demo": True,
                         "state": clone.state,
                         "title": clone.title,
+                        "reset_to_gate": ctem_case_demo.reset_gate_key(reset_to_gate),
                     }
                 )
         except Exception:
@@ -2361,6 +2372,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "case_id": {"type": "string"},
                     "title": {"type": "string"},
+                    "reset_to_gate": {"enum": ["scoping", "mobilize", "validation"]},
                 },
                 "required": ["case_id"],
             },
