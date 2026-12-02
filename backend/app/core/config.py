@@ -34,11 +34,17 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # are merged on top of this (not replacing it wholesale), so overriding just
 # one key via env still leaves the other on its built-in default.
 #
-# Names the images backend/sandbox/build-image.sh builds as `<image>:<version>`,
-# or the published xtmone/sandbox-* images retagged. The version is the one of
-# backend/sandbox/published-images.json (check-published-images.py holds them
-# together); a merge that bumps it there publishes it (sandbox-image-pin.yml).
-_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
+# Names the published images, so that a deployment runs them with no
+# OPENSANDBOX_IMAGES. The OpenSandbox server pulls an image only when the
+# container engine does not have it: an image that
+# backend/sandbox/build-image.sh builds under the same name runs instead. The
+# version is the one of backend/sandbox/published-images.json
+# (check-published-images.py holds them together); a merge that bumps it there
+# publishes it (sandbox-image-pin.yml).
+_OPENSANDBOX_DEFAULT_IMAGES = {
+    "python": "docker.io/xtmone/sandbox-python:0.9",
+    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.9",
+}
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir
 # so it resolves to ``/tmp/reconciler_heartbeat`` on Linux containers

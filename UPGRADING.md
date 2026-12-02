@@ -5,6 +5,15 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The OpenSandbox images default to their published names
+
+**No migration. Action only on a host that builds the sandbox images itself.**
+
+- **Images**: `OPENSANDBOX_IMAGES` now defaults to `docker.io/xtmone/sandbox-python:0.9` and `docker.io/xtmone/sandbox-nodejs:0.9` (was `sandbox-python:0.9` and `sandbox-nodejs:0.9`). The images are the same. The default now names them where the release publishes them.
+- **Pull**: the OpenSandbox server pulls an image only when the container engine does not have it. On an amd64 host, a deployment no longer needs to build or retag the images. A deployment that sets `OPENSANDBOX_IMAGES` to the published images can drop it, and then follows each release.
+- **arm64 hosts**: the published images are `linux/amd64` only. A host that builds them with `backend/sandbox/build-image.sh` must build them under the new names, for example `backend/sandbox/build-image.sh docker.io/xtmone/sandbox-python:0.9`. It can also set `OPENSANDBOX_IMAGES` to its local names. Otherwise the server tries to pull the amd64 image, and sandbox creation fails.
+- **Kubernetes pools**: unchanged. A pool's image is set on the pool, not by `OPENSANDBOX_IMAGES`.
+
 ## OpenSandbox Pool-only mode: `OPENSANDBOX_DIRECT_FALLBACK_ENABLED`
 
 **No migration. Helm chart users: read before upgrading the chart.**

@@ -27,7 +27,7 @@ sandbox/
 ├── registry-mirror/nginx.conf         # Read-only npm, PyPI and Maven Central mirror proxy of the command containers (SANDBOX_REGISTRY_MIRROR_URL): GET/HEAD only, no credential forwarded, its security boundary in the file header
 ├── build-dev-image.sh                 # Build one dev or toolchain image, `<target> <image>:<tag>`, from the repository root
 ├── build-image.sh                     # Build one image, `<image>:<tag>` (docker build invocation shared by create-register-images.sh + CI + the scan workflow)
-├── create-register-images.sh          # Build + import all images into k3s as `<image>:<version>`, driven by sandbox-images.json
+├── create-register-images.sh          # Build + import all images into k3s, driven by sandbox-images.json: `docker.io/xtmone/<image>:<version>` for sandbox-python and sandbox-nodejs, `<image>:<version>` for the others
 ├── sandbox-images.json                # Single source of truth: image -> apt_file/req_file/runtime_apt_file/final_target (no version)
 │
 ├── apt.sandbox.base.txt               # Builder-stage OS packages for the base-apt family
@@ -151,7 +151,11 @@ Or use `./build-image.sh <image>:<tag>`, which looks up the correct target/args
 for `<image>` in `sandbox-images.json` (the tag is whatever you pass, normally
 the version `OPENSANDBOX_IMAGES` names) — the same script `create-register-images.sh`
 and the CI/scan workflows call, so a new build-arg only needs to be added in
-one place. See
+one place. The script also takes a registry and namespace prefix:
+`./build-image.sh docker.io/xtmone/sandbox-python:<version>` builds the image
+the default `OPENSANDBOX_IMAGES` names. The OpenSandbox server pulls an image
+only when the container engine does not have it, so it then runs the local
+build. See
 [`specs/005-harden-sandbox-images/quickstart.md`](../../specs/005-harden-sandbox-images/quickstart.md).
 
 ---

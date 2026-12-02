@@ -432,7 +432,10 @@ def _parse_images(raw) -> dict[str, str]:
 
 
 def test_default_images_are_the_published_tags():
-    assert DEFAULT_IMAGES == {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
+    assert DEFAULT_IMAGES == {
+        "python": "docker.io/xtmone/sandbox-python:0.9",
+        "nodejs": "docker.io/xtmone/sandbox-nodejs:0.9",
+    }
 
 
 def _published_images_checker():
@@ -463,6 +466,18 @@ def test_published_image_pin_names_a_stale_input_and_an_unbumped_version():
     assert errors == [
         f"sandbox-nodejs: build inputs changed against the base without a new version "
         f"(still {manifest['version']}); nothing would be published."
+    ]
+
+
+def test_published_image_pin_names_a_default_that_is_not_the_published_image(monkeypatch):
+    checker = _published_images_checker()
+    manifest = json.loads(checker.MANIFEST.read_text())
+    version = manifest["version"]
+    local = {"python": f"sandbox-python:{version}", "nodejs": f"docker.io/xtmone/sandbox-nodejs:{version}"}
+    monkeypatch.setattr(checker, "app_defaults", lambda: local)
+    assert checker.check(manifest, None) == [
+        f"_OPENSANDBOX_DEFAULT_IMAGES['python'] is 'sandbox-python:{version}', "
+        f"the published image is 'docker.io/xtmone/sandbox-python:{version}'."
     ]
 
 
