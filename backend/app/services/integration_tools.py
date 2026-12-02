@@ -123,6 +123,7 @@ from app.integrations.providers.lmstudio import (
 )
 from app.integrations.providers.logrhythm import build_tools as logrhythm_tools
 from app.integrations.providers.mattermost import build_tools as mattermost_tools
+from app.integrations.providers.meragpt import build_tools as meragpt_tools
 from app.integrations.providers.metabase import build_tools as metabase_tools
 from app.integrations.providers.microsoft import build_tools as microsoft_tools
 from app.integrations.providers.misp import build_tools as misp_tools
@@ -1089,6 +1090,8 @@ PROVIDER_TOOLS = {
     "abusech": abusech_tools,
     "ransomware_live": ransomware_live_tools,
     "lmstudio": lmstudio_tools,
+    # The MeraGPT catalog and requests behind its console and shipped dashboard: read tools only.
+    "meragpt": meragpt_tools,
     "misp": misp_tools,
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,

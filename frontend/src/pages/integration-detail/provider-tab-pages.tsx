@@ -46,3 +46,15 @@ export const AbliterationPoliciesTab = lazy(() =>
 export const AbliterationModelsTab = lazy(() =>
   import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationModelsTab })),
 );
+export const AbliterationPlatformProviderCard = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationPlatformProviderCard })),
+);
+export const MeraGPTModelsTab = lazy(() =>
+  import("./meragpt/MeraGPTModelsTab").then((m) => ({ default: m.MeraGPTModelsTab })),
+);
+export const MeraGPTRequestsTab = lazy(() =>
+  import("./meragpt/MeraGPTRequestsTab").then((m) => ({ default: m.MeraGPTRequestsTab })),
+);
+export const MeraGPTPlatformProviderCard = lazy(() =>
+  import("./meragpt/MeraGPTModelsTab").then((m) => ({ default: m.MeraGPTPlatformProviderCard })),
+);

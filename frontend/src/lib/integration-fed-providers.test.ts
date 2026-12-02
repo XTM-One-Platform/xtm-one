@@ -65,3 +65,22 @@ test("only an integration creates an LM Studio provider", () => {
   assert.equal(addableByHand("openrouter"), true);
   assert.equal(addableByHand("anthropic"), true);
 });
+
+test("an Abliteration integration feeds only once it has a Project API key: the Admin API key runs no inference", () => {
+  const abliteration = (overrides: Partial<Integration>) =>
+    integration({ provider: "abliteration", has_api_key: true, extra_config: { project_api_key: "••••••••" }, ...overrides });
+  assert.deepEqual(integrationsToFeed("abliteration", [abliteration({})], []).map((i) => i.id), ["i-1"]);
+  assert.deepEqual(integrationsToFeed("abliteration", [abliteration({ extra_config: null })], []), []);
+  assert.deepEqual(integrationsToFeed("abliteration", [abliteration({ extra_config: { project_api_key: " " } })], []), []);
+  assert.deepEqual(integrationsToFeed("abliteration", [abliteration({ is_company_managed: false })], []), []);
+  assert.equal(feedingPagePath("i-1", "abliteration"), "/integrations/i-1/models");
+  assert.equal(addableByHand("abliteration"), true);
+});
+
+test("a company-managed MeraGPT integration with an API key is offered", () => {
+  const meragpt = (overrides: Partial<Integration>) => integration({ provider: "meragpt", ...overrides });
+  assert.deepEqual(integrationsToFeed("meragpt", [meragpt({})], []).map((i) => i.id), ["i-1"]);
+  assert.deepEqual(integrationsToFeed("meragpt", [meragpt({ has_api_key: false })], []), []);
+  assert.equal(feedingPagePath("i-1", "meragpt"), "/integrations/i-1/models");
+  assert.equal(addableByHand("meragpt"), true);
+});
