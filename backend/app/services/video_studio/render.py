@@ -150,6 +150,7 @@ from app.services.video_studio import (
     motion_design,
     music_level,
     narration_cues,
+    render_cache,
     render_checks,
     render_pace,
     render_retention,
@@ -289,6 +290,11 @@ DUPLICATE_LOGO_PLACE_FRAMES = 8
 DUPLICATE_LOGO_PLACE_SECONDS = 30.0
 #: The wall-clock seconds the copy of that place beside the render may take: a slow store costs that copy only.
 DUPLICATE_LOGO_PLACE_STORE_SECONDS = 30.0
+#: The duplicate logo pass reads this many footage samples at once at most, never more than the CPUs the worker
+#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451).
+DUPLICATE_LOGO_WORKERS = 4
+#: A sampled step says its time left once this many samples were read at its own pace.
+SAMPLES_PACE_MIN = 2
 
 
 class ReadbackStalledError(Exception):
@@ -326,11 +332,30 @@ class ReadbackWhere:
     #: A step reading samples one by one (the duplicate logo pass): the sample it reads and how many it has.
     sample: int | None = None
     samples: int | None = None
+    #: The sample the step began counting from and when (monotonic): its pace, so its stage line says the time left.
+    samples_began: int | None = None
+    samples_began_at: float | None = None
 
     def at(self, step: str, now: float | None = None) -> None:
         self.step, self.frame, self.inserts, self.moved_at = step, None, (), None
         self.step_at = time.monotonic() if now is None else now
-        self.sample = self.samples = None
+        self.sample = self.samples = self.samples_began = self.samples_began_at = None
+
+    def count_samples(self, judged: int, total: int, now: float | None = None) -> None:
+        """The step reads *total* samples, *judged* of them already (a kept place): its pace is measured from here."""
+        self.sample, self.samples = judged, total
+        self.samples_began = judged
+        self.samples_began_at = time.monotonic() if now is None else now
+
+    def samples_left_seconds(self, now: float) -> float | None:
+        """The sampled step's time left at its own measured pace; ``None`` before :data:`SAMPLES_PACE_MIN` samples."""
+        if self.samples is None or self.sample is None or self.samples_began is None or self.samples_began_at is None:
+            return None
+        read = self.sample - self.samples_began
+        took = now - self.samples_began_at
+        if read < SAMPLES_PACE_MIN or took <= 0:
+            return None
+        return max(0, self.samples - self.sample) * took / read
 
     def moved(self, now: float) -> None:
         """The presence gate reached a new frame at *now*."""
@@ -375,6 +400,13 @@ class ReadbackWhere:
         said = f"{self.title}: {self.step}"
         if self.frame is None and self.samples:
             said += f", sample {min(self.sample or 0, self.samples):,} of {self.samples:,}"
+            left = self.samples_left_seconds(now)
+            if left is not None:
+                said += (
+                    f", about {max(1, math.ceil(left / 60))} min left"
+                    if left >= 60
+                    else f", about {max(1, math.ceil(left))} s left"
+                )
         if self.frame is None and self.step_at is not None:
             # No pace to measure outside the presence frames: how long the step has run, never an invented ETA.
             ran = max(0.0, now - self.step_at)
@@ -2973,6 +3005,116 @@ class DuplicateLogoPlace:
             )
 
 
+@dataclass
+class _LogoReading:
+    """What the duplicate logo pass read on one footage sample: the brand places kept (the watermark among them on a
+    watermarked scene), whether the watermark showed, and the places :func:`logos.confirmed_places` cleared."""
+
+    places: list[Any]
+    watermark_seen: bool
+    cleared: list[Any]
+
+
+#: The verdicts of the duplicate logo pass are kept on the worker's disk per sample frame (its pixels, the marks and
+#: how it was read), in this folder of ``render_cache.ROOT``, gone with its sweep: a frame drawn the same by a later
+#: render or preview of the video on this worker (its segments kept or taken over) is not matched again (issue #3451).
+DUPLICATE_LOGO_CACHE_KIND = "duplicate-logo"
+#: Bump when what a verdict holds or how it is read changes: older verdicts are then never read.
+DUPLICATE_LOGO_CACHE_VERSION = 1
+
+
+def _marks_digest(marks: dict[str, Any]) -> str:
+    """A digest of the template's brand marks (``role -> RGBA``): a verdict is reused only for the same marks."""
+    digest = hashlib.sha256()
+    for role in sorted(marks):
+        mark = marks[role]
+        digest.update(role.encode("utf-8"))
+        if mark is not None:
+            rgba = mark.convert("RGBA")
+            digest.update(f"{rgba.width}x{rgba.height}".encode())
+            digest.update(rgba.tobytes())
+    return digest.hexdigest()
+
+
+def _logo_cache_file(frame: Any, marks_key: str, how: object) -> Path:
+    digest = hashlib.sha256()
+    digest.update(json.dumps([DUPLICATE_LOGO_CACHE_VERSION, marks_key, how], default=str).encode("utf-8"))
+    digest.update(f"{frame.width}x{frame.height}".encode())
+    digest.update(frame.tobytes())
+    return render_cache.ROOT / DUPLICATE_LOGO_CACHE_KIND / f"{digest.hexdigest()}.json"
+
+
+def _cached_reading(path: Path) -> _LogoReading | None:
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        reading = _LogoReading(
+            places=[(str(role), tuple(float(v) for v in box), float(score)) for role, box, score in kept["places"]],
+            watermark_seen=bool(kept["watermark_seen"]),
+            cleared=[
+                (str(role), tuple(float(v) for v in box), float(score), float(inside), bool(over))
+                for role, box, score, inside, over in kept["cleared"]
+            ],
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    with contextlib.suppress(OSError):
+        os.utime(path)
+    return reading
+
+
+def _keep_reading(path: Path, reading: _LogoReading) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+        partial.write_text(
+            json.dumps(
+                {"places": reading.places, "watermark_seen": reading.watermark_seen, "cleared": reading.cleared}
+            ),
+            encoding="utf-8",
+        )
+        os.replace(partial, path)
+    except (OSError, TypeError, ValueError) as exc:  # best effort: the next pass reads that frame again
+        logger.debug("Duplicate logo verdict not kept in %s: %s", path, exc)
+
+
+def _read_logo_sample(
+    picture_path: str,
+    marks: dict[str, Any],
+    marks_key: str,
+    *,
+    watermarked: bool,
+    drawn_mark: Any,
+    corner: str,
+    design_height: float,
+    regions: list[Any] | None,
+) -> _LogoReading:
+    """One footage sample of the duplicate logo pass read off its picture (in a thread): the brand marks over the
+    whole frame (``logos.brand_marks_on``), the corner watermark where the page draws it on a *watermarked* scene, and,
+    past one place, each confirmed on its own box. A frame read the same way before is taken from the worker's cache
+    (:data:`DUPLICATE_LOGO_CACHE_KIND`)."""
+    from PIL import Image
+
+    with Image.open(picture_path) as picture:
+        frame = picture.convert("RGB")
+    how = [watermarked, corner, design_height, regions]
+    cache = _logo_cache_file(frame, marks_key, how)
+    cached = _cached_reading(cache)
+    if cached is not None:
+        return cached
+    places = logos.brand_marks_on(frame, marks)
+    seen = False
+    if watermarked:
+        mark_place = logos.watermark_on(frame, drawn_mark, corner, design_height=design_height)
+        seen = mark_place is not None
+        places = logos.with_watermark(places, mark_place)
+    cleared: list[Any] = []
+    if len(places) > 1:
+        places, cleared = logos.confirmed_places(frame, marks, places, regions)
+    reading = _LogoReading(places=list(places), watermark_seen=seen, cleared=list(cleared))
+    _keep_reading(cache, reading)
+    return reading
+
+
 def duplicate_logo_key(video_key: str, frames: list[int]) -> str:
     """The key a duplicate logo place is kept under: the video's (*video_key*) and the footage frames it reads."""
     said = json.dumps([video_key, [int(frame) for frame in frames]])
@@ -3089,9 +3231,52 @@ async def _duplicate_logos(
     design_height = float(document.get("height") or 1080)
     judged = len(wanted) - len(todo)
     if where is not None:
-        # The frames are extracted: the step's clock keeps running from its start, the samples now count.
-        where.sample, where.samples = judged, len(wanted)
+        # The frames are extracted: the step's clock keeps running from its start, the samples now count, its pace
+        # measured from here (the time left on its stage line).
+        where.count_samples(judged, len(wanted))
     last_kept, kept_at = judged, time.monotonic()
+    # A scene the page can never draw a brand mark over (watermark off, no brand overlay, not a brand card) yields no
+    # finding, only the note of its footage's own marks: its first sample says it, the others are not read (#3451).
+    brandless = {
+        id(scene)
+        for scene, _at in wanted.values()
+        if not logos.page_draws_brand(document, scene, overlay=None) and not _brand_overlay_windows(scene)
+    }
+    first_of: dict[int, int] = {}
+    for number in sorted(wanted):
+        first_of.setdefault(id(wanted[number][0]), number)
+    marks_key = _marks_digest(marks)
+    readings: dict[int, _LogoReading] = {}
+    workers = max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget()))
+
+    def wanted_read(number: int) -> bool:
+        scene = wanted[number][0]
+        if number not in pictures or scene.get("id") in said:
+            return False
+        return id(scene) not in brandless or first_of[id(scene)] == number
+
+    async def read_ahead(start: int) -> None:
+        """The next samples from *start* of *todo* read at once, one thread each (the FFTs free the GIL)."""
+        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][:workers]
+        if not batch:
+            return
+        got = await asyncio.gather(
+            *(
+                asyncio.to_thread(
+                    _read_logo_sample,
+                    pictures[number],
+                    marks,
+                    marks_key,
+                    watermarked=logos.scene_watermarked(document, wanted[number][0]) and drawn_mark is not None,
+                    drawn_mark=drawn_mark,
+                    corner=corner,
+                    design_height=design_height,
+                    regions=kept_by_shot.get(shots.get(wanted[number][0].get("id") or "") or ""),
+                )
+                for number in batch
+            )
+        )
+        readings.update(zip(batch, got, strict=True))
 
     async def keep(next_frame: int) -> None:
         if place is None:
@@ -3108,7 +3293,7 @@ async def _duplicate_logos(
         if place.save(key, state):
             await place.store()
 
-    for number in todo:
+    for position, number in enumerate(todo):
         if number not in pictures:
             continue
         if place is not None and (
@@ -3121,24 +3306,21 @@ async def _duplicate_logos(
         if where is not None:
             where.sample = (where.sample or 0) + 1
         scene, at = wanted[number]
-        if scene.get("id") in said:
+        if not wanted_read(number):
             continue
-        with Image.open(pictures[number]) as picture:
-            frame = picture.convert("RGB")
-        places = await asyncio.to_thread(logos.brand_marks_on, frame, marks)
+        if number not in readings:
+            await read_ahead(position)
+        reading = readings.pop(number)
+        places = reading.places
         watermarked = logos.scene_watermarked(document, scene)
         if watermarked and drawn_mark is not None:
             read_marked.add(scene.get("id"))
-            mark_place = await asyncio.to_thread(
-                logos.watermark_on, frame, drawn_mark, corner, design_height=design_height
-            )
-            if mark_place is not None:
+            if reading.watermark_seen:
                 seen_mark.add(scene.get("id"))
-            places = logos.with_watermark(places, mark_place)
         shot = shots.get(scene.get("id") or "")
         regions = kept_by_shot.get(shot or "")
-        if len(places) > 1:
-            places, cleared = await asyncio.to_thread(logos.confirmed_places, frame, marks, places, regions)
+        if reading.cleared:
+            cleared = reading.cleared
             loop_notes.extend(
                 f"The duplicate logo check left out a place of scene {scene.get('id')}"
                 + (" over a region its AI shot keeps from its start picture" if over_kept else "")
@@ -3175,6 +3357,8 @@ async def _duplicate_logos(
         said.add(scene.get("id"))
         # Named by its frame (one finding a frame at most): a resumed pass never writes over a kept one's proof.
         target = workdir / f"duplicate-logo-{number}.jpg"
+        with Image.open(pictures[number]) as picture:
+            frame = picture.convert("RGB")
         target.write_bytes(logos.boxed_frame_jpeg(frame, [tuple(box) for box in finding.data["boxes"]]))
         shown.append((finding, str(target)))
         shown_at.append(number)

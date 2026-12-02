@@ -2902,6 +2902,21 @@ own, said. A `#rrggbb` is keyed as written.
   `insert_occluded` (`insert_sweep.GATE_LABELS`; `failing_frames(legible=True)`
   adds `occluded` past `OCCLUDED_SHARE`) and the tile nearest a scene's
   `duplicate_logo` (`insert_sweep.SCENE_FINDINGS`). `QUALITY_REPORT_VERSION` 37.
+  - **Seconds, not minutes (issue #3451).** `brand_marks_on` computes the
+    frame's spectra once per padded FFT shape and shares them across every
+    size tried (`logos._FrameSpectra`, the same scores as `_correlation` and
+    `_colour_correlation`), and screens each coarse size on the frame at half
+    size first: a size scoring `MARK_HALF_MARGIN` under its bar there is not
+    matched in full (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` and
+    the refined sizes always are). The pass reads a scene the page can never
+    draw a brand over (`page_draws_brand` false, no brand overlay) on its first
+    sample only, for its footage note; reads up to `DUPLICATE_LOGO_WORKERS`
+    samples at once within `resources.cpu_budget()` (`_read_logo_sample` in
+    threads); keeps each sample's verdict on the worker's disk under
+    `render_cache.ROOT/duplicate-logo`, keyed by the frame's pixels, the marks
+    and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a preview or render
+    reading the same frame again takes it; and says its time left from its own
+    pace once `SAMPLES_PACE_MIN` samples are read (`ReadbackWhere.count_samples`).
   - **Every frame read, said (dev:video-render-wide-insert-gate).** The frame
     server audits every frame of a matted insert it draws (never only the
     first, middle and last, which are the 100 % crops kept): the gates above
