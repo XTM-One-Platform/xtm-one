@@ -290,6 +290,8 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
     """The cases a signal opened or joined: a signal names it, a ``signal`` member, or its history says so.
 
     With *keep_manual*, a case made by hand (:func:`_hand_made`) is never one of them (#3114).
+    A demo copy (#3475) never is either: it copies its source's ``signal`` members and history
+    but no signal points to it; only the demo-case delete removes it.
     """
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
@@ -297,7 +299,7 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
         CtemCaseEvent.case_id == CtemCase.id,
         or_(CtemCaseEvent.kind == "signal", (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %")),
     )
-    found = or_(CtemCase.id.in_(named), member, history)
+    found = and_(CtemCase.demo.is_(False), or_(CtemCase.id.in_(named), member, history))
     return and_(found, ~_hand_made()) if keep_manual else found
 
 

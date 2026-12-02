@@ -431,3 +431,40 @@ async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work
         assert (await _signal(session, world["signal"])).state == "case_opened"
         items = {i.title: i.status for i in (await session.execute(select(WorkItem))).scalars()}
         assert items == {"src": "open", "demo": "cancelled"}
+
+
+@pytest.mark.integration
+async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case() -> None:
+    from app.services import ctem_signal_purge as purge
+    from app.services import ctem_threat_package_live as package_live
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        session.add(
+            CtemCaseEvent(
+                case_id=world["open"],
+                at=NOW + timedelta(minutes=2),
+                actor="system",
+                kind="threat_package",
+                to_value="grouping--1",
+                evidence="https://opencti.test/dashboard/analyses/groupings/grouping--1",
+            )
+        )
+        await session.flush()
+        clone = await demo.clone_case(session, await _case(session, world["open"]), actor="admin", now=NOW)
+        clone_id = clone.id
+        await session.commit()
+        selected = set((await session.execute(select(CtemCase.id).where(purge._signal_cases()))).scalars())
+        assert world["open"] in selected and clone_id not in selected
+        assert (await purge.counts(session))["cases"] == 1
+        read: list[str] = []
+
+        async def placement(db: Any, user_id: str, grouping_id: str, *, draft_first: bool = False) -> Any:
+            read.append(grouping_id)
+            return package_live.Placement(package_live.UNKNOWN, "")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(package_live, "grouping_placement", placement)
+            patch.setattr(package_live, "_grouping_page_of", lambda package: True)
+            result = await package_live.repair_stored_packages(session, world["org"], "u", dry_run=True)
+        assert result["checked"] == 1 and read == ["grouping--1"]
