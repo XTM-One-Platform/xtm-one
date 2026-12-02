@@ -3335,12 +3335,16 @@ def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> Non
     The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
     record the answer and raise it. Cancelling, completing or keeping the item
     blocked stays free, and so does moving on an item whose answer is already
-    recorded (a keep-waiting answer); a person's write is not concerned.
+    recorded (a keep-waiting answer); a person's write is not concerned. An
+    answer recorded but not applied (a decision flagged stale on retarget,
+    #3496) is no answer here: the card stays until it is answered again.
     """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
     if not getattr(item, "needs_human", None) or item.status != "blocked":
         return
     answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
-    if isinstance(answer, dict) and answer.get("answered_at"):
+    if isinstance(answer, dict) and answer.get("answered_at") and not answer.get(NOT_APPLIED_KEY):
         return
     if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
         return
@@ -5431,8 +5435,33 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services import ctem_decision_groups
+        from app.services.ctem_decision_retarget import (
+            NOT_APPLIED_KEY,
+            NOT_APPLIED_STALE,
+            not_applied_note,
+            stale_retarget,
+        )
         from app.services.decision_ask import keeps_waiting
 
+        stale = None if ctem_decision_groups.is_group_key(item.correlation_key) else await stale_retarget(db, item)
+        if stale is not None:
+            # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
+            # keeps waiting with its ask and nothing is published, so no gate listener reopens the case.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_STALE}
+            item.payload = payload
+            said = f"[{key}] {label}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({not_applied_note(*stale)})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
             # The card already shows this answer (#2500): nothing new to record.
             await db.rollback()
@@ -5463,8 +5492,6 @@ async def answer_work_item(
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
         fanned: list[uuid.UUID] = []
-        from app.services import ctem_decision_groups
-
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).
