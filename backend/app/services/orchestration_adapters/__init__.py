@@ -76,6 +76,7 @@ def register_builtin_adapters() -> None:
     from app.services.orchestration_adapters.scheduled_work_item import (
         ScheduledWorkItemAdapter,
     )
+    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
     from app.services.orchestration_adapters.storage_report import StorageReportAdapter
     from app.services.orchestration_adapters.sub_agent import SubAgentAdapter
     from app.services.orchestration_adapters.video_studio import (
@@ -99,6 +100,7 @@ def register_builtin_adapters() -> None:
         SandboxPoolReaperAdapter(),
         SandboxWorkspaceSweepAdapter(),
         ScheduledWorkItemAdapter(),
+        StoragePurgeAdapter(),
         StorageReportAdapter(),
         SubAgentAdapter(),
         VideoTakeAdapter(),

@@ -604,6 +604,19 @@ def build_platform_admin_tools(
         from app.services import storage_purge
         from app.services.audit import log_audit
 
+        run_id = str(args.get("run_id") or "").strip()
+        if run_id:
+            try:
+                async with database.async_session() as db:
+                    if await _admin(db, user_id) is None:
+                        return _FORBIDDEN
+                found = await storage_purge.read(run_id)
+            except Exception as exc:
+                logger.error("purge_platform_storage read failed: %s", format_exception_message(exc), exc_info=True)
+                return "Error: the storage purge could not be read right now."
+            if found is None:
+                return f"Error: no storage purge {run_id} (unknown, or older than a day)."
+            return json.dumps(found, ensure_ascii=False, default=str)
         try:
             older_than_days = float(args["older_than_days"])
         except (KeyError, TypeError, ValueError):
@@ -621,6 +634,15 @@ def build_platform_admin_tools(
                 user = await _admin(db, user_id)
                 if user is None:
                     return _FORBIDDEN
+                if storage_purge.runs_in_background(categories, int(limit)):
+                    started = await storage_purge.start(
+                        user_id=str(user.id),
+                        older_than_days=older_than_days,
+                        dry_run=dry_run,
+                        categories=categories,
+                        limit=int(limit),
+                    )
+                    return json.dumps(started, ensure_ascii=False, default=str)
                 report = await storage_purge.purge(
                     db, older_than_days=older_than_days, dry_run=dry_run, categories=categories, limit=int(limit)
                 )
@@ -797,10 +819,10 @@ def build_platform_admin_tools(
                 "sheets, insert crops, screenshots an agent looked at), the media of ready recordings and AI shots "
                 "no video uses (video, keyframes, poster, contact sheet, frames; the library row stays, expired) "
                 "and the editor's figure stills, made more than older_than_days ago (never the last hour). Never "
-                "a file a video needs, a medium a video's timeline names or marked 'Keep its media', nor a "
+                "a file a video needs, a medium its timeline names or marked 'Keep its media', nor a "
                 "video's renders. dry_run (default true) only counts files and bytes per category: run it first. "
-                "At most limit items per category a call; 'more' says call again. Administrators only (403 "
-                "otherwise), audited."
+                "At most limit items per category; 'more': call again. Several categories or limit >1000: "
+                "background, answers a run_id (pass it alone to read). Admins only, audited."
             ),
             input_schema={
                 "type": "object",
@@ -813,8 +835,8 @@ def build_platform_admin_tools(
                         "description": "Only these (default: all).",
                     },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 5000},
+                    "run_id": {"type": "string"},
                 },
-                "required": ["older_than_days"],
                 "additionalProperties": False,
             },
         ),
