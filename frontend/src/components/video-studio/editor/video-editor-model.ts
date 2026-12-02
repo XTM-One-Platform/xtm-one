@@ -323,27 +323,71 @@ export interface BedClock {
 }
 
 const HAVE_FUTURE_DATA = 3;
+const HAVE_ENOUGH_DATA = 4;
 
-/** How long a first play waits for a bed still being prepared before it starts without it (it joins once ready). */
-const MUSIC_START_HOLD_MS = 4000;
+/** Drift from the picture's clock past which a sound's speed is nudged back onto it (seconds). */
+export const AUDIO_DRIFT_S = 0.08;
+/**
+ * Drift past which a sound is re-seeked onto the picture (seconds). Below it the drift is closed by a small speed
+ * nudge, never a seek: `currentTime` jitters by a few hundredths frame to frame, and a seek on each jitter clicks.
+ */
+export const AUDIO_RESEEK_S = 0.15;
+/** How much faster or slower a drifting sound plays while it closes a drift under AUDIO_RESEEK_S (a ratio). */
+const AUDIO_NUDGE = 0.05;
+
+/**
+ * How a playing sound at `current` follows the picture at `target` at the transport's `rate`: re-seeked past
+ * AUDIO_RESEEK_S, sped up or slowed by AUDIO_NUDGE past AUDIO_DRIFT_S (50 ms closed in a second), else left at `rate`.
+ */
+export function driftStep(current: number, target: number, rate: number): { seek: boolean; rate: number } {
+  const drift = current - target;
+  if (Math.abs(drift) > AUDIO_RESEEK_S) return { seek: true, rate };
+  if (Math.abs(drift) > AUDIO_DRIFT_S) return { seek: false, rate: rate * (drift > 0 ? 1 - AUDIO_NUDGE : 1 + AUDIO_NUDGE) };
+  return { seek: false, rate };
+}
+/** Seconds ahead of the playhead that must be loaded before the preview starts or resumes playing. */
+export const START_AHEAD_S = 10;
+/** Seconds ahead of the playhead that must stay loaded while playing: below it, the preview waits. */
+export const PLAY_AHEAD_S = 1;
 
 /**
  * What the playing loop asks of the music bed at *t*, every frame. Nothing while the bed
  * cannot play at its position yet (still loading, or a seek under way): asking it to seek
  * again restarts the seek, so a bed still loading would never sound. Once it can, it is
- * moved to the playhead when it drifted, and played; it joins wherever the video is.
+ * moved to the playhead past AUDIO_RESEEK_S (a smaller drift is nudged, `driftStep`), and played; it joins wherever
+ * the video is.
  */
-export function bedStep(bed: BedClock, t: number, drift = 0.25): { seek: boolean; play: boolean } {
+export function bedStep(bed: BedClock, t: number, drift = AUDIO_RESEEK_S): { seek: boolean; play: boolean } {
   if (bed.seeking || bed.readyState < HAVE_FUTURE_DATA) return { seek: false, play: false };
   return { seek: Math.abs(bed.currentTime - t) > drift, play: bed.paused };
 }
 
+/** What the buffering gate reads of a media element: `HTMLMediaElement.readyState` and `buffered`. */
+export interface LoadedMedia {
+  readyState: number;
+  buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
+}
+
 /**
- * Whether pressing Play still holds the clock for the bed: a bed that cannot play yet,
- * for at most `limitMs`. No bed, or one that failed, holds nothing.
+ * Whether a media element holds its own seconds `from` to `to`: one buffered range spans them (a few
+ * hundredths of slack at each end), or the browser says it can play through. An empty window holds.
  */
-export function holdsForBed(bed: BedClock | null, waitedMs: number, limitMs = MUSIC_START_HOLD_MS): boolean {
-  return !!bed && bed.readyState < HAVE_FUTURE_DATA && waitedMs < limitMs;
+export function mediaHolds(media: LoadedMedia, from: number, to: number, slack = 0.15): boolean {
+  if (to - from <= slack) return true;
+  if (media.readyState >= HAVE_ENOUGH_DATA) return true;
+  const ranges = media.buffered;
+  if (!ranges || media.readyState < HAVE_FUTURE_DATA) return false;
+  for (let i = 0; i < ranges.length; i += 1) {
+    if (ranges.start(i) <= from + slack && ranges.end(i) >= to - slack) return true;
+  }
+  return false;
+}
+
+/** The part of a narration's own seconds the window `[t, t + ahead]` plays: null when it plays none of it. */
+export function spokenWindow(line: SpokenLine, t: number, ahead: number): [number, number] | null {
+  const from = Math.max(t, line.start);
+  const to = Math.min(t + ahead, line.start + line.seconds);
+  return to > from ? [from - line.start, to - line.start] : null;
 }
 
 export function insertScene(spec: EditorSpec, scene: EditorScene, at = spec.scenes.length): EditorSpec {

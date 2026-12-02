@@ -259,7 +259,7 @@ const S = { doc: null, W: 1920, H: 1080, fps: 60, T: 0, scenes: [], built: new M
   capInfo: [], capEdge: 'bottom', capOffset: 0, wm: null,
   // The preview's media across documents ("The preview's media" below).
   ids: {}, held: new Map(), pool: new Map(), drawnFor: new Map(), shownImg: {}, loadedUrls: new Set(), retired: [], drop: [],
-  ahead: false, onLost: null, job: null };
+  ahead: false, onLost: null, job: null, rate: 1 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const inOut = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -467,23 +467,27 @@ function lost(url) {
 function keepMedia(doc, media) {
   S.ids = doc.preview_media_ids || {};
   const wanted = new Set(Object.keys(media).map(key => key + '\n' + (S.ids[key] || media[key])));
-  for (const [id, entry] of S.pool) if (!wanted.has(id)) { S.pool.delete(id); S.drop.push(entry); }
+  for (const [id, entry] of S.pool) if (!wanted.has(entry.base)) { S.pool.delete(id); S.drop.push(entry); }
   for (const id of [...S.held.keys()]) if (!wanted.has(id)) S.held.delete(id);
-  for (const key of [...S.drawnFor.keys()]) if (!(key in media)) S.drawnFor.delete(key);
+  for (const slot of [...S.drawnFor.keys()]) if (!(slot.split('\n')[0] in media)) S.drawnFor.delete(slot);
   // The quality check plays no media: nothing to load ahead.
   S.ahead = Object.keys(media).length > 0;
 }
 
-function poolVideo(key) {
+// `owner` (a scene id) gives a scene its own element: two scenes cut from one take play one after the other, the
+// next one waiting on its first frame while the one on screen plays - one shared element would be seeked away under it.
+function poolVideo(key, owner) {
   const url = heldUrl(key);
-  const id = mediaId(key);
+  const base = mediaId(key);
+  const id = owner ? base + '\n' + owner : base;
   const known = S.pool.get(id);
   if (known && known.url === url) return known;
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true; video.preload = 'auto';
-  const entry = { id, url, video, drawn: false, standing: false };
-  // What stands in for the key's next new element, whichever plan built this one.
-  video.addEventListener('loadeddata', () => { entry.drawn = true; if (S.pool.get(id) === entry) S.drawnFor.set(key, entry); });
+  const entry = { id, base, url, video, drawn: false, standing: false };
+  // What stands in for the next new element of the key in the same scene, whichever plan built this one.
+  const slot = owner ? key + '\n' + owner : key;
+  video.addEventListener('loadeddata', () => { entry.drawn = true; if (S.pool.get(id) === entry) S.drawnFor.set(slot, entry); });
   video.addEventListener('error', () => lost(url));
   video.src = url;
   if (known) S.drop.push(known);
@@ -661,7 +665,7 @@ function nearestPainted(spans, t) {
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
-    const r = clamp(rate, 0.0625, 16);
+    const r = clamp(rate * S.rate, 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
@@ -681,15 +685,17 @@ const videosOf = (source) => [source.video, ...source.covers.filter(c => c.video
 // step, silent) or the shot's poster.
 function previewSource(parent, sc) {
   const key = sc.src;
-  const entry = poolVideo(key);
+  const owner = sc.id || String(S.scenes.indexOf(sc));
+  const entry = poolVideo(key, owner);
   const video = entry.video;
   parent.appendChild(video);
   const heard = sc.preview_audio || {};
   const first = mapTime(sc.time_map, 0);
-  const source = { video, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [],
+  // `scene`: what the playing clock (`clock`) and the load gate (`holds`) read its time map from.
+  const source = { video, scene: sc, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [],
     // Built ahead: at its first frame, decoded before it comes on screen.
     prime() { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; } };
-  const before = S.drawnFor.get(key);
+  const before = S.drawnFor.get(key + '\n' + owner);
   if (!entry.drawn) cover(source, parent, before && before !== entry && before.drawn ? before : null, key);
   S.sources.push(source);
   return {
@@ -2755,9 +2761,9 @@ function build(sc, index) {
 
 // The scenes starting within AHEAD_S of the last one on screen, built hidden: their media load and their videos
 // wait on their first frame, so a scene never comes on screen before it can draw.
-function prepareAhead(T, active) {
+function prepareAhead(T, active, ahead = AHEAD_S) {
   const last = active.length ? active[active.length - 1] : -1;
-  for (let i = last + 1; i < S.scenes.length && S.scenes[i].start - T <= AHEAD_S; i++) {
+  for (let i = last + 1; i < S.scenes.length && S.scenes[i].start - T <= ahead; i++) {
     let b = S.built.get(i);
     if (!b) {
       b = build(S.scenes[i], i);
@@ -2766,6 +2772,29 @@ function prepareAhead(T, active) {
     }
     for (const source of b.sources) source.prime();
   }
+}
+
+// The output time a scene's video shows: its source time taken back through the time map at the slope around the
+// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still.
+function outputTime(source, now) {
+  const sc = source.scene, video = source.video;
+  if (!sc) return null;
+  const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
+  const rate = mapRate(sc.time_map, x);
+  if (!(rate > 0)) return null;
+  return sc.start + x + (video.currentTime - mapTime(sc.time_map, x)) / rate;
+}
+
+// Whether a video holds its seconds `from` to `to` (a few hundredths of slack): buffered, or able to play through.
+function buffers(video, from, to) {
+  if (to - from <= 0.15) return true;
+  if (video.error) return true; // lost: reported (`onSourceLost`), never waited on
+  if (video.readyState >= 4) return true;
+  if (video.readyState < 3 && !(video.paused && video.readyState >= 2)) return false;
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= from + 0.15 && video.buffered.end(i) >= to - 0.15) return true;
+  }
+  return false;
 }
 
 // How a scene comes in over the one before. Each move is scaled to the
@@ -3175,6 +3204,10 @@ window.__xtm = {
     S.playing = !!playing;
     if (!S.playing) for (const s of S.sources) for (const video of videosOf(s)) video.pause();
   },
+  // The transport's speed (0.5x to 2x): the videos play at the time map's rate times it.
+  setRate(rate) {
+    S.rate = rate > 0 ? rate : 1;
+  },
   setMuted(muted) {
     S.muted = !!muted;
     for (const s of S.sources) s.video.muted = S.muted || !s.audio;
@@ -3182,6 +3215,40 @@ window.__xtm = {
   // Called when a media URL of the preview stops answering (an expired token, a replaced file): plan again.
   onSourceLost(listener) {
     S.onLost = typeof listener === 'function' ? listener : null;
+  },
+  // The preview's master clock, playing: the output time the picture on screen shows, read off the video of the
+  // newest scene on screen that plays one (it is what the eye follows); null where none plays (a card, a still).
+  clock() {
+    if (!S.media || !S.playing) return null;
+    for (const i of [...(S.active || [])].reverse()) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        const video = source.video;
+        if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
+        const t = outputTime(source, S.T);
+        if (t !== null) return t;
+      }
+    }
+    return null;
+  },
+  // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
+  // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.
+  holds(t, ahead) {
+    if (!S.media || !S.ahead) return true;
+    prepareAhead(t, (S.active || []).filter(i => S.scenes[i].start <= t), ahead);
+    for (let i = 0; i < S.scenes.length; i++) {
+      const sc = S.scenes[i];
+      const from = Math.max(t, sc.start), to = Math.min(t + ahead, sc.end);
+      if (to <= from) continue;
+      const b = S.built.get(i);
+      if (!b) continue;
+      for (const source of b.sources) {
+        if (source.scene !== sc) continue;
+        const a = mapTime(sc.time_map, from - sc.start), z = mapTime(sc.time_map, to - sc.start);
+        if (!buffers(source.video, Math.min(a, z), Math.max(a, z))) return false;
+      }
+    }
+    return true;
   },
   // Where the frame on screen places each screen insert it shows: `{src: [x, y, w, h, shown, over?]}` in CSS
   // pixels of the stage, for the driver to cut the insert region out of the frame it captured, at the render's
