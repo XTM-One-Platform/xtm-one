@@ -74,6 +74,8 @@ async def test_the_ctem_group_read_lists_a_blocked_evidence_decision(decided: Si
             "key": f"ctem:evidence:{case_id}",
             "title": "Evidence for the fix",
             "deadline": None,
+            "filed_for_version": None,
+            "stale": False,
         }
     ]
 

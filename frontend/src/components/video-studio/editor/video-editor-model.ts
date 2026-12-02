@@ -361,6 +361,47 @@ export interface LoadedMedia {
   buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
 }
 
+/** The waits before a failed music bed is loaded again; the gate waits for it through them, the music said loading. */
+export const BED_RETRY_MS = [1000, 2000, 4000, 8000] as const;
+/** Past them the stage says the music failed and plays without it, and the bed is still tried again this often. */
+export const BED_RETRY_EVERY_MS = 15000;
+
+/**
+ * A music bed and where its load stands: `loading` (the gate waits for it), `ready`, `retrying` (failed, loaded
+ * again after its backoff; the gate still waits), `failed` (the retries ran out: said on the stage, left out of the
+ * gate, still tried again every BED_RETRY_EVERY_MS) and `recovering` (one of those tries, still left out).
+ */
+export interface BedSlot {
+  key: string;
+  url: string;
+  phase: "loading" | "ready" | "retrying" | "failed" | "recovering";
+  failures: number;
+  /** Each new load of the same URL is asked under another query, so neither the browser nor a cache answers the failure again. */
+  tries: number;
+}
+
+/** How long a bed that failed `failures` times waits before it is loaded again. */
+export function bedBackoff(failures: number): number {
+  return BED_RETRY_MS[failures - 1] ?? BED_RETRY_EVERY_MS;
+}
+
+/** The URL a bed's element loads: its own, then one per new try. */
+export function bedSource(url: string, tries: number): string {
+  return tries > 0 ? `${url}${url.includes("?") ? "&" : "?"}retry=${tries}` : url;
+}
+
+/** Whether `a` is the same load of the same bed as `b` (an event of an older try changes nothing). */
+export function sameBedLoad(a: BedSlot | null, b: BedSlot): boolean {
+  return !!a && a.url === b.url && a.tries === b.tries;
+}
+
+/** A bed whose load failed: tried again after its backoff, or said failed once the backoff ran out. */
+export function bedFailed(slot: BedSlot): BedSlot {
+  const failures = slot.failures + 1;
+  const exhausted = slot.phase === "failed" || slot.phase === "recovering" || failures > BED_RETRY_MS.length;
+  return { ...slot, failures, phase: exhausted ? "failed" : "retrying" };
+}
+
 /**
  * Whether a media element holds its seconds `from` to `to`: loaded in one range (a few hundredths of slack),
  * or able to play through. One that failed holds (it is said on the stage, never waited on); one still being

@@ -28,6 +28,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 pub mod files;
 pub mod jobs;
 pub mod shell;
+pub mod training;
 
 #[cfg(feature = "desktop")]
 pub mod input;

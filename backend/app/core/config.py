@@ -3003,6 +3003,23 @@ class Settings(BaseSettings):
     # Empty = no floor. A runner below this is refused at connect and told to
     # self-update. Format: MAJOR.YYMMDD.SEQ.
     runner_min_supported_version: str = ""
+    # --- Fine-tuning (#3428, dev-docs/training.md) ---
+    # The trainer image runners install and run jobs in. A runner pulls
+    # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
+    # the digest, the version label and a GPU preflight, and keeps the version
+    # it replaces for rollback. The version defaults to this platform's
+    # APP_VERSION: the trainer ships with the release, as the runner does.
+    trainer_image: str = "docker.io/xtmone/trainer"
+    trainer_version: str = ""
+    trainer_image_digest: str = ""
+    # A job never starts on a trainer below this version (empty = the expected
+    # version itself: a runner must be up to date to start a job).
+    trainer_min_version: str = ""
+    # Install the expected version on every runner with the trainer, between
+    # jobs, without anyone clicking Update.
+    trainer_auto_update: bool = True
+    # A running job whose runner sent nothing for this long is failed.
+    training_stale_after_seconds: int = 900
     # Directory holding the embedded runner distribution: installers, signed
     # self-update artifacts, bare-binary archives, install scripts and the
     # VERSION marker. Populated at image build time by the release workflow's
