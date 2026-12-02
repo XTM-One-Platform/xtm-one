@@ -822,8 +822,8 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=GET_PLATFORM_STORAGE_REPORT,
             description=(
-                "What fills the object store: bytes and objects per category (file:<source>, "
-                "tombstone:<source>, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
+                "What fills the object store: bytes and objects per category (file:SOURCE, "
+                "tombstone:SOURCE, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
                 "unattributed prefixes and objects. No run_id: starts a report, answers its run_id; with run_id: "
                 "its state until done (kept one day). Reads only. Admins only."
             ),

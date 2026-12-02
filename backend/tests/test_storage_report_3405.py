@@ -39,7 +39,7 @@ def test_the_prefix_owner_and_the_top_prefix():
     assert storage_report.prefix_category("sandbox-workspaces/x/y") == "sandbox_workspaces"
     assert storage_report.prefix_category("video-studio/0b3c/a.mp4") is None
     uid = "11111111-2222-4333-8444-555555555555"
-    assert storage_report.top_prefix(f"video-studio/{uid}/a.mp4") == "video-studio/<user>/"
+    assert storage_report.top_prefix(f"video-studio/{uid}/a.mp4") == "video-studio/{user}/"
     assert storage_report.top_prefix("video-studio/voice-cache/k.mp3") == "video-studio/voice-cache/"
     assert storage_report.top_prefix("chat/c/f.pdf") == "chat/"
     assert storage_report.top_prefix("loose.bin") == "(root)"

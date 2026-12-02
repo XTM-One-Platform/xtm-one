@@ -92,7 +92,7 @@ def top_prefix(name: str) -> str:
     if parts[0] == "video-studio" and len(parts) > 2:
         # video-studio/<user uuid>/... is one bucket per person: group them as one.
         second = parts[1]
-        return "video-studio/<user>/" if _is_uuid(second) or second == "shared" else f"video-studio/{second}/"
+        return "video-studio/{user}/" if _is_uuid(second) or second == "shared" else f"video-studio/{second}/"
     return f"{parts[0]}/"
 
 
