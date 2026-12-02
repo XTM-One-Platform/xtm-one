@@ -498,6 +498,39 @@ async def test_sub_agent_adapter_runs_the_task_for_its_user(monkeypatch):
     assert acting_user_id() is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [True, False], ids=["pinned", "other"])
+async def test_sub_agent_adapter_reopens_the_model_pin(monkeypatch, recorded):
+    # A task delegated within an evaluation's run (a flow's agent node) is
+    # served by the models it names, as the run is: its payload carries the pin
+    # and the worker reopens it around the task, then closes it.
+    from app.llm.provider_access import MODELS_PINNED_KEY, models_pinned
+    from app.services import sub_agent as sub_agent_mod
+    from app.services.sub_agent import SubAgentTaskOutcome
+
+    seen = []
+
+    async def _fake_task(**_kwargs):
+        seen.append(models_pinned())
+        return SubAgentTaskOutcome(status="completed")
+
+    monkeypatch.setattr(sub_agent_mod, "_execute_sub_agent_task", _fake_task)
+    execution = SimpleNamespace(
+        payload={
+            "task_id": str(uuid.uuid4()),
+            "target_agent_id": str(uuid.uuid4()),
+            "task_description": "do the thing",
+            "user_id": str(uuid.uuid4()),
+            MODELS_PINNED_KEY: recorded,
+        }
+    )
+
+    result = await SubAgentAdapter().execute(AdapterContext(db=_FakeDb(), worker_id="w1"), execution)
+    assert result.kind == "completed"
+    assert seen == [recorded]
+    assert models_pinned() is False
+
+
 # ── AutonomousPentestAdapter ──────────────────────────────────────────────────
 
 

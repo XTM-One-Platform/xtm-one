@@ -1584,3 +1584,68 @@ def test_no_timeline_and_no_trace_ids_stays_uncaptured():
     assert (
         asyncio.run(_resolve_agent_token_usage(_FakeDB((0, 0), []), [], [])) is None
     )
+
+
+# ── A model call the platform's setup refused ────────────────────────────────────────
+# A failed generation records why it failed (``langfuse_tracing._generation_failure``);
+# the ledger keeps the cause only when the exception's structure gave it, and the
+# evaluation reads the chain's refused calls (``framing.refused_model_calls``).
+
+
+class _ProviderRefusedError(Exception):
+    """A provider SDK's error: the HTTP status on ``status_code``, as Anthropic's and OpenAI's."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+async def _traced_call(root: dict, error: Exception | None) -> None:
+    """One generation in *root*'s trace: answered, or failed with *error*, re-raised."""
+    if error is None:
+        async with lft.traced_generation(root, name="extract", model="m1") as gen:
+            gen.content = "ok"
+        return
+    with pytest.raises(type(error)):
+        async with lft.traced_generation(root, name="extract", model="m1"):
+            raise error
+
+
+async def test_a_refused_model_call_keeps_its_structural_cause_in_the_chain():
+    from app.services.evaluation.framing import refused_main_cause, refused_model_calls
+
+    root = _root_trace_ctx()
+    token = lft.set_current_trace_ctx(root)
+    try:
+        await _traced_call(root, None)
+        await _traced_call(root, _ProviderRefusedError("Key limit exceeded", 403))
+        await _traced_call(root, _ProviderRefusedError("Key limit exceeded", 403))
+        # Only a message to go by: a guess, never counted as a refusal.
+        await _traced_call(root, RuntimeError("HTTP 403 Forbidden: Key limit exceeded"))
+    finally:
+        lft.reset_current_trace_ctx(token)
+
+    calls = ledger_from_trace(root)["calls"]
+    assert [(c["outcome"], c.get("failure_cause")) for c in calls] == [
+        ("success", None),
+        ("error", "provider_auth_rejected"),
+        ("error", "provider_auth_rejected"),
+        ("error", None),
+    ]
+    refused = refused_model_calls(assemble_chain(ledger_from_trace(root), {}))
+    assert refused == {"causes": {"provider_auth_rejected": 2}, "model_calls": 4}
+    assert refused_main_cause(refused) == "provider_auth_rejected"
+
+
+async def test_a_model_call_failing_on_its_own_request_is_no_refusal():
+    from app.services.evaluation.framing import refused_model_calls
+
+    root = _root_trace_ctx()
+    token = lft.set_current_trace_ctx(root)
+    try:
+        await _traced_call(root, _ProviderRefusedError("prompt is too long", 400))
+        await _traced_call(root, None)
+    finally:
+        lft.reset_current_trace_ctx(token)
+
+    assert refused_model_calls(assemble_chain(ledger_from_trace(root), {})) is None

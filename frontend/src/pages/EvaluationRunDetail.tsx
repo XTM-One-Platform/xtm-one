@@ -863,10 +863,24 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
     return (outcome.detail as JsonFieldAccuracyDetail | undefined) ?? null;
   }, [result.execution_details]);
 
+  // The model calls the provider refused although an answer came: a platform error whose
+  // answer is still judged and scored, for information only.
+  const refusedCalls = result.execution_anomaly_kind === "platform_error" ? (result.execution_details?.refused_model_calls ?? null) : null;
+
   // One of three mutually exclusive anomaly badges (confirmation-seeking,
   // platform error, transient error), or none.
   const anomalyBadge = useMemo(() => {
     if (!result.is_execution_anomaly) return null;
+    if (refusedCalls) {
+      const refused = Object.values(refusedCalls.causes).reduce((sum, n) => sum + n, 0);
+      return {
+        label: t_i18n("For information only"),
+        tooltip: t_i18n(
+          "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.",
+          { refused, total: refusedCalls.model_calls },
+        ),
+      };
+    }
     if (result.execution_anomaly_kind === "confirmation_seeking") {
       return {
         label: t_i18n("Confirmation-seeking"),
@@ -885,7 +899,7 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
       label: t_i18n("Anomaly"),
       tooltip: t_i18n("A transient execution or provider error surfaced as the output (timeout, tool crash). Excluded from run scores."),
     };
-  }, [result.is_execution_anomaly, result.execution_anomaly_kind, judgeEnabled, t_i18n]);
+  }, [result.is_execution_anomaly, result.execution_anomaly_kind, refusedCalls, judgeEnabled, t_i18n]);
 
   // Shown in the collapsed row header too: a failed extraction with no marker
   // reads like "not scored yet" or a genuine zero. The extracted value is
@@ -992,10 +1006,11 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
                 // `evaluation_results.score` is NOT NULL, so a judge-off entry
                 // stores 0.0, which must not print as a real zero. `judgeEnabled`
                 // is the run's own state: a rescore can turn the judge off.
+                // An answer scored for information only shows its verdict, marked so.
                 const excluded =
                   result.is_judge_failure ||
                   result.execution_anomaly_kind === "transient_error" ||
-                  result.execution_anomaly_kind === "platform_error";
+                  (result.execution_anomaly_kind === "platform_error" && !refusedCalls);
                 const val = excluded || !judgeEnabled ? null : result.score;
                 const reason = excluded
                   ? t_i18n("Excluded from scoring: see the badge on this entry.")
@@ -1007,6 +1022,11 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
                     {val == null ? (
                       <InfoLabel content={reason} className="content-base leading-7 text-default-secondary italic font-sans-geologica">
                         {t_i18n("N/A")}
+                      </InfoLabel>
+                    ) : refusedCalls ? (
+                      <InfoLabel content={t_i18n("For information only: not counted in the run's scores.")}>
+                        <span className="text-lg font-bold font-sans-geologica text-default-secondary">({val})</span>
+                        <span className="content-caption text-default-secondary ml-0.5">/100</span>
                       </InfoLabel>
                     ) : (
                       <>

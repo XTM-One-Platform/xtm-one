@@ -43,12 +43,20 @@ current context acts for (:func:`bind_acting_user`). Unlike a restriction, it
 also holds for embeddings and image generation, which stay platform-level for
 everyone else: their provider refuses the content of a person it excludes
 (:func:`ensure_not_excluded`) rather than receive it.
+
+**Pinned models**: the work of an evaluation's run is served by the models it
+names, never by a failover onto another provider or model
+(:func:`pinned_models`, read by ``router.get_llm_for_user``). The pin follows the
+run across its process boundaries: a flow run, a sub-agent task or an assignment
+run started inside the scope carries :data:`MODELS_PINNED_KEY`, and its worker
+reopens the scope. The work an event starts reacts to the run; it is no part
+of it and runs unpinned.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -224,6 +232,59 @@ def acting_for(user_id: object) -> Iterator[None]:
         yield
     finally:
         _acting_user.reset(token)
+
+
+#: Where queued work says it was started inside :func:`pinned_models`: a flow
+#: run's or an assignment run's ``trigger_context``, a sub-agent execution's
+#: payload.
+MODELS_PINNED_KEY = "models_pinned"
+
+_models_pinned: ContextVar[bool] = ContextVar("llm_models_pinned", default=False)
+
+
+def _register_listener_reset() -> None:
+    """Keep the pin off the event bus: a listener reacts to the run, it is no part of it."""
+    from app.services.event_bus import reset_for_listeners
+
+    reset_for_listeners(_models_pinned, False)
+
+
+_register_listener_reset()
+
+
+@contextmanager
+def pinned_models(active: bool = True) -> Iterator[None]:
+    """Serve the enclosed AI work with the models it names, with no failover; a no-op when *active* is false.
+
+    An evaluation's run measures its models: a call another model answered
+    would score that model under this one's name. Inside the scope, a model
+    that fails fails its call.
+    """
+    if not active:
+        yield
+        return
+    token = _models_pinned.set(True)
+    try:
+        yield
+    finally:
+        _models_pinned.reset(token)
+
+
+def models_pinned() -> bool:
+    """Whether the current AI work runs inside :func:`pinned_models`."""
+    return _models_pinned.get()
+
+
+def queued_models_pinned(record: object) -> bool:
+    """Whether queued work (a ``trigger_context``, an execution payload) was started inside :func:`pinned_models`."""
+    return isinstance(record, Mapping) and record.get(MODELS_PINNED_KEY) is True
+
+
+def with_models_pin(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """*record* stamped with :data:`MODELS_PINNED_KEY` inside :func:`pinned_models`, else unchanged."""
+    if not models_pinned():
+        return record
+    return {**(record or {}), MODELS_PINNED_KEY: True}
 
 
 async def load_provider_audience(db: AsyncSession, user_id: object, *, with_groups: bool = True) -> ProviderAudience:

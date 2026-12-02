@@ -6542,8 +6542,13 @@ async def create_flow_run(
     is added: the backstop of every trigger path, for an owner deactivated
     after its query picked the flow. An automatic caller catches it and undoes
     what it did for this run (stamp, seen event, claim, debounce window).
+
+    A run created inside ``pinned_models`` (an evaluation's flow run, a flow
+    one of its nodes or agents calls) carries the pin, which its bursts
+    reopen (``orchestration_adapters.flow``).
     """
     from app.core.config import settings
+    from app.llm.provider_access import with_models_pin
     from app.services import orchestration_engine as engine
     from app.services.assignment_pause import refuse_flow_if_owner_deactivated
 
@@ -6557,7 +6562,7 @@ async def create_flow_run(
         status=FLOW_RUN_STATUS_PENDING,
         trigger_type=trigger_type,
         trigger_payload=trigger_payload,
-        trigger_context=trigger_context,
+        trigger_context=with_models_pin(trigger_context),
         depth=depth,
         parent_run_id=parent_run_id,
         parent_node_id=parent_node_id,

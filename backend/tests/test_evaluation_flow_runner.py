@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import func, select
 
+from app.llm.provider_access import MODELS_PINNED_KEY
 from app.models.flow_run import FlowRun, FlowRunStep
 from app.services.evaluation import flow_subject
 from app.services.evaluation.flow_subject import (
@@ -204,6 +205,8 @@ async def test_a_completed_run_answers_its_final_output_uncut():
         "source": EVALUATION_TRIGGER_SOURCE,
         "evaluation_run_id": str(uuid.UUID(int=1)),
         "evaluation_entry_id": str(uuid.UUID(int=2)),
+        # Served by the models it names: its worker reopens the pin.
+        MODELS_PINNED_KEY: True,
     }
     assert [step["node_id"] for step in outcome.timeline] == ["answer"]
     # No trace landed: the totals are unavailable, never a measured zero.

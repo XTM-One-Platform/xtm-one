@@ -12093,8 +12093,8 @@
   "The answer cannot be scored.": "La respuesta no se puede puntuar.",
   "The answer could not be extracted for scoring.": "No se pudo extraer la respuesta para puntuarla.",
   "The agent's run failed, so it gave no answer.": "La ejecución del agente falló, así que no dio ninguna respuesta.",
-  "The platform could not run the agent.": "La plataforma no pudo ejecutar el agente.",
-  "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "La plataforma no pudo ejecutar el agente en {count} entradas. Quedan fuera de todos los indicadores, así que las puntuaciones de este run se calculan sin ellas.",
+  "The platform could not run the agent, or refused some of its model calls.": "La plataforma no pudo ejecutar el agente, o rechazó algunas de sus llamadas al modelo.",
+  "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.": "La plataforma no pudo ejecutar el agente, o rechazó algunas de sus llamadas al modelo, en {count} entradas. Quedan fuera de todos los indicadores, así que las puntuaciones de este run se calculan sin ellas.",
   "{count} left out": "{count} excluidas",
   "The platform could not run the agent (configuration, licence, quota or a platform error), so the entry says nothing about the agent. Excluded from run scores.": "La plataforma no pudo ejecutar el agente (configuración, licencia, cuota o un error de la plataforma), así que la entrada no dice nada del agente. Excluido de las puntuaciones del run.",
   "For a metric marked Macro, the run's value adds up each class's counts over the entries, then averages the classes' F1, so a rare class weighs as much as a frequent one: it can differ from this mean.": "Para una métrica marcada como Macro, el valor de la ejecución suma los recuentos de cada clase en las entradas y luego promedia el F1 de las clases, de modo que una clase rara pesa tanto como una frecuente: puede diferir de esta media.",
@@ -22902,5 +22902,10 @@
   "Demo (case badge)": "Demo",
   "Show demo cases": "Mostrar casos de demostración",
   "Demo copies are outside the loop and in no count": "Las copias de demostración están fuera del ciclo y de todo recuento",
-  "Show demo cases: {state}": "Mostrar casos de demostración: {state}"
+  "Show demo cases: {state}": "Mostrar casos de demostración: {state}",
+  "{side}, for information only": "{side}, solo a título informativo",
+  "A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.": "Un punto atenuado sobre una línea discontinua es una respuesta que algunas llamadas al modelo rechazadas dejaron fuera de las puntuaciones: se muestra solo a título informativo, en ninguna cifra.",
+  "For information only": "Solo a título informativo",
+  "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.": "Se rechazaron {refused} de las {total} llamadas al modelo de esta ejecución (una clave rechazada, un presupuesto agotado, una cuota o una licencia), así que la respuesta mide ese rechazo, no el modelo. Excluida de las puntuaciones de la ejecución y de las comparaciones; sus puntuaciones se muestran solo a título informativo.",
+  "For information only: not counted in the run's scores.": "Solo a título informativo: no cuenta en las puntuaciones de la ejecución."
 }

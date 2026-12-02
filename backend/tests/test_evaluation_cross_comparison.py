@@ -365,6 +365,52 @@ async def test_a_runs_cells_carry_counts_unreadable_answers_and_judge_scores():
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_an_answer_the_platforms_refusals_left_out_is_shown_for_information_only():
+    """A platform error whose answer still came (``REFUSED_CALLS_KEY``) counts in no
+    figure: its cell's counted fields stay empty and its scores come under ``for_info``.
+    A platform error without an answer has none."""
+    from app.services.evaluation.framing import REFUSED_CALLS_KEY
+
+    refused = {"causes": {"provider_auth_rejected": 34}, "model_calls": 48}
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            admin = await _admin(session)
+            a, agent, entries = await _evaluation(session, "A", "CLASSIFICATION", ['["x"]', '["y"]'], "Harvester")
+            run = EvaluationRun(evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="manual",
+                                status="completed", created_at=NOW)
+            session.add(run)
+            await session.flush()
+            details = [
+                {"metric_results": {MICRO: _scored(50.0, tp=1, fp=1, fn=1, numerator=2, denominator=4)},
+                 REFUSED_CALLS_KEY: refused},
+                {"metric_results": {}},
+            ]
+            for entry, detail in zip(entries, details, strict=True):
+                result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output="x", score=40.0,
+                                          execution_details=detail, execution_anomaly_kind="platform_error")
+                session.add(result)
+                await session.flush()
+                if REFUSED_CALLS_KEY in detail:
+                    session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=MICRO, value=50.0, numerator=2, denominator=4))
+            await session.commit()
+            served = EvaluationComparisonResponse.model_validate(await compare_evaluations_route(ids=str(a.id), user=admin, db=session))
+    finally:
+        await cleanup()
+
+    answered, failed = sorted(served.cells, key=lambda c: c.for_info is None)
+    assert not answered.counted and answered.anomaly == "platform_error"
+    assert (answered.metrics, answered.counts, answered.judge_score) == ({}, {}, None)
+    assert answered.for_info is not None
+    assert answered.for_info.metrics == {MICRO: [2.0, 4.0]}
+    assert answered.for_info.counts == {MICRO: [1.0, 1.0, 1.0]}
+    assert answered.for_info.judge_score == 40.0
+    assert answered.for_info.cause == "provider_auth_rejected"
+    assert failed.for_info is None and not failed.counted
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_a_runs_entries_are_reviewed_in_one_batch_without_their_text():
     actor, malware = _sdo("threat-actor", "Memento Labs"), _sdo("malware", "Dante")
     first, second = _bundle(actor, malware, _rel(actor, "uses", malware)), _bundle(actor)

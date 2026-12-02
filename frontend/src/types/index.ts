@@ -8709,6 +8709,10 @@ interface EvaluationExecutionDetails {
   // What the agent's output extractor produced. Absent with no extractor
   // (the raw output scored) or on failure (see `metric_results['extraction.failed']`).
   extracted_prediction?: ExtractedPrediction | null;
+  // The model calls the platform's setup refused although an answer came (a rejected
+  // key, a spent limit), by failure cause: the entry is a platform error, its answer
+  // judged and scored for information only. Absent otherwise.
+  refused_model_calls?: { causes: Record<string, number>; model_calls: number } | null;
 }
 
 export interface EvaluationResult {
@@ -9322,6 +9326,18 @@ export interface ComparedCell {
   unreadable?: boolean;
   /** The judge's score of the answer; null without a verdict. */
   judge_score?: number | null;
+  /** An uncounted answer scored for information only (the platform's refused model
+   *  calls left it out of every headline): its figures, shown and never pooled. */
+  for_info?: ComparedForInfo | null;
+}
+
+/** The figures of an answer scored for information only. */
+interface ComparedForInfo {
+  metrics: Record<string, [number, number]>;
+  counts?: Record<string, [number, number, number]>;
+  judge_score?: number | null;
+  /** The failure cause that refused the most model calls. */
+  cause?: string | null;
 }
 
 /** GET /evaluations/compare */
@@ -9369,6 +9385,9 @@ export interface BundleReviewAnswer {
   /** The suite the answer's run was scored by. */
   metric_suite_version?: string | null;
   anomaly: string | null;
+  /** Left out of every headline by the platform's refused model calls, its answer
+   *  scored for information only (its judge score included). */
+  for_info?: boolean;
   metrics: Record<string, number | null>;
   /** `[tp, fp, fn]` per metric that reports them. */
   counts?: Record<string, [number, number, number]>;

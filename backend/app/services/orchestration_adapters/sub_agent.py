@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import safe_uuid
-from app.llm.provider_access import acting_for
+from app.llm.provider_access import acting_for, pinned_models, queued_models_pinned
 from app.models.orchestration import OrchestrationExecution
 from app.services.orchestration_adapters.base import (
     AdapterContext,
@@ -531,9 +531,11 @@ class SubAgentAdapter(OrchestrationAdapter):
         # and anything it delegates in turn, runs in the partner-task scope.
         # Every AI call of the task is for the user who delegated it, those with
         # no user of their own included: their LLM provider exclusions hold.
+        # Delegated within an evaluation's run: served by the models it names.
         with (
             partner_task_scope(queued_partner_task(payload), principal=queued_partner_principal(payload)),
             acting_for(user_id),
+            pinned_models(queued_models_pinned(payload)),
         ):
             outcome = await _execute_sub_agent_task(
                 task_id=str(task_id),
