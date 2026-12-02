@@ -931,8 +931,8 @@ async def _load_memory_context(
     (``assignment_memory_scope``; ``None`` is the agent-level one), and the
     persistent entries are those that lane may read: a person's lane reads
     that person's entries and the agent-level pool, the agent-level lane the
-    pool alone, so a run that writes the pool never copies anyone's private
-    entries into it.
+    pool alone. *user_id*'s user memory is read on a person's lane only. A
+    run that writes the pool never copies anyone's private memory into it.
     Runs independent memory loads concurrently where possible.
     When *query* is provided (the rendered assignment prompt), persistent
     facts are selected by semantic relevance to it instead of pure recency.
@@ -990,7 +990,7 @@ async def _load_memory_context(
             return []
 
     async def _load_user_mem() -> str:
-        if not user_id or not agent.memory_user_enabled:
+        if not user_id or lane is None or not agent.memory_user_enabled:
             return ""
         try:
             from app.services.user_memory import (

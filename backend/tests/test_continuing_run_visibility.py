@@ -178,6 +178,7 @@ async def _created_run(assignment, *, source_company: bool | None, clicker=None)
             id=uuid.uuid4(),
             agent_id=uuid.uuid4(),
             assignment_id=None,
+            trigger_context=None,
             is_company_managed=source_company,
             user_id=clicker or assignment.user_id,
         )

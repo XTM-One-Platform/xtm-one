@@ -2095,6 +2095,7 @@ def build_work_item_tools(
             acting_user_id=acting_user_id,
             delegating_agent_id=agent_id,
             file_ids=file_ids,
+            delegating_run_id=origin.run_id if origin is not None else None,
         )
 
     async def _program_scope(scope: str) -> Any:
@@ -2750,8 +2751,12 @@ async def _run_delegate_to_assignment(
     acting_user_id: str | None,
     delegating_agent_id: str | None,
     file_ids: list[str] | None = None,
+    delegating_run_id: str | uuid.UUID | None = None,
 ) -> str:
     """Trigger a tracked run of a specific (visible) assignment. B3 fix.
+
+    ``delegating_run_id`` is the run the call comes from, if any: the
+    delegated run carries its work (``trigger_assignment(carries_run=...)``).
 
     ``file_ids`` reach the run's ``trigger_payload["file_ids"]``, which the
     engine admits through the file access contract as the run's own identity
@@ -2848,12 +2853,16 @@ async def _run_delegate_to_assignment(
                 )
             run_scope = manual_trigger_run_scope(assignment, agent, uid)
 
+            from app.models.assignment import AssignmentRun
             from app.services.agentic_gate import (
                 AI_DISABLED_CODE,
                 refusal_code,
                 refusal_message,
             )
             from app.services.assignment_engine import trigger_assignment
+
+            delegating_run_uuid = safe_uuid(delegating_run_id)
+            delegating_run = await db.get(AssignmentRun, delegating_run_uuid) if delegating_run_uuid else None
 
             # Answered in the tool's own terms. ``trigger_assignment``
             # raises ``HTTPException`` when AI is off, which reaches the
@@ -2876,6 +2885,7 @@ async def _run_delegate_to_assignment(
                     # run for a per-user assignment, the whole assignment else.
                     skip_if_active=True,
                     active_run_user_id=run_scope,
+                    carries_run=delegating_run,
                 )
             except HTTPException as exc:
                 refusal = refusal_code(exc)

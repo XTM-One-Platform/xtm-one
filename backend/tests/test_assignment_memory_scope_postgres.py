@@ -122,6 +122,31 @@ def test_a_retried_grantee_run_keeps_the_grantees_lane() -> None:
     assert _run_memory_lane(retry, agent, assignment) == str(owner)
 
 
+async def test_only_a_run_in_a_persons_lane_reads_their_user_memory(monkeypatch) -> None:
+    """User memory holds the person's profile and their conversations' notes:
+    a run that writes the agent-level lane does not read it."""
+    seen: list[str] = []
+
+    async def _load(user_id):
+        seen.append(user_id)
+        return {"profile": "private"}
+
+    monkeypatch.setattr("app.services.user_memory.load_user_memory", _load)
+    monkeypatch.setattr("app.services.user_memory.format_user_memory_for_prompt", lambda memory, agent_id: "PRIVATE")
+    agent: Any = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Digest",
+        memory_short_term_enabled=False,
+        memory_medium_term_enabled=False,
+        memory_persistent_enabled=False,
+        memory_user_enabled=True,
+    )
+    person = uuid.uuid4()
+    _, shared_lane = await _load_memory_context(None, agent, person, lane=None)  # type: ignore[arg-type]
+    _, own_lane = await _load_memory_context(None, agent, person, lane=str(person))  # type: ignore[arg-type]
+    assert (shared_lane, own_lane, seen) == ("", "PRIVATE", [str(person)])
+
+
 async def test_an_owner_run_writes_the_agents_shared_memory(monkeypatch, redis) -> None:
     async with world_database() as (db, session):
         world = await make_world(session, db.sessions)
@@ -218,17 +243,24 @@ async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeyp
 # --- Through the real trigger and engine --------------------------------------
 
 
+#: The triggers that carry an earlier run's work on (``_engine_runs``).
+_CARRIED = ("chain", "followup", "delegation", "followup_toggled")
+
+
 async def _engine_runs(
-    monkeypatch, trigger: str, *, runner: str | None, assignment_owner: str = "owner"
+    monkeypatch, trigger: str, *, runner: str | None, assignment_owner: str = "owner", agent_owner: str = "owner"
 ) -> tuple[dict, AsyncMock]:
-    """Run one assignment of the owner's agent, shared with a group, as *trigger*
+    """Run one assignment of *agent_owner*'s agent, shared with a group, as *trigger*
     starts it for *runner*; the users and the spy on the agent-memory store.
 
-    ``chain`` and ``followup`` first run the assignment of a company agent on
-    its schedule, set to `Run As` the member: every user can open that run,
-    kept in the member's lane. They then continue it, the assignment back to
-    running as its owner: as the assignment's own identity (a chain) or as
-    *runner* (a follow-up)."""
+    ``chain``, ``followup`` and ``delegation`` first run the assignment of a
+    company agent on its schedule, set to `Run As` the member: every user can
+    open that run, kept in the member's lane. They then carry its work on, the
+    assignment back to running as its owner: as the assignment's own identity
+    (a chain), or as *runner* (a follow-up, a ``delegate_to_assignment`` call
+    the run makes). ``followup_toggled`` first runs the owner's run of a
+    per-user fan-out, then turns the fan-out off and follows that run up as
+    *runner*."""
     from app.models.assignment import Assignment, AssignmentRun
     from app.services import assignment_engine
     from app.services.flow_runner import FlowWalker
@@ -249,19 +281,19 @@ async def _engine_runs(
     monkeypatch.setattr(assignment_engine, "store_assignment_agent_memory", store)
     if runner is None:
         monkeypatch.setattr(assignment_engine, "is_health_agent", lambda agent: True)
-    fanout = trigger == "fanout"
-    continued = trigger in ("chain", "followup")
+    fanout = trigger in ("fanout", "followup_toggled")
+    continued = trigger in _CARRIED
     async with scratch_database("runmem", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         users = w["users"]
         agent_id, assignment_id = await _agent(
             db.sessions,
-            owner=users["owner"],
+            owner=users[agent_owner],
             shared_with=None if fanout else w["analysts"],
             company=fanout or continued,
-            server=w["servers"]["owner"],
-            bot=("telegram", w["bots"]["owner"]),
-            integration=("notion", w["integrations"]["owner"]),
+            server=w["servers"][agent_owner],
+            bot=("telegram", w["bots"][agent_owner]),
+            integration=({"owner": "notion", "admin": "github"}[agent_owner], w["integrations"][agent_owner]),
             **({"run_as_all_users": True} if fanout else {}),
         )
         async with db.sessions() as s:
@@ -283,34 +315,55 @@ async def _engine_runs(
                 )
             assert result.park is not None, result.error
         elif continued:
+            source_user = users["owner"] if fanout else users["member"]
             async with db.sessions() as s:
-                await s.execute(
-                    update(Assignment).where(Assignment.id == assignment_id).values(run_as_user_id=users["member"])
-                )
-                await s.commit()
+                if not fanout:
+                    await s.execute(
+                        update(Assignment).where(Assignment.id == assignment_id).values(run_as_user_id=source_user)
+                    )
+                    await s.commit()
                 await assignment_engine.trigger_assignment(
                     await s.get(Assignment, assignment_id),
                     await s.get(Agent, agent_id),
                     payload={"trigger_type": "schedule"},
                     db=s,
-                    trigger_context={"type": "schedule"},
+                    trigger_context={"type": "schedule_fanout" if fanout else "schedule"},
+                    triggered_by_user_id=source_user if fanout else None,
                 )
-            members_run = await _run_of(db.sessions, assignment_id, users["member"])
-            await _execute(monkeypatch, db.sessions, members_run)
+            source_run = await _run_of(db.sessions, assignment_id, source_user)
+            await _execute(monkeypatch, db.sessions, source_run)
             await asyncio.gather(*list(assignment_engine._background_tasks))
-            assert store.await_args.kwargs["scope_id"] == str(users["member"])
+            assert store.await_args.kwargs["scope_id"] == str(source_user)
             async with db.sessions() as s:
-                await s.execute(update(Assignment).where(Assignment.id == assignment_id).values(run_as_user_id=None))
-                await s.commit()
-                await assignment_engine.trigger_assignment(
-                    await s.get(Assignment, assignment_id),
-                    await s.get(Agent, agent_id),
-                    payload={"trigger_type": trigger},
-                    db=s,
-                    trigger_context={"type": trigger},
-                    triggered_by_user_id=person if trigger == "followup" else None,
-                    continues_run=await s.get(AssignmentRun, members_run),
+                await s.execute(
+                    update(Assignment)
+                    .where(Assignment.id == assignment_id)
+                    .values(run_as_user_id=None, run_as_all_users=False)
                 )
+                await s.commit()
+            if trigger == "delegation":
+                from app.services.builtin_tools.work_items import _run_delegate_to_assignment
+
+                monkeypatch.setattr("app.core.database.async_session", db.sessions)
+                reply = await _run_delegate_to_assignment(
+                    assignment_id=str(assignment_id),
+                    task="Handle it.",
+                    acting_user_id=str(person),
+                    delegating_agent_id=str(agent_id),
+                    delegating_run_id=str(source_run),
+                )
+                assert reply.startswith("Delegated to assignment"), reply
+            else:
+                async with db.sessions() as s:
+                    await assignment_engine.trigger_assignment(
+                        await s.get(Assignment, assignment_id),
+                        await s.get(Agent, agent_id),
+                        payload={"trigger_type": trigger},
+                        db=s,
+                        trigger_context={"type": trigger},
+                        triggered_by_user_id=None if trigger == "chain" else person,
+                        continues_run=await s.get(AssignmentRun, source_run),
+                    )
         else:
             context = {"schedule": {"type": "schedule"}, "fanout": {"type": "schedule_fanout"}}[trigger]
             async with db.sessions() as s:
@@ -322,7 +375,21 @@ async def _engine_runs(
                     trigger_context=context,
                     triggered_by_user_id=person if fanout else None,
                 )
-        await _execute(monkeypatch, db.sessions, await _run_of(db.sessions, assignment_id, person))
+        async with db.sessions() as s:
+            (last_run,) = (
+                (
+                    await s.execute(
+                        select(AssignmentRun.id).where(
+                            AssignmentRun.assignment_id == assignment_id,
+                            AssignmentRun.user_id == person,
+                            AssignmentRun.status != "completed",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        await _execute(monkeypatch, db.sessions, last_run)
         await asyncio.gather(*list(assignment_engine._background_tasks))
 
     for call in store.await_args_list:
@@ -332,11 +399,13 @@ async def _engine_runs(
 
 
 async def _engine_lane(
-    monkeypatch, trigger: str, *, runner: str, assignment_owner: str = "owner"
+    monkeypatch, trigger: str, *, runner: str, assignment_owner: str = "owner", agent_owner: str = "owner"
 ) -> tuple[dict, str | None]:
     """The users and the lane the run's summary was stored in."""
-    users, store = await _engine_runs(monkeypatch, trigger, runner=runner, assignment_owner=assignment_owner)
-    assert store.await_count == (2 if trigger in ("chain", "followup") else 1)
+    users, store = await _engine_runs(
+        monkeypatch, trigger, runner=runner, assignment_owner=assignment_owner, agent_owner=agent_owner
+    )
+    assert store.await_count == (2 if trigger in _CARRIED else 1)
     return users, store.await_args.kwargs["scope_id"]
 
 
@@ -376,6 +445,26 @@ async def test_the_engine_keeps_a_run_continuing_a_members_run_out_of_the_agent_
     """The owner's run carries the result of a run kept in a member's lane:
     it stays in the owner's own lane, not the shared one."""
     users, lane = await _engine_lane(monkeypatch, trigger, runner="owner")
+    assert lane == str(users["owner"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_a_run_delegated_by_a_members_run_out_of_the_agent_level_lane(monkeypatch):
+    """The admin owns the company agent; a run kept in a member's lane
+    delegates, as the admin, to an assignment of it: the delegated run stays
+    in the admin's own lane, not the shared one."""
+    users, lane = await _engine_lane(
+        monkeypatch, "delegation", runner="admin", assignment_owner="admin", agent_owner="admin"
+    )
+    assert lane == str(users["admin"])
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_keeps_the_lane_the_run_used_after_its_settings_change(monkeypatch):
+    """The owner's per-user fan-out run used the owner's lane; the fan-out is
+    turned off before the owner follows it up. The follow-up reads the lane
+    the run recorded, not the one its settings would give now."""
+    users, lane = await _engine_lane(monkeypatch, "followup_toggled", runner="owner")
     assert lane == str(users["owner"])
 
 
