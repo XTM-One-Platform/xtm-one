@@ -137,6 +137,7 @@ import { headlineTip } from "@/components/evaluation/headline-tip";
 import { cn, formatShortDate, formatModelLabel, formatShortDateTime } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectKey, evaluationSubjectPath } from "@/lib/evaluation-subject";
+import { launchKey } from "@/lib/evaluation-leaderboard";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
 import { exactCost, formatCost } from "@/lib/trace-utils";
 import { MaskedCost } from "@/components/ui/masked-cost";
@@ -361,7 +362,7 @@ const PAGE_NOTES = {
 
 /** How the Activity tab lists runs together, read by `t_i18n`. @i18n-keys */
 const BATCH_GROUPING_NOTE = {
-  grouping: "Runs started in the same minute for the same reason are listed together.",
+  grouping: "Runs launched together are listed together. Runs recorded before launches were tracked are grouped by the minute they started and their reason.",
 } as const;
 
 /** What an Activity card's status says about its runs, by the status shown, read by `t_i18n`. @i18n-keys */
@@ -1369,16 +1370,16 @@ function ActivityTab({
     );
   }
 
-  // Group runs by trigger batch (same created_at minute + trigger_reason)
+  // Group runs by the launch that created them (`launchKey`, #3286).
   const batches: { key: string; trigger_reason: string; time: string; runs: typeof runs }[] = [];
   const batchMap = new Map<string, typeof runs>();
   for (const run of runs) {
-    const batchKey = run.created_at.slice(0, 16) + "|" + run.trigger_reason;
+    const batchKey = launchKey(run);
     if (!batchMap.has(batchKey)) batchMap.set(batchKey, []);
     batchMap.get(batchKey)!.push(run);
   }
   for (const [key, batchRuns] of batchMap) {
-    batches.push({ key, trigger_reason: key.split("|")[1], time: batchRuns[0].created_at, runs: batchRuns });
+    batches.push({ key, trigger_reason: batchRuns[0].trigger_reason, time: batchRuns[0].created_at, runs: batchRuns });
   }
 
   return (

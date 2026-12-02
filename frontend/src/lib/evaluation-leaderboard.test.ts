@@ -13,6 +13,7 @@ import {
   goodness,
   JUDGE_METRIC,
   launchesOf,
+  launchKey,
   launchKind,
   launchNotes,
   launchStats,
@@ -58,6 +59,27 @@ describe("launchesOf", () => {
     ]);
     assert.deepEqual(launches.map((l) => l.runs.map((r) => r.id)), [["r1", "r2"], ["r4"], ["r3"]]);
     assert.equal(launches[1].trigger, "schedule");
+  });
+
+  it("groups by the launch that created the runs, whatever minute they fall in (#3286)", () => {
+    const launches = launchesOf([
+      { ...run("a1", "2026-11-16T09:00:10Z"), launch_id: "A" },
+      { ...run("b1", "2026-11-16T09:00:20Z"), launch_id: "B" },
+      { ...run("a2", "2026-11-16T09:01:05Z"), launch_id: "A" },
+      { ...run("b2", "2026-11-16T09:00:30Z"), launch_id: "B" },
+    ]);
+    assert.deepEqual(launches.map((l) => l.runs.map((r) => r.id)), [["a1", "a2"], ["b1", "b2"]]);
+  });
+});
+
+describe("launchKey", () => {
+  it("reads the launch, then an older run's placebo comparison, then its minute and trigger", () => {
+    const older = run("r", "2026-11-16T09:00:10Z", "schedule");
+    assert.equal(launchKey({ ...older, launch_id: "L", placebo_comparison_id: "C" }), "launch:L");
+    assert.equal(launchKey({ ...older, placebo_comparison_id: "C" }), "comparison:C");
+    assert.equal(launchKey(older), "minute:2026-11-16T09:00|schedule");
+    // A launch never merges with a run stored before launches were recorded.
+    assert.notEqual(launchKey({ ...older, launch_id: "L" }), launchKey(older));
   });
 });
 

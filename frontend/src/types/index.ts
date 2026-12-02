@@ -8740,6 +8740,9 @@ export interface EvaluationRun {
   trial_index?: number;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run (#3286); null on a run stored before
+  // launches were recorded, listed by the minute it was created instead.
+  launch_id?: string | null;
 }
 
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */
@@ -9363,8 +9366,10 @@ export interface ComparedRun {
   model_id: string;
   is_default_model: boolean;
   created_at: string | null;
-  /** Why it ran (`manual`, `schedule`...): runs of one minute and one trigger are one launch. */
+  /** Why it ran (`manual`, `schedule`...). */
   trigger_reason?: string | null;
+  /** The launch that created the run (#3286); null on a run stored before launches were recorded. */
+  launch_id?: string | null;
   metric_suite_version: string | null;
   execution_mode: string | null;
   quality_score: number | null;

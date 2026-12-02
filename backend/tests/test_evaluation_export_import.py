@@ -1934,6 +1934,54 @@ async def test_a_malformed_package_is_a_400_naming_the_field(monkeypatch, change
         await cleanup()
 
 
+async def test_an_import_keeps_which_runs_were_launched_together(monkeypatch):
+    """#3286: the runs of one source launch are one launch of the import, under an id of
+    its own, so two imports of one package are two launches; a run the package records
+    no launch for (an older package) has none, and is grouped by its minute."""
+    _stub_agent_export(monkeypatch)
+    sm, cleanup = await _make_db()
+    try:
+        evaluation_id, admin_id = await _export_fixture(sm)
+        source = str(uuid.uuid4())
+        exported: list[dict] = []
+
+        def _launches(definition: dict) -> None:
+            run = definition["evaluation_runs"][0]
+            exported.append(run)
+            older = {key: value for key, value in run.items() if key != "launch_id"}
+            definition["evaluation_runs"] = [
+                {**run, "model_id": "a", "launch_id": source},
+                {**run, "model_id": "b", "launch_id": source},
+                {**run, "model_id": "c", "launch_id": "another"},
+                {**older, "model_id": "d"},
+            ]
+
+        package = await _package_of(sm, evaluation_id, admin_id)
+        imported_ids = [
+            await _import_package(sm, admin_id, _evaluation_json(_launches)(package)) for _ in range(2)
+        ]
+
+        async with sm() as s:
+            rows = (
+                await s.execute(
+                    select(EvaluationRun.evaluation_id, EvaluationRun.model_id, EvaluationRun.launch_id).where(
+                        EvaluationRun.evaluation_id.in_(imported_ids)
+                    )
+                )
+            ).all()
+        launch_of = {(row.evaluation_id, row.model_id): row.launch_id for row in rows}
+        # The export writes the field, null for a run stored before launches were recorded.
+        assert "launch_id" in exported[0]
+        for imported_id in imported_ids:
+            a, b, c, d = (launch_of[(imported_id, model)] for model in "abcd")
+            assert a == b
+            assert a not in (None, c, uuid.UUID(source))
+            assert c is not None and d is None
+        assert launch_of[(imported_ids[0], "a")] != launch_of[(imported_ids[1], "a")]
+    finally:
+        await cleanup()
+
+
 async def test_a_run_names_its_agent_by_the_agents_index(monkeypatch):
     """``agent_index`` is the ``index`` of an embedded agent, not a place in the list:
     a run naming no embedded agent is skipped."""

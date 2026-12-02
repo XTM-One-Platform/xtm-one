@@ -205,7 +205,7 @@ The evaluation's `Overview` ranks its agents and models on each score: the `Lead
 
 ### Activity
 
-`Activity` lists the runs in groups, newest first, with each run's scores, versions and status. Select runs to re-run, re-score, compare or delete them.
+`Activity` lists the runs grouped by the launch that started them (a click on `Run`, a schedule, a placebo comparison, a re-run, an import), newest first, with each run's scores, versions and status. Runs recorded before launches were tracked are grouped by the minute they started and their reason. Select runs to re-run, re-score, compare or delete them.
 
 `Columns` picks the columns shown: the three overall scores, `Cost` and every quality metric of the evaluation's family. A `STIX Bundle` evaluation shows `Bundle F1`, `Entity F1` and `Relationship F1` until you pick, with `Judge Quality` when its judge is on and `Overall Performance`; another family shows the three overall scores. A metric shows the run's own figure over the entries its scores count, before the consistency penalty `Overall Quality` applies. `Bundle F1` counts the objects and the relationships together, as the comparison does. The pick is kept on the evaluation, the same for everyone who opens it; only the people who can edit the evaluation change it, and changing its family brings back the family's columns.
 

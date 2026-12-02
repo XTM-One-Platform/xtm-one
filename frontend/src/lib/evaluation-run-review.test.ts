@@ -217,6 +217,21 @@ describe("presets", () => {
   });
 });
 
+describe("presets: the best other configuration", () => {
+  it("is one launched with the latest run, not one started in the same minute (#3286)", () => {
+    const launched = [
+      run("x1", "agent", "m1", "2026-11-16T09:00:50Z", { launch_id: "L" }),
+      // Same launch, the next minute.
+      run("y1", "agent", "m2", "2026-11-16T09:01:02Z", { launch_id: "L" }),
+      // Another launch, the same minute, a better figure.
+      run("z1", "agent", "m3", "2026-11-16T09:00:55Z", { launch_id: "M" }),
+    ];
+    const figure = (id: string) => ({ x1: 0.5, y1: 0.6, z1: 0.9 })[id] ?? null;
+    const best = presets(launched, launched[0], figure).find((p) => p.kind === "best-other");
+    assert.deepEqual(best?.runs.map((r) => r.id), ["x1", "y1"]);
+  });
+});
+
 describe("reviewResultIds", () => {
   it("loads the pair, the comparator, then the history newest first, at most the cap", () => {
     const resultOf = (id: string) => `${id}-e1`;

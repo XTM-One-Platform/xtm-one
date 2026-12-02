@@ -201,6 +201,17 @@ async def _tool(user: User, name: str, **arguments) -> str:
     return result.content
 
 
+async def test_a_comparison_s_runs_are_one_launch(stubbed):
+    """Its arms x trials share one launch id (#3286), so they are listed together
+    whatever minute each run was created in (FR-28)."""
+    async with _scratch("placebo_launch_id") as scratch:
+        runs = await _launch(scratch, await _seeded(scratch))
+
+    assert len(runs) == 6
+    assert len({run.launch_id for run in runs}) == 1
+    assert runs[0].launch_id is not None
+
+
 async def test_the_agent_tools_start_a_comparison_and_read_its_statistics(stubbed):
     async with _scratch("placebo_l3_tools") as scratch:
         seeded = await _seeded(scratch)
