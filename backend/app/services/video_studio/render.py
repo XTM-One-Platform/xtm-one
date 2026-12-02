@@ -196,6 +196,8 @@ WATCH_FILE = "frame-watch.json"
 PRESENCE_FILE = "presence-place.npz"
 #: ... and which footage frames its duplicate logo pass judged so far (:func:`_duplicate_logos`, issue #9404).
 DUPLICATE_LOGO_FILE = "duplicate-logo-place.json"
+#: ... and which windows of its voice-over its audio check transcribed so far (``audio_qc.HeardPlace``, issue #3452).
+HEARD_FILE = "heard-place.json"
 
 
 def _now() -> datetime:
@@ -2389,6 +2391,16 @@ async def check_render(
             if scene_id is None or spoken.scene_id == scene_id
             for wrong in spoken.unplayed_failures(played=spoken.scene_id in media.voice_paths)
         ]
+        # What the audio check transcribed is kept beside the render: a relaunch reads back each window whose sound
+        # it heard already, on any worker, and transcribes only the rest (issue #3452).
+        heard_place = None
+        if render_id is not None:
+            heard_path = Path(workdir) / HEARD_FILE
+            if await render_segments.restore_check_place(render_id, heard_path):
+                logger.info("Video render %s: the audio check's place taken back from the store", render_id)
+            heard_place = audio_qc.HeardPlace(
+                heard_path, functools.partial(render_segments.keep_check_place, render_id)
+            )
         try:
             audio = await audio_qc.check_audio(
                 final_path=final_path,
@@ -2404,6 +2416,7 @@ async def check_render(
                 known=known,
                 own=own,
                 heard=heard_so_far,
+                place=heard_place,
             )
             checks.audio = audio.as_summary()
             checks.pronunciation = audio_qc.with_attempts(audio.pronunciation, unplayed)
