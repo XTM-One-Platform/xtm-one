@@ -462,6 +462,10 @@ test("a sound follows the playhead by its speed and is moved only past a large g
   assert.ok(ahead.rate < 2 && ahead.rate >= 1.6);
   // A seek of the playhead: moved, and played.
   assert.deepEqual(followStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2, 1), { seek: true, rate: 1, play: true });
+  // Paused a little behind (a hold, a restart): moved to the playhead before it plays, never left to catch up.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.1 }, 1.2, 1), { seek: true, rate: 1, play: true });
+  // Paused on the playhead: played from where it is.
+  assert.equal(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.19 }, 1.2, 1).seek, false);
 });
 
 test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {
