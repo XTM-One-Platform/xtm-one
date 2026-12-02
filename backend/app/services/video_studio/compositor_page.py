@@ -3237,6 +3237,19 @@ window.__xtm = {
     }
     return null;
   },
+  // Playing: whether a video the screen shows cannot show its frame yet (a seek, or no data at its position):
+  // the host holds its clock and its sounds meanwhile, so the picture is never left behind them.
+  pictureWaits() {
+    if (!S.media || !S.playing) return false;
+    for (const i of S.active || []) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        if (!source.scene || !source.active || source.covers.length) continue;
+        if (source.video.seeking || source.video.readyState < 3) return true;
+      }
+    }
+    return false;
+  },
   // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
   // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.
   holds(t, ahead) {
