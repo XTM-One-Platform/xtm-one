@@ -682,7 +682,7 @@ export function Timeline({
                 key={gap.key}
                 data-testid="video.editor.narration-gap"
                 title={t_i18n("No narration for {seconds} s", { seconds: gap.seconds.toFixed(1) })}
-                className="absolute inset-y-1 border-x border-dashed border-default-secondary/40"
+                className="absolute inset-y-1 border-x border-dashed border-accent/30"
                 style={{ left: gap.start * pps, width: gap.seconds * pps }}
               />
             ))}

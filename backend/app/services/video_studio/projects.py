@@ -436,7 +436,11 @@ async def _planned_clips(db: AsyncSession, spec: Any) -> dict[str, timeline.Clip
 
 
 async def estimate(
-    db: AsyncSession, effective: dict, *, voices: dict[str, float | timeline.VoiceMedia] | None = None, beats: Any = None
+    db: AsyncSession,
+    effective: dict[str, Any],
+    *,
+    voices: dict[str, float | timeline.VoiceMedia] | None = None,
+    beats: Any = None,
 ) -> timeline.TimelinePlan:
     """The plan of an *effective* spec (the template applied) before its render: its recordings' and shots' lengths,
     its narrations at their spoken length where *voices* (``preview.spoken_lengths``) has them, and its cuts

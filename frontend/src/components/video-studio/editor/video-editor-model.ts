@@ -712,7 +712,7 @@ interface NarrationGap {
 }
 
 /** The shortest silence inside a narrated scene the lane draws, in seconds. */
-export const NARRATION_GAP_SECONDS = 2;
+const NARRATION_GAP_SECONDS = 2;
 
 /**
  * The silences longer than {@link NARRATION_GAP_SECONDS} inside each scene that

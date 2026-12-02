@@ -492,7 +492,7 @@ async def _voice(
     return state, spoken
 
 
-def _voice_media(line: dict) -> timeline.VoiceMedia:
+def _voice_media(line: dict[str, Any]) -> timeline.VoiceMedia:
     """A spoken line as the planner reads it: its length and, said in cues, each cue's length in its take."""
     cues = line.get("cues")
     return timeline.VoiceMedia(float(line["seconds"]), tuple(cues) if cues else None)

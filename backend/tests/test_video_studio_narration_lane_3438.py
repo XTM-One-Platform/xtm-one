@@ -18,7 +18,7 @@ from __future__ import annotations
 import pytest
 
 from app.services.video_studio import preview, timeline, voice
-from app.services.video_studio.spec import parse_video_spec
+from app.services.video_studio.spec import VideoSpec, parse_video_spec
 
 TAKE = "0f3c4a55-8a5b-4d2e-9a3a-2b1b4c5d6e7f"
 
@@ -31,7 +31,7 @@ def _take() -> timeline.TakeMedia:
     return timeline.TakeMedia(TAKE, 70.0, 1600, 900, 1.0, 30, 2100, events=events)
 
 
-def _spec() -> object:
+def _spec() -> VideoSpec:
     return parse_video_spec(
         {
             "title": "Cues",
