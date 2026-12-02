@@ -357,6 +357,65 @@ async def restore_check_place(render_id: str, path: Path) -> bool:
             part.unlink()
 
 
+#: Where the silent video a whole render encoded is kept beside its segments: ``<prefix>/<render id>/_encoded/<file>``.
+#: Never a segment (:data:`_STORED_SEGMENT`), gone with them (:func:`forget`, :func:`sweep`).
+ENCODED_DIR = "_encoded"
+
+
+def encoded_of(render_id: str, name: str) -> str:
+    return f"{prefix_of(render_id)}{ENCODED_DIR}/{name}"
+
+
+async def keep_encoded(render_id: str, workdir: Path) -> bool:
+    """Store the silent video the render encoded in *workdir* and its record (``compositor.keep_encoded``) beside
+    the render, the video first and the record last: a record stored names a video stored. An attempt on another
+    worker past the encode takes it back (:func:`restore_encoded`) instead of downloading every segment and joining
+    them again (#3452). Whether it was stored. Best effort: a video not stored is joined again from the segments."""
+    from app.services.file_storage import file_storage
+    from app.services.video_studio.compositor import ENCODED_FILE
+
+    record_path = Path(workdir) / ENCODED_FILE
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        video = Path(workdir) / str(record["video"])
+        await file_storage.upload_path(
+            str(video), encoded_of(render_id, PurePosixPath(record["video"]).name), "video/mp4"
+        )
+        await file_storage.upload_path(str(record_path), encoded_of(render_id, ENCODED_FILE), "application/json")
+        return True
+    except Exception as exc:
+        logger.info(
+            "Video render %s: its encoded video not kept in the store: %s", render_id, format_exception_message(exc)
+        )
+        return False
+
+
+async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
+    """Download the silent video an attempt of the render encoded from the drawing *digest* (:func:`keep_encoded`)
+    into *workdir* when it lacks one: a deploy replaced the worker and its disk past the encode. Whether one came
+    back; ``compositor.encoded_video`` then judges it as its own. Best effort: none read is joined from the segments."""
+    from app.services.video_studio.compositor import ENCODED_FILE, encoded_video
+
+    root = Path(workdir)
+    if (root / ENCODED_FILE).is_file():
+        return False
+    record = await _read_json(encoded_of(render_id, ENCODED_FILE))
+    name = str((record or {}).get("video") or "")
+    if not record or record.get("digest") != digest or not name or PurePosixPath(name).name != name:
+        return False
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        await _download(encoded_of(render_id, name), root / name)
+        part = root / f"{ENCODED_FILE}.restore.part"
+        part.write_text(json.dumps(record), encoding="utf-8")
+        part.replace(root / ENCODED_FILE)
+    except Exception as exc:  # not read: the segments are joined again
+        logger.info("Video render %s: its encoded video not restored: %s", render_id, format_exception_message(exc))
+        return False
+    # The size the record names is the check: a video cut short is dropped and joined again.
+    return await asyncio.to_thread(encoded_video, root, digest) is not None
+
+
 def _evidence_files(audits: Path) -> list[str]:
     """The evidence frames a segment's audits name (``compositor.segment_audits``), its crops, the
     scenes drawn alone for the render's guard and painted black and white for the presence gate: a
