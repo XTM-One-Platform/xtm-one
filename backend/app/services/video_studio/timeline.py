@@ -246,6 +246,9 @@ class VoiceMedia:
     #: A cued narration's take (#3371): how long each cue is said in it, measured on its voice
     #: (``narration_cues.measured_cue_lengths``); ``None``: the cues share :attr:`duration` by their paced lengths.
     cues: tuple[float, ...] | None = None
+    #: Each measured cue's silence after its last word, kept in its length (``narration_cues.measured_cues``):
+    #: the pause check reads where the voice stops, never the span (#3503). ``None``: unknown, read as 0.
+    tails: tuple[float, ...] | None = None
 
 
 @dataclass
@@ -2039,7 +2042,10 @@ def _place_cues(scene: Any, spec: VideoSpec, voice: VoiceMedia | None, windows: 
     anchors = [narration_cues.anchor_of(cue, windows) for cue in scene.narration_cues]
     if voice is not None and voice.cues is not None and len(voice.cues) == len(texts):
         # Measured from one cue's first word to the next one's: the take's own pause between them is in the length.
-        return narration_cues.place(scene.narration_cues, anchors, list(voice.cues), earliest=floor, gap=0.0)
+        tails = list(voice.tails) if voice.tails is not None and len(voice.tails) == len(texts) else None
+        return narration_cues.place(
+            scene.narration_cues, anchors, list(voice.cues), earliest=floor, gap=0.0, tails=tails
+        )
     paced = [estimate_narration_seconds(text, speed) for text in texts]
     lengths = narration_cues.cue_lengths(paced, voice.duration if voice else None)
     return narration_cues.place(scene.narration_cues, anchors, lengths, earliest=floor)

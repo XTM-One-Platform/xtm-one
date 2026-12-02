@@ -544,9 +544,12 @@ async def _voice(
             url = with_base_path(f"/api/v1/video-studio/voice/{token}")
             spoken[line.scene_id] = {"state": "ready", "seconds": seconds, "audio_url": url, "key": digest}
             if texts := cue_texts.get(line.scene_id):
-                bounds = await voice.spoken_cue_bounds(digest, texts)
-                if bounds is not None and len(bounds) == len(texts):
+                spans = await voice.spoken_cue_spans(digest, texts)
+                if spans is not None and len(spans) == len(texts):
+                    bounds = tuple(narration_cues.spans_to_bounds(spans))
                     spoken[line.scene_id]["cues"] = tuple(max(0.0, b - a) for a, b in bounds)
+                    # The silence each cue keeps after its last word: the pause check reads where it stops (#3503).
+                    spoken[line.scene_id]["tails"] = narration_cues.spans_to_tails(spans)
                     # Where each cue is said in the take: the preview plays it laid as the render lays it.
                     spoken[line.scene_id]["cue_bounds"] = bounds
         elif reason := await voice.failure(digest):
@@ -564,8 +567,8 @@ async def _voice(
 
 def _voice_media(line: dict[str, Any]) -> timeline.VoiceMedia:
     """A spoken line as the planner reads it: its length and, said in cues, each cue's length in its take."""
-    cues = line.get("cues")
-    return timeline.VoiceMedia(float(line["seconds"]), tuple(cues) if cues else None)
+    cues, tails = line.get("cues"), line.get("tails")
+    return timeline.VoiceMedia(float(line["seconds"]), tuple(cues) if cues else None, tuple(tails) if tails else None)
 
 
 async def spoken_voices(db: AsyncSession, spec: Any, user: User) -> dict[str, timeline.VoiceMedia]:

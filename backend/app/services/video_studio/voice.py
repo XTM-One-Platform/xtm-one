@@ -832,7 +832,7 @@ async def spoken_seconds(digest: str) -> float | None:
 
 
 #: ``(take name, cue texts) -> where each cue is said in it``: a take never changes under its name.
-_CUE_BOUNDS: OrderedDict[tuple[str, tuple[str, ...]], tuple[tuple[float, float], ...] | None] = OrderedDict()
+_CUE_BOUNDS: OrderedDict[tuple[str, tuple[str, ...]], tuple[tuple[float, float, float], ...] | None] = OrderedDict()
 _CUE_BOUNDS_KEPT = 512
 
 
@@ -840,6 +840,16 @@ async def spoken_cue_bounds(digest: str, texts: Sequence[str]) -> tuple[tuple[fl
     """Where each cue of *texts* is said in the take a narration spoken under *digest* plays
     (``narration_cues.cue_bounds``, what the render lays the cues with); ``None`` when it was never spoken or its
     words cannot be laid out on the cues."""
+    from app.services.video_studio import narration_cues
+
+    spans = await spoken_cue_spans(digest, texts)
+    return None if spans is None else tuple(narration_cues.spans_to_bounds(spans))
+
+
+async def spoken_cue_spans(digest: str, texts: Sequence[str]) -> tuple[tuple[float, float, float], ...] | None:
+    """``(first word, last word's end, next cue's first word)`` of each cue of *texts* in the take a narration spoken
+    under *digest* plays (``narration_cues.cue_spans``); ``None`` when it was never spoken or its words cannot be laid
+    out on the cues."""
     from app.services.video_studio import narration_cues
 
     name = await placed(digest)
@@ -852,7 +862,7 @@ async def spoken_cue_bounds(digest: str, texts: Sequence[str]) -> tuple[tuple[fl
         path = os.path.join(workdir, "voice.wav")
         if not await fetch(name, path):
             return None
-        found = await asyncio.to_thread(narration_cues.cue_bounds, path, list(texts))
+        found = await asyncio.to_thread(narration_cues.cue_spans, path, list(texts))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     bounds = tuple(found) if found is not None else None

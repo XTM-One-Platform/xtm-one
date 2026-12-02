@@ -126,6 +126,7 @@ const FINDING_KIND_LABELS = {
   pronunciation: "Brand term mispronounced",
   repeated_sentence: "Sentence heard twice",
   stutter: "Stutter",
+  mid_sentence_pause: "Pause inside a sentence",
   frozen: "Frozen picture",
   brightness_dip: "Frame dims for a moment",
   double_image: "Two pictures in one frame",
