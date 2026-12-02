@@ -265,9 +265,15 @@ async def apply_recompute(
             # The folded upgrade target moved: the case keeps its members and takes the new key (CTEM-11).
             case.keys = [*(case.keys or []), *(k for k in plan.add_keys if k not in (case.keys or []))]
             if plan.remediation is not None:
+                held = case.fixed_version
                 case.title = plan.remediation.title
                 case.fixed_version = plan.remediation.fixed_version
                 case.fixed_versions = dict(plan.remediation.fixed_versions)
+                if case.fixed_version and case.fixed_version != held:
+                    # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
+                    from app.services.ctem_decision_retarget import flag_open_decisions
+
+                    await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
             for key in plan.add_keys:
                 db.add(_event(case.id, actor, "retargeted", to_value=key, at=now))
         for member_id in plan.add:

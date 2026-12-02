@@ -293,12 +293,16 @@ async def test_pending_decisions_lists_the_open_decisions_of_the_case(monkeypatc
             "key": f"ctem:evidence:{_CASE}",
             "title": "Evidence",
             "deadline": "2026-11-29T10:00:00+00:00",
+            "filed_for_version": None,
+            "stale": False,
         },
         {
             "work_item_id": "b",
             "key": f"ctem:version-check:{_CASE}",
             "title": "Check",
             "deadline": "2026-11-30T10:00:00+00:00",
+            "filed_for_version": None,
+            "stale": False,
         },
     ]
 
