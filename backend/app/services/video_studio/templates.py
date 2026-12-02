@@ -973,6 +973,62 @@ async def load_video_template(db: Any, container: Any | None) -> VideoTemplate |
     return template
 
 
+def draws_brand_card(spec: Any) -> bool:
+    """Whether a title or closing card of *spec* is drawn in the ``brand`` style: the one that lines up the products."""
+    return any(
+        getattr(scene, "type", None) in ("title", "outro") and getattr(scene, "style", None) == "brand"
+        for scene in getattr(spec, "scenes", None) or []
+    )
+
+
+#: The products a brand card's row of marks shows, in this order, by the file name stem of their
+#: ``product_logo`` asset (``<stem>-logo.svg``, ``<stem>-logo-light.svg`` on a light video).
+CARD_PRODUCTS: tuple[str, ...] = ("xtm-one", "opencti", "openaev", "opencrq")
+
+
+async def card_product_logos(
+    db: Any, template_id: object, *, light: bool, skip_files: Iterable[object] = ()
+) -> list[str]:
+    """The file ids of the product logos a ``brand`` card lines up under its title (:data:`CARD_PRODUCTS`).
+
+    Read from the template's own ``product_logo`` assets, the light variant on a
+    light video when the template has it. A product whose logo is the file of one
+    of *skip_files* (the card's own logo, the watermark) is left out: a mark is
+    never drawn twice on the frame. ``[]``: no template, or none of them.
+    """
+    from sqlalchemy import select
+
+    from app.core.utils import safe_uuid
+    from app.models.file_attachment import FileAttachment
+    from app.models.template_container import TEMPLATE_ASSET_SOURCE
+
+    tid = template_id if isinstance(template_id, uuid.UUID) else safe_uuid(str(template_id or "").strip())
+    if tid is None:
+        return []
+    rows = (
+        await db.execute(
+            select(FileAttachment.id, FileAttachment.filename, FileAttachment.asset_role).where(
+                FileAttachment.template_container_id == tid,
+                FileAttachment.source == TEMPLATE_ASSET_SOURCE,
+                FileAttachment.content_type.like("image/%"),
+            )
+        )
+    ).all()
+    skipped = {str(file_id) for file_id in skip_files if file_id}
+    skipped_names = {str(name).lower() for file_id, name, _role in rows if str(file_id) in skipped}
+    by_name = {str(name).lower(): str(file_id) for file_id, name, role in rows if role == "product_logo"}
+    found: list[str] = []
+    for stem in CARD_PRODUCTS:
+        names = [f"{stem}-logo-light.svg", f"{stem}-logo.svg"] if light else [f"{stem}-logo.svg"]
+        # The template's own logo, borrowed under the same file name, is the card's: never twice.
+        if f"{stem}-logo.svg" in skipped_names or f"{stem}-logo-light.svg" in skipped_names:
+            continue
+        file_id = next((by_name[name] for name in names if name in by_name), None)
+        if file_id is not None and file_id not in skipped:
+            found.append(file_id)
+    return found
+
+
 async def default_template(db: Any) -> Any | None:
     """The platform's default video template (:data:`DEFAULT_VIDEO_TEMPLATE_SLUGS`), or ``None``."""
     from sqlalchemy import select

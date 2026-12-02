@@ -100,6 +100,16 @@ _CONDITIONING_MAX_MS = 30_000
 _PLAN_STYLES = 50
 #: The speech models that honour ``<phoneme>`` tags; the others skip the word, and read alias rules only.
 PHONEME_MODELS = frozenset({"eleven_flash_v2", "eleven_turbo_v2", "eleven_monolingual_v1"})
+#: The speech model families that ignore ``voice_settings.speed`` (eleven_v4 measured, #3402: 7.2 s at 0.7, 7.5 s at
+#: 1.0, 7.4 s at 1.3): the Video Studio time-stretches their takes instead.
+_SPEEDLESS_FAMILIES = ("eleven_v4",)
+
+
+def ignores_speed(model: str | None) -> bool:
+    """Whether ElevenLabs speech *model* ignores the speed it is asked (:data:`_SPEEDLESS_FAMILIES`)."""
+    return (model or "").lower().rsplit("/", 1)[-1].startswith(_SPEEDLESS_FAMILIES)
+
+
 #: The pronunciation dictionaries one request may refer to.
 _MAX_DICTIONARIES = 3
 #: The speech models that speak English only and take no ``language_code``.
@@ -226,6 +236,10 @@ class ElevenLabsProvider(BaseLLMProvider):
     def speech_takes_style(self, model: str) -> bool | None:
         """ElevenLabs takes no written delivery instruction: the voice carries the delivery."""
         return False
+
+    def speech_takes_speed(self, model: str) -> bool:
+        """Every ElevenLabs model but the v4 family applies ``voice_settings.speed``."""
+        return not ignores_speed(model)
 
     def speech_pronunciation(self, model: str) -> PronunciationSupport:
         """Inline IPA phonemes on the models that honour them; a pronunciation dictionary on every model."""

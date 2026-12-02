@@ -230,6 +230,12 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     br_defs, _ = build_browser_tool(session_key="__catalog__")
     catalog["browser"] = _extract(br_defs)
 
+    # Decision model questions
+    from app.services.builtin_tools import build_decide_tool
+
+    dc_defs, _ = build_decide_tool(None)
+    catalog["decision"] = _extract(dc_defs)
+
     # STIX bundle validator
     from app.services.builtin_tools import build_stix_bundle_validator_tool
 

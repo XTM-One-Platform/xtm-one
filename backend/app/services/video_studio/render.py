@@ -160,6 +160,7 @@ from app.services.video_studio import (
     reuse_index,
     stabilise,
     stitch,
+    templates,
     text_backfill,
     themes,
     timeline,
@@ -586,6 +587,11 @@ async def _download_file(file_id: object, path: str) -> object:
     return row
 
 
+def _product_keys(images: dict[str, str]) -> list[str]:
+    """The keys of the product logos a brand card draws (``product/<n>``), in their order."""
+    return [key for key in images if key.startswith("product/")]
+
+
 async def _download_as(file_id: object, base: Path, default_suffix: str) -> tuple[str | None, object]:
     """Download a file next to *base*, keeping its extension; ``(path, row)`` or ``(None, None)``."""
     row = await assets.download_file(file_id, str(base))
@@ -848,6 +854,17 @@ async def _read_references(spec, user: User, template_id: str | None) -> dict:
                 )
             except Exception as exc:
                 found["palette_note"] = f"The template's palette could not be read: {format_exception_message(exc)}"
+        # The products a brand card lines up under its title: the template's own product logos.
+        found["product_logos"] = (
+            await templates.card_product_logos(
+                db,
+                template_id,
+                light=spec.theme.mode == "light",
+                skip_files=timeline.palette_marks(spec, found["palette"]).values(),
+            )
+            if template_id and templates.draws_brand_card(spec)
+            else []
+        )
         marks = timeline.brand_asset_files(spec, found["palette"])
         for key, part in timeline.insert_sources(spec).items():
             if part.kind != "asset":
@@ -1756,6 +1773,11 @@ async def _gather_media(
         final, _row = await _download_as(palette["mark_file_id"], workdir / "mark", ".png")
         if final:
             media.assets.images["mark"] = final
+    # The product logos a brand card lines up under its title, served as product/0, product/1...
+    for index, file_id in enumerate(refs.get("product_logos") or []):
+        final, _row = await _download_as(file_id, workdir / f"product-{index}", ".png")
+        if final:
+            media.assets.images[f"product/{len(_product_keys(media.assets.images))}"] = final
     # The pictures of the image overlays: a file, or a brand mark of the template by its role.
     media.plan.overlays_gathered = True
     for index, (key, file_id) in enumerate(timeline.overlay_file_ids(spec, palette).items()):
@@ -2555,7 +2577,11 @@ async def _check_mix(checks: render_checks.Checks, mix: MixInputs) -> None:
             if spans:
                 samples = audio_qc._from_f32(await encoder.decode_mono(mix.stem.path, rate=audio_qc.ANALYSIS_RATE))
                 texts = {line.scene_id: line.text for line in mix.media.lines}
-                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds)
+                # A scene said in cues is paced cue by cue, the silence laid between its cues left out (#3387).
+                cued = {
+                    sid: cues for sid, cues in (getattr(mix.plan, "narration_cues", None) or {}).items() if sid in spans
+                }
+                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds, cues=cued)
         music_end = loop = None
         if mix.music is not None and mix.bed_blocks:
             gain = 20.0 * math.log10(mix.music.volume) if mix.music.volume > 0 else -120.0
@@ -4172,6 +4198,7 @@ async def _run_render(
             text_color=spec.theme.text_color,
             has_logo="logo" in media.assets.images,
             has_mark="mark" in media.assets.images,
+            products=len(_product_keys(media.assets.images)),
             motion=spec.theme.motion,
         )
         plan = timeline.plan(spec, media.plan, fps=fps, theme=theme)

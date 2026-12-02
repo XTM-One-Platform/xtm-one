@@ -50,7 +50,13 @@ from app.core.xtm_auth import _normalize_url, issue_xtm_jwt
 from app.llm.anthropic_provider import build_cache_control
 from app.llm.base import ChatMessage, ModelRetirement
 from app.llm.decisions import DECISIONS_OPENAI
-from app.llm.elevenlabs_provider import PHONEME_MODELS, VOICES_TTL_SECONDS, account_voice, own_voices_first
+from app.llm.elevenlabs_provider import (
+    PHONEME_MODELS,
+    VOICES_TTL_SECONDS,
+    account_voice,
+    ignores_speed,
+    own_voices_first,
+)
 from app.llm.file_resolver import native_file_key
 from app.llm.identity import LLMCallerIdentity, resolve_llm_caller
 from app.llm.model_capabilities import is_claude_model, is_gemini_model
@@ -606,6 +612,12 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     def speech_takes_style(self, model: str) -> bool | None:
         """ElevenLabs takes no written delivery instruction: the gateway drops it."""
         return False if self._elevenlabs_speaks(model) else super().speech_takes_style(model)
+
+    def speech_takes_speed(self, model: str) -> bool:
+        """The ElevenLabs v4 family ignores the speed it is asked, through the gateway as direct."""
+        if self._elevenlabs_speaks(model) and ignores_speed(model):
+            return False
+        return super().speech_takes_speed(model)
 
     def speech_pronunciation(self, model: str) -> PronunciationSupport:
         """Inline IPA phonemes reach the ElevenLabs models that honour them; the gateway keeps no dictionary."""

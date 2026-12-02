@@ -17,9 +17,22 @@ and each provider class declares the one it speaks
   Jev natively, Clef (advertised as Jev-API compatible), OpenRouter.
 * ``openai_decisions`` — OpenAI's Decisions API (``POST {base}/decisions``).
 
-Only the *choice* question is used: the caller declares the labels, the model
-returns the most probable one with its probability distribution and a
-confidence. A yes/no filter is a choice between two labels.
+Three typed questions, the same in both formats (``DecisionQuestion``), several
+per call, each answered by name:
+
+* ``choice`` — options with a description; the answer is the most probable
+  option, its probability distribution and a confidence;
+* ``score`` — ordered levels, lowest first; the answer is the expected level
+  index (the probability-weighted mean, so it may fall between two levels), the
+  nearest level, the distribution and a confidence;
+* ``predicate`` — a statement about the state (System One calls it ``noul``);
+  the answer is the probability that it is true.
+
+The state is text, or a JSON object / array: OpenAI receives it as an
+``input_json`` part, System One as compact JSON text. Where a provider sends no
+confidence, it is the distribution's normalised margin,
+``(p_max - 1/K) / (1 - 1/K)``: 0 for a uniform distribution, 1 for a certain
+one, comparable across providers and option counts.
 
 The answer is external input: it is validated against the labels the caller
 declared, and anything else raises :class:`DecisionResponseError` rather than
@@ -29,6 +42,7 @@ being read as a decision.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import uuid
@@ -54,6 +68,18 @@ _QUESTION_NAME = "label"
 
 # Both APIs cap a choice question at 255 options.
 MAX_CHOICES = 255
+# OpenAI caps a score question at 10 levels; System One states no limit.
+MAX_SCORE_LEVELS = 10
+# OpenAI takes up to 400 questions a call, System One states no limit; a call
+# of the platform's own asks far fewer.
+MAX_QUESTIONS = 32
+
+QUESTION_CHOICE = "choice"
+QUESTION_SCORE = "score"
+QUESTION_PREDICATE = "predicate"
+QUESTION_TYPES: tuple[str, ...] = (QUESTION_CHOICE, QUESTION_SCORE, QUESTION_PREDICATE)
+# System One's name for a predicate.
+_SYSTEM_ONE_PREDICATE = "noul"
 
 # A decision takes milliseconds; the provider client's own read timeout is
 # sized for long chat generations and would hold a flow step for minutes.
@@ -74,7 +100,7 @@ class ChoiceDecision:
 
     choice: str
     # 0..1, derived by the provider from the distribution. When the provider
-    # sends none, the chosen label's own probability stands in.
+    # sends none, the distribution's normalised margin (``normalized_confidence``).
     confidence: float
     probabilities: dict[str, float] = field(default_factory=dict)
     model: str | None = None
@@ -91,6 +117,143 @@ def _unit_float(value: Any) -> float | None:
     return number
 
 
+@dataclass(frozen=True)
+class DecisionQuestion:
+    """One typed question, as both wire formats ask it.
+
+    ``options`` are ``(value, description)`` pairs: a choice's options, a
+    score's levels from lowest to highest; none for a predicate.
+    """
+
+    name: str
+    type: str
+    instructions: str
+    options: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class DecisionAnswer:
+    """The model's answer to one question; ``refused`` when it declined it."""
+
+    name: str
+    type: str
+    choice: str | None = None
+    # A score: the expected level index, and the level nearest to it.
+    score: float | None = None
+    level: str | None = None
+    # A predicate: the probability that the statement is true.
+    probability: float | None = None
+    confidence: float | None = None
+    probabilities: dict[str, float] = field(default_factory=dict)
+    refused: bool = False
+
+
+@dataclass(frozen=True)
+class DecisionResult:
+    """Every question's answer, by name, with the model and usage of the call."""
+
+    answers: dict[str, DecisionAnswer]
+    model: str | None = None
+    usage: dict[str, Any] = field(default_factory=dict)
+
+
+DecisionState = str | dict[str, Any] | list[Any]
+
+
+def normalized_confidence(probabilities: Mapping[str, float], option_count: int) -> float:
+    """``(p_max - 1/K) / (1 - 1/K)`` over *option_count* options, in [0, 1]."""
+    if option_count < 2 or not probabilities:
+        return 0.0
+    floor = 1.0 / option_count
+    margin = (max(probabilities.values()) - floor) / (1.0 - floor)
+    return min(max(margin, 0.0), 1.0)
+
+
+def _check_questions(questions: list[DecisionQuestion]) -> None:
+    """The limits both formats enforce, refused before anything is sent."""
+    if not questions:
+        raise ValueError("A decision asks at least one question.")
+    if len(questions) > MAX_QUESTIONS:
+        raise ValueError(f"A decision asks at most {MAX_QUESTIONS} questions.")
+    names = [q.name for q in questions]
+    if any(not name for name in names) or len(set(names)) != len(names):
+        raise ValueError("Every question needs a name of its own.")
+    for q in questions:
+        if q.type not in QUESTION_TYPES:
+            raise ValueError(f"Question `{q.name}`: unknown type `{q.type}`.")
+        values = [value for value, _ in q.options]
+        if len(set(values)) != len(values):
+            raise ValueError(f"Question `{q.name}`: every option needs a value of its own.")
+        if q.type == QUESTION_CHOICE and not 1 <= len(values) <= MAX_CHOICES:
+            raise ValueError(f"Question `{q.name}`: a choice takes 1 to {MAX_CHOICES} options.")
+        if q.type == QUESTION_SCORE and not 2 <= len(values) <= MAX_SCORE_LEVELS:
+            raise ValueError(f"Question `{q.name}`: a score takes 2 to {MAX_SCORE_LEVELS} levels.")
+        if q.type == QUESTION_PREDICATE and values:
+            raise ValueError(f"Question `{q.name}`: a predicate takes no options.")
+
+
+def _system_one_question(q: DecisionQuestion) -> dict[str, Any]:
+    if q.type == QUESTION_PREDICATE:
+        return {"type": _SYSTEM_ONE_PREDICATE, "instructions": q.instructions}
+    if q.type == QUESTION_SCORE:
+        # System One's levels are labels alone: their descriptions are not sent.
+        return {
+            "type": QUESTION_SCORE,
+            "instructions": q.instructions,
+            "criteria": [value for value, _ in q.options],
+        }
+    return {
+        "type": QUESTION_CHOICE,
+        "instructions": q.instructions,
+        "criteria": {value: (description or None) for value, description in q.options},
+    }
+
+
+def _openai_question(q: DecisionQuestion) -> dict[str, Any]:
+    body: dict[str, Any] = {"type": q.type, "name": q.name, "instructions": q.instructions}
+    if q.type == QUESTION_CHOICE:
+        # The description is required there; the value itself is the best
+        # description a caller left empty.
+        body["choices"] = [
+            {"value": value, "description": description or value}
+            for value, description in q.options
+        ]
+    elif q.type == QUESTION_SCORE:
+        body["levels"] = [
+            {"label": value, **({"description": description} if description else {})}
+            for value, description in q.options
+        ]
+    return body
+
+
+def build_decision_request(
+    api: str,
+    *,
+    model: str,
+    state: DecisionState,
+    questions: list[DecisionQuestion],
+) -> tuple[str, dict[str, Any]]:
+    """``(path, body)`` of a decision request in *api*'s wire format."""
+    _check_questions(questions)
+    if api == DECISIONS_SYSTEM_ONE:
+        return "/systemone", {
+            "model": model,
+            "state": state
+            if isinstance(state, str)
+            else json.dumps(state, separators=(",", ":"), ensure_ascii=False),
+            "questions": {q.name: _system_one_question(q) for q in questions},
+        }
+    if api == DECISIONS_OPENAI:
+        return "/decisions", {
+            "model": model,
+            "input": state
+            if isinstance(state, str)
+            else [{"role": "user", "content": [{"type": "input_json", "data": state}]}],
+            "questions": [_openai_question(q) for q in questions],
+        }
+    raise DecisionsNotSupportedError(f"Unknown decisions API `{api}`.")
+
+
 def build_choice_request(
     api: str,
     *,
@@ -104,70 +267,54 @@ def build_choice_request(
         raise ValueError("A choice question needs at least one label.")
     if len(choices) > MAX_CHOICES:
         raise ValueError(f"A choice question takes at most {MAX_CHOICES} labels.")
-    if api == DECISIONS_SYSTEM_ONE:
-        return "/systemone", {
-            "model": model,
-            "state": state,
-            "questions": {
-                _QUESTION_NAME: {
-                    "type": "choice",
-                    "instructions": instructions,
-                    "criteria": {
-                        label: (description or None)
-                        for label, description in choices.items()
-                    },
-                }
-            },
-        }
-    if api == DECISIONS_OPENAI:
-        return "/decisions", {
-            "model": model,
-            "input": state,
-            "questions": [
-                {
-                    "type": "choice",
-                    "name": _QUESTION_NAME,
-                    "instructions": instructions,
-                    "choices": [
-                        # The description is required there; the label
-                        # itself is the best description a caller left empty.
-                        {"value": label, "description": description or label}
-                        for label, description in choices.items()
-                    ],
-                }
-            ],
-        }
-    raise DecisionsNotSupportedError(f"Unknown decisions API `{api}`.")
+    return build_decision_request(
+        api, model=model, state=state, questions=[_choice_question(instructions, choices)]
+    )
 
 
-def _answer(api: str, payload: Any) -> dict[str, Any]:
-    """The raw answer to our question, located in *api*'s response shape."""
+def _choice_question(instructions: str, choices: dict[str, str]) -> DecisionQuestion:
+    return DecisionQuestion(
+        name=_QUESTION_NAME,
+        type=QUESTION_CHOICE,
+        instructions=instructions,
+        options=tuple(choices.items()),
+    )
+
+
+def _payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise DecisionResponseError("The response is not a JSON object.")
     # Cloudflare Workers AI wraps every model's output in a `result` envelope.
     if "answers" not in payload and isinstance(payload.get("result"), dict):
-        payload = payload["result"]
+        return payload["result"]
+    return payload
+
+
+def _raw_answers(api: str, payload: dict[str, Any], questions: list[DecisionQuestion]) -> dict[str, Any]:
+    """``{question name: raw answer}`` from *api*'s response shape."""
     answers = payload.get("answers")
     if api == DECISIONS_SYSTEM_ONE:
-        answer = answers.get(_QUESTION_NAME) if isinstance(answers, dict) else None
-    else:
-        answer = next(
-            (
-                a
-                for a in (answers if isinstance(answers, list) else [])
-                if isinstance(a, dict) and a.get("name") == _QUESTION_NAME
-            ),
-            None,
-        )
-    if not isinstance(answer, dict):
-        raise DecisionResponseError("The response carries no answer to the question.")
-    if answer.get("type") == "refusal":
-        raise DecisionResponseError("The model refused to classify this content.")
-    return answer
+        return dict(answers) if isinstance(answers, dict) else {}
+    found: dict[str, Any] = {}
+    items = answers if isinstance(answers, list) else []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        # Answers come back in question order; a nameless one is read by position.
+        if not isinstance(name, str) and index < len(questions):
+            name = questions[index].name
+        if isinstance(name, str):
+            found.setdefault(name, item)
+    return found
 
 
-def _probabilities(raw: Any, labels: dict[str, str]) -> dict[str, float]:
-    """``{label: probability}`` for the declared labels, from either shape."""
+def _distribution(raw: Any, values: list[str], *, by_index: bool = False) -> dict[str, float]:
+    """``{value: probability}`` for the declared *values*, from either shape.
+
+    A score's distribution is keyed by level index (``"0"``, or ``{"value": 0}``),
+    read back as the level's label when *by_index*.
+    """
     pairs: list[tuple[Any, Any]] = []
     if isinstance(raw, dict):
         pairs = list(raw.items())
@@ -178,11 +325,91 @@ def _probabilities(raw: Any, labels: dict[str, str]) -> dict[str, float]:
             if isinstance(item, dict)
         ]
     result: dict[str, float] = {}
-    for label, probability in pairs:
+    for key, probability in pairs:
         number = _unit_float(probability)
-        if isinstance(label, str) and label in labels and number is not None:
-            result[label] = number
+        if number is None:
+            continue
+        if by_index:
+            try:
+                index = int(key) if not isinstance(key, bool) else -1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(values):
+                result[values[index]] = number
+        elif isinstance(key, str) and key in values:
+            result[key] = number
     return result
+
+
+def _read_answer(api: str, q: DecisionQuestion, raw: Any) -> DecisionAnswer:
+    if not isinstance(raw, dict):
+        raise DecisionResponseError(f"The response carries no answer to `{q.name}`.")
+    if raw.get("type") == "refusal":
+        return DecisionAnswer(name=q.name, type=q.type, refused=True)
+    values = [value for value, _ in q.options]
+    if q.type == QUESTION_PREDICATE:
+        key = _SYSTEM_ONE_PREDICATE if api == DECISIONS_SYSTEM_ONE else "probability"
+        probability = _unit_float(raw.get(key))
+        if probability is None:
+            raise DecisionResponseError(f"`{q.name}` was answered without a probability.")
+        return DecisionAnswer(name=q.name, type=q.type, probability=probability)
+    if q.type == QUESTION_SCORE:
+        score = raw.get("score")
+        if (
+            isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or not math.isfinite(float(score))
+            or not 0.0 <= float(score) <= len(values) - 1
+        ):
+            raise DecisionResponseError(f"`{q.name}` was answered with a score outside its levels.")
+        probabilities = _distribution(raw.get("probabilities"), values, by_index=True)
+        confidence = _unit_float(raw.get("confidence"))
+        return DecisionAnswer(
+            name=q.name,
+            type=q.type,
+            score=float(score),
+            level=values[min(len(values) - 1, int(float(score) + 0.5))],
+            confidence=confidence
+            if confidence is not None
+            else normalized_confidence(probabilities, len(values)),
+            probabilities=probabilities,
+        )
+    choice = raw.get("choice")
+    if not isinstance(choice, str) or choice not in values:
+        raise DecisionResponseError("The model answered with a label that was not offered.")
+    probabilities = _distribution(raw.get("probabilities"), values)
+    confidence = _unit_float(raw.get("confidence"))
+    return DecisionAnswer(
+        name=q.name,
+        type=q.type,
+        choice=choice,
+        confidence=confidence
+        if confidence is not None
+        else normalized_confidence(probabilities, len(values)),
+        probabilities=probabilities,
+    )
+
+
+def parse_decision_response(
+    api: str, payload: Any, questions: list[DecisionQuestion]
+) -> DecisionResult:
+    """Read *payload* as the answers to *questions*.
+
+    A refused question is answered ``refused``; a missing answer, or one that is
+    not a decision among the question's own options, raises
+    :class:`DecisionResponseError`: nothing the model did not decide is read as
+    a decision.
+    """
+    body = _payload(payload)
+    raw = _raw_answers(api, body, questions)
+    answers = {q.name: _read_answer(api, q, raw.get(q.name)) for q in questions}
+    usage = body.get("usage")
+    model = body.get("model")
+    return DecisionResult(
+        answers=answers,
+        model=model if isinstance(model, str) else None,
+        usage=usage if isinstance(usage, dict) else {},
+    )
 
 
 def parse_choice_response(
@@ -193,23 +420,41 @@ def parse_choice_response(
     Raises :class:`DecisionResponseError` for anything that is not a decision
     among the declared labels — a refusal, a missing answer, an unknown label.
     """
-    answer = _answer(api, payload)
-    choice = answer.get("choice")
-    if not isinstance(choice, str) or choice not in choices:
-        raise DecisionResponseError("The model answered with a label that was not offered.")
-    probabilities = _probabilities(answer.get("probabilities"), choices)
-    confidence = _unit_float(answer.get("confidence"))
-    if confidence is None:
-        confidence = probabilities.get(choice, 0.0)
-    usage = payload.get("usage") if isinstance(payload, dict) else None
-    model = payload.get("model") if isinstance(payload, dict) else None
+    result = parse_decision_response(api, payload, [_choice_question("", choices)])
+    answer = result.answers[_QUESTION_NAME]
+    if answer.refused or answer.choice is None:
+        raise DecisionResponseError("The model refused to classify this content.")
     return ChoiceDecision(
-        choice=choice,
-        confidence=confidence,
-        probabilities=probabilities,
-        model=model if isinstance(model, str) else None,
-        usage=usage if isinstance(usage, dict) else {},
+        choice=answer.choice,
+        confidence=answer.confidence or 0.0,
+        probabilities=answer.probabilities,
+        model=result.model,
+        usage=result.usage,
     )
+
+
+async def decide(
+    client: AsyncOpenAI,
+    api: str,
+    *,
+    model: str,
+    state: DecisionState,
+    questions: list[DecisionQuestion],
+    headers: Mapping[str, str] | None = None,
+) -> DecisionResult:
+    """Send *questions* about *state* through *client* (the provider's own SDK client).
+
+    The provider's client carries its base URL, credentials and retry policy,
+    so a decision call goes exactly where the provider's chat calls go; only
+    the timeout is the decision's own (:data:`DECISION_TIMEOUT_SECONDS`), and
+    *headers* the provider's own for this model (an upstream to pin).
+    """
+    path, body = build_decision_request(api, model=model, state=state, questions=questions)
+    options: dict[str, Any] = {"timeout": DECISION_TIMEOUT_SECONDS}
+    if headers:
+        options["headers"] = dict(headers)
+    payload = await client.post(path, cast_to=object, body=body, options=options)
+    return parse_decision_response(api, payload, questions)
 
 
 async def decide_choice(
@@ -222,13 +467,7 @@ async def decide_choice(
     choices: dict[str, str],
     headers: Mapping[str, str] | None = None,
 ) -> ChoiceDecision:
-    """Send one choice question through *client* (the provider's own SDK client).
-
-    The provider's client carries its base URL, credentials and retry policy,
-    so a decision call goes exactly where the provider's chat calls go; only
-    the timeout is the decision's own (:data:`DECISION_TIMEOUT_SECONDS`), and
-    *headers* the provider's own for this model (an upstream to pin).
-    """
+    """Send one choice question through *client*: :func:`decide` with one question."""
     path, body = build_choice_request(
         api, model=model, state=state, instructions=instructions, choices=choices
     )

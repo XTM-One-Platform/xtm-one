@@ -546,16 +546,71 @@ def _texts_block(
     return out, title_end
 
 
+#: The brand tiles around a branded title, by depth: ``(z, side as a share of the short side, opacity, float period)``.
+#: Far tiles are large, faint and slow; near ones small, bright and quick: the parallax the eye reads as depth.
+_TILE_DEPTHS: tuple[tuple[float, float, float, float], ...] = (
+    (-420.0, 0.1, 0.22, 7.0),
+    (0.0, 0.06, 0.45, 5.0),
+    (260.0, 0.03, 0.85, 3.6),
+)
+#: Where they stand, as shares of the frame, clear of a centred block of words (left and right bands).
+_TILE_SPOTS: tuple[tuple[float, float], ...] = (
+    (0.07, 0.2), (0.93, 0.78), (0.12, 0.74), (0.88, 0.24),
+    (0.04, 0.48), (0.96, 0.52), (0.16, 0.12), (0.84, 0.9),
+    (0.1, 0.9), (0.9, 0.1), (0.03, 0.66), (0.97, 0.34),
+)
+#: The colours they take in turn: the brand's own roles.
+_TILE_FILLS: tuple[str, ...] = ("accent", "accent_2", "gradient")
+
+
+def _brand_tiles(frame: Frame, tokens: dict, *, center: bool, per_depth: int = 4) -> list[dict]:
+    """The brand's pixel tiles around a branded title: three depths, each drifting at its own pace.
+
+    A left-aligned block keeps the left two thirds clear: its tiles move to the right band.
+    """
+    t = tokens["time"]
+    spots = list(_TILE_SPOTS) if center else [(round(0.7 + 0.28 * x, 4), y) for x, y in _TILE_SPOTS]
+    out: list[dict] = []
+    for depth, (z, side, opacity, period) in enumerate(_TILE_DEPTHS):
+        w, h = frame.square(side)
+        for index in range(per_depth):
+            x, y = spots[(depth * per_depth + index) % len(spots)]
+            out.append(
+                {
+                    "id": f"tile-{depth + 1}-{index + 1}",
+                    "kind": "shape",
+                    "shape": "rect",
+                    "fill": _TILE_FILLS[(depth + index) % len(_TILE_FILLS)],
+                    "radius": 4.0,
+                    "x": x,
+                    "y": y,
+                    "width": round(w, 4),
+                    "height": round(h, 4),
+                    "z": z,
+                    "opacity": opacity,
+                    "enter": _enter("pop", (0.1 + 0.2 * depth + 0.08 * index) * t, duration=0.6 * t),
+                    "loop": {"preset": "float", "period": round(period + 0.4 * index, 2), "amount": 0.5 + 0.15 * depth},
+                }
+            )
+    return out
+
+
 def _kinetic_title(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, length: float) -> list[dict]:
     t = tokens["time"]
     center = scene.align != "left"
     x, anchor = (0.5, "top") if center else (0.09, "top_left")
     out = [_glow(frame, x=0.5 if center else 0.3)]
-    if scene.show_logo and theme.get("logo"):
-        w, h = frame.square(0.06)
-        out.append({"id": "logo", "kind": "image", "asset": "logo", "x": x, "y": 0.16, "anchor": anchor, "height": h,
-                    "width": min(0.5, w * 6), "enter": _logo_enter(tokens, 0.05 * t)})
-    texts, title_end = _texts_block(scene, tokens, frame, x=x, anchor=anchor, top=0.32 if not scene.kicker else 0.28,
+    # A title with the logo is the brand's own opening: the logo at a fifth of the frame's width (more in
+    # portrait), its tiles drifting around the words, and the accent word swept whatever the personality.
+    branded = bool(scene.show_logo and theme.get("logo"))
+    if branded:
+        out.extend(_brand_tiles(frame, tokens, center=center))
+        width = 0.36 if frame.portrait else 0.2
+        out.append({"id": "logo", "kind": "image", "asset": "logo", "x": x, "y": 0.12 if frame.portrait else 0.14,
+                    "anchor": anchor, "width": width, "height": round(frame.square(0.11)[1], 4),
+                    "enter": _logo_enter(tokens, 0.05 * t)})
+    texts, title_end = _texts_block(scene, tokens, frame, x=x, anchor=anchor,
+                                    top=(0.34 if branded else 0.32) if not scene.kicker else (0.31 if branded else 0.28),
                                     title_size=132)
     out.extend(texts)
     if tokens["card"]["rule"] == "draw" and not center:
@@ -563,7 +618,7 @@ def _kinetic_title(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, 
                     "x": 0.09, "y": 0.8, "anchor": "top_left", "width": 0.12, "height": 0.004,
                     "below": texts[-1]["id"], "gap": 0.05,
                     "enter": _enter("draw", title_end, duration=0.8 * t, ease="move")})
-    if tokens["card"]["accent"] == "sweep" and scene.title:
+    if (tokens["card"]["accent"] == "sweep" or branded) and scene.title:
         title = next(element for element in out if element["id"] == "title")
         title["loop"] = {"preset": "shimmer", "period": 3.6, "amount": 0.6, "at": round(title_end + 0.2 * t, 4)}
     return out
@@ -582,6 +637,8 @@ def _logo_reveal(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, le
     has_logo = bool(theme.get("logo"))
     tagline = scene.title if has_logo else scene.subtitle
     if has_logo:
+        # The brand's tiles drift around the ring while the logo comes in.
+        out.extend(_brand_tiles(frame, tokens, center=True, per_depth=3))
         w, h = frame.square(0.16)
         out.append({"id": "logo", "kind": "image", "asset": "logo", "x": 0.5, "y": 0.46, "width": min(0.6, w * 4.5),
                     "height": h, "enter": _logo_enter(tokens, 0.45 * t),
