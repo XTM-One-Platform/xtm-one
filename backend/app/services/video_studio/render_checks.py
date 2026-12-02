@@ -2422,6 +2422,16 @@ def unread_forbidden_reasons(unchecked: Any) -> list[GateReason]:
     ]
 
 
+def is_unread_forbidden(reason: GateReason) -> bool:
+    """Whether *reason* is one of :func:`unread_forbidden_reasons`: a refusal of the whole video, kept by a scene
+    preview's lint whatever scene it previews (#3390 reopened)."""
+    from app.services.video_studio import quality
+
+    return (
+        reason.scene_id is None and reason.code == "quality" and reason.message.startswith(quality.FORBIDDEN_UNCHECKED)
+    )
+
+
 async def target_quality(db: Any, project: Any, *, default: str | None = None) -> str:
     """The quality a save judges the scale its legibility advice offers at: *project*'s newest whole render's,
     the quality its author renders it at; *default* (``spec.DEFAULT_QUALITY`` unless given) before its first, or when
@@ -2769,7 +2779,8 @@ async def static_reasons(
         *await _soft_reasons(db, spec, quality),
     ]
     if scene_id is not None:
-        reasons = [reason for reason in reasons if reason.scene_id == scene_id]
+        # The forbidden texts unread hold every scene: which scene they fall on is not known until they are read.
+        reasons = [reason for reason in reasons if reason.scene_id == scene_id or is_unread_forbidden(reason)]
     return reasons
 
 

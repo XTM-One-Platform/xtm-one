@@ -36,6 +36,7 @@ plays, a failure with its reason.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -123,6 +124,59 @@ class _ClipPlaceholder:
         )
 
 
+async def uploaded_video(db: AsyncSession, file_id: object, *, has_audio: bool = False) -> timeline.ClipMedia:
+    """An uploaded video's planning numbers: probed once and kept by file, as the render reads them.
+
+    The preview plans a clip cut from an upload on its real length, so a trim
+    past its 4th second plays forward instead of holding a placeholder's last
+    frame. A file that cannot be read or probed plans at the placeholder's
+    numbers (*has_audio*: what the placeholder says of its sound).
+    """
+    import tempfile
+    from pathlib import Path
+
+    from app.core.utils import format_exception_message
+    from app.services.file_storage import file_storage
+    from app.services.video_studio import encoder, render_cache
+    from app.services.video_studio.insert_bezels import MEDIA_KIND
+
+    placeholder = _ClipPlaceholder(has_audio=has_audio).media()
+    try:
+        row = await db.get(FileAttachment, uuid.UUID(str(file_id)))
+    except (TypeError, ValueError):
+        return placeholder
+    if row is None or not (row.content_type or "").startswith("video/"):
+        return placeholder
+    key = str(row.id)
+    try:
+        kept = await render_cache.get_json(MEDIA_KIND, key)
+        if isinstance(kept, dict) and kept.get("duration"):
+            media = timeline.ClipMedia(**kept)
+        else:
+            with tempfile.TemporaryDirectory(prefix="xtm-preview-upload-") as work:
+                path = str(Path(work) / "upload")
+                await file_storage.download_to_path(row.s3_object_name, path)
+                info = await encoder.probe(path)
+            if info.duration <= 0 or not info.has_video:
+                return placeholder
+            media = timeline.ClipMedia(
+                info.duration, info.width, info.height, info.fps or 24.0, info.frame_count, info.has_audio
+            )
+            await render_cache.put_json(MEDIA_KIND, key, dataclasses.asdict(media))
+    except Exception as exc:  # the preview still plays the file, on the placeholder's numbers
+        logger.info("Upload %s not probed for the preview: %s", key, format_exception_message(exc))
+        return placeholder
+    fps = media.fps or 24.0
+    return timeline.ClipMedia(
+        duration=media.duration,
+        width=media.width or 1920,
+        height=media.height or 1080,
+        fps=fps,
+        frame_count=media.frame_count or max(1, round(media.duration * fps)),
+        has_audio=bool(media.has_audio),
+    )
+
+
 async def _clip(db: AsyncSession, clip_id: str) -> tuple[object, _ClipPlaceholder, dict | None]:
     """An AI shot as the preview plays it: ``(file id or None, planning numbers, state or None)``.
 
@@ -206,7 +260,7 @@ async def insert_source(db: AsyncSession, kind: str, ref: str) -> tuple[object, 
     if row is None:
         return None
     if (row.content_type or "").startswith("video/"):
-        return row.id, _ClipPlaceholder().media()
+        return row.id, await uploaded_video(db, row.id)
     size = await overlay_picture_size(db, row.id)
     return (row.id, timeline.ImageMedia(*size)) if size is not None else None
 
@@ -588,17 +642,18 @@ async def build_preview(
             else:
                 states[sid] = {"state": "recording"}
         elif scene.type == "clip":
-            file_id = scene.file_id
-            # An upload is not probed before the render: its video element plays whatever sound it has.
-            clip_media = _ClipPlaceholder(has_audio=True)
+            file_id: object = scene.file_id
             if scene.clip_id:
-                file_id, clip_media, state = await _clip(db, scene.clip_id)
+                file_id, clip_numbers, state = await _clip(db, scene.clip_id)
                 if state is not None:
                     states[sid] = state
                 clip = await db.get(VideoClip, uuid.UUID(scene.clip_id))
                 if clip is not None and (clip.name or clip.prompt):
                     names[sid] = (clip.name or clip.prompt or "")[:120]
-            plan_media.clips[sid] = clip_media.media()
+                plan_media.clips[sid] = clip_numbers.media()
+            else:
+                # An upload plans on its probed numbers; unprobed, its video element plays whatever sound it has.
+                plan_media.clips[sid] = await uploaded_video(db, file_id, has_audio=True)
             if played.add(f"clip/{sid}", file_id) and scene.clip_id:
                 played.add(f"poster/{sid}", await _clip_poster(db, scene.clip_id))
         elif scene.type == "statement" and scene.backdrop is not None:
@@ -613,7 +668,9 @@ async def build_preview(
                 row = await db.get(FileAttachment, uuid.UUID(backdrop.file_id))
                 is_video = bool(row and (row.content_type or "").startswith("video/"))
                 plan_media.backdrops[sid] = (
-                    _ClipPlaceholder().media() if is_video else timeline.ImageMedia(width=1920, height=1080)
+                    await uploaded_video(db, row.id)
+                    if is_video and row
+                    else timeline.ImageMedia(width=1920, height=1080)
                 )
             if played.add(f"backdrop/{sid}", file_id) and backdrop.clip_id:
                 played.add(f"poster/{sid}", await _clip_poster(db, backdrop.clip_id))
