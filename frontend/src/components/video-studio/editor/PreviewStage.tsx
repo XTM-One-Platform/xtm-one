@@ -67,7 +67,18 @@ import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import type { VideoPreview, VideoPreviewDocument, VideoPreviewState } from "@/types";
 
-import { bedStep, duckGainAt, formatTimecode, holdsForBed, sceneJump, spokenOffsets } from "./video-editor-model";
+import {
+  AUDIO_DRIFT_S,
+  bedStep,
+  duckGainAt,
+  formatTimecode,
+  mediaHolds,
+  PLAY_AHEAD_S,
+  sceneJump,
+  spokenOffsets,
+  spokenWindow,
+  START_AHEAD_S,
+} from "./video-editor-model";
 import { usePlayheadTime, type Playhead, type Skim } from "./playhead";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
@@ -80,8 +91,19 @@ interface Compositor {
   render(index: number): Promise<boolean>;
   setPlaying(playing: boolean): void;
   setMuted(muted: boolean): void;
+  /** The transport's speed: the videos play at their time map's rate times it. */
+  setRate?(rate: number): void;
   onSourceLost?(listener: (() => void) | null): void;
+  /** Playing: the output time the picture on screen shows, read off its video; null where no video plays. */
+  clock?(): number | null;
+  /** Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded. */
+  holds?(t: number, ahead: number): boolean;
 }
+
+/** How far the playhead may run from the picture before it is put back on it (seconds). */
+const CLOCK_SNAP_S = 0.04;
+/** How long the preview waits for media that does not load before it plays without it (ms). */
+const LOAD_WAIT_MAX_MS = 12000;
 
 interface HeldUrl {
   url: string;
@@ -277,29 +299,49 @@ export function PreviewStage({
     for (const voice of voiceRefs.current.values()) voice.muted = transport.muted;
   }, [compositor, transport.muted]);
 
-  // Playing: the playhead follows the clock; a seek while playing rebases it. A new plan landing meanwhile
-  // (a poll, a save) changes no clock: the loop reads the document, the music and the narrations as they are now.
+  // Playing: one master clock, the picture's. While a recording or a clip is on screen the playhead is read off the
+  // video's own media time (`clock`), never off the wall: the voice, the subtitles (drawn at the playhead) and the
+  // music follow it, each sound moved back onto it past AUDIO_DRIFT_S. Where no video plays (a card, a still) the wall
+  // clock runs from where the picture last was. Nothing plays before the picture, the voice and the music of the next
+  // START_AHEAD_S are loaded, and the preview waits again (the buffering chip) when what plays next is not: never ahead
+  // of its media, at most LOAD_WAIT_MAX_MS for a source that never loads. A new plan landing meanwhile (a poll, a save)
+  // changes no clock: the loop reads the document, the music and the narrations as they are now.
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
+  const [buffering, setBuffering] = useState(false);
   useEffect(() => {
-    if (!compositor || !ready || !playing) return;
+    if (!compositor || !ready || !playing) {
+      setBuffering(false);
+      return;
+    }
     const total = () => loadedRef.current?.duration ?? 0;
     let from = playhead.get() >= total() - 0.05 ? 0 : playhead.get();
     playhead.set(from);
-    const pressedAt = performance.now();
-    let startedAt = pressedAt;
+    compositor.setRate?.(rate);
+    let startedAt = performance.now();
     let expected = from;
-    // A bed still being prepared (its first request makes it) holds the start a few seconds, so the music plays
-    // from the first frame; past the hold the video starts and the bed joins where it is once it can play.
-    const holding = (now: number) =>
-      holdsForBed(bedStatusRef.current === "failed" || !musicRef.current ? null : audioRef.current, now - pressedAt);
-    let started = false;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
       const music = musicRef.current;
       return music ? Math.min(1, Math.max(0, music.volume * duckGainAt(music.duck, t))) : 0;
     };
-    // Every frame: a bed whose source changed (another bed, a lost URL) picks up where the video is.
+    const voices = voiceRefs.current;
+    // Whether what plays from `t` for `ahead` seconds is loaded: the footage, each narration's part of it, the bed.
+    const loadedAhead = (t: number, ahead: number) => {
+      if (compositor.holds && !compositor.holds(t, ahead)) return false;
+      for (const line of spokenRef.current) {
+        const window = spokenWindow(line, t, ahead);
+        const voice = voices.get(line.scene_id);
+        if (window && voice && !voice.error && !mediaHolds(voice, window[0], window[1])) return false;
+      }
+      const audio = audioRef.current;
+      if (audio && musicRef.current && bedStatusRef.current !== "failed" && !audio.error) {
+        const end = Number.isFinite(audio.duration) ? audio.duration : t + ahead;
+        if (!mediaHolds(audio, t, Math.min(t + ahead, end))) return false;
+      }
+      return true;
+    };
+    // Every frame: a bed whose source changed (another bed, a lost URL) picks up where the picture is.
     let bed: HTMLAudioElement | null = null;
     const syncAudio = (t: number) => {
       const audio = audioRef.current;
@@ -313,8 +355,7 @@ export function PreviewStage({
       if (step.seek) audio.currentTime = t;
       if (step.play) void audio.play().catch(() => undefined);
     };
-    // Each narration plays while the playhead is inside it, from where the playhead is.
-    const voices = voiceRefs.current;
+    // Each narration plays while the playhead is inside it, from where the picture is.
     const syncVoices = (t: number) => {
       for (const [sceneId, offset] of spokenOffsets(spokenRef.current, t)) {
         const voice = voices.get(sceneId);
@@ -325,34 +366,53 @@ export function PreviewStage({
         }
         voice.playbackRate = rate;
         voice.volume = voiceLevelRef.current;
-        if (Math.abs(voice.currentTime - offset) > 0.25) voice.currentTime = offset;
+        if (!voice.seeking && Math.abs(voice.currentTime - offset) > AUDIO_DRIFT_S) voice.currentTime = offset;
         if (voice.paused) void voice.play().catch(() => undefined);
       }
     };
-    const start = (now: number) => {
-      started = true;
-      startedAt = now;
-      compositor.setPlaying(true);
-      syncAudio(from);
-      syncVoices(from);
+    const hush = () => {
+      compositor.setPlaying(false);
+      bed?.pause();
+      for (const voice of voices.values()) voice.pause();
     };
-    if (!holding(pressedAt)) start(pressedAt);
+    // Waiting since (ms), or null while playing.
+    let waitingSince: number | null = performance.now();
+    setBuffering(false);
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
+        // A seek: the clock goes on from there, once what plays from there is loaded.
         from = playhead.get();
         startedAt = now;
+        if (waitingSince === null) {
+          hush();
+          waitingSince = now;
+        }
       }
-      if (!started) {
-        // Held for the bed: the clock stays where Play was pressed (or where a seek put it meanwhile).
+      if (waitingSince !== null) {
         expected = from;
-        if (holding(now)) {
+        const waited = now - waitingSince;
+        if (!loadedAhead(from, Math.min(START_AHEAD_S, Math.max(total() - from, 0))) && waited < LOAD_WAIT_MAX_MS) {
+          // Said only past a moment: a start from a warm cache shows no chip.
+          if (waited > 250) setBuffering(true);
           frame = requestAnimationFrame(tick);
           return;
         }
-        start(now);
+        waitingSince = null;
+        setBuffering(false);
+        startedAt = now;
+        compositor.setPlaying(true);
+        syncAudio(from);
+        syncVoices(from);
       }
       let t = from + ((now - startedAt) / 1000) * rate;
+      // The picture's own time wins over the wall: the playhead is put where the video on screen is.
+      const shown = compositor.clock?.() ?? null;
+      if (shown !== null && Math.abs(shown - t) > CLOCK_SNAP_S) {
+        t = shown;
+        from = shown;
+        startedAt = now;
+      }
       const end = total();
       if (t >= end) {
         if (!loop) {
@@ -366,6 +426,14 @@ export function PreviewStage({
       }
       expected = t;
       playhead.set(t);
+      // What plays next is not loaded (a slow connection): wait for it, never play ahead of it.
+      if (!loadedAhead(t, Math.min(PLAY_AHEAD_S, Math.max(end - t, 0)))) {
+        from = t;
+        hush();
+        waitingSince = now;
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       syncAudio(t);
       syncVoices(t);
       frame = requestAnimationFrame(tick);
@@ -373,9 +441,8 @@ export function PreviewStage({
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
-      compositor.setPlaying(false);
-      bed?.pause();
-      for (const voice of voices.values()) voice.pause();
+      hush();
+      setBuffering(false);
     };
   }, [compositor, ready, loop, onTransport, playhead, playing, rate]);
 
@@ -430,12 +497,13 @@ export function PreviewStage({
               data-testid="video.editor.musicFailed"
             />
           )}
-          {bedStatus === "loading" && playing && (
+          {buffering && playing && (
             <span
               className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
-              data-testid="video.editor.musicLoading"
+              role="status"
+              data-testid="video.editor.buffering"
             >
-              <Spinner size="sm" tone="inherit" /> {t_i18n("Loading the music")}
+              <Spinner size="sm" tone="inherit" /> {t_i18n("Loading the picture and sound")}
             </span>
           )}
           {previewing && (

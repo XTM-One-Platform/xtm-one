@@ -47,7 +47,10 @@ import {
   historyRedo,
   historyUndo,
   holdMedia,
-  holdsForBed,
+  mediaHolds,
+  spokenWindow,
+  START_AHEAD_S,
+  AUDIO_DRIFT_S,
   insertPlane,
   isDismissPending,
   mapTime,
@@ -454,17 +457,39 @@ test("the preview leaves a music bed that cannot play yet to load, then joins it
   assert.deepEqual(bedStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6), { seek: false, play: false });
   // Able to play, behind the video: moved to the playhead and played.
   assert.deepEqual(bedStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2), { seek: true, play: true });
-  // Playing in sync: left alone.
-  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2), { seek: false, play: false });
+  // Playing within a frame or two of the picture: left alone.
+  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.05 }, 2), { seek: false, play: false });
+  // Past AUDIO_DRIFT_S (80 ms) from the picture: moved back onto it.
+  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2), { seek: true, play: false });
+  assert.equal(AUDIO_DRIFT_S, 0.08);
 });
 
-test("pressing Play holds the start for a bed still loading, a few seconds at most", () => {
-  const loading = { readyState: 0, seeking: false, paused: true, currentTime: 0 };
-  assert.equal(holdsForBed(loading, 0), true);
-  assert.equal(holdsForBed(loading, 3999), true);
-  assert.equal(holdsForBed(loading, 4000), false);
-  assert.equal(holdsForBed({ ...loading, readyState: 3 }, 0), false);
-  assert.equal(holdsForBed(null, 0), false);
+const ranges = (...spans: [number, number][]) => ({
+  length: spans.length,
+  start: (i: number) => spans[i][0],
+  end: (i: number) => spans[i][1],
+});
+
+test("the preview plays a stretch only once its media holds it", () => {
+  // Nothing loaded yet: the start waits.
+  assert.equal(mediaHolds({ readyState: 0, buffered: ranges() }, 0, 10), false);
+  // Loaded around the playhead, not through the next ten seconds: still waiting.
+  assert.equal(mediaHolds({ readyState: 3, buffered: ranges([0, 4]) }, 0, 10), false);
+  // The whole window buffered: it plays.
+  assert.equal(mediaHolds({ readyState: 3, buffered: ranges([0, 4], [3.9, 12]) }, 5, 10), true);
+  // The browser says it can play through: it plays.
+  assert.equal(mediaHolds({ readyState: 4, buffered: ranges([0, 1]) }, 0, 10), true);
+  // An empty window holds: nothing of it plays.
+  assert.equal(mediaHolds({ readyState: 0, buffered: null }, 3, 3.1), true);
+});
+
+test("a narration's part of a stretch is read in its own seconds", () => {
+  const line = { scene_id: "a", start: 4, seconds: 6 };
+  assert.deepEqual(spokenWindow(line, 0, 10), [0, 6]);
+  assert.deepEqual(spokenWindow(line, 7, 10), [3, 6]);
+  assert.deepEqual(spokenWindow(line, 0, 2), null);
+  assert.deepEqual(spokenWindow(line, 10, 5), null);
+  assert.equal(START_AHEAD_S, 10);
 });
 
 test("a video's card offers the editor to who may change it and a view to a reader", () => {
