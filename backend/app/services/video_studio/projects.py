@@ -2279,6 +2279,8 @@ async def start_scene_render(
     scene_id = resolve_scene(dict(project.spec or {}), applied.spec, scene)
     drawn_at = quality or preview_quality(applied.spec, scene_id)[0]
     effective, reasons, notes = await _lint(db, project, user, quality=drawn_at, scene_id=scene_id)
+    # Its narration laid out against its neighbours': an overlap the whole render would refuse is said now (#3470).
+    reasons = [*reasons, *await render_checks.layout_gate(db, effective, user, scene_id=scene_id)]
     if reasons and not force:
         raise render_checks.RenderGateError(
             [*(render_checks.GateReason(render_checks.SNAPPED, note, scene_id) for note in notes), *reasons]
