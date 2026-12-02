@@ -2904,10 +2904,79 @@ async def check_content(
         return ContentReport(found, unchecked, notes)
     except Exception as exc:
         logger.warning("Video content check of %s skipped: %s", project_id, format_exception_message(exc))
-        return ContentReport([])
+        return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the check stopped on an error",))
 
 
 # ── Running the check ────────────────────────────────────────────────────
+
+#: How a line of the checks a content check left unjudged starts (#3390 reopened): said, never a finding.
+CONTENT_NOT_JUDGED = "the content checks (forbidden texts, dead air, pace, narration, frame texts, accent)"
+
+#: ``key -> task`` of the content checks still running past a save's bound, one per (video, user, revision, mode).
+_CONTENT_LATER: dict[str, asyncio.Task[ContentReport]] = {}
+
+
+def _content_key(project_id: uuid.UUID, user_id: uuid.UUID, revision: int | None, measure: bool) -> str:
+    return f"video:content:v{QUALITY_REPORT_VERSION}:{project_id}:{user_id}:{revision}:{int(measure)}"
+
+
+def unjudged_content(timeout: float, *, kept: bool) -> ContentReport:
+    """The content report of a check that did not finish within *timeout* seconds: no finding, every content check
+    named not judged, and the forbidden texts said unread (``FORBIDDEN_UNCHECKED``) so the render gate refuses until the
+    check finishes in the background (*kept*: it runs on and its report is read by the next check). Never empty: a
+    timed-out check never passes as clean (#3390 reopened)."""
+    later = "still read in the background; check again in a minute" if kept else "read by the next save"
+    return ContentReport(
+        [],
+        (
+            f"{FORBIDDEN_UNCHECKED}: the content check did not finish within {timeout:.0f} s, {later}",
+            f"{CONTENT_NOT_JUDGED}: not finished within {timeout:.0f} s, no finding read on this check",
+        ),
+    )
+
+
+async def _content_within(
+    project_id: uuid.UUID, user_id: uuid.UUID, *, expected_revision: int | None, measure: bool, timeout: float
+) -> ContentReport:
+    """:func:`check_content` read fresh within *timeout*; past it, the check runs on in the background and keeps its
+    report for the revision (:func:`_remember_report`), which a later check that times out again reads instead of
+    saying it unjudged. Without a revision nothing is kept: it is said unjudged (:func:`unjudged_content`)."""
+    key = _content_key(project_id, user_id, expected_revision, measure) if expected_revision is not None else None
+    task = _CONTENT_LATER.get(key) if key is not None else None
+    if task is None or task.done():
+        task = asyncio.ensure_future(
+            check_content(project_id, user_id, expected_revision=expected_revision, music=measure, read_frames=measure)
+        )
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except TimeoutError:
+        logger.info("Video content check of %s did not finish within %.0fs", project_id, timeout)
+    if key is None:
+        task.cancel()
+        return unjudged_content(timeout, kept=False)
+    if _CONTENT_LATER.get(key) is not task:
+        _CONTENT_LATER[key] = task
+        task.add_done_callback(lambda done: _keep_content_later(key, done))
+    kept = await _cached_report(key)
+    if kept is not None:
+        return ContentReport(list(kept.findings), tuple(kept.unchecked), tuple(kept.notes))
+    return unjudged_content(timeout, kept=True)
+
+
+def _keep_content_later(key: str, task: asyncio.Task[ContentReport]) -> None:
+    """Keep the report of a content check finished in the background for the next check (never raises)."""
+    if _CONTENT_LATER.get(key) is task:
+        _CONTENT_LATER.pop(key, None)
+    if task.cancelled() or task.exception() is not None:
+        return
+    content = task.result()
+    report = QualityReport(
+        scene_count=0, findings=tuple(content.findings), unchecked=tuple(content.unchecked), notes=tuple(content.notes)
+    )
+    try:
+        asyncio.get_running_loop().create_task(_remember_report(key, report))
+    except RuntimeError:  # no loop: the next check reads afresh
+        return
 
 
 def _cache_key(project_id: uuid.UUID, user_id: uuid.UUID, revision: int) -> str:
@@ -2998,14 +3067,9 @@ async def check_video_quality(
     """
     if not quality_check_enabled():
         return QualityReport(scene_count=0, skipped="disabled")
-    try:
-        content = await asyncio.wait_for(
-            check_content(project_id, user_id, expected_revision=expected_revision, music=measure, read_frames=measure),
-            timeout=timeout,
-        )
-    except TimeoutError:
-        logger.info("Video content check of %s did not finish within %.0fs", project_id, timeout)
-        content = ContentReport([])
+    content = await _content_within(
+        project_id, user_id, expected_revision=expected_revision, measure=measure, timeout=timeout
+    )
     layout = await _layout_report(
         project_id,
         user_id,
