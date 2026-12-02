@@ -1447,7 +1447,9 @@ async def _cleanup_video_media(db: AsyncSession) -> dict:
     stopped, media no video used ``video_studio_unused_media_retention_days``
     after it was made. The rows stay, marked expired, so the person records or
     generates them again. A failed or cancelled one no video uses is deleted,
-    row included. Returns ``{"purged": P, "expired": N, "in_use": M}``.
+    row included, and so is a ready recording no video places after
+    ``video_studio_unplaced_recording_hours``. Returns
+    ``{"purged": P, "unplaced": U, "expired": N, "in_use": M}``.
     """
     from app.services.video_studio import retention
 
@@ -2925,6 +2927,10 @@ async def _run_autonomous_tick_inner() -> int:
                     )
                 if swept_media["purged"]:
                     logger.info("Video Studio retention: deleted %d failed recordings and AI shots", swept_media["purged"])
+                if swept_media.get("unplaced"):
+                    logger.info(
+                        "Video Studio retention: deleted %d recordings no video places", swept_media["unplaced"]
+                    )
             except Exception as e:
                 logger.error("Video Studio retention error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
@@ -2995,19 +3001,6 @@ async def _run_autonomous_tick_inner() -> int:
             if _drain_claim is not None:
                 await _run_retention_pass(db)
                 await wall_clock_schedule.complete(_drain_claim)
-
-        _tick_clock.mark("6i")
-        # --- 6i. Video Studio throwaways past their expiry (every 5 minutes, #3409) ---
-        _temporary_claim = await wall_clock_schedule.claim(wall_clock_schedule.TEMPORARY_SWEEP)
-        if _temporary_claim is not None:
-            try:
-                from app.services.video_studio import temporary as video_temporary
-
-                await video_temporary.sweep(db)
-            except Exception as e:
-                logger.error("Video Studio temporary sweep error: %s", format_exception_message(e), exc_info=True)
-                await db.rollback()
-            await wall_clock_schedule.complete(_temporary_claim)
 
         _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---
