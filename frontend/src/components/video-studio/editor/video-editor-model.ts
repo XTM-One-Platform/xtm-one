@@ -301,61 +301,16 @@ export function duckGainAt(points: readonly (readonly [number, number])[] | null
   return points[points.length - 1][1];
 }
 
-/** A piece of a take said in cues: take seconds `from` to `to`, played at `at` seconds of its line. */
-interface SpokenPiece {
-  from: number;
-  to: number;
-  at: number;
-}
-
 /** A narration the preview can play: where it starts and how long it lasts, in output seconds. */
 export interface SpokenLine {
   scene_id: string;
   start: number;
   seconds: number;
-  /** A take said in cues, laid as the render lays it (silence before each cue); absent: played as it is. */
-  pieces?: readonly SpokenPiece[] | null;
 }
 
-/**
- * Where in its take a line is `x` seconds into it: the take's own second, or `null` in a silence the render lays
- * before a cue. A take played as it is answers `x`.
- */
-export function takeTimeAt(line: SpokenLine, x: number): number | null {
-  const pieces = line.pieces;
-  if (!pieces || pieces.length === 0) return x;
-  for (const piece of pieces) {
-    const shift = piece.at - piece.from;
-    if (x < piece.at) return null;
-    if (x < piece.to + shift) return x - shift;
-  }
-  return null;
-}
-
-/** The take seconds a line's `a` to `b` plays (its silences left out): what the load gate asks of its voice. */
-export function takeSpan(line: SpokenLine, a: number, b: number): [number, number] {
-  const pieces = line.pieces;
-  if (!pieces || pieces.length === 0) return [a, b];
-  const clampTo = (x: number) => {
-    let take = 0;
-    for (const piece of pieces) {
-      const shift = piece.at - piece.from;
-      if (x < piece.at) return take;
-      take = Math.min(x - shift, piece.to);
-    }
-    return take;
-  };
-  return [clampTo(a), clampTo(b)];
-}
-
-/**
- * Where each spoken line's take is at `t`: `null` for a line not speaking at `t` (narrations never overlap), or
- * in a silence its cues are laid with.
- */
+/** How far into each spoken line `t` is: `null` for a line not speaking at `t` (narrations never overlap). */
 export function spokenOffsets(lines: readonly SpokenLine[], t: number): Map<string, number | null> {
-  return new Map(
-    lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? takeTimeAt(line, t - line.start) : null]),
-  );
+  return new Map(lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? t - line.start : null]));
 }
 
 /** What the playing loop reads of a sound's `<audio>` element (the music bed, a narration). */
@@ -404,6 +359,47 @@ export interface LoadedMedia {
   currentTime: number;
   seeking?: boolean;
   buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
+}
+
+/** The waits before a failed music bed is loaded again; the gate waits for it through them, the music said loading. */
+export const BED_RETRY_MS = [1000, 2000, 4000, 8000] as const;
+/** Past them the stage says the music failed and plays without it, and the bed is still tried again this often. */
+export const BED_RETRY_EVERY_MS = 15000;
+
+/**
+ * A music bed and where its load stands: `loading` (the gate waits for it), `ready`, `retrying` (failed, loaded
+ * again after its backoff; the gate still waits), `failed` (the retries ran out: said on the stage, left out of the
+ * gate, still tried again every BED_RETRY_EVERY_MS) and `recovering` (one of those tries, still left out).
+ */
+export interface BedSlot {
+  key: string;
+  url: string;
+  phase: "loading" | "ready" | "retrying" | "failed" | "recovering";
+  failures: number;
+  /** Each new load of the same URL is asked under another query, so neither the browser nor a cache answers the failure again. */
+  tries: number;
+}
+
+/** How long a bed that failed `failures` times waits before it is loaded again. */
+export function bedBackoff(failures: number): number {
+  return BED_RETRY_MS[failures - 1] ?? BED_RETRY_EVERY_MS;
+}
+
+/** The URL a bed's element loads: its own, then one per new try. */
+export function bedSource(url: string, tries: number): string {
+  return tries > 0 ? `${url}${url.includes("?") ? "&" : "?"}retry=${tries}` : url;
+}
+
+/** Whether `a` is the same load of the same bed as `b` (an event of an older try changes nothing). */
+export function sameBedLoad(a: BedSlot | null, b: BedSlot): boolean {
+  return !!a && a.url === b.url && a.tries === b.tries;
+}
+
+/** A bed whose load failed: tried again after its backoff, or said failed once the backoff ran out. */
+export function bedFailed(slot: BedSlot): BedSlot {
+  const failures = slot.failures + 1;
+  const exhausted = slot.phase === "failed" || slot.phase === "recovering" || failures > BED_RETRY_MS.length;
+  return { ...slot, failures, phase: exhausted ? "failed" : "retrying" };
 }
 
 /**

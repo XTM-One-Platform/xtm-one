@@ -36,6 +36,7 @@ plays, a failure with its reason.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 import uuid
@@ -48,16 +49,7 @@ from app.core.base_path import with_base_path
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
-from app.services.video_studio import (
-    beats,
-    lexicon_store,
-    media,
-    motion_design,
-    narration_cues,
-    templates,
-    themes,
-    timeline,
-)
+from app.services.video_studio import beats, lexicon_store, media, motion_design, templates, themes, timeline
 from app.services.video_studio.spec import (
     SpecProblem,
     VideoSpecError,
@@ -460,7 +452,7 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     and plays nothing, like an AI shot.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import Bed
+    from app.services.video_studio.music import Bed, source_file_id, warm_preview_bed
 
     music = spec.music
     if music is None or not music.enabled:
@@ -489,6 +481,10 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         payload["url"] = music_bed_url(bed, user)
         # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
         payload["key"] = bed.digest()
+        # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
+        # that cannot play is left to the request, which says why.
+        with contextlib.suppress(RuntimeError):
+            warm_preview_bed(bed, await source_file_id(db, bed))
     return payload
 
 
@@ -539,11 +535,9 @@ async def _voice(
             url = with_base_path(f"/api/v1/video-studio/voice/{token}")
             spoken[line.scene_id] = {"state": "ready", "seconds": seconds, "audio_url": url, "key": digest}
             if texts := cue_texts.get(line.scene_id):
-                bounds = await voice.spoken_cue_bounds(digest, texts)
-                if bounds is not None and len(bounds) == len(texts):
-                    spoken[line.scene_id]["cues"] = tuple(max(0.0, b - a) for a, b in bounds)
-                    # Where each cue is said in the take: the preview plays it laid as the render lays it.
-                    spoken[line.scene_id]["cue_bounds"] = bounds
+                cues = await voice.spoken_cue_lengths(digest, texts)
+                if cues is not None and len(cues) == len(texts):
+                    spoken[line.scene_id]["cues"] = cues
         elif reason := await voice.failure(digest):
             spoken[line.scene_id] = {"state": "failed", "error": reason}
         else:
@@ -811,16 +805,6 @@ async def build_preview(
         if scene is not None and scene.narration:
             line = narration_lines.get(scene_id, {"state": "none"})
             seconds = line.get("seconds") or timeline.estimate_narration_seconds(scene.narration, timeline.narration_speed(scene, spec))
-            cued = plan.narration_cues.get(scene_id, [])
-            # A take said in cues plays laid as the render lays it (``narration_cues.retime``): each piece of the take
-            # (``from`` to ``to``, seconds of the take) at ``at`` seconds of the line, silence before it.
-            laid = (
-                narration_cues.laid_pieces(line["cue_bounds"], [cue.start for cue in cued], float(seconds))
-                if line.get("cue_bounds")
-                else None
-            )
-            if laid:
-                seconds = max(float(seconds), laid[-1].take_to + laid[-1].shift)
             narration.append(
                 {
                     "scene_id": scene_id,
@@ -844,7 +828,6 @@ async def build_preview(
                         }
                         for cue in plan.narration_cues.get(scene_id, [])
                     ],
-                    "pieces": [piece.as_dict() for piece in laid] if laid else None,
                 }
             )
     music = await _music(db, spec, plan, user)
