@@ -246,7 +246,7 @@ export function comparisonEligibility(
  *  both item sets together (their numerators and denominators added up), listed first.
  *  STIX: Bundle F1, the objects and the relationships a bundle should hold, counted
  *  together, so relationships weigh by their number. */
-const DERIVED_METRICS: Record<string, Array<{ key: string; label: string; parts: [string, string] }>> = {
+export const DERIVED_METRICS: Record<string, Array<{ key: string; label: string; parts: [string, string] }>> = {
   STIX_BUNDLE: [{ key: "stix.bundle_f1", label: "Bundle F1", parts: ["stix.entity_prf", "stix.relationship_prf"] }],
 };
 

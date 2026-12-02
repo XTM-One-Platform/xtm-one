@@ -22874,5 +22874,10 @@
   "Remaining": "Restant",
   "Rollback sent to the runner; automatic updates are off for it": "Retour arrière envoyé au runner ; ses mises à jour automatiques sont désactivées",
   "A copy of the job was sent to the runner": "Une copie du job a été envoyée au runner",
-  "Name, base model, dataset and runner are required": "Le nom, le modèle de base, le jeu de données et le runner sont requis"
+  "Name, base model, dataset and runner are required": "Le nom, le modèle de base, le jeu de données et le runner sont requis",
+  "One F1 over everything the bundle should contain, the objects and the relationships counted together: relationships weigh by their number. As the comparison page computes it.": "Un seul F1 sur tout ce que le bundle doit contenir, objets et relations comptés ensemble : les relations pèsent selon leur nombre. Calculé comme sur la page de comparaison.",
+  "This run has no value for this metric: none of the entries its scores count measured it.": "Ce run n’a pas de valeur pour cette métrique : aucune des entrées que comptent ses scores ne l’a mesurée.",
+  "Failed to save the columns": "Échec de l'enregistrement des colonnes",
+  "The columns are the same for everyone who opens this evaluation.": "Les colonnes sont les mêmes pour tous ceux qui ouvrent cette évaluation.",
+  "Only the people who can edit this evaluation choose its columns.": "Seules les personnes qui peuvent modifier cette évaluation choisissent ses colonnes."
 }

@@ -8423,6 +8423,12 @@ export interface Evaluation {
    */
   overall_quality_metrics: string[] | null;
   overall_performance_metrics: string[] | null;
+  /**
+   * The Activity tab's score columns, the same for everyone who opens the
+   * evaluation: overall scores (`judge`, `quality`, `performance`) and metric
+   * keys. `null` shows the family's defaults; a family change resets it.
+   */
+  activity_columns?: string[] | null;
   // Output family driving package metric selection
   family: EvaluationFamily | null;
   // Cascading tags
@@ -8563,6 +8569,11 @@ export interface EvaluationRun {
   // sibling runs and the penalty factor.
   quality_contributions: Record<string, number>;
   performance_contributions: Record<string, number>;
+  // The runs list only, for the quality metrics it was asked for (`metricKeys` of
+  // `useEvaluationRuns`), on a completed run: its own figure (0-100, no spread penalty),
+  // and a pooled one's summed `[numerator, denominator]`. Absent means none, never 0.
+  metric_values?: Record<string, number>;
+  metric_counts?: Record<string, [number, number]>;
   // The entries Overall Quality considers, those it covers, and per reason how many it
   // leaves out. `null` on a run scored before it was recorded.
   quality_coverage?: QualityCoverage | null;
@@ -9501,6 +9512,8 @@ export interface CreateEvaluationRequest {
   // inherit-all; omitting the key means "no change".
   overall_quality_metrics?: string[] | null;
   overall_performance_metrics?: string[] | null;
+  /** The Activity tab's score columns: `null` brings back the family's defaults. */
+  activity_columns?: string[] | null;
   // Cascading tags
   tags?: Record<string, string> | null;
   /** Placebo-controlled method: `null` removes it; left out, it is kept. */
