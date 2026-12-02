@@ -150,14 +150,12 @@ from app.services.builtin_tool_groups import schema_chars
 #: 495,566 on 1 Dec 2026).
 #: Raised to 496_800 for the decision group's ``decide`` tool (#3397: choice, score and predicate
 #: questions to the decision model, +1,153, opt-in on the agent, total 496,751 on 2 Dec 2026).
-#: Raised to 497,400 for delete_video_recordings, the rejected takes deleted on request, and
-#: record_browser_demo's narration_cues (#3390: +~590 on 2 Dec 2026); 497,500 with save_browser_profile's
-#: hide_app_notices (#3390: 497,427 on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 497_500
 #: Raised to 497_350 for the platform insights ``get_platform_storage_report`` tool (#3405: bytes
 #: of the object store per category and prefix with their owners, admins only, +505 after its
 #: description was cut to the essentials, total 497,305 on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 497_350
+#: Raised to 498,100 for delete_video_recordings, record_browser_demo's narration_cues, save_browser_profile's
+#: hide_app_notices and the video spec's quality.forbid (#3390: +738 over #3405, on 2 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 498_100
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
