@@ -32,7 +32,7 @@ from app.services.assignment_helpers import (
     store_assignment_agent_memory,
 )
 from tests.memory_redis_double import MemoryRedis, summarizer, use_memory_redis
-from tests.memory_steward_world import make_world, user, world_database
+from tests.memory_steward_world import entry, make_world, user, world_database
 
 pytestmark = pytest.mark.integration
 
@@ -167,6 +167,33 @@ async def test_a_run_acting_as_a_grantee_keeps_its_own_lane(monkeypatch, redis) 
             owners, _ = await _load_memory_context(session, agent, world.owner, lane=None)
         assert _CONSOLIDATED in mine
         assert _CONSOLIDATED not in owners and _SUMMARY not in owners
+
+
+async def test_a_run_reads_the_persistent_entries_its_lane_may_read(monkeypatch, redis) -> None:
+    """A run writing the agent-level lane reads the shared pool alone: none of
+    the owner's private entries reach what it consolidates for every user. A
+    run in a person's lane reads that person's entries and the pool."""
+    async with world_database() as (db, session):
+        world = await make_world(session, db.sessions)
+        monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
+        await entry(world, "The team ships on Thursdays.", user=None, days_old=1)
+        await entry(world, "The owner's Jira token rotates on the 3rd.", user=world.owner, days_old=1)
+        await entry(world, "The grantee covers the EMEA queue.", user=world.other, days_old=1)
+
+        async with world.sessions() as session:
+            agent = await session.get(Agent, world.agent)
+            owner_run, _ = await _load_memory_context(
+                session, agent, world.owner, lane=assignment_memory_scope(world.owner, world.owner)
+            )
+            grantee_run, _ = await _load_memory_context(
+                session, agent, world.other, lane=assignment_memory_scope(world.other, world.owner)
+            )
+
+        assert "Thursdays" in owner_run
+        assert "Jira token" not in owner_run and "EMEA" not in owner_run
+        assert "Thursdays" in grantee_run and "EMEA" in grantee_run
+        assert "Jira token" not in grantee_run
 
 
 async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeypatch, redis) -> None:

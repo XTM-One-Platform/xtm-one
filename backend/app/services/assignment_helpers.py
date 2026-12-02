@@ -928,7 +928,11 @@ async def _load_memory_context(
     """Load agent and user memory context for the assignment prompt.
 
     The agent's Redis tiers are read from *lane*, the run's lane
-    (``assignment_memory_scope``; ``None`` is the agent-level one).
+    (``assignment_memory_scope``; ``None`` is the agent-level one), and the
+    persistent entries are those that lane may read: a person's lane reads
+    that person's entries and the agent-level pool, the agent-level lane the
+    pool alone, so a run that writes the pool never copies anyone's private
+    entries into it.
     Runs independent memory loads concurrently where possible.
     When *query* is provided (the rendered assignment prompt), persistent
     facts are selected by semantic relevance to it instead of pure recency.
@@ -969,7 +973,7 @@ async def _load_memory_context(
             return await load_persistent_entries(
                 db,
                 agent_id=str(agent.id),
-                user_id=str(user_id) if user_id else None,
+                user_id=lane,
                 query=query,
                 _provider_model=_pm,
                 # Engine setup is read-only at this point (run status was
@@ -978,9 +982,9 @@ async def _load_memory_context(
             )
         except Exception as e:
             logger.warning(
-                "Failed to load persistent memory (agent=%s, user=%s): %s",
+                "Failed to load persistent memory (agent=%s, lane=%s): %s",
                 agent.id,
-                user_id,
+                lane,
                 format_exception_message(e),
             )
             return []
