@@ -412,6 +412,17 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, 
     return counts
 
 
+def source_recheck_due(result: dict[str, Any], previous: dict[str, Any]) -> bool:
+    """#3509: whether an inbound assets run decides its source's unmatched signals again.
+
+    When this run wrote asset rows, or the previous run of the same sync did: a signal the live
+    listener decided while that previous run was between its writes and its commit (it read the
+    inventory before them) is taken by this run. Two runs in a row that write nothing never
+    re-gate the same backlog (Aikido review of #3510).
+    """
+    return bool(result.get("rows_written") or previous.get("rows_written"))
+
+
 async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
     """#3509: decide again the unmatched signals of *source* after its asset sync wrote; never fails the sync.
 
@@ -474,6 +485,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
     from app.services.audit import log_audit
 
     result: dict[str, Any] = {"added": 0, "updated": 0, "removed": 0, "version": None, "error": None}
+    previous = sync.last_result if isinstance(sync.last_result, dict) else {}
     if not await _take_lock(sync.id):
         return {**result, "skipped": "another run of this sync is in progress"}
     try:
@@ -543,11 +555,8 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             warning = recheck_warning(result["ctem_rechecked"])
             if warning:
                 result["warning"] = warning
-        if not plan.error and plan.on_records and sync.section == "assets":
+        if not plan.error and plan.on_records and sync.section == "assets" and source_recheck_due(result, previous):
             # #3509: the unmatched signals this source recorded before its assets reached the inventory.
-            # Every run, rows written or not: a signal decided by the live listener while an earlier
-            # run was between its writes and its commit (it read the inventory before them) is taken
-            # by the next run of the source; the select is bounded to that source's unmatched rows.
             unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
             if unmatched:
                 result["ctem_source_rechecked"] = unmatched

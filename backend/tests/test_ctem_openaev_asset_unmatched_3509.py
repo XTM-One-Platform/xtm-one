@@ -332,3 +332,11 @@ async def test_a_failed_primary_lookup_rolls_back_its_savepoint_only(monkeypatch
     counts = await osync._recheck_source_unmatched(db, "openaev")  # type: ignore[arg-type]
     assert db.savepoints == ["rolled back"]
     assert "connection lost" in str(counts["error"])
+
+
+def test_two_no_op_runs_in_a_row_never_re_gate_the_backlog() -> None:
+    """Aikido review of #3510: the source recheck runs after a run that wrote rows, and the run after it."""
+    assert osync.source_recheck_due({"rows_written": 3}, {})
+    assert osync.source_recheck_due({}, {"rows_written": 3})
+    assert not osync.source_recheck_due({"rows_written": 0}, {"rows_written": 0})
+    assert not osync.source_recheck_due({}, {})
