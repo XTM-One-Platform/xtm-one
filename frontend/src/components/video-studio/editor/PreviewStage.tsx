@@ -96,6 +96,8 @@ const STARVED_AHEAD_S = 0.25;
 const GATE_EVERY_MS = 250;
 /** How far a waiting sound may stand from the playhead before the gate sends it there (the followers' seek gap). */
 const CUE_GAP_S = 0.5;
+/** How long a sound sent to a target whose range is still missing waits before the gate sends it there again. */
+const CUE_RETRY_MS = 2000;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -495,15 +497,17 @@ export function PreviewStage({
     };
     // While the gate waits, each sound is sent to where the playhead stands (paused, one seek at a time), so a
     // seek target it has not loaded yet is asked for: the gate never waits on a range nothing requests.
-    // A sound already standing on its target but missing the range ahead is sent there once more (`cueMoves`).
-    const sentTo = new WeakMap<HTMLAudioElement, number>();
+    // A sound already standing on its target but missing the range ahead is sent there again, every CUE_RETRY_MS while
+    // the range stays missing (`cueMoves`), so a load that stalled is asked for again.
+    const sentTo = new WeakMap<HTMLAudioElement, { target: number; at: number }>();
     const cue = (sound: HTMLAudioElement, target: number, ahead?: number) => {
       if (sound.seeking || !Number.isFinite(target) || target < 0) return;
       if (Number.isFinite(sound.duration) && target >= sound.duration) return;
       const holds = ahead === undefined || mediaHolds(sound, target, target + ahead);
-      if (!cueMoves(sound.currentTime, target, CUE_GAP_S, holds, sentTo.get(sound))) return;
+      const now = performance.now();
+      if (!cueMoves(sound.currentTime, target, CUE_GAP_S, holds, sentTo.get(sound), now, CUE_RETRY_MS)) return;
       sound.currentTime = target;
-      sentTo.set(sound, target);
+      sentTo.set(sound, { target, at: now });
     };
     const cueSounds = (t: number) => {
       const audio = currentBed();

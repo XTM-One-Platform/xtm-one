@@ -361,12 +361,22 @@ export function takeCueAt(line: SpokenLine, x: number): number | null {
 
 /**
  * Whether the load gate sends a waiting sound to `target`: when it stands farther than `gap` from it, or when it stands
- * there (a laid silence ends where the next cue's take starts) without holding the range the gate waits for and was
- * not sent there yet, since a paused sound left in place requests nothing. Sent once per target, never in a loop.
+ * there (a laid silence ends where the next cue's take starts) without holding the range the gate waits for, since a
+ * paused sound left in place requests nothing. A send to the same target is not taken as a load: while the range is
+ * still missing it is sent again once `retryMs` have run since the last send (`sent`), never on every gate tick.
  */
-export function cueMoves(current: number, target: number, gap: number, holds: boolean, sentTo: number | undefined): boolean {
+export function cueMoves(
+  current: number,
+  target: number,
+  gap: number,
+  holds: boolean,
+  sent: { target: number; at: number } | undefined,
+  now: number,
+  retryMs: number,
+): boolean {
   if (Math.abs(current - target) > gap) return true;
-  return !holds && sentTo !== target;
+  if (holds) return false;
+  return sent === undefined || sent.target !== target || now - sent.at >= retryMs;
 }
 
 /**
