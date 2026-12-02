@@ -2957,10 +2957,13 @@ async def _content_within(
     if _CONTENT_LATER.get(key) is not task:
         _CONTENT_LATER[key] = task
         task.add_done_callback(lambda done: _keep_content_later(key, done))
+    unjudged = unjudged_content(timeout, kept=True)
     kept = await _cached_report(key)
     if kept is not None:
-        return ContentReport(list(kept.findings), tuple(kept.unchecked), tuple(kept.notes))
-    return unjudged_content(timeout, kept=True)
+        # The kept report says what was found, never that the current media is clean: a shot regenerated under the
+        # same revision is read by the fresh check alone, so the unread refusal stands until it finishes.
+        return ContentReport(list(kept.findings), (*unjudged.unchecked, *kept.unchecked), tuple(kept.notes))
+    return unjudged
 
 
 def _keep_content_later(key: str, task: asyncio.Task[ContentReport]) -> None:

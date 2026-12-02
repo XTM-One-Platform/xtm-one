@@ -132,6 +132,26 @@ def test_a_kept_report_is_read_when_the_fresh_check_times_out_again(kept, monkey
 
     report = asyncio.run(scenario())
     assert [finding.kind for finding in report.findings] == ["forbidden_content"]
+    # The kept report never clears the current media: the unread refusal stands until the fresh check ends.
+    assert render_checks.unread_forbidden_reasons(report.unchecked)
+
+
+def test_a_scene_preview_keeps_the_unread_refusal(monkeypatch):
+    unread = render_checks.unread_forbidden_reasons(quality.unjudged_content(40.0, kept=True).unchecked)
+    other = render_checks.GateReason("quality", "a finding of another scene", "s2")
+
+    async def no_media(*_args, **_kwargs):
+        return []
+
+    async def reasons(*_args, **_kwargs):
+        return [*unread, other]
+
+    monkeypatch.setattr(render_checks, "_media_reasons", no_media)
+    monkeypatch.setattr(render_checks, "_soft_reasons", no_media)
+    monkeypatch.setattr(render_checks, "_quality_reasons", reasons)
+    monkeypatch.setattr("app.services.video_studio.spec.parse_video_spec", lambda effective: effective)
+    kept = asyncio.run(render_checks.static_reasons(None, None, None, {}, quality="1080p", scene_id="s1"))
+    assert kept == unread
 
 
 def test_a_content_check_without_a_revision_is_cancelled_and_said_unjudged(kept, monkeypatch):
