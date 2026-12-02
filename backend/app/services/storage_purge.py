@@ -42,6 +42,11 @@ Categories:
   the regular expiry.
 - ``figure_stills``: the editor's figure stills (objects only, drawn again on
   the next preview that misses one; their size is not listed by the store).
+- ``render_cache`` / ``voice_cache`` / ``take_keyframes`` (#3437): the render
+  cache objects, the narration takes and check records no current spec of a
+  video edited within the threshold speaks, and the keyframes archive and
+  pacing chunks of ready recordings no repair reads now
+  (``video_studio.cache_retention``): each made again when missed.
 - ``orphan_objects`` (asked by name only, never in the default set; always in
   the background): objects under the prefixes file rows own
   (:data:`ORPHAN_PREFIXES`) that no ``FileAttachment`` row names, or whose row
@@ -72,7 +77,16 @@ logger = logging.getLogger(__name__)
 
 #: Objects no row names (#3407): listed from the bucket, asked by name only.
 ORPHAN = "orphan_objects"
-CATEGORIES = ("agent_check", "unused_recording", "unused_shot", "figure_stills", ORPHAN)
+CATEGORIES = (
+    "agent_check",
+    "unused_recording",
+    "unused_shot",
+    "figure_stills",
+    "render_cache",
+    "voice_cache",
+    "take_keyframes",
+    ORPHAN,
+)
 #: What a purge that names no category covers: every category but the bucket listing.
 DEFAULT_CATEGORIES = tuple(name for name in CATEGORIES if name != ORPHAN)
 #: The prefixes whose every object a file row names when it is stored (``file_storage.upload`` with a
@@ -419,6 +433,15 @@ async def purge(
             tally = await _unused_media(db, "clip", before, now=moment, dry_run=dry_run, limit=most, on_batch=batch)
         elif name == ORPHAN:
             tally = await _orphan_objects(db, before, dry_run=dry_run, limit=most, on_batch=batch)
+        elif name in ("render_cache", "voice_cache", "take_keyframes"):
+            from app.services.video_studio import cache_retention
+
+            if name == "render_cache":
+                tally = await cache_retention.render_cache(before, dry_run=dry_run, limit=most, on_batch=batch)
+            elif name == "voice_cache":
+                tally = await cache_retention.voice_cache(db, before, dry_run=dry_run, limit=most, on_batch=batch)
+            else:
+                tally = await cache_retention.take_keyframes(db, before, dry_run=dry_run, limit=most, on_batch=batch)
         else:
             tally = await _figure_stills(before, dry_run=dry_run, limit=most, on_batch=batch)
         report["categories"][name] = tally

@@ -9129,9 +9129,9 @@ under `video-studio/render-cache/`), so the next render of the video at
 another quality, on any worker, takes it. The cache also keeps each screen
 insert's track (kind `tracks`, `render._track_digest`: the footage's file id,
 the raw take and maps of a stabilised shot, what each insert asks, the
-release), so the inserts are followed once per footage and quad. An object
-stored more than 14 days ago goes with the hourly sweep (`render_cache.sweep`),
-and a file on the worker's disk unused for a day goes with the working
+release), so the inserts are followed once per footage and quad. A stored
+object goes with the hourly retention of `VIDEO_STUDIO_RENDER_CACHE_RETENTION_HOURS`
+(`cache_retention.render_cache`, 0 keeps), and a file on the worker's disk unused for a day goes with the working
 directories (`sweep_disk`). The narrations and their transcript checks are
 cached by what is said already, so a second render at another
 quality speaks and hears nothing again. `STYLES` holds seven tracks; their words are
@@ -9864,6 +9864,20 @@ successful render the spec it drew, `DELETE /projects/{id}` the video's last
 spec. A ready recording no save names and not kept is deleted, row and files,
 `VIDEO_STUDIO_UNPLACED_RECORDING_HOURS` (24) after it was made
 (`_purge_unplaced`, `unplaced` in the counts): the takes an agent rejected.
+What the studio keeps to work faster has its own retention
+(`cache_retention.py`, the hourly cleanup, and the `render_cache`,
+`voice_cache` and `take_keyframes` categories of `purge_platform_storage`):
+the render cache objects stored more than
+`VIDEO_STUDIO_RENDER_CACHE_RETENTION_HOURS` (48) ago; the voice cache takes and
+check records spoken more than `VIDEO_STUDIO_VOICE_CACHE_RETENTION_DAYS` (7)
+ago, except a narration the current spec of a video edited within that window
+speaks (`spoken_now`), and the take each such narration's check places
+whatever digest it is kept under (`placed_now`, `record["placed"]`: a fallback,
+reframed, slower or reused take); not computed: nothing goes; a ready recording's
+keyframes archive and pacing chunks `VIDEO_STUDIO_TAKE_KEYFRAMES_RETENTION_DAYS`
+(7) after it finished, never while a repair reads it (a later repair works from
+its MP4). Each is made again when missed. A recording's deletion deletes its
+pacing chunks with its keyframes (`library.owned_files`).
 `recording_cleanup.py` is `delete_video_recordings`: the caller's recordings by
 id or `select: unplaced` older than `older_than_hours`, `dry_run`, refusing by id
 a take a video places, one still recording and one a repair is made from;

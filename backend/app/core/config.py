@@ -1826,6 +1826,18 @@ class Settings(BaseSettings):
     # after it was drawn; one a video still shows is drawn again by the next
     # save or preview that finds it missing. 0 = kept forever.
     video_studio_figure_still_retention_days: int = 30
+    # The render cache (``video_studio/render_cache.py``: music beds, insert tracks, frames): an object is deleted
+    # this many hours after it was stored, never while a render or a scene preview started before it still runs;
+    # a render that misses one makes it again. 0 = kept forever.
+    video_studio_render_cache_retention_hours: int = 48
+    # The voice cache (narration takes and their transcript check records): a narration's takes are deleted
+    # this many days after they were spoken, unless the current spec of a video edited within that window speaks
+    # them. 0 = kept forever.
+    video_studio_voice_cache_retention_days: int = 7
+    # A ready recording's keyframes archive and pacing chunks (what an exact repair reads): deleted this many days
+    # after it finished, never while a repair of it is queued or running; a later repair works from its MP4.
+    # 0 = kept for the recording's life.
+    video_studio_take_keyframes_retention_days: int = 7
 
     # --- Check files ---
     # The pictures a tool makes for the agent to look at (frames, region

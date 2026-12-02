@@ -815,9 +815,9 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=PURGE_PLATFORM_STORAGE,
             description=(
-                "Apply the storage retention now, with an age threshold: deletes check files (frames, contact "
-                "sheets, crops, screenshots an agent looked at), the media of ready recordings and AI shots no "
-                "video uses (the library row stays, expired), the editor's figure stills, older than "
+                "Apply the storage retention now, by age: deletes check files (frames, sheets, crops an "
+                "agent looked at), media of ready recordings and AI shots no video uses (row kept), "
+                "figure stills, render/voice caches, recording keyframes, older than "
                 "older_than_days (never the last hour). Never a file a video needs, a medium its timeline names "
                 "or marked 'Keep its media', nor renders. dry_run (default true) only counts per category: run "
                 "it first. At most limit per category; 'more': call again. Several categories or limit >1000: "
@@ -838,6 +838,9 @@ def build_platform_admin_tools(
                                 "unused_recording",
                                 "unused_shot",
                                 "figure_stills",
+                                "render_cache",
+                                "voice_cache",
+                                "take_keyframes",
                                 "orphan_objects",
                             ],
                         },
