@@ -71,6 +71,7 @@ import {
   bedBackoff,
   bedFailed,
   bedSource,
+  cueMoves,
   duckGainAt,
   followStep,
   formatTimecode,
@@ -494,10 +495,15 @@ export function PreviewStage({
     };
     // While the gate waits, each sound is sent to where the playhead stands (paused, one seek at a time), so a
     // seek target it has not loaded yet is asked for: the gate never waits on a range nothing requests.
-    const cue = (sound: HTMLAudioElement, target: number) => {
+    // A sound already standing on its target but missing the range ahead is sent there once more (`cueMoves`).
+    const sentTo = new WeakMap<HTMLAudioElement, number>();
+    const cue = (sound: HTMLAudioElement, target: number, ahead?: number) => {
       if (sound.seeking || !Number.isFinite(target) || target < 0) return;
       if (Number.isFinite(sound.duration) && target >= sound.duration) return;
-      if (Math.abs(sound.currentTime - target) > CUE_GAP_S) sound.currentTime = target;
+      const holds = ahead === undefined || mediaHolds(sound, target, target + ahead);
+      if (!cueMoves(sound.currentTime, target, CUE_GAP_S, holds, sentTo.get(sound))) return;
+      sound.currentTime = target;
+      sentTo.set(sound, target);
     };
     const cueSounds = (t: number) => {
       const audio = currentBed();
@@ -507,7 +513,7 @@ export function PreviewStage({
         if (t < line.start || t >= line.start + line.seconds) continue;
         const voice = voices.get(line.scene_id);
         const offset = takeCueAt(line, t - line.start);
-        if (voice && offset !== null) cue(voice, offset);
+        if (voice && offset !== null) cue(voice, offset, START_AHEAD_S * Math.max(1, rate));
       }
     };
     const hush = () => {

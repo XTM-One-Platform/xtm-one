@@ -360,6 +360,16 @@ export function takeCueAt(line: SpokenLine, x: number): number | null {
 }
 
 /**
+ * Whether the load gate sends a waiting sound to `target`: when it stands farther than `gap` from it, or when it stands
+ * there (a laid silence ends where the next cue's take starts) without holding the range the gate waits for and was
+ * not sent there yet, since a paused sound left in place requests nothing. Sent once per target, never in a loop.
+ */
+export function cueMoves(current: number, target: number, gap: number, holds: boolean, sentTo: number | undefined): boolean {
+  if (Math.abs(current - target) > gap) return true;
+  return !holds && sentTo !== target;
+}
+
+/**
  * Where each spoken line's take is at `t`: `null` for a line not speaking at `t` (narrations never overlap), or
  * in a silence its cues are laid with.
  */

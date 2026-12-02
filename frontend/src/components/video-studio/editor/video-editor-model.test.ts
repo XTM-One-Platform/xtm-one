@@ -33,6 +33,7 @@ import {
   blankScene,
   canDismiss,
   coverRect,
+  cueMoves,
   customizeBookend,
   dismissedFindings,
   dismissFinding,
@@ -476,6 +477,16 @@ test("a take stopped in a laid silence is cued to its next cue, so the gate's ra
   assert.equal(takeCueAt(line, 5), 3.18);
   assert.equal(takeCueAt(line, 20), null);
   assert.equal(takeCueAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+});
+
+test("a voice standing on its next cue without that range is sent there once, so the gate resumes (#3443)", () => {
+  // The laid silence ends where the next piece starts: the paused voice already stands on 3.18 but holds nothing ahead.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, undefined), true);
+  // Sent there once: not again while the range loads, so the gate never loops on seeks.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, 3.18), false);
+  // Holding the range ahead: left where it stands; far from the target: moved.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, true, undefined), false);
+  assert.equal(cueMoves(1, 3.18, 0.5, true, 3.18), true);
 });
 
 test("a sound follows the playhead by its speed and is moved only past a large gap", () => {
