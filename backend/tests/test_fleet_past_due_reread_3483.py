@@ -1,9 +1,10 @@
 """The seeded "Overdue work items" listener re-reads what an item names (#3483).
 
 An overdue item's description is a snapshot taken when it was filed: the
-listener re-reads the objects it references before restating them, writes a
-value that moved as current and flags the item's text as outdated, without
-rewriting its description. Existing listeners take the prompt at upgrade.
+listener re-reads the objects it references before restating them and,
+when a value moved, flags the item's text as outdated without copying the
+live value into the member-visible note and without rewriting its
+description. Existing listeners take the prompt at upgrade.
 """
 
 from __future__ import annotations
@@ -39,10 +40,15 @@ def test_the_prompt_re_reads_the_referenced_objects_before_restating_them() -> N
     assert prompt.index("re-read with their own tools") < prompt.index("add a note naming the overdue date")
 
 
-def test_a_value_that_moved_is_written_as_current_and_the_item_flagged_outdated() -> None:
+def test_a_value_that_moved_flags_the_item_outdated_and_never_leaks_it() -> None:
     prompt = _prompt()
-    assert "write the current value in your note and say the item's text is outdated" in prompt
-    assert "never rewrite its description" in prompt
+    assert "say in your note that the item's text is outdated" in prompt
+    assert "name the object its owner must re-read" in prompt
+    # The listener reads as its run-as user: the live value never lands in the
+    # member-visible note (Aikido review on #3486).
+    assert "without copying the live value into the note" in prompt
+    assert "write the current value in your note" not in prompt
+    assert "never rewrite its" in prompt
 
 
 def test_nothing_else_now_scopes_the_writes_only() -> None:

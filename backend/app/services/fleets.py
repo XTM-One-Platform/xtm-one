@@ -1005,7 +1005,9 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
     """The seeded "Overdue work items" listener's prompt (#1662).
 
     The item's text is a snapshot: the listener re-reads the objects it names
-    before restating them and flags a value that moved as outdated (#3483).
+    before restating them and flags a value that moved as outdated (#3483),
+    never copying the live value into the member-visible note: the listener
+    reads as its run-as user, whose rights the item's audience may not have.
     """
     return (
         f"A work item of the fleet '{fleet.name}' (fleet_id {fleet.id}) crossed its due date: the trigger "
@@ -1015,8 +1017,10 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
         "your summary or a message), re-read with their own tools the objects it references (a CTEM case, a "
         "linked decision, a pull request), every one of them, the objects a linked decision names included, "
         "and never repeat a value from its text (a version, a target, an owner, a state) without that read. "
-        "When a value it states differs from the live object, write the current value in your note and say "
-        "the item's text is outdated; annotate it with that note, never rewrite its description. Otherwise make it "
+        "When a value it states differs from the live object, say in your note that the item's text is outdated "
+        "and name the object its owner must re-read, without copying the live value into the note (its "
+        "audience may not be allowed to read that object); annotate it with that note, never rewrite its "
+        "description. Otherwise make it "
         "move once: a member owns it and it waits for nothing, add a note naming the overdue date and the "
         "next step so its owner's inbox takes it; it waits on a blocker, a person or no owner, follow the "
         "skill 'Fleet health advisory' for a past_due finding (the owner decides: a new due date, a new "
