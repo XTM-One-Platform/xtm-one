@@ -84,6 +84,17 @@ def test_the_case_tools_read_a_demo_case_for_administrators_alone() -> None:
     assert '"is_admin"' in shown
 
 
+def test_the_enriched_case_read_answers_a_demo_case_to_administrators_alone() -> None:
+    """Aikido on #3477: the enriched ``get_ctem_case`` read (ctem_read) hides a demo copy from non-administrators."""
+    import inspect
+
+    from app.services.builtin_tools import ctem_read
+
+    source = inspect.getsource(ctem_read)
+    guard = source.index('getattr(case, "demo", False) and not getattr(user, "is_admin", False)')
+    assert guard < source.index("view_of.hydrate(case, rows, events")
+
+
 def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
     """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
     from app.services import ctem_cases as rules
