@@ -45,8 +45,9 @@ def test_a_value_that_moved_flags_the_item_outdated_and_never_leaks_it() -> None
     assert "say in your note that the item's text is outdated" in prompt
     assert "name the object its owner must re-read" in prompt
     # The listener reads as its run-as user: the live value never lands in the
-    # member-visible note (Aikido review on #3486).
-    assert "without copying the live value into the note" in prompt
+    # member-visible note, nor in the run summary or a message, both broadcast
+    # to the fleet's members (Aikido reviews on #3486).
+    assert "without copying the live value into any note, summary or message" in prompt
     assert "write the current value in your note" not in prompt
     assert "never rewrite its" in prompt
 
