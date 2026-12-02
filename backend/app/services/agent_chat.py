@@ -1787,6 +1787,11 @@ async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     caller's trace, current at this call, whatever the helper's outcome — a helper
     that fails part-way still made its calls. Passing the output dict changes
     nothing the helper does.
+
+    ``degraded_out``, the caller's list of the transient states it answers in
+    (``DEGRADED_KEY``), receives the helper's on the same terms: an answer
+    built on a consulted or transferred agent's work is as degraded as that
+    work (#689).
     """
     from app.services.langfuse_tracing import get_current_trace_ctx
 
@@ -1794,10 +1799,13 @@ async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     outcome: dict[str, Any] = kwargs.pop("loop_outcome_out", None)
     if outcome is None:
         outcome = {}
+    degraded_out: list[dict[str, Any]] | None = kwargs.pop("degraded_out", None)
     try:
         return await run_agent_chat(*args, loop_outcome_out=outcome, **kwargs)
     finally:
         record_helper_ledger(caller_trace, outcome.get(LEDGER_KEY) or empty_ledger())
+        if degraded_out is not None:
+            degraded_out.extend(outcome.get(DEGRADED_KEY) or [])
 
 
 def _coalesced_trace_metadata(context: dict[str, Any] | None) -> dict[str, Any]:
@@ -6360,6 +6368,7 @@ async def run_agent_chat(
                                 parent_run_id=_consult_run_id,
                                 messages_out=_consult_msgs,
                                 loop_outcome_out=_consult_outcome,
+                                degraded_out=_eval_degraded,
                                 on_event=_consult_on_event,
                                 # The consulted agent holds no thread of its
                                 # own, so an investigation it starts would be
@@ -7326,7 +7335,10 @@ async def run_agent_chat(
                     if transfer_result.get("agent_id")
                     else _eval_answer_started_at,
                     "tool_names": _eval_tool_names,
-                    DEGRADED_KEY: list(_eval_degraded),
+                    # The list itself, not a copy: a transfer publishes before
+                    # its target runs, and the target's states, which the
+                    # transferred answer was produced in, join it after.
+                    DEGRADED_KEY: _eval_degraded,
                 }
             )
 
@@ -9221,6 +9233,9 @@ async def run_agent_chat(
                         # (``_transfer_contract_refusal`` refused any other).
                         session_output_schema=session_output_schema,
                         session_output_schema_from_caller=session_output_schema_from_caller,
+                        # The target writes the answer: its transient states
+                        # are the turn's, published with it.
+                        degraded_out=_eval_degraded,
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,
@@ -9751,6 +9766,9 @@ async def run_agent_chat(
             except Exception:
                 logger.warning("Could not read the run's ledger; handing it back partial", exc_info=True)
                 loop_outcome_out[LEDGER_KEY] = {**empty_ledger(), "partial": True}
+            # And the transient states it answered in, its helpers' included:
+            # the consulting or transferring turn answers in them too.
+            loop_outcome_out[DEGRADED_KEY] = list(_eval_degraded)
 
         # Pop the Langfuse trace context pushed earlier so nested asyncio
         # tasks don't inherit a stale parent.
