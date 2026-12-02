@@ -3,7 +3,7 @@
 // kept for the family's evaluations.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -120,7 +120,7 @@ beforeEach(() => {
   localStorage.clear();
   get.mockImplementation(((path: string) => {
     if (path === "/evaluations/e-1") return Promise.resolve(EVALUATION);
-    if (path === "/evaluations/e-1/metric-catalog") return Promise.resolve(CATALOG);
+    if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
     if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
     if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
     return Promise.resolve([]);
@@ -128,7 +128,7 @@ beforeEach(() => {
 });
 
 function renderActivity() {
-  renderWithProviders(
+  return renderWithProviders(
     <MemoryRouter initialEntries={["/evaluations/e-1/activity"]}>
       <Routes>
         <Route path="/evaluations/:id/:tab?" element={<EvaluationDetail />} />
@@ -184,5 +184,28 @@ describe("EvaluationDetail's Activity columns", () => {
     expect(headers()).not.toContain("Bundle F1");
     // A completed run without a value on the metric reads N/A, never 0.
     expect(screen.getByText("N/A")).toBeTruthy();
+  });
+
+  it("brings the family's columns when the family is set while the tab is open", async () => {
+    let family: string | null = null;
+    get.mockImplementation(((path: string) => {
+      if (path === "/evaluations/e-1") return Promise.resolve({ ...EVALUATION, family });
+      if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
+      if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
+      return Promise.resolve([]);
+    }) as typeof api.get);
+    const { client } = renderActivity();
+
+    expect(await screen.findByText("58.12")).toBeTruthy();
+    expect(headers()).toContain("Judge Quality");
+    expect(headers()).not.toContain("Bundle F1");
+
+    family = "STIX_BUNDLE";
+    await act(() => client.invalidateQueries({ queryKey: ["evaluation", "e-1"] }));
+
+    expect(await screen.findByText("73.33")).toBeTruthy();
+    expect(headers()).toEqual(expect.arrayContaining(["Bundle F1", "Entity F1", "Relationship F1"]));
+    expect(headers()).not.toContain("Judge Quality");
   });
 });

@@ -903,7 +903,8 @@ export function useEvaluationAvailableModels(evaluationId: string | undefined, o
   });
 }
 
-/** The same catalog for a family, before an evaluation exists: the creation screen. */
+/** The same catalog for a family: the creation screen, before an evaluation exists, and
+ *  the Activity tab, whose columns follow the evaluation's current family. */
 export function useFamilyMetricCatalog(family: string | null | undefined) {
   return useQuery<MetricCatalogEntry[]>({
     queryKey: ["evaluation-family-metric-catalog", family],

@@ -22,6 +22,7 @@ import {
   useEvaluationAvailableModels,
   useEvaluationChart,
   useEvaluationMetricCatalog,
+  useFamilyMetricCatalog,
   useEvaluationRuns,
   useEvaluationRunsCount,
   useTriggerEvaluation,
@@ -154,13 +155,13 @@ import {
 } from "@/lib/constants";
 import {
   activityColumns,
-  defaultActivityColumns,
+  chosenActivityColumns,
   metricKeysToFetch,
-  readActivityColumns,
   runMetricValue,
   shownColumns,
   writeActivityColumns,
   type ActivityColumn,
+  type ActivityColumnPick,
 } from "@/lib/evaluation-activity-columns";
 import { ColumnsPill } from "@/components/ui/data-table";
 import type { HeadlineDef, SeriesEncoding } from "@/lib/constants";
@@ -1116,16 +1117,16 @@ function ActivityTab({ evaluationId, family, judgeOn }: { evaluationId: string; 
     }
   }, [page, clampedPage]);
   // The score columns: the viewer's pick for the family's evaluations, else the family's
-  // lead metrics (STIX: Bundle, Entity and Relationship F1).
-  const { data: metricCatalog = [] } = useEvaluationMetricCatalog(evaluationId);
-  const [chosenColumns, setChosenColumns] = useState<string[]>(
-    () => readActivityColumns(family) ?? defaultActivityColumns(family, judgeOn),
-  );
+  // lead metrics (STIX: Bundle, Entity and Relationship F1). Both the catalogue and the
+  // choice follow the evaluation's current family, which can be set after the tab opened.
+  const { data: metricCatalog = [] } = useFamilyMetricCatalog(family);
+  const [columnPick, setColumnPick] = useState<ActivityColumnPick | null>(null);
+  const chosenColumns = chosenActivityColumns(columnPick, family, judgeOn);
   const columnChoices = activityColumns(family, metricCatalog);
   const scoreColumns = shownColumns(columnChoices, chosenColumns);
   const toggleColumn = (key: string) => {
     const next = chosenColumns.includes(key) ? chosenColumns.filter((k) => k !== key) : [...chosenColumns, key];
-    setChosenColumns(next);
+    setColumnPick({ family, keys: next });
     writeActivityColumns(family, next);
   };
   const columnLabel = (column: ActivityColumn) =>

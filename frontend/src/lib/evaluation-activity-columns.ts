@@ -85,6 +85,27 @@ export function defaultActivityColumns(family: string | null | undefined, judgeO
   return [...lead, ...(judgeOn ? ["judge"] : []), "performance"];
 }
 
+/** A pick the viewer made during this visit, with the family it was made for. */
+export interface ActivityColumnPick {
+  family: string | null;
+  keys: string[];
+}
+
+/**
+ * The chosen columns: the viewer's pick of this visit when it was made for the
+ * evaluation's current family, else the pick kept for that family, else its defaults.
+ * Read on every render, so a family or a judge setting that changes while the tab is
+ * open brings its own columns instead of the ones seeded when it opened.
+ */
+export function chosenActivityColumns(
+  pick: ActivityColumnPick | null,
+  family: string | null | undefined,
+  judgeOn: boolean,
+): string[] {
+  if (pick && pick.family === (family ?? null)) return pick.keys;
+  return readActivityColumns(family) ?? defaultActivityColumns(family, judgeOn);
+}
+
 /** The offered columns that `chosen` names, in the tab's order. */
 export function shownColumns(columns: readonly ActivityColumn[], chosen: readonly string[]): ActivityColumn[] {
   return columns.filter((column) => chosen.includes(column.key));

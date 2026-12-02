@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   activityColumns,
+  chosenActivityColumns,
   defaultActivityColumns,
   metricKeysToFetch,
   readActivityColumns,
@@ -114,6 +115,29 @@ test("the pick is kept per family, and a storage that refuses keeps nothing", ()
       throw new Error("QuotaExceededError");
     };
     assert.doesNotThrow(() => writeActivityColumns("PROSE", ["judge"]));
+  } finally {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("a family set after the tab opened brings its own columns, and a pick counts only for its family", () => {
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+    configurable: true,
+  });
+  try {
+    // Opened on an evaluation that has no family yet: the three overall scores.
+    assert.deepEqual(chosenActivityColumns(null, null, false), ["judge", "quality", "performance"]);
+    // Its family is set while the tab stays open: STIX's F1s, not the seed of before.
+    assert.deepEqual(chosenActivityColumns(null, "STIX_BUNDLE", false), defaultActivityColumns("STIX_BUNDLE", false));
+    // A pick made before the family was set does not stand for the new one.
+    const pick = { family: null, keys: ["judge"] };
+    assert.deepEqual(chosenActivityColumns(pick, "STIX_BUNDLE", true), defaultActivityColumns("STIX_BUNDLE", true));
+    // A pick for the current family wins over the kept one and the defaults.
+    store.set("copilot-evaluation-activity-columns:STIX_BUNDLE", JSON.stringify(["quality"]));
+    assert.deepEqual(chosenActivityColumns(null, "STIX_BUNDLE", false), ["quality"]);
+    assert.deepEqual(chosenActivityColumns({ family: "STIX_BUNDLE", keys: ["performance"] }, "STIX_BUNDLE", false), ["performance"]);
   } finally {
     Reflect.deleteProperty(globalThis, "localStorage");
   }
