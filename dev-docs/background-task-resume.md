@@ -942,6 +942,21 @@ left.
 
 Tests: `tests/test_video_studio_take_relaunch_deadline_9885.py`.
 
+## 8septies. A render's audio check goes on from its last narration heard (#3452)
+
+The frozen-picture watch, the presence gate and the duplicate logo pass keep
+their place beside the render (`render_segments.keep_check_place`). The audio
+check now does too: `audio_qc.HeardPlace` (`heard-place.json`) keeps every
+window of the voice-over it transcribed, written after each narration and
+stored beside the render. A relaunch in the check, on any worker, reads back
+each window whose sound is the same (`audio_qc.window_key`: the very samples
+sent, their place and the speech-to-text model) and transcribes only the rest,
+so it loses one narration at most. A retake, another stitch or another model
+changes the key: that window is heard again. The summary counts the windows
+read back (`taken_back_parts`).
+
+Tests: `tests/test_video_studio_heard_place_3452.py`.
+
 ## 9. Not covered yet
 
 E-mail and other chat entry points: `chat-turn-resilience.md` section 11.
