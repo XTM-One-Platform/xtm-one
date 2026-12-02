@@ -341,6 +341,19 @@ def source_archive(sources: Mapping[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+def require_code_interpreter() -> None:
+    """Refuse a conversion while the code interpreter is off, before any file is read
+    from GitHub: the script runs in its sandbox."""
+    from app.core.security_options import security_option
+
+    if security_option("disable_code_interpreter"):
+        raise GitHubImportError(
+            "The code interpreter is off: the conversion runs in its sandbox. "
+            "An administrator turns it on in the security options.",
+            409,
+        )
+
+
 async def run_conversion(
     code: str,
     sources: Mapping[str, bytes],

@@ -2257,6 +2257,7 @@ async def _github_conversion(
 ) -> tuple[github_import.Repository, dict[str, bytes], github_import.Conversion]:
     try:
         repo = github_import.parse_repository(body.repository)
+        github_import.require_code_interpreter()
         sources = await github_import.read_files(repo, body.commit, body.paths)
         conversion = await github_import.run_conversion(body.code, sources, user_id=user.id, db=db)
     except github_import.GitHubImportError as exc:

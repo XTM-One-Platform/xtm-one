@@ -28,19 +28,28 @@ from __future__ import annotations
 
 
 def withhold_evaluation_tools(catalog: dict[str, list[dict]]) -> dict[str, list[dict]]:
-    """Drop the evaluation tools from the ``platform`` group while evaluation is off.
+    """Drop the evaluation tools from the ``platform`` group while evaluation is off,
+    and the GitHub conversion tools while the code interpreter is off.
 
     For what an endpoint offers; the registry itself keeps them. A member
     catalog keyed by the former ``agent_builder`` id is handled the same way.
     """
+    from app.core.security_options import security_option
     from app.services.builtin_tools.evaluations import EVALUATION_TOOL_NAMES
     from app.services.evaluation.availability import evaluation_enabled
+    from app.services.evaluation.github_dataset_tools import GITHUB_CONVERSION_TOOL_NAMES
 
-    if evaluation_enabled():
+    withheld: frozenset[str] = frozenset()
+    if not evaluation_enabled():
+        withheld = EVALUATION_TOOL_NAMES
+    elif security_option("disable_code_interpreter"):
+        # The GitHub conversion runs in the code interpreter's sandbox.
+        withheld = GITHUB_CONVERSION_TOOL_NAMES
+    if not withheld:
         return catalog
     for key in ("platform", "agent_builder"):
         if key in catalog:
-            catalog[key] = [d for d in catalog[key] if d["name"] not in EVALUATION_TOOL_NAMES]
+            catalog[key] = [d for d in catalog[key] if d["name"] not in withheld]
     return catalog
 
 
