@@ -1181,6 +1181,30 @@ def with_attempts(section: dict, takes: Sequence[tuple[str, Sequence[dict]]]) ->
 # ── The check ─────────────────────────────────────────────────────────────
 
 
+def mid_sentence_pauses(heard: Mapping[str, Sequence[Any]], narrations: Sequence[Narration]) -> list[Finding]:
+    """A failing ``mid_sentence_pause`` for each silence the voice made inside a sentence of its narration, past its
+    limit (``pause_check.heard_pauses``): *heard* are each narration's words with their times, the MP4's seconds
+    (#3503)."""
+    from app.services.video_studio import pause_check
+
+    findings: list[Finding] = []
+    for narration in narrations:
+        for pause in pause_check.heard_pauses(narration.scene_id, narration.text, heard.get(narration.scene_id, ())):
+            findings.append(
+                Finding(
+                    pause_check.KIND,
+                    pause.at,
+                    pause.at + pause.seconds,
+                    narration.scene_id,
+                    pause.message(f"heard at {clock(pause.at)}"),
+                    FAIL,
+                    pause.as_dict(),
+                    fix=pause_check.FIX,
+                )
+            )
+    return findings
+
+
 @dataclass
 class AudioCheck:
     status: str
@@ -1368,6 +1392,7 @@ async def check_audio(
             check.findings.extend(brand)
             every_word = sorted((w for words in kept.heard.values() for w in words), key=lambda w: (w.start, w.end))
             check.findings.extend(repeated_sentences(timed_tokens(every_word), narrations))
+            check.findings.extend(mid_sentence_pauses(kept.heard, narrations))
             facts: dict[str, Any] = {}
             if kept.hallucinated:
                 facts["hallucinated"] = {

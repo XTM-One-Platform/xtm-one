@@ -228,8 +228,9 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
 #: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390. 74: a recording scene showing the
 #: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
-#: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390.
-QUALITY_REPORT_VERSION = 75
+#: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390. 76: a recording
+#: scene's narration cues laying a silence inside a sentence, ``mid_sentence_pause``, blocking, issue #3503.
+QUALITY_REPORT_VERSION = 76
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -321,6 +322,7 @@ FindingKind = Literal[
     "stalled_scroll",
     "app_notice",
     "forbidden_content",
+    "mid_sentence_pause",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -2189,6 +2191,19 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     for sid, placed in facts.cued.items():
         for cue, words in zip([c for c in placed if c.overrun > 0], overrun_notes(sid, placed), strict=False):
             add(sid, "narration_sync", "dense", words.split(": ", 1)[1], data={"overrun": cue.as_dict()})
+    # A sentence split over cues on different steps, laid with silence in its middle: the voice stops mid-sentence
+    # while the picture moves on, refused before drawing (#3503).
+    from app.services.video_studio import pause_check
+
+    for sid, placed in facts.cued.items():
+        for pause in pause_check.planned_pauses(sid, placed):
+            add(
+                sid,
+                "mid_sentence_pause",
+                "dense",
+                pause.message("planned cue times", scene=False),
+                data=pause.as_dict(),
+            )
 
     from app.services.video_studio import music as music_tracks
 
