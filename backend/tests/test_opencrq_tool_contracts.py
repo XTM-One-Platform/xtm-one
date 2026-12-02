@@ -19,6 +19,7 @@ import contextlib
 import json
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -617,7 +618,7 @@ READS = {
         [_sent("crqIndicators.getRunHistory", {"riskScenarioId": SCENARIO})],
         ("crqIndicators.getRunHistory",),
         (
-            "CRQ run history (3):",
+            "CRQ run history (3 of 3, 3 in all):",
             "2026-10-14T13:52:51.431Z (id: " + CRQ_RUN + "): ALE mean 18,670,571, LEF mean 0.48",
             "2026-10-14T13:36:15.152Z (id: 01a13aa0-bd2f-7eba-8a92-e1996b46e1c4)",
         ),
@@ -2972,6 +2973,58 @@ async def test_a_whole_list_is_read_page_by_page_from_an_offset():
     assert "DCF-1001" in first and "Showing" not in first
     assert "DCF-1001" not in rest and "DCF-1002" in rest and rest.endswith("Showing 2-3 of 3.")
     assert past.endswith("offset 9 is past the end: 3 in total.")
+
+
+def _history(count: int) -> list[dict]:
+    """*count* runs, newest first as OpenCRQ answers them, one a minute back from 2026-12-02T06:00Z."""
+    return [
+        {
+            "id": f"run-{n:03d}",
+            "createdAt": (datetime(2026, 12, 2, 6, tzinfo=UTC) - timedelta(minutes=n))
+            .isoformat()
+            .replace("+00:00", ".000Z"),
+            "aleMean": 1000 + n,
+            "lefMean": 0.5,
+        }
+        for n in range(count)
+    ]
+
+
+async def test_the_run_history_pages_past_the_newest_twenty_runs():
+    answers = {"crqIndicators.getRunHistory": _history(473)}
+    with _recorded_trpc(opencrq_crq, answers) as calls:
+        default = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO)
+        tail = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, offset=440, limit=50)
+        past = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, offset=473)
+    assert {c["procedure"] for c in calls} >= {"crqIndicators.getRunHistory"}
+    assert default.startswith("CRQ run history (20 of 473, 473 in all):")
+    assert "(id: run-000)" in default and "(id: run-019)" in default and "(id: run-020)" not in default
+    assert default.endswith("... 453 more: call again with offset=20 for the next ones.")
+    assert tail.startswith("CRQ run history (33 of 473, 473 in all):")
+    assert "(id: run-440)" in tail and "(id: run-472)" in tail and "more:" not in tail
+    assert past == "offset 473 is past the end: 473 matching, 473 in all."
+
+
+async def test_the_run_history_keeps_the_runs_of_a_time_window_newest_first():
+    answers = {"crqIndicators.getRunHistory": _history(473)}
+    with _recorded_trpc(opencrq_crq, answers):
+        before = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, until="2026-12-02T05:00:00Z")
+        between = await _run(
+            "list_opencrq_crq_run_history",
+            risk_scenario_id=SCENARIO,
+            since="2026-12-02T05:50:00Z",
+            until="2026-12-02T05:55:00Z",
+        )
+        empty = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, since="2026-12-03")
+        refused = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, until="yesterday")
+    # 06:00 minus 60 minutes is run-060: it and every older run match, newest first.
+    assert before.startswith("CRQ run history (20 of 413, 473 in all):")
+    assert before.index("(id: run-060)") < before.index("(id: run-061)")
+    assert "(id: run-059)" not in before
+    assert between.startswith("CRQ run history (6 of 6, 473 in all):")
+    assert "(id: run-005)" in between and "(id: run-010)" in between and "(id: run-011)" not in between
+    assert empty == "No CRQ run of this risk scenario was created in the window (473 in all)."
+    assert refused.startswith("until must be an ISO 8601 date or date-time")
 
 
 async def test_a_scenario_without_loss_estimates_is_not_shown_zero_totals():
