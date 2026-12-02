@@ -471,6 +471,11 @@ def _title_end(tokens: dict, at: float, text: str) -> float:
     return at + tokens["title"]["duration"] + (_title_parts(tokens, text) - 1) * tokens["title"]["stagger"]
 
 
+#: Seconds a logo is left to settle after its reveal before the first word shows (three frames at 30 fps), as the
+#: compositor's ``CARD_LOGO_SETTLE``.
+LOGO_SETTLE = 0.1
+
+
 def _logo_seconds(tokens: dict) -> float:
     """How long a logo takes to come in: longer drawn by a mask."""
     return (0.9 if tokens["card"]["logo"] == "mask" else 0.6) * tokens["time"]
@@ -629,7 +634,7 @@ def _kinetic_title(scene: MotionScene, tokens: dict, frame: Frame, theme: dict, 
     # The logo first: the kicker and the title start once its reveal is complete.
     texts, title_end = _texts_block(scene, tokens, frame, x=x, anchor=anchor,
                                     top=(0.34 if branded else 0.32) if not scene.kicker else (0.31 if branded else 0.28),
-                                    title_size=132, lead=0.05 * t + _logo_seconds(tokens) if branded else None)
+                                    title_size=132, lead=0.05 * t + _logo_seconds(tokens) + LOGO_SETTLE if branded else None)
     out.extend(texts)
     if tokens["card"]["rule"] == "draw" and not center:
         out.append({"id": "rule", "kind": "shape", "shape": "line", "stroke": "gradient", "stroke_width": 4.0,
