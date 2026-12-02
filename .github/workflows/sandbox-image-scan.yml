@@ -7,9 +7,9 @@ on:
         description: >-
           Image to scan. Either a Docker-Hub-published reference
           (e.g. docker.io/xtmone/sandbox-python:0.9), pulled directly, or a local-only
-          image from backend/sandbox/sandbox-images.json with any tag (e.g.
-          sandbox-python-network:scan), which is built first since it has no
-          registry copy.
+          image from backend/sandbox/sandbox-images.json with any tag and no
+          slash (e.g. sandbox-python-network:scan), which is built first since
+          it has no registry copy. Any other reference with a slash is refused.
         required: true
         default: "sandbox-python:scan"
 
@@ -28,8 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Check the image reference
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          case "$IMAGE" in
+            docker.io/xtmone/*) ;;
+            */*)
+              echo "::error::$IMAGE is neither docker.io/xtmone/<image>:<tag> nor a local image name without a slash."
+              exit 1
+              ;;
+          esac
+
       - name: Build image (local-only tags)
-        if: ${{ !startsWith(inputs.image, 'docker.io/xtmone/') }}
+        if: ${{ !contains(inputs.image, '/') }}
         working-directory: backend/sandbox
         env:
           IMAGE: ${{ inputs.image }}
