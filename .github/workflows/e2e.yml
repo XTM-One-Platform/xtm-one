@@ -164,7 +164,7 @@ jobs:
             {"project": "core", "shard": "7/10"}, {"project": "core", "shard": "8/10"},
             {"project": "core", "shard": "9/10"}, {"project": "core", "shard": "10/10"},
             {"project": "a2a", "shard": "1/2"}, {"project": "a2a", "shard": "2/2"},
-            {"project": "evaluation", "shard": "1/1"}]
+            {"project": "evaluation", "shard": "1/1"}, {"project": "video-studio", "shard": "1/1"}]
         run: |
           if [ "$EVENT" = merge_group ]; then
             scope=(--base "$BASE_SHA")
@@ -344,7 +344,7 @@ jobs:
           # flag the flow library tab and the canvas are gone and those specs fail
           # on a "New flow" button that is not there. The flag-off shape is
           # asserted in backend/tests/test_flow_builder_feature_flag.py instead.
-          ENABLED_FEATURES: ${{ matrix.project == 'evaluation' && 'FLOW_BUILDER,EVALUATION' || 'FLOW_BUILDER' }}
+          ENABLED_FEATURES: ${{ matrix.project == 'evaluation' && 'FLOW_BUILDER,EVALUATION' || matrix.project == 'video-studio' && 'FLOW_BUILDER,VIDEO_STUDIO' || 'FLOW_BUILDER' }}
           PLATFORM_MODE: ${{ matrix.project == 'evaluation' && 'copilot' || 'xtm_one' }}
         run: |
           docker compose up -d --no-build \
