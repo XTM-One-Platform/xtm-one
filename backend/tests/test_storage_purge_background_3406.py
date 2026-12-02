@@ -81,7 +81,7 @@ def test_a_purge_is_a_durable_execution_one_at_a_time_with_progress(monkeypatch:
     redis, queued, audits = _world(monkeypatch)
     seen: list[dict[str, Any] | None] = []
 
-    async def purge(_db, *, older_than_days, dry_run, categories, limit, on_category=None, now=None):
+    async def purge(_db, *, older_than_days, dry_run, categories, limit, on_category=None, on_batch=None, now=None):
         report: dict[str, Any] = {"dry_run": dry_run, "categories": {}}
         for name in categories:
             tally = {"count": 1, "bytes": 10, "more": False}
@@ -159,6 +159,51 @@ def test_a_failed_or_dead_lettered_purge_is_written_failed_and_frees_the_slot(mo
     lost = asyncio.run(dead_lettered())
     assert lost["status"] == "failed" and lost["error"] == "deadline"
     assert "storage_purge:active" not in redis.data
+
+
+def test_a_run_cut_mid_category_keeps_the_batches_it_committed(monkeypatch: Any) -> None:
+    from app.services.orchestration_adapters.storage_purge import StoragePurgeAdapter
+
+    _redis, queued, _audits = _world(monkeypatch)
+
+    async def purge(*_a, on_category=None, on_batch=None, **_k):
+        await on_category("agent_check", {"count": 2, "bytes": 5})
+        # unused_shot committed one batch, then the store fails on the next.
+        await on_batch("unused_shot", {"count": 500, "bytes": 70})
+        raise RuntimeError("store refused")
+
+    monkeypatch.setattr(storage_purge, "purge", purge)
+    adapter = StoragePurgeAdapter()
+
+    async def scenario():
+        await storage_purge.start(
+            user_id="u", older_than_days=1, dry_run=False, categories=["agent_check", "unused_shot"], limit=5000
+        )
+        payload = queued[-1]["payload"]
+        await adapter.execute(SimpleNamespace(), SimpleNamespace(payload=payload))
+        return await storage_purge.read(payload["run_id"])
+
+    failed = asyncio.run(scenario())
+    assert failed["status"] == "failed"
+    assert failed["categories"]["agent_check"] == {"count": 2, "bytes": 5}
+    assert failed["categories"]["unused_shot"] == {"count": 500, "bytes": 70, "partial": True}
+
+
+def test_each_committed_batch_reports_its_tally() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    async def on_batch(name: str, tally: dict[str, Any]) -> None:
+        seen.append((name, dict(tally)))
+
+    batch = storage_purge._for_category(on_batch, "figure_still")
+    assert storage_purge._for_category(None, "figure_still") is None
+    assert batch is not None
+
+    async def report() -> None:
+        await batch({"count": 3})
+
+    asyncio.run(report())
+    assert seen == [("figure_still", {"count": 3})]
 
 
 def test_the_tool_starts_a_large_purge_and_reads_a_run(monkeypatch: Any) -> None:

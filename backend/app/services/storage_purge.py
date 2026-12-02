@@ -110,8 +110,16 @@ async def _sizes(db: AsyncSession, file_ids: Iterable[object]) -> tuple[int, int
     return files, size
 
 
-async def _agent_check(db: AsyncSession, before: datetime, *, dry_run: bool, limit: int) -> dict[str, Any]:
-    """Check files made before *before* that no live object names, oldest first, at most *limit*."""
+_OnBatch = Callable[[dict[str, Any]], Awaitable[None]] | None
+
+
+async def _agent_check(
+    db: AsyncSession, before: datetime, *, dry_run: bool, limit: int, on_batch: _OnBatch = None
+) -> dict[str, Any]:
+    """Check files made before *before* that no live object names, oldest first, at most *limit*.
+
+    *on_batch* is awaited with the tally so far after each committed batch.
+    """
     from app.llm.base import AGENT_CHECK_FILE_SOURCE
     from app.models.file_attachment import FileAttachment
     from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
@@ -141,6 +149,8 @@ async def _agent_check(db: AsyncSession, before: datetime, *, dry_run: bool, lim
         keys = await delete_file_attachment_rows(db, id=[row[0] for row in wanted], source=AGENT_CHECK_FILE_SOURCE)
         await db.commit()
         tally["objects_left"] += len(keys) - await purge_storage_objects(keys)
+        if on_batch is not None:
+            await on_batch(tally)
     if tally["count"] >= limit:
         tally["more"] = True
     return tally
@@ -167,9 +177,19 @@ def _media_files(row: Any) -> list[Any]:
 
 
 async def _unused_media(
-    db: AsyncSession, kind: str, before: datetime, *, now: datetime, dry_run: bool, limit: int
+    db: AsyncSession,
+    kind: str,
+    before: datetime,
+    *,
+    now: datetime,
+    dry_run: bool,
+    limit: int,
+    on_batch: _OnBatch = None,
 ) -> dict[str, Any]:
-    """The ready recordings (*kind* ``take``) or AI shots (``clip``) no video uses, not kept, unused since *before*."""
+    """The ready recordings (*kind* ``take``) or AI shots (``clip``) no video uses, not kept, unused since *before*.
+
+    *on_batch* is awaited with the tally once the expiry is committed, before the files go.
+    """
     from sqlalchemy import or_
 
     from app.models.video_studio import JOB_READY, VideoClip, VideoTake
@@ -221,13 +241,18 @@ async def _unused_media(
     if dry_run:
         return tally
     await db.commit()
+    if on_batch is not None:
+        await on_batch(tally)
     for start in range(0, len(files), BATCH):
         await assets.delete_files(files[start : start + BATCH])
     return tally
 
 
-async def _figure_stills(before: datetime, *, dry_run: bool, limit: int) -> dict[str, Any]:
-    """The editor's figure stills written before *before* (objects only; drawn again when a preview misses one)."""
+async def _figure_stills(before: datetime, *, dry_run: bool, limit: int, on_batch: _OnBatch = None) -> dict[str, Any]:
+    """The editor's figure stills written before *before* (objects only; drawn again when a preview misses one).
+
+    *on_batch* is awaited with the tally so far after every :data:`BATCH` deletions.
+    """
     from app.services.file_storage import file_storage
     from app.services.video_studio import figures
 
@@ -244,7 +269,21 @@ async def _figure_stills(before: datetime, *, dry_run: bool, limit: int) -> dict
         tally["count"] += 1
         if not dry_run:
             await file_storage.delete(name)
+            if on_batch is not None and tally["count"] % BATCH == 0:
+                await on_batch(tally)
     return tally
+
+
+def _for_category(on_batch: Callable[[str, dict[str, Any]], Awaitable[None]] | None, name: str) -> _OnBatch:
+    """*on_batch* bound to the category *name* (``None`` when there is none)."""
+    if on_batch is None:
+        return None
+    report = on_batch
+
+    async def batch(partial: dict[str, Any]) -> None:
+        await report(name, partial)
+
+    return batch
 
 
 async def purge(
@@ -256,12 +295,15 @@ async def purge(
     limit: int = DEFAULT_LIMIT,
     now: datetime | None = None,
     on_category: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+    on_batch: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Purge (or, *dry_run*, count) what each category holds older than *older_than_days*; the tally per category.
 
     Each category is at most *limit* items a call (``more`` says another call
     finds the rest). Commits each batch it deletes. *on_category* is awaited
-    with each category's tally as it ends (the progress of a background run).
+    with each category's tally as it ends (the progress of a background run);
+    *on_batch* with the partial tally of the category under way after each
+    committed batch, so a run cut mid-category still reports what it deleted.
     """
     moment = now or datetime.now(UTC)
     before = cutoff(older_than_days, now=moment)
@@ -274,14 +316,15 @@ async def purge(
         "categories": {},
     }
     for name in wanted:
+        batch = _for_category(on_batch, name)
         if name == "agent_check":
-            tally = await _agent_check(db, before, dry_run=dry_run, limit=most)
+            tally = await _agent_check(db, before, dry_run=dry_run, limit=most, on_batch=batch)
         elif name == "unused_recording":
-            tally = await _unused_media(db, "take", before, now=moment, dry_run=dry_run, limit=most)
+            tally = await _unused_media(db, "take", before, now=moment, dry_run=dry_run, limit=most, on_batch=batch)
         elif name == "unused_shot":
-            tally = await _unused_media(db, "clip", before, now=moment, dry_run=dry_run, limit=most)
+            tally = await _unused_media(db, "clip", before, now=moment, dry_run=dry_run, limit=most, on_batch=batch)
         else:
-            tally = await _figure_stills(before, dry_run=dry_run, limit=most)
+            tally = await _figure_stills(before, dry_run=dry_run, limit=most, on_batch=batch)
         report["categories"][name] = tally
         if on_category is not None:
             await on_category(name, tally)
@@ -403,9 +446,17 @@ async def run(payload: dict[str, Any]) -> bool:
         "categories": {},
     }
 
+    finished: list[str] = []
+
     async def progress(name: str, tally: dict[str, Any]) -> None:
         body["categories"][name] = tally
-        body["categories_pending"] = [c for c in wanted if c not in body["categories"]]
+        finished.append(name)
+        body["categories_pending"] = [c for c in wanted if c not in finished]
+        await _store(run_id, body)
+
+    async def partial(name: str, tally: dict[str, Any]) -> None:
+        # A category under way: what it already committed, kept if the run then fails or dies.
+        body["categories"][name] = {**tally, "partial": True}
         await _store(run_id, body)
 
     try:
@@ -417,6 +468,7 @@ async def run(payload: dict[str, Any]) -> bool:
                 categories=wanted,
                 limit=int(payload.get("limit") or DEFAULT_LIMIT),
                 on_category=progress,
+                on_batch=partial,
             )
             user_id = safe_uuid(str(payload.get("user_id") or ""))
             user = await db.get(User, user_id) if user_id is not None else None

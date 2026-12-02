@@ -46,11 +46,11 @@ def test_a_dry_run_counts_the_old_stills_and_deletes_none(monkeypatch):
 
 
 def test_purge_reports_per_category_and_the_totals(monkeypatch):
-    async def check(_db, before, *, dry_run, limit):
+    async def check(_db, before, *, dry_run, limit, on_batch=None):
         assert before == NOW - timedelta(days=2) and dry_run and limit == 100
         return {"count": 3, "bytes": 300, "kept_in_use": 1, "objects_left": 0, "more": False}
 
-    async def stills(_before, *, dry_run, limit):
+    async def stills(_before, *, dry_run, limit, on_batch=None):
         return {"count": 4, "bytes": None, "more": True}
 
     monkeypatch.setattr(storage_purge, "_agent_check", check)
