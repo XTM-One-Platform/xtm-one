@@ -17,6 +17,14 @@ When an administrator has turned custom tools on, a second tab, `Custom Tools`, 
 
 The `Platform` tool acts as the person the agent works for, and offers only what that person may do: a function only an administrator may run (cancelling runs, reading and starting evaluations) is not offered to anyone else, and every other change stays limited to the resources the person may manage.
 
+`Decision Model`, switched on per agent, gives the agent the `decide` tool: it asks the platform's decision model (see [Settings](../../administration/settings.md#decision-model)) closed questions about a text or a JSON object and gets probabilities back, in milliseconds and without generating text. Three kinds of question, several in one call:
+
+- `choice`: one of the `choices` you list, each with a description, for example the team a ticket goes to;
+- `score`: a level of the `levels` you list from lowest to highest, for example an urgency from `low` to `high`; the answer gives the expected level, which can fall between two levels, and the nearest one;
+- `predicate`: the probability that a statement about the input is true, for example "the customer asks for a refund".
+
+Each answer comes with its probabilities and a confidence. The agent uses it for narrow, repeated judgements inside its own work, and keeps its reasoning for the rest. A script or a client calls the same questions with an API key on `POST /api/v1/decision-model/decide`, with a body such as `{"state": "...", "questions": [{"name": "refund", "type": "predicate", "instructions": "The customer asks for a refund."}]}`.
+
 The General Assistant and the CTEM Assistant start with the same tools: Platform, Files, Presentations, Reports, Design, Web, Threat Intelligence and, for administrators, Platform Insights. Video Studio and the code interpreter are part of that set too, but both are off by default: Video Studio is an off-by-default feature (see [Feature flags](../../deployment/configuration.md#feature-flags)), and the code interpreter is off in XTM One until an administrator turns it on (see [Settings > Security options](../../deployment/configuration.md#settings-security-options)). An administrator can remove any of these tools in `Settings > General Assistant`.
 
 The `Computer Use (Runners)` tool reads, writes and lists files on an enrolled machine with `runner_read_file`, `runner_write_file` and `runner_list_dir`. Their former names `read_file`, `write_file` and `list_dir` are still accepted, so an agent or an allow list that names them keeps working.

@@ -149,6 +149,7 @@ ee:
   - backend/app/api/v1/custom_tool_sources.py
   - backend/app/api/v1/custom_tools.py
   - backend/app/api/v1/datasets.py
+  - backend/app/api/v1/decision_model.py
   - backend/app/api/v1/decisions.py
   - backend/app/api/v1/desktop_login.py
   - backend/app/api/v1/feedback_criteria.py

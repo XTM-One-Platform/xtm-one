@@ -22686,5 +22686,7 @@
   "Labelled object types: {types}": "Tipos de objeto etiquetados: {types}",
   "The label prefix is up to 32 letters, digits, _, ., : or -.": "El prefijo de la etiqueta tiene como máximo 32 letras, dígitos, _, ., : o -.",
   "Object type \"{type}\" is not valid: 1 to 64 lower-case letters, digits or -.": "El tipo de objeto \"{type}\" no es válido: de 1 a 64 letras minúsculas, dígitos o -.",
-  "Label at most {max} object types.": "Etiquete como máximo {max} tipos de objeto."
+  "Label at most {max} object types.": "Etiquete como máximo {max} tipos de objeto.",
+  "Ask the decision model closed questions: a choice, a score or a yes/no probability": "Hacer preguntas cerradas al modelo de decisión: una elección, una puntuación o una probabilidad de sí/no",
+  "Asks the platform's decision model (Settings > AI and models > Models) choice, score and predicate questions about a text or a JSON object, several in one call, and returns each answer with its probabilities and confidence, in milliseconds and without generating text. Use it for narrow, repeated judgements inside the agent's work: route an alert, rate its urgency, check a statement.": "Hace al modelo de decisión de la plataforma (Settings > AI and models > Models) preguntas de elección, de puntuación y de predicado sobre un texto o un objeto JSON, varias en una sola llamada, y devuelve cada respuesta con sus probabilidades y su confianza, en milisegundos y sin generar texto. Úsalo para juicios acotados y repetidos dentro del trabajo del agente: enrutar una alerta, valorar su urgencia, comprobar una afirmación."
 }
