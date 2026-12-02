@@ -310,6 +310,15 @@ class OrchestrationAdapter(ABC):
     #: of times (``orchestration_engine.MAX_SILENT_LOSSES_GIVEN_BACK``), counted apart (``infra_relaunches``).
     gives_back_silent_losses: bool = False
 
+    #: How long a stopping worker waits for an execution of this adapter still in flight to hand itself back
+    #: before the worker says it stopped (``orchestration_reconciler.stop_wait_seconds``).
+    #:
+    #: ``0`` (the default): the reconciler's own short wait (``LEASE_LOSS_STOP_WAIT_SECONDS``). Longer for work
+    #: whose hand-back stores its progress first (a Video Studio render closes and uploads its open segments): the
+    #: worker's last word makes it gone, and a worker that took the execution back before that upload landed
+    #: would resume without it. Never past the worker's termination grace.
+    stop_hand_back_seconds: float = 0.0
+
     @staticmethod
     def _configured_cancel_poll() -> float | None:
         """``settings.orchestration_cancel_poll_seconds`` as a poll cadence.
