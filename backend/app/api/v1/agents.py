@@ -997,6 +997,7 @@ async def create_agent(
         wf_count,
         can_manage=can_manage(user, agent),
         can_view_chats=can_view_agent_chats(user, agent),
+        can_transfer=can_transfer_ownership(user, agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -1352,6 +1353,7 @@ async def get_agent(
         chat_count,
         can_manage=manageable,
         can_view_chats=can_view_agent_chats(user, agent, user_group_ids),
+        can_transfer=can_transfer_ownership(user, agent),
         owner_name=owner_name,
         owner_email=owner_email,
         fleet=_fleet_ref((await home_fleets_of(db, [agent.id])).get(agent.id)),
@@ -3512,6 +3514,7 @@ async def transfer_agent_owner(
     new_owner_id: str,
     keep_access: bool,
     request: Request | None = None,
+    deferred_unlink: list[Agent] | None = None,
 ) -> bool:
     """Give *agent* to *new_owner_id*: the one agent transfer, shared with the fleet transfer.
 
@@ -3520,6 +3523,11 @@ async def transfer_agent_owner(
     with *keep_access*, the former owner keeps a ``config`` grant; whoever no
     longer reaches the agent stops naming it from their agents. The caller
     commits. ``False`` when the agent already belongs to *new_owner_id*.
+
+    A batch that moves several agents passes *deferred_unlink*: an agent whose
+    audience changed is appended there instead of being unlinked at once, and
+    the caller unlinks them once every agent of the batch has moved, so a
+    reference between two agents that move together is not lost.
     """
     if is_health_agent(agent):
         raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
@@ -3541,7 +3549,10 @@ async def transfer_agent_owner(
     await mirror_owner_onto_assignments(db, agent)
     await keep_former_owner_access(db, agent, former_owner_id, keep=keep_access)
     if agent_audience(agent) != audience_before:
-        await unlink_agent_from_lost_holders(db, agent)
+        if deferred_unlink is not None:
+            deferred_unlink.append(agent)
+        else:
+            await unlink_agent_from_lost_holders(db, agent)
     return True
 
 
@@ -3686,6 +3697,7 @@ async def duplicate_agent(
         wf_count,
         can_manage=can_manage(user, new_agent),
         can_view_chats=can_view_agent_chats(user, new_agent),
+        can_transfer=can_transfer_ownership(user, new_agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -4477,6 +4489,7 @@ async def import_agent_file(
             result.assignment_count,
             can_manage=can_manage(user, result.agent),
             can_view_chats=can_view_agent_chats(user, result.agent),
+            can_transfer=can_transfer_ownership(user, result.agent),
             owner_name=user.full_name,
             owner_email=user.email,
         ),
@@ -4521,6 +4534,7 @@ async def import_agent(
         result.assignment_count,
         can_manage=can_manage(user, result.agent),
         can_view_chats=can_view_agent_chats(user, result.agent),
+        can_transfer=can_transfer_ownership(user, result.agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -4577,6 +4591,7 @@ async def confirm_agent_import(
             result.assignment_count,
             can_manage=can_manage(user, result.agent),
             can_view_chats=can_view_agent_chats(user, result.agent),
+            can_transfer=can_transfer_ownership(user, result.agent),
             owner_name=user.full_name,
             owner_email=user.email,
         ),
@@ -4691,7 +4706,7 @@ def _to_response(
     *,
     can_manage: bool,
     can_view_chats: bool,
-    can_transfer: bool = False,
+    can_transfer: bool,
     owner_name: str | None = None,
     owner_email: str | None = None,
     fleet: AgentFleetRef | None = None,

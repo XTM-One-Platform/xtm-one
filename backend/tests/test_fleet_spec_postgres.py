@@ -9,6 +9,8 @@
   never edited.
 * **Refused:** an agent the caller cannot manage blocks the apply (nothing
   written) unless ``allow_partial``.
+* **Partial:** a partial apply over a live fleet leaves out the members it
+  cannot resolve and keeps them in the fleet, never removes them.
 * **Company-managed:** the export of a company-managed fleet applied back is
   refused whole, dry run included, never a plan that strips its members.
 """
@@ -219,3 +221,26 @@ async def test_the_export_of_a_company_managed_fleet_is_refused_whole() -> None:
         theirs = await _call(bob, "apply_fleet_spec", spec=exported)
         assert "company-managed" in theirs and "create" not in theirs, theirs
         assert (await _count(session, Fleet), await _count(session, FleetMember)) == (1, members)
+
+
+async def test_a_partial_apply_keeps_the_members_it_cannot_resolve() -> None:
+    async with _database() as session:
+        alice = await _user(session, "alice")
+        bob = await _user(session, "bob")
+        fleet_id, agents = await _office(session, alice)
+        spec = _spec_of(await _call(alice, "export_fleet_spec", fleet_id=fleet_id))
+        analyst = agents[3]
+        # Alice no longer manages the Analyst: its member is unresolved.
+        analyst.user_id = bob.id
+        await session.commit()
+
+        answer = await _call(alice, "apply_fleet_spec", spec=spec, dry_run=False, allow_partial=True)
+        assert answer.startswith("Applied.") and "Unresolved" in answer, answer
+        homes = (
+            await session.execute(
+                select(FleetMember.agent_id).where(
+                    FleetMember.fleet_id == uuid.UUID(fleet_id), FleetMember.role == "member"
+                )
+            )
+        ).scalars().all()
+        assert set(homes) == {a.id for a in agents}

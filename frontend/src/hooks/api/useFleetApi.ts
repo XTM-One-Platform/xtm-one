@@ -1750,6 +1750,8 @@ export function useTransferFleet(fleetId: string) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: KEY });
       qc.invalidateQueries({ queryKey: ["agents"] });
+      // Every member agent page: the agents that moved changed owner.
+      qc.invalidateQueries({ queryKey: ["agent"] });
       qc.invalidateQueries({ queryKey: ["assignments"] });
       qc.invalidateQueries({ queryKey: ["workspaces"] });
       syncFlowNodeCatalog(qc);

@@ -436,7 +436,7 @@ def test_to_response_round_trips_knowledge_base_permissions():
     agent.knowledge_base_ids = [kb_id]
     agent.knowledge_base_permissions = {kb_id: "write"}
 
-    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True)
+    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True, can_transfer=False)
 
     assert response.knowledge_base_ids == [kb_id]
     assert response.knowledge_base_permissions == {kb_id: "write"}
@@ -448,7 +448,7 @@ def test_to_response_normalizes_empty_kb_permissions_to_none():
     agent.knowledge_base_ids = [str(uuid.uuid4())]
     agent.knowledge_base_permissions = {}
 
-    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True)
+    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True, can_transfer=False)
 
     assert response.knowledge_base_permissions is None
 
@@ -467,7 +467,7 @@ def test_to_response_round_trips_the_pinned_provider_and_hitl():
     agent.human_in_the_loop_prompt = "Ask before sending"
     agent.tool_deny_list = ["send_email"]
 
-    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True)
+    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True, can_transfer=False)
 
     assert response.llm_provider_id == str(provider_id)
     assert response.llm_model == "claude-opus-5-5"
@@ -528,7 +528,7 @@ def test_to_response_uses_real_agent_model_default_permissions():
         updated_at=now,
     )
 
-    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True)
+    response = agents_api._to_response(agent, can_manage=True, can_view_chats=True, can_transfer=False)
 
     assert response.knowledge_base_permissions is None
 

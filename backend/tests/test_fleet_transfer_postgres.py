@@ -8,7 +8,13 @@
   on every agent that moved; a grant naming the new owner is dropped.
 * **Who:** a ``config`` grantee manages the fleet but may not give it away; a
   built-in fleet is refused.
-* **Agent:** the agent transfer alone, its assignments with it.
+* **Agent:** the agent transfer alone, its assignments with it; the agent page
+  (``GET /agents/{id}``) serves ``can_transfer`` to its owner and an
+  administrator, never to a ``config`` grantee.
+* **Together:** a handover between two members that move together survives a
+  transfer without kept access.
+* **Slug:** picking a fleet slug holds the owner's slug lock until commit, so
+  two fleets given to one owner at once never pick the same slug.
 """
 
 from __future__ import annotations
@@ -19,9 +25,10 @@ from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import app.models  # noqa: F401 - registers every table on Base.metadata
+from app.api.v1 import agents as agents_api
 from app.api.v1.agents import transfer_agent_owner
 from app.models.agent import Agent
 from app.models.assignment import Assignment
@@ -29,6 +36,7 @@ from app.models.fleet import Fleet
 from app.models.user import User
 from app.services.builtin_tools.fleets import build_fleet_tools
 from app.services.fleet_transfer import transfer_fleet
+from app.services.fleets import _fleet_slug_lock_key, unique_fleet_slug
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -252,3 +260,66 @@ async def test_an_agent_transfer_moves_its_assignments() -> None:
             session, actor=bob, agent=agent, new_owner_id=str(bob.id), keep_access=False
         )
         assert again is False
+
+
+async def test_a_handover_between_members_that_move_together_survives() -> None:
+    async with _database() as session:
+        alice = await _user(session, "alice")
+        bob = await _user(session, "bob")
+        # "Dev" moves before "Lead" (by name): Lead's handover to Dev must not be
+        # dropped while Lead still belongs to Alice.
+        dev = await _agent(session, alice, "Dev")
+        lead = await _agent(
+            session, alice, "Lead", handover_agent_ids=[str(dev.id)], handover_types={str(dev.id): "delegate"}
+        )
+        await session.commit()
+        fleet = await _fleet(session, alice, [lead, dev])
+
+        result = await transfer_fleet(
+            session, actor=alice, fleet=fleet, new_owner_id=str(bob.id), keep_access=False, include_agents=True
+        )
+        await session.commit()
+
+        assert sorted(result.agents_transferred) == ["Dev", "Lead"]
+        await session.refresh(lead)
+        assert lead.user_id == bob.id
+        assert lead.handover_agent_ids == [str(dev.id)]
+        assert lead.handover_types == {str(dev.id): "delegate"}
+
+
+async def test_the_agent_page_serves_can_transfer_to_its_owner_and_an_admin_only() -> None:
+    async with _database() as session:
+        alice = await _user(session, "alice")
+        carol = await _user(session, "carol")
+        admin = await _user(session, "admin")
+        admin.role = "admin"
+        agent = await _agent(
+            session, alice, "Lead", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "config"}
+        )
+        await session.commit()
+
+        async def served(user: User) -> bool:
+            response = await agents_api.get_agent(agent_id=str(agent.id), user=user, db=session)
+            assert response.can_manage is True
+            return response.can_transfer
+
+        assert await served(alice) is True
+        assert await served(admin) is True
+        assert await served(carol) is False
+
+
+async def test_picking_a_fleet_slug_holds_the_owners_slug_lock_until_commit() -> None:
+    async with scratch_database(
+        "fleetslug", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as db, db.sessions() as first, db.sessions() as second:
+        bob = await _user(first, "bob")
+        await first.commit()
+        key = _fleet_slug_lock_key(bob.id)
+        try_lock = text("SELECT pg_try_advisory_xact_lock(CAST(:key AS bigint))")
+
+        assert await unique_fleet_slug(first, bob.id, "Office") == "office"
+        # A second request picking a slug for Bob waits for the first to commit.
+        assert (await second.execute(try_lock, {"key": key})).scalar_one() is False
+        await first.commit()
+        assert (await second.execute(try_lock, {"key": key})).scalar_one() is True
+        await second.rollback()

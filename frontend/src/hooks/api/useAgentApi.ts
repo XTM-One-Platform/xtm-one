@@ -453,6 +453,8 @@ export function useTransferAgent(agentId: string) {
     onSettled: () => {
       syncFlowNodeCatalog(qc);
       qc.invalidateQueries({ queryKey: ["agents"] });
+      // The detail page: its owner, `can_manage` and `can_transfer` changed.
+      qc.invalidateQueries({ queryKey: ["agent", agentId] });
       qc.invalidateQueries({ queryKey: ["assignments"] });
     },
     meta: { suppressGlobalErrorToast: true },
