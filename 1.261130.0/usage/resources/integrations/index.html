@@ -2174,6 +2174,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#meragpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MeraGPT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lm-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4572,6 +4583,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#meragpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MeraGPT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lm-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5394,10 +5416,19 @@
 <li><code>Usage</code> - the organization's prepaid balance and standing, what it spent this month against its monthly spend limit (set, changed or removed here), the cost per day over 7, 30 or 90 days (in total, per project or per line item) and the requests and tokens per model.</li>
 <li><code>Projects</code> - each project with its cost over the last 30 days and its own monthly spend limit, and, for the project you pick, its API keys: create one (shown once, never stored by the platform) or revoke one.</li>
 <li><code>Policies</code> - the organization's policies and their state (draft, monitoring, enforcing, paused). They are written, tested and published in the Abliteration Console.</li>
-<li><code>Models</code> - the models the Project API key may use, with their price per million tokens and context window.</li>
+<li><code>Models</code> - the models the Project API key may use, with their price per million tokens and context window. An administrator uses it to feed the platform's <strong>Abliteration LLM provider</strong>, as with OpenRouter: offer the models you want, mark the default one, and create the provider - or link an Abliteration provider made in <code>Settings &gt; AI Models</code>. The provider runs on the <strong>Project API key</strong>, never the Admin API key (Abliteration refuses it for inference): it keeps a copy of it, replaced whenever the Project API key is replaced in the integration, and the context window of every newly offered model is taken from the catalog. Only a company-managed integration with a Project API key can feed the platform provider.</li>
 </ul>
 <p>Creating and revoking keys and changing spend limits is for the holder of the account: an administrator for a company-managed integration, its owner otherwise. Each change is recorded in the audit log.</p>
-<p>The integration also ships a ready-made <strong>dashboard</strong>: on its <code>Overview</code>, <code>Create in the Dashboard Studio</code> makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see <a href="../../custom-dashboards/#dashboards-shipped-with-an-integration">Custom dashboards</a>). Its read tools can also be given to an agent.</p>
+<p>The integration also ships a ready-made <strong>dashboard</strong>: on its <code>Overview</code>, <code>Create in the Dashboard Studio</code> makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see <a href="../../custom-dashboards/#dashboards-shipped-with-an-integration">Custom dashboards</a>). Its read tools can also be given to an agent. The integration's <code>Overview</code> says whether the platform runs on it, as for OpenRouter.</p>
+<h3 id="meragpt">MeraGPT</h3>
+<p>The MeraGPT integration connects a MeraGPT account - small models that each do one job: typed decisions (<code>decider-1</code>), field extraction (<code>extractor-1</code>), restyling (<code>restyler-1</code>) and search fan-out (<code>fanout-1</code>). It takes the account's <strong>API key</strong> (<code>mg-live-...</code>, created at meragpt.com/dashboard/keys and shown once). <code>Test connection</code> checks the key without spending any credit.</p>
+<p>For the people who manage the integration, it adds:</p>
+<ul>
+<li><code>Models</code> - the catalog: what each model does, whether it is a <strong>decision</strong> model (it answers typed questions with probabilities, on TypeSafe's System One API, and has no chat form) or a <strong>chat</strong> model (it answers OpenAI-compatible chat completions, reading the last user message as its input; it calls no tools), its context window, output cap and price per million tokens. An administrator uses it to feed the platform's <strong>MeraGPT LLM provider</strong>: offer the models you want, mark the default one, and create the provider - or link a MeraGPT provider made in <code>Settings &gt; AI Models</code>. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here. Only chat models are offered: a decision model has no chat form, so it is never a model the chat or an agent runs on. The provider serves it all the same: a flow's <code>Classify</code> node and the platform's Decision Model (see <a href="../../../administration/settings/">Settings</a>) find it through the provider. Only a company-managed integration can feed the platform provider.</li>
+<li><code>Requests</code> - look up a request the key made by the id MeraGPT answered with (its <code>id</code>, or the <code>X-Request-Id</code> header): its model, status, latency, input and output tokens, cost, and for a restyle which paragraphs were rewritten. Never the request's text.</li>
+</ul>
+<p>MeraGPT is prepaid and publishes no balance or usage API: the spend per day, model and key is read in its own dashboard (meragpt.com/dashboard).</p>
+<p>The integration ships a ready-made <strong>dashboard</strong> of its models and prices - available, decision and chat models, context windows, output caps, input and output prices, the full catalog - created from its <code>Overview</code> like Abliteration's (see <a href="../../custom-dashboards/#dashboards-shipped-with-an-integration">Custom dashboards</a>). Its read tools can also be given to an agent.</p>
 <h3 id="lm-studio">LM Studio</h3>
 <p>The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave <code>Route through relay</code> on <code>Direct</code>: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see <a href="../relays/">Relays</a>). It takes the <strong>server URL</strong> as the platform, or the relay, reaches it (for example <code>http://gpu-host:1234</code>, or <code>http://host.docker.internal:1234</code> for an LM Studio running on the machine that hosts the platform's containers; a <code>/v1</code> suffix is removed) and, only when <em>Require Authentication</em> is on in LM Studio's server settings, an <strong>API token</strong> (masked, never shown again). The integration is connected as soon as its server URL is set. <code>Test Connection</code> lists the server's models, on the integration's route.</p>
 <p>Its <code>Models</code> page is for the people who manage the integration:</p>
@@ -6074,7 +6105,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 00:16:25 UTC"><span class="timeago" datetime="2026-12-02T00:16:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 00:16:25 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 01:40:02 UTC"><span class="timeago" datetime="2026-12-02T01:40:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 01:40:02 UTC">2026-12-02</span>
   </span>
 
     
@@ -6102,6 +6133,11 @@
     
     <nav>
       
+        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
+          
+          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
+        </a>
+      
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
@@ -6110,11 +6146,6 @@
         <a href="https://github.com/antoinegaston" class="md-author" title="@antoinegaston">
           
           <img src="https://avatars.githubusercontent.com/u/104137175?v=4&amp;size=72" alt="antoinegaston">
-        </a>
-      
-        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
-          
-          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
         </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
