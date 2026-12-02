@@ -11483,6 +11483,7 @@
   "Narration spoken by another voice": "別の声で読まれたナレーション",
   "Narration heard wrong": "ナレーションの聞き取り誤り",
   "Sentence heard twice": "文が二度聞こえる",
+  "Pause inside a sentence": "文の途中の間",
   "Stutter": "音の繰り返し",
   "Not drawn while the video has a watermark: the watermark already shows the brand.": "動画に透かしがある間は表示されません。透かしがすでにブランドを示しています。",
   "Frozen picture": "静止した映像",
