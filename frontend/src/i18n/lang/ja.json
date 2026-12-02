@@ -499,7 +499,7 @@
   "Platform default ({model})": "プラットフォームのデフォルト（{model}）",
   "The provider's default model": "プロバイダーの既定のモデル",
   "Being spoken...": "音声を生成中...",
-  "Said {seconds} s after its step": "ステップの {seconds} 秒後に読み上げ",
+  "Said {seconds} s after its step: {text}": "ステップの {seconds} 秒後に読み上げ：{text}",
   "The voice-over failed: {reason}": "ナレーション音声の生成に失敗しました: {reason}",
   "No speech model is available to you.": "利用できる音声モデルがありません。",
   "Narration shown as captions only": "ナレーションは字幕のみで表示されます",

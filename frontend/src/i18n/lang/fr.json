@@ -499,7 +499,7 @@
   "Platform default ({model})": "Défaut de la plateforme ({model})",
   "The provider's default model": "Le modèle par défaut du fournisseur",
   "Being spoken...": "Voix en cours de génération...",
-  "Said {seconds} s after its step": "Dite {seconds} s après son étape",
+  "Said {seconds} s after its step: {text}": "Dite {seconds} s après son étape : {text}",
   "The voice-over failed: {reason}": "La voix off a échoué : {reason}",
   "No speech model is available to you.": "Aucun modèle vocal ne vous est disponible.",
   "Narration shown as captions only": "Narration affichée en sous-titres seulement",
