@@ -54,7 +54,8 @@ back do not.
 ## Trainer package (`apps/trainer`)
 
 - Image `TRAINER_IMAGE:<version>` (default `docker.io/xtmone/trainer`), the
-  version being `TRAINER_VERSION` or, empty, the platform's `APP_VERSION`; the
+  version being `TRAINER_VERSION`, else the release's trainer
+  (`TRAINER_RELEASE_VERSION`, below), else the platform's `APP_VERSION`; the
   image carries `org.opencontainers.image.version`. `TRAINER_IMAGE_DIGEST`, when
   set, pins the digest the runner must find after the pull.
 - Built by the release workflow (`XTM-One-Platform/release`) only when
@@ -64,11 +65,12 @@ back do not.
   DGX Spark and Grace Hopper from NVIDIA's NGC PyTorch image) and pushes it as
   `<version>` and `tree-<hash>`, the version being the run's `MAJOR.YYMMDD.SEQ`.
   It passes that version to the platform and worker images as the
-  `TRAINER_VERSION` build argument, baked in as their default: the expected
-  trainer changes only when the trainer does, so a deployment of `main` does not
-  make every runner reinstall it. Without that argument (a local build, a failed
-  trainer build), the platform expects its own `APP_VERSION`; a `TRAINER_VERSION`
-  set where the instance runs wins over the baked one.
+  `TRAINER_RELEASE_VERSION` build argument, baked into their environment: the
+  expected trainer changes only when the trainer does, so a deployment of `main`
+  does not make every runner reinstall it. It is not `TRAINER_VERSION`, which a
+  deployment may forward empty (`docker-compose.yml` does) and would erase; a
+  non-empty `TRAINER_VERSION` wins over it. Without it (a local build, a failed
+  trainer build), the platform expects its own `APP_VERSION`.
 - `apps/trainer/scripts/release-build.sh <version> [image]` builds and pushes the
   same image by hand, for a mirror; `trainer-ci.yml` runs its tests.
 - Commands: `xtm-one-trainer version`, `preflight` (CUDA, driver, GPUs, as
@@ -196,7 +198,7 @@ reports the jobs it was given.
 | Variable | Default | |
 |---|---|---|
 | `TRAINER_IMAGE` | `docker.io/xtmone/trainer` | image repository |
-| `TRAINER_VERSION` | the release's trainer, else `APP_VERSION` | expected trainer version |
+| `TRAINER_VERSION` | the release's trainer (`TRAINER_RELEASE_VERSION`, baked into the image), else `APP_VERSION` | expected trainer version |
 | `TRAINER_IMAGE_DIGEST` | — | pinned digest checked after the pull |
 | `TRAINER_MIN_VERSION` | expected version | runners below cannot start jobs |
 | `TRAINER_AUTO_UPDATE` | `true` | platform-wide auto-update switch |
