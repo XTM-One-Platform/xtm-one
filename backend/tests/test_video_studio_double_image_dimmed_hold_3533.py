@@ -88,3 +88,29 @@ def test_a_drawn_blend_of_two_take_frames_under_a_dim_stays_a_double_image(mix: 
     read = double_frames.read_blend(before, middle, after)
     assert read is not None and read.dim is not None and not read.dimmed
     assert read.excused_in_render is None and (read.double or read.one_sided)
+
+
+def test_a_held_fade_reads_dimmed_through_its_middle_frame_at_full_size() -> None:
+    assert double_frames.dimmed_through(_highlighted(0.25), _highlighted(0.5), _highlighted(0.75))
+
+
+@pytest.mark.parametrize("mix", [0.35, 0.5])
+def test_a_middle_frame_blending_a_page_step_is_not_excused_by_dimmed_neighbours(mix: float) -> None:
+    """Review of #3543: the full-size confirm reads the middle frame too, never the neighbours alone."""
+    before, after = _highlighted(0.25), _highlighted(0.75)
+    stepped = _highlighted(0.5, down=12.0)
+    middle = (1 - mix) * _highlighted(0.5) + mix * stepped
+    assert double_frames.dimmed(before, after)
+    assert not double_frames.dimmed_through(before, middle, after)
+
+
+def test_the_take_watch_never_excuses_a_dimmed_hold() -> None:
+    """Review of #3543: the render-rate take check (``double_take.judge``) keeps the dim excuse off."""
+    rng = np.random.default_rng(35333)
+    frames = [_encoded(_small(_highlighted(level)), rng, 0.5) for level in (0.0, 0.25, 0.5, 0.75, 1.0)]
+    render, take = double_frames.DoubleWatch(), double_frames.DoubleWatch(appearing=True, dimming=False)
+    for count, frame in enumerate(frames):
+        render.feed(frame, count, {"type": "recording", "id": "s"})
+        take.feed(frame, count, {"type": "recording", "id": "s"})
+    assert all(why != double_frames.DIMMED_HOLD for _, why in take.excused)
+    assert render.hits == [] or any(why == double_frames.DIMMED_HOLD for _, why in render.excused)

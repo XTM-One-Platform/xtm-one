@@ -361,9 +361,29 @@ def dims(explained: float, gain: float, left_out: float) -> bool:
 
 
 def dimmed(before: Any, after: Any) -> bool:
-    """Whether *after* is *before* under a dim layer fading (full-size frames, :func:`confirm`)."""
+    """Whether *after* is *before* under a dim layer fading (full-size frames)."""
     a, b = (np.asarray(x, dtype=np.float32) for x in (before, after))
     return a.shape == b.shape and dims(*_dim_fit(a, b))
+
+
+def _held_step(a: Any, b: Any) -> bool:
+    """Whether *b* is *a* under one gain and one lift, the dim's step between them at most :data:`DIM_GAIN_REACH`
+    (no minimum: one frame of a slow fade dims under a percent), or *a* shown again outside an overlay's pixels."""
+    explained, gain, left_out = _dim_fit(a, b)
+    if left_out >= OVERLAY_AREA or abs(gain - 1.0) > DIM_GAIN_REACH:
+        return False
+    return explained >= DIM_EXPLAINED or (explained == 0.0 and gain == 1.0)
+
+
+def dimmed_through(before: Any, middle: Any, after: Any) -> bool:
+    """Whether *before*, *middle* and *after* (full-size frames, :func:`confirm`) are one held picture under a dim
+    layer fading: the neighbours read as one dimmed picture (:func:`dimmed`) and the middle frame itself steps from
+    each by one gain and one lift, so a frame that blends a page step under the dim is never excused by its
+    neighbours alone (#3533 review)."""
+    a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, middle, after))
+    if not a.shape == f.shape == b.shape or not dims(*_dim_fit(a, b)):
+        return False
+    return _held_step(a, f) and _held_step(f, b)
 
 
 def _zoom_fit(a: Any, b: Any) -> tuple[float, float, float]:
@@ -458,6 +478,10 @@ class DoubleWatch:
     excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
+    #: Excuse a mix between neighbours that are one held picture under a dim layer (:data:`DIMMED_HOLD`): the render's
+    #: watch only. The render-rate take check (``double_take.judge``) turns it off, a take frame blended under a dim
+    #: stays judged as a double image (#3533 review).
+    dimming: bool = True
     #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
     #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
     _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
@@ -488,7 +512,10 @@ class DoubleWatch:
         read = read_blend(before, current, after)
         if read is None:
             return
-        if (why := read.excused_in_render) is not None:
+        why = read.excused_in_render
+        if why == DIMMED_HOLD and not self.dimming:
+            why = None
+        if why is not None:
             self.excused.append([middle, why])
             return
         if read.double:
@@ -598,7 +625,7 @@ async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: fl
         if box is not None and box < OVERLAY_BOX:
             why[middle] = OVERLAY_FADE
             continue
-        if dimmed(frames[0], frames[2]):
+        if dimmed_through(*frames):
             why[middle] = DIMMED_HOLD
             continue
         measured = sharpness(*frames)
