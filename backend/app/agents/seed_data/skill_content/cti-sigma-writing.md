@@ -162,7 +162,7 @@ Report testing honestly: "tested on Sentinel over 7 days, 0 false positives, fir
 - [ ] Level accurately reflects severity
 - [ ] Log source correctly specified
 - [ ] Detection logic tested against known-good and known-bad scenarios (or explicitly marked untested)
-- [ ] References link to source intelligence
+- [ ] References link to source intelligence. A link to a platform entity (OpenCTI, OpenAEV) is the `link` or `url` a tool returned for that entity in this run, copied verbatim; never build one from a base URL and an id, and an entity you did not read gets no link (name it in the description instead)
 - [ ] Description explains WHAT is detected and WHY it matters
 
 ## Output

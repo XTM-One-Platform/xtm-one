@@ -75,7 +75,7 @@ Only after user approval, issue ALL `spawn_background_task` calls in a **single 
 - The STIX indicator patterns to convert, each with the OpenCTI id of its indicator next to it
 - The target platform name
 - The expected item: `source_indicator_id` (that indicator id), `original_pattern`, `target_platform`, `converted_rule`, `rule_name`, `description`, `main_observable_type` (the observable type of the source indicator the rule matches on, e.g. `Domain-Name`; empty for a behavioural rule that keys on no observable)
-- Context (threat name, severity, description)
+- Context (threat name, severity, description). Every entity id you pass is the full id a tool returned (a UUID or a STIX id), never a shortened prefix; with it, the `link` that tool returned for the entity, so the converter copies the link instead of building one
 
 After spawning, poll with `check_task_status(task_ids)` passing all IDs comma-separated in ONE call. Repeat until all show completed.
 

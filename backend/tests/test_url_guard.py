@@ -568,3 +568,57 @@ def test_openaev_stats_counted():
     guard_urls(f"[x]({AEV}/admin/payloads/{UUID})", [AEV], stats_out=stats)
     assert stats.detected == 1
     assert stats.corrected == 1
+
+
+# ---------------------------------------------------------------------------
+# #3519: the id resolver takes a full id only; doubled hosts; JSON answers
+# ---------------------------------------------------------------------------
+
+
+def test_a_short_id_prefix_on_the_resolver_is_demoted():
+    out = guard_urls(f"[the malware]({BASE}/dashboard/id/8b3cbfca)", [BASE])
+    assert "/dashboard/id/8b3cbfca" not in out
+    assert out == f"[the malware]({BASE}/dashboard/search/the%20malware)"
+    raw = guard_urls(f"See {BASE}/dashboard/id/8b3cbfca.", [BASE])
+    assert raw == f"See `{BASE}/dashboard/id/8b3cbfca`."
+
+
+@pytest.mark.parametrize("entity_id", [UUID, UUID.upper(), f"malware--{UUID}", f"intrusion-set--{UUID}"])
+def test_a_full_id_or_stix_id_on_the_resolver_is_kept(entity_id):
+    text = f"[x]({BASE}/dashboard/id/{entity_id})"
+    assert guard_urls(text, [BASE]) == text
+
+
+def test_a_doubled_host_is_rebuilt_on_the_platform_base():
+    base = "https://ctem.octi.example"
+    text = f"[case](https://ctem.ctem.octi.example/dashboard/id/{UUID})"
+    assert guard_urls(text, [base]) == f"[case]({base}/dashboard/id/{UUID})"
+
+
+def test_a_sibling_subdomain_is_never_taken_for_the_platform():
+    text = f"[x](https://other.octi.example/dashboard/id/{UUID})"
+    assert guard_urls(text, ["https://octi.example"]) == text
+
+
+def test_a_structured_briefing_source_ref_is_repaired_or_dropped():
+    base = "https://ctem.octi.example"
+    payload = {
+        "key_findings": [
+            {"title": "a", "source_ref": {"label": "A", "url": f"https://ctem.ctem.octi.example/dashboard/id/{UUID}"}},
+            {"title": "b", "source_ref": {"label": "B", "url": f"{base}/dashboard/id/8b3cbfca"}},
+            {"title": "c", "source_ref": {"label": "C", "url": f"{base}/dashboard/id/malware--{UUID}"}},
+        ],
+        "summary": f"See {base}/dashboard/id/8b3cbfca for details.",
+    }
+    out = json.loads(url_guard.guard_json_urls(json.dumps(payload), [base]))
+    refs = [f["source_ref"] for f in out["key_findings"]]
+    assert refs[0] == {"label": "A", "url": f"{base}/dashboard/id/{UUID}"}
+    assert refs[1] == {"label": "B"}, "a dead link is dropped, the label stays"
+    assert refs[2] == {"label": "C", "url": f"{base}/dashboard/id/malware--{UUID}"}
+    assert out["summary"] == f"See `{base}/dashboard/id/8b3cbfca` for details."
+
+
+def test_a_structured_answer_with_valid_links_is_returned_as_written():
+    text = json.dumps({"source_ref": {"url": f"{BASE}/dashboard/id/{UUID}"}})
+    assert url_guard.guard_json_urls(text, [BASE]) is text
+    assert url_guard.guard_json_urls("not json /dashboard/id/x", [BASE]) == "not json /dashboard/id/x"

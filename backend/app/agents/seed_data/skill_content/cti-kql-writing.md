@@ -157,6 +157,7 @@ DeviceEvents
 - Add `project` to select only needed columns (reduces result size)
 - Test queries on small time windows first before expanding
 - Include comments explaining detection logic
+- A link to a platform entity (OpenCTI, OpenAEV) in a comment or the rule description is the `link` or `url` a tool returned for that entity in this run, copied verbatim; never build one from a base URL and an id, and an entity you did not read gets no link
 - Treat an empty result on a table that is not ingested as "untested", not as "no activity"
 
 ## Output

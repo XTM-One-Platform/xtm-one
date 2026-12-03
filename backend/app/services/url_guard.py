@@ -276,6 +276,14 @@ _UUID_RE = re.compile(
     re.IGNORECASE,
 )
 
+# What OpenCTI's ``/dashboard/id/`` resolver resolves: a full internal id (a
+# UUID) or a STIX id (``malware--<uuid>``). A short hex prefix of an id, or any
+# other shorthand, resolves to nothing, so it is never validated (#3519).
+_RESOLVABLE_ID_RE = re.compile(
+    rf"(?:[a-z][a-z0-9-]*--)?{_UUID_RE.pattern}",
+    re.IGNORECASE,
+)
+
 # Markdown link, raw absolute URL, or raw relative /dashboard path.
 # The markdown alternative is first so its URL is consumed whole and
 # never re-matched by the raw-URL alternatives. The relative
@@ -339,6 +347,9 @@ class _MatchedURL:
     route_path: str  # path relative to the platform base, starts /<prefix>
     suffix: str  # original "?query#fragment" (preserved on rewrites)
     prefix: str = "dashboard"  # root segment: "dashboard" (OpenCTI) | "admin" (OpenAEV)
+    # The URL's host is a subdomain of the platform host (a doubled label such
+    # as ``ctem.ctem.example``): the link is rebuilt on the platform base.
+    host_repaired: bool = False
 
     @property
     def supports_salvage(self) -> bool:
@@ -572,9 +583,18 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
     suffix = (f"?{parsed.query}" if parsed.query else "") + (
         f"#{parsed.fragment}" if parsed.fragment else ""
     )
-    for base_url, base_netloc, base_path in ctx.base_urls:
+    # Exact origins first: a subdomain repair only applies when no configured
+    # base names the URL's host itself (two platforms may share a parent domain).
+    exact = [b for b in ctx.base_urls if b[1] == netloc]
+    for base_url, base_netloc, base_path in exact or ctx.base_urls:
+        host_repaired = False
         if netloc != base_netloc:
-            continue
+            # The platform host with its first label written twice or more
+            # (``ctem.ctem.example`` for ``ctem.example``) is a mangled link,
+            # never another platform: it is rebuilt on the platform base below.
+            if not _is_doubled_host(netloc, base_netloc):
+                continue
+            host_repaired = True
         path = parsed.path or "/"
         if base_path:
             if path == base_path:
@@ -592,6 +612,7 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
                 route_path=route_path,
                 suffix=suffix,
                 prefix=matched_prefix,
+                host_repaired=host_repaired,
             )
         # Platform origin but not a guarded route under THIS base —
         # keep trying: another configured base on the same host may carry
@@ -600,6 +621,15 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
         # untouched.
         continue
     return None
+
+
+def _is_doubled_host(netloc: str, base_netloc: str) -> bool:
+    """True when *netloc* is *base_netloc* with its first label repeated."""
+    if not netloc.endswith("." + base_netloc):
+        return False
+    first = base_netloc.split(".", 1)[0]
+    extra = netloc[: -len(base_netloc) - 1].split(".")
+    return bool(first) and all(label == first for label in extra)
 
 
 def _route_prefix(path: str) -> str | None:
@@ -626,10 +656,9 @@ def _is_valid_route(route_path: str, ctx: _GuardContext, prefix: str) -> bool:
     if s1 not in routes:
         return False
     if s1 == "id":
-        # Universal resolver: requires a non-empty id payload. We accept
-        # any id shape (false negatives are safer than breaking a
-        # working resolver link for a non-UUID internal id).
-        return len(segments) >= 3
+        # Universal resolver: it resolves a full id (UUID) or a STIX id only.
+        # A short id prefix (``/dashboard/id/8b3cbfca``) is a dead link.
+        return len(segments) >= 3 and _RESOLVABLE_ID_RE.fullmatch(segments[2]) is not None
     if prefix == "admin" and s1 in OPENAEV_LIST_ONLY_SECTIONS:
         # A list screen with no detail route: only the bare section is valid.
         # Without this, the empty sub-set below would accept any trailing id
@@ -721,6 +750,19 @@ def _process_platform_url(
     )
 
     if _is_valid_route(matched.route_path, ctx, matched.prefix):
+        if matched.host_repaired:
+            new_url = matched.base_url + matched.route_path + matched.suffix
+            ctx.stats.corrected += 1
+            logger.info(
+                "url.corrected",
+                extra=ctx.log_extra(
+                    original_url=url,
+                    corrected_url=new_url,
+                    event="url.corrected",
+                    strategy="host_repair",
+                ),
+            )
+            return new_url
         ctx.stats.validated += 1
         logger.debug(
             "url.validated", extra=ctx.log_extra(url=url, event="url.validated")
@@ -839,6 +881,34 @@ def _guard_segment(text: str, ctx: _GuardContext) -> str:
     return _URL_TOKEN_RE.sub(lambda m: _replace_token(m, ctx), text)
 
 
+def _guard_context(
+    base_urls: list[str] | None,
+    *,
+    conversation_id: str | None,
+    run_id: str | None,
+) -> _GuardContext:
+    """The guard's context: the manifest and the parsed platform base URLs."""
+    routes, corrections = _load_manifest()
+    parsed_bases: list[tuple[str, str, str]] = []
+    for b in base_urls or []:
+        if not b:
+            continue
+        try:
+            p = urlparse(b)
+        except ValueError:
+            continue
+        if p.scheme not in ("http", "https") or not p.netloc:
+            continue
+        parsed_bases.append((b.rstrip("/"), p.netloc.lower(), (p.path or "").rstrip("/")))
+    return _GuardContext(
+        base_urls=parsed_bases,
+        routes=routes,
+        corrections=corrections,
+        conversation_id=conversation_id,
+        run_id=run_id,
+    )
+
+
 def guard_urls(
     text: str,
     base_urls: list[str] | None,
@@ -868,27 +938,7 @@ def guard_urls(
         return text  # fast bail-out — nothing guardable present (FR7)
 
     try:
-        routes, corrections = _load_manifest()
-        parsed_bases: list[tuple[str, str, str]] = []
-        for b in base_urls or []:
-            if not b:
-                continue
-            try:
-                p = urlparse(b)
-            except ValueError:
-                continue
-            if p.scheme not in ("http", "https") or not p.netloc:
-                continue
-            parsed_bases.append(
-                (b.rstrip("/"), p.netloc.lower(), (p.path or "").rstrip("/"))
-            )
-        ctx = _GuardContext(
-            base_urls=parsed_bases,
-            routes=routes,
-            corrections=corrections,
-            conversation_id=conversation_id,
-            run_id=run_id,
-        )
+        ctx = _guard_context(base_urls, conversation_id=conversation_id, run_id=run_id)
 
         # Skip code blocks / inline code: process only non-code slices.
         out: list[str] = []
@@ -908,6 +958,80 @@ def guard_urls(
     except Exception as exc:
         logger.warning(
             "url_guard: post-processing failed — returning original text: %s",
+            format_exception_message(exc),
+            exc_info=True,
+        )
+        return text
+
+
+def _guard_json_value(value: object, ctx: _GuardContext) -> tuple[object, bool]:
+    """*value* with its platform URLs guarded, and whether it is kept.
+
+    A string that is one platform URL is validated, corrected or, when it
+    cannot be salvaged, dropped (its key removed): a structured field such as
+    ``source_ref.url`` takes a link or nothing, never a search page or inline
+    code. Any other string is guarded like answer text.
+    """
+    if isinstance(value, dict):
+        out: dict[str, object] = {}
+        for key, item in value.items():
+            new, keep = _guard_json_value(item, ctx)
+            if keep:
+                out[key] = new
+        return out, True
+    if isinstance(value, list):
+        items = [_guard_json_value(item, ctx) for item in value]
+        return [new for new, keep in items if keep], True
+    if not isinstance(value, str) or not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
+        return value, True
+    stripped = value.strip()
+    if stripped and not any(ch.isspace() for ch in stripped):
+        matched = _match_platform_url(stripped, ctx)
+        if matched is not None:
+            new_url = _process_platform_url(stripped, matched, ctx)
+            return (new_url, True) if new_url is not None else (None, False)
+    return _guard_segment(value, ctx), True
+
+
+def guard_json_urls(
+    text: str,
+    base_urls: list[str] | None,
+    *,
+    conversation_id: str | None = None,
+    run_id: str | None = None,
+    stats_out: URLGuardStats | None = None,
+) -> str:
+    """Validate / auto-correct platform URLs inside a structured JSON answer.
+
+    The JSON twin of :func:`guard_urls` (#3519): every string value goes
+    through the same pipeline; a value that is a single platform URL the
+    guard cannot salvage loses its key. *text* is returned unchanged when it
+    is not JSON, carries no platform route, or nothing changed; otherwise it
+    is re-serialized the way the structured-output repair writes it.
+    Fail-open like :func:`guard_urls`.
+    """
+    if not settings.url_guard_enabled:
+        return text
+    if not text or not any(f"/{p}" in text for p in _PLATFORM_PREFIXES):
+        return text
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return text
+    try:
+        ctx = _guard_context(base_urls, conversation_id=conversation_id, run_id=run_id)
+        guarded, _keep = _guard_json_value(payload, ctx)
+        if stats_out is not None:
+            stats_out.detected = ctx.stats.detected
+            stats_out.validated = ctx.stats.validated
+            stats_out.corrected = ctx.stats.corrected
+            stats_out.removed = ctx.stats.removed
+        if guarded == payload:
+            return text
+        return json.dumps(guarded, indent=2, ensure_ascii=False)
+    except Exception as exc:
+        logger.warning(
+            "url_guard: JSON post-processing failed — returning original text: %s",
             format_exception_message(exc),
             exc_info=True,
         )
@@ -941,17 +1065,19 @@ async def finalize_platform_links(
     conversation_id: str | None = None,
     run_id: str | None = None,
     guard: bool = True,
+    json_payload: bool = False,
 ) -> str:
     """The platform links of an answer as a person is shown them.
 
     Links on the internal URL of a bound platform are moved onto its
     registered URL, then :func:`guard_urls` validates the ``/dashboard``
-    links. Both are the answer's URL post-processing, off with
+    links (:func:`guard_json_urls` for a structured JSON result,
+    *json_payload*). Both are the answer's URL post-processing, off with
     ``URL_GUARD_ENABLED=false``. *resolve_bases* costs a query, so it only
     runs for a text that carries a link at all. ``guard=False`` only moves
-    the links, for a text the guard never rewrote (a structured JSON result,
-    a failed run's summary).
+    the links, for a text the guard never rewrote (a failed run's summary).
     """
+    guard_text = guard_json_urls if json_payload else guard_urls
     if not text or not settings.url_guard_enabled:
         return text
     guard = guard and "/dashboard" in text
@@ -969,5 +1095,5 @@ async def finalize_platform_links(
             exc_info=True,
         )
     if guard:
-        text = guard_urls(text, bases.urls, conversation_id=conversation_id, run_id=run_id)
+        text = guard_text(text, bases.urls, conversation_id=conversation_id, run_id=run_id)
     return text

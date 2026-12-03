@@ -2293,12 +2293,14 @@ async def _shown_result_summary(
     bindings: dict | None,
     *,
     guard: bool,
+    json_payload: bool = False,
 ) -> str | None:
     """``run.result_summary`` as the Result card and the notifications show it.
 
     The links on a bound platform's internal URL are moved onto its
     registered URL and, with *guard*, the ``/dashboard`` links are
-    validated. *bindings* are the run's own, the ones its tools were
+    validated (inside the JSON values for a structured result,
+    *json_payload*). *bindings* are the run's own, the ones its tools were
     built from. Applied once, to the summary the run keeps.
     """
     if not run.result_summary:
@@ -2310,6 +2312,7 @@ async def _shown_result_summary(
         lambda: collect_platform_link_bases(db, bindings),
         run_id=str(run.id),
         guard=guard,
+        json_payload=json_payload,
     )
 
 
@@ -9420,12 +9423,14 @@ async def execute_assignment_run(
             # surface (Result card + notifications), and a link on a
             # platform's internal URL shown on its registered URL,
             # applied once to the summary the run keeps. A repaired JSON
-            # payload only has its links moved: the guard never rewrote it.
+            # payload is guarded value by value: a platform URL field the
+            # guard cannot salvage is dropped, never left dead (#3519).
             run.result_summary = await _shown_result_summary(
                 db,
                 run,
                 effective_bindings,
-                guard=_repaired_json is None,
+                guard=True,
+                json_payload=_repaired_json is not None,
             )
             # A JSON-output agent's degraded coverage goes in a ``_coverage``
             # key of its JSON object, where its readers look, instead of the
