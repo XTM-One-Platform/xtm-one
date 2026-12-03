@@ -52,6 +52,7 @@ from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.llm.attribution import config_metadata, provider_config_metadata
 from app.llm.base import (
+    USAGE_PARTS_KEY,
     BaseLLMProvider,
     ChatMessage,
     ChatResponse,
@@ -1551,7 +1552,8 @@ async def _proxy_via_provider_chat(
                 ),
             }
         ],
-        "usage": usage_dict
+        # The legs a failover kept apart are for our pricing, not the client.
+        "usage": {key: value for key, value in (usage_dict or {}).items() if key != USAGE_PARTS_KEY}
         or {
             "prompt_tokens": 0,
             "completion_tokens": 0,

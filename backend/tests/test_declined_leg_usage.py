@@ -8,16 +8,32 @@ outside the last leg. Traces, run budgets and cost accounting undercounted it.
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
 
-from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, ModelDeclinedError, StreamUsageSink
+from app.llm.base import (
+    USAGE_PARTS_KEY,
+    BaseLLMProvider,
+    ChatMessage,
+    ChatResponse,
+    ModelDeclinedError,
+    StreamUsageSink,
+    usage_of_legs,
+)
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
+from app.services import langfuse_tracing
+from app.services.tracing.cost_calculator import ModelPrice, price_usage
 from app.tools import agent_loop as al
+from app.tools.run_budget import RunBudget, count_usage_tokens
 
 _SONNET = "claude-sonnet-5-5"
 _PRIMARY_USAGE = {"input_tokens": 1_000, "output_tokens": 3, "cache_read_input_tokens": 400}
 _SECOND_USAGE = {"input_tokens": 900, "output_tokens": 5}
 _ANSWER_USAGE = {"input_tokens": 800, "output_tokens": 50, "cache_read_input_tokens": 100}
+_OPENAI_USAGE = {"prompt_tokens": 800, "completion_tokens": 50, "total_tokens": 850}
+_OPUS = "claude-opus-4-8"
 
 
 def _messages() -> list[ChatMessage]:
@@ -36,11 +52,13 @@ class _Provider(BaseLLMProvider):
         *,
         declines: dict[str, dict] | None = None,
         error: Exception | None = None,
+        answer_usage: dict | None = None,
     ) -> None:
         self.provider_name = name
         self.provider_config_id = None
         self.declines = declines or {}
         self.error = error
+        self.answer_usage = answer_usage or _ANSWER_USAGE
 
     def _answer(self, model: str | None) -> ChatResponse:
         if self.error is not None:
@@ -48,8 +66,8 @@ class _Provider(BaseLLMProvider):
         requested = model or self.default_model
         if requested in self.declines:
             raise ModelDeclinedError(model=requested, category="cyber", usage=dict(self.declines[requested]))
-        self.last_usage = dict(_ANSWER_USAGE)
-        return ChatResponse(content=f"answered by {requested}", model=requested, usage=dict(_ANSWER_USAGE))
+        self.last_usage = dict(self.answer_usage)
+        return ChatResponse(content=f"answered by {requested}", model=requested, usage=dict(self.answer_usage))
 
     async def chat(self, messages, model=None, **kwargs):
         return self._answer(model)
@@ -80,6 +98,11 @@ class _Provider(BaseLLMProvider):
 
     async def list_models(self):
         return []
+
+
+def _legs(*legs: tuple[str | None, dict]) -> dict:
+    """The flat sum with each leg kept apart, as the wrapper reports it."""
+    return usage_of_legs(list(legs))
 
 
 def _sum(*usages: dict) -> dict:
@@ -116,7 +139,12 @@ async def test_an_answer_after_declines_carries_their_usage(call):
     declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE}
     wrapper = FailoverLLMProvider(primary=_Provider(declines=declines), fallbacks=[])
 
-    assert await call(wrapper) == _sum(_PRIMARY_USAGE, _SECOND_USAGE, _ANSWER_USAGE)
+    usage = await call(wrapper)
+
+    assert usage == _legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE), (_OPUS, _ANSWER_USAGE))
+    assert {k: v for k, v in usage.items() if k != USAGE_PARTS_KEY} == _sum(
+        _PRIMARY_USAGE, _SECOND_USAGE, _ANSWER_USAGE
+    )
 
 
 @pytest.mark.parametrize("call", _PATHS)
@@ -131,7 +159,7 @@ async def test_an_answer_without_a_decline_keeps_its_own_usage(call):
 
 @pytest.mark.parametrize("call", _PATHS)
 async def test_an_exhausted_chain_carries_every_declined_legs_usage(call):
-    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, "claude-opus-4-8": _SECOND_USAGE}
+    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, _OPUS: _SECOND_USAGE}
     wrapper = FailoverLLMProvider(
         primary=_Provider(declines=declines),
         fallbacks=[_Provider("openai", error=RuntimeError("503"))],
@@ -140,7 +168,9 @@ async def test_an_exhausted_chain_carries_every_declined_legs_usage(call):
     with pytest.raises(AllProvidersFailedError) as caught:
         await call(wrapper)
 
-    assert caught.value.declined_usage == _sum(_PRIMARY_USAGE, _SECOND_USAGE, _SECOND_USAGE)
+    assert caught.value.declined_usage == _legs(
+        (_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE), (_OPUS, _SECOND_USAGE)
+    )
 
 
 def test_a_chain_without_a_decline_carries_no_usage():
@@ -165,20 +195,22 @@ def test_the_loop_charges_an_exhausted_chains_declined_legs():
         ModelDeclinedError(model="claude-sonnet-5", category="cyber", usage=dict(_SECOND_USAGE)),
     )
 
-    assert _abort(error, None) == [_sum(_PRIMARY_USAGE, _SECOND_USAGE)]
+    assert _abort(error, None) == [_legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE))]
 
 
 async def test_the_loop_charges_a_streamed_exhausted_chain_once():
     """Each streamed decline reported its usage to the sink and the wrapper
     kept it there: the sink holds every leg, the error's copy is not added."""
     sink = StreamUsageSink()
-    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, "claude-opus-4-8": _SECOND_USAGE}
+    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, _OPUS: _SECOND_USAGE}
     wrapper = FailoverLLMProvider(primary=_Provider(declines=declines), fallbacks=[])
 
     with pytest.raises(AllProvidersFailedError) as caught:
         await wrapper.chat_stream_with_tools(_messages(), model=_SONNET, usage_sink=sink)
 
-    assert _abort(caught.value, sink) == [_sum(_PRIMARY_USAGE, _SECOND_USAGE, _SECOND_USAGE)]
+    assert _abort(caught.value, sink) == [
+        _legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE), (_OPUS, _SECOND_USAGE))
+    ]
 
 
 async def test_a_streamed_answer_after_declines_is_charged_once_from_its_response():
@@ -189,7 +221,7 @@ async def test_a_streamed_answer_after_declines_is_charged_once_from_its_respons
     response = await wrapper.chat_stream_with_tools(_messages(), model=_SONNET, usage_sink=sink)
     sink.settle()
 
-    assert response.usage == _sum(_PRIMARY_USAGE, _ANSWER_USAGE)
+    assert response.usage == _legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _ANSWER_USAGE))
     assert _abort(RuntimeError("late"), sink) == []
 
 
@@ -201,7 +233,7 @@ def test_a_kept_attempt_survives_the_next_restart():
     sink.report(dict(_ANSWER_USAGE))
 
     assert sink.reported_usage == _ANSWER_USAGE  # the attempt in flight only
-    assert sink.take() == _sum(_PRIMARY_USAGE, _ANSWER_USAGE)
+    assert sink.take() == _legs((None, _PRIMARY_USAGE), (None, _ANSWER_USAGE))
     assert sink.take() == {}
 
 
@@ -232,7 +264,7 @@ async def test_the_proxy_reports_an_exhausted_chains_declined_usage(monkeypatch)
 
     monkeypatch.setattr(llm_proxy, "_end_langfuse_trace", lambda *_a, **_k: None)
     monkeypatch.setattr(llm_proxy, "_track_model_usage", _track)
-    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, "claude-opus-4-8": _SECOND_USAGE}
+    declines = {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, _OPUS: _SECOND_USAGE}
     wrapper = FailoverLLMProvider(primary=_Provider(declines=declines), fallbacks=[])
     body = SimpleNamespace(
         stream=False,
@@ -256,6 +288,7 @@ async def test_the_proxy_reports_an_exhausted_chains_declined_usage(monkeypatch)
     )
 
     assert response["choices"][0]["finish_reason"] == "content_filter"
+    # The client reads the flat sum; the legs kept apart are for our pricing.
     assert response["usage"] == _sum(_PRIMARY_USAGE, _SECOND_USAGE, _SECOND_USAGE)
 
 
@@ -268,20 +301,20 @@ def test_a_nested_chains_declined_usage_is_counted():
         ]
     )
 
-    assert outer.declined_usage == _sum(_SECOND_USAGE, _PRIMARY_USAGE)
+    assert outer.declined_usage == _legs((_SONNET, _SECOND_USAGE), (_SONNET, _PRIMARY_USAGE))
 
 
 @pytest.mark.parametrize(
     ("declines", "expected"),
     [
         pytest.param(
-            {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, "claude-opus-4-8": _SECOND_USAGE},
-            _sum(_PRIMARY_USAGE, _SECOND_USAGE, _SECOND_USAGE),
+            {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE, _OPUS: _SECOND_USAGE},
+            _legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE), (_OPUS, _SECOND_USAGE)),
             id="exhausted",
         ),
         pytest.param(
             {_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _SECOND_USAGE},
-            _sum(_PRIMARY_USAGE, _SECOND_USAGE, _ANSWER_USAGE),
+            _legs((_SONNET, _PRIMARY_USAGE), ("claude-sonnet-5", _SECOND_USAGE), (_OPUS, _ANSWER_USAGE)),
             id="answered",
         ),
     ],
@@ -317,3 +350,50 @@ async def test_the_proxy_stream_traces_every_declined_leg_once(monkeypatch, decl
     _ = [frame async for frame in response.body_iterator]
 
     assert [kw.get("usage") for kw in traced] == [expected]
+
+
+# ── Legs reporting in different conventions ────────────────────────────────
+
+_PRICE = ModelPrice(
+    provider="anthropic",
+    model_id=_SONNET,
+    model_pattern=None,
+    input_price_per_1m=Decimal("3"),
+    output_price_per_1m=Decimal("15"),
+    cache_read_price_per_1m=Decimal("0.30"),
+    cache_write_price_per_1m=Decimal("3.75"),
+    effective_from=date(2026, 1, 1),
+    is_custom=False,
+)
+
+
+def _cross_vendor_wrapper() -> FailoverLLMProvider:
+    """An Anthropic decline answered by an OpenAI-format fallback: ``input_tokens`` then ``prompt_tokens``."""
+    return FailoverLLMProvider(
+        primary=_Provider(declines={_SONNET: _PRIMARY_USAGE, "claude-sonnet-5": _PRIMARY_USAGE, _OPUS: _PRIMARY_USAGE}),
+        fallbacks=[_Provider("openai", answer_usage=_OPENAI_USAGE)],
+    )
+
+
+@pytest.mark.parametrize("call", _PATHS)
+async def test_a_cross_vendor_failover_counts_every_leg_in_its_own_convention(call):
+    usage = await call(_cross_vendor_wrapper())
+
+    legs = [part["usage"] for part in usage[USAGE_PARTS_KEY]]
+    assert legs == [_PRIMARY_USAGE] * 3 + [_OPENAI_USAGE]
+    assert count_usage_tokens(usage) == 3 * count_usage_tokens(_PRIMARY_USAGE) + count_usage_tokens(_OPENAI_USAGE)
+
+
+async def test_the_budget_prices_each_leg_of_a_cross_vendor_failover():
+    usage = await _chat(_cross_vendor_wrapper())
+    budget = RunBudget(max_total_tokens=1_000_000, price=_PRICE)
+
+    budget.record_llm_usage(usage)
+
+    expected = 3 * price_usage(_PRIMARY_USAGE, _PRICE).total_cost + price_usage(_OPENAI_USAGE, _PRICE).total_cost
+    assert budget.spent_cost_usd == expected > 0
+    assert budget.spent_tokens == count_usage_tokens(usage)
+
+
+def test_the_parts_key_is_the_one_traces_read():
+    assert USAGE_PARTS_KEY == langfuse_tracing.USAGE_PARTS_KEY

@@ -24,7 +24,7 @@ import json as _json
 import logging
 import random
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -2093,8 +2093,8 @@ class StreamUsageSink:
 
     def __init__(self) -> None:
         self._usage: dict = {}
-        # Abandoned attempts that were billed anyway; ``restart`` leaves them.
-        self._kept: dict = {}
+        # ``(model, usage)`` of abandoned attempts billed anyway; ``restart`` leaves them.
+        self._kept: list[tuple[str | None, dict]] = []
         self._settled = False
         self._served_model: str | None = None
         self._on_first_output: Callable[[], None] | None = None
@@ -2127,12 +2127,13 @@ class StreamUsageSink:
             self._usage = {}
             self._served_model = None
 
-    def keep(self, usage: dict | None) -> None:
-        """The attempt in flight ended billed but unanswered (a decline that
-        consumed *usage*, else what it reported): it stays with the call across
-        the next ``restart``."""
+    def keep(self, usage: dict | None, model: str | None = None) -> None:
+        """The attempt in flight ended billed but unanswered (*model*'s decline
+        that consumed *usage*, else what it reported): it stays with the call
+        across the next ``restart``."""
         if not self._settled:
-            self._kept = add_usage(self._kept, usage or self._usage)
+            if kept := usage or self._usage:
+                self._kept.append((model, dict(kept)))
             self._usage = {}
 
     def note_served_model(self, model: str | None) -> None:
@@ -2159,23 +2160,68 @@ class StreamUsageSink:
         """The call returned: its usage travels in its response."""
         self._settled = True
         self._usage = {}
-        self._kept = {}
+        self._kept = []
 
     def take(self) -> dict:
         """The aborted call's usage, kept attempts included, once; ``{}`` when nothing was reported."""
-        usage = add_usage(self._kept, self._usage) if self._kept else self._usage
+        usage = usage_of_legs([*self._kept, (self._served_model, self._usage)]) if self._kept else self._usage
         self.settle()
         return usage
 
 
+#: Where a usage served by several legs keeps each one apart, as
+#: ``[{"model": ..., "usage": {...}}]``: legs reporting in two conventions
+#: (``input_tokens``, ``prompt_tokens``) read back as one once summed flat.
+#: Readers price each part at its own model (``langfuse_tracing`` uses the same key).
+USAGE_PARTS_KEY = "usage_parts"
+
+
+def usage_of_legs(legs: Iterable[tuple[str | None, dict | None]]) -> dict:
+    """One usage over the legs that served it, ``(model, usage)`` each: the
+    flat sum, plus each leg apart (``USAGE_PARTS_KEY``) when there are several."""
+    flat: dict = {}
+    parts: list[dict] = []
+    for model, usage in legs:
+        for part_model, part_usage in _parts_of(usage, model):
+            flat = _add_flat(flat, part_usage)
+            parts.append({"model": part_model, "usage": part_usage})
+    if len(parts) > 1:
+        flat[USAGE_PARTS_KEY] = parts
+    return flat
+
+
 def add_usage(total: dict, usage: dict | None) -> dict:
     """*total* plus *usage* as a new dict: counts added, a ``*_tokens_details``
-    breakdown key by key, anything else the latest."""
+    breakdown key by key, anything else the latest; parts kept apart."""
+    if USAGE_PARTS_KEY in total or (usage and USAGE_PARTS_KEY in usage):
+        return usage_of_legs([(None, total), (None, usage)])
+    return _add_flat(total, usage)
+
+
+def usage_legs(usage: dict | None) -> list[dict]:
+    """Each leg's own usage: its parts (``USAGE_PARTS_KEY``), else *usage* itself."""
+    return [part for _, part in _parts_of(usage, None)]
+
+
+def _parts_of(usage: dict | None, model: str | None) -> list[tuple[str | None, dict]]:
+    if not usage:
+        return []
+    nested = usage.get(USAGE_PARTS_KEY)
+    if isinstance(nested, list) and nested:
+        return [
+            (part.get("model") or model, dict(part["usage"]))
+            for part in nested
+            if isinstance(part, dict) and isinstance(part.get("usage"), dict)
+        ]
+    return [(model, {key: value for key, value in usage.items() if key != USAGE_PARTS_KEY})]
+
+
+def _add_flat(total: dict, usage: dict | None) -> dict:
     merged = dict(total)
     for key, value in (usage or {}).items():
         before = merged.get(key)
         if isinstance(value, dict) and isinstance(before, dict):
-            merged[key] = add_usage(before, value)
+            merged[key] = _add_flat(before, value)
         elif _is_count(value) and _is_count(before):
             merged[key] = before + value
         else:

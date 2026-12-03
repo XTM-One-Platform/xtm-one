@@ -87,6 +87,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.llm.base import usage_legs
 from app.services.budget_policy import (
     LIMIT_SPECS as BUDGET_LIMIT_SPECS,
 )
@@ -271,9 +272,13 @@ def count_usage_tokens(usage: dict | None) -> int:
     budget and the loop's logging can never disagree about how much a run
     spent; ``input``/``output`` (the Langfuse-normalised shape) are consulted
     only when no raw provider key is present, so nothing is double counted.
+    A usage several legs served (a failover's declined legs) counts each leg
+    in its own convention.
     """
     if not usage:
         return 0
+    if len(legs := usage_legs(usage)) > 1:
+        return sum(count_usage_tokens(leg) for leg in legs)
 
     total = reported_total_tokens(usage)
     if total:
@@ -611,8 +616,13 @@ class RunBudget:
         Priced by ``cost_calculator.price_usage``, the rule the trace store
         prices with too: a reported total above what the input / output
         split prices is debited as well, never as $0 - see
-        :meth:`_note_unaccounted_tokens`.
+        :meth:`_note_unaccounted_tokens`. A usage several legs served is
+        priced leg by leg, each in its own convention.
         """
+        if usage and len(legs := usage_legs(usage)) > 1:
+            for leg in legs:
+                self.record_llm_usage(leg)
+            return
         tokens = count_usage_tokens(usage)
         if tokens:
             self._spent_tokens += tokens

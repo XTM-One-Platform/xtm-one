@@ -64,9 +64,9 @@ from app.llm.base import (
     ContextOverflowError,
     ModelDeclinedError,
     StreamUsageSink,
-    add_usage,
     gateway_error_envelope,
     provider_max_tools,
+    usage_of_legs,
     usage_sink_of,
 )
 from app.llm.bedrock_provider import BedrockProvider
@@ -553,21 +553,29 @@ class FailoverLeg:
         }
 
 
-def _declined_usage(failures: list[tuple[str, Exception]]) -> dict:
-    """What the declined legs of a failover consumed: a decline is billed."""
-    total: dict = {}
+def _declined_legs(failures: list[tuple[str, Exception]]) -> list[tuple[str | None, dict]]:
+    """``(model, usage)`` of each declined leg of a failover: a decline is billed."""
+    legs: list[tuple[str | None, dict]] = []
     for _, exc in failures:
         if isinstance(exc, ModelDeclinedError):
-            total = add_usage(total, exc.usage)
+            legs.append((exc.model, exc.usage))
         elif isinstance(exc, AllProvidersFailedError):  # a nested chain
-            total = add_usage(total, exc.declined_usage)
-    return total
+            legs.extend(exc.declined_legs)
+    return legs
+
+
+def _with_declined_legs(
+    failures: list[tuple[str, Exception]], model: str | None, usage: dict | None
+) -> dict | None:
+    """*usage* of the leg that answered, with the declined legs before it, each its own part."""
+    declined = _declined_legs(failures)
+    return usage_of_legs([*declined, (model, usage)]) if declined else usage
 
 
 def _keep_declined(usage_sink: StreamUsageSink | None, exc: Exception) -> None:
     """A declined leg was billed: its usage stays on the call's sink past the next attempt."""
     if usage_sink is not None and isinstance(exc, ModelDeclinedError):
-        usage_sink.keep(exc.usage)
+        usage_sink.keep(exc.usage, exc.model)
 
 
 class AllProvidersFailedError(Exception):
@@ -607,7 +615,8 @@ class AllProvidersFailedError(Exception):
             leg.kind == "declined" for leg in self.legs[:-1]
         )
         # A decline is billed: what every declined leg consumed.
-        self.declined_usage = _declined_usage(failures)
+        self.declined_legs = _declined_legs(failures)
+        self.declined_usage = usage_of_legs(self.declined_legs)
         # The turn carried files and every leg refused the request itself: what the refusal said.
         self.input_rejected = _chain_input_rejection(failures) if carried_files else None
         providers = ", ".join(name for name, _ in failures)
@@ -3134,9 +3143,9 @@ class FailoverLLMProvider(BaseLLMProvider):
                 self._fallback_served(fallback, served_model)
                 if index < declined:
                     self._route_declined(model, fallback_model)
-                if isinstance(result, ChatResponse) and (billed := _declined_usage(failures)):
+                if isinstance(result, ChatResponse):
                     # The answering model's response carries the whole call's usage.
-                    result.usage = add_usage(billed, result.usage)
+                    result.usage = _with_declined_legs(failures, result.model or served_model, result.usage) or {}
                 return result
             except Exception as fb_exc:
                 failures.append((fallback.provider_name, fb_exc))
@@ -3314,8 +3323,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     yield chunk
                 self.last_stop_reason = getattr(fallback, "last_stop_reason", None)
                 self.last_usage = getattr(fallback, "last_usage", None)
-                if billed := _declined_usage(failures):
-                    self.last_usage = add_usage(billed, self.last_usage)
+                self.last_usage = _with_declined_legs(failures, served_model, self.last_usage)
                 self.last_trace_metadata = getattr(fallback, "last_trace_metadata", None)
                 self.last_provider_extra = getattr(fallback, "last_provider_extra", None)
                 if not fallback_yielded:  # an empty answer is served too
