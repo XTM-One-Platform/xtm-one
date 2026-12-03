@@ -332,9 +332,15 @@ async def apply_recompute(
             counts["resolved" if plan.new_state == "resolved" else "reopened"] += 1
             if plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING):
                 case.resolution_kind = "fixed"
+            closing = plan.new_state == "resolved" and case.state in OPEN_STATES
             case.state = plan.new_state
             case.state_since = now
             _state_event(case, events, now)
+            if closing:
+                # A system close waits on nobody, as the loop's and a person's (#3560); a reopen cancels nothing.
+                await cancel_on_close(
+                    db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now
+                )
         # The source issues this read sees escalate the case, never relax it; a case of signals alone
         # keeps the severity of its decision record (ctem_case_loop.open_from_signal).
         still_open = [
@@ -434,6 +440,8 @@ async def remap_members(
             case.state = "resolved"
             case.state_since = now
             _state_event(case, events, now)
+            # Nothing is left to act on: its open items and timers end with it (#3560).
+            await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
             counts["resolved"] += 1
     await db.flush()
     return counts

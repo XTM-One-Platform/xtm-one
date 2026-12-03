@@ -1,0 +1,168 @@
+"""#3560: a case the issues recompute closes by itself waits on nobody.
+
+``apply_recompute`` resolving an open case (every asset on the fixed version,
+every issue fixed below the running versions, every member closed at source)
+and ``remap_members`` retiring every member of an open case cancel the case's
+open ``ctem:`` items (``needs_human`` cleared) and its armed timers through
+``ctem_cases_store.cancel_on_close``, as the loop's own closes do (#3337). An
+item a run holds stays with that run; a recompute that reopens a resolved case
+cancels nothing.
+"""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.services import ctem_case_delete, ctem_case_versions, roi_records
+from app.services import ctem_case_version_history as version_history
+from app.services import ctem_cases as rules
+from app.services import ctem_cases_store as store
+from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _assert_cancelled, _case, _item
+
+
+@pytest.fixture
+def work(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The case's open items and armed timer, served to ``cancel_case_work`` (no database)."""
+    found: dict[str, Any] = {"items": [], "timers": [], "counted": []}
+
+    def _bind(case: CtemCase) -> None:
+        found["items"] = [_item(f"ctem:scoping-not-relevant:{case.id}"), _item(f"ctem:f1:case:{case.id}")]
+        found["timers"] = [SimpleNamespace(correlation_key=f"ctem-loop-reminder:{case.id}", state="armed")]
+
+    async def _open_items(_db: Any, _case: Any) -> list[Any]:
+        return list(found["items"])
+
+    async def _armed_timers(_db: Any, _case: Any) -> list[Any]:
+        return list(found["timers"])
+
+    async def _record(_db: Any, **kwargs: Any) -> None:
+        found["counted"].append(kwargs["correlation_key"])
+
+    monkeypatch.setattr(ctem_case_delete, "_open_items", _open_items)
+    monkeypatch.setattr(ctem_case_delete, "_armed_timers", _armed_timers)
+    monkeypatch.setattr(roi_records, "record_work_item_units", _record)
+    found["bind"] = _bind
+    return found
+
+
+class _Db:
+    """The writes of the recompute and remap paths this test reads (no database)."""
+
+    def __init__(self) -> None:
+        self.added: list[Any] = []
+        self.deleted: list[Any] = []
+
+    def add(self, row: Any) -> None:
+        self.added.append(row)
+
+    async def delete(self, row: Any) -> None:
+        self.deleted.append(row)
+
+    async def flush(self) -> None:
+        return None
+
+
+def _scope(monkeypatch: pytest.MonkeyPatch, case: CtemCase, members: list[CtemCaseIssue]) -> None:
+    async def _cases(*_a: Any, **_k: Any) -> list[CtemCase]:
+        return [case]
+
+    async def _members(*_a: Any, **_k: Any) -> dict[Any, list[Any]]:
+        return {case.id: list(members)}
+
+    async def _events(*_a: Any, **_k: Any) -> dict[Any, list[Any]]:
+        return {}
+
+    async def _none(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(store, "_scope_cases", _cases)
+    monkeypatch.setattr(store, "_members", _members)
+    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(ctem_case_versions, "for_case", _none)
+    monkeypatch.setattr(version_history, "record", _none)
+
+
+async def _recompute(monkeypatch: pytest.MonkeyPatch, case: CtemCase, *, new_state: str, evidence: str) -> _Db:
+    """Run ``apply_recompute`` on one case whose plan moves it to *new_state*, every other step stubbed."""
+    db = _Db()
+    _scope(monkeypatch, case, [])
+    plan = SimpleNamespace(
+        case_id=str(case.id),
+        add_keys=[],
+        remediation=None,
+        add=[],
+        reopen=[],
+        resolve=[],
+        settled=[],
+        new_state=new_state,
+        reason=None,
+        evidence=evidence,
+    )
+    monkeypatch.setattr(rules, "plan_recompute", lambda *_a, **_k: [plan])
+    counts = await store.apply_recompute(
+        db,  # type: ignore[arg-type]
+        organization_id=case.organization_id,
+        vertical="cyber",
+        issues=[],
+        now=NOW,
+    )
+    assert counts["resolved" if new_state == "resolved" else "reopened"] == 1
+    return db
+
+
+@pytest.mark.parametrize("evidence", [rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING, rules.CLOSED_AT_SOURCE])
+async def test_a_recompute_resolve_cancels_the_case_work(
+    work: dict[str, Any], monkeypatch: pytest.MonkeyPatch, evidence: str
+) -> None:
+    case = _case(state="waiting_decision", remediation_kind="upgrade", fixed_version="2.4.1")
+    work["bind"](case)
+    await _recompute(monkeypatch, case, new_state="resolved", evidence=evidence)
+    assert case.state == "resolved"
+    _assert_cancelled(work, case, "resolved")
+
+
+async def test_a_recompute_resolve_keeps_an_item_a_run_holds(
+    work: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case(state="waiting_decision", remediation_kind="upgrade", fixed_version="2.4.1")
+    work["bind"](case)
+    held = _item(f"ctem:remediation:{case.id}", status="in_progress", run=uuid.uuid4())
+    work["items"].append(held)
+    await _recompute(monkeypatch, case, new_state="resolved", evidence=rules.FIXED_IN_INVENTORY)
+    assert held.status == "in_progress" and held.needs_human is True
+    assert [i.status for i in work["items"][:2]] == ["cancelled", "cancelled"]
+
+
+async def test_a_recompute_reopen_cancels_nothing(work: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _case(state="resolved", remediation_kind="upgrade", fixed_version="2.4.1")
+    work["bind"](case)
+    await _recompute(monkeypatch, case, new_state="new", evidence="reopened at source")
+    assert case.state == "new"
+    assert {i.status for i in work["items"]} == {"blocked"}
+    assert [t.state for t in work["timers"]] == ["armed"]
+
+
+async def test_remap_retiring_every_member_cancels_the_case_work(
+    work: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case(state="waiting_decision")
+    work["bind"](case)
+    member = CtemCaseIssue(case_id=case.id, source="github", external_id="42", open=True)
+    _scope(monkeypatch, case, [member])
+    db = _Db()
+    counts = await store.remap_members(
+        db,  # type: ignore[arg-type]
+        organization_id=case.organization_id,
+        vertical="cyber",
+        remap={"github:42": None},
+        retired_line="the source retired this alert",
+        now=NOW,
+    )
+    assert counts["retired"] == 1 and counts["resolved"] == 1
+    assert case.state == "resolved" and db.deleted == [member]
+    _assert_cancelled(work, case, "resolved")
