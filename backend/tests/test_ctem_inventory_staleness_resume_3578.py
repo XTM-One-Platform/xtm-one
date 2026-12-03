@@ -6,7 +6,8 @@
   the next cycle resumes from it and completes; every finding is recorded exactly once and the kept
   outcome's ``evaluated`` is the total;
 * a completed run keeps the 24 h slot and clears the cursor;
-* without a deadline (the purge resync) the evaluation runs whole from the first record.
+* without a deadline (the purge resync) the evaluation runs whole from the first record;
+* a cursor kept under another threshold or other failed syncs is dropped: the run starts again.
 """
 
 from __future__ import annotations
@@ -180,6 +181,27 @@ async def test_the_purge_resync_evaluates_whole_from_the_first_record(world: Sim
     out = await staleness.scheduled_pass(_Db())  # type: ignore[arg-type]
     assert out is not None and out["complete"] is True and out["evaluated"] == len(world.records)
     assert len(world.recorded) == len(world.records)
+    assert staleness._CURSOR_KEY not in world.redis.store
+
+
+async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_record(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _Db()
+    first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
+    assert first is not None and first["complete"] is False
+    cursor = json.loads(world.redis.store[staleness._CURSOR_KEY])
+    assert cursor["inputs"] == {"stale_after_days": 14, "failed_syncs": []}
+
+    async def _profile(_db: Any, _org: Any) -> Any:
+        return None, SimpleNamespace(attack_surface=SimpleNamespace(stale_after_days=7))
+
+    monkeypatch.setattr(organization_context, "current_profile", _profile)
+    second = await staleness.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
+    # The threshold changed since the cut: the run does not mix inputs, it evaluates whole again.
+    assert second is not None and second["complete"] is True and second["resumed"] == 0
+    assert second["stale_after_days"] == 7
+    assert second["evaluated"] == len(world.records) == second["unseen"]
     assert staleness._CURSOR_KEY not in world.redis.store
 
 

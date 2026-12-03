@@ -159,9 +159,19 @@ def _resumed_from(resume: Any, organization_id: uuid.UUID) -> dict[str, Any] | N
             "counts": counts,
             "recorded": int(resume.get("recorded", 0)),
             "resumed": int(resume.get("resumed", 0)),
+            "inputs": resume.get("inputs"),
         }
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def _inputs(stale_days: int, syncs: list[Any]) -> dict[str, Any]:
+    """The evaluation inputs a cursor is valid for: the threshold and the failed syncs.
+
+    A cut run resumes only when they are unchanged; otherwise the records already handled
+    would have been judged on other inputs than the rest, so the evaluation starts again.
+    """
+    return {"stale_after_days": stale_days, "failed_syncs": sorted(str(s.id) for s in syncs if _failed(s))}
 
 
 async def evaluate(
@@ -196,11 +206,16 @@ async def evaluate(
             "skipped": "excluded",
             "complete": True,
         }
+    syncs = await _read_syncs(db)
+    inputs = _inputs(stale_days, syncs)
+    if started and started["inputs"] != inputs:
+        # The threshold or the failed syncs changed since the cut: restart from the first record.
+        started = None
+        at = now or datetime.now(UTC)
     counts: dict[str, int] = dict(started["counts"]) if started else dict.fromkeys(_COUNT_KEYS, 0)
     recorded: int = started["recorded"] if started else 0
     after: uuid.UUID | None = started["after"] if started else None
     resumed: int = started["resumed"] + 1 if started else 0
-    syncs = await _read_syncs(db)
     complete = False
     while True:
         if counts["evaluated"] >= MAX_RECORDS:
@@ -259,6 +274,7 @@ async def evaluate(
                     "counts": counts,
                     "recorded": recorded,
                     "resumed": resumed,
+                    "inputs": inputs,
                 }
             )
             if start + BATCH_SIZE < len(page) and _past(deadline):
