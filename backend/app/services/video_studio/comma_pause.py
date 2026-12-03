@@ -136,6 +136,14 @@ def planned_cuts(samples: np.ndarray, rate: int, text: str | None, words: Sequen
     return out
 
 
+def _moved(at: float, cuts: Sequence[PlannedCut], rate: int) -> float:
+    """Time *at* (seconds) in the take once *cuts* are removed: only the part of each cut before *at* comes off, so a
+    time the speech-to-text placed inside a removed span lands on the cut point, never before it."""
+    point = at * rate
+    removed = sum(min(cut.end, point) - cut.begin for cut in cuts if cut.begin < point)
+    return at - removed / rate
+
+
 def tighten(path: str, text: str | None, words: Sequence[Any], out_path: str) -> Tightened | None:
     """The take at *path* with each long silence after a comma brought back to :data:`KEEP_SECONDS`, written to
     *out_path* (32-bit float WAV at the take's rate) with *words* (heard in it, seconds) moved with it; ``None`` when
@@ -161,8 +169,7 @@ def tighten(path: str, text: str | None, words: Sequence[Any], out_path: str) ->
     moved: list[tuple[str, float, float]] = []
     for word in words:
         token, start, stop = _timed(word)
-        shift = sum((cut.end - cut.begin) / rate for cut in cuts if cut.begin / rate < start)
-        moved.append((token, start - shift, stop - shift))
+        moved.append((token, _moved(start, cuts, rate), _moved(stop, cuts, rate)))
     made = tuple(
         Cut(
             cut.gap.before,

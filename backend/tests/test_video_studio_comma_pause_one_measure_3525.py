@@ -126,3 +126,19 @@ def test_a_long_real_silence_is_kept_to_the_beat_whatever_the_word_times_say(tmp
         narration = audio_qc.Narration("c", TEXT, 0.0, len(paced) / RATE)
         # The laid copy, heard with the moved words, passes the check on the same measure.
         assert audio_qc.mid_sentence_pauses({"c": list(tightened.words)}, [narration], voiced) == []
+
+
+def test_a_word_heard_inside_the_cut_lands_on_the_cut_point_not_before_the_previous_word(tmp_path: Path) -> None:
+    said = _said({0: 0.92})
+    heard = [(w, a, b) for w, (a, b) in zip(WORDS, said, strict=True)]
+    # "indicators" heard 0.3 s early, inside the silence the waveform measures (and the cut removes).
+    heard[1] = (heard[1][0], said[1][0] - 0.3, said[1][1])
+    tightened = comma_pause.tighten(_wav(tmp_path, _voice(said)), TEXT, heard, str(tmp_path / "paced.wav"))
+    assert tightened is not None
+    [cut] = comma_pause.planned_cuts(_voice(said), RATE, TEXT, heard)
+    assert cut.begin / RATE < heard[1][1] < cut.end / RATE
+    moved = tightened.words
+    assert abs(moved[1][1] - cut.begin / RATE) <= 1e-6
+    assert moved[1][1] >= moved[0][2]
+    # The word after the cut still moves by the whole cut.
+    assert abs((heard[2][1] - moved[2][1]) - (cut.end - cut.begin) / RATE) <= 1e-6
