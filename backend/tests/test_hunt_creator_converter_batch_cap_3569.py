@@ -41,16 +41,22 @@ def test_the_hunt_creator_spawns_in_waves_within_the_per_run_task_limit():
     assert "Fire ALL tasks at once" not in persona
 
 
-def test_a_spawn_refused_by_the_per_run_limit_is_retried_never_dropped():
+def test_a_spawn_refused_by_the_per_run_limit_is_retried_bounded_never_dropped():
     persona = _read("agent_persona", "opencti-threat-hunt-creator.md")
     handover = (Path(__file__).resolve().parents[1] / "app" / "services" / "builtin_tools" / "handover.py").read_text(
         encoding="utf-8"
     )
     # The persona quotes the cap refusal the tool really returns.
     assert '"Cannot spawn task: this run already has' in handover
-    assert 'A spawn refused by the limit ("Cannot spawn task") returns no task ID' in persona
-    assert "a refused batch is never dropped" in persona
-    assert "a spawn refused by the limit keeps its batch and is retried" in persona
+    assert 'a spawn may be refused ("Cannot spawn task", no task ID)' in persona
+    # A completed task may still hold its slot: the retry waits, it never
+    # re-polls check_task_status as a capacity signal, and it is bounded.
+    assert 'pause with `wait(duration="30s")`' in persona
+    assert "never re-poll `check_task_status` as a capacity signal" in persona
+    assert "at most 3 retries per batch" in persona
+    assert "never dropped silently" in persona
+    assert '"not converted: per-run task limit"' in persona
+    assert "a spawn refused by the limit keeps its batch and is retried after" in persona
 
 
 def test_the_converter_bounds_its_hunting_queries_and_skips_unresolved_tables():
