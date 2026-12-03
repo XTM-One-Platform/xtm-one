@@ -90,6 +90,13 @@ run's `run.failed` (`cancelled` true) carries `completed_calls` with `partial`
 true when at least one call completed. Nothing is delivered: the row stays
 `cancelled` with its delivery suppressed; `get_task_result` and
 `get_full_task_result` return the partial output under the cancel's reason.
+A task a worker already ran whose parent ended (`task_had_started`:
+`started_at`, a resume or a hand-back) is cancelled with "ended while it was
+running and its worker was lost" and the tool calls its earlier attempts
+completed, never "before it ran" (#3574): its ledger is kept (flagged
+`partial` by `_flag_partial_work`, no empty no-turn ledger), its row says
+`partial` and `completed_calls`, and its run's `run.failed` carries `partial`
+true and the real `completed_calls` (`trigger_context['cancelled_after_work']`).
 "Ended" is any terminal status
 (`parent_gone_for_task`): a `completed` parent counts too, unless a
 conversation collects the task through its parent wake. A delegated run with

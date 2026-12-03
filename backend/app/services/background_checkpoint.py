@@ -426,6 +426,30 @@ async def load_task_replay(
     )
 
 
+async def stored_completed_calls(task_id: Any) -> int:
+    """The cumulative tool calls the checkpoint of *task_id* records, without replaying it; 0 when none.
+
+    For a caller that ends a started task without running it again (#3574): it needs the count, never
+    the rounds. An unreadable or absent checkpoint reads 0.
+    """
+    try:
+        client = await _redis()
+        raw = await client.get(checkpoint_key(task_id))
+        stored = json.loads(raw) if raw else None
+    except Exception as exc:
+        logger.debug(
+            "Could not read the checkpoint count of background task %s: %s", task_id, format_exception_message(exc)
+        )
+        return 0
+    found = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
+    return found or 0
+
+
+def recorded_completed_calls(metadata: dict[str, Any] | None) -> int:
+    """The most tool calls a task's recorded resumes say it had completed; 0 when none (#3574)."""
+    return max((_calls(resume) for resume in resumes_of(metadata)), default=0)
+
+
 @dataclass(frozen=True)
 class CheckpointedPartial:
     """What a task's checkpoint holds of its work so far, read at its cancel (#3568)."""
