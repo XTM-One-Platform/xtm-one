@@ -65,12 +65,15 @@ A change is `{op, target, value?}`; `op` comes from a closed catalog, never a fr
 |---|---|---|---|---|
 | `set` | `temperature`, `reasoning_effort`, `max_iterations` | a value the agent form accepts | the config key (exists) | 1 |
 | `set` | `persona`, `guardrails` | a text, at most the agent form's limit | `persona`, `guardrails` (exist) | 1 |
+| `set` | `skill:<id>` | a text, at most the skill form's limit | `skill_substitutes` (exists): the skill keeps its name and description, its content is the text | 1 |
 | `pin` | `persona`, `prompt:<id>`, `skill:<id>` | a stored version number | `persona`, `prompt_fragment`, `skill_versions` (exist) | 1 |
 | `remove` | `prompt:<id>`, `skill:<id>`, `prompts`, `skills` | | `prompt_fragment` rebuilt without it, `skill_ids_removed` (exist) | 1 |
-| `placebo` | `persona`, `prompts`, `skills`, `skill:<id>` | | the placebo builder's text (`placebo_runs.py`) | 3 |
-| `remove` | `builtin_tool:<id>`, `custom_tool:<id>`, `mcp_server:<id>`, `knowledge_base:<id>`, `integration:<provider>`, `handover:<agent id>` | | one new key per kind, read where the turn assembles that kind (section 6.3) | 2 |
+| `remove` | `builtin_tool:<id>`, `custom_tool:<id>`, `mcp_server:<id>`, `knowledge_base:<id>`, `integration:<provider>`, `handover:<agent id>` | | one new key per kind, read where the turn assembles that kind (section 6.3) | 3 |
+| `placebo` | `persona`, `prompts`, `skills`, `skill:<id>` | | the placebo builder's text (`placebo_runs.py`) | 4 |
 
-A target must be one the agent has when the variant is saved **and** when its run starts; a run whose target is gone fails with the reason, as a run whose snapshot is missing does. `remove` on a tool group the turn always adds (coordination, the autonomous directive) is refused: the catalog lists what the agent binds, not what the platform injects.
+An op's fingerprint part is its resolved change as stored in `variant_snapshot` (D7): the value it sets, including a `set` text, the version it pins, the element it removes, the placebo's text and seed. The snapshot's canonical hash is what reuse keys on (D10).
+
+A target must be one the agent has when the variant is saved **and** when its run starts; a run whose target is gone fails with the reason, as a run whose snapshot is missing does. `remove` on a tool group the turn always adds (coordination, the autonomous directive) is refused: the catalog lists what the agent binds, not what the platform injects. `remove` on an element the agent's pipeline names (`prepare_tool_ref`, `finalize_tool_ref`) is refused too: the pipeline runs before and after the model, and is a `skip_llm` agent's whole turn, so it is a fixed step of the agent, not a capability the model chooses.
 
 A variant may hold several changes (a lower temperature without one tool); two changes on one target are refused.
 
@@ -95,7 +98,9 @@ A variant run is an `EvaluationRun` like any other, scored, rescored, replayed a
 - **Activity** lists a launch's runs together (#3286), each tagged with its variant's name (`As configured` for the reference).
 - **Run detail and run compare** show the variant's changes, with the run-state display of #3289 (one component for "what this run ran").
 - **Compare and the leaderboard** key a configuration by subject x model x variant (`configKey` gains the variant, `setup_of` hashes the resolved variant), so a variant is a row of its own and never pools with the reference.
-- **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference runs only, as they keep placebo runs out today (`exclude_comparisons`): they rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
+- **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference's first trial only (`variant_id` NULL, `trial_index` 0), as they keep placebo runs out today (`exclude_comparisons`): they rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
+
+The keys and the Overview filter ship with the first variant run (phase 1): no release lets a variant run pool with the reference.
 
 ### D7. A run stores the variant it ran (reproducibility)
 
@@ -124,13 +129,16 @@ Carried over from the placebo comparison, now for every variant:
 - **Interleaving**: the runs of a launch are created in a seeded order across variants and trials (`plan_comparison`'s hash), and the dispatcher claims them by creation time, so a provider slowdown or a rate limit hits every variant alike.
 - **Blind judge**: the judge receives the entry, the answer, the instructions and the tool trace, never the run's variant (pinned today for the placebo arms by `test_evaluation_placebo_runs_postgres.py`; the test is extended to variants).
 - **No reuse across variants**: see D10.
-- **Writes**: a Full Loop launch with tool approval off, whose agents hold tools that can change data, asks for confirmation (`confirm_write_tools`), since every write runs once per variant and trial per entry.
+- **Writes**: a Full Loop launch with tool approval off, whose agents hold tools that can change data, asks for confirmation (`confirm_write_tools`), since every write runs once per variant and trial per entry. The inventory is the placebo's (`write_tool_sources`): every source the agent binds, which covers its pipeline steps, since a pipeline ref names a bound tool.
 
 Platform Health keeps its sandbox copies: its subjects write, and interception is keyed on the copy's row (`agent_sandbox_case`, `SandboxRun.copy_id`). It gains one thing from variants (section 6.7).
 
 ### D10. Reuse (Q7)
 
-Until the fingerprint carries the agent's state (#3275, #3277), a variant launch runs with reuse off, as a placebo launch does: nothing reused, nothing reusable across variants. After those issues, the fingerprint takes the canonical hash of the resolved `variant_snapshot` (NULL for the reference), so a variant reuses only its own earlier answers, and the reference keeps reusing the agent's ordinary runs.
+A run of a variant launch never reuses, whatever the evaluation's reuse setting. The engine decides it from the run, as it does from `placebo_comparison_id` today: a run whose launch (`launch_id`, #3286) holds a variant run or a second trial. A replay or a resume is a launch of the same runs, so it follows the same rule.
+
+- **Trials never reuse.** They exist to measure the model's run-to-run noise; a reused answer is a copy of another trial and narrows the interval for nothing. A launch with more than one trial runs every entry fresh, in every phase.
+- **Single-trial variant launches** reuse once the fingerprint carries the agent's state (#3275, #3277, phase 6): the fingerprint then takes the canonical hash of the resolved `variant_snapshot` (NULL for the reference), so a variant reuses only its own earlier answers and the reference the agent's ordinary runs.
 
 ### D11. Chat and assignments are untouched (Q8)
 
@@ -169,7 +177,7 @@ evaluation_variants
   id UUID PK
   evaluation_id UUID FK evaluations ON DELETE CASCADE, index
   agent_id UUID NULL FK agents ON DELETE CASCADE   -- NULL: shared, set ops only
-  name String(100), unique (evaluation_id, agent_id, name)
+  name String(100), unique NULLS NOT DISTINCT (evaluation_id, agent_id, name)
   changes JSONB                                    -- [{op, target, value?}]
   enabled Boolean default true
   position Integer
@@ -180,6 +188,8 @@ evaluation_runs (new columns)
   variant_id UUID NULL                             -- no FK, as placebo_comparison_id
   variant_snapshot JSONB NULL                      -- name, revision, resolved changes
 ```
+
+`NULLS NOT DISTINCT` makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell.
 
 Two migrations, lock-safe recipe (`migrations-safety.md` rules 2, 4, 5); `variant_id` gets no index: a run's variant is read with the run, statistics select by `launch_id` within one evaluation. The variant table is an evaluation's child, not a shareable entity: it follows the evaluation's visibility and `can_manage`.
 
@@ -199,7 +209,7 @@ The schedule and Platform Health launch the reference only unless their configur
 
 ### 6.3 Applying a variant in the turn
 
-At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog: each op returns its override keys, merged with the snapshot's, the variant winning. Phase 1 ops produce only keys the turn reads today. Phase 2 adds one key per element kind (`removed_builtin_tool_ids`, `removed_custom_tool_ids`, `removed_mcp_server_ids`, `removed_knowledge_base_ids`, `removed_integration_providers`, `removed_handover_agent_ids`), each read where `run_agent_chat` assembles that kind, under `evaluation_mode`, and filtered before the tool list and the prompt's capability lines are built, so the model is told nothing about a removed element. LLM Only reads `persona` and `temperature` only; a variant whose ops LLM Only cannot apply is refused on an LLM Only evaluation at save time, not silently ignored.
+At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog: each op returns its override keys, merged with the snapshot's, the variant winning. Phase 1 ops produce only keys the turn reads today. Phase 3 adds one key per element kind (`removed_builtin_tool_ids`, `removed_custom_tool_ids`, `removed_mcp_server_ids`, `removed_knowledge_base_ids`, `removed_integration_providers`, `removed_handover_agent_ids`), each read where `run_agent_chat` assembles that kind, under `evaluation_mode`, and filtered before the tool list and the prompt's capability lines are built, so the model is told nothing about a removed element. LLM Only reads `persona` and `temperature` only; a variant whose ops LLM Only cannot apply is refused on an LLM Only evaluation at save time, not silently ignored.
 
 ### 6.4 What a variant never reaches
 
@@ -215,7 +225,7 @@ The agents the evaluated turn consults, transfers to or delegates to; memory (of
 
 ### 6.7 Platform Health
 
-An experiment keeps one sandbox copy per source (interception, D9) but stops making a second one: the copy runs as the reference and under one variant holding the drafted change (`set persona` or a skill substitute). This:
+An experiment keeps one sandbox copy per source (interception, D9) but stops making a second one: the copy runs as the reference and under one variant holding the drafted change (`set persona` or `set skill:<id>`). This:
 
 - halves the copies an experiment creates;
 - makes skill experiments possible: `quality_deps.SUBJECT_OVERLAYS_AVAILABLE` is false today, so every skill experiment is skipped as `evaluation_unavailable`;
@@ -229,19 +239,19 @@ Each phase ships alone and leaves chat and assignments unchanged.
 
 | Phase | Content | Needs |
 |---|---|---|
-| 1 | Table, run columns, CRUD API and Variants section; `set`, `pin`, `remove` on Prompts and skills; launch with variants and trials, reuse off; Activity tags; run detail changes; estimate and cap; tripwire and side-by-side tests | #3286 |
-| 2 | Variant statistics and the Variant effects card; Compare and leaderboard keys; agent tools | Phase 1 |
+| 1 | Table, run columns, CRUD API and Variants section; `set` (including `skill:<id>`), `pin`, `remove` on Prompts and skills; launch with variants and trials, reuse off; Activity tags; run detail changes; Compare and leaderboard keys, Overview on the reference's first trial; estimate and cap; tripwire and side-by-side tests | #3286 |
+| 2 | Variant statistics and the Variant effects card; agent tools | Phase 1 |
 | 3 | Element removals (tools, MCP servers, knowledge bases, integrations, handovers) | Phase 1 |
 | 4 | Placebo as ops; the placebo preset; the legacy card for stored comparisons | Phase 2 |
 | 5 | Platform Health experiments on one copy plus a variant | Phase 2 |
-| 6 | Reuse on for variants | #3275, #3277 |
+| 6 | Reuse for single-trial variant launches | #3275, #3277 |
 
 ## 8. Risks
 
 | Risk | Mitigation |
 |---|---|
 | A variant key leaks into chat or an assignment | Reads under `evaluation_mode` only; tripwire test (D11) |
-| A variant's answer reused as another's | Reuse off until the fingerprint carries the state (D10) |
+| A variant's answer reused as another's, or a trial as another trial | No reuse in a variant launch until the fingerprint carries the state, never across trials (D10) |
 | A launch's cost explodes (agents x models x variants x trials) | Estimate before launch, execution cap (D12) |
 | A small, significant difference read as an improvement | Minimum effect on top of significance (D8) |
 | Evaluated turn differs from chat on provider and prompt order, so a model or temperature effect measures something chat does not do | #3282, independent of this design; the card states the evaluation's execution conditions |
