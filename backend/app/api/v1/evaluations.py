@@ -134,6 +134,7 @@ from app.api.v1.schemas.evaluation import (
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
+from app.core.config import settings as app_settings
 from app.core.database import get_db
 from app.core.security import UnusableSecretError, timing_safe_str_eq
 from app.core.utils import build_content_disposition, fit_copy_name, format_exception_message, safe_uuid
@@ -5110,8 +5111,6 @@ def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...])
 
 def _launch_concurrency(evaluation: Evaluation) -> int:
     """Runs one execution dispatches at once: what a placebo comparison's deadline scales by."""
-    from app.core.config import settings as app_settings
-
     return 1 if evaluation.run_mode == "sequential" else app_settings.evaluation_max_concurrent_runs
 
 
@@ -5919,7 +5918,8 @@ async def list_runs(
     the Activity tab shows; any other key is ignored.
 
     ``include_cost`` adds each finished run's estimated LLM cost (``llm_cost``,
-    :func:`run_llm_costs`), the Activity tab's Cost column.
+    :func:`run_llm_costs`), the Activity tab's Cost column; none is served where
+    ``OBSERVABILITY_COST_DATA_ENABLED`` is off.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     await _get_user_evaluation(
@@ -5966,7 +5966,7 @@ async def list_runs(
         await run_llm_costs(
             db, [r.id for r in runs if r.status in ("completed", "failed", "cancelled")]
         )
-        if include_cost
+        if include_cost and app_settings.observability_cost_data_enabled
         else {}
     )
     responses = []

@@ -136,6 +136,8 @@ import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectKey, evaluationSubjectPath } from "@/lib/evaluation-subject";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
 import { exactCost, formatCost } from "@/lib/trace-utils";
+import { MaskedCost } from "@/components/ui/masked-cost";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { canManageEntity } from "@/lib/entity-permissions";
 import { useFormatter } from "@/i18n";
 import {
@@ -1059,7 +1061,7 @@ function derivedMetricNote(key: string): string | null {
 /** The Activity tab's notes on its metric and cost columns, read by `t_i18n`. @i18n-keys */
 const ACTIVITY_COLUMN_NOTES = {
   metricNa: "This run has no value for this metric: none of the entries its scores count measured it.",
-  cost: "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.",
+  cost: "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.",
   costNa: "No entry the scores count has a recorded cost: its model may have no price.",
   costPartial: "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.",
 } as const;
@@ -1093,9 +1095,11 @@ function ActivityMetricCell({ run, metricKey, family }: { run: EvaluationRun; me
 }
 
 /** A finished run's estimated LLM cost: marked when it adds up only part of its entries,
- *  N/A, never 0, when none has one. */
+ *  N/A, never 0, when none has one; masked where the deployment hides cost data. */
 function ActivityCostCell({ run }: { run: EvaluationRun }) {
   const { t_i18n, intl } = useFormatter();
+  const costDataAvailable = useCostDataAvailability();
+  if (!costDataAvailable) return <MaskedCost className="content-compact text-default-secondary" />;
   if (run.status === "running" || run.status === "pending") {
     return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
   }

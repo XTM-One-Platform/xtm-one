@@ -1,5 +1,5 @@
 {
-  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.": "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.",
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.": "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.",
   "No entry the scores count has a recorded cost: its model may have no price.": "No entry the scores count has a recorded cost: its model may have no price.",
   "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.",
   "Visibility": "Visibility",

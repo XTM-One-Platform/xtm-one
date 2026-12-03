@@ -1,5 +1,5 @@
 {
-  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.": "エージェントの LLM 呼び出しの推定コストを、スコアに数えられるエントリについて合計した値です。ジャッジは含まれません。再利用された回答には、再利用元の実行のコストが付きます。",
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.": "エージェントの LLM 呼び出しの推定コストを、スコアに数えられるエントリについて合計した値です。ジャッジは含まれません。再利用された回答のコストは再利用元の実行から算出され、その実行の使用量を数えられない場合はコストがありません。",
   "No entry the scores count has a recorded cost: its model may have no price.": "スコアに数えられるエントリのいずれにもコストが記録されていません。モデルに価格が設定されていない可能性があります。",
   "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "スコアに数えられる {entries} 件のエントリのうち、コストが記録されているのは {priced} 件のみです。合計はその分だけです。",
   "Visibility": "公開範囲",

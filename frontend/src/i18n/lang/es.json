@@ -1,5 +1,5 @@
 {
-  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.": "Coste estimado de las llamadas LLM del agente, sumado sobre las entradas que cuentan las puntuaciones. El juez no está incluido. Una respuesta reutilizada lleva el coste de la ejecución que reutiliza.",
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.": "Coste estimado de las llamadas LLM del agente, sumado sobre las entradas que cuentan las puntuaciones. El juez no está incluido. Una respuesta reutilizada se valora a partir de la ejecución que reutiliza, y no tiene coste cuando el consumo de esa ejecución no se puede contar.",
   "No entry the scores count has a recorded cost: its model may have no price.": "Ninguna de las entradas que cuentan las puntuaciones tiene un coste registrado: puede que su modelo no tenga precio.",
   "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "Solo {priced} de las {entries} entradas que cuentan las puntuaciones tienen un coste registrado: el total suma solo esas.",
   "Visibility": "Visibilidad",

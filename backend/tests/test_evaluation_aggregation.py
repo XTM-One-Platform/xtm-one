@@ -4915,8 +4915,10 @@ async def test_a_run_s_cost_adds_up_its_counted_entries_and_says_how_many_are_pr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("include_cost", [False, True], ids=["not_asked", "asked"])
-async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(monkeypatch, include_cost):
+@pytest.mark.parametrize(
+    ("include_cost", "shown"), [(False, True), (True, True), (True, False)], ids=["not_asked", "asked", "cost_data_hidden"]
+)
+async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(monkeypatch, include_cost, shown):
     """A failed run spent what its entries record; a running one's total is still partial."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -4934,6 +4936,7 @@ async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(mon
 
     costs = AsyncMock(return_value={done.id: RunLlmCost(0.42, 2, 2), failed.id: RunLlmCost(None, 0, 1)})
     monkeypatch.setattr(evaluations_api, "run_llm_costs", costs)
+    monkeypatch.setattr(evaluations_api.app_settings, "observability_cost_data_enabled", shown)
     monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
     monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
@@ -4961,7 +4964,7 @@ async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(mon
     )
 
     by_id = {row["id"]: row["llm_cost"] for row in rows}
-    if not include_cost:
+    if not (include_cost and shown):
         costs.assert_not_awaited()
         assert set(by_id.values()) == {None}
         return
