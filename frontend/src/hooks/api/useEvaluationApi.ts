@@ -500,16 +500,19 @@ export function useEvaluationRuns(
     excludeComparisons?: boolean;
     /** Quality metrics whose figure each completed run carries (`metric_values`, `metric_counts`). */
     metricKeys?: readonly string[];
+    /** Each finished run carries its estimated LLM cost (`llm_cost`). */
+    includeCost?: boolean;
   },
 ) {
   const exclude = !!options?.excludeComparisons;
   const metricKeys = options?.metricKeys ?? [];
   const metricParams = metricKeys.map((key) => `&metric_keys=${encodeURIComponent(key)}`).join("");
+  const includeCost = !!options?.includeCost;
   return useQuery<EvaluationRun[]>({
-    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude, metricKeys.join(",")],
+    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude, metricKeys.join(","), includeCost],
     queryFn: () =>
       api.get(
-        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}${metricParams}`,
+        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}${metricParams}${includeCost ? "&include_cost=true" : ""}`,
       ),
     enabled: !!evaluationId,
     refetchInterval: options?.refetchInterval,

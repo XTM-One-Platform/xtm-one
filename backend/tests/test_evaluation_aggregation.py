@@ -4886,6 +4886,94 @@ async def test_a_run_s_quality_figures_are_its_own_without_the_spread_penalty():
         await cleanup()
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_run_s_cost_adds_up_its_counted_entries_and_says_how_many_are_priced():
+    """A sum, not Stage 1's mean; an entry the scores leave out adds nothing, an unpriced
+    one is counted but not priced, and a run with no priced entry has no total, never 0."""
+    from app.services.evaluation.aggregation import LLM_COST_KEY, RunLlmCost, run_llm_costs
+
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            _, run = await _seed_judge_off_run(
+                session,
+                [{LLM_COST_KEY: 0.25, QUALITY_HIGHER: 90.0}, {LLM_COST_KEY: 0.5}, {QUALITY_HIGHER: 50.0}, {LLM_COST_KEY: 8.0}],
+                anomaly_kinds=[None, "confirmation_seeking", None, "transient_error"],
+            )
+            _, unpriced = await _seed_judge_off_run(session, [{QUALITY_HIGHER: 50.0}])
+            await session.commit()
+            absent = uuid.uuid4()
+
+            costs = await run_llm_costs(session, [run.id, unpriced.id, absent])
+
+        assert costs[run.id] == RunLlmCost(total=0.75, priced_entries=2, entries=3)
+        assert costs[unpriced.id] == RunLlmCost(total=None, priced_entries=0, entries=1)
+        assert costs[absent] == RunLlmCost(total=None, priced_entries=0, entries=0)
+    finally:
+        await cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("include_cost", "shown"), [(False, True), (True, True), (True, False)], ids=["not_asked", "asked", "cost_data_hidden"]
+)
+async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(monkeypatch, include_cost, shown):
+    """A failed run spent what its entries record; a running one's total is still partial."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import evaluations as evaluations_api
+    from app.services.evaluation.aggregation import RunLlmCost
+
+    done, failed, running = (
+        SimpleNamespace(id=uuid.uuid4(), status=status) for status in ("completed", "failed", "running")
+    )
+
+    class _Page:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [done, failed, running]))
+
+    costs = AsyncMock(return_value={done.id: RunLlmCost(0.42, 2, 2), failed.id: RunLlmCost(None, 0, 1)})
+    monkeypatch.setattr(evaluations_api, "run_llm_costs", costs)
+    monkeypatch.setattr(evaluations_api.app_settings, "observability_cost_data_enabled", shown)
+    monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
+    monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(evaluations_api, "load_run_modes", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        "app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={})
+    )
+
+    async def _build(_db, run, **_kwargs):
+        return {"id": str(run.id)}
+
+    monkeypatch.setattr(evaluations_api, "_build_run_response", _build)
+
+    rows = await evaluations_api.list_runs(
+        evaluation_id=str(uuid.uuid4()),
+        agent_id=None,
+        model_id=None,
+        limit=20,
+        offset=0,
+        exclude_comparisons=False,
+        metric_keys=None,
+        include_cost=include_cost,
+        user=SimpleNamespace(id=uuid.uuid4(), is_admin=True),
+        db=_Page(),
+    )
+
+    by_id = {row["id"]: row["llm_cost"] for row in rows}
+    if not (include_cost and shown):
+        costs.assert_not_awaited()
+        assert set(by_id.values()) == {None}
+        return
+    assert costs.await_args.args[1] == [done.id, failed.id]
+    assert by_id[str(done.id)] == {"total": 0.42, "priced_entries": 2, "entries": 2}
+    assert by_id[str(failed.id)] == {"total": None, "priced_entries": 0, "entries": 1}
+    assert by_id[str(running.id)] is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("metric_keys", [None, [ENTITY_F1, QUALITY_HIGHER]], ids=["none_asked", "asked"])
 async def test_the_runs_list_serves_the_asked_figures_of_its_completed_runs(monkeypatch, metric_keys):

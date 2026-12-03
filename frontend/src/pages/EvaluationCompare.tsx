@@ -36,6 +36,8 @@ import { Icon } from "@filigran/design-system";
 import { useEvaluationComparison } from "@/hooks/api/useEvaluationApi";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MASKED_COST_VALUE, MaskedCost } from "@/components/ui/masked-cost";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { RefusalAlert } from "@/components/ui/refusal-alert";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -206,6 +208,7 @@ export default function EvaluationCompare() {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const costDataAvailable = useCostDataAvailability();
   const [params, setParams] = useSearchParams();
   const ids = useMemo(() => [...new Set((params.get("ids") ?? "").split(",").filter(Boolean))], [params]);
   const runIds = useMemo(() => (params.get("runs") ?? "").split(",").filter(Boolean), [params]);
@@ -353,7 +356,7 @@ export default function EvaluationCompare() {
       { header: "ci95_low", value: (r) => r.low.toFixed(2) },
       { header: "ci95_high", value: (r) => r.high.toFixed(2) },
       { header: "entries", value: (r) => r.entries },
-      { header: "cost_per_entry_usd", value: (r) => (r.cost == null ? null : r.cost.toFixed(5)) },
+      { header: "cost_per_entry_usd", value: (r) => (!costDataAvailable ? MASKED_COST_VALUE : r.cost == null ? null : r.cost.toFixed(5)) },
       { header: "seconds_per_entry", value: (r) => (r.seconds == null ? null : r.seconds.toFixed(1)) },
       { header: "unreadable_answers", value: (r) => r.unreadable },
     ]);
@@ -590,9 +593,13 @@ export default function EvaluationCompare() {
               <div className="rounded-sm border border-elevation-subtle-soft p-3">
                 <dt className="content-caption text-default-secondary">{t_i18n(TILE_LABELS.costTime)}</dt>
                 <dd className="content-base font-medium tabular-nums">
-                  {pair.cost[0] == null && pair.cost[1] == null
-                    ? t_i18n("no cost reported")
-                    : `${usd(pair.cost[0])} → ${usd(pair.cost[1])}`}
+                  {!costDataAvailable ? (
+                    <MaskedCost />
+                  ) : pair.cost[0] == null && pair.cost[1] == null ? (
+                    t_i18n("no cost reported")
+                  ) : (
+                    `${usd(pair.cost[0])} → ${usd(pair.cost[1])}`
+                  )}
                 </dd>
                 <dd className="content-caption text-default-secondary tabular-nums">
                   {formatSeconds(pair.time[0])} → {formatSeconds(pair.time[1])}
@@ -728,7 +735,7 @@ export default function EvaluationCompare() {
                       ) : "—"}
                     </td>
                   ))}
-                  <td className="px-3 py-2 tabular-nums">{usd(row.cost)}</td>
+                  <td className="px-3 py-2 tabular-nums">{costDataAvailable ? usd(row.cost) : <MaskedCost />}</td>
                   <td className="px-3 py-2 tabular-nums">{formatSeconds(row.seconds)}</td>
                   {reviewable && (
                     <td className="px-3 py-2 text-right">

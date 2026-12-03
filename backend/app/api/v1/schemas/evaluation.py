@@ -203,7 +203,7 @@ MAX_BULK_RUN_IDS = 200
 MAX_ACTIVITY_COLUMNS = 32
 
 #: The Activity tab's score columns, shared by everyone who opens the evaluation:
-#: overall scores (``judge``, ``quality``, ``performance``) and metric keys, in the
+#: overall scores (``judge``, ``quality``, ``performance``), ``cost`` and metric keys, in the
 #: order they were picked, each once. A key the tab does not offer is not shown, so
 #: none is refused for being unknown: a family change or a retired metric leaves it.
 ActivityColumns = Annotated[
@@ -601,6 +601,16 @@ class EvaluationDetailResponse(EvaluationResponse):
 # ---------------------------------------------------------------------------
 
 
+class RunLlmCostResponse(BaseModel):
+    """The estimated LLM cost (USD) of a run's entries that count in headlines, judge left
+    out. `total` is null when none has a recorded cost; `priced_entries` below `entries`
+    says it adds up only part of them."""
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
 class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str
@@ -656,6 +666,8 @@ class EvaluationRunResponse(BaseModel):
     # A metric the run has no value for is absent, never 0.
     metric_values: dict[str, float] = {}
     metric_counts: dict[str, list[float]] = {}
+    # The runs list only, with `include_cost`, on a finished run: its estimated LLM cost.
+    llm_cost: RunLlmCostResponse | None = None
     # The entries Overall Quality considers, those it covers, and per reason how many it
     # leaves out: `{entries, counted, left_out: {reason: count}}`. `None` on a run
     # scored before it was recorded, or with no quality headline.

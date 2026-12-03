@@ -66,7 +66,7 @@ export function Tile({
   children,
 }: {
   label: string;
-  value?: string;
+  value?: ReactNode;
   /** The official figure the what-if replaced, struck through. */
   was?: string | null;
   delta?: ReactNode;

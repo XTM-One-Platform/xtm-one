@@ -6,6 +6,7 @@ import {
   chosenActivityColumns,
   defaultActivityColumns,
   metricKeysToFetch,
+  runCost,
   runMetricValue,
   shownColumns,
   toggledColumns,
@@ -28,7 +29,7 @@ const STIX_CATALOG = [
   metric("performance.latency.wall_clock", "Wall clock", "performance"),
 ];
 
-test("a STIX evaluation offers its lead F1s first, then the overall scores, then its other quality metrics", () => {
+test("a STIX evaluation offers its lead F1s first, then the overall scores and the cost, then its other quality metrics", () => {
   const keys = activityColumns("STIX_BUNDLE", STIX_CATALOG).map((c) => c.key);
   assert.deepEqual(keys, [
     "stix.bundle_f1",
@@ -37,6 +38,7 @@ test("a STIX evaluation offers its lead F1s first, then the overall scores, then
     "judge",
     "quality",
     "performance",
+    "cost",
     "stix.entity_prf.aligned",
     "stix.semantic_validity",
   ]);
@@ -44,12 +46,12 @@ test("a STIX evaluation offers its lead F1s first, then the overall scores, then
 
 test("a derived metric is offered only when the catalogue holds both its parts", () => {
   const keys = activityColumns("STIX_BUNDLE", [metric("stix.entity_prf", "Entity F1")]).map((c) => c.key);
-  assert.deepEqual(keys, ["stix.entity_prf", "judge", "quality", "performance"]);
+  assert.deepEqual(keys, ["stix.entity_prf", "judge", "quality", "performance", "cost"]);
 });
 
 test("a family that leads with no metric offers the overall scores first", () => {
   const keys = activityColumns("PROSE", [metric("prose.token_prf", "Word Overlap F1")]).map((c) => c.key);
-  assert.deepEqual(keys, ["judge", "quality", "performance", "prose.token_prf"]);
+  assert.deepEqual(keys, ["judge", "quality", "performance", "cost", "prose.token_prf"]);
 });
 
 test("a STIX evaluation shows its F1s by default, with the judge only when it is on", () => {
@@ -75,7 +77,7 @@ test("the runs list is asked for each chosen metric, a derived one through its p
     metricKeysToFetch(["stix.bundle_f1", "judge", "stix.entity_prf", "stix.semantic_validity"], "STIX_BUNDLE"),
     ["stix.entity_prf", "stix.relationship_prf", "stix.semantic_validity"],
   );
-  assert.deepEqual(metricKeysToFetch(["judge", "quality", "performance"], "STIX_BUNDLE"), []);
+  assert.deepEqual(metricKeysToFetch(["judge", "quality", "performance", "cost"], "STIX_BUNDLE"), []);
 });
 
 test("Bundle F1 adds the entity and relationship counts up into one F1", () => {
@@ -114,4 +116,13 @@ test("a pick shows or hides one column, and drops the ones the tab no longer off
   assert.deepEqual(toggledColumns(["gone.metric", "judge"], "quality", offered), ["judge", "quality"]);
   // A pick made only of retired metrics is recovered by the next one.
   assert.deepEqual(toggledColumns(["gone.metric"], "stix.bundle_f1", offered), ["stix.bundle_f1"]);
+});
+
+test("a run's cost says when it adds up only part of its entries, and a run without one has none, never 0", () => {
+  assert.deepEqual(runCost({ llm_cost: { total: 0.42, priced_entries: 10, entries: 10 } }), { total: 0.42, priced: 10, entries: 10, partial: false });
+  assert.equal(runCost({ llm_cost: { total: 0.1, priced_entries: 8, entries: 10 } })?.partial, true);
+  // A recorded zero (a free model) is a cost; an unpriced run has none.
+  assert.equal(runCost({ llm_cost: { total: 0, priced_entries: 2, entries: 2 } })?.total, 0);
+  assert.equal(runCost({ llm_cost: { total: null, priced_entries: 0, entries: 2 } }), null);
+  assert.equal(runCost({}), null);
 });

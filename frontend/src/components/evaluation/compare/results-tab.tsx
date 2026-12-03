@@ -26,9 +26,11 @@ import { useMemo, useRef, useState } from "react";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MASKED_COST_VALUE, MaskedCost } from "@/components/ui/masked-cost";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useBundleReviews } from "@/hooks/api/useEvaluationApi";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useFormatter } from "@/i18n";
 import { paretoFront, setupNames, toCsv, type BoardRun, type Launch } from "@/lib/evaluation-leaderboard";
 import {
@@ -100,7 +102,11 @@ function ExportButton({ label, onClick, disabled }: { label: string; onClick: ()
 export function ResultsTab({ evaluationName, board, cells, metric, metrics, entryCount, label, evaluation, onMetricChange }: Props) {
   const { t_i18n } = useFormatter();
   const text = useLaunchText(board.launches);
-  const [axis, setAxis] = useState<Axis>("cost");
+  const costDataAvailable = useCostDataAvailability();
+  const [pickedAxis, setAxis] = useState<Axis>("cost");
+  // A masked cost has no chart: time is the one axis left.
+  const axes = (Object.keys(AXIS_LABELS) as Axis[]).filter((k) => costDataAvailable || k !== "cost");
+  const axis = axes.includes(pickedAxis) ? pickedAxis : "time";
   // The tab's metric follows the page's until one is picked here.
   const [picked, setPicked] = useState<{ key: string; from: string } | null>(null);
   const current = metrics.find((m) => m.key === (picked && picked.from === metric.key ? picked.key : metric.key)) ?? metric;
@@ -175,7 +181,7 @@ export function ResultsTab({ evaluationName, board, cells, metric, metrics, entr
         r.best, r.worst, nameOf(r.run), r.run.subject_name, r.run.model_id, setLabel(set), r.runs.length, key,
         r.value.toFixed(2), r.low.toFixed(2), r.high.toFixed(2),
         r.precision == null ? null : r.precision.toFixed(2), r.recall == null ? null : r.recall.toFixed(2),
-        r.cost == null ? null : r.cost.toFixed(5), r.seconds == null ? null : r.seconds.toFixed(1),
+        !costDataAvailable ? MASKED_COST_VALUE : r.cost == null ? null : r.cost.toFixed(5), r.seconds == null ? null : r.seconds.toFixed(1),
         r.unreadable, r.answers,
       ]),
     ]);
@@ -260,7 +266,7 @@ export function ResultsTab({ evaluationName, board, cells, metric, metrics, entr
         tools={
           <>
             <SegmentedFilter
-              options={(Object.keys(AXIS_LABELS) as Axis[]).map((k) => ({ key: k, label: AXIS_LABELS[k] }))}
+              options={axes.map((k) => ({ key: k, label: AXIS_LABELS[k] }))}
               value={axis}
               onChange={(k: Axis) => setAxis(k)}
               ariaLabel={t_i18n("Axis")}
@@ -270,6 +276,11 @@ export function ResultsTab({ evaluationName, board, cells, metric, metrics, entr
           </>
         }
       >
+        {!costDataAvailable && (
+          <p className="content-caption text-default-secondary">
+            {t_i18n(AXIS_LABELS.cost)} · <MaskedCost />
+          </p>
+        )}
         <div ref={paretoRef}>
           {points.length > 0 && (
             <ParetoChart

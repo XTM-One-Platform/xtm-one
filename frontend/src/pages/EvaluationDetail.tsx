@@ -135,6 +135,9 @@ import { cn, formatShortDate, formatModelLabel, formatShortDateTime } from "@/li
 import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectKey, evaluationSubjectPath } from "@/lib/evaluation-subject";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
+import { exactCost, formatCost } from "@/lib/trace-utils";
+import { MaskedCost } from "@/components/ui/masked-cost";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { canManageEntity } from "@/lib/entity-permissions";
 import { useFormatter } from "@/i18n";
 import {
@@ -157,6 +160,8 @@ import {
 import {
   activityColumns,
   chosenActivityColumns,
+  COST_COLUMN,
+  runCost,
   metricKeysToFetch,
   runMetricValue,
   shownColumns,
@@ -1053,9 +1058,12 @@ function derivedMetricNote(key: string): string | null {
   return Object.prototype.hasOwnProperty.call(DERIVED_METRIC_NOTES, key) ? DERIVED_METRIC_NOTES[key as keyof typeof DERIVED_METRIC_NOTES] : null;
 }
 
-/** The Activity tab's notes on its metric columns, read by `t_i18n`. @i18n-keys */
+/** The Activity tab's notes on its metric and cost columns, read by `t_i18n`. @i18n-keys */
 const ACTIVITY_COLUMN_NOTES = {
   metricNa: "This run has no value for this metric: none of the entries its scores count measured it.",
+  cost: "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.",
+  costNa: "No entry the scores count has a recorded cost: its model may have no price.",
+  costPartial: "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.",
 } as const;
 
 /** A metric column's header: its name, and what it measures on hover. */
@@ -1084,6 +1092,36 @@ function ActivityMetricCell({ run, metricKey, family }: { run: EvaluationRun; me
     );
   }
   return <span className={cn("font-medium content-base", headlineColorClass(value))}>{value}</span>;
+}
+
+/** A finished run's estimated LLM cost: marked when it adds up only part of its entries,
+ *  N/A, never 0, when none has one; masked where the deployment hides cost data. */
+function ActivityCostCell({ run }: { run: EvaluationRun }) {
+  const { t_i18n, intl } = useFormatter();
+  const costDataAvailable = useCostDataAvailability();
+  if (!costDataAvailable) return <MaskedCost className="content-compact text-default-secondary" />;
+  if (run.status === "running" || run.status === "pending") {
+    return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
+  }
+  const cost = runCost(run);
+  if (!cost) {
+    if (run.status !== "completed") return <span className="content-compact text-default-secondary">—</span>;
+    return (
+      <InfoLabel content={t_i18n(ACTIVITY_COLUMN_NOTES.costNa)} className="content-compact text-default-secondary italic">
+        {t_i18n("N/A")}
+      </InfoLabel>
+    );
+  }
+  const amount = formatCost(cost.total, intl.locale);
+  if (!cost.partial) {
+    return <span className="font-medium content-base" title={exactCost(cost.total, intl.locale)}>{amount}</span>;
+  }
+  return (
+    <InfoLabel content={t_i18n(ACTIVITY_COLUMN_NOTES.costPartial, { priced: cost.priced, entries: cost.entries })} className="font-medium content-base">
+      {amount}
+      <span className="content-caption text-default-secondary ml-1 uppercase tracking-wide">{t_i18n("partial")}</span>
+    </InfoLabel>
+  );
 }
 
 function ActivityTab({
@@ -1143,15 +1181,21 @@ function ActivityTab({
   const columnLabel = (column: ActivityColumn) =>
     column.headline
       ? t_i18n(HEADLINE_LABELS[column.key as keyof typeof HEADLINE_LABELS])
-      : derivedMetricNote(column.key)
-        ? t_i18n(column.label ?? column.key)
-        : metricDisplayName(column.key, t_i18n, column.label);
+      : column.key === COST_COLUMN
+        ? t_i18n("Cost")
+        : derivedMetricNote(column.key)
+          ? t_i18n(column.label ?? column.key)
+          : metricDisplayName(column.key, t_i18n, column.label);
   const { data: runs = [] } = useEvaluationRuns(
     evaluationId,
     ACTIVITY_PAGE_SIZE,
     clampedPage * ACTIVITY_PAGE_SIZE,
     // Asked from the pick itself, not the catalogue, so the runs are read once.
-    { refetchInterval: REFETCH_INTERVAL_FAST, metricKeys: metricKeysToFetch(chosenColumns, family) },
+    {
+      refetchInterval: REFETCH_INTERVAL_FAST,
+      metricKeys: metricKeysToFetch(chosenColumns, family),
+      includeCost: chosenColumns.includes(COST_COLUMN),
+    },
   );
   const cancelRun = useCancelEvaluationRun();
   const resumeRuns = useResumeEvaluationRuns();
@@ -1526,6 +1570,8 @@ function ActivityTab({
                               ) : (
                                 <InfoLabel content={t_i18n(HEADLINE_NOTES.performance)}>{t_i18n(HEADLINE_LABELS.performance)}</InfoLabel>
                               )
+                            ) : column.key === COST_COLUMN ? (
+                              <InfoLabel content={t_i18n(ACTIVITY_COLUMN_NOTES.cost)}>{t_i18n("Cost")}</InfoLabel>
                             ) : (
                               <ActivityMetricHeader column={column} />
                             )}
@@ -1761,6 +1807,11 @@ function ActivityTab({
                                 }
                                 return <div className="flex justify-center text-default-secondary"><Spinner size="sm" tone="inherit" label={t_i18n("Running")} /></div>;
                               })()}
+                            </td>
+                          );
+                          if (column.key === COST_COLUMN) return (
+                            <td key={column.key} className="px-3 py-2 text-center">
+                              <ActivityCostCell run={run} />
                             </td>
                           );
                           // A quality metric of the family: the run's own figure.

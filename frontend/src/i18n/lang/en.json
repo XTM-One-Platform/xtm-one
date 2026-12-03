@@ -1,4 +1,7 @@
 {
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.": "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer is priced from the execution it reuses, and has no cost where that execution's usage cannot be counted.",
+  "No entry the scores count has a recorded cost: its model may have no price.": "No entry the scores count has a recorded cost: its model may have no price.",
+  "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.",
   "Visibility": "Visibility",
   "Show all": "Show all",
   "Items you own": "Items you own",
@@ -122,6 +125,7 @@
   "Hear how the voice says it": "Hear how the voice says it",
   "Hear {term}": "Hear {term}",
   "heard {forms}": "heard {forms}",
+  "partial": "partial",
   "{count, plural, one {# attempt failed} other {# attempts failed}} on scene {scene}": "{count, plural, one {# attempt failed} other {# attempts failed}} on scene {scene}",
   "How every Video Studio voice-over says brand names and acronyms, through the strongest means its speech model offers. A video's own pronunciations replace an entry with the same written form; each narration and each render is heard back and checked against it.": "How every Video Studio voice-over says brand names and acronyms, through the strongest means its speech model offers. A video's own pronunciations replace an entry with the same written form; each narration and each render is heard back and checked against it.",
   "IPA": "IPA",

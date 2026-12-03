@@ -53,7 +53,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.evaluation import Evaluation, EvaluationResult
@@ -116,6 +116,10 @@ _QUALITY_MIN = 0.0
 _QUALITY_MAX = 100.0
 
 _SCORE_SCALE = 100.0
+
+#: The estimated cost (USD) of one entry's agent LLM calls, the judge's left out. An
+#: entry whose model has no price has no row, never a 0.
+LLM_COST_KEY = "performance.cost.llm"
 
 
 def counts_in_headlines(result: object) -> bool:
@@ -394,6 +398,55 @@ async def run_quality_figures(
     if not quality_keys or not run_ids:
         return {run_id: {} for run_id in run_ids}
     return await aggregate_metrics_by_run(db, run_ids, penalty_factor=0.0, keys=quality_keys)
+
+
+@dataclass(frozen=True)
+class RunLlmCost:
+    """One run's estimated LLM cost over the entries its scores count.
+
+    ``total`` is ``None`` when none of them has a recorded cost, never ``0``;
+    ``priced_entries`` below ``entries`` says it adds up only part of them.
+    """
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
+async def run_llm_costs(
+    db: AsyncSession, run_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, RunLlmCost]:
+    """Each run's :data:`LLM_COST_KEY` added up, for the Activity tab's Cost column.
+
+    A sum, where Stage 1 would average it. Over the entries that count in headlines
+    (:func:`result_counts_in_headlines`), as the comparison's leaderboard adds it up.
+    Every requested run gets an entry.
+    """
+    if not run_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            EvaluationResult.run_id,
+            func.count(EvaluationResult.id),
+            func.count(EvaluationMetric.value),
+            func.sum(EvaluationMetric.value),
+        )
+        # (result_id, key) is unique: the join never counts an entry twice.
+        .outerjoin(
+            EvaluationMetric,
+            and_(
+                EvaluationMetric.result_id == EvaluationResult.id,
+                EvaluationMetric.key == LLM_COST_KEY,
+            ),
+        )
+        .where(EvaluationResult.run_id.in_(run_ids), result_counts_in_headlines())
+        .group_by(EvaluationResult.run_id)
+    )
+    found = {
+        run_id: RunLlmCost(None if total is None else float(total), priced, entries)
+        for run_id, entries, priced, total in rows.all()
+    }
+    return {run_id: found.get(run_id, RunLlmCost(None, 0, 0)) for run_id in run_ids}
 
 
 def _pooled_counts(

@@ -4251,8 +4251,9 @@ async def execute_evaluation_run(
                 # with the ``json.*``/``stix.*`` quality keys.
                 try:
                     # In-memory timeline first, for the same flush race.
+                    # A reused entry's source spans answer for a timeline without usage.
                     perf_token_usage = await _resolve_agent_token_usage(
-                        db, agent_local_traces, agent_trace_ids
+                        db, agent_local_traces, agent_trace_ids or reused_trace_ids
                     )
                     perf_chain = (
                         await _chain_inputs(

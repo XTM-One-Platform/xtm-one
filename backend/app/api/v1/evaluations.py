@@ -24,7 +24,7 @@ import uuid
 import zipfile
 from collections.abc import Iterable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, cast
 
@@ -134,6 +134,7 @@ from app.api.v1.schemas.evaluation import (
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
+from app.core.config import settings as app_settings
 from app.core.database import get_db
 from app.core.security import UnusableSecretError, timing_safe_str_eq
 from app.core.utils import build_content_disposition, fit_copy_name, format_exception_message, safe_uuid
@@ -154,9 +155,19 @@ from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.evaluation.aggregation import counts_in_headlines, run_quality_figures
+from app.services.evaluation.aggregation import (
+    counts_in_headlines,
+    run_llm_costs,
+    run_quality_figures,
+)
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
 from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
+from app.services.evaluation.cost_visibility import (
+    cost_data_masked,
+    served_aggregate,
+    served_execution_details,
+    served_value,
+)
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
 from app.services.evaluation.dataset_family_compatibility import (
     check_family_compatibility,
@@ -1539,7 +1550,7 @@ async def get_result_metrics(
         response.append(
             {
                 "key": k,
-                "value": v,
+                "value": served_value(k, v),
                 "half": _metric_half(k),
                 "unit": metric_unit(k),
                 "shown_on_entry": view.shown,
@@ -1573,7 +1584,7 @@ async def get_run_metrics_aggregate(
                 "unit": metric_unit(k),
                 "pooled": is_pooled_key(k),
                 "macro": is_macro_key(k),
-                **v,
+                **served_aggregate(k, v),
             }
             for k, v in sorted(aggregates.items())
         ],
@@ -1960,8 +1971,8 @@ async def get_run(
             "is_execution_anomaly": r.execution_anomaly_kind is not None,
             "execution_anomaly_kind": r.execution_anomaly_kind,
             "is_judge_failure": bool(r.is_judge_failure),
-            "execution_details": _truncate_execution_details_for_response(
-                r.execution_details
+            "execution_details": served_execution_details(
+                _truncate_execution_details_for_response(r.execution_details)
             ),
             "created_at": r.created_at.isoformat(),
         }
@@ -5106,8 +5117,6 @@ def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...])
 
 def _launch_concurrency(evaluation: Evaluation) -> int:
     """Runs one execution dispatches at once: what a placebo comparison's deadline scales by."""
-    from app.core.config import settings as app_settings
-
     return 1 if evaluation.run_mode == "sequential" else app_settings.evaluation_max_concurrent_runs
 
 
@@ -5901,6 +5910,7 @@ async def list_runs(
     exclude_comparisons: bool = Query(False),
     # `Annotated`, so a direct call (the tests) reads a real default, not the `Query` marker.
     metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
+    include_cost: Annotated[bool, Query()] = False,
     user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -5912,6 +5922,10 @@ async def list_runs(
     ``metric_keys`` adds each completed run's own figure on those quality metrics
     (``metric_values``, ``metric_counts``: :func:`run_quality_figures`), the columns
     the Activity tab shows; any other key is ignored.
+
+    ``include_cost`` adds each finished run's estimated LLM cost (``llm_cost``,
+    :func:`run_llm_costs`), the Activity tab's Cost column; none is served where
+    ``OBSERVABILITY_COST_DATA_ENABLED`` is off.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     await _get_user_evaluation(
@@ -5953,6 +5967,14 @@ async def list_runs(
         if metric_keys
         else {}
     )
+    # A failed or cancelled run spent what its entries record; one still going is partial.
+    costs = (
+        await run_llm_costs(
+            db, [r.id for r in runs if r.status in ("completed", "failed", "cancelled")]
+        )
+        if include_cost and not cost_data_masked()
+        else {}
+    )
     responses = []
     for r in runs:
         response = await _build_run_response(
@@ -5967,6 +5989,8 @@ async def list_runs(
         response["metric_counts"] = {
             key: list(figure.counts) for key, figure in run_figures.items() if figure.counts is not None
         }
+        cost = costs.get(r.id)
+        response["llm_cost"] = asdict(cost) if cost else None
         responses.append(response)
     return responses
 

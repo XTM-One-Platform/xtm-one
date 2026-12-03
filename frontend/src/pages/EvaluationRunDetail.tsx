@@ -51,6 +51,7 @@ import { PageSkeleton } from "@/components/ui/skeleton";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { Input } from "@/components/ui/input";
 import { Tip } from "@/components/ui/tooltip";
+import { MaskedCost } from "@/components/ui/masked-cost";
 import { RunVersionChips } from "@/components/evaluation/run-version-chips";
 import { PlaceboArmTag } from "@/components/evaluation/PlaceboArmTag";
 import { PlaceboSnapshotCard } from "@/components/evaluation/PlaceboSnapshotCard";
@@ -75,7 +76,7 @@ import { useFormatter } from "@/i18n";
 import { COPY_FEEDBACK_DELAY, EVALUATION_STATUS_CONFIG, EVALUATION_SUB_SCORES, EVALUATION_TRIGGER_LABELS, metricEntryDisplayName, MODEL_INDEPENDENT, PARAM_SOURCE_COLORS, PARAM_SOURCE_LABELS, REUSE_BADGE_CONFIG, RUN_TAG_BASELINE_KEY, headlineColorClass, headlineDef } from "@/lib/constants";
 import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectPath } from "@/lib/evaluation-subject";
-import { formatRunMetricValue } from "@/lib/run-metric-format";
+import { formatRunMetricValue, isCostMetric } from "@/lib/run-metric-format";
 import type {
   EvaluationResult,
   EvaluationRun,
@@ -95,6 +96,7 @@ import type {
 import { EXTRACTION_FAILED_KEY } from "@/types";
 import { RUN_LEVEL_EXCLUSION_KEY } from "@/types";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 
 const JUDGE_PARSE_FAILURE_PREFIX = "Failed to parse judge response";
@@ -1555,6 +1557,13 @@ function meanBasis(row: MetricAggregate): MeanBasis | null {
   return row.macro ? "macro" : row.pooled ? "pooled" : null;
 }
 
+/** A metric's value on the run page; a cost reads "--$" where cost data is masked. */
+function RunMetricValue({ metricKey, value, unit }: { metricKey: string; value: number | null; unit?: RunMetric["unit"] }) {
+  const costDataAvailable = useCostDataAvailability();
+  if (!costDataAvailable && isCostMetric(metricKey, unit)) return <MaskedCost />;
+  return <>{formatRunMetricValue(metricKey, value, unit)}</>;
+}
+
 /** `showState` is off for telemetry, which composes no overall score: a "Not counted"
  * badge on each of its rows would say nothing the group's caption does not. */
 function MetricRowsTable({ rows, showContribution, showState = true }: { rows: MetricRow[]; showContribution: boolean; showState?: boolean }) {
@@ -1611,11 +1620,11 @@ function MetricRowsTable({ rows, showContribution, showState = true }: { rows: M
                     {r.contribution === undefined ? "—" : r.contribution.toFixed(2)}
                   </td>
                 )}
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.mean, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.p50, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.p95, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.min, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.max, r.unit)}</td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.mean} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.p50} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.p95} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.min} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.max} unit={r.unit} /></td>
                 <td className="py-1.5 pl-3 text-right text-default-secondary">{r.count}</td>
               </tr>
             );
@@ -2129,7 +2138,9 @@ function MetricCell({ metric, detail }: { metric: RunMetric; detail: unknown }) 
     <MetricName metricKey={metric.key} entryLabel={metric.entry_label} className="text-[11px] text-default-secondary break-all" />
   );
   const value = (
-    <span className="text-[11px] font-mono-plex break-all text-right">{formatRunMetricValue(metric.key, metric.value, metric.unit)}</span>
+    <span className="text-[11px] font-mono-plex break-all text-right">
+      <RunMetricValue metricKey={metric.key} value={metric.value} unit={metric.unit} />
+    </span>
   );
 
   if (classified.kind !== "prf" && classified.kind !== "by_type") {

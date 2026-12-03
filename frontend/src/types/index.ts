@@ -8593,6 +8593,10 @@ export interface EvaluationRun {
   // and a pooled one's summed `[numerator, denominator]`. Absent means none, never 0.
   metric_values?: Record<string, number>;
   metric_counts?: Record<string, [number, number]>;
+  // The runs list only, with `includeCost`, on a finished run: the estimated LLM cost
+  // (USD) of its entries that count in headlines, judge left out. `total` is `null`
+  // when none has a recorded cost, never 0.
+  llm_cost?: { total: number | null; priced_entries: number; entries: number } | null;
   // The entries Overall Quality considers, those it covers, and per reason how many it
   // leaves out. `null` on a run scored before it was recorded.
   quality_coverage?: QualityCoverage | null;

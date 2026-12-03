@@ -240,6 +240,49 @@ describe("EvaluationDetail's Activity columns", () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith("/evaluations/e-1", { activity_columns: ["stix.entity_prf", "judge"] }));
   });
 
+  it.each([
+    ["the total of its entries", { total: 0.42, priced_entries: 2, entries: 2 }, ["$0.42"]],
+    ["a total marked partial when only some entries are priced", { total: 0.1, priced_entries: 1, entries: 2 }, ["$0.10", "partial"]],
+    ["N/A, never $0, when no entry is priced", { total: null, priced_entries: 0, entries: 2 }, ["N/A"]],
+  ])("shows a run's cost once the column is picked: %s", async (_case, llmCost, shown) => {
+    evaluation = { ...EVALUATION, activity_columns: ["cost"] };
+    get.mockImplementation(((path: string) => {
+      if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
+      if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
+      if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([{ ...RUN, llm_cost: llmCost }]);
+      return Promise.resolve([]);
+    }) as typeof api.get);
+    renderActivity();
+
+    const row = (await screen.findByText("STIX Extractor", { selector: "td span" })).closest("tr") as HTMLElement;
+    // Masked until the deployment says cost data may be shown.
+    await waitFor(() => expect(row.textContent).not.toContain("--$"));
+    for (const text of shown) expect(row.textContent).toContain(text);
+    expect(row.textContent).not.toContain("$0.00");
+    expect(headers()).toContain("Cost");
+    expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/runs\?limit=20&offset=0&include_cost=true$/));
+  });
+
+  it("masks a run's cost where the deployment hides cost data", async () => {
+    evaluation = { ...EVALUATION, activity_columns: ["cost"] };
+    get.mockImplementation(((path: string) => {
+      if (path === "/auth/config") return Promise.resolve({ cost_data_available: false });
+      if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
+      if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
+      if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/runs"))
+        return Promise.resolve([{ ...RUN, llm_cost: { total: 0.42, priced_entries: 2, entries: 2 } }]);
+      return Promise.resolve([]);
+    }) as typeof api.get);
+    renderActivity();
+
+    const row = (await screen.findByText("STIX Extractor", { selector: "td span" })).closest("tr") as HTMLElement;
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/auth/config"));
+    expect(row.textContent).toContain("--$");
+    expect(row.textContent).not.toContain("$0.42");
+  });
+
   it("shows the columns picked for the evaluation before the family's defaults", async () => {
     evaluation = { ...EVALUATION, activity_columns: ["stix.semantic_validity", "quality"] };
     renderActivity();
