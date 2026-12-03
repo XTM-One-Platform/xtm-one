@@ -925,6 +925,7 @@ def run_data(
     workspace_ids: Iterable[object] = (),
     personal_owner_ids: Iterable[object] = (),
     lost_to_restarts: Mapping[str, Any] | None = None,
+    cancelled_completed_calls: int | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
 
@@ -932,8 +933,17 @@ def run_data(
     worked (#3378): ``{"resumes": N, "completed_calls": N}``. The event then says ``lost_to_restarts``
     true, ``partial`` true (its earlier attempts may have staged work), ``resumes`` and
     ``completed_calls``, so a listener tells it from a run that never ran.
+
+    *cancelled_completed_calls*: a run ended ``cancelled`` after its task's turn
+    had started (#3568): the tool calls it completed. The event carries them as
+    ``completed_calls``, with ``partial`` true when at least one completed (its
+    work so far is kept on the task).
     """
     lost = dict(lost_to_restarts) if isinstance(lost_to_restarts, Mapping) else None
+    cancelled_calls = (
+        max(0, int(cancelled_completed_calls or 0)) if reason == "cancelled" and cancelled_completed_calls else 0
+    )
+    completed_calls = int(lost.get("completed_calls") or 0) if lost is not None else cancelled_calls
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
     return {
@@ -950,10 +960,11 @@ def run_data(
         # A completed run that stopped before its task was done, said outright:
         # a listener never has to know the list of unfinished stop reasons. A
         # run failed on a deadline lost to restarts after it worked too (#3378).
-        "partial": bool(stop_reason) or lost is not None,
+        # A cancelled run that had completed calls too (#3568).
+        "partial": bool(stop_reason) or lost is not None or cancelled_calls > 0,
         "lost_to_restarts": lost is not None,
         "resumes": int(lost.get("resumes") or 0) if lost is not None else 0,
-        "completed_calls": int(lost.get("completed_calls") or 0) if lost is not None else 0,
+        "completed_calls": completed_calls,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).
