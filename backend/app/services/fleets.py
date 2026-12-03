@@ -1747,7 +1747,19 @@ async def configured_handover_reach(
     if not targets or source_agent_id is None:
         return set()
     hidden = await _crossing_unexposed(db, source_agent_id, targets)
-    candidates = [t for t in targets if t not in hidden]
+    return await handover_targets_held(db, source_agent_id, [t for t in targets if t not in hidden])
+
+
+async def handover_targets_held(
+    db: AsyncSession, source_agent_id: uuid.UUID, target_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The *target_ids* the agent *source_agent_id* still reaches (:func:`handover_holder_reach_clause`).
+
+    What a configured handover of the source still grants: its peers
+    (:func:`configured_handover_reach`) and its authority over their
+    scheduled work (``scheduled_work_items``). Each lapsed target is logged.
+    """
+    candidates = list(target_ids)
     if not candidates:
         return set()
     from sqlalchemy.orm import aliased
