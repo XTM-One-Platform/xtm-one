@@ -655,6 +655,7 @@ ee:
   - frontend/src/pages/PollVote.tsx
   - frontend/src/pages/Operations.*
   - frontend/src/pages/Tasks.tsx
+  - frontend/src/pages/WorkItemDetail.tsx
   - frontend/src/pages/operations/**
   - frontend/src/pages/WorkspaceProject.tsx
   - frontend/src/pages/integration-detail/ActivityTab.tsx

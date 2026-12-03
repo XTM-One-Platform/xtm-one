@@ -12027,6 +12027,7 @@
   "A filed conversation becomes searchable once it has been quiet this long ({min}-{max}).": "A filed conversation becomes searchable once it has been quiet this long ({min}-{max}).",
   "Workspace not found": "Workspace not found",
   "It may have been deleted, or it is not shared with you.": "It may have been deleted, or it is not shared with you.",
+  "Back to Work Items": "Back to Work Items",
   "Back to Workspaces": "Back to Workspaces",
   "Manage sources": "Manage sources",
   "View sources": "View sources",

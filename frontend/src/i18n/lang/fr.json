@@ -12026,6 +12026,7 @@
   "A filed conversation becomes searchable once it has been quiet this long ({min}-{max}).": "Une conversation classée devient consultable une fois restée inactive aussi longtemps ({min}-{max}).",
   "Workspace not found": "Espace de travail introuvable",
   "It may have been deleted, or it is not shared with you.": "Il a peut-être été supprimé, ou il n'est pas partagé avec vous.",
+  "Back to Work Items": "Retour aux éléments de travail",
   "Back to Workspaces": "Retour aux espaces de travail",
   "Manage sources": "Gérer les sources",
   "View sources": "Voir les sources",
