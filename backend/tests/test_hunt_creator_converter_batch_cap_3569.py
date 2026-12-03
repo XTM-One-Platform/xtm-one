@@ -30,6 +30,17 @@ def test_the_hunt_creator_caps_each_converter_task_at_three_rules():
     assert "all spawned in the same response" in persona
 
 
+def test_the_hunt_creator_spawns_in_waves_within_the_per_run_task_limit():
+    from app.core.config import Settings
+
+    persona = _read("agent_persona", "opencti-threat-hunt-creator.md")
+    limit = Settings.model_fields["max_concurrent_sub_agent_tasks_per_run"].default
+    assert f"Fire tasks in waves of at most {limit}." in persona
+    assert f"up to {limit} active tasks (the per-run limit)" in persona
+    assert "keep EVERY task ID of every wave" in persona
+    assert "Fire ALL tasks at once" not in persona
+
+
 def test_the_converter_bounds_its_hunting_queries_and_skips_unresolved_tables():
     persona = _read("agent_persona", "opencti-detection-rule-converter.md")
     assert "at most 2 hunting queries per rule" in persona
