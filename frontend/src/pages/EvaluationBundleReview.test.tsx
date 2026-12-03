@@ -318,6 +318,18 @@ describe("EvaluationBundleReview, a run", () => {
     expect(screen.getByText(/dimmed: no “Alias”/)).toBeInTheDocument();
   });
 
+  it("reads --$ for the run's cost where cost data is hidden", async () => {
+    mockRunReview();
+    const served = get.getMockImplementation() as typeof api.get;
+    get.mockImplementation((async (url: string) =>
+      url === "/auth/config" ? { cost_data_available: false } : served(url)) as typeof api.get);
+    renderAt("?run=run-r2");
+
+    const figures = await screen.findByRole("group", { name: "Run figures" });
+    expect(within(figures).getByText("--$")).toBeInTheDocument();
+    expect(within(figures).queryByText(/no cost reported/)).not.toBeInTheDocument();
+  });
+
   it("opens the judge's reasoning and the object's history", async () => {
     mockRunReview();
     renderAt("?run=run-r2&entry=e1");

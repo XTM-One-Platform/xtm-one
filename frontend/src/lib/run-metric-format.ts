@@ -15,6 +15,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import type { MetricUnit } from "@/types";
 
+/** Whether a metric's value is a cost amount; `cost_usd`, on older recorded runs, declares no unit. */
+export function isCostMetric(key: string, unit?: MetricUnit | null): boolean {
+  return unit === "currency" || (unit == null && key === "cost_usd");
+}
+
 /** A run metric's value as the run page shows it, formatted by its declared unit. */
 export function formatRunMetricValue(key: string, value: number | null, unit?: MetricUnit | null): string {
   if (value == null) return "—";

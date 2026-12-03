@@ -28,10 +28,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { MASKED_COST_VALUE, MaskedCost } from "@/components/ui/masked-cost";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useFormatter } from "@/i18n";
 import {
   BOARD_METRIC_LABELS,
@@ -84,6 +86,7 @@ type Roles = { a: string | null; b: string | null };
 
 export function LeaderboardTab({ board, metric, metrics, label, onMetricChange }: Props) {
   const { t_i18n } = useFormatter();
+  const costDataAvailable = useCostDataAvailability();
   const { toast } = useToast();
   const [rows, setRows] = useState<Rows>("configs");
   const [pick, setPick] = useState<LaunchPick>("latest");
@@ -139,7 +142,8 @@ export function LeaderboardTab({ board, metric, metrics, label, onMetricChange }
       <ReviewHead reference={review.reference} current={review.current} nameOf={nameOf} onClear={review.clearReference} />
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedFilter
-          options={boardMetrics.map((m) => ({ key: m.key, label: m.label }))}
+          // Nothing to rank or chart on a masked cost: the runs table shows it as such.
+          options={boardMetrics.filter((m) => costDataAvailable || m.key !== COST_METRIC).map((m) => ({ key: m.key, label: m.label }))}
           value={key}
           onChange={(next: string) => pickMetric(next)}
           ariaLabel={t_i18n("Metric")}
@@ -470,8 +474,13 @@ function RankedRuns({
   onRun: (r: BoardRun) => void;
 }) {
   const { t_i18n } = useFormatter();
+  const costDataAvailable = useCostDataAvailability();
   const text = useLaunchText(board.launches);
   const key = metric.key;
+  // A masked cost column has nothing to read, sort or export.
+  const maskedCost: Partial<DataTableColumn<BoardRun>> = costDataAvailable
+    ? {}
+    : { cell: () => <MaskedCost className="text-default-secondary" />, sortValue: undefined, csv: () => MASKED_COST_VALUE };
   const ranked = useMemo(() => {
     const on = new Set(shown);
     return board.runs
@@ -540,6 +549,7 @@ function RankedRuns({
       },
       firstSort: "desc",
       hideable: true,
+      ...(m.key === COST_METRIC ? maskedCost : {}),
     })),
     {
       key: "cost",
@@ -550,6 +560,7 @@ function RankedRuns({
       csv: (r) => (r.cost == null ? "" : r.cost.toFixed(5)),
       hideable: true,
       defaultHidden: true,
+      ...maskedCost,
     },
     {
       key: "seconds",

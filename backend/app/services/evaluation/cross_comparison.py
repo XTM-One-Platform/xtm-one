@@ -61,6 +61,7 @@ from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.services.evaluation.aggregation import LLM_COST_KEY, counts_in_headlines
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
+from app.services.evaluation.cost_visibility import served_value
 from app.services.evaluation.framing import REFUSED_CALLS_KEY, refused_main_cause
 from app.services.evaluation.metric_package import (
     is_pooled_key,
@@ -349,7 +350,7 @@ async def compare_evaluations(
         for rid, key, value, numerator, denominator in rows.all():
             cell = by_result[str(rid)]
             if key == COST_KEY:
-                cell["cost"] = value
+                cell["cost"] = served_value(key, value)
             elif numerator is None or denominator is None:
                 continue
             elif cell["counted"]:

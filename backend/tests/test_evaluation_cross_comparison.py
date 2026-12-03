@@ -11,15 +11,25 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 
-from app.api.v1.evaluations import compare_evaluations_route, get_bundle_review, get_bundle_reviews
+from app.api.v1.evaluations import (
+    compare_evaluations_route,
+    get_bundle_review,
+    get_bundle_reviews,
+    get_result_metrics,
+    get_run,
+    get_run_metrics_aggregate,
+)
 from app.api.v1.schemas.evaluation import BundleReviewResponse, BundleReviewsRequest, EvaluationComparisonResponse
+from app.core.config import settings as app_settings
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
 from app.services.evaluation.bundle_review import EXPECTED, build_review
+from app.services.evaluation.cost_visibility import served_value
 from app.services.evaluation.metric_package import canonical_stix_bundle, reference_key
 from tests.evaluation_database import _admin, _make_db, _stub_audit_and_groups  # noqa: F401
 
@@ -451,3 +461,56 @@ async def test_a_runs_entries_are_reviewed_in_one_batch_without_their_text():
     assert (with_text.entry.position, with_text.entry.entry_count, with_text.entry.dataset_name) == (0, 2, "A data")
     assert with_text.entry.key and served[0].entry.key == with_text.entry.key
     assert with_text.metric_suite_version and with_text.answers[0].metric_suite_version is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown", [True, False], ids=["cost_data_shown", "cost_data_hidden"])
+async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypatch, shown):
+    """Comparison, bundle review, run detail and both metric reads: a hidden cost is served
+    empty, never 0, the other figures unchanged and nothing stored rewritten."""
+    cost = "performance.cost.llm"
+    stored = {"metric_results": {cost: _scored(0.25, prices={"input": "0.000003"}), "stix.entity_prf": _scored(66.7)}}
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            admin = await _admin(session)
+            a, agent, entries = await _evaluation(session, "A", "STIX_BUNDLE", [_bundle(_sdo("malware", "Dante"))], "Grounded")
+            run = await _run(session, a, agent, "m1", entries, [(1, 2)], cost=0.25)
+            result = (await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalar_one()
+            result.execution_details = stored
+            await session.commit()
+            run_id, result_id = str(run.id), str(result.id)
+
+            compared = await compare_evaluations_route(ids=str(a.id), user=admin, db=session)
+            review = await get_bundle_review(result_ids=result_id, user=admin, db=session)
+            detail = await get_run(run_id, user=admin, db=session)
+            per_result = await get_result_metrics(run_id, result_id, user=admin, db=session)
+            aggregate = await get_run_metrics_aggregate(run_id, user=admin, db=session)
+            await session.refresh(result)
+            kept = await session.scalar(select(EvaluationMetric.value).where(EvaluationMetric.key == cost))
+    finally:
+        await cleanup()
+
+    amount = 0.25 if shown else None
+    assert [c["cost"] for c in compared["cells"]] == [amount]
+    assert [c["seconds"] for c in compared["cells"]] == [30.0]
+    assert [answer["cost"] for answer in review["answers"]] == [amount]
+    outcomes = detail["results"][0]["execution_details"]["metric_results"]
+    assert outcomes["stix.entity_prf"] == stored["metric_results"]["stix.entity_prf"]
+    assert outcomes[cost] == (stored["metric_results"][cost] if shown else {"status": "scored", "value": None, "detail": None})
+    assert {r["key"]: r["value"] for r in per_result} == {cost: amount, MICRO: 50.0}
+    stats = {a["key"]: a for a in aggregate["aggregates"]}
+    assert [stats[cost][name] for name in ("mean", "p50", "p95", "min", "max", "count")] == [amount] * 5 + [1]
+    assert stats[MICRO]["mean"] == 50.0
+    assert kept == 0.25 and result.execution_details == stored
+
+
+@pytest.mark.parametrize(
+    ("key", "hidden"),
+    [("performance.cost.llm", True), ("cost_usd", True), ("performance.latency.wall_clock", False), (MICRO, False)],
+)
+def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden):
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", False)
+    assert served_value(key, 1.5) == (None if hidden else 1.5)

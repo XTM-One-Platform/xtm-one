@@ -162,6 +162,12 @@ from app.services.evaluation.aggregation import (
 )
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
 from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
+from app.services.evaluation.cost_visibility import (
+    cost_data_masked,
+    served_aggregate,
+    served_execution_details,
+    served_value,
+)
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
 from app.services.evaluation.dataset_family_compatibility import (
     check_family_compatibility,
@@ -1544,7 +1550,7 @@ async def get_result_metrics(
         response.append(
             {
                 "key": k,
-                "value": v,
+                "value": served_value(k, v),
                 "half": _metric_half(k),
                 "unit": metric_unit(k),
                 "shown_on_entry": view.shown,
@@ -1578,7 +1584,7 @@ async def get_run_metrics_aggregate(
                 "unit": metric_unit(k),
                 "pooled": is_pooled_key(k),
                 "macro": is_macro_key(k),
-                **v,
+                **served_aggregate(k, v),
             }
             for k, v in sorted(aggregates.items())
         ],
@@ -1965,8 +1971,8 @@ async def get_run(
             "is_execution_anomaly": r.execution_anomaly_kind is not None,
             "execution_anomaly_kind": r.execution_anomaly_kind,
             "is_judge_failure": bool(r.is_judge_failure),
-            "execution_details": _truncate_execution_details_for_response(
-                r.execution_details
+            "execution_details": served_execution_details(
+                _truncate_execution_details_for_response(r.execution_details)
             ),
             "created_at": r.created_at.isoformat(),
         }
@@ -5966,7 +5972,7 @@ async def list_runs(
         await run_llm_costs(
             db, [r.id for r in runs if r.status in ("completed", "failed", "cancelled")]
         )
-        if include_cost and app_settings.observability_cost_data_enabled
+        if include_cost and not cost_data_masked()
         else {}
     )
     responses = []
