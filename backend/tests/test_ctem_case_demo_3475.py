@@ -40,7 +40,7 @@ def test_the_gate_of_a_key_is_its_head_without_the_case_id() -> None:
 
 def test_a_clone_copies_every_loop_column_but_its_own_ids() -> None:
     names = {c.name for c in CtemCase.__table__.columns}
-    assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "created_at", "updated_at"}
+    assert set(demo.COPIED_COLUMNS) == names - {"id", "demo", "demo_live", "created_at", "updated_at"}
 
 
 def test_a_demo_case_detail_is_read_by_administrators_alone() -> None:
@@ -336,8 +336,8 @@ async def test_a_clone_of_a_resolved_and_an_open_case_copies_history_and_leaves_
             assert clone.demo is True and source.demo is False
             assert clone.state == source.state and clone.keys == source.keys and clone.title == source.title
             copied = await _history(session, clone.id)
-            assert copied[: len(before[cid])] == before[cid]
-            assert copied[-1][0] == "note"
+            # The copy reads as its source (#3528): its history, no note of its own.
+            assert copied == before[cid]
             assert await _history(session, world[cid]) == before[cid]  # source history unchanged
             members = (
                 await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == clones[cid]))

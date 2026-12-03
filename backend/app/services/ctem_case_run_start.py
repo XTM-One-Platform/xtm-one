@@ -76,9 +76,12 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
     """The start verdict of a run about *case_id* (module docstring)."""
     from app.services import ctem_cases_store as store
 
-    found = (await db.execute(select(CtemCase.state, CtemCase.demo).where(CtemCase.id == case_id))).one_or_none()
+    found = (
+        await db.execute(select(CtemCase.state, CtemCase.demo, CtemCase.demo_live).where(CtemCase.id == case_id))
+    ).one_or_none()
     state = found[0] if found is not None else None
-    if found is not None and found[1]:
+    # A copy gone live (#3528) is worked as in production.
+    if found is not None and found[1] and not found[2]:
         # A demo case is outside the loop (#3475): a run that reached it anyway does nothing.
         return CaseStart(
             proceed=False,
@@ -139,8 +142,11 @@ def event_case(event: dict[str, Any]) -> uuid.UUID | None:
 
 async def _live_case_ids(db: AsyncSession, case_ids: set[uuid.UUID]) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
     """Which of *case_ids* still exist, and which of those are demo cases (#3475), in one read."""
-    rows = (await db.execute(select(CtemCase.id, CtemCase.demo).where(CtemCase.id.in_(case_ids)))).all()
-    return {row[0] for row in rows}, {row[0] for row in rows if row[1]}
+    rows = (
+        await db.execute(select(CtemCase.id, CtemCase.demo, CtemCase.demo_live).where(CtemCase.id.in_(case_ids)))
+    ).all()
+    # A copy gone live (#3528) keeps its events, as in production.
+    return {row[0] for row in rows}, {row[0] for row in rows if row[1] and not row[2]}
 
 
 async def events_start(db: AsyncSession, events: list[dict[str, Any]]) -> EventsStart:

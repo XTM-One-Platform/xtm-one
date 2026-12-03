@@ -73,6 +73,17 @@ def test_the_brief_drops_the_stamped_notes_on_top_only() -> None:
     assert demo.brief_of(None) is None
 
 
+def test_a_reset_copy_card_takes_the_production_answer_and_a_plain_copy_keeps_the_record() -> None:
+    copy = CtemCase(demo=True, demo_live=False)
+    reset = {demo.RESET_PAYLOAD_KEY: {"gate": "ctem.mobilize", "state": "remediating", "resolution_kind": None}}
+    assert demo.takes_production_answer(copy, reset) is True
+    assert demo.takes_production_answer(copy, {"case_id": COPY}) is False
+    assert demo.takes_production_answer(copy, None) is False
+    # A copy gone live answers every later gate as in production.
+    demo.go_live(copy)
+    assert copy.demo_live is True and demo.takes_production_answer(copy, None) is True
+
+
 def test_an_ask_without_options_is_not_copied() -> None:
     assert demo.copied_ask(None, SOURCE, COPY) is None
     assert demo.copied_ask({"question": "Why?"}, SOURCE, COPY) is None
@@ -231,3 +242,42 @@ async def test_a_reset_copy_shows_the_source_decision_as_it_was_asked_re_pointed
         # The source card keeps its own ids.
         source_card = await _card(session, source_id)
         assert source_card.payload["case_id"] == str(source_id) and source_card.status == "done"
+
+
+@pytest.mark.integration
+async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_is_untouched() -> None:
+    from app.services import ctem_case_run_start as run_start
+    from app.services import ctem_openaev_events as aev
+
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        source_id = world["case"]
+        source = await session.get(CtemCase, source_id)
+        assert source is not None
+        clone = await demo.clone_case(
+            session,
+            source,
+            actor="admin",
+            now=NOW + timedelta(hours=1),
+            reset_to_gate="mobilize",
+            user_id=world["admin"].id,
+        )
+        clone_id = clone.id
+        clone.validations = [{"provider": "openaev", "ref": "simulation/aev-1"}]
+        await session.commit()
+        # Before its answer the copy stays outside the loop (#3475).
+        assert (await run_start.case_start(session, clone_id)).error == run_start.CASE_DEMO
+        card = await _card(session, clone_id)
+        copy = await session.get(CtemCase, clone_id)
+        assert copy is not None and demo.takes_production_answer(copy, card.payload)
+        demo.go_live(copy)
+        await session.commit()
+        session.expire_all()
+        # Gone live: its runs start, its events are kept and its OpenAEV results come back to it.
+        assert (await run_start.case_start(session, clone_id)).proceed is True
+        kept = await run_start.events_start(session, [{"object_type": "ctem_case", "object_id": str(clone_id)}])
+        assert kept.changed is False and len(kept.events) == 1
+        assert clone_id in {c.id for c in await aev.matching_cases(session, "aev-1")}
+        # Still never counted with the organisation's cases, and the source is not written.
+        reread = await session.get(CtemCase, source_id)
+        assert reread is not None and reread.demo_live is False and reread.state == "remediating"

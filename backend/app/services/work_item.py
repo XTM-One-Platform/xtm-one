@@ -5494,6 +5494,11 @@ async def answer_work_item(
         from app.services import ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
+        if demo_case is not None and ctem_case_demo.takes_production_answer(demo_case, item.payload):
+            # A copy reset to a gate (#3528) is worked as in production from its answer on: the item
+            # reopens to its owner and the Gate answered run applies it, on the copy alone.
+            ctem_case_demo.go_live(demo_case)
+            demo_case = None
         if demo_case is not None:
             # A gate on a demo case (#3475): the answer is recorded on the case history and the
             # item ends done; no owner run is dispatched, no ticket, no event, no loop step.

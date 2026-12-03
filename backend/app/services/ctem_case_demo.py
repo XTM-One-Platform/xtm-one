@@ -7,7 +7,7 @@ and ``POST /ctem-cases/{id}/clone``) into a new case flagged ``demo``. The clone
 holds a copy of the members (the same ``source:external_id`` references: the
 source issues and signals are not touched), the state, owner, SLA, evidence and
 the whole history of the source, whatever its state (a resolved case included),
-followed by one ``note`` naming the source. The source case is never changed.
+with no note of its own (#3528): it reads as its source. The source case is never changed.
 
 A demo case is outside the loop:
 
@@ -32,8 +32,12 @@ gate, the later phase artefacts are dropped (tickets, resolution, accepted
 risk, and the validation results before a validation or scoping gate), the copy
 waits on a person and gets its own gate card keyed on the copy, copied from the
 source's card as it was asked (its decision row once answered, #3528), every
-mention of the source re-pointed at the copy (or a plain approve / reject card). Its answer replays the step
-the gate leads to on the copy alone (:func:`record_demo_answer`).
+mention of the source re-pointed at the copy (or a plain approve / reject card). Its answer is
+worked as in production (#3528, :func:`takes_production_answer`): the copy goes live
+(``demo_live``, :func:`go_live`), the item reopens to its owner and the Gate answered run
+applies it; from then on the copy's runs, case events, OpenCTI and OpenAEV objects and
+validation results follow the production path, keyed by the copy alone. The sweeps, the
+counts, the signal matching and external tickets keep skipping it.
 """
 
 from __future__ import annotations
@@ -81,8 +85,6 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "exploitation",
     "attack_path",
 )
-#: The note a clone ends its history with.
-COPIED_NOTE = "Demo copy of case {source} (#3475): {events} event(s) copied from it; outside the loop."
 #: The result of a gate item answered on a demo case.
 DEMO_ANSWER_RESULT = "Answer recorded on case {case_id}."
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -323,12 +325,9 @@ async def clone_case(
         )
     latest = max((row.at for row in events if row.at is not None), default=now)
     noted = max(now, latest + timedelta(microseconds=1))
-    if gate is None:
-        note = COPIED_NOTE.format(source=source.id, events=len(events))
-        db.add(CtemCaseEvent(case_id=clone.id, at=noted, actor=actor[:64], kind="note", reason=note))
-    else:
-        # A copy reset to a gate reads as the source did when it waited there (#3528):
-        # no note on its timeline, the demo flag stays on the case row alone.
+    if gate is not None:
+        # A copy reads as its source (#3528): no note on its timeline, the demo flag stays on
+        # the case row alone; the source id stays in the clone's answer and in the audit.
         await _reset(db, source, clone, gate=gate, actor=actor, at=noted, user_id=user_id, asked=asked)
     await db.flush()
     await _refuse_during_purge()
@@ -445,12 +444,39 @@ def case_ids_in(text: object) -> list[uuid.UUID]:
     return [uuid.UUID(found) for found in dict.fromkeys(_UUID.findall(text))]
 
 
-async def demo_ids(db: AsyncSession, case_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """Which of *case_ids* are demo cases, in one read."""
+async def demo_ids(db: AsyncSession, case_ids: list[uuid.UUID], *, live: bool = True) -> set[uuid.UUID]:
+    """Which of *case_ids* are demo cases, in one read; ``live=False`` leaves out a copy gone live (#3528)."""
     if not case_ids:
         return set()
-    rows = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(case_ids), CtemCase.demo.is_(True)))
+    wanted = select(CtemCase.id).where(CtemCase.id.in_(case_ids), CtemCase.demo.is_(True))
+    if not live:
+        wanted = wanted.where(CtemCase.demo_live.is_(False))
+    rows = await db.execute(wanted)
     return set(rows.scalars().all())
+
+
+def takes_production_answer(case: CtemCase, payload: object) -> bool:
+    """Whether a gate card's answer on demo *case* runs the production step (#3528, pure).
+
+    A copy reset to a gate (its card carries :data:`RESET_PAYLOAD_KEY`) and a copy
+    already gone live are worked as in production: the item reopens to its owner,
+    the Gate answered run applies the answer, and everything downstream runs on
+    the copy alone. A plain copy keeps the recorded answer of #3475.
+    """
+    if bool(getattr(case, "demo_live", False)):
+        return True
+    return isinstance(payload, dict) and isinstance(payload.get(RESET_PAYLOAD_KEY), dict)
+
+
+def go_live(case: CtemCase) -> None:
+    """Mark demo *case* as worked from now on (#3528); the caller commits.
+
+    Its runs, case events and live frames, its OpenCTI and OpenAEV objects and the
+    validation results that name it follow the production path, keyed by the copy.
+    The sweeps, the counts, the signal matching and the external tickets keep
+    skipping it, so the source and the organisation's figures are never touched.
+    """
+    case.demo_live = True
 
 
 async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCase | None:
@@ -539,7 +565,8 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
     from app.core.database import async_session
 
     async with async_session() as db:
-        demo = await demo_ids(db, list(dict.fromkeys(wanted)))
+        # A copy gone live (#3528) raises its events as in production.
+        demo = await demo_ids(db, list(dict.fromkeys(wanted)), live=False)
     if not demo:
         return items
     dropped = {str(d) for d in demo}
@@ -548,7 +575,8 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
 
 __all__ = [
     "COPIED_COLUMNS",
-    "COPIED_NOTE",
+    "go_live",
+    "takes_production_answer",
     "DEMO_ANSWER_RESULT",
     "NOT_DEMO",
     "RESET_GATES",

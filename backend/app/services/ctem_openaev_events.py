@@ -363,7 +363,8 @@ async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False))
+                # A demo copy gone live (#3528) takes its own validation results back, as in production.
+                .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False) | CtemCase.demo_live.is_(True))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SCAN_LIMIT)
             )
