@@ -98,3 +98,13 @@ def test_without_voice_around_the_words_the_word_times_stand() -> None:
     # Voiced runs that do not reach the words: nothing to measure on, the speech-to-text's gap is read.
     [pause] = pause_check.heard_pauses("list", TEXT, heard, [(100.0, 101.0)])
     assert round(pause.seconds, 2) == 3.9
+
+
+def test_voice_found_on_one_word_alone_leaves_the_word_times_standing() -> None:
+    heard, voiced, _ = _check({6: 3.9}, {})
+    on, every = heard[6], heard[7]
+    # Only the run of "on" is kept: the run of "every" is not found, the silence cannot be placed on the voice.
+    one_sided = [(s, e) for s, e in voiced if e > on.start and s < on.end]
+    [pause] = pause_check.heard_pauses("list", TEXT, heard, one_sided)
+    assert (pause.before, pause.after) == ("on", "every")
+    assert round(pause.seconds, 2) == round(every.start - on.end, 2)

@@ -160,11 +160,11 @@ def _silence(
 ) -> tuple[float, float] | None:
     """Where the voice is silent between *first* and *second* (two words heard in a row), read on *voiced* (the
     voice's ``speech_timing.voiced_runs``, seconds): ``(start, seconds)`` of the longest unvoiced stretch from the
-    first word's start to the second word's end, ``(end of first, 0)`` when the voice runs through, ``None`` when no
-    voice is found there at all (the word times stand)."""
+    first word's start to the second word's end, ``(end of first, 0)`` when the voice runs through, ``None`` when the
+    voice is not found on both words (the word times stand: a run on one word alone cannot place the silence)."""
     low, high = first[1], second[2]
     runs = sorted((max(s, low), min(e, high)) for s, e in voiced if e > low and s < high)
-    if not runs:
+    if not all(any(e > word[1] and s < word[2] for s, e in runs) for word in (first, second)):
         return None
     best: tuple[float, float] = (first[2], 0.0)
     for (_, end), (start, _) in pairwise(runs):
