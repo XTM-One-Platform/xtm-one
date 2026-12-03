@@ -78,10 +78,8 @@ _DETERMINERS = frozenset(
 )
 #: Words after which the noun needs "the" ("in case X" -> "in the case").
 _NEEDS_ARTICLE = frozenset(
-    {
-        "of", "in", "on", "for", "with", "from", "to", "by", "at", "into", "under", "via", "and", "or",
-        "close", "answer", "approve", "launch", "see", "read", "delete", "open", "reopen", "run", "check",
-    }
+    "of in on for with from to by at into under via and or "
+    "close answer approve launch see read delete open reopen run check".split()
 )
 _PARENS_LEFT = re.compile(r"\(\s*(?:the\s+)?(?:(?:" + _NOUN_RE + r")(?:e?s)?)?\s*\)", re.IGNORECASE)
 _SPACES = re.compile(r"[ \t]{2,}")
@@ -159,7 +157,9 @@ def scrub_prose(value: Any) -> Any:
     if isinstance(value, list):
         return [scrub_prose(item) for item in value]
     if isinstance(value, Mapping):
-        return {key: item if isinstance(key, str) and _skipped(key) else scrub_prose(item) for key, item in value.items()}
+        return {
+            key: item if isinstance(key, str) and _skipped(key) else scrub_prose(item) for key, item in value.items()
+        }
     return value
 
 
