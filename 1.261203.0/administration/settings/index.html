@@ -5311,6 +5311,7 @@
 <li><strong>Claude Sonnet 5.5</strong>: Claude Sonnet 5, then Claude Opus 4.8.</li>
 <li><strong>Claude Sonnet 5, Claude Opus 5, Claude Opus 5.5 and Claude Fable 5.x</strong>: Claude Opus 4.8.</li>
 </ul>
+<p>When the provider is the Filigran AI Gateway and its policy ranks its own models for cyber declines, a cyber decline goes to those models first, in the policy's order, then to the models above. Nothing needs to be set in XTM One: the policy decides.</p>
 <p>The provider's API key must give access to these models. The provider can bill a declined request, so each model that declines can add to its cost. A decline in another category (biology, for example) is never handed to another model. When every model declines, the agent says that the model declined the request.</p>
 <p>An answer blocked by a provider's content filter (OpenAI, Azure OpenAI, Mistral and others) is a decline too, and so is a refusal served through the Filigran AI Gateway. A request that Azure's prompt filter rejects is not: it fails as a provider error. Only a category the provider names can be handed to another model: a filter that names none fails the request. Text a streamed answer had already shown is not kept.</p>
 <p>Once a model has been replaced during a run, XTM One keeps that run's later steps on the model that answered instead of asking the first model again each step. A new run starts again from the model you chose.</p>
@@ -6147,7 +6148,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 01:40:02 UTC"><span class="timeago" datetime="2026-12-02T01:40:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 01:40:02 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 14:12:30 UTC"><span class="timeago" datetime="2026-12-03T14:12:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 14:12:30 UTC">2026-12-03</span>
   </span>
 
     
@@ -6175,6 +6176,11 @@ used.</p>
     
     <nav>
       
+        <a href="https://github.com/fred-lr" class="md-author" title="@fred-lr">
+          
+          <img src="https://avatars.githubusercontent.com/u/294083249?v=4&amp;size=72" alt="fred-lr">
+        </a>
+      
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
           
           <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
@@ -6183,11 +6189,6 @@ used.</p>
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
-        </a>
-      
-        <a href="https://github.com/fred-lr" class="md-author" title="@fred-lr">
-          
-          <img src="https://avatars.githubusercontent.com/u/294083249?v=4&amp;size=72" alt="fred-lr">
         </a>
       
         <a href="https://github.com/davidloiret" class="md-author" title="@davidloiret">
