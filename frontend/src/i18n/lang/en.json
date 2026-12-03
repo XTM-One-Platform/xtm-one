@@ -22966,5 +22966,11 @@
   "These members stay with their owner: {names}.": "These members stay with their owner: {names}.",
   "Fleet transferred": "Fleet transferred",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.",
-  "The fleet's agents are still loading. Try again in a moment.": "The fleet's agents are still loading. Try again in a moment."
+  "The fleet's agents are still loading. Try again in a moment.": "The fleet's agents are still loading. Try again in a moment.",
+  "The agent of this conversation is not available to you": "The agent of this conversation is not available to you",
+  "The history is kept. You can continue this conversation with another agent.": "The history is kept. You can continue this conversation with another agent.",
+  "Your default chat agent is not available": "Your default chat agent is not available",
+  "New chats open with {name}.": "New chats open with {name}.",
+  "Change default agent": "Change default agent",
+  "Unavailable agent": "Unavailable agent"
 }

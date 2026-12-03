@@ -770,6 +770,11 @@ function ChannelBotsSection() {
     );
   };
 
+  const staleDefaultId =
+    agents && user.default_agent_id && !chatAgents.some((a) => a.id === user.default_agent_id)
+      ? user.default_agent_id
+      : null;
+
   const defaultAgentCard = (
     <Card>
       <CardHeader className="pb-3">
@@ -786,7 +791,11 @@ function ChannelBotsSection() {
           aria-label={t_i18n("Default Chat Agent")}
           className="max-w-xs"
           options={chatAgents.map((a) => agentSelectOption(a))}
-          pinned={[{ value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> }]}
+          pinned={[
+            { value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> },
+            // A stored default the list no longer holds keeps a name to show.
+            ...(staleDefaultId ? [{ value: staleDefaultId, label: t_i18n("Unavailable agent") }] : []),
+          ]}
           value={user.default_agent_id || "__general__"}
           onValueChange={(v) => setDefaultAgent(v === "__general__" ? "" : v)}
           placeholder={t_i18n("Search agents...")}

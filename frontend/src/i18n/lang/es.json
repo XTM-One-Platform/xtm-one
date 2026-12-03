@@ -22966,5 +22966,11 @@
   "These members stay with their owner: {names}.": "Estos miembros se quedan con su propietario: {names}.",
   "Fleet transferred": "Flota transferida",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "No se pudieron cargar los agentes de la flota, así que no se pueden comprobar los que se transfieren. Vuelva a intentarlo o desactive su transferencia.",
-  "The fleet's agents are still loading. Try again in a moment.": "Los agentes de la flota aún se están cargando. Vuelva a intentarlo en un momento."
+  "The fleet's agents are still loading. Try again in a moment.": "Los agentes de la flota aún se están cargando. Vuelva a intentarlo en un momento.",
+  "The agent of this conversation is not available to you": "El agente de esta conversación no está disponible para usted",
+  "The history is kept. You can continue this conversation with another agent.": "El historial se conserva. Puede continuar esta conversación con otro agente.",
+  "Your default chat agent is not available": "Su agente de chat predeterminado no está disponible",
+  "New chats open with {name}.": "Los chats nuevos se abren con {name}.",
+  "Change default agent": "Cambiar el agente predeterminado",
+  "Unavailable agent": "Agente no disponible"
 }
