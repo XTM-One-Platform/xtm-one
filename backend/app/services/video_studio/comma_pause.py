@@ -24,7 +24,11 @@ audio check refuses a silence after a comma over
 comma, a colon, a semicolon or a dash (the words the voice check heard,
 aligned on the narration as written: ``pause_check.heard_gaps``) longer than
 :data:`KEEP_SECONDS` is brought back to it, by removing samples measured
-silent from the middle of that silence. A word is never stretched nor cut, a
+silent from the middle of that silence. The silence is measured on the take's
+voiced runs (``pause_check.voiced_silence``), the very measure the render's
+audio check reads: the word times only say where to look, since a
+speech-to-text overstates a pause by up to half a second (#3525), so a take
+whose real silence is already short is left whole and is not refused. A word is never stretched nor cut, a
 gap inside a clause is never touched (that is dead time the check keeps
 refusing), and the take in the voice cache is never changed. Each cut is
 returned so the render says it in its quality report.
@@ -46,9 +50,6 @@ KEEP_SECONDS = 0.5
 MARGIN_SECONDS = 0.06
 #: A cut shorter than this (seconds) is not worth making.
 MIN_CUT_SECONDS = 0.05
-#: Loudness frame (seconds) and how far under the take's loud level a frame is silent (dB): ``speech_timing``'s.
-_FRAME_SECONDS = 0.01
-_SILENCE_DB = 32.0
 
 
 @dataclass(frozen=True)
@@ -99,57 +100,48 @@ def _timed(word: Any) -> tuple[str, float, float]:
     return str(word.text), float(word.start), float(word.end)
 
 
-def _silent_frames(samples: np.ndarray, rate: int) -> np.ndarray:
-    hop = max(1, round(rate * _FRAME_SECONDS))
-    count = len(samples) // hop
-    if count == 0:
-        return np.zeros(0, dtype=bool)
-    frames = samples[: count * hop].astype(np.float64).reshape(count, hop)
-    level = 20.0 * np.log10(np.sqrt(np.mean(frames * frames, axis=1)) + 1e-9)
-    return level <= float(np.percentile(level, 95)) - _SILENCE_DB
+@dataclass(frozen=True)
+class PlannedCut:
+    """One cut to make: the gap the words around it make, the silence measured there on the take's voiced runs
+    (``(start, seconds)``), and the sample span ``[begin, end)`` removed."""
+
+    gap: pause_check.HeardGap
+    silence: tuple[float, float]
+    begin: int
+    end: int
 
 
-def _longest_silence(silent: np.ndarray, first: int, last: int) -> tuple[int, int] | None:
-    """The longest run of silent frames in ``[first, last)``: ``(start, end)`` frame indexes, ``None`` with none."""
-    best: tuple[int, int] | None = None
-    k = max(0, first)
-    last = min(last, len(silent))
-    while k < last:
-        if not silent[k]:
-            k += 1
-            continue
-        end = k
-        while end < last and silent[end]:
-            end += 1
-        if best is None or end - k > best[1] - best[0]:
-            best = (k, end)
-        k = end
-    return best
+def planned_cuts(samples: np.ndarray, rate: int, text: str | None, words: Sequence[Any]) -> list[PlannedCut]:
+    """The silences to remove from *samples*: each silence after a comma measured on the take's voiced runs
+    (``pause_check.voiced_silence``, the render check's own measure) over :data:`KEEP_SECONDS`, with the sample span
+    taken from its middle, at most what brings it to the beat and never within :data:`MARGIN_SECONDS` of a word. A
+    gap the word times overstate while the waveform is silent under the beat is never cut."""
+    from app.services.video_studio.speech_timing import voiced_runs
 
-
-def planned_cuts(
-    samples: np.ndarray, rate: int, text: str | None, words: Sequence[Any]
-) -> list[tuple[pause_check.HeardGap, int, int]]:
-    """The silences to remove from *samples*: each post-comma gap heard over :data:`KEEP_SECONDS` with the sample
-    span ``[begin, end)`` taken from the middle of its measured silence, at most what brings it to the beat and never
-    within :data:`MARGIN_SECONDS` of a word."""
-    silent = _silent_frames(samples, rate)
-    hop = max(1, round(rate * _FRAME_SECONDS))
-    out: list[tuple[pause_check.HeardGap, int, int]] = []
+    voiced = voiced_runs(samples, rate)
+    out: list[PlannedCut] = []
     for gap in pause_check.heard_gaps(text, words):
-        if gap.mark != "clause" or gap.seconds <= KEEP_SECONDS:
+        if gap.mark != "clause":
             continue
-        run = _longest_silence(silent, int(np.ceil(gap.end / _FRAME_SECONDS)), int(gap.start / _FRAME_SECONDS))
-        if run is None:
+        measured = pause_check.voiced_silence(gap.first, gap.second, voiced)
+        if measured is None or measured[1] <= KEEP_SECONDS:
             continue
-        quiet = (run[1] - run[0]) * _FRAME_SECONDS - 2 * MARGIN_SECONDS
-        remove = min(gap.seconds - KEEP_SECONDS, quiet)
+        start, seconds = measured
+        remove = min(seconds - KEEP_SECONDS, seconds - 2 * MARGIN_SECONDS)
         if remove < MIN_CUT_SECONDS:
             continue
-        middle = (run[0] + run[1]) * hop / 2
-        begin = round(middle - remove * rate / 2)
-        out.append((gap, begin, begin + round(remove * rate)))
+        middle = (start + seconds / 2) * rate
+        begin = max(0, round(middle - remove * rate / 2))
+        out.append(PlannedCut(gap, measured, begin, begin + round(remove * rate)))
     return out
+
+
+def _moved(at: float, cuts: Sequence[PlannedCut], rate: int) -> float:
+    """Time *at* (seconds) in the take once *cuts* are removed: only the part of each cut before *at* comes off, so a
+    time the speech-to-text placed inside a removed span lands on the cut point, never before it."""
+    point = at * rate
+    removed = sum(min(cut.end, point) - cut.begin for cut in cuts if cut.begin < point)
+    return at - removed / rate
 
 
 def tighten(path: str, text: str | None, words: Sequence[Any], out_path: str) -> Tightened | None:
@@ -168,18 +160,24 @@ def tighten(path: str, text: str | None, words: Sequence[Any], out_path: str) ->
     out = _FloatWav(out_path, rate)
     try:
         at = 0
-        for _gap, begin, end in cuts:
-            out.write(samples[at:begin].astype(np.float32))
-            at = end
+        for cut in cuts:
+            out.write(samples[at : cut.begin].astype(np.float32))
+            at = cut.end
         out.write(samples[at:].astype(np.float32))
     finally:
         out.close()
     moved: list[tuple[str, float, float]] = []
     for word in words:
         token, start, stop = _timed(word)
-        shift = sum((end - begin) / rate for _gap, begin, end in cuts if begin / rate < start)
-        moved.append((token, start - shift, stop - shift))
+        moved.append((token, _moved(start, cuts, rate), _moved(stop, cuts, rate)))
     made = tuple(
-        Cut(gap.before, gap.after, gap.end, gap.seconds, gap.seconds - (end - begin) / rate) for gap, begin, end in cuts
+        Cut(
+            cut.gap.before,
+            cut.gap.after,
+            cut.silence[0],
+            cut.silence[1],
+            cut.silence[1] - (cut.end - cut.begin) / rate,
+        )
+        for cut in cuts
     )
     return Tightened(out_path, tuple(moved), made)

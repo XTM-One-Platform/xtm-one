@@ -104,7 +104,8 @@ def test_dead_time_inside_a_clause_is_never_shortened_and_still_fails(tmp_path):
 def test_a_cut_never_reaches_into_the_words_around_it(tmp_path):
     path, words = _take(tmp_path, _plan(1.69))
     samples, _ = speech_timing.read_wav(path)
-    [(gap, begin, end)] = comma_pause.planned_cuts(samples, RATE, TEXT, words)
+    [cut] = comma_pause.planned_cuts(samples, RATE, TEXT, words)
+    gap, begin, end = cut.gap, cut.begin, cut.end
     margin = comma_pause.MARGIN_SECONDS * RATE
     assert begin >= words[1][2] * RATE + margin - 1
     assert end <= words[2][1] * RATE - margin + 1
