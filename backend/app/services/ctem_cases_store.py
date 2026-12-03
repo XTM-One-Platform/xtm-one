@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, select, text, update
+from sqlalchemy import String, cast, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -1049,7 +1049,10 @@ async def case_ids_for_validation_ref(
         return []
     rows = await db.execute(
         select(CtemCase.id, CtemCase.validations).where(
-            CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+            CtemCase.organization_id == organization_id,
+            CtemCase.state.in_(OPEN_STATES),
+            # A staged demo is never matched; a copy gone live (#3528) is, as in production.
+            or_(CtemCase.demo.is_(False), CtemCase.demo_live.is_(True)),
         )
     )
     found: list[uuid.UUID] = []

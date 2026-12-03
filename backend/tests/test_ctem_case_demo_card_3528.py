@@ -84,6 +84,19 @@ def test_a_reset_copy_card_takes_the_production_answer_and_a_plain_copy_keeps_th
     assert copy.demo_live is True and demo.takes_production_answer(copy, None) is True
 
 
+def test_a_live_demo_frame_is_marked_for_administrators_alone() -> None:
+    from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_loop_stream import ADMINS_ONLY
+
+    pending = PendingEvents()
+    live = CtemCase(id=uuid.UUID(COPY), demo=True, demo_live=True, state="remediating")
+    prod = CtemCase(id=uuid.UUID(SOURCE), demo=False, demo_live=False, state="remediating")
+    staged = CtemCase(id=uuid.uuid4(), demo=True, demo_live=False, state="remediating")
+    for case in (live, prod, staged):
+        pending.frame(case, "state", NOW)
+    assert [f.get(ADMINS_ONLY) for f in pending.frames] == ["1", None]
+
+
 def test_an_ask_without_options_is_not_copied() -> None:
     assert demo.copied_ask(None, SOURCE, COPY) is None
     assert demo.copied_ask({"question": "Why?"}, SOURCE, COPY) is None
@@ -278,6 +291,20 @@ async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_
         kept = await run_start.events_start(session, [{"object_type": "ctem_case", "object_id": str(clone_id)}])
         assert kept.changed is False and len(kept.events) == 1
         assert clone_id in {c.id for c in await aev.matching_cases(session, "aev-1")}
+        # The by-ref finder matches it too; a staged copy is never matched (review of #3535).
+        from app.services import ctem_cases_store as store
+
+        org_id = (await session.get(CtemCase, clone_id)).organization_id  # type: ignore[union-attr]
+        found = await store.case_ids_for_validation_ref(
+            session, organization_id=org_id, provider="openaev", ref="simulation/aev-1"
+        )
+        assert clone_id in found
+        # Its platform events reach administrators alone, as its page does.
+        from app.services.ctem_cases_view import user_sees_case
+
+        recipient = (await session.execute(select(User).where(User.role != "admin"))).scalars().first()
+        assert recipient is not None
+        assert await user_sees_case(session, recipient.id, clone_id) is False
         # Still never counted with the organisation's cases, and the source is not written.
         reread = await session.get(CtemCase, source_id)
         assert reread is not None and reread.demo_live is False and reread.state == "remediating"
