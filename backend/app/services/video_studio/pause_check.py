@@ -23,7 +23,10 @@ one rule:
   the pre-render lint reads, before a frame is drawn.
 * :func:`heard_pauses` - the words the speech-to-text heard with their times,
   aligned on the narration as written: the silence between two words of one
-  sentence. What the render's audio check reads.
+  sentence. What the render's audio check reads. A speech-to-text's word times
+  overstate a silence (a word's end set early, the next word's start late), so
+  when the voice's own voiced runs are given the silence is measured on them,
+  between the two words, and the word times only say where to look.
 
 A silence between two words with no sentence-final mark (``.`` ``!`` ``?``)
 between them is a pause inside a sentence: over :data:`MAX_PAUSE_SECONDS` it is
@@ -151,10 +154,32 @@ def _timed(word: Any) -> tuple[str, float, float]:
     return str(word.text), float(word.start), float(word.end)
 
 
-def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[Pause]:
+def _silence(
+    first: tuple[str, float, float], second: tuple[str, float, float], voiced: Sequence[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """Where the voice is silent between *first* and *second* (two words heard in a row), read on *voiced* (the
+    voice's ``speech_timing.voiced_runs``, seconds): ``(start, seconds)`` of the longest unvoiced stretch from the
+    first word's start to the second word's end, ``(end of first, 0)`` when the voice runs through, ``None`` when no
+    voice is found there at all (the word times stand)."""
+    low, high = first[1], second[2]
+    runs = sorted((max(s, low), min(e, high)) for s, e in voiced if e > low and s < high)
+    if not runs:
+        return None
+    best: tuple[float, float] = (first[2], 0.0)
+    for (_, end), (start, _) in zip(runs, runs[1:], strict=False):
+        if start - end > best[1]:
+            best = (end, start - end)
+    return best
+
+
+def heard_pauses(
+    scene_id: str, text: str | None, heard: Sequence[Any], voiced: Sequence[tuple[float, float]] | None = None
+) -> list[Pause]:
     """The pauses inside a sentence the voice made, over their limit: *heard* (words with their times, the
     speech-to-text's) aligned on *text* (the narration as written, its punctuation read), and the silence between two
-    consecutive words matched on two consecutive written words with no sentence-final mark between them."""
+    consecutive words matched on two consecutive written words with no sentence-final mark between them. With
+    *voiced* (the voice's voiced runs, on the words' clock) the silence is the waveform's between the two words, not
+    the gap between their word times, which overstates it."""
     written = _WORD.findall(text or "")
     words = sorted((_timed(w) for w in heard), key=lambda w: (w[1], w[2]))
     words = [w for w in words if _norm(w[0])]
@@ -173,8 +198,11 @@ def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[
         mark = _mark(written[j])
         if mark == "sentence":
             continue
-        gap = words[i + 1][1] - words[i][2]
-        pause = Pause(scene_id, _bare(written[j]), _bare(written[j + 1]), words[i][2], gap, mark or "word")
+        at, gap = words[i][2], words[i + 1][1] - words[i][2]
+        measured = _silence(words[i], words[i + 1], voiced) if voiced is not None else None
+        if measured is not None:
+            at, gap = measured
+        pause = Pause(scene_id, _bare(written[j]), _bare(written[j + 1]), at, gap, mark or "word")
         if _too_long(pause):
             found.append(pause)
     return found

@@ -1181,15 +1181,22 @@ def with_attempts(section: dict, takes: Sequence[tuple[str, Sequence[dict]]]) ->
 # ── The check ─────────────────────────────────────────────────────────────
 
 
-def mid_sentence_pauses(heard: Mapping[str, Sequence[Any]], narrations: Sequence[Narration]) -> list[Finding]:
+def mid_sentence_pauses(
+    heard: Mapping[str, Sequence[Any]],
+    narrations: Sequence[Narration],
+    voiced: Sequence[tuple[float, float]] | None = None,
+) -> list[Finding]:
     """A failing ``mid_sentence_pause`` for each silence the voice made inside a sentence of its narration, past its
     limit (``pause_check.heard_pauses``): *heard* are each narration's words with their times, the MP4's seconds
-    (#3503)."""
+    (#3503); *voiced* the voice stem's voiced runs on the same clock, where each silence is measured (the word times
+    of a speech-to-text overstate it, #3524)."""
     from app.services.video_studio import pause_check
 
     findings: list[Finding] = []
     for narration in narrations:
-        for pause in pause_check.heard_pauses(narration.scene_id, narration.text, heard.get(narration.scene_id, ())):
+        for pause in pause_check.heard_pauses(
+            narration.scene_id, narration.text, heard.get(narration.scene_id, ()), voiced
+        ):
             findings.append(
                 Finding(
                     pause_check.KIND,
@@ -1392,7 +1399,7 @@ async def check_audio(
             check.findings.extend(brand)
             every_word = sorted((w for words in kept.heard.values() for w in words), key=lambda w: (w.start, w.end))
             check.findings.extend(repeated_sentences(timed_tokens(every_word), narrations))
-            check.findings.extend(mid_sentence_pauses(kept.heard, narrations))
+            check.findings.extend(mid_sentence_pauses(kept.heard, narrations, voiced))
             facts: dict[str, Any] = {}
             if kept.hallucinated:
                 facts["hallucinated"] = {
