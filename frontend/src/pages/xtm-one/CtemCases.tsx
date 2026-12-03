@@ -57,7 +57,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
-import { CASES_DEMO_PARAM, CasesDemoSwitch, readShowDemo } from "./ctem/CasesDemoSwitch";
+import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -90,7 +90,8 @@ export default function CtemCases() {
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  // Administrators' "Show demo cases" filter (#3475), in the URL so a link keeps it.
+  // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
+  // no control on screen says they exist.
   const showDemo = isAdmin && readShowDemo(searchParams.get(CASES_DEMO_PARAM));
   const { data, isLoading, isError, refetch } = useCtemCases({ includeDemo: showDemo });
   const setParam = (key: string, value: string | null) =>
@@ -461,13 +462,6 @@ export default function CtemCases() {
             <CasesViewsPill />
             {/* #1951: administrators only, at the toolbar's 32 px like Group by and Views. */}
             <CaseOpeningSwitch />
-            <CasesDemoSwitch
-              checked={showDemo}
-              onChange={(on) => {
-                setParam(CASES_DEMO_PARAM, on ? "1" : null);
-                setSelected([]);
-              }}
-            />
           </>
         }
         defaultSort={{ key: "priority", direction: "desc" }}
