@@ -28,6 +28,7 @@ import { useToast } from "@/components/ui/toast";
 import { TransferOwnershipDialog, type TransferOwnershipChoice } from "@/components/ui/transfer-ownership-dialog";
 import { agentTransferSummary, describeTransferRefusal } from "@/components/ui/transfer-ownership-form";
 import { useTransferAgent } from "@/hooks/api/useAgentApi";
+import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
 import { useFormatter } from "@/i18n";
@@ -45,11 +46,14 @@ export function TransferAgentDialog({
   const { toast } = useToast();
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
+  // `POST /agents/{id}/transfer` sits behind the AI gate: Transfer is visibly unavailable when AI is off.
+  const aiOff = useAiActionDisabled();
   const transfer = useTransferAgent(agent.id);
   const [confirmSharingElement, confirmSharing] = useCredentialSharingConfirm();
   const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
 
   const submit = async ({ userId, keepAccess }: TransferOwnershipChoice) => {
+    if (aiOff) return;
     if (!(await confirmSharing({ entity_type: "agent", entity_id: agent.id, new_owner_id: userId }, { confirmLabel: t_i18n("Transfer") }))) return;
     try {
       const result = await transfer.mutateAsync({ user_id: userId, keep_access: keepAccess });
@@ -70,6 +74,7 @@ export function TransferAgentDialog({
         open={open}
         onOpenChange={onOpenChange}
         idPrefix="agent"
+        aiUnavailable={aiOff}
         title={t_i18n("Transfer agent")}
         description={t_i18n("Give \"{name}\" to another person. They become its owner and its automations follow it.", { name: agent.name })}
         pending={transfer.isPending}

@@ -27,6 +27,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useMemo, useState, type ReactNode } from "react";
 import { Icon, Spinner } from "@filigran/design-system";
 
+import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { userSelectOption } from "@/components/ui/entity-select-options";
@@ -52,6 +53,7 @@ export function TransferOwnershipDialog({
   onSubmit,
   onReset,
   idPrefix,
+  aiUnavailable = false,
   children,
 }: {
   open: boolean;
@@ -66,6 +68,11 @@ export function TransferOwnershipDialog({
   onReset: () => void;
   /** Distinguishes the field ids of the agent and the fleet dialog. */
   idPrefix: string;
+  /**
+   * The transfer route sits behind the AI gate and AI is off: Transfer is
+   * visibly unavailable, with the reason on hover (`useAiActionDisabled`).
+   */
+  aiUnavailable?: boolean;
   /** Fields of the entity's own, under the person and above "Keep edit access". */
   children?: ReactNode;
 }) {
@@ -107,7 +114,7 @@ export function TransferOwnershipDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (picked) onSubmit({ userId: picked.id, keepAccess });
+            if (picked && !aiUnavailable) onSubmit({ userId: picked.id, keepAccess });
           }}
         >
           <SettingsField
@@ -154,11 +161,18 @@ export function TransferOwnershipDialog({
             <Button type="button" variant="secondary" onClick={() => close(false)}>
               {t_i18n("Cancel")}
             </Button>
-            <Button type="submit" className="gap-1.5" disabled={!picked || pending} aria-busy={pending || undefined}>
-              {pending && <Spinner size="sm" tone="inherit" />}
-              {!pending && <Icon name="arrow-right-left" size={16} aria-hidden />}
-              {t_i18n("Transfer")}
-            </Button>
+            <AiDisabledTip wrap={aiUnavailable}>
+              <Button
+                type="submit"
+                className="gap-1.5"
+                disabled={!picked || pending || aiUnavailable}
+                aria-busy={pending || undefined}
+              >
+                {pending && <Spinner size="sm" tone="inherit" />}
+                {!pending && <Icon name="arrow-right-left" size={16} aria-hidden />}
+                {t_i18n("Transfer")}
+              </Button>
+            </AiDisabledTip>
           </div>
         </form>
       </DialogContent>

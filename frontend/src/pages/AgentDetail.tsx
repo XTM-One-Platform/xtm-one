@@ -257,7 +257,17 @@ export default function AgentDetail() {
 
   // A row with no button in the wide row: the menu keeps it at every width (#1508).
   const menuOnlyActions: OverflowMenuItem[] = agent.can_transfer
-    ? [{ id: "transfer", label: t_i18n("Transfer ownership"), glyph: "arrow-right-left", onSelect: () => setTransferOpen(true) }]
+    ? [
+        {
+          id: "transfer",
+          label: t_i18n("Transfer ownership"),
+          glyph: "arrow-right-left",
+          onSelect: () => setTransferOpen(true),
+          // `POST /agents/{id}/transfer` sits behind the AI gate, as every agent write does.
+          disabled: aiOff,
+          disabledReason: aiOff ? aiOffReason ?? undefined : undefined,
+        },
+      ]
     : [];
 
   // The chats routes' own rule, served with the agent; without it, only an
