@@ -2423,14 +2423,22 @@ async def _end_task_of_gone_parent(
 def _flag_partial_work(task: SubAgentTask, *, completed_calls: int) -> None:
     """Mark a cancelled *task* that had worked as partial, its earlier work kept (#3574).
 
-    Its row says ``partial`` and ``completed_calls`` (``get_task_status`` reads ``partial``); a
-    ledger an earlier attempt recorded is kept and flagged ``partial``, never replaced by an empty one.
+    Its row says ``partial`` and ``completed_calls`` (``get_task_status`` reads ``partial``), and
+    its ``partial_result`` carries the count ``get_task_result`` reads (#3568), the larger of the
+    two when one is already there; a ledger an earlier attempt recorded is kept and flagged
+    ``partial``, never replaced by an empty one.
     """
     from app.services.run_ledger import LEDGER_KEY
 
     meta = dict(task.metadata_json or {})
     meta["partial"] = True
     meta["completed_calls"] = int(completed_calls)
+    kept = meta.get(PARTIAL_RESULT_KEY)
+    kept = kept if isinstance(kept, dict) else {}
+    meta[PARTIAL_RESULT_KEY] = {
+        **kept,
+        "completed_calls": max(int(kept.get("completed_calls") or 0), int(completed_calls)),
+    }
     ledger = meta.get(LEDGER_KEY)
     if isinstance(ledger, dict):
         meta[LEDGER_KEY] = {**ledger, "partial": True}

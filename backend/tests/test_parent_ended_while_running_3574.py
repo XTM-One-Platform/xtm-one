@@ -162,6 +162,22 @@ async def test_the_count_is_the_highest_of_the_resumes_and_the_checkpoint(wired)
 
 
 @pytest.mark.asyncio
+async def test_get_task_result_reads_the_count_when_the_checkpoint_is_gone(wired):
+    task = _task(
+        started=True,
+        resumes=[{"cause": "lost", "completed_calls": 6}],
+        partial_result={"completed_calls": 2, "has_text": True},
+    )
+    wired["stored_calls"] = 0
+
+    await sub_agent.cancel_task_of_gone_parent(_Db(), task, parent_status="completed")
+
+    kept = task.metadata_json[sub_agent.PARTIAL_RESULT_KEY]
+    assert kept == {"completed_calls": 6, "has_text": True}
+    assert int(kept["completed_calls"]) == task.metadata_json["completed_calls"] == 6
+
+
+@pytest.mark.asyncio
 async def test_a_task_handed_back_and_pending_again_counts_as_started(wired):
     task = _task(started=False, status="pending", handed_back={"attempt": 1, "signal": "SIGTERM"})
 
