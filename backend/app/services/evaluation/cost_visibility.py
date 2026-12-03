@@ -57,23 +57,24 @@ def served_aggregate(key: str, aggregate: Mapping[str, Any]) -> dict[str, Any]:
 def served_execution_details(details: Any) -> Any:
     """A result's ``execution_details`` as served.
 
-    A masked cost keeps its status and loses its value and its detail, which holds the
-    prices applied. *details* is never modified.
+    A masked cost in ``metric_results`` keeps its status and loses its value and its
+    detail, which holds the prices applied; a legacy cost at the top level, as an older
+    or imported result may carry, loses its value. *details* is never modified.
     """
     if not isinstance(details, dict):
         return details
+    masked: dict[str, Any] = {}
+    if _LEGACY_COST_KEY in details and _is_masked(_LEGACY_COST_KEY):
+        masked[_LEGACY_COST_KEY] = None
     results = details.get("metric_results")
-    if not isinstance(results, dict) or not any(_is_masked(key) for key in results):
-        return details
-    return {
-        **details,
-        "metric_results": {
+    if isinstance(results, dict) and any(_is_masked(key) for key in results):
+        masked["metric_results"] = {
             key: {**outcome, "value": None, "detail": None}
             if _is_masked(key) and isinstance(outcome, dict)
             else outcome
             for key, outcome in results.items()
-        },
-    }
+        }
+    return {**details, **masked} if masked else details
 
 
 __all__ = ["cost_data_masked", "served_aggregate", "served_execution_details", "served_value"]

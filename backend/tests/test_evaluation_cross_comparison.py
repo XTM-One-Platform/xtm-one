@@ -29,7 +29,7 @@ from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult,
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
 from app.services.evaluation.bundle_review import EXPECTED, build_review
-from app.services.evaluation.cost_visibility import served_value
+from app.services.evaluation.cost_visibility import served_execution_details, served_value
 from app.services.evaluation.metric_package import canonical_stix_bundle, reference_key
 from tests.evaluation_database import _admin, _make_db, _stub_audit_and_groups  # noqa: F401
 
@@ -514,3 +514,11 @@ async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypa
 def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden):
     monkeypatch.setattr(app_settings, "observability_cost_data_enabled", False)
     assert served_value(key, 1.5) == (None if hidden else 1.5)
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["cost_data_shown", "cost_data_hidden"])
+def test_a_legacy_top_level_cost_follows_the_cost_data_setting(monkeypatch, shown):
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
+    details = {"cost_usd": 0.4, "agent_duration_ms": 1200}
+    assert served_execution_details(details) == {"cost_usd": 0.4 if shown else None, "agent_duration_ms": 1200}
+    assert details["cost_usd"] == 0.4

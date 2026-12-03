@@ -4,7 +4,7 @@
 
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { api } from "@/lib/api";
@@ -108,6 +108,23 @@ describe("LeaderboardTab", () => {
     expect(within(table).queryByText(/^\$/)).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Cost (USD)" })).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Duration" })).toBeInTheDocument();
+  });
+
+  it("leaves a picked cost ranking once cost data is hidden", async () => {
+    const user = userEvent.setup();
+    const { client } = renderWithProviders(
+      <MemoryRouter>
+        <LeaderboardTab board={board} metric={metrics[0]} metrics={metrics} label={label} />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole("radio", { name: "Cost (USD)" }));
+    expect(screen.getByText(/bar = best run of the launch, Cost \(USD\)/)).toBeInTheDocument();
+
+    serveCostData(false);
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "Cost (USD)" })).not.toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: "Bundle F1" })).toBeChecked();
+    expect(screen.getByText(/bar = best run of the launch, Bundle F1/)).toBeInTheDocument();
   });
 
   it("sets a reference with shift+click, then compares a run with it", async () => {
