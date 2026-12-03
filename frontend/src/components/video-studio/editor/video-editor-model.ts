@@ -403,8 +403,11 @@ const HAVE_ENOUGH_DATA = 4;
 /** How far from where a media element stands its ready state still answers for a window (a step of the 4 Hz gate). */
 const READY_STATE_SPAN_S = 0.5;
 
-/** Past this gap a sound is moved to the playhead; under it, it plays on at the transport's speed (#3507). */
-const SOUND_RESEEK_S = 0.25;
+/**
+ * Past this gap a sound is moved to the playhead; under it, it plays on at the transport's speed (#3507). Under the
+ * 100 ms the eye and ear accept between picture and sound: at 0.25 s a voice started late stayed 0.2 s behind for good.
+ */
+const SOUND_RESEEK_S = 0.08;
 /** A paused sound further than this from the playhead is moved before it plays: a seek costs nothing while silent. */
 const SOUND_START_SNAP_S = 0.04;
 /**
