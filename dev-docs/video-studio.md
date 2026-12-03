@@ -2903,20 +2903,29 @@ own, said. A `#rrggbb` is keyed as written.
   adds `occluded` past `OCCLUDED_SHARE`) and the tile nearest a scene's
   `duplicate_logo` (`insert_sweep.SCENE_FINDINGS`). `QUALITY_REPORT_VERSION` 37.
   - **Seconds, not minutes (issue #3451).** `brand_marks_on` computes the
-    frame's spectra once per padded FFT shape and shares them across every
-    size tried (`logos._FrameSpectra`, the same scores as `_correlation` and
-    `_colour_correlation`), and screens each coarse size on the frame at half
-    size first: a size scoring `MARK_HALF_MARGIN` under its bar there is not
-    matched in full (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` and
-    the refined sizes always are). The pass reads a scene the page can never
-    draw a brand over (`page_draws_brand` false, no brand overlay) on its first
-    sample only, for its footage note; reads up to `DUPLICATE_LOGO_WORKERS`
-    samples at once within `resources.cpu_budget()` (`_read_logo_sample` in
-    threads); keeps each sample's verdict on the worker's disk under
-    `render_cache.ROOT/duplicate-logo`, keyed by the frame's pixels, the marks
-    and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a preview or render
-    reading the same frame again takes it; and says its time left from its own
-    pace once `SAMPLES_PACE_MIN` samples are read (`ReadbackWhere.count_samples`).
+    frame's spectra once, at one FFT shape for every size (the frame's own at a
+    fast length: only the places where the mark fits whole are kept, which a
+    circular correlation of the frame's length never wraps into), and shares
+    them across every size tried (`logos._FrameSpectra`, the same scores as
+    `_correlation` and `_colour_correlation`). The marks' own spectra are kept
+    for the whole pass (`logos.MarkTemplates`, up to `MARK_TEMPLATE_BYTES`), not
+    recomputed for every sample. Every size, coarse or refined, is screened on
+    the frame at a quarter then half size first (`MARK_SCREEN_FACTORS`): a size
+    scoring `MARK_HALF_MARGIN` under its bar there is not matched in full
+    (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` at that size always
+    are). The pass reads a scene the page can never draw a brand over
+    (`page_draws_brand` false, no brand overlay) on its first sample only, for
+    its footage note; reads up to `DUPLICATE_LOGO_WORKERS` samples at once
+    within `resources.cpu_budget()` only while it pays (`render._SamplePace`: one
+    sample alone, then a batch together, the batches kept only when each sample
+    costs under `DUPLICATE_LOGO_TOGETHER_GAIN` of one alone; on a worker whose
+    FFT threads contend, four at once were slower than one, the cause of the
+    reopened #3451 at about 1.5 s a sample); keeps each sample's verdict on the
+    worker's disk under `render_cache.ROOT/duplicate-logo`, keyed by the frame's
+    pixels, the marks and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a
+    preview or render reading the same frame again takes it; and says its time
+    left from its own pace once `SAMPLES_PACE_MIN` samples are read
+    (`ReadbackWhere.count_samples`).
   - **Every frame read, said (dev:video-render-wide-insert-gate).** The frame
     server audits every frame of a matted insert it draws (never only the
     first, middle and last, which are the 100 % crops kept): the gates above

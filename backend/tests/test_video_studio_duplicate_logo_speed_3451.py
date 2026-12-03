@@ -1,9 +1,10 @@
 """The duplicate logo pass costs seconds, not minutes (issue #3451).
 
-``logos.brand_marks_on`` shares the frame's spectra across the sizes it tries and screens each coarse size on the frame
-at half size: the places it finds are the ones the direct correlations find. The pass reads a scene the page draws no
-brand over on its first sample only, reads its samples in parallel, keeps a verdict per sample frame so an unchanged
-frame is not matched again, and says the time left on its stage line.
+``logos.brand_marks_on`` shares the frame's spectra across the sizes it tries, keeps the marks' spectra for the pass and
+screens each size on the frame at a quarter and half size: the places it finds are the ones the direct correlations
+find. The pass reads a scene the page draws no brand over on its first sample only, reads its samples together only
+while that is faster than one at a time on the worker, keeps a verdict per sample frame so an unchanged frame is not
+matched again, and says the time left on its stage line.
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def test_a_pass_keeping_the_templates_finds_the_same_places():
     marks = {"logo": _logo()}
     for seed, places in ((10, [(300, 100, 100), (200, 800, 500)]), (11, []), (12, [(120, 50, 600)])):
         frame = _frame(seed, places)
-        assert logos.brand_marks_on(frame, marks, templates) == logos.brand_marks_on(frame, marks)
+        assert logos.brand_marks_on(frame, marks, templates=templates) == logos.brand_marks_on(frame, marks)
     assert templates.used > 0
     assert logos.MarkTemplates(0).get("colour", _logo(), (10, 10), (8, 8), lambda: (np.ones(4),)) is not None
 
@@ -123,10 +124,10 @@ def test_a_sample_is_read_in_well_under_a_second():
     marks = {"logo": _logo(), "logo_mark": mark}
     frames = [_frame(20 + seed, [(300, 100, 100), (200, 800, 500)]) for seed in range(4)]
     templates = logos.MarkTemplates()
-    logos.brand_marks_on(frames[0], marks, templates)
+    logos.brand_marks_on(frames[0], marks, templates=templates)
     began = time.perf_counter()
     for frame in frames:
-        assert len(logos.brand_marks_on(frame, marks, templates)) == 2
+        assert len(logos.brand_marks_on(frame, marks, templates=templates)) == 2
     assert (time.perf_counter() - began) / len(frames) < 0.5
 
 
@@ -172,9 +173,9 @@ def _run(tmp_path: Path, monkeypatch, document: dict, card: Image.Image) -> tupl
     read: list[int] = []
     real = logos.brand_marks_on
 
-    def counted(frame, marks):
+    def counted(frame, marks, **kept):
         read.append(1)
-        return real(frame, marks)
+        return real(frame, marks, **kept)
 
     monkeypatch.setattr(render.encoder, "extract_frames", extract_frames)
     monkeypatch.setattr(render.logos, "brand_marks_on", counted)

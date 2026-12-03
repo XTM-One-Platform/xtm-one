@@ -1532,7 +1532,7 @@ class _FrameSpectra:
 
 
 def brand_marks_on(
-    frame: Any, marks: dict[str, Any], templates: MarkTemplates | None = None
+    frame: Any, marks: dict[str, Any], *, templates: MarkTemplates | None = None
 ) -> list[tuple[str, tuple[float, float, float, float], float]]:
     """Every place of *frame* (a drawn frame, RGB) showing one of the template's brand *marks* (``role -> RGBA``):
     ``(role, 0-1 box, score)``, best first, one per place (``duplicate_logo``).

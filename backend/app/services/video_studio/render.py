@@ -3257,7 +3257,7 @@ def _read_logo_sample(
     cached = _cached_reading(cache)
     if cached is not None:
         return cached
-    places = logos.brand_marks_on(frame, marks, templates)
+    places = logos.brand_marks_on(frame, marks, templates=templates)
     seen = False
     if watermarked:
         mark_place = logos.watermark_on(frame, drawn_mark, corner, design_height=design_height)
