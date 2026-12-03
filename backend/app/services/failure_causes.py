@@ -133,9 +133,9 @@ class FailureCause(StrEnum):
     #: ``stop_reason: "refusal"``). The detail is the decline category; the
     #: router hands only some categories to another model.
     MODEL_DECLINED = "model_declined"
-    #: The model answered, but its answer was still cut at ``max_tokens``
-    #: after the retry with more room (``llm.cut_answers.AnswerStillCutError``):
-    #: what was asked for is longer than the model writes in one answer.
+    #: The model answered, but its answer was still cut at ``max_tokens`` with
+    #: all the room it gets (``llm.cut_answers.AnswerStillCutError``): what was
+    #: asked for is longer than the model writes in one answer.
     ANSWER_CUT = "answer_cut"
 
     # ── Provider weather ────────────────────────────────────────────────

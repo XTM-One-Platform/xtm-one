@@ -738,7 +738,7 @@ def test_the_llm_only_evaluation_trace_names_its_provider_config(monkeypatch, st
         TRACE_CONFIG_ID_KEY: "eval-config",
         TRACE_CONFIG_LABEL_KEY: "Eval key",
     }
-    # Current while the model answers (and for the non-streamed retry), so a
+    # Current while the model answers (and for the non-streamed fallback), so a
     # failover could re-point it; reset once the call is over.
     assert seen and all(ctx is trace for ctx in seen)
     assert current_after is None
