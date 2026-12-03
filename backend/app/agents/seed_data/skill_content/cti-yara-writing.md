@@ -112,7 +112,7 @@ pe.timestamp > 1704067200           // Compiled after 2024-01-01
 - Add a filesize constraint to avoid scanning large files
 - Use unique strings - prefer byte sequences or specific API combinations over generic strings
 - Combine multiple indicators (string + structure + behavior)
-- Include metadata with reference to source intelligence
+- Include metadata with reference to source intelligence. A link to a platform entity (OpenCTI, OpenAEV) is the `link` or `url` a tool returned for that entity in this run, copied verbatim; never build one from a base URL and an id, and an entity you did not read gets no link
 - Test against both malicious samples AND clean files (false positive testing)
 
 ### Don't

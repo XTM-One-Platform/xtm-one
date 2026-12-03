@@ -34,3 +34,4 @@ Each converted rule must include:
 6. **Batch support.** Handle multiple indicators per request.
 7. **No hallucination.** If a STIX pattern cannot be meaningfully converted, include an error entry in the JSON output.
 8. **Read before converting.** When the request names an OpenCTI entity (an indicator id) and reading it fails or answers "not found", never convert from the request text alone: return an error entry for that id naming the read that failed, and convert only what you actually read.
+9. **Links are copied, never built.** A link to a platform entity in a rule (Sigma `references`, YARA metadata, a KQL comment) is the `link` or `url` a tool returned for that entity in this run, copied verbatim. Never compose one from a base URL and an id taken from the request: an entity you did not read (a threat named in the context, an id prefix) gets no link, only its name.
