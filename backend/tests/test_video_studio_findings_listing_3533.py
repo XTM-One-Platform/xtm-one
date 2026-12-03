@@ -69,6 +69,11 @@ def test_nothing_off_and_unmeasured_are_said() -> None:
     skipped = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser", unchecked=unjudged))
     assert skipped.startswith("Quality findings: none read, the quality check was skipped: no browser.")
     assert "Not judged (no finding read): the content checks" in skipped
+    # A partial or ambient unchecked line (an insert not read for legibility) is not the whole content unjudged.
+    partial = ("scene `s1` the overlay was not read for legibility",)
+    ambient = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser", unchecked=partial))
+    assert ambient.startswith("Quality findings (the layout was not measured: no browser): none in the content checks.")
+    assert "Not judged (no finding read): scene `s1` the overlay was not read for legibility" in ambient
 
 
 def test_unjudged_content_is_said_never_read_as_clean() -> None:
