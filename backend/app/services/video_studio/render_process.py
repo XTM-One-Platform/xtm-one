@@ -1570,8 +1570,22 @@ async def hand_over(
     never waited for.
     """
     from app.services.orchestration_reconciler import stop_signal
+    from app.services.video_studio import render_segments
 
     kept = compositor.frames_kept(workdir)
+    if not given_back and not (Path(workdir) / compositor.ENCODED_FILE).is_file():
+        # Another worker resumes it from the store alone: the segments its process closed but left on this disk are
+        # stored first, and the frames said kept are those the store holds (#3452: 28,640 said, 27,440 found).
+        try:
+            stored = await render_segments.keep_unstored(render_id, Path(workdir))
+            if stored is not None:
+                kept = min(kept, stored)
+        except Exception as exc:  # best effort: the hand-over goes on, the next worker says what it found
+            logger.warning(
+                "Video render %s: its segments not checked in the store at its hand-over: %s",
+                render_id,
+                format_exception_message(exc),
+            )
     if given_back:
         said = (
             f"Gave its slot back at {ended.progress}% to a whole render a stopped worker left (the render lane lent it "

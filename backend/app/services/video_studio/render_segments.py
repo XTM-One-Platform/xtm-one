@@ -548,6 +548,81 @@ async def keep(render_id: str, digest: str, segment: Path) -> None:
         )
 
 
+#: How long a stopping worker spends storing the segments its render process closed but did not store before it hands
+#: the render over (:func:`keep_unstored`): inside ``render_process.DRAIN_MARGIN_SECONDS``, after the process's own
+#: close (``render_process.HANDOVER_CLOSE_SECONDS``).
+KEEP_UNSTORED_SECONDS = 10.0
+
+
+async def keep_unstored(render_id: str, workdir: Path, *, timeout: float = KEEP_UNSTORED_SECONDS) -> int | None:
+    """Store each whole segment of *workdir* the store lacks under its drawing digest, oldest first, and say how many
+    frames the store holds for the next worker: what a hand-over reports as kept (#3452). ``None`` when *workdir*
+    holds no segments directory (nothing drawn yet, or a video encoded and stored whole).
+
+    A render process handed over closes its open segments and stores them before it exits, but a process killed at
+    the end of its close leaves the last ones on this disk only, which the next worker never sees: 1,200 frames drawn
+    again on 3 Dec 2026 (28,640 kept here, 27,440 in the store). The stopping worker stores them, within *timeout*;
+    a segment it could not store is said as a warning and not counted.
+    """
+    from app.services.file_storage import file_storage
+    from app.services.video_studio.compositor import closed_segments
+
+    found = await asyncio.to_thread(closed_segments, workdir)
+    if not found:
+        return None
+    stored_frames = 0
+    missing: list[tuple[str, int, Path]] = []
+    for digest, segments in found:
+        prefix = prefix_of(render_id, digest)
+        try:
+            names = set(await file_storage.list_object_names(prefix))
+        except Exception as exc:  # unread: every segment is stored again, the store keeps one copy
+            logger.warning("Video render %s: its stored segments not read: %s", render_id, format_exception_message(exc))
+            names = set()
+        for (first, end), path in sorted(segments.items()):
+            if prefix + path.name in names:
+                stored_frames += end - first
+            else:
+                missing.append((digest, end - first, path))
+    if not missing:
+        return stored_frames
+
+    async def store_missing() -> None:
+        # With its audits and its record, as the process would have (:func:`keep`, which says a failure).
+        for digest, _count, path in missing:
+            await keep(render_id, digest, path)
+
+    task = asyncio.ensure_future(store_missing())
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout)
+    except TimeoutError:
+        task.cancel()
+        logger.warning(
+            "Video render %s: %d segments closed at its hand-over not all stored within %.0f s",
+            render_id,
+            len(missing),
+            timeout,
+            extra={"render_id": render_id, "segments_unstored": len(missing)},
+        )
+    # Counted from the store again: what the next worker finds, never what this one hoped to store.
+    added = 0
+    for digest in {digest for digest, _count, _path in missing}:
+        try:
+            names = set(await file_storage.list_object_names(prefix_of(render_id, digest)))
+        except Exception as exc:  # unread: nothing counted, the next worker says what it found
+            logger.warning("Video render %s: its stored segments not read again: %s", render_id, format_exception_message(exc))
+            continue
+        added += sum(count for found, count, path in missing if found == digest and prefix_of(render_id, digest) + path.name in names)
+    logger.warning(
+        "Video render %s: %d segments its process closed but had not stored: %d frames stored at its hand-over",
+        render_id,
+        len(missing),
+        added,
+        extra={"render_id": render_id, "segments_unstored": len(missing), "frames_stored_at_hand_over": added},
+    )
+    return stored_frames + added
+
+
 async def restore(render_id: str, digest: str, directory: Path) -> int:
     """Download into *directory* what is stored beside the render for *digest* that it lacks; how many segments.
 

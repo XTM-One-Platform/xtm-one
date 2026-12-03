@@ -1270,6 +1270,22 @@ def segment_audits(directory: Path, segments: Iterable[tuple[int, int]]) -> dict
     return merged
 
 
+def closed_segments(workdir: str | Path) -> list[tuple[str, dict[tuple[int, int], Path]]]:
+    """``(drawing digest, its whole segments by (first, end))`` of each segments directory of a render's working
+    directory, its scene ranges' included: what a stopping worker checks is in the store before it hands the render
+    over (``render_segments.keep_unstored``). A directory with no plan is left out; nothing is removed."""
+    root = Path(workdir)
+    found: list[tuple[str, dict[tuple[int, int], Path]]] = []
+    for directory in (root / SEGMENTS_DIR, *sorted(root.glob(f"{_RANGE_DIRS}/{SEGMENTS_DIR}"))):
+        try:
+            digest = json.loads((directory / _PLAN_FILE).read_text(encoding="utf-8")).get("digest")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(digest, str) and digest:
+            found.append((digest, _finished(directory)))
+    return found
+
+
 def _segment_frames(directory: Path) -> int:
     if not (directory / _PLAN_FILE).is_file():
         return 0
