@@ -301,7 +301,16 @@ def cursor_moves(samples: list[list[float]]) -> list[tuple[float, float]]:
 
 
 def _label_words(text: str) -> set[str]:
-    return {word for word in re.findall(r"\w+", text.lower()) if len(word) >= _LABEL_WORD}
+    """The words of a step label a cue must say to describe its hold: the words it is recognised by when said
+    (``narration_cues.label_words``, grammar and control or action words such as "open" left out), of
+    :data:`_LABEL_WORD` letters or more."""
+    from app.services.video_studio.narration_cues import label_words
+
+    return {word for word in label_words(text) if len(word) >= _LABEL_WORD}
+
+
+def _said_words(text: str) -> set[str]:
+    return {word for word in re.findall(r"[^\W_]+", text.lower()) if len(word) >= _LABEL_WORD}
 
 
 def described(take: Any, cues: Sequence[Any], start: float) -> list[tuple[float, float]]:
@@ -311,13 +320,14 @@ def described(take: Any, cues: Sequence[Any], start: float) -> list[tuple[float,
     labels = {
         int(event["step"]): _label_words(str(event.get("label") or ""))
         for event in getattr(take, "events", None) or []
-        if isinstance(event.get("step"), int) and event.get("label")
+        # A skipped step showed nothing to describe: its label never covers a hold.
+        if isinstance(event.get("step"), int) and event.get("label") and event.get("ok", True) is not False
     }
     out = []
     for cue in cues:
         step = getattr(cue, "step", None)
         words = labels.get(step) if step is not None else None
-        if words and words & _label_words(str(getattr(cue, "text", "") or "")):
+        if words and words & _said_words(str(getattr(cue, "text", "") or "")):
             out.append((float(cue.start) - start, float(cue.end) - start))
     return out
 

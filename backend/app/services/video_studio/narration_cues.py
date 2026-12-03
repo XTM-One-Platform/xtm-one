@@ -447,7 +447,7 @@ class SyncSlip:
         }
 
 
-def _label_words(label: str | None) -> list[str]:
+def label_words(label: str | None) -> list[str]:
     """The words of a step label it is recognised by when said: lower-cased, split on anything not a letter or a
     digit (a selector or a URL included), without :data:`_FILLER` or words of two letters."""
     import re
@@ -491,7 +491,7 @@ def sync_slips(
     for window in windows:
         if window.step in judged:
             continue
-        label = _label_words(window.label)
+        label = label_words(window.label)
         if not label:
             continue
         # Two of its words said in a row for a label of two or more, its one word otherwise.

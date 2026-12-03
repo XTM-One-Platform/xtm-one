@@ -144,6 +144,17 @@ def test_an_idle_hold_or_a_cue_naming_something_else_keeps_the_still_screen() ->
     assert pace.described(take, [_cue(0, "The risk score sums every exposure.", 101.0, 108.5)], 100.0) == []
 
 
+def test_a_skipped_step_or_a_generic_action_word_describes_nothing() -> None:
+    take = _held_take()
+    take.events[1]["ok"] = False
+    # The hold's step was skipped: nothing of it showed, its label covers no still screen.
+    assert pace.described(take, [_cue(1, "The risk score sums every exposure.", 101.0, 108.5)], 100.0) == []
+    # "open" names the action, not what the step shows.
+    assert pace.described(_held_take(), [_cue(0, "We open it now.", 100.2, 100.7)], 100.0) == []
+    told = pace.described(_held_take(), [_cue(0, "The catalog lists them.", 100.2, 100.7)], 100.0)
+    assert [pytest.approx(span) for span in told] == [(0.2, 0.7)]
+
+
 @pytest.mark.parametrize("text", ["", "a b"])
 def test_a_label_of_short_words_describes_nothing(text: str) -> None:
     take = timeline.TakeMedia(
