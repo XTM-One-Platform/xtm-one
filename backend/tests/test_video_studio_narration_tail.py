@@ -316,6 +316,8 @@ async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(
     monkeypatch.setattr(stitch, "stitch", fake_stitch)
     media: Any = SimpleNamespace(
         notes=[],
+        paced_words={},
+        cued_words={},
         lines=[SimpleNamespace(scene_id="a", text="Stop here."), SimpleNamespace(scene_id="b", text="Seven.")],
         spoken=[
             SimpleNamespace(scene_id="a", path="a.wav", heard_words=(("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))),
