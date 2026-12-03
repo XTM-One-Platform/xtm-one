@@ -499,11 +499,13 @@ test("a sound plays at the transport's speed and is moved only past a gap (#3507
   // A seek under way: never asked again.
   assert.equal(followStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6, 1).seek, false);
   // Behind by a little: played on at the transport's speed, never seeked (a seek drops sound) nor sped up.
-  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.9 }, 2, 1), { seek: false, rate: 1, play: false });
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.95 }, 2, 1), { seek: false, rate: 1, play: false });
   // Ahead by a little at 2x: still exactly 2x.
-  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.15 }, 2, 2), { seek: false, rate: 2, play: false });
-  // Drifted past the reseek gap: one seek, at the transport's speed.
-  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.3 }, 2, 1), { seek: true, rate: 1, play: false });
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.06 }, 2, 2), { seek: false, rate: 2, play: false });
+  // Drifted past the reseek gap (80 ms, under the 100 ms sync bound): one seek, at the transport's speed.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2, 1), { seek: true, rate: 1, play: false });
+  // A voice started 0.2 s late is moved, never left behind for the scene (#3507 gate: 0.17 to 0.24 s drift).
+  assert.equal(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.8 }, 2, 1).seek, true);
   // A seek of the playhead: moved, and played.
   assert.deepEqual(followStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2, 1), { seek: true, rate: 1, play: true });
   // Paused a little behind (a hold, a restart): moved to the playhead before it plays, never left to catch up.
