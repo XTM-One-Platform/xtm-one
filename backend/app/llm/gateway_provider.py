@@ -111,6 +111,30 @@ _NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
 _MUSIC_TIMEOUT = httpx.Timeout(connect=10, read=630, write=30, pool=10)
 
 
+# A listing the gateway refused with 401/403 is not sent again for this long, doubled per
+# refusal up to the max (#3555). Process-wide: the seed and catalog build a fresh provider each time.
+_AUTH_BACKOFF_MIN_SECONDS = 30.0
+_AUTH_BACKOFF_MAX_SECONDS = 600.0
+
+
+class _Rejection(NamedTuple):
+    until: float
+    window: float
+    message: str
+
+
+# Keyed by (gateway URL, static token): another credential is listed at once.
+_listing_rejections: dict[tuple[str, str | None], _Rejection] = {}
+
+
+class GatewayCredentialRejectedError(RuntimeError):
+    """The gateway refused the credential (401/403): logged once per back-off window, where raised."""
+
+
+def forget_listing_rejections() -> None:
+    _listing_rejections.clear()
+
+
 class GatewayCredential(NamedTuple):
     base_url: str
     target_provider: str | None
@@ -408,16 +432,24 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
     async def _models_with_meta(self, client: openai.AsyncOpenAI | None = None) -> list[GatewayModel]:
         """Every gateway model with its upstream owner (``owned_by``) and types (:func:`_types_of`)."""
+        key = (self.gateway_url, self._token)
+        held = _listing_rejections.get(key)
+        if held and held.until > time.monotonic():
+            raise GatewayCredentialRejectedError(held.message)
         self._listings_started += 1
         started = self._listings_started
         try:
             response = await (client or self.client).models.list()
         except Exception as e:
+            detail = redact_token(str(e), self._token)
+            status = getattr(e, "status_code", None)
+            if isinstance(e, openai.APIStatusError) and status in (401, 403):
+                raise GatewayCredentialRejectedError(self._hold_off_listing(key, status, detail)) from None
             # `from None`: the chained cause would carry the raw, unredacted text.
             raise RuntimeError(
-                f"Failed to list models from Filigran AI Gateway at {self.gateway_url}: "
-                f"{redact_token(str(e), self._token)}"
+                f"Failed to list models from Filigran AI Gateway at {self.gateway_url}: {detail}"
             ) from None
+        _listing_rejections.pop(key, None)
         out: list[GatewayModel] = []
         defaults: dict[str, str] = {}
         edit_masks: dict[str, bool | None] = {}
@@ -448,6 +480,21 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
         self._listing_read = True
         return out
+
+    def _hold_off_listing(self, key: tuple[str, str | None], status: int, detail: str) -> str:
+        """Record a credential refusal; logged once per window, the concurrent ones that land in it are not."""
+        now = time.monotonic()
+        prev = _listing_rejections.get(key)
+        if prev and prev.until > now:
+            return prev.message
+        window = min(prev.window * 2, _AUTH_BACKOFF_MAX_SECONDS) if prev else _AUTH_BACKOFF_MIN_SECONDS
+        message = (
+            f"Filigran AI Gateway at {self.gateway_url} rejected this platform's credential ({status}), "
+            f"models not listed for {window:g} s from then: {detail}"
+        )
+        _listing_rejections[key] = _Rejection(now + window, window, message)
+        logger.warning("%s", message)
+        return message
 
     async def marked_default_model(self, kind: str) -> str | None:
         """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``, ``fallback``).
@@ -484,6 +531,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def _refresh_listing(self) -> None:
         try:
             await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
+        except GatewayCredentialRejectedError:
+            pass
         except RuntimeError as exc:
             logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
         except Exception:
