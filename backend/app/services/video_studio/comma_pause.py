@@ -87,6 +87,11 @@ class Tightened:
     words: tuple[tuple[str, float, float], ...]
     cuts: tuple[Cut, ...]
 
+    @property
+    def removed_seconds(self) -> float:
+        """How much shorter the laid copy is than the take (seconds): the sum of the cuts."""
+        return sum(cut.heard_seconds - cut.kept_seconds for cut in self.cuts)
+
 
 def _timed(word: Any) -> tuple[str, float, float]:
     if isinstance(word, tuple):

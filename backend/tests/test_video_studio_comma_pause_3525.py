@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app.services.video_studio import comma_pause, pause_check, speech_timing
+from app.services.video_studio import comma_pause, pause_check, render, speech_timing, voice, voice_check
 
 RATE = 16000
 
@@ -110,6 +110,38 @@ def test_a_cut_never_reaches_into_the_words_around_it(tmp_path):
     assert end <= words[2][1] * RATE - margin + 1
     assert np.abs(samples[begin:end]).max() == 0.0
     assert abs((gap.seconds - (end - begin) / RATE) - comma_pause.KEEP_SECONDS) < 0.002
+
+
+def _spoken(path: str, words: list[tuple[str, float, float]], duration: float) -> voice_check.SpokenSegment:
+    attempt = voice_check.Attempt("alloy", "same", path, duration, words=tuple(words), heard_digest="d")
+    return voice_check.SpokenSegment("T2b", path, duration, voice_check.PASSED, attempts=[attempt])
+
+
+def test_the_plan_is_timed_on_the_paced_take_the_stem_lays(tmp_path: Path) -> None:
+    # Review of #3527: the plan (voice length, reveals, subtitles, ducking) must be timed on the take the stem lays,
+    # so the take is paced when it is placed, before the timeline is planned, never after.
+    path, words = _take(tmp_path, _plan(0.86))
+    duration = len(speech_timing.read_wav(path)[0]) / RATE
+    media = render._Media()
+    media.lines = [voice.Line("T2b", TEXT, None, None)]
+    render._place_narration(media, _spoken(path, words, duration), forced=False, workdir=tmp_path)
+
+    laid = media.voice_paths["T2b"]
+    assert laid != path and laid.endswith("paced-T2b.wav")
+    laid_seconds = len(speech_timing.read_wav(laid)[0]) / RATE
+    assert abs(media.plan.voices["T2b"].duration - laid_seconds) < 0.002
+    assert media.plan.voices["T2b"].duration < duration - 0.3
+    assert pause_check.heard_pauses("T2b", TEXT, media.paced_words["T2b"]) == []
+    assert any("kept to 0.50 s" in note for note in media.notes)
+
+
+def test_a_take_with_short_beats_is_placed_and_planned_as_it_is(tmp_path: Path) -> None:
+    path, words = _take(tmp_path, _plan(0.3))
+    media = render._Media()
+    media.lines = [voice.Line("T2b", TEXT, None, None)]
+    render._place_narration(media, _spoken(path, words, 2.9), forced=False, workdir=tmp_path)
+    assert media.voice_paths == {"T2b": path}
+    assert media.plan.voices["T2b"].duration == 2.9 and "T2b" not in media.paced_words
 
 
 def test_nothing_is_paced_without_the_words_heard_or_the_text(tmp_path):
