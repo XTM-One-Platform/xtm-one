@@ -2319,12 +2319,14 @@ async def get_llm_for_user(
 
     # A model whose declines another model of the same provider answers
     # (``decline_fallback_models``, or one the provider marks) needs the
-    # wrapper even with no other provider configured.
+    # wrapper even with no other provider configured. The marks are read first,
+    # whatever else wraps: a decline never waits for the listing, so an unread one marks none.
+    marks_decline_fallbacks = await _marks_decline_fallbacks(provider)
     if (
         fallback_configs
         or fallback_model_config is not None
         or decline_fallback_models(effective_model or getattr(provider, "default_model", None))
-        or await _marks_decline_fallbacks(provider)
+        or marks_decline_fallbacks
     ):
         # The chain is built lazily and synchronously: a key in a vault is read now.
         prepared = await warm_referenced_providers(

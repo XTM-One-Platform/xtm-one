@@ -260,6 +260,23 @@ def test_a_single_gateway_is_wrapped_when_it_marks_a_cyber_fallback(monkeypatch,
         assert not provider.has_configured_fallbacks  # the LLM proxy still unwraps it
 
 
+
+def test_the_first_listing_is_read_even_when_another_fallback_wraps(monkeypatch):
+    """Aikido on #3587: a static fallback short-circuited the read, so the first decline saw no marks."""
+    configs = [SimpleNamespace(id=uuid.uuid4(), provider="anthropic", available_models=[_SONNET], default_model=None)]
+    primary = _Marking("anthropic", marked={"cyber": (_FIRST,)})
+
+    async def _platform_settings(_db):
+        return SimpleNamespace(agent_default_model=None, agent_default_provider_id=None, fallback_model=None)
+
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _platform_settings)
+    monkeypatch.setattr(router, "_get_cached_provider", lambda cfg: primary)
+
+    provider, _ = asyncio.run(router.get_llm_for_user(_Session(configs), user_id=None, model_override=_SONNET))
+
+    assert isinstance(provider, FailoverLLMProvider)
+    assert primary.waited == [True]
+
 async def test_a_stale_listing_never_holds_a_run_start():
     hang = asyncio.Event()
     hang.set()
