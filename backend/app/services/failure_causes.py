@@ -312,6 +312,9 @@ def _heuristic(cause: FailureCause, detail: str | None = None) -> FailureClassif
 _STATUS_CAUSES: dict[int, FailureCause] = {
     400: FailureCause.MODEL_REJECTED_REQUEST,
     401: FailureCause.PROVIDER_AUTH_REJECTED,
+    # Payment Required: the account behind the key, out of credits or over its
+    # budget. The same request succeeds once it is topped up.
+    402: FailureCause.PROVIDER_AUTH_REJECTED,
     403: FailureCause.PROVIDER_AUTH_REJECTED,
     404: FailureCause.MODEL_REJECTED_REQUEST,
     408: FailureCause.PROVIDER_TIMEOUT,

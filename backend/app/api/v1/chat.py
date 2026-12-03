@@ -640,7 +640,7 @@ _CAUSE_MESSAGES: dict[str, str] = {
     FailureCause.PROVIDER_OVERLOADED: AI_TEMPORARILY_UNAVAILABLE_DETAIL,
     FailureCause.PROVIDER_CONNECTION_FAILED: AI_TEMPORARILY_UNAVAILABLE_DETAIL,
     FailureCause.PROVIDER_AUTH_REJECTED: (
-        "The AI provider rejected the request due to an authentication issue. "
+        "The AI provider rejected the request: its credentials, or its account's credits. "
         "An administrator may need to check the provider configuration."
     ),
     FailureCause.PROVIDER_TIMEOUT: (
