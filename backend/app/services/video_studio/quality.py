@@ -3296,8 +3296,12 @@ def format_findings_listing(report: QualityReport) -> str:
     head = "Quality findings"
     if report.skipped:
         head += f" (the layout was not measured: {report.skipped})"
+    not_judged = "".join(f"\nNot judged (no finding read): {item}" for item in report.unchecked)
     if not report.findings:
-        return f"{head}: none." if not report.skipped else f"{head}; none in the pictures and the sound."
+        if report.skipped:
+            # The check stopped before it judged anything (#3540 review): never read as a clean video.
+            return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+        return f"{head}: none.{not_judged}"
     lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
     seen: dict[str, int] = {}
     for finding in report.findings:
@@ -3308,7 +3312,7 @@ def format_findings_listing(report: QualityReport) -> str:
         seen[base] = occurrence + 1
         fid = finding_id(finding, occurrence)
         lines.append(f"- [{fid}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}")
-    return "\n".join(lines)
+    return "\n".join(lines) + not_judged
 
 
 __all__ = [

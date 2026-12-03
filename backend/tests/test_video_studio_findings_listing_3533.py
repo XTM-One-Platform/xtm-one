@@ -61,9 +61,16 @@ def test_nothing_off_and_unmeasured_are_said() -> None:
     assert "switched off" in quality.format_findings_listing(quality.QualityReport(0, skipped="disabled"))
     text = quality.format_findings_listing(quality.QualityReport(0, (_finding(0),), skipped="no browser"))
     assert text.startswith("Quality findings (the layout was not measured: no browser): 1,")
-    assert quality.format_findings_listing(quality.QualityReport(0, skipped="no browser")).endswith(
-        "none in the pictures and the sound."
-    )
+    skipped = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser"))
+    assert skipped == "Quality findings: none read, the quality check was skipped: no browser."
+    assert "none in the pictures" not in skipped
+
+
+def test_unjudged_content_is_said_never_read_as_clean() -> None:
+    report = quality.QualityReport(3, unchecked=(f"{quality.CONTENT_NOT_JUDGED}: not finished within 30 s",))
+    text = quality.format_findings_listing(report)
+    assert text.startswith("Quality findings: none.")
+    assert "Not judged (no finding read): the content checks" in text
 
 
 def test_the_save_answer_cut_at_eight_names_the_listing() -> None:
