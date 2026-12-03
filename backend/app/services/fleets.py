@@ -36,13 +36,14 @@ phase 4, the agent_builder tools refuse the same things with the same words.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,12 +74,26 @@ class FleetActionRefusedError(Exception):
 # ── Slugs ────────────────────────────────────────────────────────────────────
 
 
+_FLEET_SLUG_LOCK_SQL = text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))")
+
+
+def _fleet_slug_lock_key(user_id: uuid.UUID | None) -> int:
+    """The single-key advisory lock of one owner's fleet slugs (signed int8)."""
+    digest = hashlib.blake2b(f"fleet-slug:{user_id}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
+
+
 async def unique_fleet_slug(db: AsyncSession, user_id: uuid.UUID | None, base: str) -> str:
     """A slug free for this owner among their fleets, suffixed if taken.
 
-    Advisory like the workspace one: ``uq_fleets_slug_per_user`` is the
-    authority and :func:`create_fleet` retries once on a race.
+    ``uq_fleets_slug_per_user`` is the authority. On PostgreSQL the pick holds
+    a transaction-scoped advisory lock on the owner's slugs until the caller
+    commits, so two requests that give one owner a fleet each (a create, a
+    fork, two transfers) never pick the same free slug; :func:`create_fleet`
+    still retries once.
     """
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(_FLEET_SLUG_LOCK_SQL, {"lock_key": _fleet_slug_lock_key(user_id)})
     base = slugify(base)
     if base == "workspace":
         base = "fleet"

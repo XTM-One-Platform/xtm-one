@@ -428,6 +428,39 @@ export function useDuplicateAgent() {
   });
 }
 
+/** `POST /agents/{id}/transfer` body (`TransferAgentRequest`). */
+export interface AgentTransferRequest {
+  user_id: string;
+  /** Keep an edit grant (no chats) for the former owner. */
+  keep_access: boolean;
+}
+
+/** `POST /agents/{id}/transfer` answer (`TransferAgentResponse`). */
+export interface AgentTransferResult {
+  agent_id: string;
+  owner_id: string;
+  owner_name: string | null;
+  /** False when the agent already belonged to that person. */
+  transferred: boolean;
+  keep_access: boolean;
+}
+
+/** Give an agent to another user: its owner or an admin; its assignments follow it. */
+export function useTransferAgent(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation<AgentTransferResult, Error, AgentTransferRequest>({
+    mutationFn: (body) => api.post<AgentTransferResult>(`/agents/${agentId}/transfer`, body),
+    onSettled: () => {
+      syncFlowNodeCatalog(qc);
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      // The detail page: its owner, `can_manage` and `can_transfer` changed.
+      qc.invalidateQueries({ queryKey: ["agent", agentId] });
+      qc.invalidateQueries({ queryKey: ["assignments"] });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
 export function useGenerateSuggestedPrompts() {
   return useMutation<{ suggested_prompts: string[] }, Error, string>({
     mutationFn: (agentId) => api.post(`/agents/${agentId}/generate-suggested-prompts`),

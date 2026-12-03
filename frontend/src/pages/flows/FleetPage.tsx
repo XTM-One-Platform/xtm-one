@@ -97,6 +97,8 @@ import { FleetRoiView } from "@/components/fleets/FleetRoiView";
 import { RoiRecordsList } from "@/components/roi/RoiRecordsList";
 import { ROI_RECORDS_SEGMENT } from "@/lib/roi-records";
 import { ForkFleetDialog } from "@/components/fleets/ForkFleetDialog";
+import { TransferFleetDialog } from "@/components/fleets/TransferFleetDialog";
+import { useToast } from "@/components/ui/toast";
 import { DuplicateButton } from "@/components/ui/duplicate-button";
 import { forkProvenance } from "@/components/fleets/fork-fleet-form";
 import { FleetSourceChangesNotice } from "@/components/fleets/FleetSourceChangesNotice";
@@ -121,6 +123,7 @@ import {
   useFleetFlow,
   useFleetGraph,
   useFleetHealth,
+  useExportFleetSpec,
   useFleetMembers,
   useRefreshFleetReads,
 } from "@/hooks/api/useFleetApi";
@@ -190,6 +193,11 @@ export default function FleetPage() {
   const [setupOpen, setSetupOpen] = useState(false);
   // "Reset to factory state" (#1508): a built-in fleet, administrators only.
   const [resetOpen, setResetOpen] = useState(false);
+  // "Transfer ownership": the owner or an administrator gives the fleet to another person.
+  const [transferOpen, setTransferOpen] = useState(false);
+  // "Export": the fleet as a file another XTM One platform imports (`GET /fleets/{id}/spec`).
+  const exportSpec = useExportFleetSpec(fleetId ?? "");
+  const { toast } = useToast();
   const { isAdmin } = useAuth();
   const aiOff = useAiActionDisabled();
   const aiOffReason = useAiDisabledReason();
@@ -453,8 +461,26 @@ export default function FleetPage() {
     }]),
     { id: "settings", label: t_i18n("Settings"), icon: Settings2, onSelect: openSettings },
   ];
+  const exportFleet = () =>
+    exportSpec.mutate(
+      { slug: fleet.slug },
+      {
+        onSuccess: ({ filename }) =>
+          toast({
+            title: t_i18n("Fleet exported"),
+            description: t_i18n("\"{filename}\" holds the fleet and its agents, without any secret. Import it from the Fleets page of another platform.", { filename }),
+            variant: "success",
+          }),
+        onError: (err) =>
+          toast({ title: t_i18n("The fleet was not exported."), description: err.message, variant: "error" }),
+      },
+    );
   // Rows with no button in the wide row: the menu keeps them at 1280 px and above too (#1508 UX r1 B1, A4).
   const menuOnlyActions: OverflowMenuItem[] = [
+    { id: "export", label: t_i18n("Export"), glyph: "download", disabled: exportSpec.isPending, onSelect: exportFleet },
+    ...(fleet.can_transfer
+      ? [{ id: "transfer", label: t_i18n("Transfer ownership"), glyph: "arrow-right-left" as const, onSelect: () => setTransferOpen(true) }]
+      : []),
     // The header's primary is "Set up" while nothing is on; once something runs, the setup stays here (#1151).
     ...(canControlFleet(fleet, isAdmin) && (health?.automations?.enabled ?? 0) > 0
       ? [{ id: "run-setup-again", label: t_i18n("Run setup again"), icon: ListChecks, onSelect: () => setSetupOpen(true) }]
@@ -622,6 +648,7 @@ export default function FleetPage() {
       {/* A fork whose source moved since: what changed, never applied to the copy (#9174). */}
       {provenance && <FleetSourceChangesNotice fleetId={fleet.id} source={provenance} />}
       {forkOpen && <ForkFleetDialog fleet={fleet} open={forkOpen} onOpenChange={setForkOpen} />}
+      {transferOpen && <TransferFleetDialog fleet={fleet} open={transferOpen} onOpenChange={setTransferOpen} />}
       <FleetSetupDialog fleetId={fleet.id} fleetName={fleet.name} fleetSlug={fleet.slug} open={setupOpen} onOpenChange={setSetupOpen} />
       {fleet.is_builtin && isAdmin && (
         <FleetResetDialog fleetId={fleet.id} fleetName={fleet.name} open={resetOpen} onOpenChange={setResetOpen} />

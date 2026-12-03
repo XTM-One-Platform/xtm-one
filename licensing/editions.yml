@@ -364,6 +364,7 @@ ee:
   - frontend/src/components/ui/template-gallery.tsx
   - frontend/src/components/ui/tool-scope-dialog.tsx
   - frontend/src/components/ui/tool-test-dialog.tsx
+  - frontend/src/components/ui/transfer-ownership-*
   - frontend/src/components/ui/variable-insert-button.tsx
   - frontend/src/components/ui/xtm-mcp-package-download.tsx
   - frontend/src/hooks/api/useIntentApi.ts

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1.helpers import apply_owner_transfer
+from app.api.v1.helpers import apply_owner_transfer, can_transfer_ownership, may_transfer_owner
 
 
 class _FakeDB:
@@ -283,3 +283,116 @@ async def test_non_admin_invalid_uuid_is_forbidden_not_422():
     assert exc.value.status_code == 403
     assert db.get_calls == []
     assert entity.user_id == original
+
+
+# ── The owner gives it away (``allow_owner``: the transfer endpoints) ──────────
+
+
+@pytest.mark.asyncio
+async def test_owner_may_transfer_a_personal_entity_with_allow_owner(_stub_audit):
+    owner = _user(is_admin=False)
+    target = _user()
+    entity = _entity(owner_id=owner.id)
+    entity.is_company_managed = False
+    db = _FakeDB({target.id: target})
+
+    changed = await apply_owner_transfer(
+        db,
+        actor=owner,
+        entity=entity,
+        new_owner_id=str(target.id),
+        entity_type="fleet",
+        entity_name=entity.name,
+        allow_owner=True,
+    )
+
+    assert changed is True
+    assert entity.user_id == target.id
+    assert _stub_audit[0]["action"] == "transfer_ownership"
+    assert _stub_audit[0]["details"]["old_owner_id"] == str(owner.id)
+
+
+@pytest.mark.asyncio
+async def test_owner_stays_refused_on_the_update_path():
+    """Without ``allow_owner`` (the update endpoints) the owner is no admin: 403."""
+    owner = _user(is_admin=False)
+    target = _user()
+    entity = _entity(owner_id=owner.id)
+    db = _FakeDB({target.id: target})
+
+    with pytest.raises(HTTPException) as exc:
+        await apply_owner_transfer(
+            db,
+            actor=owner,
+            entity=entity,
+            new_owner_id=str(target.id),
+            entity_type="agent",
+            entity_name=entity.name,
+        )
+
+    assert exc.value.status_code == 403
+    assert entity.user_id == owner.id
+
+
+@pytest.mark.asyncio
+async def test_a_grantee_who_is_not_the_owner_may_not_transfer():
+    """A ``config`` grantee manages the entity, it does not own it."""
+    grantee = _user(is_admin=False)
+    target = _user()
+    entity = _entity(owner_id=uuid.uuid4())
+    entity.is_company_managed = False
+    db = _FakeDB({target.id: target})
+
+    with pytest.raises(HTTPException) as exc:
+        await apply_owner_transfer(
+            db,
+            actor=grantee,
+            entity=entity,
+            new_owner_id=str(target.id),
+            entity_type="agent",
+            entity_name=entity.name,
+            allow_owner=True,
+        )
+
+    assert exc.value.status_code == 403
+    assert db.get_calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_owner_of_a_company_managed_entity_may_not_transfer_it():
+    owner = _user(is_admin=False)
+    target = _user()
+    entity = _entity(owner_id=owner.id)
+    entity.is_company_managed = True
+    db = _FakeDB({target.id: target})
+
+    with pytest.raises(HTTPException) as exc:
+        await apply_owner_transfer(
+            db,
+            actor=owner,
+            entity=entity,
+            new_owner_id=str(target.id),
+            entity_type="agent",
+            entity_name=entity.name,
+            allow_owner=True,
+        )
+
+    assert exc.value.status_code == 403
+    assert entity.user_id == owner.id
+
+
+def test_can_transfer_is_the_owner_or_an_admin_never_a_builtin():
+    owner = _user(is_admin=False)
+    admin = _user(is_admin=True)
+    stranger = _user(is_admin=False)
+    personal = SimpleNamespace(user_id=owner.id, is_company_managed=False, is_builtin=False)
+    company = SimpleNamespace(user_id=owner.id, is_company_managed=True, is_builtin=False)
+    builtin = SimpleNamespace(user_id=owner.id, is_company_managed=False, is_builtin=True)
+
+    assert can_transfer_ownership(owner, personal) is True
+    assert can_transfer_ownership(stranger, personal) is False
+    assert can_transfer_ownership(owner, company) is False
+    assert can_transfer_ownership(admin, company) is True
+    assert can_transfer_ownership(admin, builtin) is False
+    # The owner rule alone, as the update path reads it.
+    assert may_transfer_owner(owner, personal, allow_owner=False) is False

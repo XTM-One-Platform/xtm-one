@@ -75,6 +75,7 @@ from app.api.v1.helpers import (
     assert_budget_within_ceiling,
     assert_writable_agent,
     can_manage,
+    can_transfer_ownership,
     can_view_agent_chats,
     fleet_filter,
     generate_unique_agent_slug,
@@ -82,6 +83,7 @@ from app.api.v1.helpers import (
     get_user_agent,
     get_user_group_ids,
     hidden_rows_excluded,
+    keep_former_owner_access,
     list_scope_admin_bypass,
     lower_budget_to_ceiling,
     parse_path_id,
@@ -112,6 +114,8 @@ from app.api.v1.schemas.agent import (
     ImportCorrectionResponse,
     SuggestImportFixesRequest,
     SuggestImportFixesResponse,
+    TransferAgentRequest,
+    TransferAgentResponse,
     UpdateAgentRequest,
     VariableNeedingValueResponse,
 )
@@ -457,6 +461,7 @@ async def list_agents(
             chat_counts.get(a.id, 0),
             can_manage=can_manage(user, a, user_group_ids),
             can_view_chats=can_view_agent_chats(user, a, user_group_ids),
+            can_transfer=can_transfer_ownership(user, a),
             owner_name=names.get(str(a.user_id)),
             owner_email=_owner_email_for_viewer(
                 user, a.user_id, emails.get(str(a.user_id))
@@ -992,6 +997,7 @@ async def create_agent(
         wf_count,
         can_manage=can_manage(user, agent),
         can_view_chats=can_view_agent_chats(user, agent),
+        can_transfer=can_transfer_ownership(user, agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -1347,6 +1353,7 @@ async def get_agent(
         chat_count,
         can_manage=manageable,
         can_view_chats=can_view_agent_chats(user, agent, user_group_ids),
+        can_transfer=can_transfer_ownership(user, agent),
         owner_name=owner_name,
         owner_email=owner_email,
         fleet=_fleet_ref((await home_fleets_of(db, [agent.id])).get(agent.id)),
@@ -2445,11 +2452,7 @@ async def update_agent(
         request=request,
     )
     if owner_transferred:
-        await db.execute(
-            Assignment.__table__.update()
-            .where(Assignment.agent_id == agent.id)
-            .values(user_id=agent.user_id)
-        )
+        await mirror_owner_onto_assignments(db, agent)
 
     # Whoever no longer reaches the agent stops naming it from their agents.
     if agent_audience(agent) != audience_before:
@@ -2696,6 +2699,7 @@ async def update_agent(
         chat_count,
         can_manage=can_manage(user, agent, user_group_ids),
         can_view_chats=can_view_agent_chats(user, agent, user_group_ids),
+        can_transfer=can_transfer_ownership(user, agent),
         owner_name=owner_name,
         owner_email=owner_email,
     )
@@ -3481,6 +3485,123 @@ async def remove_channel_config_entry(
     await db.commit()
 
 
+async def mirror_owner_onto_assignments(db: AsyncSession, agent: Agent) -> None:
+    """An assignment's owner mirrors its agent's: cascade after an owner transfer."""
+    await db.execute(
+        Assignment.__table__.update()
+        .where(Assignment.agent_id == agent.id)
+        .values(user_id=agent.user_id)
+    )
+
+
+def refuse_builtin_transfer(entity: Any, label: str, *, copy_verb: str = "Duplicate") -> None:
+    """403 on a transfer of what the seed owns: a built-in or a health entity.
+
+    ``copy_verb`` names the action that makes a transferable copy of it (an
+    agent is duplicated, a fleet forked)."""
+    if getattr(entity, "is_builtin", False):
+        raise HTTPException(
+            status_code=403,
+            detail=f"A built-in {label} cannot be transferred. {copy_verb} it, then transfer the copy.",
+        )
+
+
+async def transfer_agent_owner(
+    db: AsyncSession,
+    *,
+    actor: User,
+    agent: Agent,
+    new_owner_id: str,
+    keep_access: bool,
+    request: Request | None = None,
+    deferred_unlink: list[Agent] | None = None,
+) -> bool:
+    """Give *agent* to *new_owner_id*: the one agent transfer, shared with the fleet transfer.
+
+    The owner rule is :func:`apply_owner_transfer` with the owner allowed; the
+    assignments follow the agent; a grant naming the new owner is dropped and,
+    with *keep_access*, the former owner keeps a ``config`` grant; whoever no
+    longer reaches the agent stops naming it from their agents. The caller
+    commits. ``False`` when the agent already belongs to *new_owner_id*.
+
+    A batch that moves several agents passes *deferred_unlink*: an agent whose
+    audience changed is appended there instead of being unlinked at once, and
+    the caller unlinks them once every agent of the batch has moved, so a
+    reference between two agents that move together is not lost.
+    """
+    if is_health_agent(agent):
+        raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
+    refuse_builtin_transfer(agent, "agent")
+    audience_before = agent_audience(agent)
+    former_owner_id = agent.user_id
+    moved = await apply_owner_transfer(
+        db,
+        actor=actor,
+        entity=agent,
+        new_owner_id=new_owner_id,
+        entity_type="agent",
+        entity_name=agent.name,
+        request=request,
+        allow_owner=True,
+    )
+    if not moved:
+        return False
+    await mirror_owner_onto_assignments(db, agent)
+    await keep_former_owner_access(db, agent, former_owner_id, keep=keep_access)
+    if agent_audience(agent) != audience_before:
+        if deferred_unlink is not None:
+            deferred_unlink.append(agent)
+        else:
+            await unlink_agent_from_lost_holders(db, agent)
+    return True
+
+
+@router.post("/{agent_id}/transfer", response_model=TransferAgentResponse)
+async def transfer_agent(
+    agent_id: str,
+    body: TransferAgentRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Give an agent to another user: its owner or an administrator.
+
+    A ``config`` grantee manages the agent but does not own it (403), nor does
+    a non-admin give a company-managed agent away (403). The assignments
+    follow the agent; ``keep_access`` leaves the former owner a ``config``
+    grant. Refused on a built-in or Platform Health agent (403).
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    agent = await get_manageable_entity(
+        db,
+        Agent,
+        user,
+        agent_id,
+        action="transfer",
+        entity_label="Agent",
+        user_group_ids=user_group_ids,
+        lock=True,
+    )
+    transferred = await transfer_agent_owner(
+        db,
+        actor=user,
+        agent=agent,
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        request=request,
+    )
+    await db.commit()
+    owner = await db.get(User, agent.user_id) if agent.user_id else None
+    return TransferAgentResponse(
+        agent_id=str(agent.id),
+        owner_id=str(agent.user_id),
+        owner_name=(owner.full_name or owner.email) if owner else None,
+        transferred=transferred,
+        keep_access=body.keep_access,
+    )
+
+
 @router.post(
     "/{agent_id}/duplicate",
     response_model=DuplicateAgentResponse,
@@ -3576,6 +3697,7 @@ async def duplicate_agent(
         wf_count,
         can_manage=can_manage(user, new_agent),
         can_view_chats=can_view_agent_chats(user, new_agent),
+        can_transfer=can_transfer_ownership(user, new_agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -4367,6 +4489,7 @@ async def import_agent_file(
             result.assignment_count,
             can_manage=can_manage(user, result.agent),
             can_view_chats=can_view_agent_chats(user, result.agent),
+            can_transfer=can_transfer_ownership(user, result.agent),
             owner_name=user.full_name,
             owner_email=user.email,
         ),
@@ -4411,6 +4534,7 @@ async def import_agent(
         result.assignment_count,
         can_manage=can_manage(user, result.agent),
         can_view_chats=can_view_agent_chats(user, result.agent),
+        can_transfer=can_transfer_ownership(user, result.agent),
         owner_name=user.full_name,
         owner_email=user.email,
     )
@@ -4467,6 +4591,7 @@ async def confirm_agent_import(
             result.assignment_count,
             can_manage=can_manage(user, result.agent),
             can_view_chats=can_view_agent_chats(user, result.agent),
+            can_transfer=can_transfer_ownership(user, result.agent),
             owner_name=user.full_name,
             owner_email=user.email,
         ),
@@ -4581,6 +4706,7 @@ def _to_response(
     *,
     can_manage: bool,
     can_view_chats: bool,
+    can_transfer: bool,
     owner_name: str | None = None,
     owner_email: str | None = None,
     fleet: AgentFleetRef | None = None,
@@ -4614,6 +4740,7 @@ def _to_response(
         shared_user_permissions=a.shared_user_permissions,
         access_restricted=a.access_restricted,
         can_manage=can_manage,
+        can_transfer=can_transfer,
         read_only_reason=HEALTH_READ_ONLY_REFUSAL if is_health_agent(a) else None,
         can_view_chats=can_view_chats,
         tags=a.tags or [],
