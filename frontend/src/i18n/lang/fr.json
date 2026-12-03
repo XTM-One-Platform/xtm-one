@@ -22900,7 +22900,6 @@
   "The code interpreter is off": "L'interpréteur de code est désactivé",
   "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.": "La conversion s'exécute dans son bac à sable : l'assistant ne pourrait ni prévisualiser ni importer le jeu de données.",
   "Turn it on in the security options": "Activez-le dans les options de sécurité",
-  "Demo (case badge)": "Démo",
   "Show demo cases": "Afficher les cas de démonstration",
   "Demo copies are outside the loop and in no count": "Les copies de démonstration sont hors de la boucle et d'aucun décompte",
   "Show demo cases: {state}": "Afficher les cas de démonstration : {state}",
