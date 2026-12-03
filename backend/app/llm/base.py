@@ -2233,6 +2233,8 @@ class BaseLLMProvider(ABC):
     # key and budget served a call. ``None`` for an instance built directly.
     provider_config_id: str | None = None
     provider_config_label: str | None = None
+    # The config row's ``available_models``, set by ``build_provider()``.
+    catalog_models: tuple[str, ...] = ()
 
     #: The one capability a provider serves when it serves no chat:
     #: ``"embedding"`` for an embedding server, ``"speech"`` for a voice
@@ -2387,6 +2389,13 @@ class BaseLLMProvider(ABC):
         whose models sit behind different upstreams.
         """
         return self.max_tools
+
+    async def serves_chat_model(self, model: str) -> bool:
+        """Whether a chat call to *model* may succeed here, as far as known.
+
+        True unless the provider knows its catalog, as a gateway behind a policy.
+        """
+        return True
 
     def _resolve_context_window(self, model: str | None) -> int:
         """The window the pre-flight check refuses *model*'s request against.
