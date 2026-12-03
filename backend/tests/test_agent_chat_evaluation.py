@@ -281,7 +281,7 @@ class _EmptyDB:
         return _Savepoint()
 
 
-def _loop_agent() -> SimpleNamespace:
+def _loop_agent(**overrides) -> SimpleNamespace:
     """Agent stub reaching all the way to ``run_agent_loop``."""
     return _traced_agent(
         persona=None,
@@ -305,6 +305,7 @@ def _loop_agent() -> SimpleNamespace:
         config=None,
         temperature=None,
         budget_config=None,
+        **overrides,
     )
 
 
@@ -518,7 +519,15 @@ def _generation_span(output_tokens: int) -> dict:
     }
 
 
-async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_ctx: dict | None, **run_kwargs):
+async def _run_turn_with_outcome(
+    loop,
+    *,
+    loop_outcome_out: dict | None,
+    trace_ctx: dict | None,
+    user_id: str = "anon-participant",
+    agent_overrides: dict | None = None,
+    **run_kwargs,
+):
     captured: dict = {}
 
     async def _capturing_loop(**kwargs):
@@ -535,8 +544,8 @@ async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_c
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=_EmptyDB(),  # type: ignore[arg-type]
-            user_id="anon-participant",
-            agent=_loop_agent(),  # type: ignore[arg-type]
+            user_id=user_id,
+            agent=_loop_agent(**(agent_overrides or {})),  # type: ignore[arg-type]
             history=[],
             user_message="hello",
             conversation_id="conv-1",
