@@ -225,11 +225,11 @@ The agents the evaluated turn consults, transfers to or delegates to; memory (of
 
 ### 6.7 Platform Health
 
-An experiment keeps one sandbox copy per source (interception, D9) but stops making a second one: the copy runs as the reference and under one variant holding the drafted change (`set persona` or `set skill:<id>`). This:
+Today an experiment makes two sandbox copies of its source (`text_kinds.py`): one as is, the baseline arm, and one with the drafted persona written into it, the variant arm. It needs a copy, not the production agent: it replays production cases and intercepts their writes, keyed on the copy's row (D9). It needs a second one only because a launch cannot change one subject at run time. Variants can: the experiment keeps one copy, which runs as the reference and under one variant holding the drafted change (`set persona` or `set skill:<id>`). This:
 
 - halves the copies an experiment creates;
-- makes skill experiments possible: `quality_deps.SUBJECT_OVERLAYS_AVAILABLE` is false today, so every skill experiment is skipped as `evaluation_unavailable`;
-- gives experiments the shared statistics: the 2-point margin becomes D8's minimum effect, and an experiment can afford 2 or 3 trials within the same budget once it runs one copy.
+- makes skill experiments possible: a skill is shared, so it is never written into a copy; the drafted text stands in for it through an overlay on the variant arm (`skill_substitutes`), which a launch does not take per subject (`quality_deps.SUBJECT_OVERLAYS_AVAILABLE` is false), so every skill experiment is skipped as `evaluation_unavailable` today. `set skill:<id>` is that overlay;
+- gives experiments the shared statistics: the 2-point margin becomes D8's minimum effect, and an experiment can afford 2 or 3 trials within the same budget once it runs one copy (`quality_deps.MAX_TRIALS` is 1 today).
 
 Flow experiments keep copies of the flow: a flow has no variants (non-goal). The filing rules (`filing_verdict`) and the proposal's candidate run are unchanged.
 
