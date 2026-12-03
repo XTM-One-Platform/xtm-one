@@ -198,6 +198,8 @@ async function throttle(page: Page): Promise<void> {
 }
 
 interface Sample {
+  /** The page's own clock (performance.now, ms) at the read: the samples are spaced by it, never by the test's clock
+   * after the round trip, whose jitter alone read as a stall. */
   wall: number;
   picture: number | null;
   pictureWaits: boolean;
@@ -206,6 +208,9 @@ interface Sample {
   line: number;
   bed: number;
   bedPaused: boolean;
+  /** The voice or the bed element is seeking at the read: a drift read then is the seek's, recorded with the peak. */
+  voiceSeeking: boolean;
+  bedSeeking: boolean;
 }
 
 /** Picture, voice and bed read in ONE synchronous task of the page, so the three are compared at one instant. */
@@ -223,12 +228,15 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
     if (track && !bedNode) {
       const span = line >= 0 ? spans[line] : null;
       return {
+        wall: performance.now(),
         picture,
         pictureWaits: xtm?.pictureWaits?.() ?? false,
         voice: span ? { time: track.currentTime - span.start, paused: track.paused } : null,
         line,
         bed: track.currentTime,
         bedPaused: track.paused,
+        voiceSeeking: track.seeking,
+        bedSeeking: track.seeking,
       };
     }
     const bed = bedNode as HTMLAudioElement;
@@ -236,16 +244,19 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
       a.src.includes(`/voice-${line}.wav`),
     );
     return {
+      wall: performance.now(),
       picture,
       pictureWaits: xtm?.pictureWaits?.() ?? false,
       voice: voice ? { time: voice.currentTime, paused: voice.paused } : null,
       line,
       bed: bed.currentTime,
       bedPaused: bed.paused,
+      voiceSeeking: voice?.seeking ?? false,
+      bedSeeking: bed.seeking,
     };
   }, lines);
   if (!read) throw new Error('the preview frame or the bed is not on the page');
-  return { wall: Date.now(), ...read };
+  return read;
 }
 
 interface Metrics {
@@ -262,6 +273,13 @@ interface Metrics {
   bedDropouts: number;
   maxVoiceDriftS: number;
   maxBedDriftS: number;
+  /** Where each peak was read (picture time) and whether its sound was seeking then: the evidence of a red drift. */
+  maxVoiceDriftAt: { picture: number; seeking: boolean } | null;
+  maxBedDriftAt: { picture: number; seeking: boolean } | null;
+  /** Each stall: picture time, whether the page said the picture waits, and the page ms it lasted. */
+  stallEvents: { picture: number; waits: boolean; ms: number }[];
+  /** Samples whose picture clock read nothing after the start (counted as stalls; recorded to tell them apart). */
+  unknownSamples: number;
   played: number;
 }
 
@@ -281,10 +299,16 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
     bedDropouts: 0,
     maxVoiceDriftS: 0,
     maxBedDriftS: 0,
+    maxVoiceDriftAt: null,
+    maxBedDriftAt: null,
+    stallEvents: [],
+    unknownSamples: 0,
     played: 0,
   };
   let started = -1;
   let stalled = false;
+  // The last sample whose picture clock read a time: the picture's advance is measured from it, on the page's clock.
+  let known: Sample | null = null;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const picture = s.picture ?? -1;
@@ -294,18 +318,29 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
     }
     if (m.firstVoiceMs === null && s.voice && !s.voice.paused && s.voice.time > 0.05) m.firstVoiceMs = s.wall - pressed;
     if (m.firstMusicMs === null && !s.bedPaused && s.bed > from + 0.05) m.firstMusicMs = s.wall - pressed;
-    if (started < 0 || i === started) continue;
+    if (started < 0) continue;
+    if (i === started) {
+      known = s;
+      continue;
+    }
     const prev = samples[i - 1];
-    const wall = (s.wall - prev.wall) / 1000;
-    const advanced = picture - (prev.picture ?? picture);
+    // Every scene of this film is a video: a picture clock that reads nothing is a picture that does not play, a stall.
+    if (s.picture === null) m.unknownSamples += 1;
+    const base = known ?? prev;
+    const wall = (s.wall - base.wall) / 1000;
+    const advanced = s.picture === null ? 0 : picture - (base.picture ?? picture);
     const stall = s.pictureWaits || s.picture === null || advanced < wall * STALL_SHARE;
+    if (s.picture !== null) known = s;
     if (stall) {
       m.stalledMs += s.wall - prev.wall;
       if (!stalled) {
         m.stalls += 1;
+        m.stallEvents.push({ picture: Math.round(picture * 100) / 100, waits: s.pictureWaits, ms: 0 });
         const near = lines.find((l) => Math.abs(picture - l.start) <= BOUNDARY_S && l.start > from);
         if (near) m.boundaryHolds.push(near.start);
       }
+      const event = m.stallEvents.at(-1);
+      if (event) event.ms += Math.round(s.wall - prev.wall);
     }
     stalled = stall;
     if (stall || s.line < 0) continue;
@@ -313,11 +348,23 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
     const offset = picture - line.start;
     if (offset > 0.2 && offset < line.seconds - 0.2) {
       if (!s.voice || s.voice.paused) m.voiceDropouts.push(Math.round(picture * 10) / 10);
-      else m.maxVoiceDriftS = Math.max(m.maxVoiceDriftS, Math.abs(s.voice.time - offset));
+      else {
+        const drift = Math.abs(s.voice.time - offset);
+        if (drift > m.maxVoiceDriftS) {
+          m.maxVoiceDriftS = drift;
+          m.maxVoiceDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.voiceSeeking };
+        }
+      }
     }
     if (m.firstMusicMs !== null) {
       if (s.bedPaused) m.bedDropouts += 1;
-      else m.maxBedDriftS = Math.max(m.maxBedDriftS, Math.abs(s.bed - picture));
+      else {
+        const drift = Math.abs(s.bed - picture);
+        if (drift > m.maxBedDriftS) {
+          m.maxBedDriftS = drift;
+          m.maxBedDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.bedSeeking };
+        }
+      }
     }
   }
   const last = samples.at(-1)?.picture ?? from;
@@ -362,20 +409,22 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       await page.evaluate(() => {
         (window as unknown as { __e2eRates?: number[] }).__e2eRates = [];
       });
-      const pressed = Date.now();
+      // The start is counted on the page's clock, like the samples.
+      const pressed = await page.evaluate(() => performance.now());
       await play.click();
       const samples: Sample[] = [];
-      const deadline = pressed + PLAY_S * 3_000 + 15_000;
+      const deadline = Date.now() + PLAY_S * 3_000 + 15_000;
       for (;;) {
         const s = await sample(page, lines);
         samples.push(s);
-        if ((s.picture ?? 0) >= from + PLAY_S || s.wall > deadline) break;
+        if ((s.picture ?? 0) >= from + PLAY_S || Date.now() > deadline) break;
         await page.waitForTimeout(SAMPLE_MS);
       }
       const rates = await page.evaluate(() => (window as unknown as { __e2eRates?: number[] }).__e2eRates ?? []);
       const m = measure(`${sound}/${network}/${start}`, from, pressed, samples, lines, rates);
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       await testInfo.attach('player-metrics', { body: JSON.stringify(m, null, 2), contentType: 'application/json' });
+      await testInfo.attach('player-samples', { body: JSON.stringify(samples), contentType: 'application/json' });
 
       expect(m.firstPictureMs, 'the picture started').not.toBeNull();
       expect.soft(m.played, 'the film played its window').toBeGreaterThanOrEqual(PLAY_S - 1);
