@@ -1185,7 +1185,8 @@ def _overrun_where(scene: Any, planned: dict[str, Any], facts: ContentFacts) -> 
     if not over:
         return ""
     first = over[0]
-    past = max(float(cue.end) - float(cue.tail or 0.0) for cue in over) - footage_end
+    # The seconds the named cue itself runs past the footage, not the latest overrunning cue's.
+    past = float(first.end) - float(first.tail or 0.0) - footage_end
     text = str(first.text or "")
     said = text if len(text) <= 60 else text[:57] + "..."
     tied = f", tied to step {first.step}" if first.step is not None else ""
