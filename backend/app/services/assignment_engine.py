@@ -699,6 +699,8 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
                 # A run failed on a deadline lost to restarts after it worked (#3378).
                 lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
+                # A delegated run cancelled after its task worked (#3568).
+                cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
                 participant_agent_ids=participant_agent_ids,
                 workspace_ids=workspace_ids,
                 personal_owner_ids=personal_owner_ids,
