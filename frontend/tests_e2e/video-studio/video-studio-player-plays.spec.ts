@@ -14,6 +14,10 @@ import { ok, withAdmin } from '../helpers';
  * them into the preview the backend answers (the only part of the response mocked). The picture is a real upload:
  * one 4 s VP9 take, cut into SCENES scenes of 2 s, each with its own narration element.
  *
+ * Each case runs twice: with the separate narration and bed elements (the fallback while the one soundtrack is being
+ * mixed), and with the one soundtrack (`video.editor.soundtrack`, the narrations and the bed mixed as one track), read
+ * as both the voice and the bed.
+ *
  * The metrics are printed (console.warn) on one `PLAYER-METRICS` line per case and attached as JSON, so a run reports the numbers
  * whether it passes or not; every criterion is a soft expectation, so a red run names every one it misses.
  */
@@ -105,12 +109,15 @@ interface Line {
   seconds: number;
 }
 
-/** The narrations (one per scene, `voice-<index>.wav`) and the bed, served with byte ranges; the scenes' lines. */
-async function serveSources(page: Page): Promise<Line[]> {
+type Sound = 'separate' | 'soundtrack';
+
+/** The narrations (one per scene, `voice-<index>.wav`), the bed and the soundtrack, served with byte ranges; the scenes' lines. */
+async function serveSources(page: Page, sound: Sound): Promise<Line[]> {
   const voice = readFileSync(path.join(FIXTURES, 'voice.wav'));
   const bed = toneWav(SCENES * SCENE_S + 5);
   await page.route('**/e2e-fixture/*.wav', async (route) => {
-    const body = route.request().url().includes('/bed') ? bed : voice;
+    const url = route.request().url();
+    const body = url.includes('/bed') || url.includes('/soundtrack') ? bed : voice;
     const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
     const headers = { 'Accept-Ranges': 'bytes', 'Content-Type': 'audio/wav' };
     if (!range) {
@@ -147,6 +154,8 @@ async function serveSources(page: Page): Promise<Line[]> {
     });
     preview.voice = { state: 'on', volume: 1, error: null };
     preview.music = { url: '/e2e-fixture/bed.wav', key: 'e2e-bed', volume: 0.5, duck: null, source: 'file', state: null };
+    preview.soundtrack =
+      sound === 'soundtrack' ? { url: '/e2e-fixture/soundtrack.wav', key: 'e2e-soundtrack', state: 'ready', error: null } : null;
     await route.fulfill({ response, json: preview });
   });
   return lines;
@@ -205,11 +214,25 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
     const frame = document.querySelector<HTMLIFrameElement>('iframe[src*="/video-studio/preview-page"]');
     const xtm = (frame?.contentWindow as unknown as { __xtm?: { clock?: () => number | null; pictureWaits?: () => boolean } } | null)
       ?.__xtm;
-    const bed = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.music"]');
-    if (!frame || !bed) return null;
     const picture = xtm?.clock?.() ?? null;
     const line = picture === null ? -1 : spans.findIndex((s) => picture >= s.start && picture < s.start + s.seconds);
-    const voice = [...document.querySelectorAll<HTMLAudioElement>('[data-testid="video.editor.voice"]')].find((a) =>
+    // The one soundtrack, once it plays, is both the voice and the bed: read on the film's clock.
+    const track = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.soundtrack"]');
+    const bedNode = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.music"]');
+    if (!frame || (!bedNode && !track)) return null;
+    if (track && !bedNode) {
+      const span = line >= 0 ? spans[line] : null;
+      return {
+        picture,
+        pictureWaits: xtm?.pictureWaits?.() ?? false,
+        voice: span ? { time: track.currentTime - span.start, paused: track.paused } : null,
+        line,
+        bed: track.currentTime,
+        bedPaused: track.paused,
+      };
+    }
+    const bed = bedNode as HTMLAudioElement;
+    const voice = Array.from(document.querySelectorAll<HTMLAudioElement>('[data-testid="video.editor.voice"]')).find((a) =>
       a.src.includes(`/voice-${line}.wav`),
     );
     return {
@@ -302,20 +325,29 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
   return m;
 }
 
+for (const sound of ['separate', 'soundtrack'] as const) {
 for (const network of ['unthrottled', 'fast-4g'] as const) {
   for (const start of ['start', 'seek'] as const) {
-    test(`the editor preview plays like a video player (${network}, from the ${start})`, async ({ page }, testInfo) => {
+    test(`the editor preview plays like a video player (${sound}, ${network}, from the ${start})`, async ({ page }, testInfo) => {
       test.setTimeout(150_000);
       await recordRates(page);
-      const lines = await serveSources(page);
+      const lines = await serveSources(page, sound);
       if (network === 'fast-4g') await throttle(page);
       await page.goto(`/videos/${projectId}`);
       const transport = page.getByTestId('video.editor.transport');
       const play = transport.getByRole('button', { name: 'Play', exact: true });
       await expect(play).toBeEnabled({ timeout: 30_000 });
-      await expect(page.getByTestId('video.editor.music')).toHaveCount(1);
+      if (sound === 'soundtrack') {
+        // The one track takes over once it can play: the separate bed and narrations leave the page.
+        await expect(page.getByTestId('video.editor.soundtrack')).toHaveCount(1);
+        await expect(page.getByTestId('video.editor.music')).toHaveCount(0, { timeout: 30_000 });
+        await expect(page.getByTestId('video.editor.voice')).toHaveCount(0);
+      } else {
+        await expect(page.getByTestId('video.editor.music')).toHaveCount(1);
+      }
       await expect.poll(() => page.frames().some((f) => f.url().includes('/video-studio/preview-page'))).toBe(true);
       expect(lines.length, 'one narration per scene').toBe(SCENES);
+      testInfo.annotations.push({ type: 'sound', description: sound });
 
       let from = 0;
       if (start === 'seek') {
@@ -341,7 +373,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         await page.waitForTimeout(SAMPLE_MS);
       }
       const rates = await page.evaluate(() => (window as unknown as { __e2eRates?: number[] }).__e2eRates ?? []);
-      const m = measure(`${network}/${start}`, from, pressed, samples, lines, rates);
+      const m = measure(`${sound}/${network}/${start}`, from, pressed, samples, lines, rates);
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       await testInfo.attach('player-metrics', { body: JSON.stringify(m, null, 2), contentType: 'application/json' });
 
@@ -363,4 +395,5 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       }
     });
   }
+}
 }
