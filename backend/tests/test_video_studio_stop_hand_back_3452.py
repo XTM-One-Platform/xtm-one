@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.services import orchestration_reconciler as rec
 from app.services.orchestration_adapters import register_builtin_adapters
 from app.services.orchestration_adapters import video_studio as adapters
-from app.services.video_studio import render_process
+from app.services.video_studio import render_process, render_segments
 from app.services.video_studio.jobs import PREVIEW_ADAPTER, RENDER_ADAPTER
 
 
@@ -32,7 +32,10 @@ def inflight(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
 def test_a_render_asks_the_time_its_segments_take_to_be_stored() -> None:
     asked = adapters.VideoRenderAdapter().stop_hand_back_seconds
-    assert asked == render_process.HANDOVER_CLOSE_SECONDS + adapters.HAND_BACK_WRITE_SECONDS
+    # The process's close, the segments it left unstored stored by the worker, the hand-back's write.
+    assert asked == (
+        render_process.HANDOVER_CLOSE_SECONDS + render_segments.KEEP_UNSTORED_SECONDS + adapters.HAND_BACK_WRITE_SECONDS
+    )
     assert asked > rec.LEASE_LOSS_STOP_WAIT_SECONDS
 
 
@@ -42,7 +45,9 @@ def test_nothing_in_flight_and_the_stop_waits_as_before(inflight: dict[str, int]
 
 def test_a_render_in_flight_holds_the_last_word_until_it_handed_itself_back(inflight: dict[str, int]) -> None:
     inflight[RENDER_ADAPTER] = 1
-    expected = render_process.HANDOVER_CLOSE_SECONDS + adapters.HAND_BACK_WRITE_SECONDS
+    expected = (
+        render_process.HANDOVER_CLOSE_SECONDS + render_segments.KEEP_UNSTORED_SECONDS + adapters.HAND_BACK_WRITE_SECONDS
+    )
     assert rec.stop_wait_seconds() == pytest.approx(expected, abs=0.5)
 
 
