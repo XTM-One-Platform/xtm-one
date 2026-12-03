@@ -86,6 +86,23 @@ COPIED_NOTE = "Demo copy of case {source} (#3475): {events} event(s) copied from
 #: The result of a gate item answered on a demo case.
 DEMO_ANSWER_RESULT = "Answer recorded on case {case_id}."
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+#: A stamped note's first line (``stamped_note``): ``YYYY-MM-DD HH:MMZ[ (run <id>)]: ``.
+_STAMPED_NOTE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z(?: \(run [^)]+\))?: ")
+
+
+def brief_of(description: str | None) -> str | None:
+    """*description* without the stamped notes on top of it (pure, #3528).
+
+    Notes are prepended paragraphs (an ``ANSWERED`` note among them): a reset copy
+    waits again, so it carries the brief the card was filed with, not the source's history.
+    """
+    if not description:
+        return description
+    parts = description.split("\n\n")
+    while parts and _STAMPED_NOTE.match(parts[0]):
+        parts.pop(0)
+    return "\n\n".join(parts) or None
+
 
 #: The gates a demo copy can be reset to (#3517): the name a caller gives, the gate of the catalog.
 RESET_GATES: dict[str, str] = {
@@ -398,13 +415,15 @@ async def _reset(
             user_id=owner,
             is_company_managed=bool(card.is_company_managed) if card is not None else False,
             workspace_id=card.workspace_id if card is not None else None,
-            waits_for_user_id=card.waits_for_user_id if card is not None else None,
-            waits_for_group_ids=card.waits_for_group_ids if card is not None else None,
+            # A demo copy is an administrator's (#3528): the source's recipients never see or
+            # answer it; it waits for the administrator who cloned it, else its owner's default.
+            waits_for_user_id=user_id,
+            waits_for_group_ids=None,
             owner_agent_id=card.owner_agent_id if card is not None else None,
             created_by_agent_id=card.created_by_agent_id if card is not None else None,
             # The card reads as the source's did (#3528): the demo flag stays on the case, never on screen.
             title=(repoint(card.title, source_id, copy_id) if card is not None else f"{clone.title}")[:200],
-            description=repoint(card.description, source_id, copy_id) if card is not None else None,
+            description=repoint(brief_of(card.description), source_id, copy_id) if card is not None else None,
             payload=payload,
             status="blocked",
             priority=card.priority if card is not None else "medium",

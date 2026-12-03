@@ -64,6 +64,15 @@ def test_the_copied_ask_keeps_the_decision_and_names_the_copy() -> None:
     assert "deadline" not in ask and "recipient_groups" not in ask
 
 
+def test_the_brief_drops_the_stamped_notes_on_top_only() -> None:
+    brief = "Brief line.\n\n2026-12-01 10:00Z: quoted later, kept"
+    noted = f"2026-12-03 09:02Z (run abc): ANSWERED by sam: [A] Mobilize\n\n2026-12-03 09:01Z: note\n\n{brief}"
+    assert demo.brief_of(noted) == brief
+    assert demo.brief_of(brief) == brief
+    assert demo.brief_of("2026-12-03 09:02Z: ANSWERED: [A]") is None
+    assert demo.brief_of(None) is None
+
+
 def test_an_ask_without_options_is_not_copied() -> None:
     assert demo.copied_ask(None, SOURCE, COPY) is None
     assert demo.copied_ask({"question": "Why?"}, SOURCE, COPY) is None
@@ -92,7 +101,8 @@ async def _world(session: AsyncSession) -> dict[str, Any]:
     admin = User(
         id=uuid.uuid4(), email=f"a-{uuid.uuid4().hex[:8]}@test.local", full_name="A", hashed_password="x", role="admin"
     )
-    session.add_all([org, admin])
+    recipient = User(id=uuid.uuid4(), email=f"r-{uuid.uuid4().hex[:8]}@test.local", full_name="R", hashed_password="x")
+    session.add_all([org, admin, recipient])
     await session.flush()
     case = CtemCase(
         organization_id=org.id,
@@ -140,6 +150,9 @@ async def _world(session: AsyncSession) -> dict[str, Any]:
         correlation_key=f"ctem:f1:case-mobilize:{case.id}",
         needs_human=True,
         blocked_reason=f"Mobilize gate of case {case.id}: owners resolved from the asset inventory.",
+        description=f"Brief of case {case.id}.",
+        waits_for_user_id=recipient.id,
+        waits_for_group_ids=["33333333-3333-4333-8333-333333333333"],
         ask=_asked(str(case.id)),
         source="agent",
     )
@@ -148,9 +161,11 @@ async def _world(session: AsyncSession) -> dict[str, Any]:
     card.needs_human = None
     card.ask = None
     card.status = "done"
+    # The answer prepends its stamped note to the brief (work_item.answer_work_item).
+    card.description = f"2026-12-03 09:02Z (run abc): ANSWERED by sam: [A] Mobilize\n\n{card.description}"
     card.payload = {**(card.payload or {}), "answer": {"option": "A", "label": "Mobilize"}}
     await session.commit()
-    return {"admin": admin, "case": case.id}
+    return {"admin": admin, "admin_id": admin.id, "case": case.id}
 
 
 async def _card(session: AsyncSession, case_id: uuid.UUID) -> WorkItem:
@@ -197,6 +212,10 @@ async def test_a_reset_copy_shows_the_source_decision_as_it_was_asked_re_pointed
         assert card.title == f"Mobilize case {clone_id}"
         assert card.blocked_reason == f"Mobilize gate of case {clone_id}: owners resolved from the asset inventory."
         assert card.status == "blocked" and card.needs_human is True
+        # The copy waits for the administrator who cloned it, never the source's recipients,
+        # and carries the brief without the source's answer note.
+        assert card.waits_for_user_id == world["admin_id"] and card.waits_for_group_ids is None
+        assert card.description == f"Brief of case {clone_id}."
         # The copy's card opens its own decision row with that ask: the case page reads the card by it.
         from app.models.decision import Decision
 
