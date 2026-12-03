@@ -1193,6 +1193,22 @@ async def carried_work_is_private(
     return flow_run is not None and bool((flow_run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT))
 
 
+async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _uuid.UUID | None) -> bool:
+    """Whether a work item was filed from private work: the run, conversation
+    or flow run its creating tool ran in (the platform-written origin, never
+    the agent's payload) reads a person's agent memory. A run or flow run the
+    item starts then keeps a person's lane (``carried_work_is_private``)."""
+    from app.models.work_item import WorkItem
+
+    wid = safe_uuid(work_item_id)
+    item = await db.get(WorkItem, wid) if wid else None
+    if item is None:
+        return False
+    return await carried_work_is_private(
+        db, run_id=item.origin_run_id, conversation_id=item.conversation_id, flow_run_id=item.origin_flow_run_id
+    )
+
+
 async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict:
     """The mark a run *parent_run_id* hands work to takes: set when that run's
     work is private (``carried_work_is_private``), so the child's own tools

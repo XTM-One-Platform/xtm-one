@@ -219,6 +219,26 @@ def test_every_run_a_chat_turn_creates_carries_the_turns_mark() -> None:
     assert "inherited_private_lane_context" in ast.unparse(context)
 
 
+async def test_a_work_item_carries_the_privacy_of_where_it_was_filed() -> None:
+    from app.models.work_item import WorkItem
+    from app.services.assignment_engine import work_item_carries_private_work
+
+    chat, plain = uuid.uuid4(), uuid.uuid4()
+    rows = {
+        chat: SimpleNamespace(conversation_id=uuid.uuid4(), origin_run_id=None, origin_flow_run_id=None),
+        plain: SimpleNamespace(conversation_id=None, origin_run_id=None, origin_flow_run_id=None),
+    }
+
+    class _DB:
+        async def get(self, model, key):
+            return rows.get(key) if model is WorkItem else None
+
+    db: Any = _DB()
+    assert await work_item_carries_private_work(db, str(chat)) is True
+    assert await work_item_carries_private_work(db, str(plain)) is False
+    assert await work_item_carries_private_work(db, None) is False
+
+
 def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
     from app.services.flow_runner import FlowWalker
@@ -345,7 +365,8 @@ async def _engine_runs(
     the agent node of a flow run started from private work).
     ``followup_toggled`` first runs the owner's run of a per-user fan-out, then
     turns the fan-out off and follows that run up as *runner*. ``flow_private``
-    starts the assignment from a flow run started from private work."""
+    starts the assignment from a flow run started from private work. ``inbox``
+    dispatches a work item filed from a conversation to the assignment."""
     from app.models.assignment import Assignment, AssignmentRun
     from app.services import assignment_engine
     from app.services.flow_runner import FlowWalker
@@ -390,6 +411,24 @@ async def _engine_runs(
         person = users[runner] if runner else None
         if trigger == "manual":
             await _manual_trigger(db.sessions, assignment_id, person)
+        elif trigger == "inbox":
+            from app.models.work_item import WorkItem
+            from app.services.autonomous import _dispatch_inbox_item
+
+            async with db.sessions() as s:
+                # Filed from a conversation: the platform writes where.
+                item = WorkItem(user_id=person, title="Check the Q3 list", conversation_id=uuid.uuid4())
+                s.add(item)
+                await s.commit()
+                await _dispatch_inbox_item(
+                    s,
+                    await s.get(Assignment, assignment_id),
+                    await s.get(Agent, agent_id),
+                    {"id": str(item.id), "title": item.title},
+                    owner_user_id=str(person),
+                    writer=None,
+                    cap=1,
+                )
         elif trigger in ("flow", "flow_private"):
             marked = {"private_memory_lane": True} if trigger == "flow_private" else {}
             async with db.sessions() as s:
@@ -606,6 +645,14 @@ async def test_the_engine_keeps_a_run_from_a_flow_started_from_private_work_out_
     """A flow run started from a run or conversation that reads a person's
     lane is marked; the owner's assignment it starts keeps the owner's lane."""
     users, lane = await _engine_lane(monkeypatch, "flow_private", runner="owner")
+    assert lane == str(users["owner"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_an_inbox_run_of_a_privately_filed_item_out_of_the_agent_level_lane(monkeypatch):
+    """A work item filed from a conversation reaches the owner's inbox
+    assignment: the run it starts stays in the owner's lane."""
+    users, lane = await _engine_lane(monkeypatch, "inbox", runner="owner")
     assert lane == str(users["owner"])
 
 

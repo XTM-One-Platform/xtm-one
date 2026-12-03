@@ -76,7 +76,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.knowledge_base import KBExportPackage
 from app.services import wall_clock_schedule
-from app.services.assignment_engine import has_active_run, trigger_assignment
+from app.services.assignment_engine import has_active_run, trigger_assignment, work_item_carries_private_work
 from app.services.assignment_pause import (
     AssignmentOwnerDeactivatedError,
     owner_not_deactivated,
@@ -4466,6 +4466,8 @@ async def _dispatch_inbox_item(
             },
             skip_if_active=True,
             max_active_runs=cap,
+            # An item filed from private work hands it on.
+            carries_private_lane=await work_item_carries_private_work(db, item["id"]),
         )
     except AssignmentOwnerDeactivatedError:
         await release_work_item_claim(work_item_id=item["id"], user_id=owner_user_id, writer=writer)

@@ -229,6 +229,9 @@ class _RowSession:
     async def execute(self, *_a, **_k):
         return _RowResult(self._row)
 
+    async def get(self, _model, key):
+        return self._row if key == self._row.id else None
+
     async def commit(self):
         pass
 
@@ -290,6 +293,9 @@ def _ci_row(status: str) -> SimpleNamespace:
         claimed_by_run_id=None,
         claimed_at=None,
         last_activity_at=None,
+        conversation_id=None,
+        origin_run_id=None,
+        origin_flow_run_id=None,
     )
 
 
