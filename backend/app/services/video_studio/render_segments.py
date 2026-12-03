@@ -58,6 +58,7 @@ import json
 import logging
 import re
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -632,16 +633,26 @@ async def keep_unstored(render_id: str, workdir: Path, *, timeout: float = KEEP_
     return kept
 
 
+#: How many stored files a relaunch downloads at once (:func:`restore`): one after the other, a render at 90% (some 90
+#: segments, their audits and evidence frames) spent the restore and the plan in the 175 s from its resume to its
+#: drawing on 3 Dec 2026 (#3452).
+RESTORE_CONCURRENCY = 8
+#: A restore longer than this says so as a warning, its segments and seconds: the share of a relaunch's pickup it took.
+RESTORE_SLOW_SECONDS = 15.0
+
+
 async def restore(render_id: str, digest: str, directory: Path) -> int:
     """Download into *directory* what is stored beside the render for *digest* that it lacks; how many segments.
 
     A segment comes back with its audits and their evidence frames, where the
-    compositor reads them (``compositor.segment_audits``).
+    compositor reads them (``compositor.segment_audits``). The files download
+    :data:`RESTORE_CONCURRENCY` at a time, each written whole before it is named.
     """
     from app.services.file_storage import file_storage
 
+    began = time.monotonic()
     prefix = prefix_of(render_id, digest)
-    restored = 0
+    wanted: list[tuple[PurePosixPath, str, Path]] = []
     for name in await file_storage.list_object_names(prefix):
         relative = PurePosixPath(name[len(prefix) :])
         if not relative.parts or ".." in relative.parts:
@@ -649,18 +660,35 @@ async def restore(render_id: str, digest: str, directory: Path) -> int:
         target = directory.joinpath(*relative.parts)
         if target.is_file() and target.stat().st_size > 0:
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_name(f"{target.name}.restore.part")
-        try:
-            await file_storage.download_to_path(name, str(part), missing_ok=True)
-            part.replace(target)
-            if target.suffix == ".mp4":
-                restored += 1
-        except Exception as exc:  # a segment not read is drawn again
-            logger.info("Video render %s: %s not restored: %s", render_id, relative, format_exception_message(exc))
-        finally:
-            with contextlib.suppress(OSError):
-                part.unlink()
+        wanted.append((relative, name, target))
+    gate = asyncio.Semaphore(RESTORE_CONCURRENCY)
+
+    async def one(relative: PurePosixPath, name: str, target: Path) -> bool:
+        async with gate:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(f"{target.name}.restore.part")
+            try:
+                await file_storage.download_to_path(name, str(part), missing_ok=True)
+                part.replace(target)
+                return target.suffix == ".mp4"
+            except Exception as exc:  # a segment not read is drawn again
+                logger.info("Video render %s: %s not restored: %s", render_id, relative, format_exception_message(exc))
+                return False
+            finally:
+                with contextlib.suppress(OSError):
+                    part.unlink()
+
+    restored = sum(await asyncio.gather(*(one(*entry) for entry in wanted)))
+    took = time.monotonic() - began
+    if took > RESTORE_SLOW_SECONDS:
+        logger.warning(
+            "Video render %s: %d segments restored from the store in %.0f s (%d files)",
+            render_id,
+            restored,
+            took,
+            len(wanted),
+            extra={"render_id": render_id, "segments_restored": restored, "restore_seconds": round(took, 1)},
+        )
     return restored
 
 
