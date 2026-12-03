@@ -1291,16 +1291,33 @@ def _run_memory_lane(run: AssignmentRun, agent: Agent, assignment: Assignment | 
     return assignment_memory_scope(run.user_id, agent.user_id, private=private)
 
 
+async def run_memory_lane(
+    db: AsyncSession, run: AssignmentRun, agent: Agent, assignment: Assignment | None
+) -> str | None:
+    """The agent-memory lane *run* reads and writes when it executes: its lane
+    (``_run_memory_lane``), narrowed to the owner's own when the run acts as
+    the owner of an agent that lends less than it binds
+    (``integration_credentials.agent_lends_everything_it_binds``). Judged
+    again at execution, whatever path created the run (a queued delivery, a
+    delayed run whose agent changed since), so it only ever narrows."""
+    lane = _run_memory_lane(run, agent, assignment)
+    if lane is not None or run.user_id is None or str(run.user_id) != str(agent.user_id):
+        return lane
+    from app.services.integration_credentials import agent_lends_everything_it_binds
+
+    return None if await agent_lends_everything_it_binds(db, agent) else str(run.user_id)
+
+
 async def _memory_lane_is_private(db: AsyncSession, run: AssignmentRun) -> bool:
     """Whether *run* reads and writes a person's agent-memory lane: the lane it
-    was created with, else the one it would take now."""
+    was created with, else the one it takes now (``run_memory_lane``)."""
     if (run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
         return True
     agent = await db.get(Agent, run.agent_id)
     if agent is None:
         return run.user_id is not None
     assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
-    return _run_memory_lane(run, agent, assignment) is not None
+    return await run_memory_lane(db, run, agent, assignment) is not None
 
 
 async def carried_work_is_private(
@@ -6165,7 +6182,7 @@ async def execute_assignment_run(
                 agent,
                 run.user_id,
                 query=rendered_prompt,
-                lane=_run_memory_lane(run, agent, assignment),
+                lane=await run_memory_lane(db, run, agent, assignment),
             )
 
             # ── Knowledge base access (read + write, refined from agent config) ──
@@ -9832,6 +9849,7 @@ async def execute_assignment_run(
             # to load memory BEFORE this run's summary was persisted.
             _mem_task: asyncio.Task | None = None
             if loop_result.content:
+                _persist_lane = await run_memory_lane(db, run, agent, assignment)
                 # Detach memory writes so the assignment can be marked
                 # completed and the user notified without waiting on
                 # two serial Redis round-trips. The consolidate_* coros
@@ -9845,7 +9863,7 @@ async def execute_assignment_run(
                     _agent_medium: bool = agent.memory_medium_term_enabled,
                     _agent_company: bool = agent.is_company_managed,
                     _user_id: str | None = str(run.user_id) if run.user_id else None,
-                    _agent_scope: str | None = _run_memory_lane(run, agent, assignment),
+                    _agent_scope: str | None = _persist_lane,
                     _user_enabled: bool = agent.memory_user_enabled,
                     _summary: str = loop_result.content,
                     _assignment_name: str = assignment.name,

@@ -258,7 +258,7 @@ async def test_a_work_item_private_work_writes_stays_marked() -> None:
     from app.models.assignment import AssignmentRun
     from app.models.work_item import WorkItem
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, work_item_carries_private_work
-    from app.services.work_item import WorkItemOrigin, create_work_item, update_work_item
+    from app.services.work_item import WorkItemOrigin, complete_work_item, create_work_item, update_work_item
     from tests.test_work_item_workspace_scope_postgres import _PERSON, _make_user, _pointed_at_db, _temp_database
 
     async with _temp_database() as sessions:
@@ -293,11 +293,19 @@ async def test_a_work_item_private_work_writes_stays_marked() -> None:
                 origin=WorkItemOrigin(conversation_id=uuid.uuid4()),
             )
             await update_work_item(shared["id"], user_id=alice_id, note="Checked again.", writer=_PERSON)
+            completed = await create_work_item(user_id=alice_id, title="Completed in a chat", writer=_PERSON)
+            await complete_work_item(
+                completed["id"],
+                user_id=alice_id,
+                result="Closed: INC-4471 fixed.",
+                writer=_PERSON,
+                origin=WorkItemOrigin(conversation_id=uuid.uuid4()),
+            )
             async with sessions() as s:
                 await s.execute(delete(AssignmentRun).where(AssignmentRun.id == run_id))
                 await s.commit()
             async with sessions() as s:
-                for item in (shared, by_run):
+                for item in (shared, by_run, completed):
                     assert (await s.get(WorkItem, uuid.UUID(item["id"]))).carries_private_work is True
                     assert await work_item_carries_private_work(s, item["id"]) is True
 
@@ -452,6 +460,7 @@ async def _engine_runs(
     assignment_owner: str = "owner",
     agent_owner: str = "owner",
     lending: str | None = None,
+    lending_after_trigger: bool = False,
 ) -> tuple[dict, AsyncMock]:
     """Run one assignment of *agent_owner*'s agent, shared with a group, as *trigger*
     starts it for *runner*; the users and the spy on the agent-memory store.
@@ -468,7 +477,8 @@ async def _engine_runs(
     turns the fan-out off and follows that run up as *runner*. *lending* makes
     the agent lend less than it binds: ``withheld`` withholds its integration,
     ``per_user`` makes that integration per user, ``template`` adds a per-user
-    binding. ``flow_private``
+    binding. *lending_after_trigger* makes that change once the run is
+    created, before it executes. ``flow_private``
     starts the assignment from a flow run started from private work. ``inbox``
     dispatches a work item filed from a conversation to the assignment."""
     from app.models.assignment import Assignment, AssignmentRun
@@ -511,22 +521,29 @@ async def _engine_runs(
             await s.execute(
                 update(Assignment).where(Assignment.id == assignment_id).values(user_id=users[assignment_owner])
             )
-            integration_id = w["integrations"][agent_owner]
-            if lending == "withheld":
-                await s.execute(
-                    update(Agent)
-                    .where(Agent.id == agent_id)
-                    .values(integration_withholding={"integration_ids": [str(integration_id)]})
-                )
-            elif lending == "per_user":
-                await s.execute(
-                    update(Integration).where(Integration.id == integration_id).values(credential_mode="per_user")
-                )
-            elif lending == "template":
-                await s.execute(
-                    update(Agent).where(Agent.id == agent_id).values(integration_template_bindings=["opencti"])
-                )
             await s.commit()
+
+        async def _lend_less() -> None:
+            integration_id = w["integrations"][agent_owner]
+            async with db.sessions() as s:
+                if lending == "withheld":
+                    await s.execute(
+                        update(Agent)
+                        .where(Agent.id == agent_id)
+                        .values(integration_withholding={"integration_ids": [str(integration_id)]})
+                    )
+                elif lending == "per_user":
+                    await s.execute(
+                        update(Integration).where(Integration.id == integration_id).values(credential_mode="per_user")
+                    )
+                elif lending == "template":
+                    await s.execute(
+                        update(Agent).where(Agent.id == agent_id).values(integration_template_bindings=["opencti"])
+                    )
+                await s.commit()
+
+        if lending and not lending_after_trigger:
+            await _lend_less()
 
         person = users[runner] if runner else None
         if trigger == "manual":
@@ -636,6 +653,8 @@ async def _engine_runs(
                     trigger_context=context,
                     triggered_by_user_id=person if fanout else None,
                 )
+        if lending and lending_after_trigger:
+            await _lend_less()
         async with db.sessions() as s:
             (last_run,) = (
                 (
@@ -691,6 +710,7 @@ async def _engine_lane(
     assignment_owner: str = "owner",
     agent_owner: str = "owner",
     lending: str | None = None,
+    lending_after_trigger: bool = False,
 ) -> tuple[dict, str | None]:
     """The users and the lane the run's summary was stored in."""
     users, store = await _engine_runs(
@@ -700,6 +720,7 @@ async def _engine_lane(
         assignment_owner=assignment_owner,
         agent_owner=agent_owner,
         lending=lending,
+        lending_after_trigger=lending_after_trigger,
     )
     assert store.await_count == (2 if trigger in _CARRIED else 1)
     return users, store.await_args.kwargs["scope_id"]
@@ -731,6 +752,18 @@ async def test_the_owners_run_keeps_the_owners_lane_when_the_agent_lends_less_th
     """The owner withholds an integration from the people the agent is shared
     with, or one is per user: the owner's run reads what they cannot reach."""
     users, lane = await _engine_lane(monkeypatch, trigger, runner="owner", lending=lending)
+    assert lane == str(users["owner"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lending", ["withheld", "per_user"])
+async def test_the_owners_run_judges_lending_again_when_it_executes(monkeypatch, lending: str):
+    """Created while the agent lent everything (a delayed run, a queued
+    delivery), executed after the owner withheld an integration or made it per
+    user: it keeps the owner's lane."""
+    users, lane = await _engine_lane(
+        monkeypatch, "schedule", runner="owner", lending=lending, lending_after_trigger=True
+    )
     assert lane == str(users["owner"])
 
 

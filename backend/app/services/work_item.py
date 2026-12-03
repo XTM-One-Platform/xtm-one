@@ -4117,8 +4117,13 @@ async def complete_work_item(
     cited_file_ids: Sequence[str] | None = None,
     verdict: str | None = None,
     take_over: bool = False,
+    origin: WorkItemOrigin | None = None,
 ) -> dict | None:
     """Mark a work item terminal (``done`` by default) with an optional result.
+
+    *origin* is where the completing tool runs (the platform's): a result
+    written from private work marks the item for good
+    (``carries_private_work``) before its completion event is built.
 
     *verdict* (``PASS``, ``FAIL``, ``INCONCLUSIVE``) states the outcome of a
     check such as a retest, kept as ``payload.verdict``: an item blocked on
@@ -4202,6 +4207,9 @@ async def complete_work_item(
             item.fleet_impact = impact
         await note_impact_routed(db, item, previous_status=previous_status, now=now)
         await _record_roi_on_done(db, item, previous_status=previous_status)
+        if origin is not None and not item.carries_private_work and await _origin_is_private(db, origin):
+            # Sticky: a result private work writes stays in the item.
+            item.carries_private_work = True
         item.last_activity_at = now
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         title = item.title

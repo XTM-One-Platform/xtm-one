@@ -1271,6 +1271,8 @@ def build_work_item_tools(
                 status=status,
                 writer=writer,
                 writer_run_ids=_own_run_ids(),
+                # Where this tool runs: a result from private work marks the item.
+                origin=origin,
             )
         except Exception as exc:
             logger.error("create_work_item completion failed: %s", format_exception_message(exc), exc_info=True)
@@ -2060,6 +2062,8 @@ def build_work_item_tools(
                 take_over=bool(take_over),
                 **({"attachment_file_ids": attached} if attached else {}),
                 **({"cited_file_ids": cited} if cited else {}),
+                # Where this tool runs: a result from private work marks the item.
+                origin=origin,
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)
