@@ -3659,7 +3659,7 @@ export interface CreatePromptRequest {
   access_restricted?: boolean;
 }
 
-interface VersionListItem {
+export interface VersionListItem {
   id: string;
   version_number: number;
   author_id: string | null;
@@ -3668,6 +3668,10 @@ interface VersionListItem {
   is_active: boolean;
   is_locked: boolean;
   created_at: string;
+}
+
+export interface VersionDetailResponse extends VersionListItem {
+  content: string;
 }
 
 export interface VersionListResponse {

@@ -55,6 +55,8 @@ class CustomToolCreate(BaseModel):
 
 
 class CustomToolUpdate(BaseModel):
+    #: Said with the version a content change records.
+    commit_message: str | None = Field(default=None, max_length=500)
     name: str | None = None
     description: str | None = None
     icon_url: str | None = None

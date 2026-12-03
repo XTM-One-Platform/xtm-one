@@ -53,6 +53,7 @@ import app.models.custom_dashboard
 import app.models.custom_integration_definition
 import app.models.custom_tool
 import app.models.custom_tool_source
+import app.models.custom_tool_version
 import app.models.dashboard_widget_pack
 import app.models.dataset
 import app.models.dataset_version

@@ -2599,7 +2599,7 @@ class Settings(BaseSettings):
     # Primarily useful for self-hosted collectors and integration testing.
     telemetry_endpoint: str = ""
 
-    # --- Prompt / persona / agent-config / skill versioning ---
+    # --- Prompt / persona / agent-config / skill / custom tool versioning ---
     # Retention applies uniformly to ALL versioned snapshot types:
     #   - ``prompt_versions`` (per prompt_id)
     #   - ``prompt_versions`` rows that snapshot agent personas
@@ -2607,7 +2607,8 @@ class Settings(BaseSettings):
     #   - ``agent_config_versions`` (per (agent_id, field_name) — covers
     #     temperature / max_iterations / reasoning_effort / etc.)
     #   - ``skill_versions`` (per skill_id)
-    # All four pathways call ``_enforce_retention`` with this value, so a
+    #   - ``custom_tool_versions`` (per tool_id)
+    # All five pathways call ``_enforce_retention`` with this value, so a
     # single knob keeps history bounded across the whole versioning
     # surface.  Locked versions are NEVER pruned regardless of N.
     # 0 = unlimited history, N > 0 = keep latest N versions per series.

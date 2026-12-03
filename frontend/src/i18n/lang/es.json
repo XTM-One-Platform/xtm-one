@@ -22974,5 +22974,11 @@
   "Your default chat agent is not available": "Su agente de chat predeterminado no está disponible",
   "New chats open with {name}.": "Los chats nuevos se abren con {name}.",
   "Change default agent": "Cambiar el agente predeterminado",
-  "Unavailable agent": "Agente no disponible"
+  "Unavailable agent": "Agente no disponible",
+  "Tool diff": "Diferencias de la herramienta",
+  "Rollback tool": "Restaurar la herramienta",
+  "Restore the tool to v{version}. The current state stays in the history.": "Restaurar la herramienta a la v{version}. El estado actual permanece en el historial.",
+  "Permanently delete v{version}? This cannot be undone.": "¿Eliminar definitivamente la v{version}? Esta acción no se puede deshacer.",
+  "Shown in the Versioning tab with the version this change records.": "Se muestra en la pestaña de versiones con la versión que registra este cambio.",
+  "Commit message": "Mensaje del commit"
 }

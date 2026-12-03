@@ -76,6 +76,7 @@ from app.api.v1 import (
     ctem_signals,
     custom_dashboards,
     custom_tool_sources,
+    custom_tool_versions,
     custom_tools,
     dashboard_public,
     dashboard_widget_packs,
@@ -4571,6 +4572,9 @@ application.include_router(
 )
 application.include_router(
     custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
+)
+application.include_router(
+    custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
 )
 application.include_router(
     custom_tool_sources.router,

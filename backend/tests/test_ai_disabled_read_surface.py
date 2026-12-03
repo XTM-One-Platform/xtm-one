@@ -1445,6 +1445,13 @@ _EXEMPT_DETERMINISTIC_TOOLING = {
     "run_custom_tool_tests",
     # Detaching a synced tool only clears its link to its repository source.
     "detach_custom_tool",
+    # Its version history (`custom_tool_versions.py`): restoring a snapshot is
+    # the same write as `update_custom_tool`; deleting and locking one touch the
+    # history alone. No model is called.
+    "rollback_custom_tool_version",
+    "delete_custom_tool_version",
+    "lock_custom_tool_version",
+    "unlock_custom_tool_version",
     # Repository sources of custom tools (`custom_tool_sources.py`): reading a
     # repository, testing the tools it holds in their sandbox and writing them
     # as custom tools calls no model; create and sync are licence-gated, as
