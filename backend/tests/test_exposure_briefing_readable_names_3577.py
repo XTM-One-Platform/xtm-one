@@ -51,6 +51,8 @@ def test_an_internal_id_is_flagged(text: str) -> None:
         "sample " + "cd34" * 10 + " and report " + "ef56" * 8,
         "The endpoint cafe1234 is exposed on RDP 3389",
         "host cafe1234 and hosts web01, db02",
+        "hosts cafe1234, deadbeef2 and abc1234f are exposed",
+        "endpoints cafe1234 / deadbeef2 & abc1234f",
     ],
 )
 def test_a_public_identifier_is_kept(text: str) -> None:
