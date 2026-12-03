@@ -4,6 +4,7 @@ import { Icon } from "@filigran/design-system";
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { useFormatter } from "@/i18n";
 import { providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, LLMProvider } from "@/types";
@@ -47,6 +48,7 @@ export function ImageModelSummary({
               ? t_i18n("Image Provider: {provider}", { provider: shownProvider })
               : t_i18n('Click "Configure" to pick a default image model')}
           </span>
+          <ModelRetirementNote model={automatic} />
           {children}
         </div>
       </div>

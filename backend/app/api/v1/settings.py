@@ -3046,7 +3046,14 @@ async def media_models_in_use(
             fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
     except Exception as exc:
         logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
-    return MediaModelsInUse(image=image, speech=speech, fallback=fallback)
+    # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
+    slots = {k: v for k, v in (("image", image), ("speech", speech), ("fallback", fallback)) if v is not None}
+    try:
+        set_llm_caller(user.id, user.email)
+        slots = dict(zip(slots, await _mark_retirements(db, list(slots.values())), strict=True))
+    except Exception as exc:
+        logger.warning("Retirements of the models in use not read: %s", format_exception_message(exc))
+    return MediaModelsInUse(**slots)
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])
