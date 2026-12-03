@@ -7631,6 +7631,7 @@ async def execute_assignment_run(
                                                 allow_handover=_nested_handover,
                                                 allowed_handover_types=_nested_types,
                                                 session_output_schema=_call_schema,
+                                                session_output_schema_from_caller=True,
                                                 delegation_depth=1,
                                                 handover_context={
                                                     "type": "consult",

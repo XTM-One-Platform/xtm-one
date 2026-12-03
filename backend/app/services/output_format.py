@@ -219,7 +219,7 @@ def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | N
     before the target runs. Off is the default (a missing attribute too): an
     agent answers in its configured format unless its manager opted in.
     """
-    if call_schema is None or getattr(target, "accept_caller_output_format", False) is True:
+    if call_schema is None or _accepts_caller_output_format(target):
         return None
     name = getattr(target, "name", None) or "this agent"
     return (
@@ -227,6 +227,32 @@ def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | N
         "(accept_caller_output_format is off), nothing ran. Call it without "
         "output_schema or ask its owner to enable the setting."
     )
+
+
+def caller_schema_transfer_refusal(target: object, caller_schema: dict[str, Any] | None) -> str | None:
+    """The refusal of a transfer that would hand a caller's per-call schema on.
+
+    A transfer target answers in the turn's output contract (its answer IS the
+    turn's answer). A flow's or the platform's schema replaces the target's
+    format by design, but a CALLER's per-call ``output_schema`` reaches only an
+    agent whose manager opted in (``caller_output_format_refusal``): handed to
+    a target that did not, it would override the format its owner kept.
+    ``None`` when no caller schema is in force or the target opted in; else
+    the refusal, and the source agent answers itself.
+    """
+    if caller_schema is None or _accepts_caller_output_format(target):
+        return None
+    name = getattr(target, "name", None) or "this agent"
+    return (
+        f"Error: cannot transfer to {name}: this turn answers in its caller's "
+        f"output_schema and {name} answers only in its configured format "
+        "(accept_caller_output_format is off). Answer the request yourself."
+    )
+
+
+def _accepts_caller_output_format(target: object) -> bool:
+    """Whether *target*'s manager opted in to a caller's format (off by default)."""
+    return getattr(target, "accept_caller_output_format", False) is True
 
 
 #: Handover types whose target answers a live chat user in the same

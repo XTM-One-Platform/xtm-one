@@ -4229,6 +4229,7 @@ async def _execute_sub_agent_task(
                             allow_handover=allow_handover,
                             # The caller's per-call answer shape: JSON valid against it.
                             session_output_schema=_call_output_schema,
+                            session_output_schema_from_caller=True,
                             # Inherited parent budget: a task spawned from an
                             # assignment run uses the parent run's resolved cap (the
                             # assignment scope wins over the target agent's override).

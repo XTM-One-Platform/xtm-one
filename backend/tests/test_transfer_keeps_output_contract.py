@@ -7,6 +7,11 @@ so the target runs under the same schema, whatever its own format: its system
 prompt asks for the schema and its answer is delivered as bare JSON, which the
 node publishes as ``fields``.
 
+A caller's per-call schema (a consult, a background task) is different: it
+reaches only an agent whose manager opted in (``accept_caller_output_format``),
+so a transfer - by the tool or a mandatory one - hands it on only to a target
+that opted in too, and is refused otherwise: the source agent answers.
+
 These drive the real ``run_agent_chat`` of both agents; only the model loop is
 scripted.
 """
@@ -37,6 +42,8 @@ _SCHEMA = {
 }
 #: The target's answer as a model in Markdown mode writes it: fenced.
 _FENCED = '```json\n{"statut": "OK"}\n```'
+#: The Analyst's own answer, in the contract.
+_ANALYST = '{"statut": "A_CORRIGER"}'
 
 
 class _DB(_ChainDB):
@@ -45,12 +52,21 @@ class _DB(_ChainDB):
     no_autoflush = contextlib.nullcontext()
 
 
-async def _transferring_turn(**run_kwargs) -> dict:
-    """The Analyst transfers to the Controller, which answers ``_FENCED``."""
+async def _transferring_turn(*, opted_in: bool = False, mandatory: bool = False, **run_kwargs) -> dict:
+    """The Analyst transfers to the Controller, which answers ``_FENCED``.
+
+    *opted_in* is the Controller's ``accept_caller_output_format``;
+    *mandatory* routes the transfer after the Analyst's answer instead of
+    through ``transfer_to_agent``.
+    """
     analyst = _desk("Analyst")
     controller = _desk("Controller")
     analyst.output_format = controller.output_format = "markdown"
-    _wire(analyst, transfer=[controller])
+    controller.accept_caller_output_format = opted_in
+    if mandatory:
+        _wire(analyst, mandatory_transfer=[controller])
+    else:
+        _wire(analyst, transfer=[controller])
     agents = [analyst, controller]
     turns: dict[str, dict] = {}
     rows: list = []
@@ -64,15 +80,18 @@ async def _transferring_turn(**run_kwargs) -> dict:
     async def _loop(**kwargs):
         system = [m.content for m in kwargs["messages"] if m.role == "system"]
         name = next(match.group(1) for text in system if (match := _IDENTITY.search(text)))
-        turns.setdefault(name, {})["system"] = "\n".join(system)
+        turn = turns.setdefault(name, {})
+        turn["system"] = "\n".join(system)
         if name == "Analyst":
-            call = ToolCall(
-                id="a-0",
-                name="transfer_to_agent",
-                arguments={"agent_id": str(controller.id), "reason": "The controller decides."},
-            )
-            await kwargs["executor"].execute_tool(call)
-            return ChatResponse(content="Handing over.", model="fake-model", stop_reason="end_turn")
+            if not mandatory:
+                call = ToolCall(
+                    id="a-0",
+                    name="transfer_to_agent",
+                    arguments={"agent_id": str(controller.id), "reason": "The controller decides."},
+                )
+                result = await kwargs["executor"].execute_tool(call)
+                turn["transfer_result"] = str(getattr(result, "content", result))
+            return ChatResponse(content=_ANALYST, model="fake-model", stop_reason="end_turn")
         return ChatResponse(content=_FENCED, model="fake-model", stop_reason="end_turn")
 
     with (
@@ -122,3 +141,47 @@ async def test_without_a_flow_schema_the_target_keeps_its_own_format():
     assert controller["kwargs"].get("session_output_schema") is None
     assert '"A_CORRIGER"' not in controller["system"]
     assert result["text"].strip() == _FENCED
+
+
+@pytest.mark.asyncio
+async def test_a_caller_schema_is_not_handed_to_a_target_that_opted_out():
+    """A consult's per-call schema reaches only an agent that opted in: the transfer is refused."""
+    result = await _transferring_turn(session_output_schema=_SCHEMA, session_output_schema_from_caller=True)
+
+    assert result["transferred_to"] is None
+    assert "Controller" not in result["turns"]
+    assert "accept_caller_output_format is off" in result["turns"]["Analyst"]["transfer_result"]
+    assert json.loads(result["text"]) == {"statut": "A_CORRIGER"}
+
+
+@pytest.mark.asyncio
+async def test_a_caller_schema_follows_a_transfer_to_a_target_that_opted_in():
+    result = await _transferring_turn(
+        opted_in=True, session_output_schema=_SCHEMA, session_output_schema_from_caller=True
+    )
+
+    assert result["transferred_to"] == str(result["controller"].id)
+    kwargs = result["turns"]["Controller"]["kwargs"]
+    assert kwargs["session_output_schema"] == _SCHEMA
+    assert kwargs["session_output_schema_from_caller"] is True
+    assert json.loads(result["text"]) == {"statut": "OK"}
+
+
+@pytest.mark.asyncio
+async def test_a_mandatory_transfer_skips_a_target_that_opted_out_of_a_caller_schema():
+    result = await _transferring_turn(
+        mandatory=True, session_output_schema=_SCHEMA, session_output_schema_from_caller=True
+    )
+
+    assert result["transferred_to"] is None
+    assert "Controller" not in result["turns"]
+    assert json.loads(result["text"]) == {"statut": "A_CORRIGER"}
+
+
+@pytest.mark.asyncio
+async def test_a_mandatory_transfer_carries_the_flow_schema():
+    result = await _transferring_turn(mandatory=True, session_output_schema=_SCHEMA)
+
+    assert result["transferred_to"] == str(result["controller"].id)
+    assert result["turns"]["Controller"]["kwargs"]["session_output_schema"] == _SCHEMA
+    assert json.loads(result["text"]) == {"statut": "OK"}

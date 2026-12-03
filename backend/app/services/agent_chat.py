@@ -1970,6 +1970,12 @@ async def run_agent_chat(
     advisory_consult_specialists: bool = False,
     persona_override: str | None = None,
     session_output_schema: dict[str, Any] | None = None,
+    # True when ``session_output_schema`` is a caller's per-call schema
+    # (consult, background task), which reaches only an agent that opted in
+    # (``accept_caller_output_format``); False for a flow's or the platform's
+    # schema, which replaces the format by design. A transfer hands a caller's
+    # schema on only to a target that opted in too.
+    session_output_schema_from_caller: bool = False,
     temperature_override: float | None = None,
     reasoning_effort_override: str | None = None,
     guardrails_override: str | None = None,
@@ -3474,6 +3480,14 @@ async def run_agent_chat(
         _effective_output_format, _effective_output_schema = effective_output_contract(
             agent.output_format, agent.output_schema, session_output_schema
         )
+
+        def _transfer_contract_refusal(target: Any) -> str | None:
+            """Why *target* may not take this turn over under its contract, else None."""
+            from app.services.output_format import caller_schema_transfer_refusal
+
+            if not session_output_schema_from_caller:
+                return None
+            return caller_schema_transfer_refusal(target, session_output_schema)
         # A transfer makes this agent's answer the chat message: an HTML
         # agent answers that chat in the Markdown it renders.
         _effective_output_format = chat_handover_output_format(
@@ -6311,6 +6325,7 @@ async def run_agent_chat(
                                 allowed_handover_types=_nested_types,
                                 for_no_one=_hands_down_no_one,
                                 session_output_schema=_call_schema,
+                                session_output_schema_from_caller=True,
                                 max_iterations_override=(
                                     PARENT_CONSULT_MAX_ITERATIONS if _asks_parent else None
                                 ),
@@ -6681,6 +6696,9 @@ async def run_agent_chat(
                     )
                     if _cycle_msg:
                         return _cycle_msg
+                    _contract_refusal = _transfer_contract_refusal(target)
+                    if _contract_refusal:
+                        return _contract_refusal
                     transfer_result["agent_id"] = str(target.id)
                     transfer_result["agent"] = target
                     transfer_result["reason"] = reason
@@ -8930,6 +8948,13 @@ async def run_agent_chat(
                         user_id=user_id,
                         merge_usage=_count_in_trace,
                     )
+                if _mt_target and (_mt_refusal := _transfer_contract_refusal(_mt_target)):
+                    # The answer already holds the caller's contract: it is
+                    # delivered rather than handed to a target that opted out.
+                    logger.info(
+                        "Mandatory transfer to agent %s skipped: %s", _mt_target.id, _mt_refusal
+                    )
+                    _mt_target = None
                 if _mt_target:
                     transfer_result["agent_id"] = str(_mt_target.id)
                     transfer_result["agent"] = _mt_target
@@ -9142,10 +9167,12 @@ async def run_agent_chat(
                         handovers_out=handovers_out,
                         # The target's answer IS this turn's answer, so it
                         # answers in this turn's output contract: a flow's
-                        # wired Structured output, or a caller's per-call
-                        # schema, replaces the target's own format as it
-                        # replaced this agent's.
+                        # wired Structured output replaces the target's own
+                        # format as it replaced this agent's, and a caller's
+                        # per-call schema reaches a target that opted in
+                        # (``_transfer_contract_refusal`` refused any other).
                         session_output_schema=session_output_schema,
+                        session_output_schema_from_caller=session_output_schema_from_caller,
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,

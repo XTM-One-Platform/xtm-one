@@ -989,6 +989,7 @@ async def run_general_chat(
                             question,
                             allow_handover=False,
                             session_output_schema=_call_schema,
+                            session_output_schema_from_caller=True,
                             file_context=file_context,
                             handover_context={
                                 "type": "consult",
