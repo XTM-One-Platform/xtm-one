@@ -157,6 +157,26 @@ async def test_a_company_managed_entry_is_never_filed_by_default(monkeypatch: py
     assert [row.workspace_id for row in session.added] == [None]
 
 
+@pytest.mark.asyncio
+async def test_a_filed_entry_rolls_to_its_archive_key_in_the_same_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    home = uuid.uuid4()
+    session = _tiers(monkeypatch, [home], [home])
+    answer = await shared_state_service.upsert_state(
+        user_id=str(uuid.uuid4()),
+        key="demo:runs",
+        writer=PERSONAL_AGENT,
+        home_workspace_id=home,
+        retention={"keep_last": 1, "archive_key": "demo:runs-archive"},
+        value={"runs": [{"n": 0}]},
+        append={"runs": [{"n": 1}]},
+    )
+    assert sorted((row.key, row.workspace_id) for row in session.added) == [
+        ("demo:runs", home),
+        ("demo:runs-archive", home),
+    ]
+    assert answer.get("rolled_to") == "demo:runs-archive", answer
+
+
 # ── the tools pass the home fleet workspace ───────────────────────────────────
 
 

@@ -3093,6 +3093,18 @@ async def upsert_state(
         out["size_caps"] = size_caps(state.value)
         return out
 
+    def _side_filing(state: SharedState, target: str) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """Where a retention side write (archive, overflow) of *state* is filed (#3607).
+
+        A row filed in a workspace through the home fleet carries a key outside
+        that workspace's namespace: its side keys are filed the same way, as a
+        home fleet default, never as a named workspace the key does not match.
+        """
+        filed = state.workspace_id
+        if filed is not None and _key_workspace(normalize_correlation_key(target)) is None:
+            return None, filed
+        return filed, None
+
     async def _write_overflow(state: SharedState) -> None:
         """Write the fields the policy moved out of the items to its overflow key, before the source commits (#12177).
 
@@ -3115,6 +3127,7 @@ async def upsert_state(
         target = base
         for part in range(1, OVERFLOW_RESOLVE_MAX_KEYS + 1):
             target = overflow_part_key(base, part)
+            side_workspace, side_home = _side_filing(state, target)
             try:
                 await upsert_state(
                     user_id=user_id,
@@ -3122,7 +3135,8 @@ async def upsert_state(
                     status=SHARED_STATE_ACTIVE_STATUS,
                     acting_agent_id=acting_agent_id,
                     is_company_managed=bool(state.is_company_managed),
-                    workspace_id=state.workspace_id,
+                    workspace_id=side_workspace,
+                    home_workspace_id=side_home,
                     writer=writer,
                     value={name: dict(items) for name, items in spilled_out.items()},
                     deep=True,
@@ -3164,13 +3178,15 @@ async def upsert_state(
             per_key.setdefault(target, []).append((at, entry["items"]))
         appended: dict[str, int] = {}
         for target, pairs in per_key.items():
+            side_workspace, side_home = _side_filing(state, target)
             written = await upsert_state(
                 user_id=user_id,
                 key=target,
                 status=SHARED_STATE_ACTIVE_STATUS,
                 acting_agent_id=acting_agent_id,
                 is_company_managed=bool(state.is_company_managed),
-                workspace_id=state.workspace_id,
+                workspace_id=side_workspace,
+                home_workspace_id=side_home,
                 writer=writer,
                 path_appends=pairs,
                 note=f"appended to {len(pairs)} overflowed field(s) of {key} by update",
@@ -3196,13 +3212,15 @@ async def upsert_state(
             rolled_answer["rolled_to"] = None
             return
         count = sum(len(items) for items in rolled_out.values())
+        side_workspace, side_home = _side_filing(state, target)
         archived = await upsert_state(
             user_id=user_id,
             key=target,
             status=SHARED_STATE_ACTIVE_STATUS,
             acting_agent_id=acting_agent_id,
             is_company_managed=bool(state.is_company_managed),
-            workspace_id=state.workspace_id,
+            workspace_id=side_workspace,
+            home_workspace_id=side_home,
             writer=writer,
             append={name: list(items) for name, items in rolled_out.items()},
             note=f"rolled {count} item(s) out of {key} by its retention policy",
