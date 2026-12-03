@@ -209,22 +209,39 @@ def heard_gaps(text: str | None, heard: Sequence[Any]) -> list[HeardGap]:
     return found
 
 
-def _silence(
+def voiced_silence(
     first: tuple[str, float, float], second: tuple[str, float, float], voiced: Sequence[tuple[float, float]]
 ) -> tuple[float, float] | None:
     """Where the voice is silent between *first* and *second* (two words heard in a row), read on *voiced* (the
-    voice's ``speech_timing.voiced_runs``, seconds): ``(start, seconds)`` of the longest unvoiced stretch from the
-    first word's start to the second word's end, ``(end of first, 0)`` when the voice runs through, ``None`` when the
-    voice is not found on both words (the word times stand: a run on one word alone cannot place the silence)."""
+    voice's ``speech_timing.voiced_runs``, seconds, on the words' clock): ``(start, seconds)`` of the silence between
+    two voiced runs, centred between the middles of the two words, that overlaps the gap between their word times
+    most (the longer on a tie), ``(end of first, 0)`` when one voiced run
+    covers that gap, ``None`` when no voice is found around the two words or the silence there is not held between
+    voice on both sides (the word times stand: a run on one word alone cannot place the silence).
+
+    The word times only say WHERE to look: a speech-to-text overstates a pause and moves between two hearings of
+    one take (#3525: 0.92 s heard where the waveform is silent 0.34 s), so the silence is measured whole on the
+    waveform, never cut to the words' span. The render's check and ``comma_pause`` read this one measure."""
     low, high = first[1], second[2]
-    runs = sorted((max(s, low), min(e, high)) for s, e in voiced if e > low and s < high)
-    if not all(any(e > word[1] and s < word[2] for s, e in runs) for word in (first, second)):
+    gap_from, gap_to = sorted((first[2], second[1]))
+    after, before = (first[1] + first[2]) / 2, (second[1] + second[2]) / 2
+    runs = sorted((s, e) for s, e in voiced if e > s)
+    if not any(e > low and s < high for s, e in runs):
         return None
-    best: tuple[float, float] = (first[2], 0.0)
+    best: tuple[float, float, float] | None = None
     for (_, end), (start, _) in pairwise(runs):
-        if start - end > best[1]:
-            best = (end, start - end)
-    return best
+        # A silence centred between the middles of the two words: their own times may sit off the waveform by tenths
+        # of a second, and a silence is never read for two pairs of words.
+        if start <= end or not after < (end + start) / 2 < before:
+            continue
+        overlap = min(start, gap_to) - max(end, gap_from)
+        if best is None or (overlap, start - end) > (best[2], best[1]):
+            best = (end, start - end, overlap)
+    if best is not None:
+        return best[0], best[1]
+    if any(s <= gap_from and e >= gap_to for s, e in runs):
+        return (first[2], 0.0)
+    return None
 
 
 def heard_pauses(
@@ -238,7 +255,7 @@ def heard_pauses(
     found: list[Pause] = []
     for heard_gap in heard_gaps(text, heard):
         at, gap = heard_gap.end, heard_gap.seconds
-        measured = _silence(heard_gap.first, heard_gap.second, voiced) if voiced is not None else None
+        measured = voiced_silence(heard_gap.first, heard_gap.second, voiced) if voiced is not None else None
         if measured is not None:
             at, gap = measured
         pause = Pause(scene_id, heard_gap.before, heard_gap.after, at, gap, heard_gap.mark or "word")
