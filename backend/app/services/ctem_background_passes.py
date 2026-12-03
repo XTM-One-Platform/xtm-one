@@ -160,6 +160,8 @@ async def _case_sweep(deadline: float) -> None:
         counts["caught_up"] = await catch_up()
         # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
         counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
+        # #3589: the evidence requests a close after #3337 left open with no item to select the case.
+        counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
         counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
         # #2816: group cards left with deleted cases by an earlier delete heal here.
         counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
