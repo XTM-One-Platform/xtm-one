@@ -32,6 +32,8 @@ def test_short_fast_cues_at_speed_one_are_not_a_finding():
     # 11 words in 3.5 s (189 wpm), 11 in 3.6 s (183), 7 in 2.0 s (210): the voice's own pace on short cues.
     pace = _cued(1.0, [(11, 1.0, 3.5), (11, 10.0, 3.6), (7, 20.0, 2.0)])
     assert all(c.wpm > mix_check.FAST_WPM for c in pace.cues)
+    # Summed, the cues read 29 words in 9.1 s (191 wpm) over the length floor: they are never summed into a finding.
+    assert pace.wpm > mix_check.FAST_WPM and pace.seconds >= mix_check.PACE_FAST_MIN_SECONDS
     assert _codes(pace) == []
 
 
@@ -41,10 +43,17 @@ def test_a_single_short_narration_at_speed_one_is_not_read_fast():
 
 
 def test_a_long_narration_read_fast_at_speed_one_still_warns_on_the_whole():
-    pace = _cued(1.0, [(16, 1.0, 4.8), (16, 10.0, 4.8)])  # 32 words in 9.6 s: 200 wpm
+    pace = mix_check.ScenePace("rec", 32, 9.6, 1.0, (1.0, 10.6))  # 32 words in 9.6 s: 200 wpm
     report = mix_check.analyse(_blocks(40.0), duration=40.0, scenes=[("rec", 0.0, 40.0)], paces=[pace])
     [fast] = [p for p in report.problems if p.code == "pace_fast"]
     assert fast.message.startswith("the narration is read at 200 words a minute (32 words in 9.6 s at speed 1)")
+
+
+def test_a_long_fast_cue_at_speed_one_still_warns_and_names_the_cue():
+    pace = _cued(1.0, [(10, 1.0, 4.0), (32, 10.0, 9.6)])  # cue 2: 32 words in 9.6 s, 200 wpm
+    report = mix_check.analyse(_blocks(40.0), duration=40.0, scenes=[("rec", 0.0, 40.0)], paces=[pace])
+    [fast] = [p for p in report.problems if p.code == "pace_fast"]
+    assert fast.message.startswith("cue 2 of the narration is read at 200 words a minute (32 words in 9.6 s")
 
 
 def test_over_speed_one_a_fast_cue_still_warns_and_names_the_cue():
