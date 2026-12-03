@@ -73,6 +73,8 @@ from app.core.utils import (
     format_exception_message,
     strip_null_bytes,
 )
+from app.llm.base import USAGE_PARTS_KEY, usage_parts
+from app.llm.base import is_usage_count as _is_usage_count
 from app.services.branding import get_cached_branding
 
 if TYPE_CHECKING:
@@ -1843,21 +1845,17 @@ def _flatten_usage_details(prefix: str, detail_map: dict[str, int]) -> dict[str,
 # each convention it finds: the sum of an Anthropic call (``input_tokens``) and
 # an OpenAI call (``prompt_tokens``) reads the Anthropic call only, and the
 # OpenAI call's ``total_tokens`` stands for the whole run. Such a run's
-# usage also carries its calls' usage per convention and model under this key,
-# and every reader here reads each part with its own convention. A run whose sum
-# reads back exactly carries no parts: its usage, and every number read from it,
-# are what they were.
-USAGE_PARTS_KEY = "usage_parts"
+# usage also carries its calls' usage per convention and model under
+# ``USAGE_PARTS_KEY`` (owned by ``app.llm.base``, as is its parser
+# ``usage_parts``), and every reader here reads each part with its own
+# convention. A run whose sum reads back exactly carries no parts: its usage,
+# and every number read from it, are what they were.
 
 # The keys ``_normalize_usage`` reads a count from, in the order it tries them:
 # Anthropic, then OpenAI (and every provider in its schema), then Langfuse.
 _USAGE_INPUT_KEYS = ("input_tokens", "prompt_tokens", "input")
 _USAGE_OUTPUT_KEYS = ("output_tokens", "completion_tokens", "output")
 _USAGE_TOTAL_KEYS = ("total_tokens", "total")
-
-
-def _is_usage_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def usage_convention(usage: dict) -> tuple[str | None, bool]:
@@ -1877,26 +1875,6 @@ def usage_convention(usage: dict) -> tuple[str | None, bool]:
         None,
     )
     return family, any(_is_usage_count(usage.get(key)) for key in _USAGE_TOTAL_KEYS)
-
-
-def usage_parts(usage: dict | None) -> list[tuple[str | None, dict]] | None:
-    """``(model, usage)`` per part of a run's summed *usage*, or ``None``.
-
-    ``None`` for a call's own usage, for a run whose sum reads back exactly and
-    for anything malformed: its flat keys are then read as they always were.
-    """
-    raw = usage.get(USAGE_PARTS_KEY) if isinstance(usage, dict) else None
-    if not isinstance(raw, list) or not raw:
-        return None
-    parts: list[tuple[str | None, dict]] = []
-    for part in raw:
-        if not isinstance(part, dict):
-            return None
-        model, part_usage = part.get("model"), part.get("usage")
-        if not isinstance(part_usage, dict) or not (model is None or isinstance(model, str)):
-            return None
-        parts.append((model, part_usage))
-    return parts
 
 
 def _sum_normalized_usage(normalized: Iterable[dict[str, int]]) -> dict[str, int]:

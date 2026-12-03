@@ -2169,23 +2169,44 @@ class StreamUsageSink:
         return usage
 
 
-#: Where a usage served by several legs keeps each one apart, as
-#: ``[{"model": ..., "usage": {...}}]``: legs reporting in two conventions
-#: (``input_tokens``, ``prompt_tokens``) read back as one once summed flat.
-#: Readers price each part at its own model (``langfuse_tracing`` uses the same key).
+#: Where a usage served by several legs (a run's calls, a failover's declined
+#: legs) keeps each one apart, as ``[{"model": ..., "usage": {...}}]``: legs
+#: reporting in two conventions (``input_tokens``, ``prompt_tokens``) read back
+#: as one once summed flat. Traces price each part at its own model.
 USAGE_PARTS_KEY = "usage_parts"
+
+
+def usage_parts(usage: dict | None) -> list[tuple[str | None, dict]] | None:
+    """``(model, usage)`` per part of *usage* (``USAGE_PARTS_KEY``), or ``None``.
+
+    ``None`` for a usage without parts and for anything malformed: its flat
+    keys are then read as they always were.
+    """
+    raw = usage.get(USAGE_PARTS_KEY) if isinstance(usage, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return None
+    parts: list[tuple[str | None, dict]] = []
+    for part in raw:
+        if not isinstance(part, dict):
+            return None
+        model, part_usage = part.get("model"), part.get("usage")
+        if not isinstance(part_usage, dict) or not (model is None or isinstance(model, str)):
+            return None
+        parts.append((model, part_usage))
+    return parts
 
 
 def usage_of_legs(legs: Iterable[tuple[str | None, dict | None]]) -> dict:
     """One usage over the legs that served it, ``(model, usage)`` each: the
-    flat sum, plus each leg apart (``USAGE_PARTS_KEY``) when there are several."""
+    flat sum, plus each leg apart (``USAGE_PARTS_KEY``) when there are several,
+    or one that names its model - which may not be the caller's."""
     flat: dict = {}
     parts: list[dict] = []
     for model, usage in legs:
         for part_model, part_usage in _parts_of(usage, model):
             flat = _add_flat(flat, part_usage)
             parts.append({"model": part_model, "usage": part_usage})
-    if len(parts) > 1:
+    if len(parts) > 1 or (parts and parts[0]["model"]):
         flat[USAGE_PARTS_KEY] = parts
     return flat
 
@@ -2206,13 +2227,9 @@ def usage_legs(usage: dict | None) -> list[dict]:
 def _parts_of(usage: dict | None, model: str | None) -> list[tuple[str | None, dict]]:
     if not usage:
         return []
-    nested = usage.get(USAGE_PARTS_KEY)
-    if isinstance(nested, list) and nested:
-        return [
-            (part.get("model") or model, dict(part["usage"]))
-            for part in nested
-            if isinstance(part, dict) and isinstance(part.get("usage"), dict)
-        ]
+    nested = usage_parts(usage)
+    if nested is not None:
+        return [(part_model or model, dict(part)) for part_model, part in nested]
     return [(model, {key: value for key, value in usage.items() if key != USAGE_PARTS_KEY})]
 
 
@@ -2222,14 +2239,15 @@ def _add_flat(total: dict, usage: dict | None) -> dict:
         before = merged.get(key)
         if isinstance(value, dict) and isinstance(before, dict):
             merged[key] = _add_flat(before, value)
-        elif _is_count(value) and _is_count(before):
+        elif is_usage_count(value) and is_usage_count(before):
             merged[key] = before + value
         else:
             merged[key] = value
     return merged
 
 
-def _is_count(value: object) -> bool:
+def is_usage_count(value: object) -> bool:
+    """A token count: a number, never a ``bool``."""
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 

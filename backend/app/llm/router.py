@@ -3145,7 +3145,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     self._route_declined(model, fallback_model)
                 if isinstance(result, ChatResponse):
                     # The answering model's response carries the whole call's usage.
-                    result.usage = _with_declined_legs(failures, result.model or served_model, result.usage) or {}
+                    result.usage = _with_declined_legs(failures, served_model, result.usage) or {}
                 return result
             except Exception as fb_exc:
                 failures.append((fallback.provider_name, fb_exc))

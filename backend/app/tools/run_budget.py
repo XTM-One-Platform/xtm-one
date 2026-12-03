@@ -617,7 +617,9 @@ class RunBudget:
         prices with too: a reported total above what the input / output
         split prices is debited as well, never as $0 - see
         :meth:`_note_unaccounted_tokens`. A usage several legs served is
-        priced leg by leg, each in its own convention.
+        priced leg by leg, each in its own convention, at the run's price as
+        every call of the run is (a fallback's too): traces price each leg at
+        its own model.
         """
         if usage and len(legs := usage_legs(usage)) > 1:
             for leg in legs:

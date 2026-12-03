@@ -23,7 +23,7 @@ from app.llm.base import (
     usage_of_legs,
 )
 from app.llm.router import AllProvidersFailedError, FailoverLLMProvider
-from app.services import langfuse_tracing
+from app.services.langfuse_tracing import usage_token_totals
 from app.services.tracing.cost_calculator import ModelPrice, price_usage
 from app.tools import agent_loop as al
 from app.tools.run_budget import RunBudget, count_usage_tokens
@@ -53,7 +53,9 @@ class _Provider(BaseLLMProvider):
         declines: dict[str, dict] | None = None,
         error: Exception | None = None,
         answer_usage: dict | None = None,
+        default_model: str = _SONNET,
     ) -> None:
+        self.default_model = default_model
         self.provider_name = name
         self.provider_config_id = None
         self.declines = declines or {}
@@ -288,8 +290,8 @@ async def test_the_proxy_reports_an_exhausted_chains_declined_usage(monkeypatch)
     )
 
     assert response["choices"][0]["finish_reason"] == "content_filter"
-    # The client reads the flat sum; the legs kept apart are for our pricing.
-    assert response["usage"] == _sum(_PRIMARY_USAGE, _SECOND_USAGE, _SECOND_USAGE)
+    # The client reads the legs' normalised totals: cached input counts as prompt.
+    assert response["usage"] == {"prompt_tokens": 3_200, "completion_tokens": 13, "total_tokens": 3_213}
 
 
 def test_a_nested_chains_declined_usage_is_counted():
@@ -395,5 +397,71 @@ async def test_the_budget_prices_each_leg_of_a_cross_vendor_failover():
     assert budget.spent_tokens == count_usage_tokens(usage)
 
 
-def test_the_parts_key_is_the_one_traces_read():
-    assert USAGE_PARTS_KEY == langfuse_tracing.USAGE_PARTS_KEY
+def _abort_models(error: BaseException, sink: StreamUsageSink | None) -> list[str | None]:
+    models: list[str | None] = []
+    al._end_aborted_generation(None, error, sink, lambda usage, served_model=None: models.append(served_model))
+    return models
+
+
+_GPT = "gpt-test"
+_GPT_DECLINE = {"prompt_tokens": 900, "completion_tokens": 0, "total_tokens": 900}
+
+
+def _lone_decline_wrapper() -> FailoverLLMProvider:
+    """The primary fails with a 503, the OpenAI fallback declines: one declined leg, not the run's model."""
+    return FailoverLLMProvider(
+        primary=_Provider(error=RuntimeError("503")),
+        fallbacks=[_Provider("openai", declines={_GPT: _GPT_DECLINE}, default_model=_GPT)],
+    )
+
+
+async def test_a_lone_declined_leg_keeps_its_model():
+    with pytest.raises(AllProvidersFailedError) as caught:
+        await _chat(_lone_decline_wrapper())
+
+    assert caught.value.declined_usage[USAGE_PARTS_KEY] == [{"model": _GPT, "usage": _GPT_DECLINE}]
+    assert _abort_models(caught.value, None) == [_GPT]
+
+
+async def test_a_lone_streamed_declined_leg_keeps_its_model():
+    sink = StreamUsageSink()
+
+    with pytest.raises(AllProvidersFailedError) as caught:
+        await _lone_decline_wrapper().chat_stream_with_tools(_messages(), model=_SONNET, usage_sink=sink)
+
+    assert _abort_models(caught.value, sink) == [_GPT]
+
+
+async def test_the_proxy_client_reads_every_leg_of_a_cross_vendor_failover(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.v1 import llm_proxy
+
+    async def _track(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(llm_proxy, "_end_langfuse_trace", lambda *_a, **_k: None)
+    monkeypatch.setattr(llm_proxy, "_track_model_usage", _track)
+    body = SimpleNamespace(
+        stream=False,
+        temperature=None,
+        reasoning_effort=None,
+        top_p=None,
+        stop=None,
+        tools=None,
+        tool_choice=None,
+        model_extra=None,
+    )
+
+    response = await llm_proxy._proxy_via_provider_chat(
+        _cross_vendor_wrapper(), body, [{"role": "user", "content": "hi"}], _SONNET, 100, None, user_id="u1"
+    )
+
+    legs = [_PRIMARY_USAGE] * 3 + [_OPENAI_USAGE]
+    prompt = sum(usage_token_totals(leg)[0] for leg in legs)
+    completion = sum(usage_token_totals(leg)[1] for leg in legs)
+    assert response["usage"] == {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
+    }

@@ -3302,6 +3302,11 @@ def _end_aborted_generation(
 
         if isinstance(error, AllProvidersFailedError):  # its declined legs, unstreamed
             usage = dict(error.declined_usage)
+    if served_model is None and (parts := _lf_usage_parts(usage)):
+        # Only declined legs, all one model's: closed under the model that consumed it.
+        models = {part_model for part_model, _ in parts}
+        if len(models) == 1:
+            served_model = models.pop()
     if gen_ctx is not None:
         close_kwargs: dict[str, Any] = {"usage": usage} if usage else {}
         if served_model:
