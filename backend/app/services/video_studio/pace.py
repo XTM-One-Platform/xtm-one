@@ -327,7 +327,13 @@ def described(
     events = list(getattr(take, "events", None) or [])
     points = [tuple(point) for point in (planned or {}).get("time_map") or []]
     if len(points) >= 2:
-        windows = step_windows(events, lambda t: map_inverse(points, t), float(points[-1][0]))
+        # Only the steps of the recording interval the scene keeps (its trim): a trimmed step covers no hold.
+        windows = step_windows(
+            events,
+            lambda t: map_inverse(points, t),
+            float(points[-1][0]),
+            kept=(float(points[0][1]), float(points[-1][1])),
+        )
     else:
         windows = step_windows(events, lambda t: t, float("inf"))
     shown = {window.step: (window.start, window.end) for window in windows}

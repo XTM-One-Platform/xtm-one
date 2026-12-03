@@ -165,6 +165,17 @@ def test_a_cue_talking_over_a_later_idle_hold_covers_only_its_own_step() -> None
     assert longest > pace.STILL_SECONDS
 
 
+def test_a_step_the_scene_trims_away_covers_no_hold() -> None:
+    take = _held_take()
+    # The scene plays the recording from 0.7 s: step 0 ("Open the catalog", shown at 0.6 s) is trimmed away, the
+    # hold of step 1 (shown at 0.8 s) is kept.
+    trimmed = {"time_map": [[0.0, 0.7], [9.8, 10.5]], "cursor": {"samples": []}}
+    assert pace.described(take, [_cue(0, "The catalog lists every risk.", 100.0, 108.5)], 100.0, trimmed) == []
+    # A kept step still covers its own window.
+    told = pace.described(take, [_cue(1, "The risk score sums every exposure.", 100.0, 108.5)], 100.0, trimmed)
+    assert told and all(hi > lo for lo, hi in told)
+
+
 @pytest.mark.parametrize("text", ["", "a b"])
 def test_a_label_of_short_words_describes_nothing(text: str) -> None:
     take = timeline.TakeMedia(
