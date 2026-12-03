@@ -81,6 +81,72 @@ def test_the_half_size_screen_finds_what_the_full_search_finds(monkeypatch, plac
     assert screened == logos.brand_marks_on(frame, {"logo": _logo()})
 
 
+@pytest.mark.parametrize("size", [(100, 25), (300, 75), (600, 150), (20, 20)])
+def test_the_marks_transformed_once_for_the_pass_score_as_the_direct_correlation(size):
+    """The kept template spectra (one FFT shape, the frame's own) give the direct correlations' scores, colour and
+    shape alike, on a second frame too."""
+    templates = logos.MarkTemplates()
+    logo = _logo()
+    flat = Image.new("RGBA", (120, 60), (0, 0, 0, 0))
+    ImageDraw.Draw(flat).rectangle((10, 10, 110, 50), fill=(255, 255, 255, 255))
+    for seed in (8, 9):
+        pixels = np.asarray(_frame(seed, [(300, 100, 100)]).resize((640, 360), Image.Resampling.BOX), dtype=np.float64)
+        spectra = logos._FrameSpectra(pixels, templates)
+        direct = logos._colour_correlation(pixels, logo, size)
+        kept = spectra.colour(logo, size)
+        if direct is None:
+            assert kept is None
+        else:
+            assert np.abs(kept - direct).max() < 1e-6
+        shape = logos._correlation(spectra.grey, logos._grey_over_neutral(flat, size))
+        assert np.abs(spectra.shape(flat, size) - shape).max() < 1e-6
+
+
+def test_a_pass_keeping_the_templates_finds_the_same_places():
+    templates = logos.MarkTemplates()
+    marks = {"logo": _logo()}
+    for seed, places in ((10, [(300, 100, 100), (200, 800, 500)]), (11, []), (12, [(120, 50, 600)])):
+        frame = _frame(seed, places)
+        assert logos.brand_marks_on(frame, marks, templates) == logos.brand_marks_on(frame, marks)
+    assert templates.used > 0
+    assert logos.MarkTemplates(0).get("colour", _logo(), (10, 10), (8, 8), lambda: (np.ones(4),)) is not None
+
+
+def test_a_sample_is_read_in_well_under_a_second():
+    """Per-sample time bound (#3451 reopened, about 1.5 s a sample on build 8bdeef1): a 1280x720 frame with two logos
+    is read in under 0.5 s a sample once the pass's templates are kept; the target is under 2 min for the 261 samples
+    of a 41,000-frame draft."""
+    import time
+
+    mark = Image.new("RGBA", (150, 150), (0, 0, 0, 0))
+    ImageDraw.Draw(mark).ellipse((0, 0, 149, 149), fill=(15, 188, 255, 255))
+    marks = {"logo": _logo(), "logo_mark": mark}
+    frames = [_frame(20 + seed, [(300, 100, 100), (200, 800, 500)]) for seed in range(4)]
+    templates = logos.MarkTemplates()
+    logos.brand_marks_on(frames[0], marks, templates)
+    began = time.perf_counter()
+    for frame in frames:
+        assert len(logos.brand_marks_on(frame, marks, templates)) == 2
+    assert (time.perf_counter() - began) / len(frames) < 0.5
+
+
+def test_samples_are_read_together_only_while_it_pays():
+    pace = render._SamplePace(4)
+    assert pace.workers == 1
+    pace.took(1, 3.0)  # the first sample transforms the marks for the pass
+    pace.took(1, 0.4)  # alone
+    assert pace.workers == 4
+    pace.took(4, 4 * 0.6)  # four at once, each slower than one alone: contended cores
+    assert pace.workers == 1
+    pace.took(1, 0.1)
+    assert pace.workers == 1
+    paying = render._SamplePace(4)
+    for count, seconds in ((1, 3.0), (1, 0.4), (4, 0.6)):
+        paying.took(count, seconds)
+    assert paying.workers == 4
+    assert render._SamplePace(1).workers == 1
+
+
 def test_the_stage_line_says_the_time_left_at_its_own_pace():
     where = ReadbackWhere(title=DUPLICATE_LOGO_STAGE)
     where.at("footage frames", now=0.0)
