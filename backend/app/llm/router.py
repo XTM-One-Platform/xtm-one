@@ -2318,12 +2318,15 @@ async def get_llm_for_user(
     )
 
     # A model whose declines another model of the same provider answers
-    # (``decline_fallback_models``) needs the wrapper even with no other
-    # provider configured.
+    # (``decline_fallback_models``, or one the provider marks) needs the
+    # wrapper even with no other provider configured. The marks are read first,
+    # whatever else wraps: a decline never waits for the listing, so an unread one marks none.
+    marks_decline_fallbacks = await _marks_decline_fallbacks(provider)
     if (
         fallback_configs
         or fallback_model_config is not None
         or decline_fallback_models(effective_model or getattr(provider, "default_model", None))
+        or marks_decline_fallbacks
     ):
         # The chain is built lazily and synchronously: a key in a vault is read now.
         prepared = await warm_referenced_providers(
@@ -2345,6 +2348,22 @@ async def get_llm_for_user(
 
 
 # ── Failover LLM Provider ───────────────────────────────────────────────────
+
+
+# The decline categories whose declines go first to the models a provider marks for them
+# (``marked_decline_fallbacks``, #3585): whatever else the gateway marks is ignored.
+MARKED_DECLINE_CATEGORIES = frozenset({"cyber"})
+
+
+async def _marks_decline_fallbacks(provider: BaseLLMProvider) -> bool:
+    """Whether *provider* marks a model for a :data:`MARKED_DECLINE_CATEGORIES` decline; never fails the call."""
+    for category in MARKED_DECLINE_CATEGORIES:
+        try:
+            if await provider.marked_decline_fallbacks(category, wait=True):
+                return True
+        except Exception as exc:
+            logger.warning("Marked decline fallbacks not read: %s", format_exception_message(exc))
+    return False
 
 
 class _WatchedTokens:
@@ -2445,6 +2464,9 @@ class FailoverLLMProvider(BaseLLMProvider):
         # (:meth:`_targets_after`). Later calls of this wrapper - one agent
         # run - go straight to it instead of being declined again.
         self._decline_routes: dict[str, str] = {}
+        # Requested model -> its decline fallbacks that declined in this run: a decline is
+        # billed, so one is not asked again (:meth:`_targets_after`).
+        self._failed_decline_fallbacks: dict[str, set[str]] = {}
         self.provider_name = primary.provider_name
         self.provider_config_id = getattr(primary, "provider_config_id", None)
         self.provider_config_label = getattr(primary, "provider_config_label", None)
@@ -2508,23 +2530,29 @@ class FailoverLLMProvider(BaseLLMProvider):
         how many of them, at the head, are decline fallbacks.
 
         A decline another model may answer (``failover_allowed``) is first
-        handed to the models the requested one declares
-        (:func:`decline_fallback_models`), on the primary's own provider, in
-        order - after *routed*, the one this call was sent to, when it
-        was; one that provider does not serve is skipped (:meth:`_served_decline_fallback`).
+        handed, on the primary's own provider, to the models it marks for a
+        :data:`MARKED_DECLINE_CATEGORIES` decline, by rank, then to those the
+        requested one declares (:func:`decline_fallback_models`), in order -
+        without *routed*, the one this call was sent to, and those that declined
+        earlier in this run; one that provider does not serve is skipped
+        (:meth:`_served_decline_fallback`).
         Then comes the usual chain, without a target already tried.
         """
         requested = self._target_model(self.primary, model)
         tried = {self._target_key(self.primary, routed or requested)}
         declined: list[tuple[BaseLLMProvider, str | None]] = []
         if isinstance(exc, ModelDeclinedError) and exc.failover_allowed:
-            models = decline_fallback_models(requested)
-            if routed in models:
-                models = models[models.index(routed) + 1:]
+            failed = self._failed_decline_fallbacks.get(requested or "", set())
+            if routed:
+                failed.add(routed)
+                self._failed_decline_fallbacks[requested or ""] = failed
+            marked = await self._marked_decline_fallbacks(exc)
+            models = dict.fromkeys((*marked, *decline_fallback_models(requested)))
             declined = [
                 (self.primary, fallback_model)
                 for fallback_model in models
                 if fallback_model != requested
+                and fallback_model not in failed
                 and self._can_chat(self.primary, fallback_model)
                 and await self._served_decline_fallback(requested, fallback_model)
             ]
@@ -2534,6 +2562,22 @@ class FailoverLLMProvider(BaseLLMProvider):
             if self._target_key(provider, m) not in tried
         ]
         return declined + rest, len(declined)
+
+    async def _marked_decline_fallbacks(self, exc: ModelDeclinedError) -> tuple[str, ...]:
+        """The models the primary's provider marks for *exc*'s category; a WARNING naming them."""
+        if exc.category not in MARKED_DECLINE_CATEGORIES:
+            return ()
+        try:
+            marked = await self.primary.marked_decline_fallbacks(exc.category)
+        except Exception as exc_read:
+            logger.warning("Marked decline fallbacks not read: %s", format_exception_message(exc_read))
+            return ()
+        if marked:
+            logger.warning(
+                "Model '%s' declined (category: %s); trying the models provider '%s' marks for it first: %s",
+                exc.model, exc.category, self.primary.provider_name, ", ".join(marked),
+            )
+        return marked
 
     async def _served_decline_fallback(self, requested: str | None, fallback_model: str) -> bool:
         """Whether the primary's provider serves *fallback_model*; a WARNING when not.
@@ -2550,6 +2594,12 @@ class FailoverLLMProvider(BaseLLMProvider):
             self.primary.provider_name,
         )
         return False
+
+    def _decline_fallback_failed(self, model: str | None, fallback_model: str | None) -> None:
+        """Leave *fallback_model* out of *model*'s later declines in this run."""
+        requested = self._target_model(self.primary, model)
+        if requested and fallback_model:
+            self._failed_decline_fallbacks.setdefault(requested, set()).add(fallback_model)
 
     def _route_declined(self, model: str | None, fallback_model: str | None) -> None:
         """Send *model*'s later calls straight to the decline fallback that answered."""
@@ -3067,6 +3117,8 @@ class FailoverLLMProvider(BaseLLMProvider):
                 failures.append((fallback.provider_name, fb_exc))
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # A request-caused error surfacing mid-chain (e.g. the
                     # primary failed transiently, then a fallback got the 413)
@@ -3246,6 +3298,8 @@ class FailoverLLMProvider(BaseLLMProvider):
                 failures.append((fallback.provider_name, fb_exc))
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # Same rationale as ``_failover_call``: a request-caused
                     # error (413 payload size, context overflow) reproduces on

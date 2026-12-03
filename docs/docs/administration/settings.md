@@ -222,6 +222,8 @@ Claude models can decline a request their safety classifiers flag, for example o
 - **Claude Sonnet 5.5**: Claude Sonnet 5, then Claude Opus 4.8.
 - **Claude Sonnet 5, Claude Opus 5, Claude Opus 5.5 and Claude Fable 5.x**: Claude Opus 4.8.
 
+When the provider is the Filigran AI Gateway and its policy ranks its own models for cyber declines, a cyber decline goes to those models first, in the policy's order, then to the models above. Nothing needs to be set in XTM One: the policy decides.
+
 The provider's API key must give access to these models. The provider can bill a declined request, so each model that declines can add to its cost. A decline in another category (biology, for example) is never handed to another model. When every model declines, the agent says that the model declined the request.
 
 An answer blocked by a provider's content filter (OpenAI, Azure OpenAI, Mistral and others) is a decline too, and so is a refusal served through the Filigran AI Gateway. A request that Azure's prompt filter rejects is not: it fails as a provider error. Only a category the provider names can be handed to another model: a filter that names none fails the request. Text a streamed answer had already shown is not kept.
