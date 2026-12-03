@@ -19,7 +19,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useTabParam } from "@/hooks/useTabParam";
 import {
   Wrench, Trash2, TestTube2,
-  Settings2, BarChart3, Activity,
+  Settings2, BarChart3, Activity, History,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,8 +47,9 @@ import { OverviewTab } from "./custom-tool-detail/OverviewTab";
 import { ConfigTab } from "./custom-tool-detail/ConfigTab";
 import { ActivityTab } from "./custom-tool-detail/ActivityTab";
 import { TestsTab, TestStatusBadge } from "./custom-tool-detail/TestsTab";
+import { VersioningTab } from "./custom-tool-detail/VersioningTab";
 
-type Tab = "overview" | "config" | "tests" | "activity";
+type Tab = "overview" | "config" | "tests" | "versioning" | "activity";
 
 // ---------------------------------------------------------------------------
 // Main Page
@@ -148,6 +149,8 @@ export default function CustomToolDetail() {
     { key: "overview", label: "Overview", icon: BarChart3 },
     { key: "config", label: "Configuration", icon: Settings2 },
     { key: "tests", label: "Tests", icon: TestTube2 },
+    // The history is for those who may modify the tool, as the API holds it.
+    { key: "versioning" as const, label: "Versioning", icon: History },
     { key: "activity", label: "Activity", icon: Activity },
   ];
 
@@ -282,6 +285,7 @@ export default function CustomToolDetail() {
       {tab === "overview" && <OverviewTab tool={tool} />}
       {tab === "config" && <ConfigTab tool={tool} canManage={!!canManage} />}
       {tab === "tests" && <TestsTab tool={tool} canManage={!!canManage} />}
+      {tab === "versioning" && <VersioningTab tool={tool} canManage={!!canManage} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab tool={tool} />}
     </div>
   );

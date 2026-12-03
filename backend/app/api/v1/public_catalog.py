@@ -81,6 +81,7 @@ from app.services.assignment_pause import (
 )
 from app.services.audit import log_audit
 from app.services.company_managed_writes import portable_coordination_access
+from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_read_only import carried_read_only
 from app.services.skill_package_bindings import (
     reconcile_agent_skill_package_bindings,
@@ -2024,6 +2025,7 @@ async def add_catalog_item_to_account(
         )
         db.add(clone)
         await db.flush()
+        await record_custom_tool_version(db, clone, author_id=user.id, commit_message="Installed from the catalog")
         await log_audit(
             db,
             user=user,

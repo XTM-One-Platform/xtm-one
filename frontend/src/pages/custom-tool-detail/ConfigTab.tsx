@@ -83,6 +83,7 @@ function ConfigurationCard({ tool, canManage }: { tool: CustomTool; canManage: b
   const [editDescription, setEditDescription] = useState(tool.description ?? "");
   const [editIconUrl, setEditIconUrl] = useState(tool.icon_url || "");
   const [editTags, setEditTags] = useState<string[]>(tool.tags || []);
+  const [commitMessage, setCommitMessage] = useState("");
   const [editJsFunction, setEditJsFunction] = useState(tool.js_function || "");
   const [editLanguage, setEditLanguage] = useState<CustomToolLanguage>(tool.language || "javascript");
   const [editTimeout, setEditTimeout] = useState(tool.timeout ?? 300);
@@ -102,6 +103,7 @@ function ConfigurationCard({ tool, canManage }: { tool: CustomTool; canManage: b
     setEditName(tool.name);
     setEditDescription(tool.description ?? "");
     setEditIconUrl(tool.icon_url || "");
+    setCommitMessage("");
     setEditJsFunction(tool.js_function || "");
     setEditLanguage(tool.language || "javascript");
     setEditTimeout(tool.timeout ?? 300);
@@ -145,6 +147,7 @@ function ConfigurationCard({ tool, canManage }: { tool: CustomTool; canManage: b
           js_function: editJsFunction || undefined,
           language: editLanguage,
           timeout: editTimeout,
+          commit_message: commitMessage.trim() || undefined,
         };
     update.mutate(
       {
@@ -368,6 +371,17 @@ function ConfigurationCard({ tool, canManage }: { tool: CustomTool; canManage: b
               value={editTimeout}
               onChange={(e) => setEditTimeout(Math.max(1, Math.min(3600, Number(e.target.value) || 300)))}
               className="h-8 content-base font-mono-plex w-40"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="content-compact text-default-secondary">{t_i18n("Commit message (optional)")}</label>
+            <p className="content-caption text-default-secondary">{t_i18n("Shown in the Versioning tab with the version this change records.")}</p>
+            <Input aria-label={t_i18n("Commit message (optional)")}
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              maxLength={500}
+              className="h-8 content-base"
             />
           </div>
           </>)}

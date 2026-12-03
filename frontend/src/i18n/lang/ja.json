@@ -22974,5 +22974,11 @@
   "Your default chat agent is not available": "デフォルトチャットエージェントは利用できません",
   "New chats open with {name}.": "新しいチャットは {name} で開きます。",
   "Change default agent": "デフォルトエージェントを変更",
-  "Unavailable agent": "利用できないエージェント"
+  "Unavailable agent": "利用できないエージェント",
+  "Tool diff": "ツールの差分",
+  "Rollback tool": "ツールのロールバック",
+  "Restore the tool to v{version}. The current state stays in the history.": "ツールを v{version} に戻します。現在の状態は履歴に残ります。",
+  "Permanently delete v{version}? This cannot be undone.": "v{version} を完全に削除しますか？この操作は元に戻せません。",
+  "Shown in the Versioning tab with the version this change records.": "この変更で記録されるバージョンとともに、バージョン管理タブに表示されます。",
+  "Commit message": "コミットメッセージ"
 }
