@@ -767,6 +767,23 @@ async def test_the_owners_run_judges_lending_again_when_it_executes(monkeypatch,
     assert lane == str(users["owner"])
 
 
+@pytest.mark.asyncio
+async def test_the_owners_run_writes_the_lane_it_read_even_if_the_agent_lends_everything_again(monkeypatch):
+    """The agent lends everything when the run is created, less when it reads
+    its memory, everything again before it writes: the write keeps the
+    owner's lane it read, never widening to the agent-level one."""
+    from app.services import integration_credentials
+
+    answers = iter([True, False])
+
+    async def _lends(db, agent) -> bool:
+        return next(answers, True)
+
+    monkeypatch.setattr(integration_credentials, "agent_lends_everything_it_binds", _lends)
+    users, lane = await _engine_lane(monkeypatch, "schedule", runner="owner")
+    assert lane == str(users["owner"])
+
+
 async def test_a_member_reads_nothing_an_owners_run_keeps_in_the_owners_lane(monkeypatch, redis) -> None:
     """Rule 19, as the member the agent is shared with."""
     async with world_database() as (db, session):

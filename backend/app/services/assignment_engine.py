@@ -6177,12 +6177,15 @@ async def execute_assignment_run(
                 )
 
             # ── Memory (load enabled tiers + user memory before building prompt) ──
+            # The run's lane, taken once: the write below keeps it, and may
+            # only narrow it, never widen it to the agent-level lane.
+            _run_lane = await run_memory_lane(db, run, agent, assignment)
             agent_memory_text, user_memory_text = await _load_memory_context(
                 db,
                 agent,
                 run.user_id,
                 query=rendered_prompt,
-                lane=await run_memory_lane(db, run, agent, assignment),
+                lane=_run_lane,
             )
 
             # ── Knowledge base access (read + write, refined from agent config) ──
@@ -9849,7 +9852,11 @@ async def execute_assignment_run(
             # to load memory BEFORE this run's summary was persisted.
             _mem_task: asyncio.Task | None = None
             if loop_result.content:
-                _persist_lane = await run_memory_lane(db, run, agent, assignment)
+                # The lane the run read, narrowed again if the agent lends
+                # less now; a person's lane is never widened.
+                _persist_lane = (
+                    _run_lane if _run_lane is not None else await run_memory_lane(db, run, agent, assignment)
+                )
                 # Detach memory writes so the assignment can be marked
                 # completed and the user notified without waiting on
                 # two serial Redis round-trips. The consolidate_* coros

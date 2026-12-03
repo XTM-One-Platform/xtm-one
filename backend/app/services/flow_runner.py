@@ -1530,7 +1530,7 @@ class FlowWalker:
                     writer=writer,
                 )
             else:
-                from app.services.work_item import complete_work_item
+                from app.services.work_item import WorkItemOrigin, complete_work_item
 
                 await complete_work_item(
                     str(item_id),
@@ -1540,6 +1540,8 @@ class FlowWalker:
                     ],
                     status="done",
                     writer=writer,
+                    # This flow run's result: private work marks the item.
+                    origin=WorkItemOrigin(flow_run_id=self.run.id),
                 )
         except Exception:
             logger.exception(
@@ -3605,7 +3607,7 @@ class FlowWalker:
             CompanyManagedWriteRefusedError,
             flow_writer,
         )
-        from app.services.work_item import complete_work_item, update_work_item
+        from app.services.work_item import WorkItemOrigin, complete_work_item, update_work_item
 
         item_ref = self._render(config.get("work_item_id") or "")
         text = self._render(config.get("text") or "")
@@ -3619,12 +3621,15 @@ class FlowWalker:
             is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id
         )
         user_id = str(self.user.id)
+        # Where these writes come from: a flow run started from private work
+        # marks the item (``carries_private_work``).
+        origin = WorkItemOrigin(flow_run_id=self.run.id)
         try:
             if operation == "note":
                 if not text.text.strip():
                     return _NodeResult(error="The note is empty.")
                 item = await update_work_item(
-                    work_item_id, user_id=user_id, note=text.text, writer=writer
+                    work_item_id, user_id=user_id, note=text.text, writer=writer, origin=origin
                 )
             elif operation == "status":
                 if status not in WORK_ITEM_STATUSES:
@@ -3643,7 +3648,7 @@ class FlowWalker:
                 # its end is reported like any other completion.
                 item = (
                     await complete_work_item(
-                        work_item_id, user_id=user_id, status=status, writer=writer
+                        work_item_id, user_id=user_id, status=status, writer=writer, origin=origin
                     )
                     if status in WORK_ITEM_TERMINAL_STATUSES
                     else await update_work_item(
@@ -3651,6 +3656,7 @@ class FlowWalker:
                         user_id=user_id,
                         status=status,
                         writer=writer,
+                        origin=origin,
                     )
                 )
             elif operation == "complete":
@@ -3660,6 +3666,7 @@ class FlowWalker:
                     result=text.text.strip() or None,
                     status=status if status in WORK_ITEM_TERMINAL_STATUSES else "done",
                     writer=writer,
+                    origin=origin,
                 )
             else:
                 return _NodeResult(error=f"Unknown operation `{operation}`.")
