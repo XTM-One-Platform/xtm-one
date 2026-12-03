@@ -168,3 +168,13 @@ async def test_update_mode_without_any_confidence_lowers_nothing(monkeypatch: py
     answer = await _handler(monkeypatch, graph)(items=[item], mode="update", match_field="rule_ids")
     assert graph.lowered == []
     assert "(confidence unset, OpenCTI default)" in answer
+
+
+@pytest.mark.asyncio
+async def test_update_mode_never_lowers_a_related_to_edge(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph(existing_links=[_existing("rel-r", "related-to", "B", 100)])
+    item = {"pattern": "p", "rule_ids": ["rule-x"], "source_indicator_ids": ["B"]}
+    answer = await _handler(monkeypatch, graph)(items=[item], mode="update", match_field="rule_ids", confidence=50)
+    assert graph.links == []
+    assert graph.lowered == []
+    assert "lowered to the rule's confidence" not in answer

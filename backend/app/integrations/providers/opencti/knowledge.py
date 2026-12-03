@@ -307,6 +307,7 @@ _DOWNLOAD_FILE_TOOL = "download_opencti_file"
 # by hand is not linked twice.
 _RULE_SOURCE_LINK = "derived-from"
 _RULE_LINK_TYPES = (_RULE_SOURCE_LINK, "related-to", "indicates")
+_RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
 
 
 def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinition] | None) -> bool:
@@ -3853,8 +3854,15 @@ def register_knowledge(
             for key in ("id", "standard_id"):
                 if target.get(key):
                     pairs.add((str(node.get("relationship_type")), str(target[key])))
+            # Only the links this tool writes are reconciled: a related-to edge
+            # is read for deduplication alone and is never lowered (#3520).
             value = node.get("confidence")
-            if node.get("id") and isinstance(value, int) and not isinstance(value, bool):
+            if (
+                node.get("relationship_type") in _RULE_RECONCILED_LINK_TYPES
+                and node.get("id")
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+            ):
                 stored.append((str(node["id"]), value))
         return pairs, stored, None
 
