@@ -114,11 +114,12 @@ def build_flow_builder_tool(
     *,
     run_id: str | None = None,
     conversation_id: str | None = None,
+    flow_run_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the flow-builder tool set for *user_id*.
 
-    *run_id* and *conversation_id* are the assignment run or the conversation
-    the tools are called from, if any: a flow run started from private work
+    *run_id*, *conversation_id* and *flow_run_id* are the assignment run, the
+    conversation or the flow run the tools are called from, if any: a flow run started from private work
     is marked so the assignments it starts keep a person's agent-memory lane
     (``assignment_engine.carried_work_is_private``).
 
@@ -710,7 +711,9 @@ def build_flow_builder_tool(
         from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
         from app.services.assignment_pause import FlowOwnerDeactivatedError
 
-        private = await carried_work_is_private(db, run_id=run_id, conversation_id=conversation_id)
+        private = await carried_work_is_private(
+            db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+        )
         try:
             run = await create_flow_run(
                 db,

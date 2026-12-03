@@ -1169,17 +1169,28 @@ async def carried_work_is_private(
     *,
     run_id: str | _uuid.UUID | None = None,
     conversation_id: str | _uuid.UUID | None = None,
+    flow_run_id: str | _uuid.UUID | None = None,
 ) -> bool:
     """Whether the work a tool call hands on reads a person's private agent
     memory: a conversation's always does (a chat reads its user's lane), an
-    assignment run's when that run reads a person's lane. The run it starts
-    then keeps its own person's lane (``trigger_assignment(carries_private_lane=...)``).
+    assignment run's when that run reads a person's lane, a flow run's when
+    it was started from such work (``PRIVATE_MEMORY_LANE_CONTEXT``). The run
+    it starts then keeps its own person's lane
+    (``trigger_assignment(carries_private_lane=...)``).
     """
     if conversation_id:
         return True
     rid = safe_uuid(run_id)
     run = await db.get(AssignmentRun, rid) if rid else None
-    return run is not None and await _memory_lane_is_private(db, run)
+    if run is not None and await _memory_lane_is_private(db, run):
+        return True
+    fid = safe_uuid(flow_run_id)
+    if fid is None:
+        return False
+    from app.models.flow_run import FlowRun
+
+    flow_run = await db.get(FlowRun, fid)
+    return flow_run is not None and bool((flow_run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT))
 
 
 async def _record_assignment_auth_failure(assignment_id: str) -> int:

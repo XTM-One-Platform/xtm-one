@@ -2097,6 +2097,7 @@ def build_work_item_tools(
             file_ids=file_ids,
             delegating_run_id=origin.run_id if origin is not None else None,
             delegating_conversation_id=origin.conversation_id if origin is not None else None,
+            delegating_flow_run_id=origin.flow_run_id if origin is not None else None,
         )
 
     async def _program_scope(scope: str) -> Any:
@@ -2754,11 +2755,13 @@ async def _run_delegate_to_assignment(
     file_ids: list[str] | None = None,
     delegating_run_id: str | uuid.UUID | None = None,
     delegating_conversation_id: str | uuid.UUID | None = None,
+    delegating_flow_run_id: str | uuid.UUID | None = None,
 ) -> str:
     """Trigger a tracked run of a specific (visible) assignment. B3 fix.
 
-    ``delegating_run_id`` and ``delegating_conversation_id`` are the run or
-    the conversation the call comes from, if any: the delegated run carries
+    ``delegating_run_id``, ``delegating_conversation_id`` and
+    ``delegating_flow_run_id`` are the run, the conversation or the flow run
+    the call comes from, if any: the delegated run carries
     their work, so it keeps a person's agent-memory lane when theirs is one
     (``carried_work_is_private``).
 
@@ -2865,7 +2868,10 @@ async def _run_delegate_to_assignment(
             from app.services.assignment_engine import carried_work_is_private, trigger_assignment
 
             carries_private_lane = await carried_work_is_private(
-                db, run_id=delegating_run_id, conversation_id=delegating_conversation_id
+                db,
+                run_id=delegating_run_id,
+                conversation_id=delegating_conversation_id,
+                flow_run_id=delegating_flow_run_id,
             )
 
             # Answered in the tool's own terms. ``trigger_assignment``

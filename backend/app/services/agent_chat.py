@@ -1492,6 +1492,7 @@ def _add_platform_builder_tools(
     caller_is_admin: bool = False,
     agent_id: str | None = None,
     run_id: str | None = None,
+    flow_run_id: str | None = None,
 ) -> None:
     """Wire the flow builder, the agent builder (with its evaluation tools) and
     the platform insights the turn carries.
@@ -1583,6 +1584,7 @@ def _add_platform_builder_tools(
             actor_id,
             run_id=run_id,
             conversation_id=conversation_id if conversation_id and not read_only else None,
+            flow_run_id=flow_run_id,
         )
         composite.add_tools(fb_defs, fb_exec)
     if "agent_builder" in agent_builtin_tool_ids:
@@ -1595,6 +1597,8 @@ def _add_platform_builder_tools(
         if run_id:
             # The parent of the run ``run_agent_once`` creates.
             builder_kwargs["run_id"] = run_id
+        if flow_run_id:
+            builder_kwargs["flow_run_id"] = flow_run_id
         ab_defs, ab_exec = build_agent_builder_tool(db, actor_id, **builder_kwargs)
         if read_only:
             from app.api.v1.mcp_xtm import XTM_MCP_READ_TOOLS
@@ -5459,6 +5463,7 @@ async def run_agent_chat(
             caller_is_admin=bool(getattr(user_record, "is_admin", False)),
             agent_id=str(agent.id),
             run_id=parent_run_id,
+            flow_run_id=flow_run_id,
         )
 
         # --- Filing this conversation into a workspace ---

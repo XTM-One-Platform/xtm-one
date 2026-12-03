@@ -2796,8 +2796,14 @@ def build_agent_builder_tool(
     *,
     conversation_id: str | None = None,
     run_id: str | None = None,
+    flow_run_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the agent-builder tools.
+
+    *conversation_id*, *run_id* and *flow_run_id* are where the tools are
+    called from: an assignment ``trigger_assignment`` starts from private
+    work keeps a person's agent-memory lane
+    (``assignment_engine.carried_work_is_private``).
 
     Provides a set of tools that allow an LLM to programmatically create agents
     and assignments within the platform.  This is a meta-tool:
@@ -8850,7 +8856,7 @@ def build_agent_builder_tool(
 
                 run_scope = manual_trigger_run_scope(assignment, agent, uid)
                 carries_private_lane = await carried_work_is_private(
-                    _db, run_id=run_id, conversation_id=conversation_id
+                    _db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
                 )
                 new_run_id = await _do_trigger(
                     assignment=assignment,

@@ -147,6 +147,29 @@ async def test_only_a_run_in_a_persons_lane_reads_their_user_memory(monkeypatch)
     assert (shared_lane, own_lane, seen) == ("", "PRIVATE", [str(person)])
 
 
+async def test_what_counts_as_private_work() -> None:
+    """A conversation always; a flow run when it is marked; nothing else here."""
+    from app.models.flow_run import FlowRun
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
+
+    marked, plain = uuid.uuid4(), uuid.uuid4()
+    rows = {
+        marked: SimpleNamespace(trigger_context={PRIVATE_MEMORY_LANE_CONTEXT: True}),
+        plain: SimpleNamespace(trigger_context={"source": "schedule"}),
+    }
+
+    class _DB:
+        async def get(self, model, key):
+            return rows.get(key) if model is FlowRun else None
+
+    db: Any = _DB()
+    assert await carried_work_is_private(db, conversation_id=str(uuid.uuid4())) is True
+    assert await carried_work_is_private(db, flow_run_id=str(marked)) is True
+    assert await carried_work_is_private(db, flow_run_id=str(plain)) is False
+    assert await carried_work_is_private(db, run_id=str(uuid.uuid4())) is False
+    assert await carried_work_is_private(db) is False
+
+
 def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
     from app.services.flow_runner import FlowWalker
@@ -254,7 +277,7 @@ async def test_a_read_only_grantee_cannot_clear_what_an_owner_run_shared(monkeyp
 
 
 #: The triggers that carry an earlier run's work on (``_engine_runs``).
-_CARRIED = ("chain", "followup", "delegation", "chat_delegation", "builder", "followup_toggled")
+_CARRIED = ("chain", "followup", "delegation", "chat_delegation", "flow_delegation", "builder", "followup_toggled")
 
 
 async def _engine_runs(
@@ -269,7 +292,8 @@ async def _engine_runs(
     assignment back to running as its owner: as the assignment's own identity
     (a chain), or as *runner* (a follow-up, a ``delegate_to_assignment`` or
     agent-builder ``trigger_assignment`` call the run makes, or a
-    ``delegate_to_assignment`` call made in *runner*'s conversation).
+    ``delegate_to_assignment`` call made in *runner*'s conversation or in
+    the agent node of a flow run started from private work).
     ``followup_toggled`` first runs the owner's run of a per-user fan-out, then
     turns the fan-out off and follows that run up as *runner*. ``flow_private``
     starts the assignment from a flow run started from private work."""
@@ -357,20 +381,21 @@ async def _engine_runs(
                     .values(run_as_user_id=None, run_as_all_users=False)
                 )
                 await s.commit()
-            if trigger in ("delegation", "chat_delegation"):
+            if trigger in ("delegation", "chat_delegation", "flow_delegation"):
                 from app.services.builtin_tools.work_items import _run_delegate_to_assignment
 
                 monkeypatch.setattr("app.core.database.async_session", db.sessions)
+                origin: dict[str, str] = {
+                    "delegation": {"delegating_run_id": str(source_run)},
+                    "chat_delegation": {"delegating_conversation_id": str(uuid.uuid4())},
+                    "flow_delegation": {"delegating_flow_run_id": str(await _private_flow_run(db.sessions, person))},
+                }[trigger]
                 reply = await _run_delegate_to_assignment(
                     assignment_id=str(assignment_id),
                     task="Handle it.",
                     acting_user_id=str(person),
                     delegating_agent_id=str(agent_id),
-                    **(
-                        {"delegating_run_id": str(source_run)}
-                        if trigger == "delegation"
-                        else {"delegating_conversation_id": str(uuid.uuid4())}
-                    ),
+                    **origin,
                 )
                 assert reply.startswith("Delegated to assignment"), reply
             elif trigger == "builder":
@@ -424,6 +449,30 @@ async def _engine_runs(
         assert call.kwargs["agent_id"] == str(agent_id)
         assert call.kwargs["summary"] == "done"
     return users, store
+
+
+async def _private_flow_run(sessions, user_id) -> uuid.UUID:
+    """A flow run started from private work (the flow builder marks it)."""
+    from app.models.flow import Flow
+    from app.models.flow_run import FlowRun
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+    async with sessions() as s:
+        flow = Flow(id=uuid.uuid4(), user_id=user_id, name="Triage", graph={"nodes": [], "edges": []})
+        s.add(flow)
+        await s.flush()
+        run = FlowRun(
+            flow_id=flow.id,
+            flow_version_number=1,
+            graph={"nodes": [], "edges": []},
+            user_id=user_id,
+            status="running",
+            trigger_type="manual",
+            trigger_context={"source": "flow_builder_tool", PRIVATE_MEMORY_LANE_CONTEXT: True},
+        )
+        s.add(run)
+        await s.commit()
+        return run.id
 
 
 async def _engine_lane(
@@ -488,11 +537,12 @@ async def test_the_engine_keeps_a_run_delegated_by_a_members_run_out_of_the_agen
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("trigger", ["builder", "chat_delegation"])
+@pytest.mark.parametrize("trigger", ["builder", "chat_delegation", "flow_delegation"])
 async def test_the_engine_keeps_a_run_started_from_private_work_out_of_the_agent_level_lane(monkeypatch, trigger: str):
     """The admin owns the company agent and starts one of its assignments
     from a run kept in a member's lane (the agent builder's
-    ``trigger_assignment``) or from the admin's own conversation
+    ``trigger_assignment``), from the admin's own conversation, or from the
+    agent node of a flow run started from private work
     (``delegate_to_assignment``): the run stays in the admin's own lane."""
     users, lane = await _engine_lane(
         monkeypatch, trigger, runner="admin", assignment_owner="admin", agent_owner="admin"
