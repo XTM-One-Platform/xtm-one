@@ -161,6 +161,7 @@ def test_failover_chain_ending_on_a_size_error_is_request_shaped():
     [
         (400, FailureCause.MODEL_REJECTED_REQUEST),
         (401, FailureCause.PROVIDER_AUTH_REJECTED),
+        (402, FailureCause.PROVIDER_AUTH_REJECTED),
         (403, FailureCause.PROVIDER_AUTH_REJECTED),
         (413, FailureCause.REQUEST_TOO_LARGE),
         (429, FailureCause.PROVIDER_RATE_LIMITED),
@@ -296,6 +297,11 @@ def test_a_bare_number_is_not_read_as_an_http_status(message):
         ("Error code: 529 - overloaded", FailureCause.PROVIDER_OVERLOADED),
         ("status code: 503", FailureCause.PROVIDER_OVERLOADED),
         ("HTTP 429 returned by the gateway", FailureCause.PROVIDER_RATE_LIMITED),
+        (
+            "Error code: 402 - {'error': {'message': 'Retry after in-flight requests settle, or add credits', "
+            "'code': 402, 'metadata': {'reason': 'in_flight_budget_exhausted'}}}",
+            FailureCause.PROVIDER_AUTH_REJECTED,
+        ),
     ],
 )
 def test_status_like_context_is_still_read_from_the_message(message, expected):
