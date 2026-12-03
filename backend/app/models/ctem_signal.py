@@ -72,6 +72,12 @@ class CtemSignal(Base):
         CheckConstraint("state <> 'case_opened' OR case_id IS NOT NULL", name="ck_ctem_signals_case_opened_has_case"),
         Index("ix_ctem_signals_org_state", "organization_id", "state"),
         Index("ix_ctem_signals_org_path", "organization_id", "trigger_path"),
+        # #3158: the list order (newest sighting first, read backward), the first-seen sort, and the
+        # source and case filters of the Signals page (migration u3158sigidx1).
+        Index("ix_ctem_signals_org_last_seen", "organization_id", "last_seen_at", "id"),
+        Index("ix_ctem_signals_org_first_seen", "organization_id", "first_seen_at", "id"),
+        Index("ix_ctem_signals_org_source", "organization_id", "source_provider"),
+        Index("ix_ctem_signals_org_case", "organization_id", "case_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

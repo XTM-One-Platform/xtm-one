@@ -49,6 +49,7 @@ from app.api.v1 import (
     a2a_client,
     a2a_liaisons,
     a2a_server,
+    abliteration,
     activity,
     admin_objects,
     agent_accounts,
@@ -79,9 +80,11 @@ from app.api.v1 import (
     dashboard_public,
     dashboard_widget_packs,
     datasets,
+    decision_model,
     decisions,
     desktop_login,
     email_signatures,
+    evaluation_training,
     evaluations,
     extension,
     feedback_criteria,
@@ -115,6 +118,7 @@ from app.api.v1 import (
     mcp_platform,
     mcp_servers,
     mcp_xtm,
+    meragpt,
     metrics,
     mobile_devices,
     model_announcements,
@@ -4413,6 +4417,14 @@ application.include_router(
 application.include_router(
     whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
+# The Abliteration console: /api/v1/integrations/{id}/abliteration/...
+application.include_router(
+    abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The MeraGPT console: /api/v1/integrations/{id}/meragpt/...
+application.include_router(
+    meragpt.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
@@ -4526,6 +4538,9 @@ application.include_router(
 )
 application.include_router(decisions.router, prefix="/api/v1/decisions", tags=["decisions"])
 application.include_router(
+    decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"]
+)
+application.include_router(
     shared_state.router, prefix="/api/v1/shared-state", tags=["shared-state"]
 )
 application.include_router(
@@ -4573,6 +4588,13 @@ application.include_router(
     evaluations.router,
     prefix="/api/v1/evaluations",
     tags=["evaluations"],
+    dependencies=[Depends(require_evaluation)],
+    include_in_schema=evaluation_enabled(),
+)
+application.include_router(
+    evaluation_training.router,
+    prefix="/api/v1/evaluation-training",
+    tags=["evaluation-training"],
     dependencies=[Depends(require_evaluation)],
     include_in_schema=evaluation_enabled(),
 )
@@ -4785,6 +4807,15 @@ application.include_router(chat_commands.router, prefix="/api/v1/chat", tags=["c
 # ARCADE_ENABLED=false (router-level dependency).
 application.include_router(arcade.router, prefix="/api/v1/arcade", tags=["arcade"])
 application.include_router(ai.router, prefix="/api/v1/ai", tags=["ai"])
+# Fine-tuning (#3428): the runner-facing routes sit under /runners/training,
+# registered before the runner router so no `/{runner_id}` route reads them.
+application.include_router(
+    evaluation_training.runner_router,
+    prefix="/api/v1/runners/training",
+    tags=["evaluation-training"],
+    dependencies=[Depends(require_evaluation)],
+    include_in_schema=evaluation_enabled(),
+)
 application.include_router(runners.router, prefix="/api/v1/runners", tags=["runners"])
 application.include_router(panic.router, prefix="/api/v1/panic", tags=["panic"])
 # On-premise relays: every route 404s while relays are off.

@@ -57,6 +57,7 @@ from ._shared import logger
 GET_PLATFORM_AI_SETTINGS = "get_platform_ai_settings"
 UPDATE_PLATFORM_AI_SETTINGS = "update_platform_ai_settings"
 PURGE_PLATFORM_STORAGE = "purge_platform_storage"
+GET_PLATFORM_STORAGE_REPORT = "get_platform_storage_report"
 LIST_OAUTH_DEFAULTS = "list_oauth_defaults"
 UPSERT_OAUTH_DEFAULT = "upsert_oauth_default"
 DELETE_OAUTH_DEFAULT = "delete_oauth_default"
@@ -603,6 +604,19 @@ def build_platform_admin_tools(
         from app.services import storage_purge
         from app.services.audit import log_audit
 
+        run_id = str(args.get("run_id") or "").strip()
+        if run_id:
+            try:
+                async with database.async_session() as db:
+                    if await _admin(db, user_id) is None:
+                        return _FORBIDDEN
+                found = await storage_purge.read(run_id)
+            except Exception as exc:
+                logger.error("purge_platform_storage read failed: %s", format_exception_message(exc), exc_info=True)
+                return "Error: the storage purge could not be read right now."
+            if found is None:
+                return f"Error: no storage purge {run_id} (unknown, or older than a day)."
+            return json.dumps(found, ensure_ascii=False, default=str)
         try:
             older_than_days = float(args["older_than_days"])
         except (KeyError, TypeError, ValueError):
@@ -620,6 +634,15 @@ def build_platform_admin_tools(
                 user = await _admin(db, user_id)
                 if user is None:
                     return _FORBIDDEN
+                if storage_purge.runs_in_background(categories, int(limit)):
+                    started = await storage_purge.start(
+                        user_id=str(user.id),
+                        older_than_days=older_than_days,
+                        dry_run=dry_run,
+                        categories=categories,
+                        limit=int(limit),
+                    )
+                    return json.dumps(started, ensure_ascii=False, default=str)
                 report = await storage_purge.purge(
                     db, older_than_days=older_than_days, dry_run=dry_run, categories=categories, limit=int(limit)
                 )
@@ -638,6 +661,26 @@ def build_platform_admin_tools(
         except Exception as exc:
             logger.error("purge_platform_storage failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the platform storage could not be purged right now; what was deleted before the error stays deleted."
+
+    async def _storage_report(**args: Any) -> str:
+        from app.services import storage_report
+
+        run_id = str(args.get("run_id") or "").strip()
+        try:
+            async with database.async_session() as db:
+                if await _admin(db, user_id) is None:
+                    return _FORBIDDEN
+            if run_id:
+                found = await storage_report.read(run_id)
+                if found is None:
+                    return (
+                        f"Error: no storage report {run_id} (unknown, or older than a day): start one without run_id."
+                    )
+                return json.dumps(found, ensure_ascii=False, default=str)
+            return json.dumps(await storage_report.start(prefix=str(args.get("prefix") or "")), ensure_ascii=False)
+        except Exception as exc:
+            logger.error("get_platform_storage_report failed: %s", format_exception_message(exc), exc_info=True)
+            return "Error: the storage report could not be read right now."
 
     async def _list_oauth_defaults(**_args: Any) -> str:
         from app.api.v1.settings import list_oauth_defaults
@@ -772,14 +815,14 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=PURGE_PLATFORM_STORAGE,
             description=(
-                "Apply the storage retention now, with an age threshold: deletes the check files (frames, contact "
-                "sheets, insert crops, screenshots an agent looked at), the media of ready recordings and AI shots "
-                "no video uses (video, keyframes, poster, contact sheet, frames; the library row stays, expired) "
-                "and the editor's figure stills, made more than older_than_days ago (never the last hour). Never "
-                "a file a video needs, a medium a video's timeline names or marked 'Keep its media', nor a "
-                "video's renders. dry_run (default true) only counts files and bytes per category: run it first. "
-                "At most limit items per category a call; 'more' says call again. Administrators only (403 "
-                "otherwise), audited."
+                "Apply the storage retention now, by age: deletes check files (frames, sheets, crops an "
+                "agent looked at), media of ready recordings and AI shots no video uses (row kept), "
+                "figure stills, render/voice caches, recording keyframes, older than "
+                "older_than_days (never the last hour). Never a file a video needs, a medium its timeline names "
+                "or marked 'Keep its media', nor renders. dry_run (default true) only counts per category: run "
+                "it first. At most limit per category; 'more': call again. Several categories or limit >1000: "
+                "background, answers a run_id (pass it alone to read). orphan_objects (named only, background): "
+                "objects no file row names. Admins only, audited."
             ),
             input_schema={
                 "type": "object",
@@ -788,12 +831,42 @@ def build_platform_admin_tools(
                     "dry_run": {"type": "boolean", "default": True},
                     "categories": {
                         "type": "array",
-                        "items": {"type": "string", "enum": ["agent_check", "unused_recording", "unused_shot", "figure_stills"]},
-                        "description": "Only these (default: all).",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "agent_check",
+                                "unused_recording",
+                                "unused_shot",
+                                "figure_stills",
+                                "render_cache",
+                                "voice_cache",
+                                "take_keyframes",
+                                "orphan_objects",
+                            ],
+                        },
+                        "description": "Only these (default: all but orphan_objects).",
                     },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 5000},
+                    "run_id": {"type": "string"},
                 },
-                "required": ["older_than_days"],
+                "additionalProperties": False,
+            },
+        ),
+        ToolDefinition(
+            source="builtin:platform_insights",
+            name=GET_PLATFORM_STORAGE_REPORT,
+            description=(
+                "What fills the object store: bytes and objects per category (file:SOURCE, "
+                "tombstone:SOURCE, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
+                "unattributed prefixes and objects. No run_id: starts a report, answers its run_id; with run_id: "
+                "its state until done (kept one day). Reads only. Admins only."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "A started report."},
+                    "prefix": {"type": "string", "description": "Only the objects under it."},
+                },
                 "additionalProperties": False,
             },
         ),
@@ -853,6 +926,7 @@ def build_platform_admin_tools(
         GET_PLATFORM_AI_SETTINGS: _get,
         UPDATE_PLATFORM_AI_SETTINGS: _update,
         PURGE_PLATFORM_STORAGE: _purge,
+        GET_PLATFORM_STORAGE_REPORT: _storage_report,
         LIST_OAUTH_DEFAULTS: _list_oauth_defaults,
         UPSERT_OAUTH_DEFAULT: _upsert_oauth_default,
         DELETE_OAUTH_DEFAULT: _delete_oauth_default,

@@ -218,6 +218,9 @@ async def run_pass(
 
     at = now or datetime.now(UTC)
     gaps: dict[str, Gap] = {}
+    # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
+    measured: set[str] = set()
+    unmeasured: set[str] = set()
     scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
     for scenario in scenarios:
         if not scenario.get("id"):
@@ -225,6 +228,9 @@ async def run_pass(
         health = await reader.evidence_health(str(scenario["id"]), max_age_days)
         for gap in gaps_of(scenario, health):
             gaps.setdefault(gap.dedupe_key, gap)
+        seen, never = measured_assets(health)
+        measured |= seen
+        unmeasured |= never
 
     from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
@@ -281,7 +287,37 @@ async def run_pass(
         if checkpoint is not None and batch >= COMMIT_BATCH:
             await checkpoint(pending)
             pending, batch = ctem_case_loop.PendingEvents(), 0
+    # #3202: an asset measured for the first time leaves its first-measurement case; the last one resolves it.
+    first = await ctem_case_loop.close_first_measured(
+        db,
+        organization_id=organization_id,
+        measured_asset_ids=measured - unmeasured,
+        provider=PROVIDER,
+        events=pending,
+        now=at,
+    )
+    if first:
+        counts["first_measured"] = first
     return {"counts": counts, "by_state": by_state, "pending": pending}
+
+
+def measured_assets(health: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """``(measured, never_measured)``: the supporting asset ids of one evidence health answer (pure, #3202).
+
+    Measured: a state other than ``never_measured`` (OpenCRQ booked a measurement, current or
+    not). Only ids are read, never a name, so a marked row closes a member without being named.
+    """
+    measured: set[str] = set()
+    never: set[str] = set()
+    for asset in health.get("assets") or ():
+        if not isinstance(asset, dict):
+            continue
+        asset_id = str(asset.get("supportingAssetId") or "")
+        state = str(asset.get("state") or "")
+        if not asset_id or not state:
+            continue
+        (never if state == "never_measured" else measured).add(asset_id)
+    return measured, never
 
 
 # ── the OpenCRQ reader ──────────────────────────────────────────────────

@@ -226,6 +226,19 @@ def _requested_logins(data: dict[str, Any]) -> list[str]:
     return logins
 
 
+def _line_comment(path: str, line: int, body: str, side: str = "RIGHT", start_line: int = 0) -> dict[str, Any]:
+    """A review comment on a line (or, with start_line, a range) of a PR diff, as GitHub takes it."""
+    comment: dict[str, Any] = {
+        "path": path,
+        "line": line,
+        "body": body,
+        "side": side if side in ("LEFT", "RIGHT") else "RIGHT",
+    }
+    if start_line:
+        comment["start_line"] = start_line
+    return comment
+
+
 #: Pages of 100 review threads a PR read counts before it says the count is partial.
 _THREADS_MAX_PAGES = 5
 
@@ -1202,16 +1215,36 @@ def register(
         pr_number: int,
         event: str,
         body: str = "",
+        comments: list[dict[str, Any]] | None = None,
         attachment_file_ids: list[str] | None = None,
         file_context: FileContext | None = None,
     ) -> str:
-        """Submit a PR review: APPROVE, REQUEST_CHANGES, or COMMENT, with files of the run attached."""
+        """Submit a PR review: APPROVE, REQUEST_CHANGES, or COMMENT, with its line comments and
+        files of the run attached."""
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
         event_upper = event.upper()
         if event_upper not in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
             return f"Invalid event: {event}. Must be 'APPROVE', 'REQUEST_CHANGES', or 'COMMENT'."
+        line_comments = []
+        for index, comment in enumerate(comments or []):
+            if not (
+                isinstance(comment, dict)
+                and isinstance(comment.get("path"), str)
+                and isinstance(comment.get("line"), int)
+                and isinstance(comment.get("body"), str)
+            ):
+                return f"Error: comments[{index}] needs a path, a line number and a body; nothing was posted."
+            line_comments.append(
+                _line_comment(
+                    comment["path"],
+                    comment["line"],
+                    comment["body"],
+                    comment.get("side", "RIGHT"),
+                    comment.get("start_line", 0),
+                )
+            )
         async with egress_client(timeout=60 if attachment_file_ids else 30) as client:
             lines, aerr = await attachments.attach_files(
                 client, headers, repo, pr_number, attachment_file_ids, file_context
@@ -1222,6 +1255,8 @@ def register(
             payload: dict[str, Any] = {"event": event_upper}
             if body:
                 payload["body"] = body
+            if line_comments:
+                payload["comments"] = line_comments
             resp, err = await _common.safe_request(
                 client,
                 "post",
@@ -1235,7 +1270,8 @@ def register(
                 return err
             review = resp.json()
             await mark_self_action(repo, pr_number)
-            return f"Review submitted ({event_upper}): {review.get('html_url', '')}"
+            with_comments = f" with {len(line_comments)} line comment(s)" if line_comments else ""
+            return f"Review submitted ({event_upper}){with_comments}: {review.get('html_url', '')}"
 
     async def create_github_pr_review_comment(
         repo: str,
@@ -1267,15 +1303,7 @@ def register(
                 head_sha = ((pr_resp.json() or {}).get("head") or {}).get("sha", "")
                 if not head_sha:
                     return f"Could not resolve the head commit SHA for PR #{pr_number}."
-            payload: dict[str, Any] = {
-                "body": body,
-                "commit_id": head_sha,
-                "path": path,
-                "line": line,
-                "side": side if side in ("LEFT", "RIGHT") else "RIGHT",
-            }
-            if start_line:
-                payload["start_line"] = start_line
+            payload = {"commit_id": head_sha, **_line_comment(path, line, body, side, start_line)}
             resp, err = await _common.safe_request(
                 client,
                 "post",
@@ -2192,7 +2220,10 @@ def register(
         ),
         ToolDefinition(
             name="create_github_pr_review",
-            description="Submit a PR review: APPROVE, REQUEST_CHANGES, or COMMENT with optional body.",
+            description=(
+                "Submit a PR review: APPROVE, REQUEST_CHANGES, or COMMENT with optional body and line comments, "
+                "all posted together."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2200,6 +2231,21 @@ def register(
                     "pr_number": {"type": "integer", "description": "Pull request number"},
                     "event": {"type": "string", "enum": ["APPROVE", "REQUEST_CHANGES", "COMMENT"], "description": "Review action"},
                     "body": {"type": "string", "description": "Review comment (required for REQUEST_CHANGES)", "default": ""},
+                    "comments": {
+                        "type": "array",
+                        "description": "Line comments of the review, each on a line shown in the PR diff",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string", "description": "File path the comment applies to"},
+                                "line": {"type": "integer", "description": "Line number in the file"},
+                                "body": {"type": "string", "description": "Comment text (Markdown)"},
+                                "side": {"type": "string", "enum": ["LEFT", "RIGHT"], "default": "RIGHT"},
+                                "start_line": {"type": "integer", "description": "Start line for a multi-line comment (optional)"},
+                            },
+                            "required": ["path", "line", "body"],
+                        },
+                    },
                     "attachment_file_ids": attachments.SCHEMA,
                 },
                 "required": ["repo", "pr_number", "event"],

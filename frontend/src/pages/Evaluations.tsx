@@ -16,7 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  FlaskConical, Bot, Cpu, Database, Plus, Play, Copy, ChevronDown, Check, Upload, Search, Star, Tag,
+  FlaskConical, Bot, Cpu, Database, GraduationCap, Plus, Play, Copy, ChevronDown, Check, Upload, Search, Star, Tag,
 } from "lucide-react";
 import { Spinner } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
@@ -809,6 +809,9 @@ export default function Evaluations() {
           </Button>
           <Button variant="outline" className="gap-1.5" onClick={() => navigate("/evaluations/datasets")}>
             <Database className="h-4 w-4" /> {t_i18n("Datasets")}
+          </Button>
+          <Button variant="outline" className="gap-1.5" onClick={() => navigate("/evaluations/training")}>
+            <GraduationCap className="h-4 w-4" /> {t_i18n("Training")}
           </Button>
           <Button className="gap-1.5" onClick={() => navigate("/evaluations/new")}>
             <Plus className="h-4 w-4" /> {t_i18n("New Evaluation")}

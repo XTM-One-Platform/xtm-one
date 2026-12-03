@@ -98,7 +98,9 @@ class _Connection:
         table = statement.get_final_froms()[0].name
         self.asked.append(table)
         if table == "video_renders":
-            return SimpleNamespace(all=lambda: [(refs,) for refs in self.drawn])
+            # ``(id, quality, created_at, keep, asset_refs)``: one quality each, so each is its newest ready render.
+            rows = [(uuid.uuid4(), f"q{n}", None, False, refs) for n, refs in enumerate(self.drawn)]
+            return SimpleNamespace(all=lambda: rows)
         wanted = {str(value) for param in statement.compile().params.values() if isinstance(param, list) for value in param}
         rows = [
             (refs, None if refs is not None else params)
@@ -130,6 +132,29 @@ def test_a_videos_index_follows_its_shots_and_what_its_ready_renders_drew():
     fresh = _Connection(drawn=[], shots={})
     retention.media_index(fresh, spec, None)
     assert fresh.asked == ["video_clips"]
+
+
+def test_only_the_renders_a_video_plays_or_keeps_pin_what_they_drew():
+    """A superseded ready render keeps its MP4, not its sources: they expire like any medium no video names."""
+    from datetime import UTC, datetime, timedelta
+
+    old, newer, kept, current, preview_quality = (uuid.uuid4() for _ in range(5))
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    rows = [
+        # Two final renders: the older one is superseded.
+        (old, "final", start, False, ["take:old"]),
+        (newer, "final", start + timedelta(hours=1), False, ["take:newer"]),
+        # A superseded draft a manager kept.
+        (kept, "draft", start, True, ["take:kept"]),
+        # An older draft the manager made the one the video plays.
+        (current, "draft", start - timedelta(days=1), False, ["take:current"]),
+        (preview_quality, "draft", start + timedelta(hours=2), False, None),
+    ]
+    pinned = retention.pinning_renders(rows, current)
+    assert sorted(key for refs in pinned for key in refs) == ["take:current", "take:kept", "take:newer"]
+    # With no current render, the newest of each quality and the kept one.
+    assert sorted(key for refs in retention.pinning_renders(rows) for key in refs) == ["take:kept", "take:newer"]
+    assert retention.pinning_renders([]) == []
 
 
 def test_a_loop_of_shots_ends():

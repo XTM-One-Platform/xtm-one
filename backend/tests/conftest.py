@@ -355,6 +355,14 @@ def _ctem_exclusions_read_fresh() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _gateway_rejections_forgotten() -> None:
+    """A gateway 401 in one test never holds off another test's listing (#3555)."""
+    from app.llm.gateway_provider import forget_listing_rejections
+
+    forget_listing_rejections()
+
+
+@pytest.fixture(autouse=True)
 def _agents_in_no_fleet(monkeypatch):
     """Keep the coordination scope's fleet read out of the unit suite.
 
@@ -843,6 +851,28 @@ def _reset_attachment_cache():
 
 
 @pytest.fixture(autouse=True)
+def _forget_ctem_read_memos():
+    """Empty the per-worker memos of the CTEM reads around every test (#3164).
+
+    ``ctem_case_routing`` keeps the catch-up backlog order and ``ctem_metrics`` the
+    posture inputs stamp for a few seconds per worker; a test's fake database
+    would otherwise answer the next test's read.
+    """
+
+    def forget() -> None:
+        routing = sys.modules.get("app.services.ctem_case_routing")
+        if routing is not None:
+            routing._backlog_memo.clear()
+        metrics = sys.modules.get("app.api.v1.ctem_metrics")
+        if metrics is not None:
+            metrics._profile_stamp_memo.clear()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the inventory read behind an OpenAEV asset-group id out of the unit suite (#2714).
 
@@ -1071,3 +1101,12 @@ def evaluation_enabled(monkeypatch):
 
     monkeypatch.setattr(settings, "enabled_features", "EVALUATION")
     monkeypatch.setattr(settings, "platform_mode", "dev")
+
+
+@pytest.fixture
+def code_interpreter_enabled(monkeypatch):
+    """The code interpreter on, which the default test settings turn off: the tools
+    that run code in its sandbox (the GitHub dataset conversion) are offered only then."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_code_interpreter", False)

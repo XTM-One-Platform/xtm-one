@@ -16,7 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /**
  * Evaluations: offered only while evaluation is on, never in XTM One mode.
  */
-import { Database, FlaskConical, Plus } from "lucide-react";
+import { Database, FlaskConical, GraduationCap, Plus } from "lucide-react";
 import { defineCommands } from "@/lib/commands/types";
 
 export default defineCommands([
@@ -43,5 +43,13 @@ export default defineCommands([
     icon: FlaskConical,
     when: ["isAdmin", "evaluation"],
     navigate: "/evaluations",
+  },
+  {
+    id: "evaluations.training",
+    category: "Evaluations",
+    title: "Fine-tune a model",
+    icon: GraduationCap,
+    when: ["isAdmin", "evaluation"],
+    navigate: "/evaluations/training",
   },
 ]);

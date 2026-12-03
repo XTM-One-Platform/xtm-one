@@ -68,6 +68,8 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
                 "app.services.sub_agent._mark_task_cancelled",
                 # Its child run ended cancelled with the task (#2721), same path.
                 "app.services.sub_agent._cancel_child_run",
+                # The partial work a started task keeps at that cancel (#3568), same path.
+                "app.services.sub_agent._keep_partial_work",
             }
         ),
         "the refused cancel ('Task is already terminal'): request_cancel returns "

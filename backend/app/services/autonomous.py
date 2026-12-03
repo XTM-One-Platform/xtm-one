@@ -1447,7 +1447,9 @@ async def _cleanup_video_media(db: AsyncSession) -> dict:
     stopped, media no video used ``video_studio_unused_media_retention_days``
     after it was made. The rows stay, marked expired, so the person records or
     generates them again. A failed or cancelled one no video uses is deleted,
-    row included. Returns ``{"purged": P, "expired": N, "in_use": M}``.
+    row included, and so is a ready recording no video places after
+    ``video_studio_unplaced_recording_hours``. Returns
+    ``{"purged": P, "unplaced": U, "expired": N, "in_use": M}``.
     """
     from app.services.video_studio import retention
 
@@ -1602,14 +1604,17 @@ async def _cleanup_stored_video_work() -> int:
     with what they were drawn from: the backstop for what neither
     cleared. Returns how many objects were deleted.
     """
-    from app.services.video_studio import figure_cache, render_cache, render_ranges, render_segments
+    from app.services.video_studio import figure_cache, render_ranges, render_segments
 
-    return (
-        await figure_cache.sweep_store()
-        + await render_segments.sweep()
-        + await render_ranges.sweep()
-        + await render_cache.sweep()
-    )
+    # The render cache goes with its own retention setting (``_cleanup_video_caches``, #3437).
+    return await figure_cache.sweep_store() + await render_segments.sweep() + await render_ranges.sweep()
+
+
+async def _cleanup_video_caches(db: AsyncSession) -> dict[str, int]:
+    """Apply the retention of the render cache, the voice cache and take keyframes (#3437); removed per category."""
+    from app.services.video_studio import cache_retention
+
+    return await cache_retention.sweep(db)
 
 
 async def _cleanup_orphan_annotations(db: AsyncSession) -> int:
@@ -2664,6 +2669,27 @@ async def _run_autonomous_tick_inner() -> int:
                     exc_info=True,
                 )
 
+            # Fine-tuning (#3428): install the expected trainer on runners
+            # that are behind and idle, and fail the jobs their runner stopped
+            # reporting on (or never started). Own sessions inside each.
+            from app.services.evaluation.availability import evaluation_enabled
+
+            if evaluation_enabled():
+                try:
+                    from app.services.evaluation.training.component import auto_update_sweep
+                    from app.services.evaluation.training.jobs import stale_job_sweep
+
+                    updates = await auto_update_sweep()
+                    if updates:
+                        logger.info("Sent the trainer update to %d runner(s)", updates)
+                    failed = await stale_job_sweep()
+                    if failed:
+                        logger.info("Failed %d training job(s) their runner stopped reporting on", failed)
+                except Exception as e:
+                    logger.error(
+                        "Training sweep error: %s", format_exception_message(e), exc_info=True
+                    )
+
         _tick_clock.mark("5c")
         # --- 5c. Recover stale/orphaned assignment runs ---
         # Safety net for assignment runs the orchestration engine can't recover
@@ -2925,6 +2951,10 @@ async def _run_autonomous_tick_inner() -> int:
                     )
                 if swept_media["purged"]:
                     logger.info("Video Studio retention: deleted %d failed recordings and AI shots", swept_media["purged"])
+                if swept_media.get("unplaced"):
+                    logger.info(
+                        "Video Studio retention: deleted %d recordings no video places", swept_media["unplaced"]
+                    )
             except Exception as e:
                 logger.error("Video Studio retention error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
@@ -2962,6 +2992,13 @@ async def _run_autonomous_tick_inner() -> int:
                 await db.rollback()
             await _run_retention_pass(db)
             try:
+                swept_caches = await _cleanup_video_caches(db)
+                if any(swept_caches.values()):
+                    logger.info("Video Studio cache retention: %s", swept_caches)
+            except Exception as e:
+                logger.error("Video Studio cache retention error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            try:
                 swept_work = await _cleanup_stored_video_work()
                 if swept_work:
                     logger.info(
@@ -2995,6 +3032,19 @@ async def _run_autonomous_tick_inner() -> int:
             if _drain_claim is not None:
                 await _run_retention_pass(db)
                 await wall_clock_schedule.complete(_drain_claim)
+
+        _tick_clock.mark("6i")
+        # --- 6i. Video Studio throwaways past their expiry (every 5 minutes, #3409) ---
+        _temporary_claim = await wall_clock_schedule.claim(wall_clock_schedule.TEMPORARY_SWEEP)
+        if _temporary_claim is not None:
+            try:
+                from app.services.video_studio import temporary as video_temporary
+
+                await video_temporary.sweep(db)
+            except Exception as e:
+                logger.error("Video Studio temporary sweep error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            await wall_clock_schedule.complete(_temporary_claim)
 
         _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---

@@ -11,15 +11,25 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 
-from app.api.v1.evaluations import compare_evaluations_route, get_bundle_review, get_bundle_reviews
+from app.api.v1.evaluations import (
+    compare_evaluations_route,
+    get_bundle_review,
+    get_bundle_reviews,
+    get_result_metrics,
+    get_run,
+    get_run_metrics_aggregate,
+)
 from app.api.v1.schemas.evaluation import BundleReviewResponse, BundleReviewsRequest, EvaluationComparisonResponse
+from app.core.config import settings as app_settings
 from app.models.agent import Agent
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
 from app.services.evaluation.bundle_review import EXPECTED, build_review
+from app.services.evaluation.cost_visibility import served_execution_details, served_value
 from app.services.evaluation.metric_package import canonical_stix_bundle, reference_key
 from tests.evaluation_database import _admin, _make_db, _stub_audit_and_groups  # noqa: F401
 
@@ -365,6 +375,52 @@ async def test_a_runs_cells_carry_counts_unreadable_answers_and_judge_scores():
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_an_answer_the_platforms_refusals_left_out_is_shown_for_information_only():
+    """A platform error whose answer still came (``REFUSED_CALLS_KEY``) counts in no
+    figure: its cell's counted fields stay empty and its scores come under ``for_info``.
+    A platform error without an answer has none."""
+    from app.services.evaluation.framing import REFUSED_CALLS_KEY
+
+    refused = {"causes": {"provider_auth_rejected": 34}, "model_calls": 48}
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            admin = await _admin(session)
+            a, agent, entries = await _evaluation(session, "A", "CLASSIFICATION", ['["x"]', '["y"]'], "Harvester")
+            run = EvaluationRun(evaluation_id=a.id, agent_id=agent.id, model_id="m1", trigger_reason="manual",
+                                status="completed", created_at=NOW)
+            session.add(run)
+            await session.flush()
+            details = [
+                {"metric_results": {MICRO: _scored(50.0, tp=1, fp=1, fn=1, numerator=2, denominator=4)},
+                 REFUSED_CALLS_KEY: refused},
+                {"metric_results": {}},
+            ]
+            for entry, detail in zip(entries, details, strict=True):
+                result = EvaluationResult(run_id=run.id, entry_id=entry.id, agent_output="x", score=40.0,
+                                          execution_details=detail, execution_anomaly_kind="platform_error")
+                session.add(result)
+                await session.flush()
+                if REFUSED_CALLS_KEY in detail:
+                    session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=MICRO, value=50.0, numerator=2, denominator=4))
+            await session.commit()
+            served = EvaluationComparisonResponse.model_validate(await compare_evaluations_route(ids=str(a.id), user=admin, db=session))
+    finally:
+        await cleanup()
+
+    answered, failed = sorted(served.cells, key=lambda c: c.for_info is None)
+    assert not answered.counted and answered.anomaly == "platform_error"
+    assert (answered.metrics, answered.counts, answered.judge_score) == ({}, {}, None)
+    assert answered.for_info is not None
+    assert answered.for_info.metrics == {MICRO: [2.0, 4.0]}
+    assert answered.for_info.counts == {MICRO: [1.0, 1.0, 1.0]}
+    assert answered.for_info.judge_score == 40.0
+    assert answered.for_info.cause == "provider_auth_rejected"
+    assert failed.for_info is None and not failed.counted
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_a_runs_entries_are_reviewed_in_one_batch_without_their_text():
     actor, malware = _sdo("threat-actor", "Memento Labs"), _sdo("malware", "Dante")
     first, second = _bundle(actor, malware, _rel(actor, "uses", malware)), _bundle(actor)
@@ -405,3 +461,64 @@ async def test_a_runs_entries_are_reviewed_in_one_batch_without_their_text():
     assert (with_text.entry.position, with_text.entry.entry_count, with_text.entry.dataset_name) == (0, 2, "A data")
     assert with_text.entry.key and served[0].entry.key == with_text.entry.key
     assert with_text.metric_suite_version and with_text.answers[0].metric_suite_version is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown", [True, False], ids=["cost_data_shown", "cost_data_hidden"])
+async def test_every_evaluation_page_read_follows_the_cost_data_setting(monkeypatch, shown):
+    """Comparison, bundle review, run detail and both metric reads: a hidden cost is served
+    empty, never 0, the other figures unchanged and nothing stored rewritten."""
+    cost = "performance.cost.llm"
+    stored = {"metric_results": {cost: _scored(0.25, prices={"input": "0.000003"}), "stix.entity_prf": _scored(66.7)}}
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            admin = await _admin(session)
+            a, agent, entries = await _evaluation(session, "A", "STIX_BUNDLE", [_bundle(_sdo("malware", "Dante"))], "Grounded")
+            run = await _run(session, a, agent, "m1", entries, [(1, 2)], cost=0.25)
+            result = (await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))).scalar_one()
+            result.execution_details = stored
+            await session.commit()
+            run_id, result_id = str(run.id), str(result.id)
+
+            compared = await compare_evaluations_route(ids=str(a.id), user=admin, db=session)
+            review = await get_bundle_review(result_ids=result_id, user=admin, db=session)
+            detail = await get_run(run_id, user=admin, db=session)
+            per_result = await get_result_metrics(run_id, result_id, user=admin, db=session)
+            aggregate = await get_run_metrics_aggregate(run_id, user=admin, db=session)
+            await session.refresh(result)
+            kept = await session.scalar(select(EvaluationMetric.value).where(EvaluationMetric.key == cost))
+    finally:
+        await cleanup()
+
+    amount = 0.25 if shown else None
+    assert [c["cost"] for c in compared["cells"]] == [amount]
+    assert [c["seconds"] for c in compared["cells"]] == [30.0]
+    assert [answer["cost"] for answer in review["answers"]] == [amount]
+    outcomes = detail["results"][0]["execution_details"]["metric_results"]
+    assert outcomes["stix.entity_prf"] == stored["metric_results"]["stix.entity_prf"]
+    assert outcomes[cost] == (stored["metric_results"][cost] if shown else {"status": "scored", "value": None, "detail": None})
+    assert {r["key"]: r["value"] for r in per_result} == {cost: amount, MICRO: 50.0}
+    stats = {a["key"]: a for a in aggregate["aggregates"]}
+    assert [stats[cost][name] for name in ("mean", "p50", "p95", "min", "max", "count")] == [amount] * 5 + [1]
+    assert stats[MICRO]["mean"] == 50.0
+    assert kept == 0.25 and result.execution_details == stored
+
+
+@pytest.mark.parametrize(
+    ("key", "hidden"),
+    [("performance.cost.llm", True), ("cost_usd", True), ("performance.latency.wall_clock", False), (MICRO, False)],
+)
+def test_only_cost_amounts_follow_the_cost_data_setting(monkeypatch, key, hidden):
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", False)
+    assert served_value(key, 1.5) == (None if hidden else 1.5)
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["cost_data_shown", "cost_data_hidden"])
+def test_a_legacy_top_level_cost_follows_the_cost_data_setting(monkeypatch, shown):
+    monkeypatch.setattr(app_settings, "observability_cost_data_enabled", shown)
+    details = {"cost_usd": 0.4, "agent_duration_ms": 1200}
+    assert served_execution_details(details) == {"cost_usd": 0.4 if shown else None, "agent_duration_ms": 1200}
+    assert details["cost_usd"] == 0.4

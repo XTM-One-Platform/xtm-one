@@ -132,6 +132,7 @@ _SETTINGS = {
     "reuse_default": "off",
     "overall_quality_metrics": ["json.field_accuracy"],
     "overall_performance_metrics": [],
+    "activity_columns": ["json.field_accuracy", "quality"],
     # Persona only: the mode above is llm_only. Stored as the API stores it.
     "placebo_config": {
         "targets": [{"kind": "persona", "skill_id": None}],
@@ -711,6 +712,7 @@ _OTHER_SETTINGS = {
     "reuse_default": "on",
     "overall_quality_metrics": ["prose.token_prf"],
     "overall_performance_metrics": ["performance.latency.wall_clock"],
+    "activity_columns": ["prose.token_prf", "judge"],
     "placebo_config": {
         "targets": [{"kind": "skills", "skill_id": None}],
         "include_no_target": True,
@@ -768,5 +770,56 @@ async def test_null_keeps_the_family_and_the_judge_choice():
             _evaluation, settings, _links = await _settings_of(s, evaluation_id)
 
         assert (settings["family"], settings["scorer_selection"]) == ("STRUCTURED_JSON", [])
+    finally:
+        await cleanup()
+
+
+# ── The Activity tab's columns ───────────────────────────────────────────────
+
+
+def test_the_activity_columns_keep_each_key_once_and_refuse_a_blank_or_too_many():
+    from pydantic import ValidationError
+
+    from app.api.v1.schemas.evaluation import MAX_ACTIVITY_COLUMNS
+
+    body = UpdateEvaluationRequest(activity_columns=["judge", "stix.entity_prf", "judge"])
+    assert body.activity_columns == ["judge", "stix.entity_prf"]
+    # `null` is sent, not omitted: the family's defaults come back.
+    assert "activity_columns" in UpdateEvaluationRequest(activity_columns=None).model_fields_set
+    for refused in ([""], ["x" * 129], [f"metric.{i}" for i in range(MAX_ACTIVITY_COLUMNS + 1)]):
+        with pytest.raises(ValidationError):
+            UpdateEvaluationRequest(activity_columns=refused)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_stub_audit_and_groups")
+@pytest.mark.parametrize(
+    ("update", "expected"),
+    [
+        pytest.param({"description": "Renamed"}, ["json.field_accuracy", "quality"], id="family_kept"),
+        pytest.param({"family": "STRUCTURED_JSON"}, ["json.field_accuracy", "quality"], id="same_family_sent"),
+        pytest.param({"family": "PROSE"}, None, id="family_changed"),
+        pytest.param({"family": "PROSE", "activity_columns": ["judge"]}, ["judge"], id="family_changed_with_a_pick"),
+        pytest.param({"activity_columns": None}, None, id="cleared"),
+    ],
+)
+async def test_a_family_change_brings_back_the_new_family_s_columns(update, expected):
+    """A pick names the old family's metrics: a new family shows its own defaults."""
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, evaluation_id, agents = await _evaluation_with_every_setting(s)
+            await evaluations_api.update_evaluation(
+                evaluation_id=str(evaluation_id),
+                # The extractor is an object, which PROSE does not take.
+                body=UpdateEvaluationRequest(**update, agent_extractors={str(agents[0].id): None}),
+                user=admin,
+                db=s,
+                _ai_gate=None,
+            )
+            _evaluation, settings, _links = await _settings_of(s, evaluation_id)
+
+        assert settings["activity_columns"] == expected
     finally:
         await cleanup()

@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -3091,11 +3092,10 @@ async def build_xtm_mcp_snippet(
     except UnknownSnippetClientError as err:  # pragma: no cover - guarded above
         raise HTTPException(status_code=422, detail=str(err)) from err
 
-    # Commit before answering: a client configured with the key just minted
-    # authenticates right away, and the get_db teardown only commits after the
-    # response is sent.
-    await db.commit()
-    return XtmMCPSnippetResponse(
+    # Built before the commit, like the package route's response: a failure
+    # building it must roll the minted key back. The name travels in a JSON
+    # body, which carries any character, so it needs no encoding here.
+    response = XtmMCPSnippetResponse(
         client=client.key,
         display=client.display,
         path=client.path,
@@ -3103,6 +3103,11 @@ async def build_xtm_mcp_snippet(
         content=content,
         api_key_created=key_name or None,
     )
+    # Commit before answering: a client configured with the key just minted
+    # authenticates right away, and the get_db teardown only commits after the
+    # response is sent.
+    await db.commit()
+    return response
 
 
 @router.post("/mcp-servers/xtm/package")
@@ -3127,8 +3132,8 @@ async def download_xtm_mcp_package(
     install asks nothing. It is a POST for that reason: the download is not
     idempotent when it creates a credential, and a GET that mints keys would
     hand one out to every prefetch and every double-click. The new key's name
-    is echoed in ``X-Api-Key-Created`` so the UI can tell the user what was
-    created without opening the archive.
+    is echoed, percent-encoded, in ``X-Api-Key-Created`` so the UI can tell
+    the user what was created without opening the archive.
     """
     from app.api.v1.mcp_platform import _build_platform_tools
     from app.api.v1.mcp_xtm import _build_xtm_tools
@@ -3227,17 +3232,24 @@ async def download_xtm_mcp_package(
 
     headers = {"Content-Disposition": build_content_disposition(filename)}
     if key_name:
-        headers["X-Api-Key-Created"] = key_name
+        # Percent-encoded: header values are latin-1, and the name is not (the
+        # target label is joined with an em dash), so the raw name made every
+        # platform-target download a 500. The UI decodes it.
+        headers["X-Api-Key-Created"] = quote(key_name, safe=" ()")
         headers["Access-Control-Expose-Headers"] = "X-Api-Key-Created"
 
-    # Commit before answering: the package installs with the key just minted,
-    # and the get_db teardown only commits after the response is sent.
-    await db.commit()
-    return StarletteResponse(
+    # Built BEFORE the commit: anything that fails while building it (a header
+    # that cannot be encoded) must roll the key back, not leave a live
+    # credential nobody received.
+    response = StarletteResponse(
         content=payload,
         media_type="application/zip",
         headers=headers,
     )
+    # Commit before answering: the package installs with the key just minted,
+    # and the get_db teardown only commits after the response is sent.
+    await db.commit()
+    return response
 
 
 class PurgeSummary(BaseModel):

@@ -103,6 +103,10 @@ How you work:
    an earlier briefing reported from that source is written "not re-checked",
    never omitted.
 
+Name things as a person does (case title, decision question, scenario or report
+name, host), never by an internal id such as a UUID or a short hash; CVE ids,
+advisory references, technique ids, ticket keys, hosts and IPs stay.
+
 Write for a CISO: crisp, specific, prioritized, and actionable. Severity reflects
 business risk, not raw counts. "recommended_focus" is the single most important
 action for the coming week. Output ONLY a JSON object matching your configured
@@ -169,6 +173,10 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
         },
         "key_findings": {
             "type": "array",
+            "description": (
+                "Every text names objects by their human name (case title, decision question, "
+                "scenario name), never by an internal id or short hash."
+            ),
             "items": {
                 "type": "object",
                 "properties": {
@@ -202,9 +210,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "url": {
                                 "type": "string",
                                 "description": (
-                                    "Deep link to that exact entity: an OpenCTI / OpenAEV entity "
-                                    "on its product's base URL + the entity id; a CTEM case is "
-                                    "the `url` the case tool returned, copied as is."
+                                    "Deep link to that exact entity: the `link` or `url` a tool "
+                                    "returned for it in this run, copied as is (OpenCTI / OpenAEV "
+                                    "entity or CTEM case). Omit it for an entity no tool returned a link for."
                                 ),
                             },
                         },
@@ -273,9 +281,10 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "return. Ground every statement in concrete, named findings (specific "
     "actors, narratives, CVEs, brands, channels) - never generic statements. "
     "When a finding cites a specific OpenCTI/OpenAEV entity, set its OPTIONAL "
-    "`source_ref` to that entity's name + a deep link from that product's base URL "
-    "in your context and the entity id (for OpenCTI the universal "
-    "`/dashboard/id/ID` resolver is always valid); omit `source_ref` when there "
+    "`source_ref` to that entity's name + the `link` or `url` a tool returned "
+    "for that entity in this run, copied verbatim (never built from a base URL "
+    "and an id, never with an id from memory or a shortened id); omit the url "
+    "for an entity you did not read, and omit `source_ref` when there "
     "is no single linkable source. Prefer aggregation / distribution and count "
     "tools over enumerating raw objects.\n\n"
     "Read the CTEM cases too: `list_ctem_cases` (open ones, highest priority "
@@ -311,6 +320,16 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "`summary` with one clause naming what could not be read. A finding an "
     "earlier briefing reported from an unread source is written 'not "
     "re-checked', never omitted.\n\n"
+    "NAMES, NEVER INTERNAL IDS: every text field (headline, summary, finding "
+    "title, detail and recommendation, cross_product_insight, next step action "
+    "and rationale, recommended_focus) names things the way a person does: the "
+    "case title, the decision's question, the scenario, simulation, report or PIR "
+    "name, the host. Never write a UUID, a short hash or any hexadecimal id, alone "
+    "or after a noun ('case 96ba1fe7', 'decision 79537392', 'sim 3f864b83'). With "
+    "no name, describe the object in words ('the duplicate Chisel scenario'). "
+    "Public identifiers stay: CVE ids, advisory references, ATT&CK technique ids, "
+    "ticket keys, hostnames, IP addresses, ports, versions. The link goes in "
+    "`source_ref`, never an id in the prose.\n\n"
     "Set `vertical` to the active CTEM vertical you framed the briefing for, and "
     "`coverage.opencti` / `coverage.openaev` to reflect which products actually "
     "returned data for this user. A product with an entry in `coverage.unread` "
@@ -876,6 +895,8 @@ BUILTIN_AGENTS: list[dict] = [
         ),
         "icon": "FileCode",
         "output_format": "json",
+        # Only reached by delegation: the Threat Hunt Creator passes its own schema (#3365).
+        "accept_caller_output_format": True,
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti"],
@@ -4590,6 +4611,25 @@ BUILTIN_SKILLS: list[dict] = [
         "tags": ["builtin", "fleet", "operations"],
         "platform_targets": ["global"],
         "bind_to_agent_slugs": [*DEFAULT_ASSISTANT_SLUGS],
+        "bind_to_general_assistant": True,
+    },
+    {
+        # The GitHub dataset import (#3420): how an administrator's assistant reads a
+        # repository, explains its mapping and license, converts it and imports it.
+        "slug": "dataset-import-from-github",
+        "name": "Import a dataset from GitHub",
+        "description": (
+            "How to turn a GitHub repository of annotated data into an evaluation "
+            "dataset: read it at one commit, explain what it holds, the family it fits, "
+            "its transformations and license, write the conversion script, preview it "
+            "until the import accepts it, and import once the user agrees."
+        ),
+        "compatibility": "evaluation (inspect_github_repository, preview_github_dataset_conversion)",
+        "content": "dataset-import-from-github",
+        "tags": ["builtin", "evaluation", "datasets", "import"],
+        "platform_targets": ["global"],
+        # The CTEM Assistant answers for the General Assistant in XTM One mode.
+        "bind_to_agent_slugs": ["ctem-assistant"],
         "bind_to_general_assistant": True,
     },
     {

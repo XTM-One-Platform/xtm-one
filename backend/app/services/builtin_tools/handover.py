@@ -198,7 +198,10 @@ def _schema_violation_line(result: Mapping[str, object]) -> str:
         return ""
     from app.services.structured_output import schema_violation_note
 
-    return f"  {schema_violation_note([str(e) for e in errors])}\n"
+    stop_reason = result.get("stop_reason")
+    return (
+        f"  {schema_violation_note([str(e) for e in errors], stop_reason if isinstance(stop_reason, str) else None)}\n"
+    )
 
 
 def build_sub_agent_tools(
@@ -752,6 +755,18 @@ def build_sub_agent_tools(
                     f"{tid[:12]}: incomplete: {result['stop_detail']} ({len(text):,} chars){run_note}\n"
                     f"  Preview: {preview}..."
                 )
+            elif result["status"] == "cancelled" and result.get("partial"):
+                # Cancelled while it ran (#3568): what it had done is kept.
+                text = result["result"] or ""
+                file_ids = _result_file_ids(result)
+                files_note = f", {len(file_ids)} file(s) produced" if file_ids else ""
+                calls = int(result.get("completed_calls") or 0)
+                parts.append(
+                    f"{tid[:12]}: cancelled with partial output ({calls} call(s), {len(text):,} chars{files_note}){run_note}\n"
+                    f"  Reason: {str(result.get('error') or '')[:200]}\n"
+                    f"  Preview: {text[:300].replace(chr(10), ' ')}..."
+                )
+                finished_file_ids.extend(file_ids)
             elif result["status"] != "completed":
                 parts.append(f"{tid[:12]}: still {result['status']}")
             else:
@@ -798,6 +813,16 @@ def build_sub_agent_tools(
             # a partial export is still the parent's to check.
             text = f"Task failed: {result.get('error') or 'no error recorded'}{run_note}"
             return await _with_result_files(text, _result_file_ids(result))
+        if result["status"] == "cancelled" and result.get("partial"):
+            # Cancelled while it ran (#3568): the work it had done, under the reason.
+            stored = result["result"] or ""
+            head = (
+                f"Task cancelled with partial output ({int(result.get('completed_calls') or 0)} call(s) completed): "
+                f"{result.get('error') or 'cancelled'}{run_note}"
+            )
+            window = answer_window(stored, offset, max_chars)
+            body = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+            return await _with_result_files(f"{head}\n\n{body}" if stored else head, _result_file_ids(result))
         stopped = result["status"] == "incomplete" and _stopped_unfinished(result)
         if result["status"] != "completed" and not stopped:
             return f"Task is still {result['status']}. Check back later."

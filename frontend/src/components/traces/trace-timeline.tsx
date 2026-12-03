@@ -19,7 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Scan } from "lucide-react";
 import { formatDuration } from "@/lib/trace-utils";
-import { formatShortDateTime } from "@/lib/utils";
+import { UserTime } from "@/components/ui/user-time";
 import type { LLMSpan } from "@/types";
 
 interface TraceTimelineProps {
@@ -64,7 +64,14 @@ export function TraceTimeline({ spans, selectedSpanId, onSelectSpan }: TraceTime
                 <span className="ml-auto content-compact text-default-secondary">{formatDuration(span.duration_ms)}</span>
               </div>
               <p className="mt-1 content-compact text-default-secondary">
-                {formatShortDateTime(span.started_at)}{span.ended_at ? ` → ${formatShortDateTime(span.ended_at)}` : ""}
+                {/* Inside the row's button: hover shows the UTC instant, the button stays the one tab stop. */}
+                <UserTime value={span.started_at} tabIndex={-1} />
+                {span.ended_at ? (
+                  <>
+                    {" → "}
+                    <UserTime value={span.ended_at} tabIndex={-1} />
+                  </>
+                ) : null}
               </p>
             </button>
           ))}

@@ -33,7 +33,8 @@ from __future__ import annotations
 import colorsys
 import re
 
-_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+# An alpha byte is kept as written (the brand deck's muted ink is #FBFBFB at 60%): CSS draws it, the rgb read skips it.
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
 _SHORT_HEX = re.compile(r"^#[0-9a-fA-F]{3}$")
 _FUNC = re.compile(r"^(rgb|rgba|hsl|hsla)\(\s*([^)]*)\)$", re.IGNORECASE)
 
@@ -136,6 +137,7 @@ def build_theme(
     text_color: str | None = None,
     has_logo: bool = False,
     has_mark: bool = False,
+    products: int = 0,
     motion: object = None,
 ) -> dict:
     from app.services.video_studio.motion_design import resolve_motion
@@ -178,6 +180,8 @@ def build_theme(
     theme["background_style"] = background_style
     theme["logo"] = bool(has_logo)
     theme["mark"] = bool(has_mark)
+    # The product logos a brand card lines up under its title, served as product/0 ... product/<n-1>.
+    theme["products"] = max(0, int(products))
     # How the brand moves: the tokens every choreography of the page reads.
     theme["motion"] = resolve_motion(motion)
     return theme

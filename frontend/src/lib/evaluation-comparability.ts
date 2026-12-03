@@ -55,8 +55,9 @@ interface ComparabilityRow {
 }
 
 /** The metrics a family's comparison leads with (switch, paired tiles), in this order;
- *  a family without an entry leads with every metric it serves. */
-const HEADLINE_METRICS: Record<string, string[]> = {
+ *  a family without an entry leads with every metric it serves. The Activity tab shows
+ *  them as its default columns (`evaluation-activity-columns.ts`). */
+export const HEADLINE_METRICS: Record<string, string[]> = {
   STIX_BUNDLE: ["stix.bundle_f1", "stix.entity_prf", "stix.relationship_prf"],
 };
 

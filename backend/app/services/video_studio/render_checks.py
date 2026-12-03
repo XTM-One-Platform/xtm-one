@@ -64,7 +64,9 @@ findings rather than failing on them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import itertools
 import json
 import logging
 from dataclasses import dataclass, field
@@ -86,7 +88,12 @@ VOICE_SEGMENT, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER, FROZEN = (
 #: A narration another voice said after the video's failed: the closest of its speech model, a failure
 #: like a narration that failed.
 VOICE_FALLBACK = "voice_fallback"
-AUDIO_KINDS = frozenset({VOICE_SEGMENT, VOICE_FALLBACK, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER})
+#: A silence the voice makes inside a sentence of its narration (``pause_check.KIND``, #3503): a failing audio
+#: finding like a stutter, so a render failed on it alone keeps it open for the next render.
+MID_SENTENCE_PAUSE = "mid_sentence_pause"
+AUDIO_KINDS = frozenset(
+    {VOICE_SEGMENT, VOICE_FALLBACK, TRANSCRIPT, PRONUNCIATION, REPEATED_SENTENCE, STUTTER, MID_SENTENCE_PAUSE}
+)
 #: The whole frame dimming for a moment outside any transition (``brightness_dip``): a warning held like a
 #: frozen picture - it refuses another render of the same quality until what dims it is changed or previewed again.
 BRIGHTNESS_DIP = "brightness_dip"
@@ -99,6 +106,9 @@ STATIC_FLICKER = "static_flicker"
 #: A recording's canvas left near empty for longer than a beat, the cursor alone moving (``near_empty``): a step
 #: that hid what it showed - a warning held like a frozen picture, its frame stored with it and a trim proposed.
 NEAR_EMPTY = "near_empty"
+#: A recording scene holding a still picture with no narration over it past ``pace.DEAD_AIR_SECONDS`` (#3390): read
+#: on the drawn preview's and the render's own plan, the narration as placed - the save's ``dead_air`` finding.
+DEAD_AIR = "dead_air"
 #: The warnings a render of the same quality is refused on (:func:`open_findings`), each a scene's preview clears.
 HELD_WARNINGS = frozenset({FROZEN, BRIGHTNESS_DIP, DOUBLE_IMAGE, NEAR_EMPTY})
 #: How loud the music plays (``music_level``): silent, too quiet, a long quiet stretch, lost under the voice.
@@ -222,6 +232,7 @@ KIND_FIXES = {
     DOUBLE_IMAGE: "preview the scene again; report the render with its frame if it still shows two pictures at once",
     STATIC_FLICKER: "record the take again on the current recorder, then preview the scene; report the render with its frame if it still flickers",
     NEAR_EMPTY: "trim the scene so it ends before the step that empties the canvas, or record that step again",
+    DEAD_AIR: "trim it (trim_start, trim_end), cut the pause (idle.mode cut), or say something there (narration_cues)",
     MUSIC_LEVEL: "raise music.volume or choose another track, as its message says",
     AUDIO_MIX: "change the music, the narration or the scene as its message says, then preview the scene",
     SURFACE_LOST: "give the quad on calmer footage, cut the insert short before that moment, or drop track for a static quad",
@@ -911,7 +922,8 @@ def narration_trim_lines(narrations: list) -> list[str]:
         kept, dropped, gate = item["kept"], item.get("dropped_ms") or {}, item.get("gate") or {}
         over = gate.get("over_db")
         if isinstance(over, int | float):
-            level = f"{over:.0f} dB over the bed"
+            # #3149: a level that rounds to 0 is never printed "-0".
+            level = f"{round(float(over)) + 0:d} dB over the bed"
         else:
             listened = gate.get("listened_ms")
             level = (
@@ -935,9 +947,10 @@ def narration_trim_lines(narrations: list) -> list[str]:
                 for end in (item.get("last_heard_word_end"), item.get("last_word_audible_end"))
                 if isinstance(end, int | float)
             ]
+            bound = bool(item.get("cut_is_lower_bound"))
             line += (
-                f". Warning: the trim cuts {cut} ms inside the last word (it ends at "
-                f"{max(ends, default=0.0):.3f} s)"
+                f". Warning: the trim cuts {'at least ' if bound else ''}{cut} ms inside the last word (it ends at "
+                f"{'or after ' if bound else ''}{max(ends, default=0.0):.3f} s)"
             )
         lines.append(line + ".")
     return lines
@@ -2232,6 +2245,88 @@ class GateReason:
         return data
 
 
+#: The reason a render or a preview is refused before drawing: two narrations of the plan overlap by more than
+#: ``stitch.ABSORBED_OVERLAP_SECONDS`` (issue #3470).
+NARRATION_OVERLAP = "narration_overlap"
+
+
+def layout_reasons(spans: dict[str, tuple[float, float]], *, scene_id: str | None = None) -> list[GateReason]:
+    """The voice-over of a plan laid out before a frame is drawn (``stitch.lay_out``): one reason per two narrations
+    that overlap by more than the lay-out absorbs, naming both scenes. *spans* are ``scene id -> (start, end)`` in
+    seconds (``TimelinePlan.narration_spans``); with *scene_id*, only the overlaps with its neighbours.
+
+    The whole sequence is walked as the stem lays it: a narration the lay-out absorbs starts at the previous one's
+    end, so the next pair is checked against that shifted end (two absorbed 50 ms and 100 ms overlaps in a row make
+    150 ms at the third narration). After a refused pair the walk goes on from the later narration's planned start,
+    so every overlap is named in one pass."""
+    from app.services.video_studio import stitch
+
+    rate = stitch.MIX_RATE
+    ordered = sorted(((sid, float(a), float(b)) for sid, (a, b) in spans.items()), key=lambda s: (s[1], s[0]))
+    reasons: list[GateReason] = []
+    shifted: float | None = None
+    for before, after in itertools.pairwise(ordered):
+        length = max(0, round((before[2] - before[1]) * rate))
+        start = before[1] if shifted is None else shifted
+        try:
+            firsts, _absorbed = stitch.lay_out(
+                (
+                    (before[0], start, length),
+                    (after[0], after[1], max(0, round((after[2] - after[1]) * rate))),
+                ),
+                rate=rate,
+            )
+            shifted = firsts[after[0]] / rate
+        except stitch.StitchError as exc:
+            shifted = None
+            if scene_id is not None and scene_id not in (before[0], after[0]):
+                continue
+            reasons.append(
+                GateReason(
+                    NARRATION_OVERLAP,
+                    f"the voice-over cannot be laid out: {str(exc).rstrip('.')}; lengthen scene {before[0]} or "
+                    "shorten its narration, then preview both scenes (render_video_scene)",
+                    after[0],
+                )
+            )
+    return reasons
+
+
+async def layout_gate(db: Any, effective: dict, user: Any, *, scene_id: str | None = None) -> list[GateReason]:
+    """:func:`layout_reasons` on the plan the render will draw: its narrations at the length they were spoken
+    (``preview.spoken_voices``, a cued take cue by cue), the others at the reading pace. A plan that cannot be made
+    refuses nothing."""
+    from app.services.video_studio import preview, projects
+    from app.services.video_studio.spec import parse_video_spec
+
+    try:
+        spec = parse_video_spec(effective)
+        if not spec.voiceover.enabled or sum(1 for scene in spec.scenes if scene.narration) < 2:
+            return []
+        # The takes as the render lays them: a cued recording's cues at their measured lengths (#3438), not its total.
+        voices: dict[str, Any] = dict(await preview.spoken_voices(db, spec, user)) if user is not None else {}
+        plan = await projects.estimate(db, effective, voices=voices)
+    except Exception as exc:  # an estimate that cannot be made never stops a render
+        logger.info("Voice-over lay-out not checked before the render: %s", exc)
+        return []
+    return layout_reasons(laid_spans(plan.narration_spans, voices), scene_id=scene_id)
+
+
+def laid_spans(spans: Any, voices: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    """*spans* (``TimelinePlan.narration_spans``) as the stem writes them. A cued take's span runs from its first
+    cue's first word to its last cue's last word, but the stem lays the whole retimed take from the span's start
+    (``render._cued_segment``, ``narration_cues.retime``): the samples before the first word and after the last one
+    come with it, ``duration - sum(cues)`` seconds of the take, so its end moves by that much."""
+    out: dict[str, tuple[float, float]] = {}
+    for sid, (start, end) in dict(spans).items():
+        voice = voices.get(sid)
+        cues = getattr(voice, "cues", None)
+        duration = getattr(voice, "duration", None)
+        extra = max(0.0, float(duration) - sum(cues)) if cues and duration else 0.0
+        out[sid] = (float(start), float(end) + extra)
+    return out
+
+
 #: The reason a refused start names what its pre-render lint wrote before refusing: a quad snapped to its
 #: bezel, saved as a new revision (``projects._lint`` commits it at once).
 SNAPPED = "insert_snapped"
@@ -2389,13 +2484,41 @@ async def _quality_reasons(project: Any, user: Any, cleared: set[str], *, previe
     report = await quality.check_video_quality(
         project.id, user.id, expected_revision=project.revision, measure=False, measure_layout=True
     )
-    return [
+    reasons = [
         GateReason("quality", f"scene {f.scene_id}: {f.message} ({f.kind}, {f.severity})", f.scene_id)
         for f in report.findings
         if f.severity in BLOCKING_SEVERITIES
         and f.kind != "shot_state"
         and not (f.clip_id and (preview or f.clip_id in cleared))
     ]
+    return reasons + unread_forbidden_reasons(report.unchecked)
+
+
+def unread_forbidden_reasons(unchecked: Any) -> list[GateReason]:
+    """A gate reason for each frame set of the video's forbidden texts not read yet (``quality.FORBIDDEN_UNCHECKED``):
+    a render waits for the background read rather than pass a frame unread (#3390 reopened)."""
+    from app.services.video_studio import quality
+
+    return [
+        GateReason(
+            "quality",
+            f"{line} (forbidden_content, unread): the frames are being read in the background; check again in a "
+            "minute, or trim the scenes the video forbids texts on",
+            None,
+        )
+        for line in unchecked or ()
+        if str(line).startswith(quality.FORBIDDEN_UNCHECKED)
+    ]
+
+
+def is_unread_forbidden(reason: GateReason) -> bool:
+    """Whether *reason* is one of :func:`unread_forbidden_reasons`: a refusal of the whole video, kept by a scene
+    preview's lint whatever scene it previews (#3390 reopened)."""
+    from app.services.video_studio import quality
+
+    return (
+        reason.scene_id is None and reason.code == "quality" and reason.message.startswith(quality.FORBIDDEN_UNCHECKED)
+    )
 
 
 async def target_quality(db: Any, project: Any, *, default: str | None = None) -> str:
@@ -2745,8 +2868,68 @@ async def static_reasons(
         *await _soft_reasons(db, spec, quality),
     ]
     if scene_id is not None:
-        reasons = [reason for reason in reasons if reason.scene_id == scene_id]
+        # The film's forbidden texts not read yet hold the whole render, never this preview: the frames it shows are
+        # read now, inline, and only they refuse it (#3471).
+        reasons = [reason for reason in reasons if reason.scene_id == scene_id and not is_unread_forbidden(reason)]
+        reasons += await preview_forbidden_reasons(db, spec, scene_id)
     return reasons
+
+
+async def preview_forbidden_reasons(db: Any, spec: Any, scene_id: str) -> list[GateReason]:
+    """Why a preview of *scene_id* would show a text the video forbids: its own frames and its neighbours' next to
+    the cuts its transitions play, read now (``forbidden_content.read_for_preview``), a hit refused with its second
+    and box, a frame still unread refused as unread for this scene alone (#3471). Never waits on another scene."""
+    from app.services.video_studio import forbidden_content, quality
+
+    if not forbidden_content.forbids_texts(spec):
+        return []
+    ids = [scene.id for scene in spec.scenes]
+    if scene_id not in ids:
+        return []
+    index = ids.index(scene_id)
+    takes, files = await forbidden_content.takes_of(db, spec, ids[max(index - 1, 0) : index + 2])
+    try:
+        reading = await asyncio.wait_for(
+            forbidden_content.read_for_preview(spec, scene_id, takes, files),
+            timeout=forbidden_content.PREVIEW_READ_SECONDS,
+        )
+    except TimeoutError:
+        # What was read is kept frame by frame: the next preview reads on from there.
+        reading = forbidden_content.Reading(
+            unread=[f"scene `{scene_id}`: frames not all read within the preview's check"], unread_scenes=[scene_id]
+        )
+    trims = {scene.id: float(getattr(scene, "trim_start", None) or 0.0) for scene in spec.scenes}
+    reasons = [
+        GateReason(
+            "quality",
+            (
+                f"scene {scene_id} shows"
+                if shown == scene_id
+                else f"scene {scene_id}: its transition plays scene {shown}, which shows"
+            )
+            + f" content the video forbids: {forbidden_content.hit_words(hits[:6], trims.get(shown, 0.0))}. Fix: record "
+            "it again without it "
+            "(hide its selector), or trim the scene past it (forbidden_content, dense)",
+            scene_id,
+        )
+        for shown, hits in _by_scene(reading.hits).items()
+    ]
+    reasons += [
+        GateReason(
+            "quality",
+            f"{quality.FORBIDDEN_UNCHECKED} on {words} (forbidden_content, unread): preview the scene again to read on",
+            scene_id,
+        )
+        for words in reading.unread
+    ]
+    return reasons
+
+
+def _by_scene(hits: list[Any]) -> dict[str, list[Any]]:
+    found: dict[str, list[Any]] = {}
+    for hit in hits:
+        found.setdefault(hit.scene_id, []).append(hit)
+    return found
 
 
 async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: str) -> list[GateReason]:
@@ -2768,6 +2951,8 @@ async def gate(db: Any, project: Any, user: Any, effective: dict, *, quality: st
     reasons: list[GateReason] = await static_reasons(
         db, project, user, effective, quality=quality, cleared=cleared_shots(spec, passed)
     )
+    # The voice-over laid out before a frame is drawn: an overlap never waits for the mix to refuse it (#3470).
+    reasons.extend(await layout_gate(db, effective, user))
     if spec.voiceover.enabled and any(scene.narration for scene in spec.scenes):
         try:
             target = await voice.resolve(db, user.id, spec.voiceover)

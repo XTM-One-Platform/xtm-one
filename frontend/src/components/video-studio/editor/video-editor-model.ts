@@ -301,20 +301,96 @@ export function duckGainAt(points: readonly (readonly [number, number])[] | null
   return points[points.length - 1][1];
 }
 
+/** A piece of a take said in cues: take seconds `from` to `to`, played at `at` seconds of its line. */
+interface SpokenPiece {
+  from: number;
+  to: number;
+  at: number;
+}
+
 /** A narration the preview can play: where it starts and how long it lasts, in output seconds. */
 export interface SpokenLine {
   scene_id: string;
   start: number;
   seconds: number;
+  /** A take said in cues, laid as the render lays it (silence before each cue); absent: played as it is. */
+  pieces?: readonly SpokenPiece[] | null;
 }
 
-/** How far into each spoken line `t` is: `null` for a line not speaking at `t` (narrations never overlap). */
+/**
+ * Where in its take a line is `x` seconds into it: the take's own second, or `null` in a silence the render lays
+ * before a cue. A take played as it is answers `x`.
+ */
+export function takeTimeAt(line: SpokenLine, x: number): number | null {
+  const pieces = line.pieces;
+  if (!pieces || pieces.length === 0) return x;
+  for (const piece of pieces) {
+    const shift = piece.at - piece.from;
+    if (x < piece.at) return null;
+    if (x < piece.to + shift) return x - shift;
+  }
+  return null;
+}
+
+/** The take seconds a line's `a` to `b` plays (its silences left out): what the load gate asks of its voice. */
+export function takeSpan(line: SpokenLine, a: number, b: number): [number, number] {
+  const pieces = line.pieces;
+  if (!pieces || pieces.length === 0) return [a, b];
+  const clampTo = (x: number) => {
+    let take = 0;
+    for (const piece of pieces) {
+      const shift = piece.at - piece.from;
+      if (x < piece.at) return take;
+      take = Math.min(x - shift, piece.to);
+    }
+    return take;
+  };
+  return [clampTo(a), clampTo(b)];
+}
+
+/**
+ * Where a line's voice is cued while the load gate waits, `x` seconds into the line: its take second, or in a laid
+ * silence the first second of the next cue, so the take range the gate waits for is requested. `null` past the last cue.
+ */
+export function takeCueAt(line: SpokenLine, x: number): number | null {
+  const take = takeTimeAt(line, x);
+  if (take !== null || !line.pieces) return take;
+  const next = line.pieces.find((piece) => x < piece.at);
+  return next ? next.from : null;
+}
+
+/**
+ * Whether the load gate sends a waiting sound to `target`: when it stands farther than `gap` from it, or when it stands
+ * there (a laid silence ends where the next cue's take starts) without holding the range the gate waits for, since a
+ * paused sound left in place requests nothing. A send to the same target is not taken as a load: while the range is
+ * still missing it is sent again once `retryMs` have run since the last send (`sent`), never on every gate tick.
+ */
+export function cueMoves(
+  current: number,
+  target: number,
+  gap: number,
+  holds: boolean,
+  sent: { target: number; at: number } | undefined,
+  now: number,
+  retryMs: number,
+): boolean {
+  if (Math.abs(current - target) > gap) return true;
+  if (holds) return false;
+  return sent === undefined || sent.target !== target || now - sent.at >= retryMs;
+}
+
+/**
+ * Where each spoken line's take is at `t`: `null` for a line not speaking at `t` (narrations never overlap), or
+ * in a silence its cues are laid with.
+ */
 export function spokenOffsets(lines: readonly SpokenLine[], t: number): Map<string, number | null> {
-  return new Map(lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? t - line.start : null]));
+  return new Map(
+    lines.map((line) => [line.scene_id, t >= line.start && t < line.start + line.seconds ? takeTimeAt(line, t - line.start) : null]),
+  );
 }
 
-/** What the playing loop reads of the music bed's `<audio>` element. */
-export interface BedClock {
+/** What the playing loop reads of a sound's `<audio>` element (the music bed, a narration). */
+export interface SoundClock {
   /** `HTMLMediaElement.readyState`: 1 metadata, 3 data ahead of the current position, 4 enough to play through. */
   readyState: number;
   seeking: boolean;
@@ -323,27 +399,103 @@ export interface BedClock {
 }
 
 const HAVE_FUTURE_DATA = 3;
+const HAVE_ENOUGH_DATA = 4;
+/** How far from where a media element stands its ready state still answers for a window (a step of the 4 Hz gate). */
+const READY_STATE_SPAN_S = 0.5;
 
-/** How long a first play waits for a bed still being prepared before it starts without it (it joins once ready). */
-const MUSIC_START_HOLD_MS = 4000;
+/** Past this gap a sound is moved to the playhead; under it, it is pulled in by its speed (a seek drops sound). */
+const SOUND_RESEEK_S = 0.5;
+/** A paused sound further than this from the playhead is moved before it plays: a seek costs nothing while silent. */
+const SOUND_START_SNAP_S = 0.04;
+/** How much faster or slower than the transport a sound may play while it catches up with the playhead. */
+const CATCH_UP = 0.2;
 
 /**
- * What the playing loop asks of the music bed at *t*, every frame. Nothing while the bed
- * cannot play at its position yet (still loading, or a seek under way): asking it to seek
- * again restarts the seek, so a bed still loading would never sound. Once it can, it is
- * moved to the playhead when it drifted, and played; it joins wherever the video is.
+ * What the playing loop asks of a sound that should be at `target` seconds of itself, every tick. The playhead
+ * is the one clock: the sound follows it and never moves it. Nothing while it cannot play at its position (still
+ * loading, a seek under way): asking it to seek again restarts the seek. A sound about to play (paused) starts
+ * exactly at the playhead. While playing, a small gap is closed by its speed, within CATCH_UP of the transport's
+ * (`rate`); a large one (a seek of the playhead) by a seek.
  */
-export function bedStep(bed: BedClock, t: number, drift = 0.25): { seek: boolean; play: boolean } {
-  if (bed.seeking || bed.readyState < HAVE_FUTURE_DATA) return { seek: false, play: false };
-  return { seek: Math.abs(bed.currentTime - t) > drift, play: bed.paused };
+export function followStep(sound: SoundClock, target: number, rate: number): { seek: boolean; rate: number; play: boolean } {
+  if (sound.seeking || sound.readyState < HAVE_FUTURE_DATA) return { seek: false, rate, play: false };
+  const gap = target - sound.currentTime;
+  if (Math.abs(gap) > SOUND_RESEEK_S || (sound.paused && Math.abs(gap) > SOUND_START_SNAP_S)) {
+    return { seek: true, rate, play: sound.paused };
+  }
+  const pull = Math.max(-CATCH_UP, Math.min(CATCH_UP, gap));
+  return { seek: false, rate: rate * (1 + pull), play: sound.paused };
+}
+
+/** What the load gate reads of a media element: its state and the seconds of it already loaded. */
+export interface LoadedMedia {
+  readyState: number;
+  error: unknown;
+  duration: number;
+  currentTime: number;
+  seeking?: boolean;
+  buffered?: { length: number; start(index: number): number; end(index: number): number } | null;
+}
+
+/** The waits before a failed music bed is loaded again; the gate waits for it through them, the music said loading. */
+export const BED_RETRY_MS = [1000, 2000, 4000, 8000] as const;
+/** Past them the stage says the music failed and plays without it, and the bed is still tried again this often. */
+export const BED_RETRY_EVERY_MS = 15000;
+
+/**
+ * A music bed and where its load stands: `loading` (the gate waits for it), `ready`, `retrying` (failed, loaded
+ * again after its backoff; the gate still waits), `failed` (the retries ran out: said on the stage, left out of the
+ * gate, still tried again every BED_RETRY_EVERY_MS) and `recovering` (one of those tries, still left out).
+ */
+export interface BedSlot {
+  key: string;
+  url: string;
+  phase: "loading" | "ready" | "retrying" | "failed" | "recovering";
+  failures: number;
+  /** Each new load of the same URL is asked under another query, so neither the browser nor a cache answers the failure again. */
+  tries: number;
+}
+
+/** How long a bed that failed `failures` times waits before it is loaded again. */
+export function bedBackoff(failures: number): number {
+  return BED_RETRY_MS[failures - 1] ?? BED_RETRY_EVERY_MS;
+}
+
+/** The URL a bed's element loads: its own, then one per new try. */
+export function bedSource(url: string, tries: number): string {
+  return tries > 0 ? `${url}${url.includes("?") ? "&" : "?"}retry=${tries}` : url;
+}
+
+/** Whether `a` is the same load of the same bed as `b` (an event of an older try changes nothing). */
+export function sameBedLoad(a: BedSlot | null, b: BedSlot): boolean {
+  return !!a && a.url === b.url && a.tries === b.tries;
+}
+
+/** A bed whose load failed: tried again after its backoff, or said failed once the backoff ran out. */
+export function bedFailed(slot: BedSlot): BedSlot {
+  const failures = slot.failures + 1;
+  const exhausted = slot.phase === "failed" || slot.phase === "recovering" || failures > BED_RETRY_MS.length;
+  return { ...slot, failures, phase: exhausted ? "failed" : "retrying" };
 }
 
 /**
- * Whether pressing Play still holds the clock for the bed: a bed that cannot play yet,
- * for at most `limitMs`. No bed, or one that failed, holds nothing.
+ * Whether a media element holds its seconds `from` to `to`: loaded in one range (a few hundredths of slack),
+ * or able to play through. One that failed holds (it is said on the stage, never waited on); one still being
+ * prepared holds nothing, however long it takes: the preview never plays ahead of a sound still loading.
+ * Its ready state speaks only of where it stands: it counts for a window that starts there, never during a seek
+ * or for a window elsewhere (a seek target), which its loaded ranges alone answer.
  */
-export function holdsForBed(bed: BedClock | null, waitedMs: number, limitMs = MUSIC_START_HOLD_MS): boolean {
-  return !!bed && bed.readyState < HAVE_FUTURE_DATA && waitedMs < limitMs;
+export function mediaHolds(media: LoadedMedia, from: number, to: number): boolean {
+  if (media.error) return true;
+  const end = Number.isFinite(media.duration) && media.duration > 0 ? Math.min(to, media.duration) : to;
+  if (end - from <= 0.05) return true;
+  const here = !media.seeking && Math.abs(media.currentTime - from) <= READY_STATE_SPAN_S;
+  if (here && media.readyState >= HAVE_ENOUGH_DATA) return true;
+  const ranges = media.buffered;
+  for (let i = 0; ranges && i < ranges.length; i++) {
+    if (ranges.start(i) <= from + 0.05 && ranges.end(i) >= end - 0.05) return true;
+  }
+  return false;
 }
 
 export function insertScene(spec: EditorSpec, scene: EditorScene, at = spec.scenes.length): EditorSpec {
@@ -539,6 +691,93 @@ export function videoMedia(spec: EditorSpec | null | undefined): { takes: Set<st
   return { takes, clips };
 }
 
+// ── Quality advisories dismissed ──────────────────────────────────────────
+
+/** The advisories an author may dismiss (`spec.DISMISSIBLE_FINDING_KINDS`): advice, never a finding that holds the render. */
+const DISMISSIBLE_FINDING_KINDS: readonly string[] = ["pace", "demo_narration", "demo_camera", "demo_speed"];
+
+interface DismissedFinding {
+  kind: string;
+  scene_id: string;
+  signature?: string;
+}
+
+function dismissedOf(spec: EditorSpec): DismissedFinding[] {
+  const quality = spec.quality as { dismissed?: DismissedFinding[] } | undefined;
+  return Array.isArray(quality?.dismissed) ? quality.dismissed : [];
+}
+
+/** The advisories the draft dismissed, in their order, each with its scene's index (-1: the scene is gone): the strip's
+ *  `Show dismissed` list, where each one can be restored (UX round 1 B1 of #3358). */
+export function dismissedFindings(spec: EditorSpec): { kind: string; scene_id: string; scene_index: number }[] {
+  return dismissedOf(spec).map((entry) => ({ kind: entry.kind, scene_id: entry.scene_id, scene_index: sceneIndex(spec, entry.scene_id) }));
+}
+
+function withDismissed(spec: EditorSpec, dismissed: DismissedFinding[]): EditorSpec {
+  const quality = (spec.quality as Record<string, unknown> | undefined) ?? {};
+  return { ...spec, quality: { ...quality, dismissed } };
+}
+
+/** The spec with this dismissal removed: the next save checks the scene again and the advisory comes back if it still holds. */
+export function restoreFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  const all = dismissedOf(spec);
+  const kept = all.filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return kept.length === all.length ? spec : withDismissed(spec, kept);
+}
+
+/** The spec with every dismissal removed. */
+export function restoreAllFindings(spec: EditorSpec): EditorSpec {
+  return dismissedOf(spec).length ? withDismissed(spec, []) : spec;
+}
+
+/** The spec with each of these advisories dismissed (`Dismiss all`): the ones that cannot be dismissed are skipped. */
+export function dismissFindings(spec: EditorSpec, findings: readonly { kind: string; severity: string; scene_id: string | null }[]): EditorSpec {
+  return findings.reduce(
+    (current, finding) => (canDismiss(finding) && finding.scene_id ? dismissFinding(current, finding.kind, finding.scene_id) : current),
+    spec,
+  );
+}
+
+/** Whether a finding of this kind and severity offers a dismiss: an advisory of a dismissible kind on a scene. */
+export function canDismiss(finding: { kind: string; severity: string; scene_id: string | null }): boolean {
+  return finding.severity === "advisory" && !!finding.scene_id && DISMISSIBLE_FINDING_KINDS.includes(finding.kind);
+}
+
+/** Whether the draft dismissed this advisory since the last save: unsigned, the check has not read it yet, so the
+ * strip hides it now. A signed one is the check's to say: the advisory it shows came back with a changed scene. */
+export function isDismissPending(spec: EditorSpec, kind: string, sceneId: string | null): boolean {
+  return !!sceneId && dismissedOf(spec).some((entry) => entry.kind === kind && entry.scene_id === sceneId && !entry.signature);
+}
+
+/** *spec* with the signatures the server stamped on save adopted: each unsigned dismissal takes the signature the
+ * saved spec holds for the same `(kind, scene_id)`, so the next save sends it back signed and a later scene edit
+ * brings the advisory back instead of renewing the dismissal (review of #3358). Every other field of *spec* is kept,
+ * an edit made while the save was on its way included; the spec itself when nothing is to adopt. */
+export function adoptDismissalSignatures(spec: EditorSpec, saved: Record<string, unknown> | EditorSpec): EditorSpec {
+  const entries = dismissedOf(spec);
+  if (!entries.some((entry) => !entry.signature)) return spec;
+  const stamped = new Map<string, string>();
+  for (const entry of dismissedOf(saved as EditorSpec)) {
+    if (entry.signature) stamped.set(`${entry.kind}\u0000${entry.scene_id}`, entry.signature);
+  }
+  let changed = false;
+  const adopted = entries.map((entry) => {
+    const signature = entry.signature ? undefined : stamped.get(`${entry.kind}\u0000${entry.scene_id}`);
+    if (!signature) return entry;
+    changed = true;
+    return { ...entry, signature };
+  });
+  return changed ? withDismissed(spec, adopted) : spec;
+}
+
+/** The spec with this advisory dismissed (`quality.dismissed`, issue #3357): a signed entry a changed scene outlived
+ * is dismissed again unsigned; the spec itself when it already is pending. */
+export function dismissFinding(spec: EditorSpec, kind: string, sceneId: string): EditorSpec {
+  if (isDismissPending(spec, kind, sceneId)) return spec;
+  const others = dismissedOf(spec).filter((entry) => !(entry.kind === kind && entry.scene_id === sceneId));
+  return withDismissed(spec, [...others, { kind, scene_id: sceneId }]);
+}
+
 // ── Undo / redo ───────────────────────────────────────────────────────────
 
 export interface History<T> {
@@ -571,4 +810,85 @@ export function historyRedo<T>(history: History<T>): History<T> {
   if (history.future.length === 0) return history;
   const [present, ...future] = history.future;
   return { past: [...history.past, history.present], present, future };
+}
+
+interface NarrationLine {
+  scene_id: string;
+  start: number;
+  seconds: number;
+  text: string;
+  state?: string;
+  cues?: { text: string; step?: number | null; start: number; seconds: number; overrun: number; measured?: boolean }[];
+}
+
+interface NarrationChip {
+  key: string;
+  text: string;
+  start: number;
+  seconds: number;
+  /** Seconds the cue is said after its step; 0 on time. */
+  overrun: number;
+  /** The step of the take the cue is tied to; null for a narration not said in cues. */
+  step: number | null;
+  /** Its length is the reading pace, not measured in the spoken take. */
+  estimated: boolean;
+}
+
+/**
+ * The narration lane's chips of one scene: a recording said in narration cues
+ * shows one chip per cue, at the time the voice says it and for its length
+ * measured in the spoken take (estimated at the reading pace until then); any
+ * other narration is one chip from its start, estimated until it is spoken.
+ */
+export function narrationChips(line: NarrationLine): NarrationChip[] {
+  const spoken = line.state === "ready";
+  if (line.cues && line.cues.length > 0) {
+    return line.cues.map((cue, index) => ({
+      key: `${line.scene_id}#${index}`,
+      text: cue.text,
+      start: cue.start,
+      seconds: cue.seconds,
+      overrun: cue.overrun,
+      step: cue.step ?? null,
+      estimated: !(spoken && cue.measured),
+    }));
+  }
+  return [{ key: line.scene_id, text: line.text, start: line.start, seconds: line.seconds, overrun: 0, step: null, estimated: !spoken }];
+}
+
+/** A silence of a narrated scene the lane draws: no narration is said over it. */
+interface NarrationGap {
+  key: string;
+  start: number;
+  seconds: number;
+}
+
+/** The shortest silence inside a narrated scene the lane draws, in seconds. */
+const NARRATION_GAP_SECONDS = 2;
+
+/**
+ * The silences longer than {@link NARRATION_GAP_SECONDS} inside each scene that
+ * has a narration: between two of its chips, before its first one and after
+ * its last one, within the scene's span. A scene without narration has none.
+ */
+export function narrationGaps(
+  lines: readonly NarrationLine[],
+  scenes: readonly { id?: string | null; start: number; end: number }[],
+): NarrationGap[] {
+  const chips = lines.flatMap((line) => narrationChips(line));
+  const gaps: NarrationGap[] = [];
+  for (const line of lines) {
+    const scene = scenes.find((candidate) => candidate.id === line.scene_id);
+    if (!scene) continue;
+    const spans = chips
+      .map((chip) => [Math.max(chip.start, scene.start), Math.min(chip.start + chip.seconds, scene.end)] as const)
+      .filter(([from, to]) => to > from)
+      .sort((a, b) => a[0] - b[0]);
+    let cursor = scene.start;
+    for (const [from, to] of [...spans, [scene.end, scene.end] as const]) {
+      if (from - cursor > NARRATION_GAP_SECONDS) gaps.push({ key: `${line.scene_id}@${cursor.toFixed(2)}`, start: cursor, seconds: from - cursor });
+      cursor = Math.max(cursor, to);
+    }
+  }
+  return gaps;
 }

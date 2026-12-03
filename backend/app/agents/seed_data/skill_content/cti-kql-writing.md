@@ -12,6 +12,7 @@ Do not confuse it with Elastic's "KQL" (Kibana Query Language), a different and 
 4. **Run it read-only** on a short window first:
    - With the Sentinel integration: `run_sentinel_kql_query` (Log Analytics workspace; time column `TimeGenerated`).
    - With the Defender integration: `run_defender_hunting_query` (Defender XDR advanced hunting; the time column there is `Timestamp`, and advanced hunting keeps about 30 days of data).
+   - A table the workspace or tenant does not hold ("Failed to resolve table") marks the query "untested" once: never retry it, rewrite it against another table or run it again.
 5. **Tune** on the results: add exclusions for recurring benign hits, check volume, then widen the window.
 6. **Deploy or store only when asked.** Query text goes in the answer. Do not create analytics rules, push threat indicators (`create_sentinel_threat_indicator`, `create_defender_indicator`) or create an OpenCTI Indicator (`create_opencti_indicator` with `pattern_type` kql) unless the user or the assignment asks for it. For conversion of a STIX pattern or Sigma rule into KQL, load the built-in **OpenCTI Detection Rule Converter Skill** if it is attached.
 
@@ -157,6 +158,7 @@ DeviceEvents
 - Add `project` to select only needed columns (reduces result size)
 - Test queries on small time windows first before expanding
 - Include comments explaining detection logic
+- A link to a platform entity (OpenCTI, OpenAEV) in a comment or the rule description is the `link` or `url` a tool returned for that entity in this run, copied verbatim; never build one from a base URL and an id, and an entity you did not read gets no link
 - Treat an empty result on a table that is not ingested as "untested", not as "no activity"
 
 ## Output

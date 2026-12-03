@@ -1798,6 +1798,47 @@ def require_run_access(
         raise HTTPException(status_code=404, detail="Run not found")
 
 
+def run_transcript_readable(run: AssignmentRun, user_id: uuid.UUID, *, is_admin: bool) -> bool:
+    """Whether a viewer may read a run's tool calls and tool results.
+
+    A company-managed run is visible to every user (``run_visible_filter``)
+    but executes as its run-as user (``user_id``), who may be an
+    administrator: its tool results can carry objects the viewer's own
+    identity cannot read. The transcript of a company-managed run is therefore
+    returned whole only to an administrator and to its run-as user; any other
+    viewer gets the steps without their arguments and results (#3494, #3495).
+    A personal run is unchanged: only its owner or an administrator can open
+    it (``run_visible_filter``).
+    """
+    if is_admin or not run.is_company_managed:
+        return True
+    return run.user_id is not None and run.user_id == user_id
+
+
+def redact_run_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The agentic steps of a run as a viewer without transcript access sees them.
+
+    Tool calls keep their id and name, lose their arguments and the text the
+    model wrote alongside them; tool results are dropped; the final response
+    is kept. Every tool-call step is marked ``redacted``.
+    """
+    shown: list[dict[str, Any]] = []
+    for step in steps:
+        kind = step.get("type")
+        if kind == "tool_result":
+            continue
+        if kind == "tool_calls":
+            calls = [
+                {"id": call.get("id", ""), "name": call.get("name", ""), "arguments": {}}
+                for call in step.get("tool_calls") or []
+                if isinstance(call, dict)
+            ]
+            shown.append({"type": "tool_calls", "content": "", "tool_calls": calls, "redacted": True})
+            continue
+        shown.append(step)
+    return shown
+
+
 def continuing_run_is_company_managed(
     source_is_company_managed: bool | None,
     *,
@@ -2004,6 +2045,66 @@ async def resolve_company_managed_owner_id(
     return row.scalar_one_or_none()
 
 
+def may_transfer_owner(actor: User, entity: Any, *, allow_owner: bool) -> bool:
+    """Whether *actor* may give *entity* to another user.
+
+    An admin always may. With *allow_owner*, so may the current owner of a
+    personal (not company-managed) entity. Served as ``can_transfer`` so the
+    frontend never re-spells it.
+    """
+    if actor.is_admin:
+        return True
+    if not allow_owner or getattr(entity, "is_company_managed", False):
+        return False
+    owner = getattr(entity, "user_id", None)
+    return owner is not None and _canonical_uuid(owner) == _canonical_uuid(actor.id)
+
+
+def can_transfer_ownership(actor: User, entity: Any) -> bool:
+    """What ``can_transfer`` serves: the transfer endpoints accept *actor*.
+
+    :func:`may_transfer_owner` with the owner allowed, minus what no one gives
+    away: a built-in (the seed owns it).
+    """
+    if getattr(entity, "is_builtin", False):
+        return False
+    return may_transfer_owner(actor, entity, allow_owner=True)
+
+
+async def keep_former_owner_access(
+    db: AsyncSession,
+    entity: Any,
+    former_owner_id: uuid.UUID | None,
+    *,
+    keep: bool,
+) -> None:
+    """After an owner transfer, re-normalise the per-user grants for the new owner.
+
+    A grant naming the new owner confers nothing any more and is dropped. Any
+    grant already naming the former owner (a stale one, from before they owned
+    it) is dropped too; with *keep* alone they get a ``config`` grant (edit, no
+    chats), so the person who built the entity can still maintain it.
+    """
+    ids = [str(u) for u in (getattr(entity, "shared_user_ids", None) or [])]
+    permissions = dict(getattr(entity, "shared_user_permissions", None) or {})
+    former = _canonical_uuid(former_owner_id) if former_owner_id else None
+    if former:
+        ids = [u for u in ids if _canonical_uuid(u) != former]
+        permissions = {key: value for key, value in permissions.items() if _canonical_uuid(key) != former}
+    if keep and former and former != _canonical_uuid(entity.user_id):
+        ids.append(former)
+        permissions[former] = SHARE_PERMISSION_CONFIG
+    entity.shared_user_ids, entity.shared_user_permissions = await normalize_user_grants(
+        db,
+        ids,
+        permissions,
+        # Every id but the former owner was already stored; the former owner
+        # is active, having just made the request.
+        existing_ids=ids,
+        owner_id=entity.user_id,
+    )
+
+
 async def apply_owner_transfer(
     db: AsyncSession,
     *,
@@ -2013,8 +2114,10 @@ async def apply_owner_transfer(
     entity_type: str,
     entity_name: str,
     request: Request | None = None,
+    allow_owner: bool = False,
 ) -> bool:
-    """Admin-only owner (``user_id``) transfer for an ownable entity.
+    """Owner (``user_id``) transfer for an ownable entity: admins, and with
+    *allow_owner* the current owner of a personal entity.
 
     Reassigns ``entity.user_id`` to *new_owner_id* and records a dedicated
     ``transfer_ownership`` audit entry. Shared by every ownable entity's update
@@ -2022,12 +2125,18 @@ async def apply_owner_transfer(
     prompts, agent skills) so the admin-only contract and validation can never
     drift between them.
 
+    The update endpoints keep it admin-only. The dedicated transfer endpoints
+    (``POST /agents/{id}/transfer``, ``POST /fleets/{id}/transfer``) pass
+    *allow_owner*: the person who owns a personal entity may give it away. A
+    ``config`` grantee never may (it manages the entity, it does not own it),
+    nor the owner of a company-managed entity, which administrators govern.
+
     A no-op returning ``False`` when *new_owner_id* is ``None`` or already the
     current owner. Returns ``True`` when the owner was reassigned (so callers
     can cascade — e.g. agents mirror the owner onto their assignments).
 
     Raises :class:`HTTPException`:
-      * 403 when *actor* is not an admin and attempts a real transfer — checked
+      * 403 when *actor* may not transfer and attempts a real transfer — checked
         BEFORE UUID validation, so a non-admin never sees a 422 (which would
         leak that the owner field is processed for them),
       * 422 when an admin supplies a *new_owner_id* that is not a valid UUID,
@@ -2050,10 +2159,14 @@ async def apply_owner_transfer(
     # ``user_id`` for non-admins, but re-saving the current owner must not 403).
     if new_uuid is not None and entity.user_id == new_uuid:
         return False
-    if not actor.is_admin:
+    if not may_transfer_owner(actor, entity, allow_owner=allow_owner):
         raise HTTPException(
             status_code=403,
-            detail="Only admins can change the owner of an entity",
+            detail=(
+                "Only the owner or an admin can transfer this entity"
+                if allow_owner
+                else "Only admins can change the owner of an entity"
+            ),
         )
     if parse_error is not None:
         # Admin supplied a malformed UUID — surface the precise 422.

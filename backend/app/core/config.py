@@ -34,11 +34,17 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # are merged on top of this (not replacing it wholesale), so overriding just
 # one key via env still leaves the other on its built-in default.
 #
-# Names the images backend/sandbox/build-image.sh builds as `<image>:<version>`,
-# or the published xtmone/sandbox-* images retagged. The version is the one of
-# backend/sandbox/published-images.json (check-published-images.py holds them
-# together); a merge that bumps it there publishes it (sandbox-image-pin.yml).
-_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
+# Names the published images, so that a deployment runs them with no
+# OPENSANDBOX_IMAGES. The OpenSandbox server pulls an image only when the
+# container engine does not have it: an image that
+# backend/sandbox/build-image.sh builds under the same name runs instead. The
+# version is the one of backend/sandbox/published-images.json
+# (check-published-images.py holds them together); a merge that bumps it there
+# publishes it (sandbox-image-pin.yml).
+_OPENSANDBOX_DEFAULT_IMAGES = {
+    "python": "docker.io/xtmone/sandbox-python:0.9",
+    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.9",
+}
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir
 # so it resolves to ``/tmp/reconciler_heartbeat`` on Linux containers
@@ -171,6 +177,48 @@ def parse_trusted_origins(v: object, env_var_name: str, example: str) -> list[st
     # dict.fromkeys: de-duplicate, order preserved, so the startup warning
     # lists each origin once.
     return list(dict.fromkeys(parsed))
+
+
+def parse_host_proxies(v: object, env_var_name: str) -> dict[str, str]:
+    """Parse comma-separated ``host=proxy_url`` pairs into ``{host: proxy_url}``.
+
+    The host is an exact name, in the ASCII form httpx connects to (lowercase,
+    IDNA): no scheme, port, path or wildcard. The proxy is an ``http`` or
+    ``https`` URL with a host. A malformed entry RAISES, like
+    :func:`parse_trusted_origins`: a host the operator meant to route and that
+    is silently absent would be connected to directly instead.
+    """
+    if v is None or v == "":
+        return {}
+    example = "api.internal.example=http://proxy.internal.example:3128"
+    if isinstance(v, dict):
+        raw = [f"{host}={proxy}" for host, proxy in v.items()]
+    elif isinstance(v, str):
+        raw = v.split(",")
+    elif isinstance(v, list | tuple):
+        raw = [str(item) for item in v]
+    else:
+        raise ValueError(f"{env_var_name} must be comma-separated host=proxy_url pairs, e.g. {example}")
+    parsed: dict[str, str] = {}
+    for item in raw:
+        entry = str(item).strip()
+        if not entry:
+            continue
+        host, separator, proxy = (part.strip() for part in entry.partition("="))
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            host = ""
+        if not separator or not host or any(char in host for char in ":/*@?#[] "):
+            raise ValueError(f"{env_var_name} entry {entry!r} is not host=proxy_url, e.g. {example}")
+        parts = urlsplit(proxy)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            # The proxy URL may carry credentials: only the host is named.
+            raise ValueError(
+                f"{env_var_name} entry for {host!r} needs an http or https proxy URL with a host, e.g. {example}"
+            )
+        parsed[host] = proxy
+    return parsed
 
 
 #: Bounds on the certificates an administrator adds to the web fetch trust
@@ -1663,9 +1711,10 @@ class Settings(BaseSettings):
     # on PATH.
     video_studio_ffmpeg_path: str = ""
     video_studio_ffprobe_path: str = ""
-    # The longest recording, and the longest video a render produces.
+    # The longest recording, and the longest video a render produces: 45 min,
+    # a long-form film drawn in scene ranges past one worker's wall (#3253).
     video_studio_max_take_seconds: int = 300
-    video_studio_max_video_seconds: int = 1200
+    video_studio_max_video_seconds: int = 2700
     # Renders and recordings one worker runs at a time (each holds Chromium
     # and ffmpeg); clips only wait on a provider, so more of them run. 0 = this
     # worker draws no whole render nor scene range: scene previews only.
@@ -1775,10 +1824,26 @@ class Settings(BaseSettings):
     # "Keep" on a recording or a shot exempts it. 0 = kept forever.
     video_studio_media_retention_days: int = 30
     video_studio_unused_media_retention_days: int = 14
+    # A ready recording no video places, not kept, is deleted (row and files)
+    # this many hours after it was made: the takes an agent rejected while it
+    # iterates on a scene. 0 = left to the retention above.
+    video_studio_unplaced_recording_hours: int = 24
     # The editor's figure stills: a still is deleted this many days
     # after it was drawn; one a video still shows is drawn again by the next
     # save or preview that finds it missing. 0 = kept forever.
     video_studio_figure_still_retention_days: int = 30
+    # The render cache (``video_studio/render_cache.py``: music beds, insert tracks, frames): an object is deleted
+    # this many hours after it was stored, never while a render or a scene preview started before it still runs;
+    # a render that misses one makes it again. 0 = kept forever.
+    video_studio_render_cache_retention_hours: int = 48
+    # The voice cache (narration takes and their transcript check records): a narration's takes are deleted
+    # this many days after they were spoken, unless the current spec of a video edited within that window speaks
+    # them. 0 = kept forever.
+    video_studio_voice_cache_retention_days: int = 7
+    # A ready recording's keyframes archive and pacing chunks (what an exact repair reads): deleted this many days
+    # after it finished, never while a repair of it is queued or running; a later repair works from its MP4.
+    # 0 = kept for the recording's life.
+    video_studio_take_keyframes_retention_days: int = 7
 
     # --- Check files ---
     # The pictures a tool makes for the agent to look at (frames, region
@@ -2139,6 +2204,19 @@ class Settings(BaseSettings):
     # Also in Settings > Access and security (validated the same way at save): the
     # variable, when set, wins and locks the field.
     mcp_server_trusted_origins: Annotated[list[str], NoDecode] = []
+
+    # Hosts the platform reaches through an HTTP proxy of their own, and only
+    # them (``app.core.egress.host_proxy_mounts``): a service reachable only
+    # through a forwarding proxy, while every other request keeps its usual
+    # path (direct, or HTTP(S)_PROXY). The platform never resolves these
+    # names, the proxy does: list only hosts whose proxy restricts where it
+    # connects. Used by every client ``egress_client`` builds (integrations,
+    # OAuth token requests); the web page fetches (web_fetch, knowledge base
+    # crawl) never go through a proxy.
+    #
+    # Comma-separated host=proxy_url pairs, exact host names:
+    #   OUTBOUND_HOST_PROXIES=api.internal.example=http://proxy.internal.example:3128
+    outbound_host_proxies: Annotated[dict[str, str], NoDecode] = {}
 
     # Treat real loopback as confirmed encrypted
     # (``core/utils.py::is_secure_transport``). A deployment federated with
@@ -2931,6 +3009,23 @@ class Settings(BaseSettings):
     # Empty = no floor. A runner below this is refused at connect and told to
     # self-update. Format: MAJOR.YYMMDD.SEQ.
     runner_min_supported_version: str = ""
+    # --- Fine-tuning (#3428, dev-docs/training.md) ---
+    # The trainer image runners install and run jobs in. A runner pulls
+    # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
+    # the digest, the version label and a GPU preflight, and keeps the version
+    # it replaces for rollback. The version defaults to this platform's
+    # APP_VERSION: the trainer ships with the release, as the runner does.
+    trainer_image: str = "docker.io/xtmone/trainer"
+    trainer_version: str = ""
+    trainer_image_digest: str = ""
+    # A job never starts on a trainer below this version (empty = the expected
+    # version itself: a runner must be up to date to start a job).
+    trainer_min_version: str = ""
+    # Install the expected version on every runner with the trainer, between
+    # jobs, without anyone clicking Update.
+    trainer_auto_update: bool = True
+    # A running job whose runner sent nothing for this long is failed.
+    training_stale_after_seconds: int = 900
     # Directory holding the embedded runner distribution: installers, signed
     # self-update artifacts, bare-binary archives, install scripts and the
     # VERSION marker. Populated at image build time by the release workflow's
@@ -3057,6 +3152,16 @@ class Settings(BaseSettings):
     # cold-starts, same as leaving this unset. Empty by default — this is a
     # k8s-specific opt-in, not something every deployment needs.
     opensandbox_k8s_pool_names: Annotated[dict[str, str], NoDecode] = {}
+    # k8s-only: whether a create for a key bound to a Pool (above) may leave its
+    # Pool for a direct create (#9503) when the Pool has no pod to give or its
+    # poolRef create times out (HTTP 504). A direct pod comes from the server's
+    # own template: it escapes the Pool's poolMax, placement, nodeSelector and
+    # tolerations. False keeps every Pool-bound key on its Pool, as the
+    # toolchain-* keys always are: a starved or slow Pool then fails the create
+    # with a readable error and no pod is started. Keys with no Pool binding
+    # are unaffected. True by default (unchanged behaviour); the helm-xtm-suite
+    # chart sets it false for customer deployments.
+    opensandbox_direct_fallback_enabled: bool = True
     # k8s-only: the namespace the OpenSandbox server creates its BatchSandboxes
     # and Pool pods in. Set, the worker's pool reaper
     # (services/sandbox_pool_reaper.py) deletes there, every minute and at once
@@ -4153,6 +4258,11 @@ class Settings(BaseSettings):
         # Same normalisation and refusal of a malformed entry: it widens the
         # MCP server URL policy.
         return parse_trusted_origins(v, "MCP_SERVER_TRUSTED_ORIGINS", "http://mcp.internal:8080")
+
+    @field_validator("outbound_host_proxies", mode="before")
+    @classmethod
+    def _parse_outbound_host_proxies(cls, v: object) -> dict[str, str]:
+        return parse_host_proxies(v, "OUTBOUND_HOST_PROXIES")
 
     @field_validator("mcp_server_url_policy")
     @classmethod

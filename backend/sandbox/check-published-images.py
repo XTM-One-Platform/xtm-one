@@ -17,7 +17,8 @@ python-dev). This check fails, naming the stale pin:
 - with --base-manifest, when the inputs changed against the base but the
   version did not: a new version is the publish trigger;
 - when the app default of the custom-tools images (_OPENSANDBOX_DEFAULT_IMAGES in
-  backend/app/core/config.py) names another version than the manifest.
+  backend/app/core/config.py) names another image than the published one at
+  the manifest's version.
 
 --print-hashes writes the current hashes, to paste into the manifest with a
 new version. Standard library only: CI runs it on a bare runner.
@@ -26,6 +27,7 @@ new version. Standard library only: CI runs it on a bare runner.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -40,6 +42,8 @@ CONFIG = HERE.parent / "app" / "core" / "config.py"
 # The images build-push-sandbox.yml publishes for images=custom-tools, with
 # the platform key the app default names them under.
 CUSTOM_TOOLS = {"sandbox-python": "python", "sandbox-nodejs": "nodejs"}
+# Where build-push-sandbox.yml publishes them: the app default names them there.
+PUBLISHED_REPOSITORY = "docker.io/xtmone"
 
 # The build inputs of the toolchain images (images=toolchain), paths from the
 # repository root: one Dockerfile whose stages are toolchain-python, -node,
@@ -117,10 +121,10 @@ def _families(manifest: dict) -> list[tuple[str, str, dict[str, str], dict[str, 
 
 
 def app_defaults() -> dict[str, str]:
-    m = re.search(r"^_OPENSANDBOX_DEFAULT_IMAGES = (\{.*\})$", CONFIG.read_text(), re.M)
+    m = re.search(r"^_OPENSANDBOX_DEFAULT_IMAGES = (\{.*?\})$", CONFIG.read_text(), re.M | re.S)
     if not m:
         raise SystemExit(f"FAIL: _OPENSANDBOX_DEFAULT_IMAGES not found in {CONFIG}")
-    return json.loads(m.group(1))
+    return ast.literal_eval(m.group(1))
 
 
 def check(manifest: dict, base: dict | None) -> list[str]:
@@ -149,10 +153,10 @@ def check(manifest: dict, base: dict | None) -> list[str]:
     version = manifest["version"]
     defaults = app_defaults()
     for image, key in CUSTOM_TOOLS.items():
-        want = f"{image}:{version}"
+        want = f"{PUBLISHED_REPOSITORY}/{image}:{version}"
         if defaults.get(key) != want:
             errors.append(
-                f"_OPENSANDBOX_DEFAULT_IMAGES[{key!r}] is {defaults.get(key)!r}, the published version is {want!r}."
+                f"_OPENSANDBOX_DEFAULT_IMAGES[{key!r}] is {defaults.get(key)!r}, the published image is {want!r}."
             )
     return errors
 

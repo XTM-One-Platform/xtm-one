@@ -18,17 +18,18 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * `useToolAgents`, tested by `tool-agents.test.ts`.
  *
  * A job is a suite id (`video_studio`) or, for a job that is one sub-area of a
- * merged group, the function it needs (`{ suite: "platform", fn: "create_fleet" }`): an agent carries it through the group or one of its [DEPRECATED]
- * former ids (`aliases`), and its allow list for the group must keep that
- * function.
+ * merged group, the function it needs (`{ suite: "platform", fn: "create_fleet" }`)
+ * or the functions, all of them, when it is a workflow across several: an agent
+ * carries it through the group or one of its [DEPRECATED] former ids
+ * (`aliases`), and its allow list for the group must keep every one of them.
  */
 import { canonicalSuiteId } from "./builtin-tool-aliases.ts";
 import type { Agent } from "../types/index.ts";
 
-/** A job: the suite to carry, and the function of it the job needs, if one. */
+/** A job: the suite to carry, and the function (or every function) of it the job needs, if any. */
 export interface ToolJob {
   suite: string;
-  fn?: string;
+  fn?: string | readonly string[];
 }
 
 /** Former id -> group id (`aliasIndex`); empty when the registry is not read yet. */
@@ -55,12 +56,14 @@ export function carriesJob(
   const { suite, fn } = asJob(job);
   const via = (ids ?? []).filter((id) => canonicalSuiteId(id, aliases) === suite);
   if (via.length === 0) return false;
-  if (!fn) return true;
+  const fns = fn === undefined ? [] : typeof fn === "string" ? [fn] : fn;
+  if (fns.length === 0) return true;
+  const keepsAll = (list: readonly string[]) => fns.every((f) => list.includes(f));
   const groupList = allowed?.[suite];
-  if (groupList && !groupList.includes(fn)) return false;
-  // A former id with its own list keeps the function only if that list does;
-  // one id that keeps it (or has no list) is enough.
-  return via.some((id) => id === suite || !allowed?.[id] || allowed[id]!.includes(fn));
+  if (groupList && !keepsAll(groupList)) return false;
+  // A former id with its own list keeps the functions only if that list does;
+  // one id that keeps them all (or has no list) is enough.
+  return via.some((id) => id === suite || !allowed?.[id] || keepsAll(allowed[id]!));
 }
 
 /** The enabled chat agents carrying *job*, by name. */

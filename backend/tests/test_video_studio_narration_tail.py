@@ -230,11 +230,20 @@ def test_a_first_word_that_starts_unvoiced_keeps_its_onset() -> None:
     assert first + round(narration_tail.FADE_IN_SECONDS * RATE) <= round((lead + narration_tail.FRAME_SECONDS) * RATE)
 
 
-def test_a_take_without_known_words_is_kept_to_its_voiced_frames() -> None:
-    take, _start, end = _take(_sibilant(0.2, seed=3, level=0.2))
+def test_a_take_without_known_words_keeps_its_unvoiced_end_and_drops_a_leaked_onset() -> None:
+    # #3205 reopened: a final "s" glued to the voice is kept as the heard path keeps it, never cut at the voice.
+    glued = _sibilant(0.16, seed=3, level=0.3)
+    take, _start, end = _take(np.concatenate([glued, _silence(0.3)]))
     _first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
-    assert last / RATE <= end + narration_tail.WORD_REACH_SECONDS + 1e-3
-    assert last / RATE < end + 0.2
+    release_end = end + len(glued) / RATE
+    assert last - round(narration_tail.FADE_OUT_SECONDS * RATE) >= round(
+        (release_end - narration_tail.FRAME_SECONDS) * RATE
+    )
+    # A sound after a pause (the next sentence's onset) is still dropped.
+    leaked = np.concatenate([_silence(0.06), _sibilant(0.15, seed=24, level=0.35), _silence(0.2)])
+    take, _start, end = _take(leaked)
+    _first, last = narration_tail.kept_span(take, RATE, None, "Stop here.")
+    assert last / RATE <= end + narration_tail.FADE_OUT_SECONDS + narration_tail.FRAME_SECONDS + 1e-3
 
 
 def test_a_last_word_heard_wrong_never_cuts_into_the_voice() -> None:
@@ -300,18 +309,22 @@ async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(
 ) -> None:
     seen: list[stitch.Segment] = []
 
-    def fake_stitch(segments: list[stitch.Segment], **_kw: Any) -> None:
+    def fake_stitch(segments: list[stitch.Segment], **_kw: Any) -> Any:
         seen.extend(segments)
+        return SimpleNamespace(absorbed=())
 
     monkeypatch.setattr(stitch, "stitch", fake_stitch)
     media: Any = SimpleNamespace(
+        notes=[],
+        paced_words={},
+        cued_words={},
         lines=[SimpleNamespace(scene_id="a", text="Stop here."), SimpleNamespace(scene_id="b", text="Seven.")],
         spoken=[
             SimpleNamespace(scene_id="a", path="a.wav", heard_words=(("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))),
             SimpleNamespace(scene_id="b", path="other.wav", heard_words=(("Seven.", 0.1, 0.5),)),
         ],
     )
-    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, duration=4.0)
+    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, narration_cues={}, duration=4.0)
     await render.build_stem(plan, {"a": "a.wav", "b": "b.wav"}, tmp_path, media)
     by = {s.scene_id: s for s in seen}
     assert by["a"].text == "Stop here." and by["a"].words == (("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))

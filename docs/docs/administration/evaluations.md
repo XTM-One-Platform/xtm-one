@@ -55,6 +55,7 @@ A dataset saves a new version each time its entries, files, JSON schema or label
 ### Import and share
 
 - `HuggingFace` imports a dataset from the HuggingFace Hub: enter its id, choose the split and the rows, then map its columns to the prompt, the expected answer and the judge instructions. A dataset identical to one you already have opens that one instead.
+- From GitHub, administrators click **GitHub** on the Datasets page, name a public repository (and a branch, tag or commit), check its folders and license, and hand it to the assistant; they can also ask the General Assistant directly (its `dataset-import-from-github` skill). It reads the repository, explains what the data holds, how it maps onto a dataset and its license, writes a conversion script run in the code sandbox, previews the dataset until the import accepts it, and imports it once you agree. The dataset records the repository, commit, files and script it came from, and its description says how it departs from the published data. It needs the code interpreter.
 - `Import ZIP` and `Export as ZIP` move a dataset, files included, between platforms. A ZIP can reach 500 MB, and a file attached to an entry 40 MB. Behind a reverse proxy, its body-size limit must allow them ([Exposing the platform](../deployment/installation.md#exposing-the-platform)).
 - `Read-only` locks a dataset's entries, settings and output family, and prevents deleting it, until you turn it off. Its sharing, set through the API, is not locked.
 
@@ -64,7 +65,7 @@ From `Evaluations`, select `New Evaluation`. The `Create Evaluation` page has fi
 
 1. `Settings`: the name, a description and how the agents run (see [Choose how the agents run](#choose-how-the-agents-run)).
 2. `Scoring`: the output family, the LLM judge and how the scores are computed (see [Choose how it scores](#choose-how-it-scores)).
-3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score.
+3. `Agents`: the agents to evaluate. Mark one as `Baseline`, your reference agent: it shows a star in the run lists, `Compare` and `Search Runs`, and changes no score. An evaluation runs as its owner, with what each agent carries (its integrations, knowledge bases, skills), so it takes only agents its owner can use like anyone else: their own, those shared with them or their groups, and company-managed ones. Being an administrator does not widen that list. If an agent stops being shared with the owner, the evaluation no longer runs until the agent is removed from it or shared again; a copy needs every agent shared with whoever copies it.
 4. `Models`: `Use agent's own model` runs each agent on its configured model; add models to run each agent on them too. A disabled model stays on the evaluation but is skipped until you enable it. The models offered are those of the evaluation owner's providers, also when an administrator edits it. A saved model none of them offers any more is marked `Unavailable`, here and in the `Run` menu, where it cannot be selected: a run that includes it is refused, so remove it or configure a provider that serves it. A disabled model is left out of runs, but stays marked. Copying an evaluation makes you its owner: a model none of your providers offers is kept, marked `Unavailable`, and the copy says so.
 5. `Datasets`: link datasets of the evaluation's output family, or with none yet. `New Dataset` creates one here with the output family chosen in `Scoring`. You can link more later from the evaluation's `Dataset` tab.
 
@@ -149,12 +150,12 @@ To measure the chat application itself (ChatGPT, Claude, Gemini, as people use t
 
 Nothing runs on the platform for imported answers: the `Run` button skips them, a run of imported answers cannot be replayed or re-run (import new answers instead, or `Re-score` it), and it has no performance measure, so it is left out of Overall Performance. Its runs are labeled `Imported answers`.
 
-In both modes, a run measures the model it names: every model call of the evaluated agent goes to that model, and the agents it hands work to in Full Loop run on their own models alone. The failover to another provider or to the fallback model, and the switch to a cheaper model when a budget runs out, keep a chat answering but do not apply to an evaluation run. When the provider refuses the model, for example because its key or gateway policy does not allow it, each entry fails with that error, is left out of the scores, and a run where no entry could be scored ends `Failed`.
+In both modes, a run measures the model it names: every model call of the evaluated agent goes to that model, and the agents it hands work to in Full Loop run on their own models alone. The failover to another provider or to the fallback model, and the switch to a cheaper model when a budget runs out, keep a chat answering but do not apply to an evaluation run. The same holds for a flow under evaluation: its LLM nodes and its agents run on the models they are set to, and so do the flows, assignments and delegated tasks it starts. When the provider refuses the model, for example because its key or gateway policy does not allow it, each entry fails with that error, is left out of the scores, and a run where no entry could be scored ends `Failed`.
 
 ### Run mode and timeout
 
 - `Run Mode`: `Parallel`, the default, starts a launch's runs together, a limited number at a time; `Sequential` runs them one after another.
-- `Execution Timeout (s)`: how long one launch may take, all its runs together (3600 by default).
+- `Execution Timeout (s)`: how long a launch may go without finishing an entry (3600 by default). Every finished entry restarts the count, so a launch that keeps progressing runs to its end, however many runs and entries it has. Past it, its runs fail and can be resumed.
 
 ### Prediction reuse
 
@@ -191,7 +192,11 @@ The evaluation's `Overview` ranks its agents and models on each score: the `Lead
 
 ### Activity
 
-`Activity` lists the runs in groups, newest first, with each run's three scores, versions and status. Select runs to re-run, re-score, compare or delete them.
+`Activity` lists the runs in groups, newest first, with each run's scores, versions and status. Select runs to re-run, re-score, compare or delete them.
+
+`Columns` picks the columns shown: the three overall scores, `Cost` and every quality metric of the evaluation's family. A `STIX Bundle` evaluation shows `Bundle F1`, `Entity F1` and `Relationship F1` until you pick, with `Judge Quality` when its judge is on and `Overall Performance`; another family shows the three overall scores. A metric shows the run's own figure over the entries its scores count, before the consistency penalty `Overall Quality` applies. `Bundle F1` counts the objects and the relationships together, as the comparison does. The pick is kept on the evaluation, the same for everyone who opens it; only the people who can edit the evaluation change it, and changing its family brings back the family's columns.
+
+`Cost` is hidden until you pick it. It shows each run's total estimated cost, in US dollars: the agent's LLM calls, added up over the entries the run's scores count, without the judge. A reused answer is priced from the execution it reuses, so the figure is what the run's answers cost to produce, not necessarily what that launch spent; it has no cost where that execution's usage cannot be counted. A total marked `partial` adds up only some of those entries, and `N/A` means none has a recorded cost, for instance because its model has no price. Where the deployment hides cost data (`OBSERVABILITY_COST_DATA_ENABLED=false`), every cost on the evaluation pages reads `--$`: this column, a run's and an entry's `Estimated LLM Cost`, the comparison with its `Leaderboard`, `Results` and run review, and their CSV exports. `Leaderboard` then offers no cost ranking and `Results` charts quality against time only. Costs are still recorded, and an exported evaluation package carries them.
 
 ### A run
 
@@ -208,6 +213,8 @@ Some entries are measured but left out of the scores, and the run says how many 
 
 - **Execution anomalies**: an entry that failed with a transient provider error (an overload, a rate limit, a server error) or that the platform could not run. They say nothing about the agent: re-run them.
   - An agent with `Skip LLM` whose `Prepare tool` or `Finalize tool` refused or returned an error (no input, no licence, an integration without a base URL) is one the platform could not run. The entry shows the tool's message; fix the configuration and run again. Its answer is never reused.
+  - An answer of a bare model or of `LLM Only` cut at its first output budget is asked again with all the room the model has. Still cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
+  - An entry whose answer still came although some of the model calls made for it were refused (a tool that went on without them: the provider rejected the key or its spending limit is spent, or a quota or licence stopped them) is one the platform could not run properly: the answer measures the refusal, not the model. It is still judged and scored, for information only: the entry is marked `For information only`, its judge score shown in parentheses, and the comparisons draw it faded on a dashed line, in no figure. Fix the key or the budget and run it again.
 - **Judge failures**: a verdict the judge could not deliver, or cut at its output budget. The entry keeps its other metrics.
 - An entry with no value for a counted metric is left out of that metric, and the run lists the reasons.
 
@@ -231,6 +238,7 @@ Some entries are measured but left out of the scores, and the run says how many 
     An entry the run's figures leave out (a platform error or a judge failure) is left out here too; an answer the scorer could not read counts as everything missing.
 - **Review a STIX bundle**: on a `STIX Bundle` entry, `Review bundle` (on an entry's line in a run), `Review bundles` (on an entry's line in `Compare`) or an entry of `Compare models` or `Compare evaluations` opens the expected bundle against the answers, object by object as the scorer compares them: by type, on the report text, side by side, as a relationship graph and as a knowledge graph. An object named differently from the expected one (another name or alias, an ATT&CK id, a defanged value) is shown next to it as a near-miss; it still counts as missed and spurious in the score.
 - `Re-run full`, on a completed run, and `Replay`, on a failed or cancelled one, start a new run with the same versions and pinned dataset versions. `Re-run full` never reuses answers; `Replay` follows `Prediction Reuse`. The original run is not changed.
+- `Resume`, on a failed run, or the play button of a batch for all its failed runs, finishes the same run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. A placebo comparison's run and a run of imported answers cannot be resumed.
 - `Re-score` scores a run's stored answers again with the current scoring settings and replaces its scores. The agents do not run again; the judge, when on, calls its model again.
 - **Tags** label an evaluation, its agents and its runs. A run's tags merge the three: the run's win over the agent's, which win over the evaluation's.
 - `Search Runs`, on the `Evaluations` page, finds runs across every evaluation by a minimum score on any of the three scores, by tag, or baselines only.
@@ -278,6 +286,47 @@ The results come once every run of the comparison has finished. A row whose runs
 In `Activity`, `Search Runs`, the run detail and `Compare`, a comparison's runs carry a `Real`, `Placebo · <target>` or `No target · <target>` tag. They stay out of the leaders, the top 10 and the score charts, which rank configurations. The detail of a placebo run shows the placebo texts, their lengths against the originals, the corpus version, the seed and the language. A comparison's run cannot be re-run or re-scored on its own: run the comparison again.
 
 The platform tools offer the same: `trigger_evaluation` takes a `placebo` option, `get_evaluation` returns the configuration, and `get_placebo_comparison` reads a comparison and its statistics.
+
+
+## Fine-tune a model
+
+**Evaluations > Training** fine-tunes an open-weight model on a dataset, on the
+GPUs of a machine you enrolled as a runner: a DGX, a workstation, or a
+Kubernetes node running a headless runner.
+
+### Prepare the GPU machine
+
+1. Install Docker, the NVIDIA driver and the NVIDIA container toolkit.
+2. Enroll a headless runner on it and turn on its **Fine-tuning** capability.
+3. Open **Training > Trainer on runners** and click **Install**. The runner
+   pulls the trainer image, checks its version, tests the GPUs, and keeps the
+   previous version so you can **Roll back**. With **Update automatically
+   between jobs**, a new platform version updates the trainer when no job runs.
+   A roll back turns that switch off for the runner, so the next update does not
+   bring back the version you left; turn it on again once a fixed version ships.
+
+Models from gated Hugging Face repositories need `HF_TOKEN` in the runner's
+environment.
+
+### Train
+
+1. Click **New training job**, then pick:
+    - **SFT** to learn the expected answers of the dataset (a STIX bundle
+      dataset teaches the model to answer with the bundle), or **DPO** to
+      prefer the expected answer over the answers an evaluation run scored
+      low;
+    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory);
+    - the share of entries held out for the evaluation, and the runner.
+2. Click **Start**. The job page shows live the loss (raw and smoothed), the
+   evaluation loss, the learning rate, the gradient norm, the throughput, the
+   remaining time, every GPU's use, memory, temperature and power, and the
+   trainer's logs. **Stop** ends the training at the next step.
+3. Compare two jobs on the loss chart, or **Duplicate** a job to try other
+   settings on the same split.
+
+The adapter is written on the runner. Serve it with its base model (the job page
+gives the `vllm serve` line), add the model to an integration, and run an
+evaluation on the held-out entries.
 
 ## Next step
 

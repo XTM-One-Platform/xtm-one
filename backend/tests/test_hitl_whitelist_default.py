@@ -43,6 +43,7 @@ def _constant_named_tools() -> set[str]:
     from app.services.builtin_tools.platform_admin import (
         DELETE_OAUTH_DEFAULT,
         GET_PLATFORM_AI_SETTINGS,
+        GET_PLATFORM_STORAGE_REPORT,
         LIST_OAUTH_DEFAULTS,
         UPDATE_PLATFORM_AI_SETTINGS,
         UPSERT_OAUTH_DEFAULT,
@@ -58,6 +59,7 @@ def _constant_named_tools() -> set[str]:
         WAIT_TOOL_NAME,
         CHECK_TASK_STATUS_TOOL_NAME,
         GET_PLATFORM_AI_SETTINGS,
+        GET_PLATFORM_STORAGE_REPORT,
         UPDATE_PLATFORM_AI_SETTINGS,
         LIST_OAUTH_DEFAULTS,
         UPSERT_OAUTH_DEFAULT,

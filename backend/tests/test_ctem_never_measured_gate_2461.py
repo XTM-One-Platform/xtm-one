@@ -48,7 +48,10 @@ class _Db:
 
 
 def _case(state: str = "never_measured") -> SimpleNamespace:
-    title = ctem_case_loop._CONTROL_DECAY_TITLES[state].format(asset="web-01")
+    if state == "never_measured":  # rolled up per group since #3202
+        title = ctem_case_loop.first_measurement_title("Data theft", 1)
+    else:
+        title = ctem_case_loop._CONTROL_DECAY_TITLES[state].format(asset="web-01")
     return SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="control_decay", title=title)
 
 

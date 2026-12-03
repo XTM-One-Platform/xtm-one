@@ -137,8 +137,13 @@ async def _retired(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]
 
 
 async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, subject: str, now: datetime) -> int:
-    """Cancel the case's open items and armed timers, as a delete and a person's close do (#2494)."""
+    """Cancel the case's open items and armed timers, as a delete and a person's close do (#2494).
+
+    The platform closed the case: its open evidence requests are answered as obsolete, as
+    every other system close does (#3560).
+    """
     from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem_cases_store import answer_open_evidence_requests
 
     items, _ = await cancel_case_work(
         db,
@@ -146,7 +151,10 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         item_result=CANCELLED_ITEM_RESULT.format(case_id=case.id, evidence=evidence, subject=subject[:200]),
         timer_outcome=CANCELLED_TIMER_OUTCOME.format(case_id=case.id, evidence=evidence),
         now=now,
+        # A resolve on a retired asset closes the case: its loop item counts (#3251).
+        count_decision=True,
     )
+    await answer_open_evidence_requests(db, case, now=now)
     return len(items)
 
 
@@ -172,7 +180,9 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
             await db.execute(
                 select(CtemSignal)
                 .join(CtemCase, CtemCase.id == CtemSignal.case_id)
-                .where(CtemCase.state.in_(OPEN_STATES), CtemSignal.subject_kind == ASSET_SUBJECT)
+                .where(
+                    CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), CtemSignal.subject_kind == ASSET_SUBJECT
+                )
                 .limit(PASS_BATCH)
             )
         )

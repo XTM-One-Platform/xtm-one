@@ -17,6 +17,12 @@ flow's runs only (tools, knowledge bases, structured output, events).
 Select a node to configure it in the right drawer — large fields open in a
 bigger editor with the expand button next to their label.
 
+A `Structured output` node makes the agent it is wired into answer JSON
+that matches its schema, whatever format the agent is configured with.
+Its schema must be a JSON Schema object: while it is not (a syntax error,
+a list, an unknown type), the node shows a warning, and a run fails the
+agent node rather than let the agent answer in its own format.
+
 A `Budget` node is the one capability worth knowing about before you
 run anything expensive: wire it into several agent nodes and they share
 one spending ceiling, or wire it into a `Flow` node and the ceiling

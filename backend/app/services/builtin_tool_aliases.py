@@ -135,6 +135,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "query_file_json",
             "edit_file_content",
             "annotate_file",
+            "delete_conversation_file",
             "render_html_to_image",
         ),
     ),
@@ -248,6 +249,10 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_placebo_comparison",
             "compare_evaluation_runs",
             "get_agent_feedback",
+            "inspect_github_repository",
+            "read_github_file",
+            "preview_github_dataset_conversion",
+            "import_github_dataset",
         ),
     ),
     "fleets": (
@@ -332,6 +337,11 @@ PLATFORM_ADMIN_FUNCTIONS: frozenset[str] = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
+        # The GitHub dataset import (#3420): the dataset routes are an administrator's.
+        "inspect_github_repository",
+        "read_github_file",
+        "preview_github_dataset_conversion",
+        "import_github_dataset",
     }
 )
 

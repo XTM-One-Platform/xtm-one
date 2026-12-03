@@ -623,7 +623,9 @@ def _planned(spec_raw: dict):
     return preview, spec, plan
 
 
-def test_the_preview_plays_the_bed_the_render_prepares():
+def test_the_preview_plays_the_bed_the_render_prepares(monkeypatch: pytest.MonkeyPatch) -> None:
+    warmed: list[tuple[str, object]] = []
+    monkeypatch.setattr(music, "warm_preview_bed", lambda bed, file_id: warmed.append((bed.digest(), file_id)))
     preview, spec, plan = _planned(
         {
             "title": "T",
@@ -640,6 +642,82 @@ def test_the_preview_plays_the_bed_the_render_prepares():
     assert min(g for _t, g in payload["duck"]) == pytest.approx(10 ** (-12 / 20), abs=1e-3)
     # What the bed is whatever its token: the editor's player keeps its source while it is the same.
     assert payload["key"] == music.Bed.from_claims(claims).digest()
+    # Prepared from the plan on, not inside the player's first request: a built-in track has no source file.
+    assert warmed == [(payload["key"], None)]
+
+
+def test_a_bed_is_prepared_ahead_once_and_a_failure_is_left_to_the_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(music, "_CACHE_DIR", tmp_path)
+    made: list[str] = []
+
+    async def _bed(bed: music.Bed, _file_id: object | None) -> Path:
+        made.append(bed.digest())
+        await asyncio.sleep(0)
+        if bed.ref == "broken":
+            raise RuntimeError("no")
+        return tmp_path / "x.m4a"
+
+    monkeypatch.setattr(music, "preview_bed", _bed)
+    good = music.Bed(kind="track", ref="deep-focus", duration=30.0)
+    broken = music.Bed(kind="track", ref="broken", duration=30.0)
+
+    async def _run() -> None:
+        music.warm_preview_bed(good, None)
+        music.warm_preview_bed(good, None)  # being prepared: nothing more
+        music.warm_preview_bed(broken, None)
+        await asyncio.gather(*list(music._WARMING.values()))
+
+    asyncio.run(_run())
+    assert made == [good.digest(), broken.digest()]
+    assert music._WARMING == {}
+    # On disk already: nothing starts.
+    music._cached(good.digest()).write_bytes(b"x")
+    asyncio.run(_run_once(good))
+    assert made == [good.digest(), broken.digest()]
+
+
+async def _run_once(bed: music.Bed) -> None:
+    music.warm_preview_bed(bed, None)
+    assert bed.digest() not in music._WARMING
+
+
+def test_a_refit_ai_track_is_prepared_again_from_its_new_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.services.video_studio import assets, encoder
+
+    monkeypatch.setattr(music, "_CACHE_DIR", tmp_path)
+    read: list[object] = []
+
+    async def _download(file_id: object, path: str) -> str:
+        read.append(file_id)
+        Path(path).write_bytes(str(file_id).encode())
+        return path
+
+    async def _make_bed(_bed: music.Bed, wav: str, *, source_path: str | None, workdir: Path) -> None:
+        Path(wav).write_bytes(Path(source_path).read_bytes() if source_path else b"track")
+
+    async def _encode(wav: str, out: str) -> None:
+        Path(out).write_bytes(Path(wav).read_bytes())
+
+    monkeypatch.setattr(assets, "download_file", _download)
+    monkeypatch.setattr(music, "make_bed", _make_bed)
+    monkeypatch.setattr(encoder, "encode_preview_bed", _encode)
+    monkeypatch.setattr(music, "_trim_cache", lambda: None)
+    bed = music.Bed(kind="music", ref="7f3c", duration=30.0)
+
+    first = asyncio.run(music.preview_bed(bed, "file-a"))
+    again = asyncio.run(music.preview_bed(bed, "file-a"))
+    refit = asyncio.run(music.preview_bed(bed, "file-b"))
+
+    assert first == again and first != refit
+    assert read == ["file-a", "file-b"]
+    assert refit.read_bytes() == b"file-b"
+    assert len(list(tmp_path.iterdir())) == 2
+    # A built-in track reads no file and keeps its key.
+    track = music.Bed(kind="track", ref="deep-focus", duration=30.0)
+    assert track.cache_key(None) == track.digest()
+    assert asyncio.run(music.preview_bed(track, None)) == music._cached(track.digest())
 
 
 def test_an_ai_track_being_composed_or_failed_previews_its_state():

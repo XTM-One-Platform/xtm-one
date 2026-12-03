@@ -27,8 +27,9 @@ under ``<kind>/<digest>`` of everything it is made from:
 
 Kept in the object store, so any worker finds them, and on this worker's disk
 for the next render here. Best effort both ways: what is not kept is made
-again. An object unread for :data:`KEPT_DAYS` days goes with the hourly sweep
-(:func:`sweep`), a file on the disk after :data:`KEPT_ON_DISK_SECONDS`.
+again. A stored object goes with the hourly retention of
+``VIDEO_STUDIO_RENDER_CACHE_RETENTION_HOURS`` (``cache_retention.render_cache``),
+a file on the disk after :data:`KEPT_ON_DISK_SECONDS`.
 """
 
 from __future__ import annotations
@@ -40,7 +41,6 @@ import shutil
 import tempfile
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.core.utils import format_exception_message
@@ -50,8 +50,6 @@ logger = logging.getLogger(__name__)
 PREFIX = "video-studio/render-cache"
 #: What this worker keeps on its disk, beside the renders' working directories.
 ROOT = Path(tempfile.gettempdir()) / "xtm-render-cache"
-#: An object stored this long ago goes with the hourly sweep; a render that needs it makes it again.
-KEPT_DAYS = 14
 #: A file on this worker's disk nothing used for this long goes with the working directories' sweep.
 KEPT_ON_DISK_SECONDS = 24 * 3600
 
@@ -147,19 +145,6 @@ async def put_json(kind: str, digest: str, value: object) -> None:
         await file_storage.upload_to(body, object_name(kind, digest, ".json"), "application/json")
     except Exception as exc:
         logger.info("Render cache %s/%s not kept: %s", kind, digest[:12], format_exception_message(exc))
-
-
-async def sweep(*, now: datetime | None = None) -> int:
-    """Delete what the store kept more than :data:`KEPT_DAYS` days ago; how many objects."""
-    from app.services.file_storage import file_storage
-
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=KEPT_DAYS)
-    deleted = 0
-    for name, modified in await file_storage.list_objects_modified(f"{PREFIX}/"):
-        if modified is not None and modified < cutoff:
-            await file_storage.delete(name)
-            deleted += 1
-    return deleted
 
 
 def sweep_disk(*, now: float | None = None) -> int:

@@ -65,7 +65,7 @@ import { TagList } from "@/components/ui/tag-list";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 
 import { ModelSelect } from "@/components/ui/model-select";
-import { cn, ROUTING_MODEL_CHOICE } from "@/lib/utils";
+import { cn, DECISION_MODEL_CHOICE, ROUTING_MODEL_CHOICE } from "@/lib/utils";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
 import { useRoutingModelLabel } from "@/hooks/useRoutingModelLabel";
@@ -82,6 +82,8 @@ import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { PersonalIntegrationsBanner } from "./PersonalIntegrationsBanner";
 import { OrphanedIntegrationsNotice } from "./OrphanedIntegrationsNotice";
 import { AGENT_OVERVIEW_SPANS } from "./agent-overview-spans";
+import { DecisionLabelsEditor, DecisionLabelsSummary } from "./DecisionLabelsEditor";
+import { DECISION_MODEL_SOURCE, type DecisionDraft, type DecisionDraftError } from "./decision-config";
 import { Spinner } from "@filigran/design-system";
 
 /** The ids of the model fields the SettingsField labels and helpers name (one General form per page). */
@@ -312,6 +314,11 @@ type GeneralSectionProps = {
   /** `<provider_id>::<model>` — see modelChoiceValue. "" = platform default. */
   llmChoice: string;
   setLlmChoice: (v: string) => void;
+  /** A decision agent's labels, edited while the model is the decision model. */
+  decisionDraft: DecisionDraft;
+  setDecisionDraft: (v: DecisionDraft) => void;
+  /** Why the labels cannot be saved; empty when they can. */
+  decisionErrors: DecisionDraftError[];
   /** Provider configs, so an option can name the one that offers the model. */
   llmProviders?: LLMProvider[] | null;
   temperature: number | null;
@@ -391,8 +398,8 @@ type GeneralSectionProps = {
   onCatalogPersonalToolsToggle: (val: boolean) => void;
   integrations?: Integration[];
   catalog?: ProviderCatalogItem[];
-  /** Lend the owner's personal integrations through this agent (`[]` stops). */
-  onLendIntegrations?: (integrationIds: string[]) => void;
+  /** Withhold exactly these integrations from the people the agent is shared with; `[]` withholds nothing (lends them all). */
+  onWithholdIntegrations?: (integrationIds: string[]) => void;
   onMakeBindingsPerUser?: (integrationIds: string[]) => void;
 };
 
@@ -414,6 +421,9 @@ export function GeneralSection({
   setTags,
   llmChoice,
   setLlmChoice,
+  decisionDraft,
+  setDecisionDraft,
+  decisionErrors,
   llmProviders,
   temperature,
   setTemperature,
@@ -483,7 +493,7 @@ export function GeneralSection({
   onPublicCatalogToggle,
   onCatalogPersonalToolsToggle,
   integrations,
-  onLendIntegrations,
+  onWithholdIntegrations,
   onMakeBindingsPerUser,
 }: GeneralSectionProps) {
   const aiOff = useAiActionDisabled();
@@ -495,6 +505,8 @@ export function GeneralSection({
   const guardrailsRef = useRef<HTMLTextAreaElement>(null);
   const [showHitlPrompt, setShowHitlPrompt] = useState(false);
   const catalogEnabled = useAICatalogEnabled();
+  // A decision agent asks the decision model one choice question per turn: no LLM loop to tune.
+  const onDecisionModel = llmChoice === DECISION_MODEL_CHOICE;
 
   // Only the active persona version badge is rendered here, so a
   // single-row fetch suffices: the list is ordered by newest first and
@@ -587,7 +599,7 @@ export function GeneralSection({
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-3">
           <CardTitle className="content-base">{t_i18n("General")}</CardTitle>
-          <CardEditActions editing={editingGeneral} canEdit={canManage} onEdit={onStartEditGeneral} onCancel={onCancelGeneral} onSave={onSaveGeneral} saveDisabled={isPending} testIds={{ edit: "edit-general" }} />
+          <CardEditActions editing={editingGeneral} canEdit={canManage} onEdit={onStartEditGeneral} onCancel={onCancelGeneral} onSave={onSaveGeneral} saveDisabled={isPending || decisionErrors.length > 0} testIds={{ edit: "edit-general" }} />
         </CardHeader>
         <CardContent className="px-4 pb-4 pt-0">
           {editingGeneral ? (
@@ -636,7 +648,7 @@ export function GeneralSection({
                   id={MODEL_FIELD_ID}
                   label={t_i18n("Model")}
                   info={t_i18n("The language model that answers for this agent, for example a GPT or Claude model. Platform default uses the platform's default model; Platform routing model uses the model set as the platform's routing model.")}
-                  helper={t_i18n("The model that answers for this agent.")}
+                  helper={onDecisionModel ? t_i18n("Each turn asks the decision model one choice question.") : t_i18n("The model that answers for this agent.")}
                 >
                   <ModelSelect
                     id={MODEL_FIELD_ID}
@@ -647,13 +659,21 @@ export function GeneralSection({
                     pinned={[
                       { value: "__default__", label: t_i18n("Platform default") },
                       { value: ROUTING_MODEL_CHOICE, label: t_i18n("Platform routing model"), selectedLabel: routingModel.label },
+                      { value: DECISION_MODEL_CHOICE, label: t_i18n("Decision model") },
                     ]}
                     value={llmChoice || "__default__"}
                     onValueChange={(v) => setLlmChoice(v === "__default__" ? "" : v)}
                   />
                 </SettingsField>
               </div>
+              {onDecisionModel && (
+                <>
+                  <p className="content-compact text-default-secondary">{t_i18n("A decision agent answers its decision only: no tools, no LLM loop.")}</p>
+                  <DecisionLabelsEditor draft={decisionDraft} onChange={setDecisionDraft} errors={decisionErrors} />
+                </>
+              )}
               {/* Model settings, compact (#11694): Temperature and Max Iterations 50/50, then the three selects 33/33/33; one column under sm, DOM order = reading order */}
+              {!onDecisionModel && (
               <div className="grid items-start gap-4 sm:grid-cols-2" data-testid="agent-general-sliders">
               {/* Temperature (UX s.2: DS Label at body size, info bubble, helper tied to the control, #11585) */}
               <SettingsField
@@ -725,8 +745,10 @@ export function GeneralSection({
                 </div>
               </SettingsField>
               </div>
+              )}
               <div className="grid items-start gap-4 sm:grid-cols-2" data-testid="agent-general-selects">
               {/* Reasoning Effort */}
+              {!onDecisionModel && (
               <SettingsField
                 id={REASONING_EFFORT_FIELD_ID}
                 label={t_i18n("Reasoning Effort")}
@@ -752,6 +774,7 @@ export function GeneralSection({
                   </SelectContent>
                 </Select>
               </SettingsField>
+              )}
               {/* Organization context (#11533) */}
               <div className="min-w-0">
                 <OrganizationContextModeSelect scope="agent" value={organizationContextMode} onChange={setOrganizationContextMode} />
@@ -762,7 +785,7 @@ export function GeneralSection({
                 id={PERSONA_FIELD_ID}
                 label={t_i18n("Persona / System Prompt")}
                 info={t_i18n("The instructions the agent follows in every run: its role, tone and rules, for example \"You are a CTI analyst; answer in English\". Saving a change makes a new version. Empty leaves the agent without standing instructions.")}
-                helper={t_i18n("The agent's standing instructions; saving a change makes a new version.")}
+                helper={onDecisionModel ? t_i18n("The question asked to the decision model, for example \"Is this indicator still malicious?\"; saving a change makes a new version.") : t_i18n("The agent's standing instructions; saving a change makes a new version.")}
                 action={
                   <div className="flex items-center gap-1" data-testid="persona-tools">
                     {activePersonaVersionNumber !== undefined && (
@@ -897,7 +920,7 @@ export function GeneralSection({
                   ) : <span className="content-base text-default-secondary italic">{t_i18n("None")}</span>}
                 </OverviewTile>
                 <OverviewTile label={t_i18n("Model")} span={AGENT_OVERVIEW_SPANS.model}>
-                  {agent.llm_model_source === "routing" ? routingModel.label : agent.llm_model || <span className="content-base text-default-secondary italic">{t_i18n("Platform default")}</span>}
+                  {agent.llm_model_source === "routing" ? routingModel.label : agent.llm_model_source === DECISION_MODEL_SOURCE ? t_i18n("Decision model") : agent.llm_model || <span className="content-base text-default-secondary italic">{t_i18n("Platform default")}</span>}
                 </OverviewTile>
                 <OverviewTile label={t_i18n("Chat")} icon={<MessageSquareOff className="h-3 w-3 shrink-0 text-default-secondary" />} span={AGENT_OVERVIEW_SPANS.chat}>
                   <div className="flex min-w-0 items-center gap-2">
@@ -927,6 +950,7 @@ export function GeneralSection({
                   {agent.max_iterations !== null && agent.max_iterations !== undefined ? <span className="content-base font-mono-plex">{agent.max_iterations}</span> : <TruncatedText text={t_i18n("Default ({value})", { value: platformMaxIterations })} className="content-base text-default-secondary italic" />}
                 </OverviewTile>
               </OverviewGrid>
+              {agent.llm_model_source === DECISION_MODEL_SOURCE && <DecisionLabelsSummary config={agent.config} />}
               {agent.persona && (
                 <div className="rounded-sm bg-elevation-hover px-3 py-2.5 min-w-0 overflow-hidden">
                   <div className="flex items-center justify-between">
@@ -1547,7 +1571,7 @@ export function GeneralSection({
                 sharedUserIds={userSharing.userIds}
                 currentUserId={currentUserId}
                 disabled={isPending}
-                onLend={onLendIntegrations}
+                onWithhold={onWithholdIntegrations}
                 onMakeBindingsPerUser={onMakeBindingsPerUser}
               />
             )}

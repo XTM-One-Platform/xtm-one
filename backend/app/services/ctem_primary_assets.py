@@ -91,7 +91,17 @@ def decision_assets(decision: Any) -> list[str]:
     for entry in sources:
         if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
             hops += entry["chain"]
-    names += [hop.get("asset") for hop in hops if isinstance(hop, dict)]
+    # #3198: a threat case's assets come from the hops that set its criticality; a name-only hop
+    # (no version verified, matched by a software name alone, #2780) stays a possible exposure in
+    # the record and is never one of the case's assets.
+    raw_inputs = decision.get("inputs")
+    threat = isinstance(raw_inputs, dict) and raw_inputs.get("trigger_path") == "relevant_threat"
+    names += [
+        hop.get("asset")
+        for hop in hops
+        if isinstance(hop, dict)
+        and not (threat and not hop.get("version_verified") and hop.get("reference") and hop.get("match") == "name")
+    ]
     return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
 
 
@@ -347,6 +357,18 @@ def _name_part(value: str) -> str:
     return text[: match.start()].rstrip(" ,;") if match else text
 
 
+def _version_core(token: str) -> str:
+    """*token* without a closing comma and the brackets that wrap it: ``105.0.5176.1`` of ``(105.0.5176.1)`` (#3188).
+
+    OpenCTI names a software ``google chrome 105.0.5176.1 (105.0.5176.1)``: the bracketed repeat of
+    the version is a version token too, so it is dropped with the version it repeats.
+    """
+    core = token.rstrip(",")
+    if len(core) > 2 and core[0] in "([" and core[-1] in ")]":
+        core = core[1:-1]
+    return core
+
+
 def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
@@ -362,7 +384,7 @@ def software_family(ref: str) -> str:
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
     tokens = _name_part(text).strip().lower().split()
     while len(tokens) > 1:
-        last = tokens[-1].rstrip(",")
+        last = _version_core(tokens[-1])
         if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
             break
         tokens.pop()
@@ -373,7 +395,7 @@ def software_family(ref: str) -> str:
 def _name_tokens(value: str) -> tuple[str, ...]:
     """The name tokens of a software name: its version range and closing version tokens left out (#2711)."""
     tokens = _name_part(value).strip().lower().split()
-    while len(tokens) > 1 and _VERSION_TOKEN.fullmatch(tokens[-1].rstrip(",")):
+    while len(tokens) > 1 and _VERSION_TOKEN.fullmatch(_version_core(tokens[-1])):
         tokens.pop()
     return tuple(tokens)
 
@@ -625,13 +647,22 @@ def family_reach_allowed(ref: str, os_family: str, *, repository: bool = False, 
     return any(not is_family_word(label) and _platform_of_ref(label) == family for label in labels)
 
 
+#: #3198: the edition words that close a product's own name (``NGINX Open Source``, ``Redis Community
+#: Edition``): a one-word label that is the product word before them still names the product.
+EDITION_WORDS: frozenset[str] = frozenset(
+    {"community", "edition", "enterprise", "free", "lts", "open", "oss", "pro", "professional", "source", "standard"}
+)
+
+
 def one_word_in_title(label: str, ref: str) -> bool:
     """Whether a one-word *label* only names one word of a multi-word title *ref* (#2780).
 
     ``analytics`` (an npm package) is a word of ``Citrix Analytics``, ``react`` of ``React Server
-    Components``: a one-word label carries no vendor, so it never names a vendor-qualified title by
-    one of its words. A CPE, a one-token package name (``nginx_plus``, the compound rules of #2711)
-    or a title of one name word (``Safari 0``, its version left out) answers False.
+    Components``, ``open`` of ``NGINX Open Source``: a one-word label carries no vendor, so it never
+    names a vendor-qualified title by one of its words. A CPE, a one-token package name (``nginx_plus``,
+    the compound rules of #2711) or a title of one name word (``Safari 0``, its version left out)
+    answers False, and so does the product word of a title closed by edition words only (#3198:
+    ``nginx`` names ``NGINX Open Source``; ``open`` names nothing, an edition word is no product).
     """
     text = str(ref or "").strip()
     if not text or text.lower().startswith("cpe:") or is_url_like(text):
@@ -641,7 +672,10 @@ def one_word_in_title(label: str, ref: str) -> bool:
         return False
     words = [w for w in _name_words(text)[0] if not w.isdigit()]
     named = _name_words(str(label or ""))[0]
-    return len(named) == 1 and len(words) >= 2 and named[0] in words
+    if len(named) != 1 or len(words) < 2 or named[0] not in words:
+        return False
+    product_word = words[0] == named[0] and named[0] not in EDITION_WORDS
+    return not (product_word and all(w in EDITION_WORDS for w in words[1:]))
 
 
 def match_kind(ref: str, label: str) -> str:
@@ -771,18 +805,27 @@ class PrimaryAssetIndex:
     _labels: tuple[ProductIndex, dict[str, set[int]]] | None = field(default=None, repr=False)
     _label_cache: dict[str, frozenset[str]] = field(default_factory=dict, repr=False)
 
-    def _running(self, ref: str) -> frozenset[int]:
-        """Indexes of the reachers running software *ref*, cached per reference."""
-        hit = self._cache.get(ref)
+    def _running(self, ref: str, *, titles_by_word: bool = True) -> frozenset[int]:
+        """Indexes of the reachers running software *ref*, cached per reference.
+
+        *titles_by_word* False (#3198, the threat path): a one-word label met only as one word of a
+        multi-word title (:func:`one_word_in_title`: ``open`` or ``react`` for ``NGINX Open Source``
+        or ``React Server Components``) runs nothing that *ref* names.
+        """
+        cache_key = ref if titles_by_word else f"\x00strict\x00{ref}"
+        hit = self._cache.get(cache_key)
         if hit is None:
-            labels = self._labels_of(ref)
+            labels = self._labels_of(ref, titles_by_word=titles_by_word)
             holders = self._labels[1] if self._labels else {}
             hit = frozenset(i for label in labels for i in holders[label])
-            self._cache[ref] = hit
+            self._cache[cache_key] = hit
         return hit
 
-    def _labels_of(self, ref: str) -> frozenset[str]:
-        """The inventory labels software *ref* names, cached per reference (#2711)."""
+    def _labels_of(self, ref: str, *, titles_by_word: bool = True) -> frozenset[str]:
+        """The inventory labels software *ref* names, cached per reference (#2711).
+
+        *titles_by_word* False (#3198) leaves out a one-word label that only names one word of *ref*.
+        """
         hit = self._label_cache.get(ref)
         if hit is None:
             if self._labels is None:
@@ -793,17 +836,24 @@ class PrimaryAssetIndex:
                 self._labels = (ProductIndex(holders), holders)
             hit = frozenset(self._labels[0].matching(ref))
             self._label_cache[ref] = hit
-        return hit
+        if titles_by_word:
+            return hit
+        return frozenset(label for label in hit if not one_word_in_title(label, ref))
 
-    def _label(self, reacher: Reacher, ref: str) -> str:
+    def _label(self, reacher: Reacher, ref: str, *, titles_by_word: bool = True) -> str:
         """The label *reacher* runs that *ref* names (#2711: the hop says what the asset runs), else ``""``."""
         if not ref:
             return ""
-        named = self._labels_of(ref)
+        named = self._labels_of(ref, titles_by_word=titles_by_word)
         return next((str(label) for label in reacher.products.values() if str(label) in named), "")
 
     def _matching(
-        self, software: list[str], keys: list[str] | None, *, keys_only: bool = False
+        self,
+        software: list[str],
+        keys: list[str] | None,
+        *,
+        keys_only: bool = False,
+        titles_by_word: bool = True,
     ) -> list[tuple[Reacher, str]]:
         """The reachers *software* or subject *keys* name, each with the software reference it runs.
 
@@ -811,6 +861,7 @@ class PrimaryAssetIndex:
         reaches only a device of that known OS family, never a repository (#2680).
         With *keys_only* (#2701: the evidence names its assets), only the reachers *keys*
         name are kept; *software* still says which reference each of them runs.
+        *titles_by_word* False (#3198): see :meth:`_running`.
         """
         wanted = {k for k in (keys or []) if k}
         tails = tail_refs(software)
@@ -821,7 +872,7 @@ class PrimaryAssetIndex:
                 continue
             named = family = ""
             for ref, is_family in refs:
-                if (family if is_family else named) or i not in self._running(ref):
+                if (family if is_family else named) or i not in self._running(ref, titles_by_word=titles_by_word):
                     continue
                 if is_family:
                     if family_reach_allowed(
@@ -843,6 +894,7 @@ class PrimaryAssetIndex:
         *,
         keys_only: bool = False,
         fixed_version: str | Sequence[str] | None = None,
+        titles_by_word: bool = True,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -855,6 +907,8 @@ class PrimaryAssetIndex:
         ``family_only`` (#2680) holds when every asset of the chain is reached only by a bare OS
         family reference (``Windows``): a possible exposure, never a running product.
         *fixed_version* (#2747) is the CVE's fix, the only bound a reference naming no version is checked on.
+        *titles_by_word* False (#3198, the threat path): a one-word label never reaches a multi-word
+        title by one of its words (:func:`one_word_in_title`), so the asset gets no hop at all.
         """
         if not self.reachers:
             return []
@@ -862,11 +916,11 @@ class PrimaryAssetIndex:
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
-        for reacher, matched in self._matching(ordered, keys, keys_only=keys_only):
+        for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
             verified = bool(basis)
             family_only = bool(matched) and is_family_word(matched)
-            label = self._label(reacher, matched) or matched
+            label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 if key in found:
@@ -904,7 +958,13 @@ class PrimaryAssetIndex:
         )
 
     def supporting(
-        self, software: list[str], keys: list[str] | None, primary_asset_key: str, *, keys_only: bool = False
+        self,
+        software: list[str],
+        keys: list[str] | None,
+        primary_asset_key: str,
+        *,
+        keys_only: bool = False,
+        titles_by_word: bool = True,
     ) -> list[dict[str, Any]]:
         """Every inventory asset *software* or *keys* name that reaches *primary_asset_key*, one entry per asset.
 
@@ -914,7 +974,7 @@ class PrimaryAssetIndex:
         """
         rank = {s: n for n, s in enumerate(SOURCE_ORDER)}
         out: list[dict[str, Any]] = []
-        for reacher, matched in self._matching(software, keys, keys_only=keys_only):
+        for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             links = [
                 (link, kind, through)
                 for link, kind, through in reacher.links
@@ -936,7 +996,12 @@ class PrimaryAssetIndex:
         return sorted(out, key=lambda e: (e["asset"].casefold(), e["asset"]))
 
     def totals(
-        self, software: list[str], keys: list[str] | None = None, *, keys_only: bool = False
+        self,
+        software: list[str],
+        keys: list[str] | None = None,
+        *,
+        keys_only: bool = False,
+        titles_by_word: bool = True,
     ) -> dict[str, dict[str, int]]:
         """Per primary asset key, how many inventory assets reach it: ``{assets, direct, via_group}``.
 
@@ -946,7 +1011,7 @@ class PrimaryAssetIndex:
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
         """
         out: dict[str, dict[str, int]] = {}
-        for reacher, matched in self._matching(software, keys, keys_only=keys_only):
+        for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family_only = bool(matched) and is_family_word(matched)
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:

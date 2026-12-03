@@ -222,8 +222,13 @@ async def test_opening_or_joining_a_case_drops_every_cached_view_after_the_commi
         published.append(name)
         return True
 
+    async def no_demo(items):
+        return items
+
     monkeypatch.setattr("app.services.ctem_cases_view.forget_all_views", forget_all)
     monkeypatch.setattr("app.services.platform_events.publish", publish)
+    # The demo-case filter (#3475) reads the database; this unit test has none.
+    monkeypatch.setattr("app.services.ctem_case_demo.drop_demo_events", no_demo)
     events = loop.PendingEvents()
     await loop.open_from_signal(FakeSession(), _signal(), events=events, now=NOW)
     assert await loop.publish_pending(events) == 1
@@ -326,7 +331,6 @@ def test_paths_with_no_cve_map_to_their_remediation_kind(path, kind):
 @pytest.mark.parametrize(
     "state,title",
     [
-        ("never_measured", "Measure kibana.example.com for the first time (no test evidence yet)"),
         ("attested_only", "Measure the control on kibana.example.com (attested only)"),
         ("expired", "Re-test the control on kibana.example.com"),
         ("unknown_state", "Restore the control on kibana.example.com: some reason"),
@@ -349,7 +353,7 @@ def test_a_control_decay_case_is_worded_by_its_evidence_state(state, title):
 
 
 def test_a_never_measured_asset_is_a_first_measurement_not_a_missing_control():
-    """#2352: a connector-discovered asset never measured asks for a first measurement."""
+    """#2352: a connector-discovered asset never measured asks for a first measurement, rolled up per group (#3202)."""
     fix = loop.fix_of(
         _signal(
             trigger_path="control_decay",
@@ -363,9 +367,10 @@ def test_a_never_measured_asset_is_a_first_measurement_not_a_missing_control():
             },
         )
     )
-    assert fix.title.startswith("Measure kibana.example.com for the first time")
+    # #3202 reopened: the risk scenario groups first, so a large inventory opens one case per scenario.
+    assert fix.title == "Measure 1 asset of Data theft for the first time (no test evidence yet)"
     assert "Put in place" not in fix.title
-    assert fix.kind == "restore_control" and fix.key == "restore_control:asset/kibana.example.com"
+    assert fix.kind == "restore_control" and fix.key == "restore_control:first_measurement/data theft"
 
 
 def test_a_mitigation_regression_keeps_the_restore_wording():
@@ -425,7 +430,8 @@ class CloseSession(FakeSession):
         self.case = case
 
     async def execute(self, _statement):
-        value = self.reads.pop(0)
+        # Past the planned reads: the close's read of the case's open items and timers (#3337), none.
+        value = self.reads.pop(0) if self.reads else _Rows()
         if isinstance(value, _Rows):
             return SimpleNamespace(scalars=lambda: value)
         return SimpleNamespace(scalar_one_or_none=lambda: value, first=lambda: value)
@@ -521,6 +527,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "retired": 0,
         "owned": 0,
         "merged": 0,
+        "labelled": 0,
     }
     bad.expired = False
     assert bad.state == "confirmed" and good.state == "case_opened"

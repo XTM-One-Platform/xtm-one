@@ -61,6 +61,13 @@ itself spells (a metadata address is still refused) and resolves nothing.
 Refusals answer one generic message (:data:`REFUSED_DETAIL`); the host, the
 address and its class go to the log only, so a refusal is no oracle for how
 internal names resolve.
+
+A connection made for someone with no account (a public chat widget visitor,
+``services/widget_mcp_servers.py``) is held to a stricter rule whatever the
+policy says: :func:`public_only_client` connects only to globally routable
+addresses, judged on the address connected to, with no trusted origin, no
+outbound proxy and no relay group. :func:`public_host_problem` and
+:func:`public_url_problem` tell, before that, whether a URL can meet it.
 """
 
 from __future__ import annotations
@@ -240,6 +247,78 @@ def _parse_ip(address: str) -> IPAddress | None:
         return ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         return None
+
+
+def public_address_refusal(url: httpx.URL, ip: IPAddress) -> str | None:
+    """Why the public-only rule refuses *ip*, whatever the MCP server URL policy and its trusted origins."""
+    return forbidden_address_reason(ip)
+
+
+def _is_local_name(host: str) -> bool:
+    """A name only a local resolver answers: ``localhost``, ``*.localhost`` or a single label."""
+    name = host.rstrip(".").lower()
+    return name == "localhost" or name.endswith(".localhost") or "." not in name
+
+
+def public_host_problem(url: str | None) -> str | None:
+    """Why *url* cannot meet the public-only rule from its text alone, or ``None``; no network.
+
+    A URL the policy refuses whatever the route, a host that is (or spells) an
+    address that is not public, or a local name.
+    """
+    if url is None or not url.strip():
+        return "no URL"
+    try:
+        parsed = parse_server_url(url)
+    except MCPServerURLRefusedError:
+        return "not a valid MCP server URL"
+    spelled = _spelled_address(parsed)
+    if spelled is not None:
+        return public_address_refusal(parsed, spelled)
+    if _is_local_name(parsed.host):
+        return "local name"
+    return None
+
+
+async def public_url_problem(url: str | None) -> str | None:
+    """Why *url* cannot meet the public-only rule now, or ``None``.
+
+    :func:`public_host_problem`, then every address the name resolves to must
+    be public; a name that does not resolve fails too (the connection is held
+    to the same rule when it opens, on the address it connects to).
+    """
+    if problem := public_host_problem(url):
+        return problem
+    parsed = parse_server_url(url or "")
+    if _spelled_address(parsed) is not None:
+        return None
+    port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
+    try:
+        infos = await asyncio.wait_for(_resolve(parsed.raw_host.decode("ascii"), port), _SAVE_DNS_TIMEOUT_SECONDS)
+    except (OSError, TimeoutError, UnicodeError):
+        return "does not resolve"
+    addresses = [ip for info in infos if (ip := _parse_ip(str(info[4][0]))) is not None]
+    if not addresses:
+        return "does not resolve"
+    for ip in addresses:
+        if why := public_address_refusal(parsed, ip):
+            logger.info("MCP server URL not public: host %r resolves to %s, a %s", parsed.host[:200], ip, why)
+            return why
+    return None
+
+
+def public_only_client(**kwargs: Any) -> httpx.AsyncClient:
+    """An egress client that connects only to public addresses: the public-only rule.
+
+    Always direct (no relay group, no outbound proxy, nothing read from the
+    environment), each connection judged on the address it connects to, so a
+    name that resolves to a public address on save and to another one later
+    is refused when it does.
+    """
+    transport = PinnedTransport(
+        public_address_refusal, refusal=REFUSED_DETAIL, resolve=lambda host, port: _resolve(host, port)
+    )
+    return egress_client(route=None, transport=transport, trust_env=False, **kwargs)
 
 
 def guarded_transport() -> PinnedTransport:

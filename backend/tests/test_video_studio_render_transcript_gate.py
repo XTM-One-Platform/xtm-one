@@ -284,6 +284,8 @@ def test_scene_windows_offset_by_one_scene_score_every_narration_at_zero(monkeyp
     plan = SimpleNamespace(
         document=document,
         narration_starts={s: a for s, (a, _b) in spans.items()},
+        step_windows={},
+        narration_cues={},
         narration_spans=spans,
         voice_windows=lambda **_: list(spans.values()),
         duration=len(voice) / RATE,

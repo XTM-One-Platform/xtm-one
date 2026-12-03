@@ -175,6 +175,43 @@ async def create_custom_dashboard(
 
 
 @router.post(
+    "/from-integration/{integration_id}", response_model=CustomDashboardResponse, status_code=status.HTTP_201_CREATED
+)
+async def create_dashboard_from_integration(
+    integration_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The dashboard *integration_id*'s provider ships (``dashboard_integration_packs``), created for the caller and
+    reading through that integration.
+
+    404 when the caller cannot see the integration or its provider ships none; 422 when they cannot read through
+    it with their own credential (``save_dashboard`` checks every source against the writer).
+    """
+    from app.api.v1.helpers import get_user_group_ids, get_user_integration
+    from app.services.dashboard_integration_packs import IntegrationDashboardError, create_from_integration
+
+    integration = await get_user_integration(
+        db, user.id, integration_id, await get_user_group_ids(db, user.id), is_admin=user.is_admin
+    )
+    try:
+        dashboard = await create_from_integration(db, user_id=user.id, integration=integration)
+    except IntegrationDashboardError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DashboardSpecError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    await log_audit(
+        db, user=user, action="create", entity_type="custom_dashboard", entity_id=dashboard.id, entity_name=dashboard.title,
+        summary=f"Created dashboard '{dashboard.title}' from the integration '{integration.name}'",
+        details={"integration_id": str(integration.id), "provider": integration.provider}, request=request,
+    )  # fmt: skip
+    await db.commit()
+    await db.refresh(dashboard)
+    return _response(dashboard, "owner")
+
+
+@router.post(
     "/import", response_model=CustomDashboardImportResponse, status_code=status.HTTP_201_CREATED
 )
 async def import_custom_dashboard(

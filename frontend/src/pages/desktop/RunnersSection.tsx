@@ -132,6 +132,7 @@ const CAP_ICON: Record<string, LucideIcon> = {
   run_shell: Terminal,
   file_ops: FolderOpen,
   browser_control: Globe,
+  training: Cpu,
 };
 
 const DOWNLOAD_PLATFORMS: RunnerPlatform[] = ["windows", "macos", "linux"];

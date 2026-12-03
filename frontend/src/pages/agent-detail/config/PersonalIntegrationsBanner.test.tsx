@@ -3,7 +3,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 import type { Integration } from "@/types";
 import { PersonalIntegrationsBanner } from "./PersonalIntegrationsBanner";
-import { lendsAll, unsharedPersonalIntegrations } from "./personal-integrations";
+import { unsharedPersonalIntegrations, withheldAmong } from "./personal-integrations";
 
 const OWNER = "owner-1";
 const GROUP = "group-1";
@@ -24,9 +24,11 @@ function integration(id: string, overrides: Partial<Integration> = {}): Integrat
 const bound = { custom_openapi: ["i-1", "i-2"] };
 const integrations = [integration("i-1"), integration("i-2")];
 
-function agent(lending: { integration_ids: string[]; set_by: string; set_at: string } | null = null) {
-  return { user_id: OWNER, owner_name: "Owner", integration_bindings: bound, integration_lending: lending };
+function agent(withholding: { integration_ids: string[]; set_by: string | null; set_at: string } | null = null) {
+  return { user_id: OWNER, owner_name: "Owner", integration_bindings: bound, integration_withholding: withholding };
 }
+
+const withholding = (ids: string[]) => ({ integration_ids: ids, set_by: OWNER, set_at: "2026-11-05T10:00:00Z" });
 
 describe("unsharedPersonalIntegrations", () => {
   it("keeps the bound personal integrations shared with none of the agent's groups", () => {
@@ -63,44 +65,71 @@ describe("unsharedPersonalIntegrations", () => {
   });
 });
 
-describe("lendsAll", () => {
-  it("is true only when every personal integration is lent", () => {
-    const lending = { integration_ids: ["i-1"], set_by: OWNER, set_at: "2026-11-05T10:00:00Z" };
-    expect(lendsAll(lending, ["i-1"])).toBe(true);
-    // A newly bound integration brings the full banner back.
-    expect(lendsAll(lending, ["i-1", "i-2"])).toBe(false);
-    expect(lendsAll(null, ["i-1"])).toBe(false);
+describe("withheldAmong", () => {
+  it("keeps the withheld ids among the integrations listed", () => {
+    expect([...withheldAmong(withholding(["i-1", "gone"]), ["i-1", "i-2"])]).toEqual(["i-1"]);
+    expect(withheldAmong(null, ["i-1"]).size).toBe(0);
   });
 });
 
 describe("PersonalIntegrationsBanner", () => {
-  it("lets the owner use their integrations through the agent", () => {
-    const onLend = vi.fn();
+  it("lists every personal integration as lent by default", () => {
     renderWithProviders(
-      <PersonalIntegrationsBanner agent={agent()} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId={OWNER} onLend={onLend} />,
+      <PersonalIntegrationsBanner agent={agent()} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId={OWNER} onWithhold={vi.fn()} />,
     );
-    expect(screen.getByText("Personal integrations on a shared agent")).toBeTruthy();
-    expect(screen.queryByText(/recommended/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Use my integrations through this agent" }));
-    expect(onLend).toHaveBeenCalledWith(["i-1", "i-2"]);
+    expect(screen.getByText("Lent to the people this agent is shared with")).toBeTruthy();
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(2);
+    for (const sw of switches) expect(sw.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("collapses to one line once lent, and Review reopens every choice", () => {
-    const onLend = vi.fn();
-    const lending = { integration_ids: ["i-1", "i-2"], set_by: OWNER, set_at: "2026-11-05T10:00:00Z" };
+  it("withholds one integration when its switch is turned off", () => {
+    const onWithhold = vi.fn();
     renderWithProviders(
-      <PersonalIntegrationsBanner agent={agent(lending)} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId={OWNER} onLend={onLend} />,
+      <PersonalIntegrationsBanner agent={agent()} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId={OWNER} onWithhold={onWithhold} />,
     );
-    expect(screen.queryByText("Personal integrations on a shared agent")).toBeNull();
-    expect(screen.getByText(/Personal integrations used through this agent: 2, set by Owner on/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    expect(screen.getByText("Personal integrations on a shared agent")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Stop using my integrations through this agent" }));
-    expect(onLend).toHaveBeenCalledWith([]);
+    fireEvent.click(screen.getByRole("switch", { name: "Lend Integration i-2 through this agent" }));
+    expect(onWithhold).toHaveBeenCalledWith(["i-2"]);
   });
 
-  it("offers the owner the lending on an agent shared with people only", () => {
-    const onLend = vi.fn();
+  it("lets the owner lend a withheld integration again", () => {
+    const onWithhold = vi.fn();
+    renderWithProviders(
+      <PersonalIntegrationsBanner
+        agent={agent(withholding(["i-1", "i-2"]))}
+        integrations={integrations}
+        sharedGroupIds={[GROUP]}
+        currentUserId={OWNER}
+        onWithhold={onWithhold}
+      />,
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Lend Integration i-1 through this agent" }));
+    expect(onWithhold).toHaveBeenCalledWith(["i-2"]);
+  });
+
+  it("lets an editor withhold but not lend again", () => {
+    const fromAgent = [
+      { id: "i-1", name: "Integration i-1", provider: "custom_openapi" },
+      { id: "i-2", name: "Integration i-2", provider: "custom_openapi" },
+    ];
+    const onWithhold = vi.fn();
+    renderWithProviders(
+      <PersonalIntegrationsBanner
+        agent={{ ...agent(withholding(["i-1"])), shared_personal_integrations: fromAgent }}
+        integrations={[]}
+        sharedGroupIds={[GROUP]}
+        currentUserId="editor-2"
+        onWithhold={onWithhold}
+      />,
+    );
+    expect(screen.getByText(/only Owner can lend it again/)).toBeTruthy();
+    const withheld = screen.getByRole("switch", { name: "Lend Integration i-1 through this agent" });
+    expect(withheld.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("switch", { name: "Lend Integration i-2 through this agent" }));
+    expect(onWithhold).toHaveBeenCalledWith(["i-1", "i-2"]);
+  });
+
+  it("lists an agent shared with people only", () => {
     renderWithProviders(
       <PersonalIntegrationsBanner
         agent={agent()}
@@ -108,55 +137,9 @@ describe("PersonalIntegrationsBanner", () => {
         sharedGroupIds={null}
         sharedUserIds={["user-2"]}
         currentUserId={OWNER}
-        onLend={onLend}
       />,
     );
-    expect(screen.getByText("Personal integrations on a shared agent")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Use my integrations through this agent" }));
-    expect(onLend).toHaveBeenCalledWith(["i-1", "i-2"]);
-  });
-
-  it("offers the lending to the owner only", () => {
-    renderWithProviders(
-      <PersonalIntegrationsBanner agent={agent()} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId="editor-2" onLend={vi.fn()} />,
-    );
-    expect(screen.queryByRole("button", { name: "Use my integrations through this agent" })).toBeNull();
-    expect(screen.getByText("Only the agent's owner can choose to use their integrations through it.")).toBeTruthy();
-  });
-
-  it("shows an editor the agent's state without reading the owner's rows", () => {
-    const fromAgent = [
-      { id: "i-1", name: "Integration i-1", provider: "custom_openapi" },
-      { id: "i-2", name: "Integration i-2", provider: "custom_openapi" },
-    ];
-    const notLent = { ...agent(), shared_personal_integrations: fromAgent };
-    const { unmount } = renderWithProviders(
-      <PersonalIntegrationsBanner agent={notLent} integrations={[]} sharedGroupIds={[GROUP]} currentUserId="editor-2" onLend={vi.fn()} />,
-    );
-    expect(screen.getByText("Personal integrations on a shared agent")).toBeTruthy();
-    expect(screen.getByText("Only the agent's owner can choose to use their integrations through it.")).toBeTruthy();
-    unmount();
-
-    const lending = { integration_ids: ["i-1", "i-2"], set_by: OWNER, set_at: "2026-11-05T10:00:00Z" };
-    renderWithProviders(
-      <PersonalIntegrationsBanner
-        agent={{ ...agent(lending), shared_personal_integrations: fromAgent }}
-        integrations={[]}
-        sharedGroupIds={[GROUP]}
-        currentUserId="editor-2"
-      />,
-    );
-    expect(screen.getByText(/Personal integrations used through this agent: 2, set by Owner on/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-  });
-
-  it("writes the date in the app language", () => {
-    const lending = { integration_ids: ["i-1", "i-2"], set_by: OWNER, set_at: "2026-11-05T10:00:00Z" };
-    renderWithProviders(
-      <PersonalIntegrationsBanner agent={agent(lending)} integrations={integrations} sharedGroupIds={[GROUP]} currentUserId={OWNER} />,
-      { locale: "fr" },
-    );
-    expect(screen.getByTestId("personal-integrations-lent").textContent).toContain("5 nov.");
+    expect(screen.getAllByTestId("personal-integration-row")).toHaveLength(2);
   });
 
   it("renders nothing without a personal integration to explain", () => {

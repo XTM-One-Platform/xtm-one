@@ -743,6 +743,28 @@ save at the quality the video is made for, below), and a browser zoom
   beside it ("busy: 2 scene previews and 1 render on this worker") and offers
   the lane again. A take cancelled while it waits records nothing: its row
   never goes back from cancelled (`jobs.mark_if_open`).
+  **Loading placeholders: hidden whenever they appear, held swaps cut (#3372).**
+  The take's page stylesheet (`capture._page_css`: `redact` blurred, `hide`
+  removed, `freeze` with animations paused and transitions off) is put in by
+  `capture._init_script` at the document's very start, on the root element
+  before the head exists, and put back by a `MutationObserver` whenever the page
+  removes it or rewrites its head: a selector reaches every element matching it
+  later (a skeleton a list renders while it loads). Each step reads
+  `window.__xtmHidden()` into its event (`hidden: {count, first}`) and the take's
+  notes say it (`capture.hidden_words`). `reduced_motion: true` makes the page
+  see `prefers-reduced-motion: reduce` (`page.emulate_media`). Both `freeze` and
+  `reduced_motion` are recording parameters (`take_script.RECORDING_PARAMS`).
+  In `transition_pacing._pace_window`, a window held at the page's own frames
+  (`page_limited_fps`, not a canvas copy) whose keyframes are a discrete cut, or
+  at most `MOST_HELD_STATES` held states each standing `HELD_STEP_SECONDS`
+  (`held_steps`: placeholder, then the list), is marked `discrete`, so
+  `scroll_pacing.synthesised_transitions` never judges it; a shimmer, a new
+  picture every frame, stays motion. Scroll and canvas gates are unchanged.
+  The same held states where the page's frames were not counted (#3372 retest:
+  the window told only by the screencast's rate) mark the window `held_states`;
+  `scroll_pacing.held_swap_kept` keeps it out of `synthesised_transitions` once
+  `mark_quota` reads the worker's quota held nothing back over it
+  (`quota_held_back` 0, no `starved_window`). A starved one is still refused.
   **A take asking for a worker class (`worker_class.py`, #10959).** Every
   recording worker says its class in its presence record (`recording_class`,
   with `recording_gpu`): the GPU model its WebGL renderer names, lower-cased
@@ -2880,6 +2902,21 @@ own, said. A `#rrggbb` is keyed as written.
   `insert_occluded` (`insert_sweep.GATE_LABELS`; `failing_frames(legible=True)`
   adds `occluded` past `OCCLUDED_SHARE`) and the tile nearest a scene's
   `duplicate_logo` (`insert_sweep.SCENE_FINDINGS`). `QUALITY_REPORT_VERSION` 37.
+  - **Seconds, not minutes (issue #3451).** `brand_marks_on` computes the
+    frame's spectra once per padded FFT shape and shares them across every
+    size tried (`logos._FrameSpectra`, the same scores as `_correlation` and
+    `_colour_correlation`), and screens each coarse size on the frame at half
+    size first: a size scoring `MARK_HALF_MARGIN` under its bar there is not
+    matched in full (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` and
+    the refined sizes always are). The pass reads a scene the page can never
+    draw a brand over (`page_draws_brand` false, no brand overlay) on its first
+    sample only, for its footage note; reads up to `DUPLICATE_LOGO_WORKERS`
+    samples at once within `resources.cpu_budget()` (`_read_logo_sample` in
+    threads); keeps each sample's verdict on the worker's disk under
+    `render_cache.ROOT/duplicate-logo`, keyed by the frame's pixels, the marks
+    and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a preview or render
+    reading the same frame again takes it; and says its time left from its own
+    pace once `SAMPLES_PACE_MIN` samples are read (`ReadbackWhere.count_samples`).
   - **Every frame read, said (dev:video-render-wide-insert-gate).** The frame
     server audits every frame of a matted insert it draws (never only the
     first, middle and last, which are the 100 % crops kept): the gates above
@@ -3226,7 +3263,14 @@ the `auto` transitions' `pace dynamic`, a statement's `reveal words`; `fit:
 auto` then also speeds a recording longer than its narration (below). A
 scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
 (`voice.Line.speed`, `voice.line_speed`: the request digest keys on it, the
-voice check's slower retry on the speed it said), and `voiceover.style:
+voice check's slower retry on the speed it said); a speech model that
+ignores the speed it is asked (`speech_takes_speed` False: the ElevenLabs
+`eleven_v4` family, direct or through the gateway, #3402) is sent speed 1
+and its take is time-stretched after synthesis, pitch kept
+(`voice.stretch_of`, `encoder.condition_voice(tempo=)`, the digest keyed
+`stretched`), the `Voice-over:` line saying so, and the `audio_mix` pace
+finding names a speed fix only while the speed can still move that way
+(`mix_check._pace_fix`: at 1.3 or 0.7, rewording alone); and `voiceover.style:
 energetic | calm` sends its preset's words (`voice.STYLE_PRESETS`,
 `voice.delivery`, in the digest too). A recording scene's `frame.fill`
 draws its window edge to edge (`timeline.drawn_frame`: no margin, bar,
@@ -3421,6 +3465,101 @@ not prompted):
 - **Pacing.** A scene lasts at least as long as its narration (the measured
   voice, else 156 words per minute); narrations never overlap; captions are
   cut into phrases spread over the voice (and a WebVTT file).
+- **Narration cues (issue #3371).** A recording scene may write its
+  narration as `narration_cues`, `[{text, at_step | at_seconds, align:
+  start|end}]` (`spec.NarrationCue`, at most `MAX_NARRATION_CUES` 24): the
+  validator sets `narration` to their texts joined (`spec.cued_narration`),
+  so the voice says ONE line (one speech pass, one prosody) and the lexicon,
+  the voice check and the reuse digests work as before; `narration` and
+  cues that say something else are refused. The planner
+  (`timeline._place_cues`, `narration_cues.place`) reads when each step of
+  the take shows in the scene (`narration_cues.step_windows`: the step's
+  `ta`, else `t0`, through the scene's time map, after trim, idle and
+  speed), places each cue on its anchor (`align: end` ends it there), never
+  before the cue before it, and says a cue pushed past
+  `OVERRUN_TOLERANCE` (0.3 s) as a note naming the cue, its step, the cue it
+  collides with and the overrun. A cued scene never gives compressed pauses
+  back to fill its narration (`fill_to` 0): the steps stay where the cues
+  were placed. Each cue lasts what the take measures from its first word to
+  the next cue's (`narration_cues.measured_lengths`, words read off the
+  voice by `speech_timing.measured_words`; `VoiceMedia.cues`), else its
+  share of the take, else its paced length. The render lays the one take
+  with silence put in the pause before each cue (`render._cued_segment`,
+  `narration_cues.retime`, written in the workdir, the voice cache never
+  changed), its heard words moved with it, so each cue's first word lands on
+  its step; captions are cut per cue. `TimelinePlan.narration_cues` and
+  `TimelinePlan.step_windows` carry both, in seconds of the video.
+  `get_video_recording(recording_id, video_id)` adds each step's
+  `on_screen_from` / `on_screen_to` in each scene of that video placing the
+  recording. A spec without cues plans exactly as before.
+- **The editor preview says a cued take as the render lays it (issue #3443).**
+  The preview plays the voice cache's take itself, never a laid copy, so
+  `preview.build_preview` adds `pieces` to each narration said in cues:
+  `narration_cues.laid_pieces` (the same shifts and cut points as
+  `retime`, from `voice.spoken_cue_bounds`) gives each cue's piece of the
+  take (`from`, `to`) and the second of the line it plays at (`at`).
+  `video-editor-model.takeTimeAt` maps the playhead through them (silent in
+  a laid pause) and `takeSpan` gives the load gate the take seconds a window
+  plays. Without them the take ran on from its first cue and finished the
+  scene before its steps (scene A04-S0 of a 1071 s film, 2 Dec 2026).
+- **Narration-paced recording (issue #3390).** `record_browser_demo` takes
+  the scene's `narration_cues` (`[{text, at_step}]`, `TakeScript.narration_cues`,
+  one cue per step, in step order) and `narration_speed`. Before a cue's step
+  plays, the take holds until the cue before it is said
+  (`narration_cues.CuePacer`: each cue's paced length,
+  `timeline.estimate_narration_seconds`, from the moment its step showed), and
+  at its end until the last cue is said. The hold is logged on the step's
+  event as `cue_hold` `[start, end]`; `timeline._event_active_windows` keeps
+  it as footage, never an idle pause compressed or cut. Both arguments are
+  kept with the take's script (`take_script.RECORDING_PARAMS`), so a
+  re-record keeps the pacing.
+- **Application notices (issue #3390).** `DashboardNotice` carries
+  `data-notice-variant` on its root. Each step of a take logs the warning and
+  error notices it left visible (`notices` `[{variant, x, y, w, h}]`,
+  `app_notices.NOTICES_JS`); a recording scene showing one is a blocking
+  `app_notice` finding at save and at preview (`app_notices.notice_stretches`,
+  quality report version 74), naming the step, its time in the scene and the
+  box. A browser profile's `hide_app_notices` option (`browser_options`,
+  `save_browser_profile(hide_app_notices=true)`) adds those selectors to every
+  take's `hide` stylesheet (`app_notices.with_notices_hidden`).
+- **Per-video forbidden content (issue #3390).** `spec.quality.forbid`
+  `[{text | selector, scenes?, reason}]` (`spec.ForbiddenContent`, at most 20)
+  lists what the author removed. A `text` is read by Tesseract
+  (`canvas_ocr.read_words`) on frames spread over what each recording scene
+  keeps (`forbidden_content.sample_seconds`, at most 8 a scene, 24 a save,
+  20 s, each frame's words kept in `render_cache` kind
+  `forbidden-frame-words`); a run of words equal to it, case and whitespace
+  normalised, is a blocking `forbidden_content` finding naming the second of
+  the scene and the box (quality report version 75). A frame not read is said
+  as unchecked, never clean. A `selector` is added to the `hide` of every take
+  `record_browser_demo` records with the video's `video_id`; a scene playing a
+  take whose script did not hide it is a blocking `forbidden_content` finding.
+  A scene read whole is kept by its content (`forbidden_content.scene_digest`:
+  its take's file, the seconds its trim and steps keep, the texts holding on
+  it; `render_cache` kind `forbidden-scene-reading`), so a save reads again
+  only the scenes whose recording, trim or texts changed, and the background
+  read (`read_later`) takes only the scenes the save left unread, one task per
+  scene content: a save of another scene never restarts it (issue #3471). The
+  whole render's gate holds while any scene is unread; a scene preview never
+  does: `render_checks.preview_forbidden_reasons` reads its own frames and its
+  neighbours' frames its transitions blend in, the join's planned length
+  mapped through the neighbour's planned `time_map` so its speed and idle
+  compression count (`forbidden_content.preview_moments`, none across a
+  `cut`), inline, bounded by
+  `PREVIEW_READ_SECONDS`; a hit refuses the preview, a frame still unread
+  refuses that scene alone.
+- **Narration-to-screen check (issue #3371).** `narration_cues.sync_slips`
+  judges a recording scene's words against its steps: each cue's first word
+  against its step, and every other step label (its words without grammar or
+  control nouns, `_FILLER`; two in a row for a label of two or more) by the
+  first time it is said. Beyond `SYNC_TOLERANCE` (1.5 s) it is a slip,
+  `narration ahead of screen` or `behind screen`, with the scene, the words,
+  the step and both times. The save reads it on words paced over the planned
+  spans (`quality.narration_sync_slips`, kind `narration_sync`, dense, report
+  version 71, overrunning cues too); a render and a scene preview read it on
+  the words the voice check heard, where the stem laid them
+  (`render.sync_findings`, an `audio_mix` warning, `data.cause`
+  `narration_sync`).
 
 ## Render
 
@@ -3568,7 +3707,10 @@ never shown as the presence frames' last "about 1 min left".
    `cpus_needed`), and `get_video_jobs` says it beside what the render
    measured (`said_of`). `video_studio_capabilities` gives each quality's
    pages, memory ceiling, hours, `max_ranges` and `max_duration_s` before any
-   render is asked (`render_preflight.limits`). Past
+   render is asked (`render_preflight.limits`): `max_duration_s` is the
+   smaller of `VIDEO_STUDIO_MAX_VIDEO_SECONDS` (2,700 s, 45 min: a long-form
+   film of up to `spec.MAX_SCENES` = 150 scenes, #3253) and what the worker
+   draws in time, its scene ranges included. Past
    `RENDER_DEADLINE_SECONDS` (4 h) on one worker, the render is drawn in
    scene ranges (`ranges_for`: as few as keep each within the 4 h, at most
    `VIDEO_STUDIO_RENDER_MAX_RANGES`, one a scene at most; see "Scene ranges
@@ -4752,7 +4894,14 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   the take's speech level and over its 2.5-10 kHz band), silent outside,
   faded equal-power (in 8 ms, out 30 ms). A heard edge word that is not the
   text's own, or no words, keeps the voiced frames instead: never inside the
-  voice. The segment keeps its length and its place (the words keep their
+  voice. Past the last voiced frame such a take still keeps the speech energy
+  contiguous with it across a short closure, as past a heard last word (#3205):
+  a final unvoiced "s", "t" or "k" is kept, a leaked onset after a pause is
+  not. A whole render records the words heard in each take it plays
+  (`drawing.takes.<scene>.words` and `words_digest`), and a splice placing
+  that take again (`voice_check.place_kept`) keeps them for the very sound
+  they were heard in, when the narration's check record now places another
+  take. The segment keeps its length and its place (the words keep their
   time, pace reads the trimmed voice); the take on disk, and so the voice
   cache, is never changed. A segment without its text (a caller that gives
   none) is placed whole with the 10 ms edge fades, as before.
@@ -4916,6 +5065,26 @@ the render's MP4 (`at`, `end`) and its scene, stored on the render
   take all three, a recording `zoom` or `hold` (its cursor and address bar
   would jump back in a loop). A clip too short to loop (under 0.3 s) drifts
   like `zoom`.
+- **Double images read again at full size** (`double_frames.confirm`). On
+  the 192-pixel grey copy a move of a fraction of its pixel (a scroll easing
+  in, a slow drift under a fading caption) and a small mix of two pictures are
+  the same linear signal. Each frame the copy reads as a `double_image` is
+  read again, with the two pictures it was judged between
+  (`DoubleWatch.around`, kept in the checkpoint as `doubles_around`), at the
+  render's own size up to `CONFIRM_WIDTH` (`frame_freeze.full_size_frames`,
+  `encoder.extract_frames`; at most `MAX_CONFIRMED` hits a watch). A frame
+  drawing `SHARP_ONE` (0.85) or more of its richer neighbour's Laplacian detail
+  where they differ (`double_frames.sharpness`; never a mean of the two, which an
+  even mix of a sparse and a dense picture passes) is one sharp picture, excused as
+  `SHARP_PICTURE` and said; a blend halves each picture's contrast and reads
+  0.75 and under. A hit whose frames cannot be read again stays a finding
+  (`QUALITY_REPORT_VERSION` 68). A hit restored from a checkpoint with no
+  `doubles_around` (kept by an older release) is read between the watch
+  frames on either side of it, never skipped; and a render's watch checkpoint
+  is keyed by the checks' version (`frame_freeze.checkpoint_key`, ending
+  `|v<QUALITY_REPORT_VERSION>`), so a render relaunched across a deploy that
+  changed the checks watches its MP4 again from the start rather than
+  resuming what the older checks judged (`QUALITY_REPORT_VERSION` 69, #3204).
 - **A watch that never holds the render.** The watch judges the MP4
   one `WINDOW_SECONDS` (10 s) window at a time, each within a wall-clock
   budget (`frame_freeze.window_budget`: `WINDOW_BUDGET_SECONDS`, 60 s, never
@@ -5511,6 +5680,14 @@ app.services.video_studio.render_process <render id>` (it runs
   keeps who asked (`jobs.cancelled_by`: "Cancelled by a@b.c with
   cancel_video_job."). `get_video_recording` answers a failed or cancelled
   take as a status, never a tool error.
+- **A relaunched take says it was relaunched, and after what.** A take a
+  stopped worker left was requeued and finished with no word of the deploy
+  that cut it. `VideoTakeAdapter.execute` reads `resumed_after` before its
+  hold ends and hands it to the lane's slot (`recording_lane.Slot.resumed`);
+  `runners.run_take` writes it in its first stage ("Starting the browser
+  (relaunched after a deploy (a -> b))") and in its notes, recorded again
+  from its script (`TAKE_RECORDED_AGAIN_NOTE`) or finished from its
+  keyframes (`resumed_note`). A take no worker left says nothing of it.
 - **A worker that stops hands its render over.** Render `41a8ae71`
   failed "Lease expired at 38%, no attempt left": a deploy stopped its worker
   and its lease expired. The reconciler hands every adapter the worker's stop
@@ -8999,9 +9176,9 @@ under `video-studio/render-cache/`), so the next render of the video at
 another quality, on any worker, takes it. The cache also keeps each screen
 insert's track (kind `tracks`, `render._track_digest`: the footage's file id,
 the raw take and maps of a stabilised shot, what each insert asks, the
-release), so the inserts are followed once per footage and quad. An object
-stored more than 14 days ago goes with the hourly sweep (`render_cache.sweep`),
-and a file on the worker's disk unused for a day goes with the working
+release), so the inserts are followed once per footage and quad. A stored
+object goes with the hourly retention of `VIDEO_STUDIO_RENDER_CACHE_RETENTION_HOURS`
+(`cache_retention.render_cache`, 0 keeps), and a file on the worker's disk unused for a day goes with the working
 directories (`sweep_disk`). The narrations and their transcript checks are
 cached by what is said already, so a second render at another
 quality speaks and hears nothing again. `STYLES` holds seven tracks; their words are
@@ -9515,7 +9692,13 @@ a statement whose backdrop shot is not ready shows the brand backdrop and
 says so (`backdrop: true`). A recording or clip scene carries `preview_name`
 (the take's name, the shot's name or prompt): the timeline names a scene by
 its title, its first line, then that, and the type ("Recording") only last,
-so a made recording never reads as one being recorded. The editor polls the preview every 5 s while
+so a made recording never reads as one being recorded. An uploaded video (a
+clip scene's `file_id`, a screen insert's source file, a statement's video
+backdrop) plans on its real numbers (`preview.uploaded_video`: probed once,
+kept by file under the bezel tracker's `insert-bezel-media` render cache
+kind, the 4 s `_ClipPlaceholder` only when the file cannot be read), so a
+trim past the 4th second plays forward as the render will (#3462;
+`test_video_studio_preview_uploaded_clip.py`). The editor polls the preview every 5 s while
 something is being made, every 20 s while a shot is failed (the assistant may
 generate it again from the rail), every 10 min otherwise (fresh tokens), and
 at once after `Generate again` or a lost media URL.
@@ -9731,7 +9914,27 @@ stopped or `VIDEO_STUDIO_UNUSED_MEDIA_RETENTION_DAYS` after it was made when no
 save ever named it; `keep` exempts one. `last_used_at` is when to look, not
 the verdict: `save_spec` stamps the spec it stores and the one it replaces, a
 successful render the spec it drew, `DELETE /projects/{id}` the video's last
-spec. The hourly cleanup loop runs the sweep (bounded batches); before
+spec. A ready recording no save names and not kept is deleted, row and files,
+`VIDEO_STUDIO_UNPLACED_RECORDING_HOURS` (24) after it was made
+(`_purge_unplaced`, `unplaced` in the counts): the takes an agent rejected.
+What the studio keeps to work faster has its own retention
+(`cache_retention.py`, the hourly cleanup, and the `render_cache`,
+`voice_cache` and `take_keyframes` categories of `purge_platform_storage`):
+the render cache objects stored more than
+`VIDEO_STUDIO_RENDER_CACHE_RETENTION_HOURS` (48) ago; the voice cache takes and
+check records spoken more than `VIDEO_STUDIO_VOICE_CACHE_RETENTION_DAYS` (7)
+ago, except a narration the current spec of a video edited within that window
+speaks (`spoken_now`), and the take each such narration's check places
+whatever digest it is kept under (`placed_now`, `record["placed"]`: a fallback,
+reframed, slower or reused take); not computed: nothing goes; a ready recording's
+keyframes archive and pacing chunks `VIDEO_STUDIO_TAKE_KEYFRAMES_RETENTION_DAYS`
+(7) after it finished, never while a repair reads it (a later repair works from
+its MP4). Each is made again when missed. A recording's deletion deletes its
+pacing chunks with its keyframes (`library.owned_files`).
+`recording_cleanup.py` is `delete_video_recordings`: the caller's recordings by
+id or `select: unplaced` older than `older_than_hours`, `dry_run`, refusing by id
+a take a video places, one still recording and one a repair is made from;
+audited. The hourly cleanup loop runs the sweep (bounded batches); before
 deleting, it checks that no video needs the asset (`_referenced`, the media
 reference index below, every video, the person's or not) and stamps one a
 video uses instead (`in_use` in its counts). `GET /assets` answers `in_use` / `expires_at: null` for an asset
@@ -9762,15 +9965,29 @@ needs:
   ingredients (`clips.source_refs`, stored on the shot as
   `video_clips.source_refs` by its mapper event; a shot written before is read
   from its params);
-- what its ready renders drew (`video_renders.asset_refs`, the spec a render
-  drew, written as it ends ready): the revision a ready render plays stays
-  needed while the render is, whatever the spec moved on to.
+- what the ready whole renders it plays or keeps drew
+  (`video_renders.asset_refs`, the spec a render drew, written as it ends
+  ready; `retention.pinning_renders`): its current render
+  (`latest_render_id`, what its cards and its public link play), its newest
+  ready render of each quality and a render a manager kept (`keep`). The
+  revision such a render plays stays needed while it is one, whatever the spec
+  moved on to. A superseded ready render (kept 30 days by the render
+  retention) and a scene preview pin nothing: their MP4 stays under the render
+  retention, their sources expire like any medium no video names (from
+  `ASSET_REFS_VERSION` 3, xtm-one #3408; before it every ready render pinned
+  what it drew, and a video rendered after every round of edits held every
+  recording it ever drew). Earlier revisions (`video_project_revisions`) never
+  pin anything: a scene restored from one names the recording or shot it
+  named then, expired once its retention passed.
 
 It is written on every flush of the video by a mapper event
-(`models.video_studio._index_asset_refs`, reading on the flush's connection);
+(`models.video_studio._index_asset_refs`, reading on the flush's connection
+with the row's `latest_render_id`);
 a shot whose sources change indexes the videos naming it again
 (`retention.reindex_users_of`, from the shot's own mapper event); a render
-that ends ready marks its video for indexing (`retention.mark_for_reindex`).
+that ends ready, and a render kept or no longer kept
+(`PATCH /renders/{id}`), marks its video for indexing
+(`retention.mark_for_reindex`).
 The GIN index `ix_video_projects_asset_refs_jsonb_gin` serves it, and
 `retention.uses_media` is the one predicate - over every video for the sweep,
 `in_use`, the bulk deletion and `library.deletion_refusal`, narrowed to what

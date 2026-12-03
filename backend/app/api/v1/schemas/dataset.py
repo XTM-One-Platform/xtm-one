@@ -158,6 +158,9 @@ class DatasetResponse(BaseModel):
     # Set only when an update's family change conflicts with an already-linked
     # evaluation: reported, never auto-resolved.
     family_conflicts: list[DatasetFamilyConflict] | None = None
+    # Where an imported dataset came from (a GitHub import: repository, commit, the
+    # files read, the conversion script); None for any other dataset.
+    import_source: dict | None = None
 
     model_config = {"from_attributes": True}
 
@@ -217,6 +220,35 @@ class HFImportRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     evaluation_instructions: str | None = None
+    is_read_only: bool = False
+
+    _fit_columns = column_length_validator(Dataset, "name")
+
+
+# ---------------------------------------------------------------------------
+# GitHub import (#3420): a repository's files converted by a sandboxed script
+# ---------------------------------------------------------------------------
+
+
+class GitHubConversionRequest(BaseModel):
+    """A conversion of a repository's files at one commit, by *code* (Python run after
+    the import's prelude, ``services/evaluation/github_dataset_import.py``)."""
+
+    repository: str = Field(..., min_length=1, max_length=300)
+    commit: str = Field(..., pattern=r"^[0-9a-f]{40}$")
+    #: The branch or tag the commit was read from, recorded with the dataset.
+    ref: str | None = Field(None, max_length=255)
+    paths: list[str] = Field(..., min_length=1, max_length=200)
+    code: str = Field(..., min_length=1, max_length=200_000)
+
+
+class GitHubConversionPreviewRequest(GitHubConversionRequest):
+    preview_entries: int = Field(5, ge=1, le=50)
+
+
+class GitHubImportRequest(GitHubConversionRequest):
+    #: Overrides the name the script gives (default: the repository and commit).
+    name: str | None = None
     is_read_only: bool = False
 
     _fit_columns = column_length_validator(Dataset, "name")

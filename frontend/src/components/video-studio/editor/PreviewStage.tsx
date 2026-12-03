@@ -67,19 +67,66 @@ import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 import type { VideoPreview, VideoPreviewDocument, VideoPreviewState } from "@/types";
 
-import { bedStep, duckGainAt, formatTimecode, holdsForBed, sceneJump, spokenOffsets } from "./video-editor-model";
-import { usePlayheadTime, type Playhead, type Skim } from "./playhead";
+import {
+  bedBackoff,
+  bedFailed,
+  bedSource,
+  cueMoves,
+  duckGainAt,
+  followStep,
+  formatTimecode,
+  mediaHolds,
+  sameBedLoad as same,
+  sceneJump,
+  spokenOffsets,
+  takeCueAt,
+  takeSpan,
+  type BedSlot,
+} from "./video-editor-model";
+import { createSkim, usePlayheadTime, useSkimTime, type Playhead, type Skim } from "./playhead";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
+/** No buffered range: a store that never holds a time. */
+const NO_BUFFER = createSkim();
 const PREVIEW_PAGE = withBasePath("/api/v1/video-studio/preview-page");
 const PLAYBACK_RATES = ["0.5", "1", "1.5", "2"] as const;
+/**
+ * Output seconds every source must hold before Play starts, or before playback resumes after a stall: a video
+ * player's start buffer. Long enough that a link slower than the media stalls seldom, rebuffering to it once,
+ * never at every chunk; short enough that Play answers in a few seconds.
+ */
+const START_AHEAD_S = 5;
+/** Playing stalls only when a source lacks the next output seconds this short (its buffer ran dry). */
+const STARVED_AHEAD_S = 0.25;
+/** The read-ahead: the narrations within this many output seconds of the playhead load (the compositor page reads the picture's ahead the same way). */
+const READ_AHEAD_S = 30;
+/** The steps the buffered range on the scrubber is measured at, in output seconds past the playhead. */
+const BUFFER_PROBES_S = [1, 2, 5, 10, 20, READ_AHEAD_S] as const;
+/** How often the buffered range is measured, playing. */
+const BUFFER_EVERY_MS = 1000;
+/** The coarse step of the read-ahead's start: the narrations' preload changes once per step, not every frame. */
+const AHEAD_STEP_S = 10;
+/** How often the load gate reads the sources: a few times a second, never every frame. */
+const GATE_EVERY_MS = 250;
+/** How far a waiting sound may stand from the playhead before the gate sends it there (the followers' seek gap). */
+const CUE_GAP_S = 0.5;
+/** How long a sound sent to a target whose range is still missing waits before the gate sends it there again. */
+const CUE_RETRY_MS = 2000;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
   load(doc: VideoPreviewDocument): Promise<boolean>;
   render(index: number): Promise<boolean>;
   setPlaying(playing: boolean): void;
+  /** Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded. */
+  holds?(t: number, ahead: number): boolean;
+  /** Playing: the output time the picture on screen shows, read off its video; null where none plays. */
+  clock?(): number | null;
+  /** Playing: whether a video the screen shows cannot show its frame yet (seeking, or no data there). */
+  pictureWaits?(): boolean;
   setMuted(muted: boolean): void;
+  /** The transport's speed: the page's videos play at their time map's rate times it. */
+  setRate?(rate: number): void;
   onSourceLost?(listener: (() => void) | null): void;
 }
 
@@ -105,6 +152,7 @@ export function PreviewStage({
   previewing,
   stageRef,
   onSourceLost,
+  buffered,
 }: {
   preview: VideoPreview | null;
   playhead: Playhead;
@@ -119,11 +167,12 @@ export function PreviewStage({
   stageRef: React.RefObject<HTMLDivElement | null>;
   /** A media URL stopped answering (an expired token, a replaced file): a new plan brings a fresh one. */
   onSourceLost?: () => void;
+  /** Playing: the output time every source holds up to, unbroken from the playhead (the scrubber draws it). */
+  buffered?: Skim;
 }) {
   const { t_i18n } = useFormatter();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const audioRef = useRef<HTMLAudioElement>(null);
   const voiceRefs = useRef(new Map<string, HTMLAudioElement>());
   const lostRef = useRef(onSourceLost);
   lostRef.current = onSourceLost;
@@ -148,9 +197,10 @@ export function PreviewStage({
         known = true;
       }
     }
-    if (!known) return;
+    if (!known) return false;
     setLostTick((n) => n + 1);
     lostRef.current?.();
+    return true;
   }, []);
 
   const spoken = useMemo(() => (preview?.narration ?? []).filter((line) => line.state === "ready" && !!line.audio_url), [preview?.narration]);
@@ -162,11 +212,113 @@ export function PreviewStage({
   voiceLevelRef.current = voiceLevel;
   const music = preview?.music?.url ? preview.music : null;
   const musicUrl = hold(music?.key, music?.url);
+  const musicKey = music ? music.key || music.url : null;
   const musicRef = useRef(music);
   musicRef.current = music;
-  // Where the bed under its current URL is: being prepared and loaded, able to play, or failed (said on the stage).
-  const [bedState, setBedState] = useState<{ url: string; state: "loading" | "ready" | "failed" } | null>(null);
-  const bedStatus = musicUrl ? (bedState?.url === musicUrl ? bedState.state : "loading") : null;
+  // The bed playing and, while a new one (a save that changed its length) loads beside it, the next one: the next
+  // takes over at the playhead once it can play, so the music never stops for a save. A bed that fails is loaded
+  // again after its backoff (BED_RETRY_MS) under a fresh URL, then every BED_RETRY_EVERY_MS: never failed for good.
+  const [bed, setBed] = useState<BedSlot | null>(null);
+  const [nextBed, setNextBed] = useState<BedSlot | null>(null);
+  const bedRef = useRef(bed);
+  bedRef.current = bed;
+  const nextBedRef = useRef(nextBed);
+  nextBedRef.current = nextBed;
+  useEffect(() => {
+    if (!musicUrl || !musicKey) {
+      setBed(null);
+      setNextBed(null);
+      return;
+    }
+    const fresh: BedSlot = { key: musicKey, url: musicUrl, phase: "loading", failures: 0, tries: 0 };
+    // The same bed under a newer URL (a token renewed after a loss) loads that URL from the start.
+    const renewed = (slot: BedSlot): BedSlot => (slot.url === musicUrl ? slot : { ...fresh, failures: slot.failures });
+    setBed((current) => {
+      if (current?.key === musicKey) return renewed(current);
+      // Another bed: it loads beside one that plays; it replaces at once one that does not play.
+      return current?.phase === "ready" ? current : fresh;
+    });
+    setNextBed((next) => {
+      if (next?.key === musicKey) return renewed(next);
+      const playing = bedRef.current;
+      return playing && playing.key !== musicKey && playing.phase === "ready" ? fresh : null;
+    });
+  }, [musicKey, musicUrl]);
+  // The bed elements by their URL: the playing loop reads the one of the bed playing.
+  const bedNodes = useRef(new Map<string, HTMLAudioElement>());
+  const currentBed = useCallback(() => (bedRef.current ? (bedNodes.current.get(bedRef.current.url) ?? null) : null), []);
+  // Load the bed again now (Play, a seek, Retry): a failed one starts its waits over.
+  const retryBed = useCallback(() => {
+    setBed((current) =>
+      current && (current.phase === "failed" || current.phase === "retrying")
+        ? { ...current, phase: "loading", failures: 0, tries: current.tries + 1 }
+        : current,
+    );
+  }, []);
+  const retryBedRef = useRef(retryBed);
+  retryBedRef.current = retryBed;
+  // The next bed takes over: the playing loop sees another element and sends it to the playhead.
+  const promote = useCallback(() => {
+    const next = nextBedRef.current;
+    if (!next) return;
+    setBed({ ...next, phase: "ready", failures: 0 });
+    setNextBed(null);
+  }, []);
+  const pendingBed = useCallback(
+    () => (nextBedRef.current?.phase === "ready" ? (bedNodes.current.get(nextBedRef.current.url) ?? null) : null),
+    [],
+  );
+  // A bed that can play: the one playing is ready. The next one takes over at once while paused; playing, the loop
+  // hands over once it holds the music under the playhead, so the swap never stops the preview.
+  const bedCanPlay = useCallback(
+    (slot: BedSlot) => {
+      if (same(bedRef.current, slot)) {
+        setBed((current) => (current && same(current, slot) ? { ...current, phase: "ready", failures: 0 } : current));
+      } else if (same(nextBedRef.current, slot)) {
+        if (!playingRef.current) promote();
+        else setNextBed((current) => (current && same(current, slot) ? { ...current, phase: "ready", failures: 0 } : current));
+      }
+    },
+    [promote],
+  );
+  // A bed that failed is loaded again after its backoff, and a fresh plan is asked for (a new URL once its token
+  // window moves on).
+  const bedError = useCallback(
+    (slot: BedSlot) => {
+      setBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
+      setNextBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
+      if (!lose(slot.url)) lostRef.current?.();
+    },
+    [lose],
+  );
+  // A failed load is tried again after its backoff, as long as the editor is open.
+  useEffect(() => {
+    if (!bed || (bed.phase !== "retrying" && bed.phase !== "failed")) return;
+    const timer = window.setTimeout(
+      () =>
+        setBed((current) =>
+          current && current.url === bed.url && current.tries === bed.tries && current.phase === bed.phase
+            ? { ...current, phase: current.phase === "failed" ? "recovering" : "loading", tries: current.tries + 1 }
+            : current,
+        ),
+      bedBackoff(bed.failures),
+    );
+    return () => window.clearTimeout(timer);
+  }, [bed]);
+  useEffect(() => {
+    if (!nextBed || (nextBed.phase !== "retrying" && nextBed.phase !== "failed")) return;
+    const timer = window.setTimeout(
+      () =>
+        setNextBed((current) =>
+          current && current.url === nextBed.url && current.tries === nextBed.tries && current.phase === nextBed.phase
+            ? { ...current, phase: current.phase === "failed" ? "recovering" : "loading", tries: current.tries + 1 }
+            : current,
+        ),
+      bedBackoff(nextBed.failures),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextBed]);
+  const bedStatus = bed?.phase ?? null;
   const bedStatusRef = useRef(bedStatus);
   bedStatusRef.current = bedStatus;
   const [compositor, setCompositor] = useState<Compositor | null>(null);
@@ -273,49 +425,93 @@ export function PreviewStage({
   mutedRef.current = transport.muted;
   useEffect(() => {
     compositor?.setMuted(transport.muted);
-    if (audioRef.current) audioRef.current.muted = transport.muted;
+    for (const node of bedNodes.current.values()) node.muted = transport.muted;
     for (const voice of voiceRefs.current.values()) voice.muted = transport.muted;
   }, [compositor, transport.muted]);
 
-  // Playing: the playhead follows the clock; a seek while playing rebases it. A new plan landing meanwhile
-  // (a poll, a save) changes no clock: the loop reads the document, the music and the narrations as they are now.
+  // The speed reaches the page too: the music and the narrations play at it here, the videos there.
+  useEffect(() => {
+    compositor?.setRate?.(transport.rate);
+  }, [compositor, transport.rate]);
+
+  // Playing: the playhead is the one clock, run from the wall clock; the picture (in the page), the music and the
+  // narrations follow it by their speed and never move it, so no two clocks chase each other. A seek while playing
+  // rebases it. One load gate, read a few times a second: Play starts, and playback goes on after a stop, only once
+  // every source holds the next START_AHEAD_S; playing stops only when one lacks the next STARVED_AHEAD_S. Nothing
+  // plays ahead of a source still loading, however long it takes; only one that failed is left out (its chip says so).
+  // A new plan landing meanwhile (a poll, a save) changes no clock: the loop reads the sources as they are now.
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
+  const bufferedRef = useRef(buffered);
+  bufferedRef.current = buffered;
+  // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
+  // wait (`preload="none"`), so the sound under the playhead never shares the link with a whole film's narrations.
+  const [aheadFrom, setAheadFrom] = useState(0);
+  useEffect(() => {
+    const step = () => setAheadFrom(Math.floor(playhead.get() / AHEAD_STEP_S) * AHEAD_STEP_S);
+    step();
+    return playhead.subscribe(step);
+  }, [playhead]);
+  const [waitingFor, setWaitingFor] = useState<"music" | "media" | null>(null);
   useEffect(() => {
     if (!compositor || !ready || !playing) return;
+    // Play tries a bed that failed again at once.
+    retryBedRef.current();
     const total = () => loadedRef.current?.duration ?? 0;
     let from = playhead.get() >= total() - 0.05 ? 0 : playhead.get();
     playhead.set(from);
-    const pressedAt = performance.now();
-    let startedAt = pressedAt;
+    let running = false;
+    let startedAt = 0;
     let expected = from;
-    // A bed still being prepared (its first request makes it) holds the start a few seconds, so the music plays
-    // from the first frame; past the hold the video starts and the bed joins where it is once it can play.
-    const holding = (now: number) =>
-      holdsForBed(bedStatusRef.current === "failed" || !musicRef.current ? null : audioRef.current, now - pressedAt);
-    let started = false;
+    let gatedAt = -Infinity;
+    let measuredAt = -Infinity;
+    let waiting: "music" | "media" | null = null;
+    const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
       const music = musicRef.current;
       return music ? Math.min(1, Math.max(0, music.volume * duckGainAt(music.duck, t))) : 0;
     };
-    // Every frame: a bed whose source changed (another bed, a lost URL) picks up where the video is.
+    // What output seconds `t` to `t + ahead` still wait for: the bed, a narration or the picture's footage.
+    const lacking = (t: number, ahead: number): "music" | "media" | null => {
+      // A bed tried again after a failure is waited for through its backoff; one whose retries ran out is left out.
+      const audio = currentBed();
+      const phase = bedStatusRef.current;
+      const waits = phase !== "failed" && phase !== "recovering";
+      if (audio && musicRef.current && waits && (phase === "retrying" || !mediaHolds(audio, t, t + ahead))) return "music";
+      for (const line of spokenRef.current) {
+        const start = Math.max(t, line.start);
+        const end = Math.min(t + ahead, line.start + line.seconds);
+        const voice = voices.get(line.scene_id);
+        if (end <= start || !voice) continue;
+        // A take said in cues: the take seconds this window plays, its laid silences left out.
+        const [takeFrom, takeTo] = takeSpan(line, start - line.start, end - line.start);
+        if (!mediaHolds(voice, takeFrom, takeTo)) return "media";
+      }
+      return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
+    };
+    // A sound follows the playhead: pulled in by its speed, moved only past a large gap, stopped past its end.
+    const follow = (sound: HTMLAudioElement, target: number) => {
+      if (Number.isFinite(sound.duration) && target >= sound.duration) {
+        if (!sound.paused) sound.pause();
+        return;
+      }
+      const step = followStep(sound, target, rate);
+      if (step.seek) sound.currentTime = target;
+      if (Math.abs(sound.playbackRate - step.rate) > 0.01) sound.playbackRate = step.rate;
+      if (step.play) void sound.play().catch(() => undefined);
+    };
     let bed: HTMLAudioElement | null = null;
-    const syncAudio = (t: number) => {
-      const audio = audioRef.current;
+    const syncSounds = (t: number) => {
+      // A bed whose source changed (another bed, a new try) picks up where the playhead is.
+      const audio = currentBed();
       if (audio !== bed) bed?.pause();
       bed = audio;
-      if (!audio || !musicRef.current) return;
-      if (audio.playbackRate !== rate) audio.playbackRate = rate;
-      audio.volume = level(t);
-      // A bed that cannot play here yet is left to load: seeking it again every frame restarts its seek.
-      const step = bedStep(audio, t);
-      if (step.seek) audio.currentTime = t;
-      if (step.play) void audio.play().catch(() => undefined);
-    };
-    // Each narration plays while the playhead is inside it, from where the playhead is.
-    const voices = voiceRefs.current;
-    const syncVoices = (t: number) => {
+      if (audio && musicRef.current) {
+        audio.volume = level(t);
+        follow(audio, t);
+      }
+      // Each narration plays while the playhead is inside it, from where the playhead is.
       for (const [sceneId, offset] of spokenOffsets(spokenRef.current, t)) {
         const voice = voices.get(sceneId);
         if (!voice) continue;
@@ -323,36 +519,116 @@ export function PreviewStage({
           if (!voice.paused) voice.pause();
           continue;
         }
-        voice.playbackRate = rate;
         voice.volume = voiceLevelRef.current;
-        if (Math.abs(voice.currentTime - offset) > 0.25) voice.currentTime = offset;
-        if (voice.paused) void voice.play().catch(() => undefined);
+        follow(voice, offset);
       }
     };
-    const start = (now: number) => {
-      started = true;
-      startedAt = now;
-      compositor.setPlaying(true);
-      syncAudio(from);
-      syncVoices(from);
+    // While the gate waits, each sound is sent to where the playhead stands (paused, one seek at a time), so a
+    // seek target it has not loaded yet is asked for: the gate never waits on a range nothing requests.
+    // A sound already standing on its target but missing the range ahead is sent there again, every CUE_RETRY_MS while
+    // the range stays missing (`cueMoves`), so a load that stalled is asked for again.
+    const sentTo = new WeakMap<HTMLAudioElement, { target: number; at: number }>();
+    const cue = (sound: HTMLAudioElement, target: number, ahead?: number) => {
+      if (sound.seeking || !Number.isFinite(target) || target < 0) return;
+      if (Number.isFinite(sound.duration) && target >= sound.duration) return;
+      const holds = ahead === undefined || mediaHolds(sound, target, target + ahead);
+      const now = performance.now();
+      if (!cueMoves(sound.currentTime, target, CUE_GAP_S, holds, sentTo.get(sound), now, CUE_RETRY_MS)) return;
+      sound.currentTime = target;
+      sentTo.set(sound, { target, at: now });
     };
-    if (!holding(pressedAt)) start(pressedAt);
+    const cueSounds = (t: number) => {
+      const audio = currentBed();
+      if (audio && musicRef.current) cue(audio, t);
+      // A take said in cues, stopped in a laid silence, is cued to its next cue: the gate waits for that range.
+      for (const line of spokenRef.current) {
+        if (t < line.start || t >= line.start + line.seconds) continue;
+        const voice = voices.get(line.scene_id);
+        const offset = takeCueAt(line, t - line.start);
+        if (voice && offset !== null) cue(voice, offset, START_AHEAD_S * Math.max(1, rate));
+      }
+    };
+    const hush = () => {
+      compositor.setPlaying(false);
+      bed?.pause();
+      for (const voice of voices.values()) voice.pause();
+    };
+    const at = (now: number) => from + ((now - startedAt) / 1000) * rate;
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
+        // A seek: the gate reads the new place at once, and a bed that failed is tried again at once.
+        retryBedRef.current();
         from = playhead.get();
         startedAt = now;
-      }
-      if (!started) {
-        // Held for the bed: the clock stays where Play was pressed (or where a seek put it meanwhile).
         expected = from;
-        if (holding(now)) {
-          frame = requestAnimationFrame(tick);
-          return;
-        }
-        start(now);
+        gatedAt = -Infinity;
       }
-      let t = from + ((now - startedAt) / 1000) * rate;
+      if (now - gatedAt >= GATE_EVERY_MS) {
+        gatedAt = now;
+        const t = running ? at(now) : from;
+        const lack = lacking(t, (running ? STARVED_AHEAD_S : START_AHEAD_S) * Math.max(1, rate));
+        if (running && lack) {
+          // Starved: the clock stops where it is, everything with it, until the gate holds START_AHEAD_S again.
+          running = false;
+          from = t;
+          expected = t;
+          playhead.set(t);
+          hush();
+        } else if (!running && !lack) {
+          running = true;
+          startedAt = now;
+          compositor.setPlaying(true);
+          syncSounds(from);
+        }
+        if (!running && lack) cueSounds(from);
+        // A new bed loaded beside the one playing is sent where the playhead is, and takes over once it holds there.
+        const incoming = pendingBed();
+        if (incoming) {
+          const here = running ? at(now) : from;
+          cue(incoming, here);
+          if (mediaHolds(incoming, here, here + START_AHEAD_S * Math.max(1, rate))) promote();
+        }
+        const next = running ? null : lack;
+        if (next !== waiting) {
+          waiting = next;
+          setWaitingFor(next);
+        }
+        // The buffered range: how far past the playhead every source holds, unbroken (the longest probe that holds).
+        if (bufferedRef.current && now - measuredAt >= BUFFER_EVERY_MS) {
+          measuredAt = now;
+          let held = 0;
+          for (const probe of BUFFER_PROBES_S) {
+            if (lacking(t, probe)) break;
+            held = probe;
+          }
+          bufferedRef.current.set(Math.min(total(), t + held));
+        }
+      }
+      if (!running) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      // A video on screen that cannot show its frame yet holds the clock and the sounds where they are: the
+      // picture is never left behind them. It goes on by itself; this is no stop of the gate.
+      if (compositor.pictureWaits?.()) {
+        from = playhead.get();
+        startedAt = now;
+        expected = from;
+        bed?.pause();
+        for (const voice of voices.values()) voice.pause();
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
+      // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
+      // no time: the wall clock carries on from where the picture was.
+      const shown = compositor.clock?.() ?? null;
+      if (shown !== null) {
+        from = shown;
+        startedAt = now;
+      }
+      let t = at(now);
       const end = total();
       if (t >= end) {
         if (!loop) {
@@ -366,18 +642,17 @@ export function PreviewStage({
       }
       expected = t;
       playhead.set(t);
-      syncAudio(t);
-      syncVoices(t);
+      syncSounds(t);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
-      compositor.setPlaying(false);
-      bed?.pause();
-      for (const voice of voices.values()) voice.pause();
+      hush();
+      setWaitingFor(null);
+      bufferedRef.current?.set(null);
     };
-  }, [compositor, ready, loop, onTransport, playhead, playing, rate]);
+  }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote]);
 
   return (
     <div
@@ -421,21 +696,35 @@ export function PreviewStage({
         // One row for the stage's chips: on a narrow stage the second wraps under the first, never over it.
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2" data-testid="video.editor.stageChips">
           <ApproximateInsertsBadge plan={loaded} playhead={playhead} />
-          {bedStatus === "failed" && (
-            <Chip
-              label={t_i18n("The music could not be loaded")}
-              severity="critical"
-              startIcon={<Icon name="triangle-alert" size={16} />}
-              className="min-w-0"
-              data-testid="video.editor.musicFailed"
-            />
+          {(bedStatus === "failed" || bedStatus === "recovering") && (
+            // The retries ran out: said, with a way to try again now (Play and a seek try again too).
+            <span className="pointer-events-auto inline-flex min-w-0 items-center gap-1">
+              <Chip
+                label={t_i18n("The music could not be loaded")}
+                severity="critical"
+                startIcon={<Icon name="triangle-alert" size={16} />}
+                className="min-w-0"
+                data-testid="video.editor.musicFailed"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  retryBed();
+                }}
+                data-testid="video.editor.musicRetry"
+              >
+                {t_i18n("Retry")}
+              </Button>
+            </span>
           )}
-          {bedStatus === "loading" && playing && (
+          {waitingFor && playing && (
             <span
               className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
-              data-testid="video.editor.musicLoading"
+              data-testid={waitingFor === "music" ? "video.editor.musicLoading" : "video.editor.mediaLoading"}
             >
-              <Spinner size="sm" tone="inherit" /> {t_i18n("Loading the music")}
+              <Spinner size="sm" tone="inherit" /> {t_i18n(waitingFor === "music" ? "Loading the music" : "Buffering")}
             </span>
           )}
           {previewing && (
@@ -445,25 +734,24 @@ export function PreviewStage({
           )}
         </div>
       )}
-      {musicUrl && (
-        <audio
-          ref={(node) => {
-            audioRef.current = node;
-            if (node) node.muted = mutedRef.current;
-          }}
-          src={musicUrl}
-          preload="auto"
-          className="hidden"
-          onCanPlay={() => setBedState({ url: musicUrl, state: "ready" })}
-          onError={() => {
-            setBedState({ url: musicUrl, state: "failed" });
-            lose(musicUrl);
-          }}
-          data-testid="video.editor.music"
-        />
+      {/* The bed playing and the one a save brought, loading beside it: keyed by URL and try, so the next keeps its
+          element (and what it loaded) when it takes over at the playhead. */}
+      {[bed, nextBed].map((slot) =>
+        slot ? (
+          <BedAudio
+            key={`${slot.url}#${slot.tries}`}
+            slot={slot}
+            nodes={bedNodes.current}
+            muted={mutedRef.current}
+            testId={slot === bed ? "video.editor.music" : "video.editor.musicNext"}
+            onCanPlay={bedCanPlay}
+            onError={bedError}
+          />
+        ) : null,
       )}
       {spoken.map((line) => {
         const url = hold(line.key, line.audio_url);
+        const near = line.start + line.seconds >= aheadFrom - 1 && line.start <= aheadFrom + AHEAD_STEP_S + READ_AHEAD_S;
         return (
           <audio
             key={line.scene_id}
@@ -476,7 +764,7 @@ export function PreviewStage({
               voiceRefs.current.set(line.scene_id, node);
             }}
             src={url}
-            preload="auto"
+            preload={near ? "auto" : "none"}
             className="hidden"
             onError={() => url && lose(url)}
             data-testid="video.editor.voice"
@@ -484,6 +772,42 @@ export function PreviewStage({
         );
       })}
     </div>
+  );
+}
+
+/** One music bed's element: each try is a new element under its own query, so the browser loads it again. */
+function BedAudio({
+  slot,
+  nodes,
+  muted,
+  testId,
+  onCanPlay,
+  onError,
+}: {
+  slot: BedSlot;
+  nodes: Map<string, HTMLAudioElement>;
+  muted: boolean;
+  testId: string;
+  onCanPlay: (slot: BedSlot) => void;
+  onError: (slot: BedSlot) => void;
+}) {
+  return (
+    <audio
+      ref={(node) => {
+        if (!node) {
+          nodes.delete(slot.url);
+          return;
+        }
+        node.muted = muted;
+        nodes.set(slot.url, node);
+      }}
+      src={bedSource(slot.url, slot.tries)}
+      preload="auto"
+      className="hidden"
+      onCanPlay={() => onCanPlay(slot)}
+      onError={() => onError(slot)}
+      data-testid={testId}
+    />
   );
 }
 
@@ -533,9 +857,20 @@ function Clock({ playhead, duration }: { playhead: Playhead; duration: number })
   );
 }
 
-function Scrubber({ playhead, duration, starts }: { playhead: Playhead; duration: number; starts: number[] }) {
+function Scrubber({
+  playhead,
+  duration,
+  starts,
+  buffered,
+}: {
+  playhead: Playhead;
+  duration: number;
+  starts: number[];
+  buffered?: Skim;
+}) {
   const { t_i18n } = useFormatter();
   const time = usePlayheadTime(playhead);
+  const held = useSkimTime(buffered ?? NO_BUFFER);
   const seek = (event: React.PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     playhead.set(Math.min(duration, Math.max(0, ((event.clientX - box.left) / box.width) * duration)));
@@ -563,6 +898,15 @@ function Scrubber({ playhead, duration, starts }: { playhead: Playhead; duration
       className="group relative h-4 min-w-6 flex-1 cursor-pointer"
     >
       <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-elevation-hover" />
+      {held !== null && duration > 0 && held > time && (
+        // What is loaded ahead of the playhead, as a video player shows it: lighter than the part played.
+        <span
+          aria-hidden
+          className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-accent/30"
+          style={{ left: `${share * 100}%`, width: `${(Math.min(1, held / duration) - share) * 100}%` }}
+          data-testid="video.editor.buffered"
+        />
+      )}
       <span className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-accent" style={{ width: `${share * 100}%` }} />
       {duration > 0 &&
         starts.slice(1).map((start) => (
@@ -587,12 +931,15 @@ export function Transport({
   transport,
   onTransport,
   onFullscreen,
+  buffered,
 }: {
   preview: VideoPreview | null;
   playhead: Playhead;
   transport: TransportState;
   onTransport: (patch: Partial<TransportState>) => void;
   onFullscreen: () => void;
+  /** The stage's buffered range, drawn on the scrubber. */
+  buffered?: Skim;
 }) {
   const { t_i18n } = useFormatter();
   const doc = preview?.document;
@@ -652,7 +999,7 @@ export function Transport({
       {/* min-w-fit: the group never shrinks below the time and a 24 px scrubber; only the scrubber gives way. */}
       <div className="mx-2 flex min-w-fit flex-1 items-center gap-3" data-testid="video.editor.timeGroup">
         <Clock playhead={playhead} duration={duration} />
-        <Scrubber playhead={playhead} duration={duration} starts={starts} />
+        <Scrubber playhead={playhead} duration={duration} starts={starts} buffered={buffered} />
       </div>
       <Select value={String(transport.rate)} onValueChange={(value) => onTransport({ rate: Number(value) })}>
         <SelectTrigger className="h-8 w-[72px] shrink-0 content-compact" aria-label={t_i18n("Playback speed")}>

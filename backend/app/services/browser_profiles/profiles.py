@@ -168,12 +168,19 @@ def clean_browser_options(value: dict | None) -> dict | None:
         return None
     if not isinstance(value, dict):
         raise ProfileError("browser_options is an object.")
-    allowed = {"color_scheme", "locale", "timezone"}
+    allowed = {"color_scheme", "locale", "timezone", "hide_app_notices"}
     unknown = set(value) - allowed
     if unknown:
         raise ProfileError(f"browser_options accepts {', '.join(sorted(allowed))}.")
     options = browser_options(value)
     return {k: v for k, v in options.items() if v}
+
+
+def updated_browser_options(stored: dict | None, given: dict[str, str]) -> dict[str, str]:
+    """*stored* updated by *given*: an option given replaces the stored one (an empty value clears it), every other
+    stored option is kept - changing the locale never drops ``hide_app_notices`` (#3390 review)."""
+    kept = {k: v for k, v in dict(stored or {}).items() if v}
+    return {**kept, **given}
 
 
 #: How many other applications one profile may declare, and how long an application's name may be.

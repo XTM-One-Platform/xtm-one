@@ -83,9 +83,17 @@ from ._common import (
     format_bulk_outcome,
 )
 from .access import _refuse_unapplied
-from .collected_writes import collected_records, indicator_id_of, match_targets, pattern_digest, text_field
+from .collected_writes import (
+    collected_records,
+    confidence_value,
+    indicator_id_of,
+    main_observable_type_of,
+    match_targets,
+    pattern_digest,
+    text_field,
+)
 from .draft_scope import not_found_message
-from .markings import resolve_markings
+from .markings import marking_matches, resolve_markings
 from .workflow import (
     WORKFLOW_FILTER_KEY,
     describe_resolution,
@@ -291,6 +299,16 @@ def _storage_url(base_url: str, kind: str, file_id: str) -> str:
 #: text that points at it does so only where it is offered.
 _DOWNLOAD_FILE_TOOL = "download_opencti_file"
 
+# The provenance links ``create_opencti_indicators_from_collected`` writes from
+# each converted rule (#3457): ``derived-from`` its source indicators (a
+# built-in Indicator to Indicator relationship of OpenCTI's schema,
+# opencti-graphql src/database/stix.ts), ``indicates`` the threat entities of
+# the package. ``related-to`` is read too, so a source already linked that way
+# by hand is not linked twice.
+_RULE_SOURCE_LINK = "derived-from"
+_RULE_LINK_TYPES = (_RULE_SOURCE_LINK, "related-to", "indicates")
+_RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
+
 
 def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinition] | None) -> bool:
     """Whether *surface* offers :data:`_DOWNLOAD_FILE_TOOL` under that exact name.
@@ -356,7 +374,8 @@ def _container_full_description(file_download_offered: bool) -> str:
 # ── Shared STIX core-object metadata (createdBy / markings / labels / refs) ──
 # Every SDO / SCO / SRO ``*AddInput`` in OpenCTI accepts the same author,
 # marking, label, organization and external-reference fields. They all expect
-# **IDs** (internal or STIX), never display names. Centralised here so every
+# **IDs** (internal or STIX), never display names: markings given by name are
+# resolved first (``_resolve_object_marking``, #3480). Centralised here so every
 # create tool exposes them consistently (instead of each tool silently dropping
 # TLP markings, labels and authorship).
 
@@ -401,10 +420,7 @@ _STIX_METADATA_PROPS: dict[str, Any] = {
     "object_marking": {
         "type": "array",
         "items": {"type": "string"},
-        "description": (
-            "Marking-definition IDs to apply (e.g. a TLP marking). IDs, not "
-            "names."
-        ),
+        "description": "Marking definitions: internal id, STIX id or name such as TLP:CLEAR.",
     },
     "object_label": {
         "type": "array",
@@ -2371,10 +2387,13 @@ def register_knowledge(
             input_data["stop_time"] = stop_time
         if kill_chain_phases:
             input_data["killChainPhases"] = kill_chain_phases
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -2412,6 +2431,7 @@ def register_knowledge(
             f" --{rel.get('relationship_type', relationship_type)}-->"
             f" [{to_obj.get('entity_type', '?')}] {tn}"
             f" (ID: {rel.get('id', 'unknown')})"
+            + (f" Markings: {', '.join(marking_names)}." if marking_names else "")
         )
 
     # ── 8. Create STIX cyber observable ───────────────────────────────
@@ -2475,8 +2495,11 @@ def register_knowledge(
             variables["x_opencti_description"] = x_opencti_description
         if created_by:
             variables["createdBy"] = created_by
-        if object_marking:
-            variables["objectMarking"] = object_marking
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
+        if marking_ids:
+            variables["objectMarking"] = marking_ids
         if object_label:
             variables["objectLabel"] = object_label
         if external_references:
@@ -2491,6 +2514,7 @@ def register_knowledge(
             f" {obs.get('observable_value', value)}"
             f" (ID: {obs.get('id', 'unknown')},"
             f" Score: {obs.get('x_opencti_score', 'N/A')})"
+            + (f" Markings: {', '.join(marking_names)}." if marking_names else "")
         )
 
     # ── 9. Create note ────────────────────────────────────────────────
@@ -2524,10 +2548,13 @@ def register_knowledge(
             input_data["attribute_abstract"] = content[:200]
         if confidence is not None:
             input_data["confidence"] = confidence
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -2544,7 +2571,8 @@ def register_knowledge(
         if err:
             return err
         note = data.get("noteAdd", {})
-        return f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities."
+        marked = f" Markings: {', '.join(marking_names)}." if marking_names else ""
+        return f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities.{marked}"
 
     # ── 10. Update SDO field(s) ───────────────────────────────────────
 
@@ -3712,10 +3740,13 @@ def register_knowledge(
             # previous ``x_create_opencti_observables`` key is not part of
             # IndicatorAddInput and made GraphQL reject the whole mutation.
             input_data["createObservables"] = True
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             object_organization=object_organization,
             external_references=external_references,
@@ -3753,6 +3784,8 @@ def register_knowledge(
             )
         if create_observables:
             lines.append("  Observables created from pattern: Yes")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         return "\n".join(lines)
 
     # ── 19bis. Write collected indicators server side (#2686) ────────────
@@ -3773,9 +3806,145 @@ def register_knowledge(
             return [], f"Error: container '{container_id}' not found."
         return [str(m["id"]) for m in container.get("objectMarking") or [] if m.get("id")], None
 
+    async def _source_confidences(ids: list[str], known: dict[str, int | None]) -> None:
+        """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable)."""
+        missing = [i for i in dict.fromkeys(ids) if i not in known]
+        if not missing:
+            return
+        fields = " ".join(f"s{n}: indicator(id: $id{n}) {{ id confidence }}" for n in range(len(missing)))
+        params = ", ".join(f"$id{n}: String!" for n in range(len(missing)))
+        variables = {f"id{n}": value for n, value in enumerate(missing)}
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(
+                client, base_url, headers, f"query SourceConfidence({params}) {{ {fields} }}", variables
+            )
+        for n, source in enumerate(missing):
+            node = None if err else (data or {}).get(f"s{n}")
+            value = node.get("confidence") if isinstance(node, dict) else None
+            known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    async def _existing_link_targets(
+        rule_id: str,
+    ) -> tuple[set[tuple[str, str]], list[tuple[str, int]], str | None]:
+        """The links already written from *rule_id* (#3457): (pairs, stored confidences, error).
+
+        *pairs* are the (relationship type, target id) pairs; both the internal
+        id and the standard id of each target are listed, so a source named
+        either way is recognised. The stored confidences are (relationship id,
+        confidence) of each link that carries one, so an over-trusted link can
+        be lowered to its rule's confidence (#3520).
+        """
+        query = (
+            "query RuleLinks($fromId: [String], $types: [String], $first: Int) {"
+            "  stixCoreRelationships(fromId: $fromId, relationship_type: $types, first: $first) {"
+            "    edges { node { id confidence relationship_type to { ... on BasicObject { id }"
+            "      ... on StixObject { standard_id } } } }"
+            "  }"
+            "}"
+        )
+        variables = {"fromId": [rule_id], "types": list(_RULE_LINK_TYPES), "first": 500}
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, query, variables)
+        if err:
+            return set(), [], err
+        pairs: set[tuple[str, str]] = set()
+        stored: list[tuple[str, int]] = []
+        for node in _edges(data, "stixCoreRelationships"):
+            target = node.get("to") or {}
+            for key in ("id", "standard_id"):
+                if target.get(key):
+                    pairs.add((str(node.get("relationship_type")), str(target[key])))
+            # Only the links this tool writes are reconciled: a related-to edge
+            # is read for deduplication alone and is never lowered (#3520).
+            value = node.get("confidence")
+            if (
+                node.get("relationship_type") in _RULE_RECONCILED_LINK_TYPES
+                and node.get("id")
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+            ):
+                stored.append((str(node["id"]), value))
+        return pairs, stored, None
+
+    async def _lower_link_confidence(
+        index: int, stored: list[tuple[str, int]], confidence: int, lines: list[str]
+    ) -> tuple[int, int]:
+        """Lower each existing link stored above *confidence* to it; (lowered, failed) (#3520).
+
+        A link is never raised: one stored at or below the rule's confidence
+        is left as it is.
+        """
+        query = """
+        mutation LowerLinkConfidence($id: ID!, $input: [EditInput]!) {
+            stixCoreRelationshipEdit(id: $id) { fieldPatch(input: $input) { id } }
+        }
+        """
+        lowered = failed = 0
+        for relationship_id, value in stored:
+            if value <= confidence:
+                continue
+            variables = {"id": relationship_id, "input": [{"key": "confidence", "value": [str(confidence)]}]}
+            async with _client(headers, timeout=30) as client:
+                data, err = await _graphql(client, base_url, headers, query, variables)
+            patched = None if err else ((data or {}).get("stixCoreRelationshipEdit") or {}).get("fieldPatch")
+            if not patched:
+                failed += 1
+                reason = (err or "no relationship answered").splitlines()[0][:200]
+                lines.append(f"[{index}] link {relationship_id} confidence {value} not lowered: {reason}")
+                continue
+            lowered += 1
+        return lowered, failed
+
+    async def _link_rule(
+        index: int,
+        rule_id: str,
+        links: list[tuple[str, str]],
+        markings: list[str],
+        existing: set[tuple[str, str]],
+        lines: list[str],
+        relationship_ids: list[str],
+        confidence: int | None = None,
+    ) -> tuple[int, int]:
+        """Write each (type, target) of *links* from *rule_id* not in *existing*; (created, failed).
+
+        Created in the same draft context and with the same markings as the
+        rule; a failed link is reported on its own line and never fails the
+        rule itself (#3457). *confidence* is the rule's (#3520): a link with
+        none would take OpenCTI's default, the writing account's maximum.
+        """
+        query = """
+        mutation LinkRule($input: StixCoreRelationshipAddInput!) {
+            stixCoreRelationshipAdd(input: $input) { id }
+        }
+        """
+        created = failed = 0
+        for relationship_type, target in links:
+            if target == rule_id or (relationship_type, target) in existing:
+                continue
+            if relationship_type == _RULE_SOURCE_LINK and ("related-to", target) in existing:
+                continue
+            input_data: dict[str, Any] = {"fromId": rule_id, "toId": target, "relationship_type": relationship_type}
+            if markings:
+                input_data["objectMarking"] = markings
+            if confidence is not None:
+                input_data["confidence"] = confidence
+            async with _client(headers, timeout=30) as client:
+                data, err = await _graphql(client, base_url, headers, query, {"input": input_data})
+            relationship_id = None if err else ((data or {}).get("stixCoreRelationshipAdd") or {}).get("id")
+            if not relationship_id:
+                failed += 1
+                reason = (err or "no relationship id answered").splitlines()[0][:200]
+                lines.append(f"[{index}] link {relationship_type} {target} failed: {reason}")
+                continue
+            created += 1
+            existing.add((relationship_type, target))
+            relationship_ids.append(str(relationship_id))
+        return created, failed
+
     async def create_opencti_indicators_from_collected(
         items: Any = None,
         pattern_type: str = "",
+        confidence: int | None = None,
         x_opencti_score: int | None = None,
         x_opencti_detection: bool | None = None,
         x_opencti_main_observable_type: str = "",
@@ -3785,6 +3954,8 @@ def register_knowledge(
         object_marking: list[str] | None = None,
         container_id: str = "",
         output_key: str = "",
+        indicates_ids: list[str] | None = None,
+        link_sources: bool = True,
     ) -> str:
         """Write one indicator per collected item, verbatim, with no model copy step.
 
@@ -3793,8 +3964,33 @@ def register_knowledge(
         ``mode="create"`` creates one indicator per item; ``mode="update"``
         patches the existing indicator(s) the item names in ``match_field``.
         ``field_map`` maps an indicator field (name, description, pattern,
-        pattern_type) to the item key holding it. Markings come from
+        pattern_type, confidence) to the item key holding it. Markings come from
         ``object_marking``, else from ``container_id``'s markings.
+
+        Confidence (#3366): an item's own value wins over ``confidence``; in
+        create mode, with neither, the indicator takes the minimum confidence
+        of the item's ``source_indicator_ids``, so a derived rule is never
+        stored more trusted than its sources (OpenCTI would otherwise default
+        it to the writing account's maximum). Update mode patches confidence
+        only when one is given.
+
+        Main observable type (#3456): an item's own value (``field_map`` key
+        ``x_opencti_main_observable_type``, item key ``main_observable_type``)
+        wins over ``x_opencti_main_observable_type``. On a non-STIX list where
+        some items carry their own type, the call-level value is never stamped
+        on the items that carry none (a behavioural rule is left untyped, never
+        typed as its neighbour). Update mode patches the field when one applies.
+
+        Provenance (#3457): with ``link_sources`` (default), each written
+        indicator gets a ``derived-from`` relationship to every id of its item's
+        ``source_indicator_ids`` and an ``indicates`` relationship to every id
+        of ``indicates_ids`` (the package's malware, attack patterns, intrusion
+        set), with the indicator's markings. Update mode adds only the missing
+        ones, so a second call creates none. Each item reports its link counts.
+        The links take the rule's confidence (#3520): in create mode the one
+        the indicator was written with; in update mode the given one, else the
+        target indicator's stored confidence, and an existing link stored above
+        it is lowered to it (never raised).
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -3807,34 +4003,127 @@ def register_knowledge(
             return "Error: the collected list holds no item."
         if mode not in ("create", "update"):
             return "Error: mode is 'create' or 'update'."
-        fmap = {"name": "name", "description": "description", "pattern": "pattern", "pattern_type": "pattern_type"}
+        call_confidence, problem = confidence_value(confidence)
+        if problem:
+            return f"Error: {problem}. Nothing was written."
+        fmap = {
+            "name": "name",
+            "description": "description",
+            "pattern": "pattern",
+            "pattern_type": "pattern_type",
+            "confidence": "confidence",
+            "x_opencti_main_observable_type": "main_observable_type",
+        }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
-        markings = list(object_marking or [])
+        obs_key = fmap["x_opencti_main_observable_type"]
+        call_obs_type = x_opencti_main_observable_type.strip()
+        list_types_items = any(text_field(item, obs_key) for item in records)
+        # Resolved once (#3480): every item then writes the same internal ids.
+        markings, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         if not markings and container_id:
             markings, err = await _container_marking_ids(container_id)
             if err:
                 return err
-        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(markings) or 'none'}"]
+            marking_names = list(markings)
+        lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(marking_names) or 'none'}"]
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        link_counts = {"created": 0, "failed": 0}
+        relationship_ids: list[str] = []
+        indicated = [("indicates", t) for t in match_targets(indicates_ids)] if link_sources else []
+        source_confidence: dict[str, int | None] = {}
+
+        async def link_note(
+            index: int, rule_id: str, sources: list[str], read_existing: bool, confidence: int | None
+        ) -> str:
+            """Link *rule_id* to *sources* and the indicated entities; the answer's link note.
+
+            *confidence* is the rule's; in update mode (*read_existing*) with
+            none given, the rule's stored confidence is read (#3520).
+            """
+            if not link_sources:
+                return ""
+            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + indicated
+            if not links:
+                return "; links: none (no source_indicator_ids, no indicates_ids)"
+            if confidence is None and read_existing:
+                await _source_confidences([rule_id], source_confidence)
+                confidence = source_confidence.get(rule_id)
+            level = "unset, OpenCTI default" if confidence is None else str(confidence)
+            existing: set[tuple[str, str]] = set()
+            stored: list[tuple[str, int]] = []
+            if read_existing:
+                existing, stored, err = await _existing_link_targets(rule_id)
+                if err:
+                    link_counts["failed"] += 1
+                    lines.append(f"[{index}] links of {rule_id} not read, none written: {err.splitlines()[0][:200]}")
+                    return "; links: not read"
+            known = sum(
+                1
+                for kind, target in dict.fromkeys(links)
+                if (kind, target) in existing or (kind == _RULE_SOURCE_LINK and ("related-to", target) in existing)
+            )
+            made, failed = await _link_rule(
+                index, rule_id, links, markings, existing, lines, relationship_ids, confidence
+            )
+            lowered = 0
+            if stored and confidence is not None:
+                lowered, not_lowered = await _lower_link_confidence(index, stored, confidence, lines)
+                failed += not_lowered
+            link_counts["created"] += made
+            link_counts["failed"] += failed
+            kept = f", {known} already present" if read_existing else ""
+            if lowered:
+                kept += f", {lowered} lowered to the rule's confidence"
+            return f"; links: {made} created / {failed} failed{kept} (confidence {level})"
+
         for index, item in enumerate(records):
+            item_confidence, problem = confidence_value(item.get(fmap["confidence"]))
+            if problem:
+                counts["failed"] += 1
+                lines.append(f"[{index}] failed: {problem}")
+                continue
+            item_confidence = call_confidence if item_confidence is None else item_confidence
+            confidence_note = "" if item_confidence is None else f"confidence {item_confidence}"
             name = text_field(item, fmap["name"])
             description = text_field(item, fmap["description"])
             pattern = text_field(item, fmap["pattern"])
             ptype = pattern_type or text_field(item, fmap["pattern_type"])
             digest = pattern_digest(pattern)
+            obs_type, obs_note = main_observable_type_of(
+                text_field(item, obs_key), call_obs_type, ptype, list_types_items
+            )
+            # An item that carries the key with an empty value asks for no type: the
+            # call-level value is not stamped on it, and update mode clears a stored one.
+            obs_cleared = obs_key in item and isinstance(item[obs_key], str) and not item[obs_key].strip()
+            if obs_cleared:
+                obs_type, obs_note = "", "main observable type cleared (item)"
             if mode == "create":
                 if not pattern or not ptype:
                     counts["failed"] += 1
                     lines.append(f"[{index}] failed: no {'pattern' if not pattern else 'pattern_type'} on the item")
                     continue
+                if item_confidence is None:
+                    sources = match_targets(item.get("source_indicator_ids"))
+                    await _source_confidences(sources, source_confidence)
+                    read = [
+                        source_confidence[s] for s in dict.fromkeys(sources) if source_confidence.get(s) is not None
+                    ]
+                    if read:
+                        item_confidence = min(v for v in read if v is not None)
+                        confidence_note = f"confidence {item_confidence} (inherited, min of {len(read)} sources)"
+                    else:
+                        confidence_note = "confidence unset (OpenCTI default)"
                 answer = await create_opencti_indicator(
                     name=name,
                     pattern=pattern,
                     pattern_type=ptype,
                     description=description,
+                    confidence=item_confidence,
                     x_opencti_score=x_opencti_score,
                     x_opencti_detection=x_opencti_detection,
-                    x_opencti_main_observable_type=x_opencti_main_observable_type,
+                    x_opencti_main_observable_type=obs_type,
                     object_marking=markings or None,
                 )
                 created_id = indicator_id_of(answer)
@@ -3843,7 +4132,12 @@ def register_knowledge(
                     lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
                     continue
                 counts["created"] += 1
-                lines.append(f"[{index}] created {created_id}; pattern sha256 {digest}")
+                note = await link_note(
+                    index, created_id, match_targets(item.get("source_indicator_ids")), False, item_confidence
+                )
+                lines.append(
+                    f"[{index}] created {created_id}; {confidence_note}; {obs_note}; pattern sha256 {digest}{note}"
+                )
                 continue
             targets = match_targets(item.get(match_field))
             if not targets:
@@ -3852,8 +4146,13 @@ def register_knowledge(
                 continue
             for target in targets:
                 outcomes: list[str] = []
-                for field, value in (("name", name), ("description", description), ("pattern", pattern)):
-                    if not value:
+                patches = [("name", name), ("description", description), ("pattern", pattern)]
+                if item_confidence is not None:
+                    patches.append(("confidence", str(item_confidence)))
+                if obs_type or obs_cleared:
+                    patches.append(("x_opencti_main_observable_type", obs_type))
+                for field, value in patches:
+                    if not value and not (field == "x_opencti_main_observable_type" and obs_cleared):
                         continue
                     answer = await update_opencti_field(entity_id=target, key=field, value=value)
                     if answer.startswith("No change"):
@@ -3873,8 +4172,23 @@ def register_knowledge(
                     continue
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
-                lines.append(f"[{index}] {state} {target}; pattern sha256 {digest}")
-        lines.insert(1, ", ".join(f"{k} {v}" for k, v in counts.items()))
+                if item_confidence is not None:
+                    source_confidence[target] = item_confidence
+                note = f"; {confidence_note}" if confidence_note else ""
+                if obs_type or obs_cleared:
+                    note += f"; {obs_note}"
+                # Matched by its sources, the target is one of them: only the indicated links apply.
+                sources = (
+                    [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
+                )
+                links = await link_note(index, target, sources, True, item_confidence)
+                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{links}")
+        summary = ", ".join(f"{k} {v}" for k, v in counts.items())
+        if link_sources:
+            summary += f"; relationships created {link_counts['created']}, failed {link_counts['failed']}"
+        lines.insert(1, summary)
+        if relationship_ids:
+            lines.append("relationship ids (add them to the container): " + ", ".join(relationship_ids))
         return "\n".join(lines)
 
     # ── 20. Create container ─────────────────────────────────────────
@@ -3953,10 +4267,13 @@ def register_knowledge(
                 input_data["priority"] = priority
             if case_types:
                 input_data[_CASE_TYPES_FIELDS[container_type]] = case_types
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -4000,6 +4317,8 @@ def register_knowledge(
             lines.append(f"  Types: {', '.join(stored_types)}")
         if object_ids:
             lines.append(f"  Initial objects: {len(object_ids)}")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         created = {
             "id": result.get("id"),
             "standard_id": result.get("standard_id"),
@@ -4084,10 +4403,13 @@ def register_knowledge(
             input_data["tool_types"] = tool_types
         if infrastructure_types and type == "Infrastructure":
             input_data["infrastructure_types"] = infrastructure_types
+        marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
+        if err:
+            return err
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
-            object_marking=object_marking,
+            object_marking=marking_ids,
             object_label=object_label,
             external_references=external_references,
         )
@@ -4120,6 +4442,8 @@ def register_knowledge(
             lines.append(f"  Severity: {result['severity']}")
         if result.get("is_family") is not None:
             lines.append(f"  Is family: {result['is_family']}")
+        if marking_names:
+            lines.append(f"  Markings: {', '.join(marking_names)}")
         return "\n".join(lines)
 
     # ── 21c. Custom-field filter keys for the NLQ filter agent ───────
@@ -4298,6 +4622,60 @@ def register_knowledge(
                 names |= {str(c.get("name")) for c in ((draft.get("me") or {}).get("capabilitiesInDraft") or [])}
         # Unknown capabilities send the creation: OpenCTI stays the judge.
         return bool(err) or bool(names & _MANDATORY_BYPASS_CAPABILITIES)
+
+    #: Marking definitions this tool set resolved, keyed by each ref form
+    #: (internal id, STIX ids, lower-case name): a bulk write resolves once.
+    _resolved_markings: dict[str, dict[str, Any]] = {}
+
+    async def _resolve_object_marking(
+        object_marking: list[str] | None,
+    ) -> tuple[list[str], list[str], str | None]:
+        """Resolve a create tool's ``object_marking`` refs before the mutation (#3480).
+
+        Each ref is an internal id, a STIX id or a definition name such as
+        TLP:CLEAR (``markings.resolve_markings``). Returns the internal ids to
+        write, the definition names to report, and the resolver's error naming
+        every unresolved ref: OpenCTI drops a name in ``objectMarking`` with no
+        error, so a ref is never passed through raw.
+        """
+        refs = [str(r).strip() for r in object_marking or [] if str(r).strip()]
+        if not refs:
+            return [], [], None
+        unknown = [r for r in refs if r.lower() not in _resolved_markings]
+        if unknown:
+            async with _client(headers, timeout=30) as client:
+
+                async def _marking_gql(
+                    query: str, variables: dict[str, Any] | None = None
+                ) -> tuple[dict[str, Any], str | None]:
+                    return await _graphql(client, base_url, headers, query, variables)
+
+                resolved, err = await resolve_markings(_marking_gql, unknown)
+            if err:
+                return [], [], err
+            for ref in unknown:
+                node = next((n for n in resolved if marking_matches(n, ref)), None)
+                if node is not None:
+                    _resolved_markings[ref.lower()] = node
+                    _resolved_markings[str(node.get("id")).lower()] = node
+        nodes = [_resolved_markings.get(r.lower()) for r in refs]
+        if missing := [r for r, n in zip(refs, nodes, strict=True) if n is None]:
+            return (
+                [],
+                [],
+                (
+                    "Error: no marking definition matches "
+                    + ", ".join(repr(m) for m in missing)
+                    + ". Nothing was written."
+                ),
+            )
+        ids: list[str] = []
+        names: list[str] = []
+        for node in nodes:
+            if node is not None and str(node.get("id")) not in ids:
+                ids.append(str(node.get("id")))
+                names.append(str(node.get("definition") or node.get("id")))
+        return ids, names, None
 
     async def _prepare_create_input(
         entity_type: str, input_data: dict[str, Any], attributes: Any
@@ -7127,8 +7505,11 @@ def register_knowledge(
                 "(name, description, pattern taken from the item); mode 'update' patches "
                 "the existing indicator(s) each item names in match_field (default "
                 "source_indicator_ids), to repair a draft. Markings: object_marking, else "
-                "the markings of container_id. Answers per item: index, id, created / "
-                "updated / unchanged / failed with the reason, and the pattern's sha256 prefix."
+                "the markings of container_id. Each written indicator is linked derived-from its "
+                "item's source_indicator_ids and indicates every indicates_ids entity (update mode "
+                "adds only missing links). Answers per item: index, id, created / "
+                "updated / unchanged / failed with the reason, the pattern's sha256 prefix and the "
+                "links created / failed, then the relationship ids to add to the container."
             ),
             input_schema={
                 "type": "object",
@@ -7144,11 +7525,15 @@ def register_knowledge(
                         "description": "Pattern language for every item (else the item's pattern_type).",
                         "default": "",
                     },
+                    "confidence": {
+                        "type": "integer",
+                        "description": "Confidence 0-100; an item's confidence wins. Unset: min of the item's source_indicator_ids.",
+                    },
                     "x_opencti_score": {"type": "integer", "description": "OpenCTI score 0-100."},
                     "x_opencti_detection": {"type": "boolean", "description": "Flag as detection rules."},
                     "x_opencti_main_observable_type": {
                         "type": "string",
-                        "description": "Main observable type for non-STIX detections.",
+                        "description": "Main observable type; an item's main_observable_type wins, untyped items of a typed non-STIX list stay unset.",
                         "default": "",
                     },
                     "mode": {"type": "string", "enum": ["create", "update"], "default": "create"},
@@ -7165,12 +7550,22 @@ def register_knowledge(
                     "object_marking": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Marking definition ids for every item.",
+                        "description": "Markings for every item: id, STIX id or name (TLP:CLEAR).",
                     },
                     "container_id": {
                         "type": "string",
                         "description": "Inherit this container's markings when object_marking is empty.",
                         "default": "",
+                    },
+                    "indicates_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Threat entity ids (malware, attack patterns, intrusion set) every rule indicates.",
+                    },
+                    "link_sources": {
+                        "type": "boolean",
+                        "description": "Write the provenance links (default true).",
+                        "default": True,
                     },
                 },
                 "required": ["output_key"],

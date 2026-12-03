@@ -28,7 +28,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from app.api.v1.helpers import (
     agent_tool_admin_bypass,
@@ -38,6 +38,7 @@ from app.api.v1.helpers import (
 )
 from app.api.v1.schemas.evaluation import TriggerEvaluationRequest
 from app.core.database import async_session
+from app.core.security_options import security_option
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.evaluation import (
@@ -50,6 +51,11 @@ from app.models.evaluation import (
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.availability import evaluation_enabled
+from app.services.evaluation.github_dataset_tools import (
+    GITHUB_CONVERSION_TOOL_NAMES,
+    GITHUB_DATASET_TOOL_NAMES,
+    github_dataset_tools,
+)
 from app.services.evaluation.run_mode import RunMode, load_run_modes
 from app.services.evaluation.subjects import external_subject_of, subject_id
 from app.services.evaluation_comparison import (
@@ -85,6 +91,8 @@ EVALUATION_TOOL_NAMES = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
+        # Import a dataset from a GitHub repository (#3420).
+        *GITHUB_DATASET_TOOL_NAMES,
     }
 )
 
@@ -121,26 +129,25 @@ async def _three_tier_trigger_refusal(
             )
         )
     ).all()
-    # Its subjects, agents and flows (#8257), each in the caller's tiers.
-    for model, noun, ids in (
-        (Agent, "agents", {link.agent_id for link in links if link.agent_id is not None}),
-        (Flow, "flows", {link.flow_id for link in links if link.flow_id is not None}),
-    ):
-        if not ids:
-            continue
-        seen = (
-            await db.execute(
-                select(func.count())
-                .select_from(model)
-                .where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
-            )
-        ).scalar_one()
-        if seen < len(ids):
-            return (
-                f"Error: this evaluation runs {noun} outside your own, group-shared "
-                "and company-managed ones, which an agent may not start while "
-                "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
-            )
+    # Its subjects, agents and flows, each in the caller's tiers (the rule
+    # an evaluation's own launch applies to its owner).
+    from app.services.evaluation.launch import hidden_subjects
+
+    hidden = await hidden_subjects(
+        db,
+        user_id,
+        agent_ids={link.agent_id for link in links if link.agent_id is not None},
+        flow_ids={link.flow_id for link in links if link.flow_id is not None},
+        group_ids=group_ids,
+    )
+    if hidden:
+        # Agents come first: the first one names which kind is outside.
+        noun = "agents" if "agent" in hidden[0].split("'", 1)[0] else "flows"
+        return (
+            f"Error: this evaluation runs {noun} outside your own, group-shared "
+            "and company-managed ones, which an agent may not start while "
+            "AGENT_TOOLS_STRICT_ADMIN_ACCESS is set."
+        )
     return None
 
 
@@ -250,8 +257,9 @@ def build_evaluation_tools(
     the agent feedback read for an agent's managers.
 
     While evaluation is off, the evaluation tools are neither defined nor
-    registered; *include_withheld* builds them anyway, for the
-    built-in tool registry (``builtin_tool_catalog``).
+    registered, nor the GitHub conversion tools while the code interpreter is
+    off; *include_withheld* builds them anyway, for the built-in tool registry
+    (``builtin_tool_catalog``).
     """
 
     # Keep tool calls in short isolated sessions.
@@ -1062,8 +1070,14 @@ def build_evaluation_tools(
         "compare_evaluation_runs": _compare_evaluation_runs,
         "get_agent_feedback": _get_agent_feedback,
     }
+    github_definitions, github_handlers = github_dataset_tools(user_id)
+    definitions.extend(github_definitions)
+    handlers.update(github_handlers)
     if not include_withheld and not evaluation_enabled():
         definitions = [d for d in definitions if d.name not in EVALUATION_TOOL_NAMES]
+    if not include_withheld and security_option("disable_code_interpreter"):
+        # The GitHub conversion runs in the code interpreter's sandbox.
+        definitions = [d for d in definitions if d.name not in GITHUB_CONVERSION_TOOL_NAMES]
     executor = CallableToolExecutor()
     for definition in definitions:
         executor.register(definition.name, handlers[definition.name])

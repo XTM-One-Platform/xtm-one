@@ -175,7 +175,8 @@ Run defaults and the fleet's cost are on the fleet page: `Run defaults` in the `
 
 A fleet can be kept as code: its spec (`apiVersion: xtm-one/fleet/v1`, `kind: Fleet`) carries the fleet's name, description, icon, colour and workspace name, the card's skills and accepted handover types, the fleet's autonomy level (`autonomy_level`), the orchestrator, and each home member with its role label, whom it reports to, whether it is exposed, its handovers to other members and its agent in the agent export format. Secret values never travel, and an agent you can see but not manage travels by reference only. Connected agents and fleets travel by reference with their collaboration instruction and context inclusion.
 
-- Export: ask an assistant that carries the `Fleets` built-in tool to export the fleet (`export_fleet_spec`).
+- Export from the fleet page: `More actions` > `Export` downloads `<slug>.fleet.json`, the full spec with every member's agent bundle and no secret value. Import it on this or another XTM One platform from the Fleets page: `Import`, pick the file, read the plan (what is created, added or left as it is, what the platform cannot resolve, the warnings; nothing is written yet), then `Import`. A reference the platform cannot resolve blocks the import until you switch on `Import the rest`; applied over a fleet you already have, a member or connected agent it cannot resolve stays in that fleet as it is. The fleet and its new agents are yours, every imported automation is switched off, and the integrations are connected again on the new platform since secrets never travel. The page runs `POST /api/v1/fleets/apply` with a dry run first, as the tool below does.
+- Export from a conversation: ask an assistant that carries the `Fleets` built-in tool to export the fleet (`export_fleet_spec`).
 - To export the structure only, ask for the spec without the agent bundles (`export_fleet_spec` with `bundles=false`). Every member is a reference to its agent (its slug) with its role label, parent, exposure and handovers, a few kilobytes where the agent bundles of a large fleet weigh megabytes. The tool writes the full spec, bundles included, to a file of the conversation and names it; it does the same on its own when the full spec is too long to answer inline. A structure-only spec is a valid spec: applied, each member is adopted by its slug.
 - Apply with the `apply_fleet_spec` tool (the spec inline, or a file of the conversation holding it, such as the one `export_fleet_spec` wrote). It runs as a dry run by default: the answer is the plan (each object created, updated, added, removed or unchanged), and nothing is written until you ask the assistant to apply it for real.
 
@@ -189,6 +190,17 @@ Any fleet you can see can be forked into a personal copy that you can fully edit
 - `keep`: the orchestrator is copied, and the other members are linked to the fork as connected agents (an agent has one home fleet), with their role label as the collaboration instruction.
 
 The fork also carries the card's skills, the accepted handover types, the run defaults (lowered to your ceiling) and the connected agents and fleets you can see. Every copied automation is created switched off, whatever its state on the source, so a fork starts no run and uses no quota until you enable an automation yourself. The fork records where it came from (`forked_from`: the source fleet, whether it was built-in, and a fingerprint of its structure at fork time), so a later change to the source can be detected. `GET /api/v1/fleets/{id}/source-changes` answers whether the source changed since the fork and lists what moved: the fleet card fields, the members added, removed or changed (role, parent, exposure, persona, skills, handovers) and the connected agents and fleets. The platform never touches the fork again.
+
+### Transfer a fleet to another person
+
+The owner of a fleet, or an administrator, gives it to another person: `More actions` > `Transfer ownership` on the fleet page, or `POST /api/v1/fleets/{id}/transfer` with `user_id`, `keep_access` and `include_agents`. Pick the new owner by name or email (active accounts only).
+
+- `Transfer its agents too` (on by default): every home member agent the fleet's owner owns moves with the fleet, and its automations follow it. A member someone else owns, a company-managed or a built-in one stays with its owner; the confirmation names it.
+- `Keep edit access`: you stay on the fleet, and on every agent that moved, with the `Can edit` level. Off, you lose access unless it is shared with you another way.
+- The fleet's workspace is not moved. When the new owner cannot open it, the confirmation says so: share the workspace with them, or bind the fleet to a workspace they can use.
+- Before the transfer, the sharing confirmation lists what the agents that move would lend the new owner (see [Sharing and access](resources/sharing-and-access.md)).
+
+A person a fleet is shared with at `Can edit` manages it but cannot give it away, and a company-managed fleet is transferred by an administrator only. A built-in fleet is never transferred: fork it, then transfer the copy. Every transfer is in the audit log (`transfer_ownership`).
 
 ### Generate a fleet spec from a prompt
 

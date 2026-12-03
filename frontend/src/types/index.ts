@@ -608,6 +608,10 @@ export interface AvailableModel {
   provider_id?: string;
   /** Its provider is restricted to some groups and users. */
   access_restricted?: boolean;
+  /** Its provider is retiring it: still served until `retires_at` (RFC 3339), when known. */
+  deprecated?: boolean;
+  retires_at?: string | null;
+  replacement?: string | null;
 }
 
 /** The image and speech models generation runs on for the caller; `null` when none can. */
@@ -1240,13 +1244,14 @@ export type ResourceExposurePathKind = ExposurePathKind | "prompt" | "custom_too
 
 type ResourceExposureNote =
   | "chat_uses_own_integration"
+  | "withheld_through_agent"
   | "variable_resolves_for_viewers_and_runs"
   | "account_not_shared"
   | "share_consent_refused"
   | "owner_lost_access"
   | "per_user_resolves_to_acting_user";
 
-type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource";
+type ResourceOptOut = "withhold_connected_account" | "per_user_binding" | "company_resource" | "withhold_through_agent";
 
 export interface ResourceAudience extends ExposureAudience {
   a2a_partners: boolean;
@@ -1566,9 +1571,19 @@ export interface ProviderCatalogVariant {
   setup_guide?: SetupGuide | null;
 }
 
+/** The dashboard an integration provider ships (`dashboard_integration_packs`). */
+interface ShippedIntegrationDashboard {
+  title: string | null;
+  description: string | null;
+  visualization_count: number;
+  tools: string[];
+}
+
 export interface ProviderCatalogItem {
   provider: string;
   name: string;
+  /** The ready-made dashboard the provider ships, created from one of its integrations in the Dashboard Studio. */
+  shipped_dashboard?: ShippedIntegrationDashboard | null;
   category: "integration" | "channel";
   integration_category: string;
   auth_type: string;
@@ -2188,6 +2203,9 @@ export interface Agent {
   /** The requesting user's right to edit it, share tiers included, computed
    *  server-side. Read it through `canManageEntity()`. */
   can_manage?: boolean;
+  /** The requesting user may give it to another user (its owner or an admin,
+   *  never a built-in), computed server-side (`POST /agents/{id}/transfer`). */
+  can_transfer?: boolean;
   /** Why nobody may edit it, administrators included (a Platform Health fleet
    *  agent, #101 S1b); null otherwise. Every write control is hidden then. */
   read_only_reason?: string | null;
@@ -2197,10 +2215,14 @@ export interface Agent {
   can_view_chats?: boolean;
   tags: string[];
   integration_bindings: Record<string, string[]> | null;
-  /** The owner's personal integrations lent through this agent to the people
-   *  it is shared with (their chats with it only); null lends nothing.
-   *  Written with `lent_integration_ids` on PUT /agents/{id}, owner only. */
-  integration_lending?: { integration_ids: string[]; set_by: string; set_at: string } | null;
+  /** The owner's personal integrations this agent withholds from the people
+   *  it is shared with; it lends every other one it binds, on every path.
+   *  null withholds nothing. Written with `withheld_integration_ids` on
+   *  PUT /agents/{id}; lending one again is the owner's alone. */
+  integration_withholding?: { integration_ids: string[]; set_by: string | null; set_at: string } | null;
+  /** What it lends the requesting viewer in a chat ({id, provider}, never the
+   *  name): sent by GET /agents/{id}; the chat picker lists it. */
+  lent_integrations?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */
@@ -2276,8 +2298,9 @@ export interface Agent {
   llm_provider: string | null;
   llm_provider_id: string | null;
   llm_model: string | null;
-  /** "routing" = runs on the platform routing model, ignoring the fields above. */
-  llm_model_source?: "routing" | null;
+  /** "routing" = runs on the platform routing model, ignoring the fields above;
+   *  "decision" = each turn asks the decision model one choice question (`config.decision`). */
+  llm_model_source?: "routing" | "decision" | null;
   /** LLM temperature override (0.0–2.0). null = provider default. */
   temperature: number | null;
   /** Reasoning effort for thinking/reasoning models. null = platform default. */
@@ -2324,6 +2347,8 @@ export interface Agent {
   web_suggested_prompts: string[] | null;
   /** Whether a visitor of the public widget may attach files to a message. Off by default. */
   web_uploads_enabled: boolean;
+  /** The agent's MCP servers a visitor of the public widget may call. Empty by default. */
+  web_mcp_server_ids?: string[];
   assignment_count: number;
   chat_query_count: number;
   /** Its home fleet, read-only; null = the playground. Membership is written on the fleet. */
@@ -3707,6 +3732,9 @@ export interface MCPToolInfo {
 
 export type MCPCredentialMode = "shared" | "per_user";
 
+/** Why a public chat widget may not call an MCP server (`services/widget_mcp_servers.py`). */
+export type MCPServerWebWidgetBlocker = "transport" | "oauth" | "headers" | "relay" | "url_credential" | "address";
+
 export interface MCPServer {
   id: string;
   user_id: string | null;
@@ -3767,6 +3795,9 @@ export interface MCPServer {
   /** The relay group a remote server is reached through; null =
    *  directly. Never set on a stdio server. */
   relay_group_id?: string | null;
+  /** Why a public chat widget may not call this server; null when it may
+   *  (a remote server at a public address, with no authentication, header, relay group or URL credential). */
+  web_widget_blocker?: MCPServerWebWidgetBlocker | null;
   tool_count: number | null;
   tools_discovered_at: string | null;
   call_count: number;
@@ -4892,7 +4923,8 @@ export type RunnerCapability =
   | "computer_action"
   | "run_shell"
   | "file_ops"
-  | "browser_control";
+  | "browser_control"
+  | "training";
 export type RunnerPermissionMode = "restricted" | "full_control";
 type RunnerStatus = "online" | "offline" | "revoked";
 
@@ -8142,6 +8174,18 @@ export interface PlatformObjectListResponse {
 
 // --- Datasets ---
 
+/** A GitHub import's provenance (#3420): what was read, at which commit, by which script. */
+interface DatasetImportSource {
+  kind: "github";
+  repository: string;
+  ref: string;
+  commit: string;
+  paths: string[];
+  /** The SPDX id GitHub detected; `null` when the repository states no license. */
+  license: string | null;
+  script: string;
+}
+
 export interface Dataset {
   id: string;
   user_id: string | null;
@@ -8164,6 +8208,8 @@ export interface Dataset {
   family_conflicts?: { evaluation_id: string; evaluation_name: string; message: string }[] | null;
   content_hash: string | null;
   current_version: number;
+  /** Where an imported dataset came from; `null` for any other dataset. */
+  import_source?: DatasetImportSource | null;
   is_company_managed: boolean;
   is_read_only: boolean;
   shared_group_ids: string[] | null;
@@ -8307,6 +8353,22 @@ export interface HFPreviewResponse {
   features: { name: string; type: { _type: string } }[];
 }
 
+/** A GitHub repository at one commit (`GET /datasets/github-tree`, #3420). */
+export interface GitHubTreeResponse {
+  /** `owner/name`. */
+  repository: string;
+  /** The branch, tag or commit asked for; the default branch when none was. */
+  ref: string;
+  /** The 40-hex commit every later read names. */
+  commit: string;
+  default_branch: string;
+  /** The SPDX id GitHub detected; `null` when the repository states no license. */
+  license: string | null;
+  /** GitHub cut the tree short: some files are not listed. */
+  truncated: boolean;
+  files: { path: string; size: number }[];
+}
+
 // --- Evaluations ---
 
 export interface Evaluation {
@@ -8380,6 +8442,12 @@ export interface Evaluation {
    */
   overall_quality_metrics: string[] | null;
   overall_performance_metrics: string[] | null;
+  /**
+   * The Activity tab's score columns, the same for everyone who opens the
+   * evaluation: overall scores (`judge`, `quality`, `performance`) and metric
+   * keys. `null` shows the family's defaults; a family change resets it.
+   */
+  activity_columns?: string[] | null;
   // Output family driving package metric selection
   family: EvaluationFamily | null;
   // Cascading tags
@@ -8520,6 +8588,15 @@ export interface EvaluationRun {
   // sibling runs and the penalty factor.
   quality_contributions: Record<string, number>;
   performance_contributions: Record<string, number>;
+  // The runs list only, for the quality metrics it was asked for (`metricKeys` of
+  // `useEvaluationRuns`), on a completed run: its own figure (0-100, no spread penalty),
+  // and a pooled one's summed `[numerator, denominator]`. Absent means none, never 0.
+  metric_values?: Record<string, number>;
+  metric_counts?: Record<string, [number, number]>;
+  // The runs list only, with `includeCost`, on a finished run: the estimated LLM cost
+  // (USD) of its entries that count in headlines, judge left out. `total` is `null`
+  // when none has a recorded cost, never 0.
+  llm_cost?: { total: number | null; priced_entries: number; entries: number } | null;
   // The entries Overall Quality considers, those it covers, and per reason how many it
   // leaves out. `null` on a run scored before it was recorded.
   quality_coverage?: QualityCoverage | null;
@@ -8639,6 +8716,10 @@ interface EvaluationExecutionDetails {
   // What the agent's output extractor produced. Absent with no extractor
   // (the raw output scored) or on failure (see `metric_results['extraction.failed']`).
   extracted_prediction?: ExtractedPrediction | null;
+  // The model calls the platform's setup refused although an answer came (a rejected
+  // key, a spent limit), by failure cause: the entry is a platform error, its answer
+  // judged and scored for information only. Absent otherwise.
+  refused_model_calls?: { causes: Record<string, number>; model_calls: number } | null;
 }
 
 export interface EvaluationResult {
@@ -9252,6 +9333,18 @@ export interface ComparedCell {
   unreadable?: boolean;
   /** The judge's score of the answer; null without a verdict. */
   judge_score?: number | null;
+  /** An uncounted answer scored for information only (the platform's refused model
+   *  calls left it out of every headline): its figures, shown and never pooled. */
+  for_info?: ComparedForInfo | null;
+}
+
+/** The figures of an answer scored for information only. */
+interface ComparedForInfo {
+  metrics: Record<string, [number, number]>;
+  counts?: Record<string, [number, number, number]>;
+  judge_score?: number | null;
+  /** The failure cause that refused the most model calls. */
+  cause?: string | null;
 }
 
 /** GET /evaluations/compare */
@@ -9299,6 +9392,9 @@ export interface BundleReviewAnswer {
   /** The suite the answer's run was scored by. */
   metric_suite_version?: string | null;
   anomaly: string | null;
+  /** Left out of every headline by the platform's refused model calls, its answer
+   *  scored for information only (its judge score included). */
+  for_info?: boolean;
   metrics: Record<string, number | null>;
   /** `[tp, fp, fn]` per metric that reports them. */
   counts?: Record<string, [number, number, number]>;
@@ -9458,6 +9554,8 @@ export interface CreateEvaluationRequest {
   // inherit-all; omitting the key means "no change".
   overall_quality_metrics?: string[] | null;
   overall_performance_metrics?: string[] | null;
+  /** The Activity tab's score columns: `null` brings back the family's defaults. */
+  activity_columns?: string[] | null;
   // Cascading tags
   tags?: Record<string, string> | null;
   /** Placebo-controlled method: `null` removes it; left out, it is kept. */
@@ -12844,7 +12942,8 @@ export type NotificationKind =
   | "run_action_request"
   | "work_item_waiting"
   | "builtin_tools_outside_allowlist"
-  | "dashboard_alert";
+  | "dashboard_alert"
+  | "shared_agent_lending";
 
 /** One notification as the server presents it: the page it opens included. */
 export interface NotificationItem {
@@ -13367,6 +13466,160 @@ export interface FlowActivateResult {
 
 // ── OpenRouter console (`/integrations/:id/openrouter/...`) ─────────────────
 
+// ── Integration-fed platform LLM providers (`/integrations/:id/<console>/llm-provider`) ──
+
+/** A provider config made in Settings that an integration may adopt and feed. */
+interface LinkableLLMProvider {
+  id: string;
+  display_name: string | null;
+  default_model: string | null;
+}
+
+/** What a console overview says of the platform LLM provider its integration feeds. */
+export interface IntegrationFeedStatus {
+  /** The viewer may feed the platform LLM provider from this integration (an admin, a company-managed integration). */
+  can_link_provider: boolean;
+  /** Why the integration may not feed it, when it may not. */
+  link_refusal: string | null;
+  /** The configs this integration feeds (one at most). */
+  llm_providers: LLMProvider[];
+  /** Configs of the same provider made in Settings, listed when the viewer may link. */
+  adoptable_providers: LinkableLLMProvider[];
+}
+
+/** Create the provider from a selection of models, or adopt an existing config. */
+export type LinkIntegrationProviderRequest =
+  | { provider_config_id: string }
+  | { display_name?: string; available_models: string[]; default_model?: string | null };
+
+// --- Abliteration console (`/integrations/:id/abliteration/...`) ---
+
+/** A part of the Abliteration console the API refused (a missing Admin API key permission names it). */
+export interface AbliterationConsoleError {
+  code: string;
+  message: string;
+}
+
+export type AbliterationStanding = "good" | "payment_required" | "past_due" | "blocked";
+
+export interface AbliterationSpendLimit {
+  scope: "organization" | "project" | null;
+  project_id: string | null;
+  amount_usd: number | null;
+  period: string;
+  status: string | null;
+  alert_threshold_percent: number | null;
+  updated_at: string | null;
+}
+
+interface AbliterationAccountOverview {
+  organization: { id: string | null; name: string | null; created_at: string | null } | null;
+  organization_error: AbliterationConsoleError | null;
+  balance: { available_usd: number; reserved_usd: number; owed_usd: number; standing_status: AbliterationStanding | null } | null;
+  balance_error: AbliterationConsoleError | null;
+  spend_limit: AbliterationSpendLimit | null;
+  spend_limit_error: AbliterationConsoleError | null;
+  month_to_date_usd: number | null;
+  month_to_date_error: AbliterationConsoleError | null;
+  credits: { total_credits_usd: number; total_usage_usd: number; remaining_usd: number } | null;
+  credits_error: AbliterationConsoleError | null;
+  has_project_key: boolean;
+  can_manage_account: boolean;
+}
+
+/** The Abliteration overview, with the platform LLM provider the Project API key feeds. */
+export type AbliterationOverview = AbliterationAccountOverview & IntegrationFeedStatus;
+
+export interface AbliterationSeries {
+  name: string;
+  points: { x: string; y: number }[];
+}
+
+export type AbliterationCostGroup = "total" | "project" | "line_item";
+
+export interface AbliterationCosts {
+  days: number;
+  group_by: AbliterationCostGroup;
+  total_usd: number;
+  series: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationUsageRow {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AbliterationUsage {
+  days: number;
+  total_requests: number;
+  total_input_tokens: number;
+  total_cached_input_tokens: number;
+  total_output_tokens: number;
+  rows: AbliterationUsageRow[];
+  daily: AbliterationSeries[];
+  truncated: boolean;
+}
+
+export interface AbliterationProject {
+  id: string;
+  name: string | null;
+  status: "active" | "archived" | "suspended" | null;
+  created_at: string | null;
+  archived_at: string | null;
+  spend_limit: AbliterationSpendLimit | null;
+  cost_usd: number;
+}
+
+export interface AbliterationProjects {
+  days: number;
+  projects: AbliterationProject[];
+  truncated: boolean;
+  limits_error: AbliterationConsoleError | null;
+  costs_error: AbliterationConsoleError | null;
+}
+
+export interface AbliterationApiKey {
+  id: string;
+  name: string | null;
+  redacted_value: string | null;
+  status: "active" | "revoked" | "expired" | "suspended" | null;
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  permissions: string[];
+  project_id: string | null;
+  project_name: string | null;
+}
+
+export interface AbliterationPolicy {
+  id: string;
+  name: string | null;
+  description: string | null;
+  state: "draft" | "monitoring" | "enforcing" | "paused" | null;
+  current_version: number | null;
+  has_unpublished_changes: boolean;
+  updated_at: string | null;
+}
+
+export interface AbliterationModel {
+  id: string;
+  name: string | null;
+  context_length: number | null;
+  max_output_length: number | null;
+  input_modalities: string[];
+  supported_features: string[];
+  prompt_per_million: number | null;
+  completion_per_million: number | null;
+  cached_input_per_million: number | null;
+  is_ready: boolean;
+  available: boolean;
+}
+
 export type OpenRouterLimitReset = "daily" | "weekly" | "monthly";
 
 /** A part of the overview OpenRouter refused or could not answer. */
@@ -13454,6 +13707,60 @@ export interface OpenRouterOverview {
   link_refusal: string | null;
   llm_providers: LLMProvider[];
   adoptable_providers: { id: string; display_name: string | null; default_model: string | null }[];
+}
+
+// ── MeraGPT console (`/integrations/:id/meragpt/...`) ─────────────────────────
+
+export interface MeraGPTConsoleError {
+  code: string;
+  message: string;
+}
+
+export interface MeraGPTOverview extends IntegrationFeedStatus {
+  has_api_key: boolean;
+  /** `null` when there is no key, or the check failed (`key_error` says why). */
+  key_valid: boolean | null;
+  key_error: MeraGPTConsoleError | null;
+}
+
+/** `decision`: served on `/systemone` (a decision model), with no chat form. */
+export type MeraGPTModelKind = "chat" | "decision";
+
+export interface MeraGPTModel {
+  id: string;
+  name: string | null;
+  description: string | null;
+  status: string | null;
+  available: boolean;
+  context_window: number | null;
+  max_output_tokens: number | null;
+  input_per_million: number | null;
+  output_per_million: number | null;
+  /** The model's native endpoint (`/v1/systemone`, `/v1/extract`...). */
+  task_endpoint: string | null;
+  kind: MeraGPTModelKind;
+  release_date: string | null;
+}
+
+export interface MeraGPTRequestBlock {
+  index: number | null;
+  words: number | null;
+  status: string | null;
+  reason: string | null;
+}
+
+/** One MeraGPT request's metadata (never its text). */
+export interface MeraGPTRequest {
+  id: string;
+  model: string | null;
+  status: string | null;
+  latency_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  rewritten: number | null;
+  total: number | null;
+  blocks: MeraGPTRequestBlock[];
 }
 
 // ── LM Studio console (`/integrations/:id/lmstudio`) ─────────────────────────
@@ -16362,6 +16669,29 @@ interface VideoPreviewNarration {
   /** What was spoken, whatever its token: the player keeps its source while it is the same. */
   key?: string | null;
   error?: string | null;
+  /** A recording said in narration cues: each cue where the voice says it, its spoken length, how late it is on its step. */
+  cues?: VideoPreviewNarrationCue[];
+  /**
+   * A take said in cues, laid as the render lays it: each piece of the take (`from` to `to`, seconds of the take)
+   * plays at `at` seconds of the line, silence before it. Absent: the take plays as it is.
+   */
+  pieces?: NarrationPiece[] | null;
+}
+
+interface NarrationPiece {
+  from: number;
+  to: number;
+  at: number;
+}
+
+interface VideoPreviewNarrationCue {
+  text: string;
+  step: number | null;
+  start: number;
+  seconds: number;
+  overrun: number;
+  /** Its length is measured in the spoken take; false: the reading pace until it is spoken. */
+  measured?: boolean;
 }
 
 /** `POST /video-studio/projects/{id}/preview`. */
@@ -17015,4 +17345,154 @@ interface HealthTriggerSettings {
   flow_shadow_min_pairs: number;
   /** Level 2's field (#8255): every write of every Platform Health agent logged, not executed. */
   dry_run: boolean;
+}
+
+// --- Fine-tuning (#3428, dev-docs/training.md) ---
+export type TrainingMethod = "sft" | "dpo";
+export type TrainingAdapter = "lora" | "qlora";
+export type TrainingJobStatus = "draft" | "queued" | "running" | "completed" | "failed" | "cancelled";
+
+/** One GPU as the trainer (NVML) or the runner (nvidia-smi) reported it. */
+export interface TrainingGpu {
+  index?: number | null;
+  name?: string;
+  memory_used_mb?: number;
+  memory_total_mb?: number | null;
+  utilization_pct?: number;
+  temperature_c?: number;
+  power_w?: number;
+  driver_version?: string;
+}
+
+/** The latest progress a job's runner relayed. */
+interface TrainingProgress {
+  step?: number;
+  total_steps?: number;
+  epoch?: number;
+  percentage?: number;
+  elapsed_s?: number;
+  remaining_s?: number;
+  throughput_tokens_s?: number;
+  total_tokens?: number;
+  loss?: number;
+  lr?: number;
+  grad_norm?: number;
+  eval_loss?: number;
+}
+
+export interface TrainingJob {
+  id: string;
+  name: string;
+  description: string | null;
+  status: TrainingJobStatus;
+  method: TrainingMethod;
+  base_model: string;
+  adapter: TrainingAdapter;
+  lr_scheduler_type: string;
+  lora_target_modules: string[] | "all-linear";
+  hyperparameters: Record<string, number>;
+  system_prompt: string | null;
+  dataset_id: string | null;
+  dataset_name: string | null;
+  dataset_version: number | null;
+  dataset_family: string | null;
+  source_run_id: string | null;
+  dpo_max_score: number | null;
+  eval_ratio: number;
+  split_seed: number;
+  train_rows: number;
+  eval_rows: number;
+  eval_entry_ids: string[];
+  runner_id: string | null;
+  runner_name: string | null;
+  runner_online: boolean;
+  trainer_version: string | null;
+  phase: string | null;
+  progress: TrainingProgress;
+  latest_gpus: TrainingGpu[];
+  log_tail: string[];
+  artifact: { kind?: string; path?: string; size_bytes?: number; base_model?: string } | null;
+  error: string | null;
+  exit_code: number | null;
+  cancel_requested_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  last_event_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreateTrainingJobRequest {
+  name: string;
+  description?: string | null;
+  method: TrainingMethod;
+  base_model: string;
+  adapter?: TrainingAdapter;
+  lr_scheduler_type?: string;
+  lora_target_modules?: string[] | "all-linear" | null;
+  hyperparameters?: Record<string, number>;
+  system_prompt?: string | null;
+  dataset_id: string;
+  eval_ratio?: number;
+  split_seed?: number;
+  source_run_id?: string | null;
+  dpo_max_score?: number | null;
+  runner_id?: string | null;
+}
+
+/** One trainer log (train / eval / summary) or GPU sample of a job. */
+export interface TrainingMetricRow {
+  id: number;
+  kind: "train" | "eval" | "summary" | "gpu";
+  step: number | null;
+  data: {
+    values?: Record<string, number>;
+    epoch?: number | null;
+    percentage?: number | null;
+    elapsed_s?: number | null;
+    remaining_s?: number | null;
+    throughput_tokens_s?: number | null;
+    total_tokens?: number | null;
+    total_steps?: number;
+    gpus?: TrainingGpu[];
+  };
+  created_at: string | null;
+}
+
+interface TrainerRelease {
+  image: string;
+  version: string;
+  digest: string | null;
+  min_version: string;
+}
+
+export type TrainerState =
+  | "unknown"
+  | "no_docker"
+  | "not_installed"
+  | "installing"
+  | "failed"
+  | "update_available"
+  | "below_minimum"
+  | "up_to_date";
+
+/** The trainer a runner reported, with the platform's expected release. */
+export interface TrainerComponent {
+  runner_id: string;
+  runner_name: string;
+  runner_online: boolean;
+  runner_platform: string | null;
+  has_training_capability: boolean;
+  state: TrainerState;
+  expected: TrainerRelease;
+  docker_version: string | null;
+  gpus: TrainingGpu[];
+  installed_version: string | null;
+  installed_digests: string[];
+  previous_version: string | null;
+  installing_version: string | null;
+  last_install_error: string | null;
+  running_job_id: string | null;
+  auto_update: boolean;
+  reported_at: string | null;
 }

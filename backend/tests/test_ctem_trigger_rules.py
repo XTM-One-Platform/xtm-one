@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_signal_listeners as listeners
+from app.services import ctem_signals as signals
 from app.services import ctem_trigger_rules as rules
 from app.services.ctem_scope_gate import runs_in_profile
 from app.services.organization_context import OrganizationProfile
@@ -87,7 +88,10 @@ def test_the_signal_of_a_has_relationship_carries_its_source_as_software() -> No
     row, fields = listeners.match("opencti", "create", _has("nginx 1.27.1"))
     assert row.trigger_path == "new_vulnerability"
     assert fields["ref"] == "vulnerability--1"
-    assert fields["evidence"]["software"] == ["nginx 1.27.1"]
+    # #3188: keyed on (vulnerability, family) even with no CVE id, the version kept in the versions evidence.
+    assert fields["evidence"]["software"] == ["nginx"]
+    assert fields["evidence"][signals.SOFTWARE_VERSIONS_EVIDENCE] == ["nginx 1.27.1"]
+    assert fields["dedupe_key"].endswith("vulnerability--1|nginx")
 
 
 # --- PIR score thresholds (part 3) -------------------------------------------------

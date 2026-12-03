@@ -51,6 +51,8 @@ You can usually review or update:
 - theme
 - authentication method
 
+Every date and time on the platform (traces, runs, tables, schedules) is shown in the time zone of your profile, or in your browser's when you have not set one. A time that this conversion moved away from UTC is drawn in the accent color with a dotted underline; hover it, or focus it with the keyboard, to see the stored UTC timestamp and the time zone used.
+
 Your email address is shown but not editable: the other Filigran platforms find your account by it, so an administrator changes it for you.
 
 If you use SSO, the page shows that clearly so you know sign-in is handled by your identity provider.

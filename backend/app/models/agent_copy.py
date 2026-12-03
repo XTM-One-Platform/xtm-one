@@ -205,11 +205,12 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "shared_group_permissions": "Paired with shared_group_ids.",
         "shared_user_ids": "Sharing grants are re-granted deliberately, never inherited.",
         "shared_user_permissions": "Paired with shared_user_ids.",
-        "integration_lending": (
-            "The source owner's choice to lend their personal integrations to the "
-            "people the agent is shared with; the copy is private to its creator, "
-            "who lends their own deliberately (#8824)."
+        "integration_withholding": (
+            "The source owner's choice to withhold their personal integrations from "
+            "the people the agent is shared with; the copy is private to its creator, "
+            "who decides about their own."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read.",
         "access_restricted": (
             "Only meaningful on a company-managed agent, which a copy never is."
         ),
@@ -230,6 +231,7 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "enabled": "A freshly created copy starts enabled (the model default).",
         "web_enabled": "Public web exposure must be re-enabled explicitly on the copy.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly on the copy.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly on the copy.",
         "web_token": (
             "Live credential in public embed URLs — regenerated when web exposure "
             "is enabled on the copy."
@@ -452,6 +454,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "enabled": "An imported agent starts enabled (the model default).",
         "web_enabled": "Public web exposure must be enabled explicitly.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly.",
         "web_token": "Live credential in public embed URLs — never exported.",
         "template_slug": (
             "Names an AgentTemplate of the source instance; the create path "
@@ -469,10 +472,11 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "integration_bindings, which do not travel: an imported agent has no "
             "bound integration for it to narrow."
         ),
-        "integration_lending": (
+        "integration_withholding": (
             "Integration UUIDs and a user id of the source instance, and the "
-            "exporting owner's grant: never travels (#8824)."
+            "exporting owner's choice: never travels."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read: never travels.",
         "integration_signatures": (
             "Keyed by integration UUIDs of the source instance, like "
             "integration_bindings: each binding of the imported agent inherits "
@@ -820,6 +824,7 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         # --- Public exposure ---
         "web_enabled": "Public web exposure must be enabled explicitly on the clone.",
         "web_uploads_enabled": "Visitor uploads on the public widget must be allowed explicitly on the clone.",
+        "web_mcp_server_ids": "MCP servers on the public widget must be allowed explicitly on the clone.",
         "web_token": "Live credential in public embed URLs - never copied.",
         # --- Channels: the publisher's bots ---
         "channel_config": (
@@ -844,10 +849,11 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
             "refused unless the installer may use it. Any other integration "
             "of the source never travels."
         ),
-        "integration_lending": (
-            "The publisher's lending of their own integrations to the people "
-            "the agent is shared with: never the installer's grant (#8824)."
+        "integration_withholding": (
+            "The publisher's withholding of their own integrations from the people "
+            "the agent is shared with: never the installer's choice."
         ),
+        "integration_lending": "The former opt-in lending record, no longer read: never travels.",
         "integration_read_only": (
             "Re-keyed with integration_bindings (``carried_read_only``): "
             "a kept binding stays read-only, and the installer's choice for a "

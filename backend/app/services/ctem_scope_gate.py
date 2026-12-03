@@ -174,8 +174,33 @@ def _kept_hops(hops: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [hops[n] for n in picked]
 
 
+#: #3509: identity keys an evidence names a machine by (an OpenAEV asset's MACs and the EDR or MDM id it
+#: was fed with): matched on an inventory row's MACs and external id, never listed as a host not in the inventory.
+IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
+
+
+def evidence_identity_keys(evidence: dict[str, Any]) -> set[str]:
+    """#3509: the identity keys of *evidence*: ``mac:<normalized MAC>`` and the external references."""
+    from app.services.organization_asset_identity import normalize_identifier
+
+    out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in _evidence_list(evidence, "macs")) if m}
+    out |= {k for k in (stable_key(v) for v in _evidence_list(evidence, "external_references")) if k}
+    return out
+
+
+def asset_identity_keys(asset: AssetEntry) -> set[str]:
+    """#3509: the keys an inventory row is matched on by an identity evidence: its MACs and external id."""
+    from app.services.organization_asset_identity import normalize_identifier
+
+    out = {f"mac:{m}" for m in (normalize_identifier("mac", v) for v in asset.mac) if m}
+    if stable_key(asset.external_id):
+        out.add(stable_key(asset.external_id))
+    return out
+
+
 READ_EVIDENCE_KEYS: tuple[str, ...] = (
     *ASSET_EVIDENCE_KEYS,
+    *IDENTITY_EVIDENCE_KEYS,
     *SOFTWARE_EVIDENCE_KEYS,
     "cve",
     "cves",
@@ -759,16 +784,22 @@ def resolve(
     evidence_keys = {k for k in (stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)) if k}
     keys = [stable_key(facts.subject_ref), stable_key(facts.source_external_id)]
     keys += [stable_key(v) for v in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)]
+    # #3509: an OpenAEV asset's MACs and external reference name the machine another source holds.
+    identity_keys = evidence_identity_keys(facts.evidence)
+    keys += sorted(identity_keys)
     keys = [k for k in dict.fromkeys(keys) if k]
     out.keys = keys
     wanted = set(keys)
     # #2701: whether an asset, group or primary asset was named by the evidence itself (not the subject).
     narrow = False
+    identified = False
     for asset in profile.assets_exposure:
         names = {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""}
-        if names & wanted:
+        by_identity = bool(identity_keys & asset_identity_keys(asset)) if identity_keys else False
+        if names & wanted or by_identity:
             out.assets.append(asset)
-            narrow = narrow or bool(names & evidence_keys)
+            narrow = narrow or bool(names & evidence_keys) or by_identity
+            identified = identified or by_identity
     for group in profile.asset_groups:
         names = {stable_key(group.name), stable_key(group.external_id)} - {""}
         if names & wanted:
@@ -784,7 +815,8 @@ def resolve(
     if not narrow and evidence_keys and primary_assets is not None:
         # An inventory asset the profile's capped list does not hold still names the reach.
         narrow = any(evidence_keys & r.keys for r in primary_assets.reachers)
-    out.unmatched_assets = _unmatched_evidence_assets(profile, facts, primary_assets)
+    # #3509: a machine matched on its MAC or external reference is in the inventory, whatever its name.
+    out.unmatched_assets = [] if identified else _unmatched_evidence_assets(profile, facts, primary_assets)
     if narrow:
         out.scope = EVIDENCE_ASSETS_SCOPE
     if facts.subject_kind == "identity":
@@ -817,10 +849,13 @@ def resolve(
         _resolve_repositories(profile, software, out)
     if primary_assets is not None:
         refs = list(dict.fromkeys([*software, *out.products]))
+        # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
+        # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
+        by_word = facts.trigger_path not in THREAT_PATHS
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None
+            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None, titles_by_word=by_word
         )
-        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow)
+        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow, titles_by_word=by_word)
     if out.products and not narrow:
         names = {p.lower() for p in out.products}
         for asset in profile.assets_exposure:
@@ -1012,10 +1047,19 @@ def _primary_asset_basis(sources: list[dict[str, Any]], criticality: str | None)
     return "proven" if "proven" in bases else "inferred"
 
 
+#: Evidence flag of a signal whose label is a display name composed from its own evidence (#3530):
+#: the label adds no fact, so the gate does not read identifiers out of it.
+DISPLAY_LABEL = "display_label"
+
+
 def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: Any) -> list[str]:
-    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order."""
+    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order.
+
+    A label the evidence flags :data:`DISPLAY_LABEL` is a display name and is not read (#3530).
+    """
     listed = _evidence_list(evidence, "cve", "cves") if isinstance(evidence, dict) else []
-    found = _CVE.findall(" ".join([subject_ref or "", subject_label or "", *listed]))
+    display = isinstance(evidence, dict) and evidence.get(DISPLAY_LABEL) is True
+    found = _CVE.findall(" ".join([subject_ref or "", "" if display else subject_label or "", *listed]))
     return list(dict.fromkeys(c.upper() for c in found))
 
 
@@ -1318,6 +1362,17 @@ def decide(
             "version not verified: the threat matched inventory software by name only, no running product proven",
             code="version_not_verified",
             params={"assets": assets, "kind": "name_only_threat_reach"},
+        )
+    if threat_path and unproven_reach and not proven and confidence == "low" and resolution.primary_assets:
+        # #3198: no hop is version verified and the subject and its evidence name no asset, group,
+        # primary asset or repository: a threat whose software list only meets products present
+        # somewhere (``vendor_product`` hops on presence alone) is a candidate, never a case.
+        assets = len({h["asset"] for h in resolution.primary_assets if not h.get("family_only")})
+        return done(
+            "to_validate",
+            "version not verified: the threat matched inventory software with no running version proven",
+            code="version_not_verified",
+            params={"assets": max(1, assets), "kind": "unverified_threat_reach"},
         )
     checks: list[dict[str, Any]] = record["policy_checks"]
 

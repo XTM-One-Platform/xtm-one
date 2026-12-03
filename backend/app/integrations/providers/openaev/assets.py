@@ -699,8 +699,15 @@ def register(
                     "name": {"type": "string"},
                     "description": {"type": "string"},
                     "tags": {"type": "array", "items": {"type": "string"}},
-                    "dynamic_filter": {"type": "string", "description": "FilterGroup JSON object for dynamic membership."},
-                    "asset_ids": {"type": "array", "items": {"type": "string"}, "description": "Static asset IDs (set_assets)."},
+                    "dynamic_filter": {
+                        "type": "string",
+                        "description": "FilterGroup JSON object for dynamic membership; a filter's values are OR-ed.",
+                    },
+                    "asset_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Static asset IDs (set_assets).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },

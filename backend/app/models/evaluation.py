@@ -229,6 +229,11 @@ class Evaluation(Base):
         JSON, nullable=True, default=None
     )
 
+    # The score columns the Activity tab shows, the same for everyone who opens
+    # the evaluation: overall scores (``judge``, ``quality``, ``performance``) and
+    # metric keys. NULL shows the family's defaults; a family change resets it.
+    activity_columns: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
+
     # Placebo-controlled method: ``PlaceboConfig`` in
     # services/evaluation_placebo.py - targets, trials per entry, no-target arm,
     # optional custom text. NULL = the evaluation runs without placebo arms.

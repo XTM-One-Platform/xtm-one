@@ -47,7 +47,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.redaction import known_secrets_scope, redact_known_secrets_for_display
-from app.llm.provider_access import acting_for
+from app.llm.provider_access import acting_for, pinned_models, queued_models_pinned
 from app.models.flow_run import (
     FLOW_RUN_ACTIVE_STATUSES,
     FLOW_RUN_STATUS_FAILED,
@@ -129,8 +129,14 @@ class FlowAdapter(OrchestrationAdapter):
         # returns, so what the burst wrote is flushed while the scope is open,
         # and the failure it records as ``last_error`` is redacted in it.
         # Every AI call of the burst is for the run's user, those with no user
-        # of their own included: their LLM provider exclusions hold.
-        with known_secrets_scope(run.id), acting_for(run.user_id):
+        # of their own included: their LLM provider exclusions hold. A run an
+        # evaluation started, or one it reached, is served by the models it
+        # names: the pin stamped on it at creation is reopened here.
+        with (
+            known_secrets_scope(run.id),
+            acting_for(run.user_id),
+            pinned_models(queued_models_pinned(run.trigger_context)),
+        ):
             outcome = await walker.run_burst()
             await ctx.db.flush()
             failure = redact_known_secrets_for_display(outcome.error)

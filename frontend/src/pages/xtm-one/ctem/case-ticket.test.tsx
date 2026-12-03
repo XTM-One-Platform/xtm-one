@@ -5,7 +5,7 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseTicket } from "@/hooks/api/useCtemCasesApi";
-import { CaseTicketChip, caseTicket, ticketSyncSentence, ticketSyncState } from "./case-ticket";
+import { CaseTicketChip, CaseTicketRelinkNotice, caseTicket, relinkRefusal, ticketSyncSentence, ticketSyncState } from "./case-ticket";
 
 const t = (id: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce((s, [k, v]) => s.replace(`{${k}}`, String(v)), id);
@@ -155,6 +155,55 @@ describe("CaseTicketChip", () => {
     unmount();
     renderWithProviders(<CaseTicketChip tickets={[synced]} />);
     expect(screen.queryByTestId("ctem-case-ticket-priority")).toBeNull();
+  });
+
+  it("offers Relink and Create a new ticket on the case page when the ticket is gone, in provider-neutral words (#3174)", () => {
+    const gone: CtemCaseTicket = {
+      ...synced,
+      sync: { state: "out_of_date", provider: "jira", fix: "relink", fix_code: "relink_case", since: "2026-11-20T08:00:00+00:00" },
+    };
+    expect(ticketSyncSentence(gone, t, date)).toBe(
+      "The ticket has not been read since 2026-11-20. The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
+    );
+    const { unmount } = renderWithProviders(<CaseTicketRelinkNotice tickets={[gone]} caseId="c-1" caseOpen />);
+    // The reason is visible text, the field has a visible label (UX round 1 on #3180, B2 and B3).
+    expect(screen.getByTestId("ctem-case-ticket-relink")).toHaveTextContent("The ticket no longer exists in the ticketing system");
+    expect(screen.getByLabelText("Existing ticket key")).toHaveAttribute("id", "ctem-case-ticket-relink-key");
+    expect(screen.getByTestId("ctem-case-ticket-relink-submit")).toBeDisabled();
+    expect(screen.getByTestId("ctem-case-ticket-recreate")).toBeEnabled();
+    // The field and its buttons share one row, centred on the input box (UX round 2 on #3180, B2).
+    const row = screen.getByTestId("ctem-case-ticket-relink-row");
+    expect(row).toContainElement(screen.getByLabelText("Existing ticket key"));
+    expect(row).toContainElement(screen.getByTestId("ctem-case-ticket-relink-submit"));
+    expect(row).toContainElement(screen.getByTestId("ctem-case-ticket-recreate"));
+    unmount();
+    // A closed case links an existing ticket only (A1).
+    const closed = renderWithProviders(<CaseTicketRelinkNotice tickets={[gone]} caseId="c-1" caseOpen={false} />);
+    expect(screen.getByTestId("ctem-case-ticket-recreate")).toBeDisabled();
+    expect(screen.getByTestId("ctem-case-ticket-recreate-why")).toBeInTheDocument();
+    closed.unmount();
+    // The header chip holds no form control (B4), and a healthy ticket draws no notice.
+    renderWithProviders(<CaseTicketChip tickets={[gone]} />);
+    expect(screen.queryByTestId("ctem-case-ticket-relink")).toBeNull();
+    renderWithProviders(<CaseTicketRelinkNotice tickets={[synced]} caseId="c-1" caseOpen />);
+    expect(screen.queryByTestId("ctem-case-ticket-relink")).toBeNull();
+  });
+
+  it("words a refused relink by its code, never the backend's note (#3174, B1)", () => {
+    const refused = Object.assign(new Error("SEC-99 could not be read: the case keeps its ticket"), {
+      status: 422,
+      detail: { code: "key_unreadable", message: "SEC-99 could not be read: the case keeps its ticket" },
+    });
+    expect(relinkRefusal(refused, t)).toBe("This key could not be read in the ticketing system. Check the key and try again.");
+    expect(relinkRefusal(Object.assign(new Error("x"), { detail: { code: "other" } }), t)).toBe("The ticket could not be relinked. Try again.");
+    expect(relinkRefusal(new Error("raw"), t)).toBe("The ticket could not be relinked. Try again.");
+  });
+
+  it("never shows a retired ticket as the case's ticket (#3174)", () => {
+    const retired: CtemCaseTicket = { ...synced, key: "SEC-1", sync: { ...synced.sync!, retired_at: "2026-11-22T10:00:00+00:00" } };
+    expect(caseTicket([retired, synced])?.key).toBe("SEC-12");
+    expect(caseTicket([synced, retired])?.key).toBe("SEC-12");
+    expect(caseTicket([retired])).toBeNull();
   });
 
   it("draws nothing for a case with no ticket when ticketing is connected", () => {

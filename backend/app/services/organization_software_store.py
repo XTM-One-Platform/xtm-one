@@ -833,8 +833,16 @@ def matcher_entries(
     return out
 
 
-async def matcher_software(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
+async def matcher_software(
+    db: AsyncSession, organization_id: uuid.UUID, *, versions: bool = True, os_families: bool = True
+) -> list[dict[str, Any]]:
     """The software entities of *organization_id* with the versions installed, for :func:`matcher_entries`.
+
+    *versions* ``False`` skips the versions read and *os_families* ``False`` the
+    installations join (#3164): a reader that never looks at them (the software
+    count of the fleet setup, the posture inputs stamp, which hashes no OS family)
+    gets the same entries with those keys empty, without the join over every
+    installation and asset of the estate.
 
     Three reads: the software, then its versions that an installation links
     (a hand-typed software with no installation keeps its typed versions), then
@@ -850,34 +858,104 @@ async def matcher_software(db: AsyncSession, organization_id: uuid.UUID) -> list
         )
     ).all()
     ver = OrganizationSoftwareVersion
-    versions: dict[uuid.UUID, list[str]] = {}
-    for software_id, version in (
-        await db.execute(select(ver.software_id, ver.version).where(ver.organization_id == organization_id))
-    ).all():
-        versions.setdefault(software_id, []).append(str(version))
+    installed: dict[uuid.UUID, list[str]] = {}
+    if versions:
+        for software_id, version in (
+            await db.execute(select(ver.software_id, ver.version).where(ver.organization_id == organization_id))
+        ).all():
+            installed.setdefault(software_id, []).append(str(version))
     inst = OrganizationAssetSoftware
     families: dict[uuid.UUID, list[Any]] = {}
-    for software_id, family in (
-        await db.execute(
-            select(ver.software_id, OrganizationAsset.fields["os_family"]["value"].astext)
-            .join(inst, inst.software_version_id == ver.id)
-            .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
-            .where(ver.organization_id == organization_id, inst.organization_id == organization_id)
-            .distinct()
-        )
-    ).all():
-        families.setdefault(software_id, []).append(family)
+    if os_families:
+        for software_id, family in (
+            await db.execute(
+                select(ver.software_id, OrganizationAsset.fields["os_family"]["value"].astext)
+                .join(inst, inst.software_version_id == ver.id)
+                .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
+                .where(ver.organization_id == organization_id, inst.organization_id == organization_id)
+                .distinct()
+            )
+        ).all():
+            families.setdefault(software_id, []).append(family)
     return [
         {
             "vendor": vendor,
             "product": product,
             "cpe": cpe,
             "purl": purl or "",
-            "versions": versions.get(sid, []),
+            "versions": installed.get(sid, []),
             "os_families": identity_match.os_families(families.get(sid, [])),
         }
         for sid, vendor, product, cpe, purl in rows
     ]
+
+
+def entry_count(keys: Iterable[Key], typed: Iterable[Mapping[str, Any]] = ()) -> int:
+    """``len(matcher_entries(software, typed))`` from the software's ``(vendor_key, product_key)`` alone (#3164).
+
+    *keys* are the stored keys in the order :func:`matcher_software` reads the software
+    (``name_key``, then ``id``): a vendor-less entry folds into the one entry of the same
+    product already seen, as :func:`matcher_entries` does, so the order counts. The count
+    never needs the versions, the CPE or the OS families, so the rows are never built.
+    """
+    seen: set[Key] = set()
+    by_product: dict[str, list[Key]] = {}
+
+    def add(vendor_key: str, product_key: str) -> None:
+        if not product_key:
+            return
+        key = (vendor_key, product_key)
+        if key not in seen and not vendor_key:
+            same = by_product.get(product_key) or []
+            key = same[0] if len(same) == 1 else key
+        if key in seen:
+            return
+        seen.add(key)
+        by_product.setdefault(product_key, []).append(key)
+
+    for vendor_key, product_key in keys:
+        add(vendor_key, product_key)
+    for row in typed:
+        add(_key(row.get("vendor")), _key(row.get("product")))
+    return len(seen)
+
+
+async def software_entry_keys(db: AsyncSession, organization_id: uuid.UUID) -> list[Key]:
+    """The ``(vendor_key, product_key)`` of every software, in :func:`matcher_software`'s order (#3164).
+
+    Two short columns instead of the five-column rows and their dictionaries: what
+    :func:`entry_count` reads to count the software of the fleet setup.
+    """
+    soft = OrganizationSoftware
+    rows = await db.execute(
+        select(soft.vendor_key, soft.product_key)
+        .where(soft.organization_id == organization_id)
+        .order_by(soft.name_key, soft.id)
+    )
+    return [(str(vendor or ""), str(product or "")) for vendor, product in rows.all()]
+
+
+async def software_with_product_count(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
+    """``len(matcher_entries(matcher_software(...)))`` with no typed row, counted in SQL (#3164).
+
+    :func:`matcher_entries` keeps one entry per software with a product, and the store's
+    ``(vendor_key, product_key)`` is unique per organization, so the entries are the rows whose
+    product is not blank. The one exception is a software with no vendor, which the matcher may
+    fold into the one vendored software of the same product: when any software with a product
+    has no vendor, ``None`` says the caller counts the entries themselves. The fleet setup's
+    cold count read every row to count them (1 s on ctem.one).
+    """
+    soft = OrganizationSoftware
+    named = func.btrim(func.coalesce(soft.product, "")) != ""
+    vendorless = func.btrim(func.coalesce(soft.vendor, "")) == ""
+    total, without_vendor = (
+        await db.execute(
+            select(func.count(), func.count().filter(vendorless)).where(soft.organization_id == organization_id, named)
+        )
+    ).one()
+    if without_vendor:
+        return None
+    return int(total or 0)
 
 
 # ── Writes: an administrator's software (#1495, slice 1b) ──────────────

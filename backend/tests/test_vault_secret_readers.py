@@ -44,15 +44,16 @@ STORED_READS: dict[str, str] = {
     "services/github_token_installations.py:token_candidate": (
         "only checks a token is stored (a reference counts); the lookup reveals it in _reveal_token"
     ),
-    "services/openrouter_llm_provider.py:_stored_key": (
-        "copies the OpenRouter integration's key into the LLM provider config it feeds: a reference "
+    "services/widget_mcp_servers.py:_stores_headers": (
+        "only checks an MCP server stores headers (a reference counts as one, so the server stays off the "
+        "public widget); never uses them, the MCP runtime reveals them in build_mcp_runtime"
+    ),
+    "services/integration_llm_provider.py:current_api_key": (
+        "copies an integration's key (OpenRouter, MeraGPT) into the LLM provider config it feeds: a reference "
         "stays a reference, which the LLM router resolves"
     ),
-    "services/openrouter_llm_provider.py:_holds_key": (
+    "services/integration_llm_provider.py:_holds_credential": (
         "compares a fed config's stored key with the integration's, as written, never uses it"
-    ),
-    "services/openrouter_llm_provider.py:_on_integration_update": (
-        "compares and copies the stored keys of the integration and the configs it feeds, never uses them"
     ),
     "services/integration_state.py:admin_oauth_app": (
         "copies an OAuth default's client secret onto an integration (REST and agent builder create and "
@@ -158,6 +159,8 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "services/integration_user_credentials.py:account_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:configuration_extra": _PENDING_EXTRA_CONFIG,
     "services/lmstudio_llm_provider.py:_refusal": _PENDING_EXTRA_CONFIG,
+    # Copies the Project API key into the Abliteration LLM provider config it feeds, as written.
+    "services/abliteration_llm_provider.py:_project_key": _PENDING_EXTRA_CONFIG,
     # Rewrites the stored document with the generated receiver secret added: the secret it
     # uses is read through reveal_json_field first, and a revealed copy must never be stored.
     "services/trigger_provisioning.py:receiver_secret": _PENDING_EXTRA_CONFIG,

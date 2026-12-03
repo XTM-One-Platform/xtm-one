@@ -391,6 +391,10 @@ class FleetResponse(BaseModel):
     #: Whether the REQUESTING user may change it; always false on the built-in
     #: Platform Health fleet, which takes no write at all (#101 S1b).
     can_manage: bool
+    #: Whether the REQUESTING user may give it to another user
+    #: (``helpers.can_transfer_ownership``: its owner or an administrator,
+    #: never a built-in, never a company-managed fleet for a non-admin).
+    can_transfer: bool = False
     #: Why NOBODY may change it, administrators included: set on the built-in
     #: Platform Health fleet (``HEALTH_READ_ONLY_REFUSAL``), ``None`` otherwise.
     read_only_reason: str | None = None
@@ -424,8 +428,12 @@ class FleetResponse(BaseModel):
     #: The opt-in state of its automations (#9977 S2, the Fleets list card):
     #: the same counts as ``GET /fleets/{id}/health``.
     automations: FleetAutomationsResponse | None = None
-    #: The newest run of a home member the caller may see; ``null`` = never run.
+    #: The newest run of a home member the caller may see since the latest factory reset;
+    #: ``null`` = no run since (#3226).
     last_run_at: str | None = None
+    #: The fleet's latest factory reset (#3226, the ``value_measured_since`` mark of #2580):
+    #: runs, last run and value count from it; ``null`` = never reset.
+    reset_at: str | None = None
     #: The Platform Health fleet only (#974): what starts it and what it covers, from
     #: Settings > Platform Health; ``null`` on every other fleet.
     health_starts: FleetHealthStartsResponse | None = None
@@ -940,6 +948,28 @@ class FleetSpecApply(BaseModel):
     spec_text: str | None = Field(default=None, max_length=2_000_000)
     workspace_id: str | None = None
     allow_partial: bool = False
+
+
+class FleetTransfer(BaseModel):
+    """Give a fleet to another user (``POST /fleets/{id}/transfer``)."""
+
+    #: The new owner, an active user.
+    user_id: str = Field(min_length=1, max_length=64)
+    #: Keep a ``config`` grant (edit, no chats) for the former owner, on the
+    #: fleet and on every agent that moves with it.
+    keep_access: bool = False
+    #: Move the home member agents the former owner owns with the fleet.
+    include_agents: bool = True
+
+
+class FleetTransferResponse(BaseModel):
+    """The fleet under its new owner, the agents that moved and those that stayed."""
+
+    fleet: FleetResponse
+    transferred: bool
+    agents_transferred: list[str]
+    agents_kept: list[str]
+    warnings: list[str]
 
 
 class FleetFork(BaseModel):

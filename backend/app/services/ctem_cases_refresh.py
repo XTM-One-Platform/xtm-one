@@ -87,7 +87,7 @@ async def interval_minutes(db: AsyncSession) -> int:
         if primary is None:
             return DEFAULT_INTERVAL_MINUTES
         row = await org_context.current_version(db, primary.id)
-        profile = org_context.parse_profile(row.profile if row else {})
+        profile = org_context.cached_profile(row) if row else org_context.parse_profile({})
         return max(MIN_INTERVAL_MINUTES, int(profile.cases_recompute.interval_minutes))
     except Exception as exc:  # an unreadable profile keeps the default cadence
         logger.info("CTEM cases refresh: interval unreadable: %s", format_exception_message(exc))
@@ -367,3 +367,26 @@ async def refresh_on_open(db: AsyncSession, *, organization_id: uuid.UUID, user_
     _running.add(task)
     task.add_done_callback(_running.discard)
     return True
+
+
+async def _refresh_on_open_detached(organization_id: uuid.UUID, user_id: str, vertical: str) -> None:
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            await refresh_on_open(db, organization_id=organization_id, user_id=user_id, vertical=vertical)
+    except Exception as exc:  # the list never waits on, nor fails with, the page-open check
+        logger.info("CTEM cases refresh on open not checked for %s: %s", user_id, format_exception_message(exc))
+
+
+def start_refresh_on_open(organization_id: uuid.UUID, user_id: str, vertical: str) -> asyncio.Task[None]:
+    """:func:`refresh_on_open` off the list read, on a session of its own (#3164).
+
+    The check (viewer stamp, profile interval, recompute slot) took ~105 ms of every list read on
+    ctem.one (phase ``refresh``) although its answer never changes that read: the recompute it may
+    start runs in the background and the open list re-reads on its frame.
+    """
+    task = asyncio.create_task(_refresh_on_open_detached(organization_id, user_id, vertical))
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+    return task

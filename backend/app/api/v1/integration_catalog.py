@@ -895,6 +895,84 @@ PROVIDER_CATALOG = {
             "notes": "This integration queries Mistral as an external model the agent can prompt and evaluate - it is independent of the platform's own LLM provider configuration. The built-in web search connector may incur additional Mistral charges.",
         },
     },
+    # --- Model API account: the organization, its spend, projects and keys ---
+    "abliteration": {
+        "name": "Abliteration",
+        "description": (
+            "OpenAI- and Anthropic-compatible models with customer-controlled policies. "
+            "Track the organization's prepaid balance, spend limits, daily costs and usage "
+            "per model, manage its projects' API keys and spend limits, review its policies, "
+            "feed the platform's Abliteration LLM provider with the models you pick, "
+            "and open the ready-made Abliteration dashboard in the Dashboard Studio."
+        ),
+        "logo": "/logos/abliteration.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        # The Admin API key (organization management) is the credential: the
+        # console, the read tools and the shipped dashboard all run on it.
+        "fields": ["api_key"],
+        "extra_fields": {
+            "project_api_key": "Project API key (optional - ak_..., the models, the credits and the platform LLM provider)",
+        },
+        "setup_guide": {
+            "title": "Abliteration Setup",
+            "url": "https://abliteration.ai/console",
+            "steps": [
+                "Sign in to the Abliteration Console (abliteration.ai/console) as an owner or admin and select the organization.",
+                "Open Admin API keys > Create API key. Grant the permissions this integration uses (below) - at least billing:read for the usage and the dashboard - and copy the key, shown once. Paste it as the API key.",
+                "Optional: create a Project API key (it starts with 'ak_') and paste it in the Project API key field. It lists the models its project may use and the organization's credits, and the platform's Abliteration LLM provider runs on it; Abliteration refuses it on the Administration API.",
+                "Open the integration's Usage, Projects and Policies tabs, feed the platform's Abliteration LLM provider from its Models tab (an admin, on a company-managed integration), or create the Abliteration dashboard from its Overview tab.",
+            ],
+            "permissions": [
+                {"scope": "billing:read", "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)"},
+                {"scope": "organization:read", "description": "Read the organization's name (Test Connection)"},
+                {"scope": "spend_limits:read / spend_limits:write", "description": "Read, set and remove the organization's and the projects' monthly spend limits"},
+                {"scope": "projects:read", "description": "List the projects"},
+                {"scope": "project_api_keys:read / :create / :revoke", "description": "List, create and revoke the projects' API keys"},
+                {"scope": "policies:read", "description": "List the policies and their state"},
+            ],
+            "notes": (
+                "Grant only what you will use: a tab or a dashboard panel whose permission the key lacks "
+                "says which one is missing. Creating, revoking and changing spend limits is for the holder "
+                "of the account - an admin for a company-managed integration, its owner otherwise."
+            ),
+        },
+    },
+    # --- Task models: the account behind the platform's MeraGPT LLM provider ---
+    "meragpt": {
+        "name": "MeraGPT",
+        "description": (
+            "Small models that each do one job: typed decisions (System One), field extraction, "
+            "restyling and search fan-out. Browse the catalog with each model's prices and context "
+            "window, look up a request's cost and latency, feed the platform's MeraGPT LLM provider "
+            "with the models you pick (decision models included, for the flow Classify node), and "
+            "open the ready-made MeraGPT dashboard in the Dashboard Studio."
+        ),
+        "logo": "/logos/meragpt.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "MeraGPT Setup",
+            "url": "https://meragpt.com/dashboard/keys",
+            "steps": [
+                "Sign in at meragpt.com/login (Google sign-in) - a new account gets $1 of credit to try the models.",
+                "Open Dashboard > API keys (meragpt.com/dashboard/keys) and create a key. Leave its allowed models empty to allow them all, and set a lifetime spend cap if you want one.",
+                "Copy the key (it starts with 'mg-live-' and is shown once) and paste it as the API key.",
+                "Open the integration's Models tab to feed the platform's MeraGPT LLM provider, or create the MeraGPT dashboard from its Overview tab.",
+            ],
+            "notes": (
+                "MeraGPT is prepaid: top up at meragpt.com/dashboard/credits. It publishes no balance or "
+                "usage API, so spend per day, model and key is read in its own dashboard; this integration "
+                "reads the catalog and the requests the key made. Feeding the platform LLM provider is for "
+                "an admin, from a company-managed integration."
+            ),
+        },
+    },
     # --- Model gateway: the account behind the platform's OpenRouter LLM provider ---
     "openrouter": {
         "name": "OpenRouter",

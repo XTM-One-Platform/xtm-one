@@ -754,10 +754,12 @@ class _Store:
         ]
 
     async def list(self, _db, *, organization_id, recorded_by, state=None, trigger_path=None, lens=None, **_kw):
+        # #3158: the route passes the paths as a list (one value or several).
+        paths = [trigger_path] if isinstance(trigger_path, str) else list(trigger_path or [])
         rows = [
             r
             for r in self._mine(organization_id, recorded_by)
-            if (not trigger_path or r.trigger_path == trigger_path) and (not lens or r.lens == lens)
+            if (not paths or r.trigger_path in paths) and (not lens or r.lens == lens)
         ]
         counts = {s: sum(1 for r in rows if r.state == s) for s in SIGNAL_STATES}
         page = [r for r in rows if not state or r.state == state]

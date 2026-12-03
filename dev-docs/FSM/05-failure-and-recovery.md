@@ -49,9 +49,61 @@ and the executions it runs go on; its presence says `draining`. The shutdown
 hook (`stop_reconciler`) then sets `AdapterContext.stopping`: work that resumes
 elsewhere hands its execution back (`defer(place="head")`, no attempt spent,
 the workers woken), and the reconciler's last word says `stopped` with its
-signal. Before it, the hook lets the Video Studio renders past half their
+signal. That word makes the worker gone, so the reconciler says it only once
+the executions in flight could hand themselves back: 5 s
+(`LEASE_LOSS_STOP_WAIT_SECONDS`), or the longest `stop_hand_back_seconds` of
+an adapter with work in flight here (a Video Studio render or scene preview:
+its open segments closed and stored, then its hand-back written, 25 s), never
+past the termination grace less 5 s of teardown (`stop_wait_seconds`).
+Before it, the hook lets the Video Studio renders past half their
 frames finish, within `VIDEO_STUDIO_RENDER_DRAIN_SECONDS` and the pod's
 termination grace (`render_process.finish_before_stop`).
+
+A graceful stop costs the work no deadline. A hand-back's deferral keeps the
+runnable time it had left; a take-back on its worker's word (`OWNER_GONE_STATE`
+with `lease_expired.last_heartbeat_at`) is given the time from that last
+heartbeat to the next claim back on `deadline_at` by the assignment and
+sub-agent adapters (`_give_stop_gap_back`, through `give_deadline_back`):
+capped at one more `start_budget_seconds` past the deadline it had first,
+never twice for the same stop (`payload['resume_credited_stop']`), never for a
+loss without a word. A row whose deadline passes while it waits in the queue
+for that claim is not dead-lettered: `sweep_deadlines` moves its deadline out
+by the gap so far (`_give_queued_stop_gap_back`, same cap, the instant kept in
+`payload['resume_credited_through']`) and the claim credits only the rest. An assignment run keeps the sum on
+`trigger_context['resume_credit']`. A run that worked in an earlier attempt
+and still meets its deadline fails with "Assignment run lost its deadline to
+restarts" (its resumes, tool calls and the time given back), never "before
+any model output" or "before it could run"; its `run.failed` event carries
+`lost_to_restarts`, `partial`, `resumes` and `completed_calls`, and it is
+queued once more with a fresh budget (`requeued_after_restarts`, once per
+trigger; a work item run is dispatched again by its inbox instead). A
+background task whose parent run has ended is cancelled, not run again after
+a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
+`cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had
+started, on any path but the user's chat abort (`cancel_tasks_for_conversation`,
+which leaves a running task to finish muted), keeps what it did: its answer so
+far as `result`, its files, its ledger, `partial` true and
+`partial_result.completed_calls` on the row (`_keep_partial_work` at the cancel
+from its checkpoint, then `_record_ledger_on_killed_task` at the worker's
+terminal write), its child run keeps the message log `get_run` reads, and the
+run's `run.failed` (`cancelled` true) carries `completed_calls` with `partial`
+true when at least one call completed. Nothing is delivered: the row stays
+`cancelled` with its delivery suppressed; `get_task_result` and
+`get_full_task_result` return the partial output under the cancel's reason.
+A task a worker already ran whose parent ended (`task_had_started`:
+`started_at`, a resume or a hand-back) is cancelled with "ended while it was
+running and its worker was lost" and the tool calls its earlier attempts
+completed, never "before it ran" (#3574): its ledger is kept (flagged
+`partial` by `_flag_partial_work`, no empty no-turn ledger), its row says
+`partial` and `completed_calls`, and its run's `run.failed` carries `partial`
+true and the real `completed_calls` (`trigger_context['cancelled_after_work']`).
+"Ended" is any terminal status
+(`parent_gone_for_task`): a `completed` parent counts too, unless a
+conversation collects the task through its parent wake. A delegated run with
+no assignment (a background task's own run, a chat handover) sweeps its
+waiting tasks at its end in `update_assignment_run`
+(`_sweep_delegated_run_tasks_after_commit`), as the engine does for an
+assignment run.
 
 An adapter may declare that its executions keep their slot through a
 hand-over (`OrchestrationAdapter.keeps_slot_through`): its claims
@@ -143,7 +195,10 @@ run, so a task with no live execution is visible as one.
 `dead_letter` (catches "never claimed", "held the lease too long", and "waited
 on a callback that never arrived"), then `on_dead_letter` fails the domain row.
 `deadline_at` is derived from `assignment.timeout_seconds` /
-`evaluation.timeout_seconds` / the sub-agent timeout + a grace window.
+`evaluation.timeout_seconds` / the sub-agent timeout + a grace window. An
+evaluation's is an idle bound: every entry it finishes moves it out by its
+`timeout_seconds` (`_push_deadline_on_progress`), and its failed runs resume
+from their finished entries (`resume_failed_runs`).
 
 Assignment runs (trigger, retry, de-queued delivery) and background tasks
 count that budget from their START, not from their creation (#1433):

@@ -204,6 +204,7 @@ _RUN_KEYS = (
     "reason",
     "stop_reason",
     "partial",
+    "lost_to_restarts",
 )
 _TASK_KEYS = ("task_id", "agent_id", "parent_run_id", "work_item_id", "outcome_preview")
 _A2A_DELEGATION_KEYS = (
@@ -373,7 +374,12 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "A run failed: an assignment run, or a delegated child run (no assignment; parent_run_id "
             "names the run that delegated it). A delegated child run whose background task was "
             "cancelled (by its parent run, the user or an administrator) is stored cancelled and "
-            "raises it with reason cancelled and cancelled true; filter cancelled false for failures only."
+            "raises it with reason cancelled and cancelled true; filter cancelled false for failures only. "
+            "One cancelled after its task had started (its parent ended while it ran) carries partial true "
+            "and completed_calls. "
+            "A run whose deadline was reached after worker restarts, once it had worked, carries "
+            "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
+            "it is queued once more with a fresh budget."
         ),
         "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
     },
@@ -920,8 +926,37 @@ def run_data(
     participant_agent_ids: Iterable[object] = (),
     workspace_ids: Iterable[object] = (),
     personal_owner_ids: Iterable[object] = (),
+    lost_to_restarts: Mapping[str, Any] | None = None,
+    cancelled_after_work: Mapping[str, Any] | None = None,
+    cancelled_completed_calls: int | None = None,
 ) -> dict[str, Any]:
-    """The payload of a ``run.*`` event."""
+    """The payload of a ``run.*`` event.
+
+    *lost_to_restarts*: a failed run whose deadline was reached after worker restarts, once it had
+    worked (#3378): ``{"resumes": N, "completed_calls": N}``. The event then says ``lost_to_restarts``
+    true, ``partial`` true (its earlier attempts may have staged work), ``resumes`` and
+    ``completed_calls``, so a listener tells it from a run that never ran.
+
+    *cancelled_after_work*: a delegated child run cancelled after its task had started, its parent
+    ended while it was running (#3574): ``{"completed_calls": N}``. The event says ``partial`` true
+    and ``completed_calls``, never the zero of a task that never ran.
+
+    *cancelled_completed_calls*: a run ended ``cancelled`` after its task's turn
+    had started (#3568): the tool calls it completed. The event carries them as
+    ``completed_calls``, with ``partial`` true when at least one completed (its
+    work so far is kept on the task).
+    """
+    lost = dict(lost_to_restarts) if isinstance(lost_to_restarts, Mapping) else None
+    worked = dict(cancelled_after_work) if isinstance(cancelled_after_work, Mapping) else None
+    cancelled_calls = (
+        max(0, int(cancelled_completed_calls or 0)) if reason == "cancelled" and cancelled_completed_calls else 0
+    )
+    if lost is not None:
+        completed_calls = int(lost.get("completed_calls") or 0)
+    elif worked is not None:
+        completed_calls = max(int(worked.get("completed_calls") or 0), cancelled_calls)
+    else:
+        completed_calls = cancelled_calls
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
     return {
@@ -936,8 +971,13 @@ def run_data(
         # stop_reason: deadline, budget, iteration cap...); None otherwise.
         "stop_reason": stop_reason,
         # A completed run that stopped before its task was done, said outright:
-        # a listener never has to know the list of unfinished stop reasons.
-        "partial": bool(stop_reason),
+        # a listener never has to know the list of unfinished stop reasons. A
+        # run failed on a deadline lost to restarts after it worked too (#3378).
+        # A cancelled run that had worked (#3574) or completed calls (#3568) too.
+        "partial": bool(stop_reason) or lost is not None or worked is not None or cancelled_calls > 0,
+        "lost_to_restarts": lost is not None,
+        "resumes": int(lost.get("resumes") or 0) if lost is not None else 0,
+        "completed_calls": completed_calls,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).

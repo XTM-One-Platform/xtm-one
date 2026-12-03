@@ -358,6 +358,7 @@ def test_no_ai_execution_endpoint_relies_on_the_ui_alone():
         "app/api/v1/evaluations.py": {
             "trigger_evaluation",
             "trigger_evaluation_from_runs",
+            "resume_evaluation_runs",
         },
         # Platform Health's on-demand analysis (#101 S9): one model call.
         "app/api/v1/platform_health_analysis.py": {"run_health_analysis"},
@@ -657,6 +658,10 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # writes nothing). Database only - a stored policy, no model call.
     "save_file_retention",
     "preview_file_retention",
+    # The object store's storage report (#3405): an administrator starting a
+    # background count of bytes per category and prefix. It lists objects and
+    # reads rows, writes only its own report, and reaches no model.
+    "start_storage_report",
     # The departments LLM analytics roll usage up to (Settings >
     # Organization > Departments): the mapping, the directory departments of an
     # HR import and the request to resolve the stored usage again. Database
@@ -831,6 +836,11 @@ def test_the_no_provider_call_exemptions_still_apply():
 # Blocking a cancel leaves nobody
 # able to stop a run in flight, and FR-013 makes cancelling the escape hatch.
 _EXEMPT_OPERATOR_CONTROL = {
+    # Fine-tuning (#3428): stopping a training job, and putting a runner's
+    # previous trainer version back. Both only remove or undo GPU work on the
+    # user's own machine; no model provider is called.
+    "cancel_job",
+    "rollback_trainer",
     "dismiss_run",
     # Closes a request to act on an existing paused run; runs nothing.
     "dismiss_run_action_request",
@@ -1077,6 +1087,13 @@ _EXEMPT_READ_IN_POST = {
 # So the boundary is ownership, not the HTTP verb: your own data stays yours to
 # remove, the platform's AI content freezes.
 _EXEMPT_OWN_DATA_HOUSEKEEPING = {
+    # Fine-tuning (#3428): renaming or deleting a training job, the per-runner
+    # auto-update switch, and asking a runner which trainer it holds. Creating,
+    # starting, duplicating a job and installing the trainer stay gated.
+    "update_job",
+    "delete_job",
+    "update_trainer_settings",
+    "inspect_trainer",
     # Your own custom dashboards: rearranging or deleting one an agent built,
     # sharing it, or bringing back an earlier version. A validated spec edit
     # or a grant, no model call.
@@ -1084,10 +1101,11 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     "delete_custom_dashboard",
     "share_custom_dashboard",
     "restore_custom_dashboard_version",
-    # Making a dashboard by hand: empty, from a file, or a private copy of one you read; and filing yours
-    # under tags. Validated definitions, no model call.
+    # Making a dashboard by hand: empty, from a file, from the dashboard an integration ships, or a private
+    # copy of one you read; and filing yours under tags. Validated definitions, no model call.
     "create_custom_dashboard",
     "import_custom_dashboard",
+    "create_dashboard_from_integration",
     "duplicate_custom_dashboard",
     "set_custom_dashboard_tags",
     # Your library of dashboard widget packs (Dashboard Studio): importing a
@@ -1392,6 +1410,11 @@ _EXEMPT_GATED_IN_HANDLER = {
 # module cannot be listed in ``_NON_AI_MODULES`` the way ``webhooks.py`` is.
 # Same reasoning: the dispatch they reach is gated downstream.
 _EXEMPT_INBOUND_DELIVERY = {
+    # A runner's training reports (#3428): its trainer versions and a job's
+    # metrics and logs. Bookkeeping of work already running on the user's
+    # machine; nothing here starts AI work.
+    "report_component",
+    "report_job_events",
     # An agent account's push endpoint: every trusted entry reaches
     # `agent_accounts/pipeline.process_event`, which asks the background gate
     # before any agent turn.
@@ -1471,6 +1494,8 @@ _EXEMPT_DETERMINISTIC_TOOLING = {
     # calls a model and is AI-gated.
     "create_fleet_endpoint",
     "update_fleet",
+    # Giving a fleet to another user: an owner change, no model call.
+    "transfer_fleet_endpoint",
     "delete_fleet",
     "add_fleet_member",
     "update_fleet_member",

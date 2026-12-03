@@ -45,7 +45,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1398,6 +1398,7 @@ async def _record_roi_on_done(db, item: WorkItem, *, previous_status: str | None
         agent_id=owner,
         payload=getattr(item, "payload", None),
         result=getattr(item, "result", None),
+        correlation_key=getattr(item, "correlation_key", None),
     )
 
 
@@ -1482,8 +1483,12 @@ def _filter_clauses(
     correlation_key_prefix: str | None = None,
     waiting_for: uuid.UUID | None = None,
     program_key: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list:
     """Build the WHERE clauses shared by list / count / bulk-delete.
+
+    ``correlation_keys`` keeps the items whose key is one of them, an exact
+    ``IN`` the key index serves (#3164); an empty collection matches nothing.
 
     ``waiting_for`` (a person's id) keeps the non-terminal items that wait
     for that person (:func:`_waits_for_person_clause`): the same population
@@ -1525,6 +1530,8 @@ def _filter_clauses(
     corr_prefix = normalize_correlation_key(correlation_key_prefix)
     if corr_prefix:
         clauses.append(WorkItem.correlation_key.like(f"{_like_literal(corr_prefix)}%", escape="\\"))
+    if correlation_keys is not None:
+        clauses.append(WorkItem.correlation_key.in_(sorted({str(k) for k in correlation_keys if k})))
     if search and search.strip():
         term = f"%{_like_literal(search.strip())}%"
         clauses.append(
@@ -2258,6 +2265,8 @@ async def create_work_item(
     # A notify ask is checked now, while its writer can still fix it.
     # A test item may only notify a test recipient.
     payload = normalize_notify_payload(payload, correlation_key=correlation_key, title=title)
+    # The requeue stamp is the platform's: never taken from a writer (#3560).
+    payload = carry_requeued_at(payload)
     from app.services.work_item_main_red import main_red_key_of, normalize_main_red
 
     # A red on main is carried once, whatever key it is filed under.
@@ -2356,7 +2365,17 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
+        from app.services.decision_ask import keep_composed_ask_readable
+
+        written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # A CTEM decision records the fixed version of its case it is filed for (#3484).
+        from app.services.ctem_decision_retarget import with_filed_for_version
+
+        payload = await with_filed_for_version(db, key, payload)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -2762,8 +2781,10 @@ async def update_work_item(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
+            # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
+            # never from a read a concurrent requeue has since overwritten.
             query = query.with_for_update()
         item = (await db.execute(query)).scalar_one_or_none()
         if item is None:
@@ -3025,13 +3046,17 @@ async def update_work_item(
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
             # So are the decision marks: opened, unseen alert (#2390).
-            item.payload = carry_decision_marks(
-                carry_past_due_mark(
-                    normalize_notify_payload(
-                        payload,
+            # So is the requeue stamp (#3560).
+            item.payload = carry_requeued_at(
+                carry_decision_marks(
+                    carry_past_due_mark(
+                        normalize_notify_payload(
+                            payload,
+                            item.payload,
+                            correlation_key=item.correlation_key,
+                            title=item.title,
+                        ),
                         item.payload,
-                        correlation_key=item.correlation_key,
-                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -3104,10 +3129,14 @@ async def update_work_item(
                 item.claimed_by_run_id = None
                 item.claimed_at = None
         if ask is not None:
+            from app.services.decision_ask import keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
+            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
@@ -3335,12 +3364,16 @@ def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> Non
     The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
     record the answer and raise it. Cancelling, completing or keeping the item
     blocked stays free, and so does moving on an item whose answer is already
-    recorded (a keep-waiting answer); a person's write is not concerned.
+    recorded (a keep-waiting answer); a person's write is not concerned. An
+    answer recorded but not applied (a decision flagged stale on retarget,
+    #3496) is no answer here: the card stays until it is answered again.
     """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
     if not getattr(item, "needs_human", None) or item.status != "blocked":
         return
     answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
-    if isinstance(answer, dict) and answer.get("answered_at"):
+    if isinstance(answer, dict) and answer.get("answered_at") and not answer.get(NOT_APPLIED_KEY):
         return
     if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
         return
@@ -5214,6 +5247,22 @@ def release_exhausted_event(item: Any, *, previous_status: str | None) -> tuple[
     return ("work_item.release_exhausted", data)
 
 
+#: Stamped in the payload of an item put back in the queue: when it was filed again (#3560).
+#: The platform's alone: a writer's payload never sets, changes or drops it.
+REQUEUED_AT_FIELD = "_requeued_at"
+
+
+def carry_requeued_at(payload: Any, previous: Any = None) -> Any:
+    """*payload* (a writer's) with the stored requeue stamp kept and any caller value dropped (#3560)."""
+    if not isinstance(payload, dict):
+        return payload
+    kept = {k: v for k, v in payload.items() if k != REQUEUED_AT_FIELD}
+    stamp = previous.get(REQUEUED_AT_FIELD) if isinstance(previous, dict) else None
+    if stamp is not None:
+        kept[REQUEUED_AT_FIELD] = stamp
+    return kept
+
+
 async def requeue_work_item(
     work_item_id: str,
     *,
@@ -5242,8 +5291,11 @@ async def requeue_work_item(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
+        # Locked like a payload update: the requeue stamp and a concurrent payload write never cross (#3560).
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
+            await db.execute(
+                select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)).with_for_update()
+            )
         ).scalar_one_or_none()
         if item is None or await _gate_write(db, writer, item, "requeue") is None:
             return None
@@ -5253,6 +5305,8 @@ async def requeue_work_item(
             previous_status = item.status
             payload = dict(item.payload or {})
             payload.pop("_dispatch_attempts", None)
+            # Filed again now: a cleanup bounded by an earlier close leaves it alone (#3560).
+            payload[REQUEUED_AT_FIELD] = datetime.now(UTC).isoformat()
             item.payload = payload
             item.status = "open"
             item.claimed_by_agent_id = None
@@ -5343,6 +5397,13 @@ def _repeats_kept_answer(payload: object, key: str | None, words: str) -> bool:
     return same_option and (stored.get("text") or "") == words
 
 
+async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
+    from app.models.user import User
+
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none()
+    return bool(role == "admin")
+
+
 async def answer_work_item(
     work_item_id: str,
     *,
@@ -5431,8 +5492,33 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services import ctem_decision_groups
+        from app.services.ctem_decision_retarget import (
+            NOT_APPLIED_KEY,
+            NOT_APPLIED_STALE,
+            not_applied_note,
+            stale_retarget,
+        )
         from app.services.decision_ask import keeps_waiting
 
+        stale = None if ctem_decision_groups.is_group_key(item.correlation_key) else await stale_retarget(db, item)
+        if stale is not None:
+            # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
+            # keeps waiting with its ask and nothing is published, so no gate listener reopens the case.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_STALE}
+            item.payload = payload
+            said = f"[{key}] {label}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({not_applied_note(*stale)})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
             # The card already shows this answer (#2500): nothing new to record.
             await db.rollback()
@@ -5462,9 +5548,50 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
-        fanned: list[uuid.UUID] = []
-        from app.services import ctem_decision_groups
+        from app.services import ctem_case_demo
 
+        demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
+        if demo_case is not None and ctem_case_demo.takes_production_answer(demo_case, item.payload):
+            if uid is None or (item.waits_for_user_id != uid and not await _answerer_is_admin(db, uid)):
+                # A demo copy is an administrator's (#3475): only its card's recipient or an
+                # administrator starts its live work; anyone else the card is visible to does not.
+                await db.rollback()
+                return None
+            # A copy reset to a gate (#3528) is worked as in production from its answer on: the item
+            # reopens to its owner and the Gate answered run applies it, on the copy alone.
+            ctem_case_demo.go_live(demo_case)
+            demo_case = None
+        if demo_case is not None:
+            # A gate on a demo case (#3475): the answer is recorded on the case history and the
+            # item ends done; no owner run is dispatched, no ticket, no event, no loop step.
+            ctem_case_demo.record_demo_answer(
+                db,
+                demo_case,
+                correlation_key=item.correlation_key or "",
+                said=said,
+                by=answered_by or "",
+                now=now,
+                # A reset copy's card (#3517) replays the gate's next step on the copy alone.
+                replay=(item.payload or {}).get(ctem_case_demo.RESET_PAYLOAD_KEY),
+                label=str(label or ""),
+            )
+            previous_status = item.status
+            item.status = "done"
+            item.completed_at = now
+            item.result = ctem_case_demo.DEMO_ANSWER_RESULT.format(case_id=demo_case.id)
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.needs_human = None
+            item.ask = None
+            item.last_activity_at = now
+            await db.commit()
+            await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).
@@ -6012,8 +6139,12 @@ async def list_work_items(
     program_key: str | None = None,
     order: str | None = None,
     direction: str | None = None,
+    correlation_keys: Iterable[str] | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
+
+    ``correlation_keys`` keeps the items whose key is one of them (one
+    indexed read for a known set of keys, #3164).
 
     ``order`` (one of :data:`WORK_ITEM_TABLE_ORDERS`) with ``direction``
     (``asc`` / ``desc``) is the Operations table's column sort
@@ -6074,6 +6205,7 @@ async def list_work_items(
         correlation_key_prefix=correlation_key_prefix,
         waiting_for=_waiting_for(waiting_for_me, uid),
         program_key=program_key,
+        correlation_keys=correlation_keys,
     )
     clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:

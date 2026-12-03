@@ -36,6 +36,8 @@ import { Icon } from "@filigran/design-system";
 import { useEvaluationComparison } from "@/hooks/api/useEvaluationApi";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MASKED_COST_VALUE, MaskedCost } from "@/components/ui/masked-cost";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { RefusalAlert } from "@/components/ui/refusal-alert";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -57,6 +59,7 @@ import {
   bootstrap,
   cellIndex,
   entriesOf,
+  forInfoPairs,
   pairedChange,
   pairedCounts,
   perEntryMean,
@@ -64,6 +67,7 @@ import {
   runCounts,
   seedOf,
   sharedEntries,
+  type Counts,
 } from "@/lib/evaluation-compare";
 import {
   formatSeconds,
@@ -88,6 +92,8 @@ const STIX_BUNDLE = "STIX_BUNDLE";
 const TILE_LABELS = { costTime: "Cost · time per entry" } as const;
 const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));
 const usd = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
+/** An entry's figure out of 100; a 0-of-0 entry is a correct empty answer, 100, as `pooled` reads it. */
+const percent = ([numerator, denominator]: Counts) => (denominator ? (100 * numerator) / denominator : 100);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "evaluation";
 
 function Section({
@@ -202,6 +208,7 @@ export default function EvaluationCompare() {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const costDataAvailable = useCostDataAvailability();
   const [params, setParams] = useSearchParams();
   const ids = useMemo(() => [...new Set((params.get("ids") ?? "").split(",").filter(Boolean))], [params]);
   const runIds = useMemo(() => (params.get("runs") ?? "").split(",").filter(Boolean), [params]);
@@ -349,7 +356,7 @@ export default function EvaluationCompare() {
       { header: "ci95_low", value: (r) => r.low.toFixed(2) },
       { header: "ci95_high", value: (r) => r.high.toFixed(2) },
       { header: "entries", value: (r) => r.entries },
-      { header: "cost_per_entry_usd", value: (r) => (r.cost == null ? null : r.cost.toFixed(5)) },
+      { header: "cost_per_entry_usd", value: (r) => (!costDataAvailable ? MASKED_COST_VALUE : r.cost == null ? null : r.cost.toFixed(5)) },
       { header: "seconds_per_entry", value: (r) => (r.seconds == null ? null : r.seconds.toFixed(1)) },
       { header: "unreadable_answers", value: (r) => r.unreadable },
     ]);
@@ -586,9 +593,13 @@ export default function EvaluationCompare() {
               <div className="rounded-sm border border-elevation-subtle-soft p-3">
                 <dt className="content-caption text-default-secondary">{t_i18n(TILE_LABELS.costTime)}</dt>
                 <dd className="content-base font-medium tabular-nums">
-                  {pair.cost[0] == null && pair.cost[1] == null
-                    ? t_i18n("no cost reported")
-                    : `${usd(pair.cost[0])} → ${usd(pair.cost[1])}`}
+                  {!costDataAvailable ? (
+                    <MaskedCost />
+                  ) : pair.cost[0] == null && pair.cost[1] == null ? (
+                    t_i18n("no cost reported")
+                  ) : (
+                    `${usd(pair.cost[0])} → ${usd(pair.cost[1])}`
+                  )}
                 </dd>
                 <dd className="content-caption text-default-secondary tabular-nums">
                   {formatSeconds(pair.time[0])} → {formatSeconds(pair.time[1])}
@@ -624,6 +635,8 @@ export default function EvaluationCompare() {
               ))}
               <span>
                 {t_i18n("A hollow dot is an entry without a readable answer, scored as everything missing.")}
+                {pair.rows.some((row) => row.beforeForInfo || row.afterForInfo) &&
+                  ` ${t_i18n("A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.")}`}
                 {reviewable && ` ${t_i18n("Click an entry to diff the two answers on it.")}`}
               </span>
             </p>
@@ -722,7 +735,7 @@ export default function EvaluationCompare() {
                       ) : "—"}
                     </td>
                   ))}
-                  <td className="px-3 py-2 tabular-nums">{usd(row.cost)}</td>
+                  <td className="px-3 py-2 tabular-nums">{costDataAvailable ? usd(row.cost) : <MaskedCost />}</td>
                   <td className="px-3 py-2 tabular-nums">{formatSeconds(row.seconds)}</td>
                   {reviewable && (
                     <td className="px-3 py-2 text-right">
@@ -829,15 +842,29 @@ function buildView(comparison: EvaluationComparison, metricKey: string | null) {
         tiles,
         cost: [perEntryMean(cells, a.run.id, "cost", counts.keys), perEntryMean(cells, b.run.id, "cost", counts.keys)],
         time: [perEntryMean(cells, a.run.id, "seconds", counts.keys), perEntryMean(cells, b.run.id, "seconds", counts.keys)],
-        rows: counts.keys.map((key, k) => ({
-          key,
-          label: label.get(key) ?? key,
-          // A 0-of-0 entry is a correct empty answer, 100, as `pooled` reads it.
-          before: counts.before[k][1] ? (100 * counts.before[k][0]) / counts.before[k][1] : 100,
-          after: counts.after[k][1] ? (100 * counts.after[k][0]) / counts.after[k][1] : 100,
-          beforeUnreadable: unreadable(a.run.id, key),
-          afterUnreadable: unreadable(b.run.id, key),
-        })),
+        rows: [
+          ...counts.keys.map((key, k) => ({
+            key,
+            label: label.get(key) ?? key,
+            before: percent(counts.before[k]),
+            after: percent(counts.after[k]),
+            beforeUnreadable: unreadable(a.run.id, key),
+            afterUnreadable: unreadable(b.run.id, key),
+            beforeForInfo: false,
+            afterForInfo: false,
+          })),
+          // An answer scored for information only, after the counted ones: shown, never pooled.
+          ...forInfoPairs(cells, a.run.id, b.run.id, metric.key, keys).map((row) => ({
+            key: row.key,
+            label: label.get(row.key) ?? row.key,
+            before: percent(row.before.counts),
+            after: percent(row.after.counts),
+            beforeUnreadable: unreadable(a.run.id, row.key),
+            afterUnreadable: unreadable(b.run.id, row.key),
+            beforeForInfo: row.before.forInfo,
+            afterForInfo: row.after.forInfo,
+          })),
+        ],
       });
     }
   }

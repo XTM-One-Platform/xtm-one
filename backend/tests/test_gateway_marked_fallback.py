@@ -189,6 +189,9 @@ def test_settings_names_the_marked_fallback(monkeypatch, gateway):
         "provider": GATEWAY,
         "provider_id": str(config.id),
         "access_restricted": False,
+        "deprecated": False,
+        "retires_at": None,
+        "replacement": None,
     }
 
 

@@ -63,7 +63,11 @@ class _Db:
         self.exists = exists
 
     async def execute(self, _query: Any) -> Any:
-        return SimpleNamespace(scalar_one_or_none=lambda: "new" if self.exists else None)
+        # The start read answers (state, demo) since #3475; a live case here is never a demo copy.
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: "new" if self.exists else None,
+            one_or_none=lambda: ("new", False) if self.exists else None,
+        )
 
 
 def _context(case_id: uuid.UUID, event: str = "ctem_case.opened") -> dict[str, Any]:

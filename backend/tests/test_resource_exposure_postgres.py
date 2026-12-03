@@ -217,7 +217,8 @@ async def test_every_path_is_listed_with_its_reason_and_audience(db):
     assert agent_path["audience"]["public_link"] is True
     assert agent_path["audience"]["webhook_callers"] is True  # its webhook assignment
     assert {g["name"] for g in agent_path["audience"]["groups"]} == {"Team"}
-    assert "chat_uses_own_integration" in agent_path["notes"]
+    # Alice's own: sharing the agent lends it to the team's chats too.
+    assert agent_path["notes"] == []
     assert by_kind["assignment"]["parent"]["name"] == "Helper"
     assert by_kind["knowledge_base"]["audience"]["everyone"] is True
     # Bob's skill: Alice cannot open it, so its name is withheld but its owner is said.
@@ -399,15 +400,47 @@ async def test_sharing_an_agent_names_whose_resources_the_new_people_get(db):
     assert "company_resource" in items["integration"]["opt_outs"]
 
 
-async def test_sharing_an_agent_to_chat_with_does_not_lend_its_bound_integration(db):
-    """A chat turn of someone who cannot see a bound integration drops it for
-    their own: a read-only share with nothing they can trigger lends
-    the agent's MCP server, not the account."""
+async def test_sharing_an_agent_to_chat_with_lends_its_owner_s_bound_integration(db):
+    """Sharing an agent lends its owner's integrations to the people it
+    reaches, chats included; the confirmation offers to withhold one."""
     server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
     integ = await _add(db, _integration())
     agent = await _add(db, _agent(mcp_server_ids=[str(server.id)], integration_bindings={"github": [str(integ.id)]}))
     items = (await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]}))["items"]
+    by_kind = {i["resource"]["kind"]: i for i in items}
+    assert set(by_kind) == {"integration", "mcp_server"}
+    assert {g["name"] for g in by_kind["integration"]["gained"]["groups"]} == {"Team"}
+    assert "withhold_through_agent" in by_kind["integration"]["opt_outs"]
+    assert "withhold_through_agent" not in by_kind["mcp_server"]["opt_outs"]
+
+
+async def test_only_what_the_agent_lends_offers_to_withhold_it(db):
+    """An integration its owner holds through someone else's share is not
+    lent: the confirmation offers no switch for it."""
+    integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
+    agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})))
+    items = (await _preview(db, "agent", agent, {"shared_user_ids": [str(CAROL)]}))["items"]
+    for item in items:
+        assert "withhold_through_agent" not in item["opt_outs"]
+
+
+async def test_sharing_an_agent_that_withholds_its_integration_lends_only_the_rest(db):
+    server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
+    integ = await _add(db, _integration())
+    agent = await _add(
+        db,
+        _agent(
+            mcp_server_ids=[str(server.id)],
+            integration_bindings={"github": [str(integ.id)]},
+            integration_withholding={"integration_ids": [str(integ.id)]},
+        ),
+    )
+    items = (await _preview(db, "agent", agent, {"shared_group_ids": [str(TEAM)]}))["items"]
     assert [i["resource"]["kind"] for i in items] == ["mcp_server"]
+    # The integration's own page says the agent withholds it.
+    result = await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False)
+    [agent_path] = [p for p in result["paths"] if p["kind"] == "agent"]
+    assert agent_path["notes"] == ["withheld_through_agent"]
 
 
 @pytest.mark.parametrize(
@@ -752,10 +785,11 @@ async def test_switching_to_per_user_takes_nothing_back_from_the_runs_audience(d
     )
     [item] = (await _preview(db, "agent", idle, per_user))["items"]
     assert item["resource"]["name"] == "Unused" and item["lost"]["people_count"] == 2
-    # ...while a team that only chats with it already used their own.
+    # ...and so does a team that only chats with it: the agent lent it to them.
     chat_only = await _add(db, _integration(name="Chat only"))
     chatting = await _add(db, _agent(integration_bindings={"github": [str(chat_only.id)]}, **_team()))
-    assert (await _preview(db, "agent", chatting, per_user))["items"] == []
+    [item] = (await _preview(db, "agent", chatting, per_user))["items"]
+    assert item["resource"]["name"] == "Chat only" and item["lost"]["people_count"] == 2
 
 
 async def test_choosing_whom_a_company_assignment_runs_as_lends_their_integration(db):
@@ -985,13 +1019,12 @@ async def test_unsharing_a_group_names_the_agents_its_members_would_orphan(db):
 @pytest.mark.parametrize(
     ("tier", "announced"),
     [
-        # Chat only: Dave's chats would use his own GitHub.
-        pytest.param("read_only", {"Tickets"}, id="chat_only"),
-        # Configuring the agent, he may add an assignment that runs with it.
+        # The agent lends Alice's GitHub to everyone it reaches, chats included.
+        pytest.param("read_only", {"Tickets", "Alice GitHub"}, id="chat_only"),
         pytest.param("config", {"Tickets", "Alice GitHub"}, id="configures"),
     ],
 )
-async def test_a_new_member_is_told_of_an_agent_s_bound_integration_only_if_he_can_start_its_runs(db, tier, announced):
+async def test_a_new_member_is_told_of_what_an_agent_lends_him(db, tier, announced):
     integ = await _add(db, _integration())
     server = await _add(db, MCPServer(user_id=ALICE, name="Tickets", transport="sse", headers_enc="h"))
     await _add(
@@ -1025,22 +1058,25 @@ async def test_a_new_member_is_told_of_an_agent_s_bound_integration_only_if_he_c
     ],
 )
 async def test_the_headline_counts_who_acts_with_the_account_not_the_agent_s_chat_audience(db, assignment, starters):
-    """Alice's GitHub, shared with Bob, is bound to her agent, shared
-    with the team (Bob, Carol) and Dave, who cannot see it. Their chats use
-    their own; the agent's runs use Alice's, so they count only when they can
-    start one."""
-    integ = await _add(db, _integration(shared_user_ids=[str(BOB)]))
+    """Carol's GitHub, shared with Alice and Bob, is bound to Alice's agent,
+    shared with the team (Bob, Carol) and Dave, who cannot see it. Alice holds
+    it through Carol's share, so her agent does not lend it to their chats:
+    they use their own; the agent's runs use it, so they count only when they
+    can start one."""
+    integ = await _add(
+        db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)])
+    )
     agent = await _add(
         db, _agent(integration_bindings={"github": [str(integ.id)]}, shared_user_ids=[str(DAVE)], **_team())
     )
     if assignment is not None:
         await _add(db, _assignment(agent, **{"trigger_type": "manual", **assignment}))
 
-    result = await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False)
+    result = await ex.resource_exposure(db, "integration", integ, viewer_id=CAROL, viewer_is_admin=False)
 
     everyone_starts = "Dave" in starters
-    # Alice and Bob (shared directly), and Carol and Dave when they can start a run.
-    assert result["reached"]["people_count"] == (4 if everyone_starts else 2)
+    # Carol, Alice and Bob (shared directly), and Dave when he can start a run.
+    assert result["reached"]["people_count"] == (4 if everyone_starts else 3)
     [agent_path] = [p for p in result["paths"] if p["kind"] == "agent"]
     # Its line names whom it lends the account to, not everyone it chats with.
     assert _people(agent_path["lent"]) == starters
@@ -1075,14 +1111,16 @@ async def test_a_company_agent_lends_its_binding_to_everyone_only_through_a_run_
     ],
 )
 async def test_adding_an_assignment_the_chat_audience_may_trigger_lends_them_the_binding(db, change, gained):
-    integ = await _add(db, _integration())
+    """Dave's GitHub, shared with Alice, is not hers to lend through her
+    agent's chats: an assignment the team may trigger lends it to them."""
+    integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
     agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team()))
     items = (await _preview(db, "assignment", None, change, parent=agent))["items"]
     if gained is None:
         assert items == []
         return
     [item] = items
-    assert item["resource"]["name"] == "Alice GitHub" and item["gained"]["people_count"] == len(gained)
+    assert item["resource"]["name"] == "Dave GitHub" and item["gained"]["people_count"] == len(gained)
     assert item["via"]["type"] == "assignment"
     # Deleting it takes the binding back from them.
     stored = await _add(db, _assignment(agent, trigger_type="manual"))
@@ -1229,8 +1267,8 @@ async def test_the_audit_lists_the_personal_credentials_other_people_act_with(db
     by_name = {credential.name: credential for credential in lent}
     assert set(by_name) == {"Alice GitHub", "Alice Jira", "Alice Drive", "Handed over"}
     github = by_name["Alice GitHub"]
-    # Its public link acts with it; the team chatting with it uses their own.
-    assert (github.kinds, github.reached.user_ids, github.reached.public_link) == (["agent"], set(), True)
+    # Its public link acts with it, and so does the team it is shared with.
+    assert (github.kinds, github.reached.user_ids, github.reached.public_link) == (["agent"], {BOB, CAROL}, True)
     assert by_name["Alice Jira"].kinds == ["people", "general_assistant"]
     assert by_name["Alice Jira"].reached.everyone is True
     assert (by_name["Alice Drive"].kinds, by_name["Alice Drive"].reached.user_ids) == (["group"], {BOB, CAROL})

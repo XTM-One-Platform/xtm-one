@@ -231,5 +231,91 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(versionSourceName("something-else")).toBe("something-else");
     // #1357: a module under its pre-rename key reads under its current name.
     expect(versionSourceName("openbas")).toBe("OpenAEV");
+    expect(versionSourceName("validation")).toBe("Validation");
+    expect(versionSourceName(undefined)).toBe("Unknown");
+  });
+
+  it("draws versions a validation read, and a row served without sources, without crashing (#3316)", () => {
+    // The shape the backend served before #3316: a singular `source`, no `sources` list.
+    const legacy = { version: "156.0.8078.79", asset_count: 1, source: "validation" } as unknown as CtemCaseRunningVersions["versions"][number];
+    draw({
+      productLabel: "Google Chrome",
+      fixedVersion: null,
+      versions: {
+        product_label: "Google Chrome",
+        fixed_version: null,
+        versions: [{ version: "155.0.1", asset_count: 1, sources: ["validation"] }, legacy],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation"],
+      },
+    });
+    const rows = screen.getAllByTestId("ctem-case-running-version-row");
+    expect(rows).toHaveLength(2);
+    const validated = rows.find((r) => within(r).queryByText("155.0.1"))!;
+    expect(within(validated).getByText("Validation")).toBeInTheDocument();
+  });
+
+  it("says no count against the fixed version when the versions were not compared (#3316)", () => {
+    draw({
+      productLabel: "Google Chrome",
+      fixedVersion: "157.0",
+      versions: {
+        product_label: "Google Chrome",
+        fixed_version: "157.0",
+        versions: [{ version: "156.0.8078.79", asset_count: 1, sources: ["validation"] }],
+        more_versions: 0,
+        version_count: 1,
+        asset_count: 1,
+        sources: ["validation"],
+      },
+    });
+    expect(screen.queryByTestId("ctem-case-running-versions-against-fixed")).toBeNull();
+    expect(screen.queryByText(/No asset is below/)).toBeNull();
+  });
+
+  it("says a validation read the versions, with no dead Status column, when no row comes from the inventory (UX r1 B1 B2 on #3318)", () => {
+    draw({
+      productLabel: "Fortinet FortiOS",
+      fixedVersion: "7.2.7",
+      versions: {
+        product_label: "Fortinet FortiOS",
+        fixed_version: "7.2.7",
+        versions: [
+          { version: "7.0.12", asset_count: 1, sources: ["validation"] },
+          { version: "7.0.14", asset_count: 1, sources: ["validation"] },
+        ],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation"],
+      },
+    });
+    const summary = screen.getByTestId("ctem-case-running-versions-summary");
+    expect(summary).toHaveTextContent("A conclusive validation read Fortinet FortiOS on 2 assets in 2 versions.");
+    expect(summary).not.toHaveTextContent(/asset inventory/);
+    expect(screen.queryByRole("columnheader", { name: /Status/ })).toBeNull();
+    expect(screen.queryByText("Below the fixed version")).toBeNull();
+  });
+
+  it("keeps the inventory summary when the inventory reads a version too", () => {
+    draw({
+      productLabel: "Fortinet FortiOS",
+      fixedVersion: null,
+      versions: {
+        product_label: "Fortinet FortiOS",
+        fixed_version: null,
+        versions: [
+          { version: "7.0.12", asset_count: 1, sources: ["validation"] },
+          { version: "7.0.14", asset_count: 1, sources: ["intune"] },
+        ],
+        more_versions: 0,
+        version_count: 2,
+        asset_count: 2,
+        sources: ["validation", "intune"],
+      },
+    });
+    expect(screen.getByTestId("ctem-case-running-versions-summary")).toHaveTextContent(/The asset inventory reports Fortinet FortiOS/);
   });
 });

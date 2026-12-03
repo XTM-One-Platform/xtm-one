@@ -149,6 +149,7 @@ ee:
   - backend/app/api/v1/custom_tool_sources.py
   - backend/app/api/v1/custom_tools.py
   - backend/app/api/v1/datasets.py
+  - backend/app/api/v1/decision_model.py
   - backend/app/api/v1/decisions.py
   - backend/app/api/v1/desktop_login.py
   - backend/app/api/v1/feedback_criteria.py
@@ -317,6 +318,7 @@ ee:
   - frontend/src/hooks/api/useRunnerApi.ts
   - frontend/src/hooks/api/useSharedStateApi.ts
   - frontend/src/hooks/api/useSkillApi.ts
+  - frontend/src/hooks/api/useTrainingApi.ts
   - frontend/src/hooks/api/useTemplateContainerApi.ts
   - frontend/src/hooks/api/useToolApprovals.ts
   - frontend/src/hooks/api/useTraceApi.ts
@@ -362,6 +364,7 @@ ee:
   - frontend/src/components/ui/template-gallery.tsx
   - frontend/src/components/ui/tool-scope-dialog.tsx
   - frontend/src/components/ui/tool-test-dialog.tsx
+  - frontend/src/components/ui/transfer-ownership-*
   - frontend/src/components/ui/variable-insert-button.tsx
   - frontend/src/components/ui/xtm-mcp-package-download.tsx
   - frontend/src/hooks/api/useIntentApi.ts
@@ -602,6 +605,7 @@ ee:
   - backend/app/services/slack_decision_cards.py
   - backend/app/services/google_chat_decision_cards.py
   - backend/app/services/storage_purge.py
+  - backend/app/services/storage_report.py
   - backend/app/services/teams_link_cards.py
   - frontend/src/components/ui/a2a-unavailable-notice.tsx
   - frontend/src/components/ui/activity-empty-state.tsx
@@ -679,6 +683,8 @@ ee:
   - apps/microsoft-office/**
   - apps/relay/**
   - apps/runner/**
+  # The fine-tuning trainer image the runner installs and drives (#3428).
+  - apps/trainer/**
   # Generates the Office add-in manifests.
   - apps/generate-manifests.sh
 
@@ -769,9 +775,12 @@ ce:
   - frontend/src/i18n
   - frontend/src/lib/commands
   - frontend/src/pages/dashboard
+  - frontend/src/pages/integration-detail/abliteration
   - frontend/src/pages/integration-detail/lmstudio
+  - frontend/src/pages/integration-detail/meragpt
   - frontend/src/pages/integration-detail/opencrq
   - frontend/src/pages/integration-detail/openrouter
+  - frontend/src/pages/integration-detail/platform-provider
   - frontend/src/pages/integration-detail/supabase
   - frontend/src/pages/integrations
   - frontend/src/pages/xtm-one/ctem/loop  # the CTEM loop trace and decision reason (dev-docs/ctem-loop-visibility.md)

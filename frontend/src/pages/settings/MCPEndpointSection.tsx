@@ -36,7 +36,7 @@ import {
   PlatformMCPServerList,
   usePlatformMCPServerList,
 } from "@/components/ui/platform-mcp-server-list";
-import { XtmMcpPackageDownload } from "@/components/ui/xtm-mcp-package-download";
+import { XtmMcpPackageDownload, useMcpPackageTargets } from "@/components/ui/xtm-mcp-package-download";
 import {
   useGeneralAssistantConfig,
   useUpdateGeneralAssistantConfig,
@@ -120,6 +120,7 @@ export function MCPEndpointSection() {
   // surface, so it has its own toggle and defaults to off.
   const xtmUrl = `${baseUrl}/mcp/xtm`;
   const xtmMcpEnabled = config?.xtm_mcp_enabled ?? false;
+  const hasPackageTargets = useMcpPackageTargets().length > 0;
 
   const handleToggleXtmMcp = (enabled: boolean) => {
     updateConfig.mutate({ xtm_mcp_enabled: enabled });
@@ -291,6 +292,18 @@ export function MCPEndpointSection() {
                 {t_i18n("A server responds 404 while its platform is not registered. Registration happens automatically when an OpenCTI, OpenAEV, or OpenCRQ instance is connected to XTM One.")}
               </p>
             </div>
+
+            {/* With the platform tools server on, its card offers these
+                packages too (one picker for every live server); with it off,
+                a connected platform is still installable, so they live here. */}
+            {!xtmMcpEnabled && hasPackageTargets && (
+              <div className="space-y-2 border-t border-elevation-subtle-soft pt-4">
+                <label className="content-compact font-medium text-default-secondary">
+                  {t_i18n("Install in your client")}
+                </label>
+                <XtmMcpPackageDownload disabled={aiOff || isCeOnly} />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

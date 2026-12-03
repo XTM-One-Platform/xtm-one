@@ -100,7 +100,8 @@ def test_selectors_take_ids_numbers_and_ranges_and_refuse_what_is_not_there():
     assert tool.video_fields(["Music", "renders"]) == {"music", "renders"}
     assert tool.video_fields(["feedback"]) == {"feedback"}
     with pytest.raises(
-        ValueError, match="fields takes spec, scenes, voiceover, music, renders, feedback, revisions; not audio"
+        ValueError,
+        match="fields takes spec, scenes, voiceover, music, renders, feedback, revisions, findings; not audio",
     ):
         tool.video_fields("audio")
 
@@ -115,6 +116,7 @@ def test_get_video_says_its_selectors():
     ]
     assert "feedback" not in tool.video_fields(None)
     assert "revisions" not in tool.video_fields(None)
+    assert "findings" not in tool.video_fields(None)
     assert "'18-24'" in get_video.description and "whole scenes" in get_video.description
 
 

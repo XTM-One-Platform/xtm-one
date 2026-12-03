@@ -56,8 +56,11 @@ from typing import TYPE_CHECKING
 from app.llm.decisions import (
     DECISION_LISTING_TIMEOUT_SECONDS,
     ChoiceDecision,
+    DecisionQuestion,
     DecisionResponseError,
+    DecisionResult,
     DecisionsNotSupportedError,
+    DecisionState,
 )
 
 if TYPE_CHECKING:
@@ -381,4 +384,75 @@ async def classify(
     # path with a generic message and the detail stays in the logs.
     except Exception as exc:
         logger.warning("Flow classifier call to %.200r failed: %.300r", model, str(exc))
+        raise ClassifierError("The decision model could not be reached.") from exc
+
+
+async def decide_questions(
+    db: AsyncSession,
+    *,
+    provider_id: uuid.UUID | None,
+    model: str,
+    state: DecisionState,
+    questions: list[DecisionQuestion],
+    user_id: str | None,
+    trace_name: str = "decision",
+) -> DecisionResult:
+    """Ask the decision model typed *questions* about *state*, in one call.
+
+    :func:`classify` for any number of choice, score and predicate questions:
+    the same provider resolution, trace and error policy (a
+    :class:`ClassifierError` quoting nothing the provider said). A question the
+    model refused comes back ``refused``, not as an error.
+    """
+    from openai import APIStatusError
+
+    from app.llm.attribution import provider_config_metadata
+    from app.services.langfuse_tracing import traced_generation
+
+    try:
+        provider = await resolve_decision_provider(
+            db, provider_id=provider_id, model=model, user_id=user_id
+        )
+        async with traced_generation(
+            name=trace_name,
+            model=model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": state if isinstance(state, str) else json.dumps(state, ensure_ascii=False),
+                }
+            ],
+            system_prompt="\n".join(f"{q.name}: {q.instructions}" for q in questions),
+            metadata=provider_config_metadata(provider),
+        ) as gen:
+            result = await provider.decide(model=model, state=state, questions=questions)
+            gen.content = json.dumps(
+                {
+                    name: answer.choice or answer.level or answer.probability
+                    for name, answer in result.answers.items()
+                }
+            )
+            gen.usage = result.usage or None
+            gen.model = result.model or model
+        return result
+    except ClassifierError:
+        raise
+    except ValueError as exc:
+        # Our own check of the questions, before anything was sent.
+        raise ClassifierError(str(exc)) from exc
+    except (DecisionsNotSupportedError, DecisionResponseError) as exc:
+        logger.warning("Decision call to %.200r got no decision: %s", model, exc)
+        raise ClassifierError(str(exc)) from exc
+    except APIStatusError as exc:
+        logger.warning(
+            "Decision call to %.200r failed with HTTP %s: %.300r",
+            model,
+            exc.status_code,
+            str(exc),
+        )
+        raise ClassifierError(f"The decision model call failed (HTTP {exc.status_code}).") from exc
+    # Broad by intent: whatever the transport raised, the caller gets a generic
+    # message and the detail stays in the logs.
+    except Exception as exc:
+        logger.warning("Decision call to %.200r failed: %.300r", model, str(exc))
         raise ClassifierError("The decision model could not be reached.") from exc

@@ -39,17 +39,18 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar } from "@/hooks/useCompactToolbar";
 import {
   CTEM_SIGNAL_STATES,
+  readEverySignal,
   useAddCtemSignalsToInventory,
-  useCtemSignalList,
+  useCtemSignalPage,
   useTriageCtemSignals,
   type CtemSignalTriage,
   type CtemSignalTriageAction,
   useCtemSignalPaths,
-  shouldLoadNextSignalPage,
   type CtemSignal,
   type CtemSignalState,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
@@ -64,8 +65,10 @@ import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIG
 
 type StateFilter = CtemSignalState | "all";
 
-/** The page size the table reads from the API (its `MAX_PAGE`), every page loaded. */
-const API_PAGE = 200;
+/** The table's default page size and its per-user storage key: the server answers that many rows (#3158). */
+const PAGE_SIZE = 25;
+const STORAGE_KEY = "ctem-signals";
+const DEFAULT_SORT = { key: "first_seen", direction: "desc" } as const;
 
 /**
  * Column widths of the fixed layout (UX r1 B2 on #1272): the six columns fit the table's
@@ -152,18 +155,23 @@ function SignalsTab() {
   const view = readSignalsView(params);
   const { data: pathData } = useCtemSignalPaths();
   const paths = pathData?.paths ?? [];
-  // The state is a server filter (its counts are the key row's); the trigger path and the source are
-  // the table's own filters (several values each), on every signal of the state, read page by page.
-  // A full read (#2767): its slow poll floor, and the next page only while the query is idle, never
-  // cancelling a background refetch (that loop re-read every page about once a second).
-  const { data, isLoading, isError, refetch, hasNextPage, fetchNextPage, isFetching } = useCtemSignalList(view.state, API_PAGE, true, null, true);
-  useEffect(() => {
-    if (shouldLoadNextSignalPage({ hasNextPage, isFetching, isError })) void fetchNextPage({ cancelRefetch: false });
-  }, [hasNextPage, isFetching, isError, fetchNextPage]);
-  const first = data?.pages[0];
-  const counts = first?.counts;
+  // #3158: the server pages, filters, searches and sorts the table (its URL keys are the query), and
+  // answers the facet counts with the page, so the Filters panel is complete at first paint. One page
+  // of compact rows (no decision record) instead of every signal of the state, re-read on each frame.
+  const table = readTableState(params, SIGNALS_TABLE_URL_KEY, { sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) });
+  const pageQuery = {
+    state: view.state,
+    triggerPaths: table.filters.path ?? [],
+    sources: table.filters.source ?? [],
+    q: table.search,
+    sort: table.sort,
+  };
+  const { data, isLoading, isError, refetch } = useCtemSignalPage({ ...pageQuery, offset: table.page * table.pageSize, limit: table.pageSize });
+  const facets = data?.facets;
+  // The state tabs keep the counts of every signal (the table's own filters never narrow them).
+  const counts = facets?.state;
   const all = counts ? CTEM_SIGNAL_STATES.reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined;
-  const signals = useMemo(() => data?.pages.flatMap((page) => page.signals) ?? [], [data]);
+  const signals = useMemo(() => data?.signals ?? [], [data]);
   const anyConnected = connectedCount(paths) > 0;
 
   // Triage (#1505): the selected rows, or every signal of the state filter, dismissed,
@@ -179,12 +187,8 @@ function SignalsTab() {
   // path, both read by the server; a search or a source filter offers no "select all".
   const scope = selectAllScope(params);
   const scopeKey = JSON.stringify(scope);
-  const stateTotal =
-    view.state && counts && scope
-      ? scope.trigger_path
-        ? signals.filter((s) => s.trigger_path === scope.trigger_path).length
-        : (counts[view.state] ?? 0)
-      : 0;
+  // Under that scope the server's total is every signal "select all" reaches (the state and one path).
+  const stateTotal = view.state && data && scope ? data.total : 0;
   const matchingFilter = view.state && scope ? { state: view.state, ...scope } : null;
   useEffect(() => {
     setSelected([]);
@@ -356,7 +360,13 @@ function SignalsTab() {
     },
   ];
 
-  const sources = Array.from(new Set(signals.map((s) => s.source.provider)));
+  // Every source the server counts under the other filters (#3158), the most frequent first, and a
+  // picked one that keeps nothing now, so it can still be cleared.
+  const sourceCounts = facets?.source ?? {};
+  const sources = [
+    ...Object.keys(sourceCounts).sort((a, b) => (sourceCounts[b] ?? 0) - (sourceCounts[a] ?? 0) || a.localeCompare(b)),
+    ...(table.filters.source ?? []).filter((s) => !(s in sourceCounts)),
+  ];
 
   // The row whose trace is open stays in view in the table's own scroller (UX r1 B1 on #1272).
   const tableBox = useRef<HTMLElement>(null);
@@ -398,15 +408,18 @@ function SignalsTab() {
         rowKey={(s) => s.id}
         onRowClick={(s) => setParam(SIGNALS_PARAMS.signal, s.id)}
         rowClassName={(s) => (s.id === view.signal ? "bg-elevation-hover" : undefined)}
-        defaultSort={{ key: "first_seen", direction: "desc" }}
-        defaultPageSize={25}
+        defaultSort={DEFAULT_SORT}
+        defaultPageSize={PAGE_SIZE}
         rowLines={2}
-        searchFields={(s) => [s.subject.label, s.subject.ref, s.trigger_path_label, signalProviderName(s.source.provider, t_i18n)]}
+        server={{ total: data?.total ?? 0 }}
+        totalAll={view.state ? counts?.[view.state] : all}
         searchPlaceholder={t_i18n("Search signal, type or source")}
         filtersInPill
         // Each option with its icon (the Sources view's) and how many signals it keeps under the
-        // other filters and the search; a value that keeps none is dimmed (#2578).
+        // other filters and the search, counted by the server on every signal (#2578, #3158).
         facetGrid
+        facetCounts={facets ? { path: facets.trigger_path, source: facets.source } : undefined}
+        exportRows={() => readEverySignal(pageQuery)}
         filters={[
           {
             key: "path",
@@ -431,7 +444,7 @@ function SignalsTab() {
         ]}
         exportName="ctem-signals"
         urlKey={SIGNALS_TABLE_URL_KEY}
-        storageKey="ctem-signals"
+        storageKey={STORAGE_KEY}
         isLoading={isLoading && !data}
         isError={isError}
         onRetry={() => void refetch()}

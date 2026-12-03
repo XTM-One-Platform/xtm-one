@@ -52,7 +52,10 @@ from app.llm.model_capabilities import (
     omit_temperature,
     supports_bedrock_structured_output,
 )
-from app.llm.tool_markup_recovery import recover_leaked_tool_calls
+from app.llm.tool_markup_recovery import (
+    LeakedToolMarkupStream,
+    recover_leaked_tool_calls,
+)
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -625,13 +628,15 @@ class BedrockProvider(BaseLLMProvider):
         # other families Bedrock serves (Llama, Mistral, Nova) are left alone.
         content = "\n".join(text_parts)
         leaked_unrecovered = False
-        recovery = recover_leaked_tool_calls(
-            content, tool_calls_list, tools if is_claude_model(model) else None
+        recovery = (
+            recover_leaked_tool_calls(content, tool_calls_list, tools)
+            if is_claude_model(model)
+            else None
         )
         if recovery is not None:
+            content = recovery.content
             if recovery.tool_calls:
                 tool_calls_list = recovery.tool_calls
-                content = recovery.content
                 stop_reason = "tool_use"
             leaked_unrecovered = recovery.unrecovered
 
@@ -694,6 +699,12 @@ class BedrockProvider(BaseLLMProvider):
         self.last_stop_reason = None
         self.last_usage = None
         stream = response.get("stream", [])
+        # A tool call a Claude model writes as text is held back while it
+        # streams and dropped when the answer ends on it
+        # (``app.llm.tool_markup_recovery``); other families pass through.
+        claude = is_claude_model(model)
+        markup = LeakedToolMarkupStream(enabled=claude)
+        text_parts: list[str] = []
 
         # boto3 EventStream iterates lazily over the network, so each
         # ``next()`` call is blocking I/O.  We offload each iteration to
@@ -713,13 +724,22 @@ class BedrockProvider(BaseLLMProvider):
                 delta = event["contentBlockDelta"].get("delta", {})
                 text = delta.get("text", "")
                 if text:
-                    yield text
+                    text_parts.append(text)
+                    shown = markup.feed(text)
+                    if shown:
+                        yield shown
             elif "messageStop" in event:
                 sr = event["messageStop"].get("stopReason", "")
                 if sr == "max_tokens":
                     self.last_stop_reason = "max_tokens"
                 else:
                     self.last_stop_reason = "end_turn"
+
+        answer = "".join(text_parts)
+        leak = recover_leaked_tool_calls(answer, None, None) if claude else None
+        rest = markup.finish(leak.content if leak is not None else answer)
+        if rest:
+            yield rest
 
     # ------------------------------------------------------------------
     # chat_stream_with_tools (native streaming with tool-call detection)
@@ -787,6 +807,9 @@ class BedrockProvider(BaseLLMProvider):
         current_tool: dict | None = None
         usage_info: dict = {}
         stream = response.get("stream", [])
+        claude = is_claude_model(model)
+        # Held back while it streams: a leak is recovered or dropped below.
+        markup = LeakedToolMarkupStream(enabled=claude)
 
         it = iter(stream)
         while True:
@@ -820,7 +843,9 @@ class BedrockProvider(BaseLLMProvider):
                     if text:
                         text_parts.append(text)
                         if not has_tool_calls and on_token:
-                            await on_token(text)
+                            shown = markup.feed(text)
+                            if shown:
+                                await on_token(shown)
                 elif "toolUse" in delta:
                     if current_tool is not None:
                         current_tool["arguments"].append(delta["toolUse"].get("input", ""))
@@ -849,17 +874,22 @@ class BedrockProvider(BaseLLMProvider):
                     stop_reason = "end_turn"
 
         # Recover a tool call streamed as text (see the non-streaming path).
+        # Its markup was held back from ``on_token``: only the answer before
+        # it is delivered.
         content = "".join(text_parts)
         leaked_unrecovered = False
-        recovery = recover_leaked_tool_calls(
-            content, tool_calls, tools if is_claude_model(model) else None
+        recovery = (
+            recover_leaked_tool_calls(content, tool_calls, tools) if claude else None
         )
         if recovery is not None:
+            content = recovery.content
             if recovery.tool_calls:
                 tool_calls = recovery.tool_calls
-                content = recovery.content
                 stop_reason = "tool_use"
             leaked_unrecovered = recovery.unrecovered
+        rest = markup.finish(content)
+        if rest and on_token:
+            await on_token(rest)
 
         return ChatResponse(
             content=content,

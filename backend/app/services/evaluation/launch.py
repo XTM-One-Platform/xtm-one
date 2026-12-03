@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +47,7 @@ from app.models.evaluation import (
     EvaluationPlaceboComparison,
     EvaluationRun,
 )
+from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.constants import MODEL_INDEPENDENT
 from app.services.evaluation.fanout import evaluation_has_runs, resolve_effective_models
@@ -136,15 +137,70 @@ OWNER_CANNOT_RUN = (
 )
 
 
-async def owner_refusal(db: AsyncSession, evaluation: Evaluation) -> str | None:
+#: Why an evaluation running an agent or flow its owner cannot see does not
+#: launch; :func:`subject_not_visible` names them after it.
+SUBJECT_NOT_VISIBLE = (
+    "This evaluation's owner can no longer see every agent or flow it runs: an evaluation runs only "
+    "its owner's own, those shared with them and company-managed ones. Remove the others from it, "
+    "or ask their owners to share them."
+)
+
+
+def subject_not_visible(names: Sequence[str]) -> str:
+    """:data:`SUBJECT_NOT_VISIBLE`, naming the agents and flows its owner cannot see."""
+    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(names)}." if names else SUBJECT_NOT_VISIBLE
+
+
+async def hidden_subjects(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    agent_ids: Iterable[uuid.UUID] = (),
+    flow_ids: Iterable[uuid.UUID] = (),
+    group_ids: list[str] | None = None,
+) -> list[str]:
+    """The names of the agents and flows among these that are outside
+    *user_id*'s three tiers, agents first, each in name order; empty when all
+    are in them.
+
+    No admin bypass: evaluating an agent acts with what it carries, which its
+    owner lends by sharing it, so an administrator evaluates the ones shared
+    with them like anyone else uses them. *group_ids*, when the caller has
+    them, saves reading them again.
+    """
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    names: list[str] = []
+    for model, label, ids in ((Agent, "agent", set(agent_ids)), (Flow, "flow", set(flow_ids))):
+        if not ids:
+            continue
+        if group_ids is None:
+            group_ids = await get_user_group_ids(db, user_id)
+        visible = set(
+            (
+                await db.execute(
+                    select(model.id).where(model.id.in_(ids), user_visible_filter(model, user_id, group_ids))
+                )
+            ).scalars().all()
+        )
+        hidden_ids = ids - visible
+        if not hidden_ids:
+            continue
+        rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
+        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
+    return names
+
+
+async def owner_refusal(db: AsyncSession, evaluation: Evaluation, *, run: EvaluationRun | None = None) -> str | None:
     """Why *evaluation*'s owner may not run it now, or ``None``.
 
     Its runs act as its owner, whoever starts them (a schedule, an approval,
-    another admin's trigger): evaluations are an administrators' tool, so an
-    owner demoted or deactivated since stops them - at launch, when a run
-    starts or resumes, and when a callback resumes an episode. An ownerless
-    evaluation (Platform Health's, behind its own consent gate) has no owner
-    to check.
+    another admin's trigger, a replay): an owner demoted or deactivated since,
+    or one who no longer sees what it runs, stops them. At launch every agent
+    and flow it links is checked; when a *run* starts or resumes (a callback
+    included), that run's own agent or flow, so unsharing one subject stops
+    its runs and leaves the others' running. An ownerless evaluation
+    (Platform Health's, behind its own consent gate) has no owner to check.
     """
     owner_id = getattr(evaluation, "user_id", None)
     if owner_id is None:
@@ -152,7 +208,39 @@ async def owner_refusal(db: AsyncSession, evaluation: Evaluation) -> str | None:
     owner = (await db.execute(select(User.role, User.is_active).where(User.id == owner_id))).one_or_none()
     if owner is None or owner.role != "admin" or not owner.is_active:
         return OWNER_CANNOT_RUN
-    return None
+    if run is not None:
+        agent_ids = [run.agent_id] if run.agent_id is not None else []
+        flow_ids = [run.flow_id] if run.flow_id is not None else []
+    else:
+        links = (
+            await db.execute(
+                select(EvaluationAgent.agent_id, EvaluationAgent.flow_id).where(
+                    EvaluationAgent.evaluation_id == evaluation.id
+                )
+            )
+        ).all()
+        agent_ids = [link.agent_id for link in links if link.agent_id is not None]
+        flow_ids = [link.flow_id for link in links if link.flow_id is not None]
+    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    return subject_not_visible(names) if names else None
+
+
+async def check_runs_subjects_visible(db: AsyncSession, evaluation: Evaluation, runs: Iterable[Any]) -> None:
+    """Refuse (409) a launch that copies *runs* (a replay, a re-run from runs)
+    when the evaluation's owner cannot see one of their agents or flows: a
+    past run may name a subject the evaluation no longer links."""
+    owner_id = getattr(evaluation, "user_id", None)
+    if owner_id is None:
+        return
+    runs = list(runs)
+    names = await hidden_subjects(
+        db,
+        owner_id,
+        agent_ids={r.agent_id for r in runs if getattr(r, "agent_id", None) is not None},
+        flow_ids={r.flow_id for r in runs if getattr(r, "flow_id", None) is not None},
+    )
+    if names:
+        raise LaunchRefusedError(subject_not_visible(names), status_code=409)
 
 
 async def check_owner_may_run(db: AsyncSession, evaluation: Evaluation) -> None:
@@ -415,7 +503,6 @@ async def add_launch_runs(
     external subject (#2508) gets one run per model of ``plan.external_models``;
     a placebo launch with one is refused too.
     """
-    from app.models.flow import Flow
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning
 

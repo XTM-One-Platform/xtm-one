@@ -60,6 +60,7 @@ import { formatTimeAgo } from "@/lib/relative-time";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { bodyOf, DIRECTION_LABELS, directionOf, stateOf, SYNC_SECTION_LABELS, SyncEditDialog, type SyncState } from "./OrganizationSyncEditDialog";
+import { displayTimeZone } from "@/lib/display-time-zone";
 
 /** The kinds of source only this table names. @i18n-keys */
 const SYNC_KIND_NAMES = {
@@ -236,7 +237,7 @@ export function OrganizationSourcesSyncs({
   const reportFailure = (title: string) => (error: unknown) =>
     toast({ title, description: error instanceof Error ? error.message : undefined, variant: "error" });
 
-  const exactTime = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+  const exactTime = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone() }).format(new Date(iso));
 
   const nameOf = (row: Row): string => {
     if (row.sync?.section === "all") return t_i18n("Every section sync");
@@ -890,7 +891,7 @@ function SyncHistoryPanel({ sync, name, onClose }: { sync: OrganizationSync | nu
   const { t_i18n, locale } = useFormatter();
   const { data, isLoading, isError, refetch } = useOrganizationSyncHistory(sync?.id ?? null);
   const entries = Array.isArray(data) ? data : [];
-  const when = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+  const when = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone() }).format(new Date(iso));
   return (
     <SlideOver open={sync !== null} onClose={onClose} label={t_i18n("History of {name}", { name })} width="w-[480px]">
       <div className="flex items-center justify-between gap-3 border-b border-elevation-subtle px-5 py-4">

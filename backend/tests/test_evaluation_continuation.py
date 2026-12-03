@@ -630,12 +630,16 @@ def test_the_run_dispatch_reads_its_row_under_a_lock():
 # ── The verdict a resumed callback stores, on PostgreSQL ──
 
 
-async def _resume_on_postgres(monkeypatch, judge, *, existing=None, before_resume=None, metric_keys=None):
+async def _resume_on_postgres(
+    monkeypatch, judge, *, existing=None, first_turn=None, before_resume=None, metric_keys=None
+):
     """A resumed answer stored and scored for one entry of a real run, judged by *judge*.
 
     The dataset has instructions, and the run was scored on a snapshot of the entry whose
     expected answer the live entry no longer has. *existing* are the fields of the result
     the first turn stored, against that snapshot, or ``None`` when there is none yet.
+    *first_turn* is the execution record a first turn that parked the entry kept on its
+    episode.
     ``before_resume(session)`` runs just before the resume. The stored result's metric
     keys are added to *metric_keys*. Returns the stored result. Skips if PostgreSQL is
     unavailable.
@@ -686,7 +690,12 @@ async def _resume_on_postgres(monkeypatch, judge, *, existing=None, before_resum
             )
             s.add(episode_row)
             await s.commit()
-            episode = SimpleNamespace(id=episode_row.id, run_id=run.id, entry_id=entry.id, first_turn_details=None)
+            episode = SimpleNamespace(
+                id=episode_row.id,
+                run_id=run.id,
+                entry_id=entry.id,
+                first_turn_details={"execution_details": first_turn} if first_turn is not None else None,
+            )
 
         if before_resume is not None:
             async with db.sessions() as s:
@@ -803,6 +812,51 @@ async def test_a_row_created_with_no_verdict_is_kept_out_of_the_headline(monkeyp
     stored = await _resume_on_postgres(monkeypatch, _unreachable_judge)
 
     assert (stored.score, stored.is_judge_failure) == (0.0, True)
+
+
+def _chain(*causes):
+    """A chain ledger whose model calls failed with *causes* (``None``: a success)."""
+    calls = []
+    for cause in causes:
+        call = {"kind": "model", "name": "extract", "duration_ms": 1.0, "outcome": "error" if cause else "success"}
+        calls.append({**call, "failure_cause": cause} if cause else call)
+    return {"calls": calls}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parked", [True, False], ids=["parked_first_turn", "stored_first_turn"])
+async def test_a_callback_answer_made_under_refused_model_calls_is_scored_for_info_only(monkeypatch, parked):
+    """The first turn's chain had model calls the platform refused: the resumed answer is
+    a platform error, out of every headline, judged and scored for information only, as a
+    fresh answer would be. The fresh pass's classification runs after the entry parked."""
+    from app.services.evaluation.framing import ANOMALY_KIND_PLATFORM_ERROR, REFUSED_CALLS_KEY
+    from app.services.run_ledger import CHAIN_KEY
+
+    record = {"traces": [], CHAIN_KEY: _chain(None, "provider_auth_rejected", "provider_auth_rejected")}
+    if parked:
+        stored = await _resume_on_postgres(monkeypatch, _verdict(), first_turn=record)
+    else:
+        stored = await _resume_on_postgres(monkeypatch, _verdict(), existing={"execution_details": record})
+
+    assert stored.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
+    assert stored.execution_details[REFUSED_CALLS_KEY] == {"causes": {"provider_auth_rejected": 2}, "model_calls": 3}
+    assert (stored.score, stored.is_judge_failure) == (70.0, False)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_callback_answer_with_no_refused_call_is_counted(monkeypatch):
+    """A failure the model's own request shaped is no refusal: the answer counts."""
+    from app.services.evaluation.framing import REFUSED_CALLS_KEY
+    from app.services.run_ledger import CHAIN_KEY
+
+    record = {"traces": [], CHAIN_KEY: _chain(None, "context_overflow")}
+    stored = await _resume_on_postgres(monkeypatch, _verdict(), first_turn=record)
+
+    assert stored.execution_anomaly_kind is None
+    assert REFUSED_CALLS_KEY not in stored.execution_details
+    assert (stored.score, stored.is_judge_failure) == (70.0, False)
 
 
 def _judge_steps(result):

@@ -47,8 +47,9 @@ async def _world():
         db.sessions() as s,
     ):
         admin = User(email="a@x.io", full_name="Admin", hashed_password="x", role="admin")
-        agent = Agent(name="Analyst", slug=f"a-{uuid.uuid4().hex[:6]}")
-        flows = [Flow(name="Triage flow"), Flow(name="Other flow")]
+        # Company-managed: an evaluation runs only what its owner may see.
+        agent = Agent(name="Analyst", slug=f"a-{uuid.uuid4().hex[:6]}", is_company_managed=True)
+        flows = [Flow(name="Triage flow", is_company_managed=True), Flow(name="Other flow", is_company_managed=True)]
         evaluation = Evaluation(name="Concierge", family="PROSE", concierge_built=True)
         s.add_all([admin, agent, *flows, evaluation])
         await s.flush()

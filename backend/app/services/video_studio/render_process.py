@@ -104,7 +104,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1570,8 +1570,22 @@ async def hand_over(
     never waited for.
     """
     from app.services.orchestration_reconciler import stop_signal
+    from app.services.video_studio import render_segments
 
     kept = compositor.frames_kept(workdir)
+    if not given_back:
+        # Another worker resumes it from the store alone: the segments its process closed but left on this disk are
+        # stored first, and the frames said kept are those the store holds (#3452: 28,640 said, 27,440 found).
+        try:
+            stored = await render_segments.keep_unstored(render_id, Path(workdir))
+            if stored is not None:
+                kept = min(kept, stored)
+        except Exception as exc:  # best effort: the hand-over goes on, the next worker says what it found
+            logger.warning(
+                "Video render %s: its segments not checked in the store at its hand-over: %s",
+                render_id,
+                format_exception_message(exc),
+            )
     if given_back:
         said = (
             f"Gave its slot back at {ended.progress}% to a whole render a stopped worker left (the render lane lent it "
@@ -1933,9 +1947,62 @@ async def record_relaunch(
         return None
 
 
-async def record_resumed_from(render_id: str, frame: int) -> bool:
+#: The progress band a whole render's drawing reports in (``render.frame_progress``: 12 + 76 % of its frames).
+DRAWING_PROGRESS_FIRST, DRAWING_PROGRESS_SPAN = 12, 76
+
+
+def frames_reached(relaunches: list[dict], total: int) -> int | None:
+    """About how far the drawing of a whole render of *total* frames had gone when its newest relaunch took it over,
+    read from the percent that relaunch recorded (``progress``): ``None`` when the percent says nothing of it.
+
+    A percent no higher than an earlier relaunch's is the floor a relaunched render reports
+    (``render.resumed_progress``), never where its drawing stood, so it says nothing. The percent is whole, so the
+    frames reached are a floor within 1 % of *total*.
+    """
+    if total <= 0 or not relaunches:
+        return None
+    try:
+        progress = int(relaunches[-1].get("progress") or 0)
+        floor = max((int(entry.get("progress") or 0) for entry in relaunches[:-1]), default=0)
+    except (TypeError, ValueError):
+        return None
+    if progress <= floor or progress <= DRAWING_PROGRESS_FIRST:
+        return None
+    share = min(1.0, (progress - DRAWING_PROGRESS_FIRST) / DRAWING_PROGRESS_SPAN)
+    return min(total, int(share * total))
+
+
+def relaunch_totals(rows: Iterable[object]) -> dict[tuple[str, str], tuple[int, int]]:
+    """The relaunches of whole renders whose lost frames were measured (:func:`record_resumed_from`), summed per
+    (``from_start``, ``version``): how many and the frames they drew again. *rows* are ``VideoRender.relaunches``
+    values; an entry without ``frames_lost`` (no total known) is not counted. Read by ``/metrics`` (#3452)."""
+    totals: dict[tuple[str, str], tuple[int, int]] = {}
+    for relaunches in rows:
+        if not isinstance(relaunches, list):
+            continue
+        for entry in relaunches:
+            if not isinstance(entry, dict) or entry.get("frames_lost") is None:
+                continue
+            try:
+                lost = max(0, int(entry["frames_lost"]))
+                from_start = (
+                    int(entry.get("frames_resumed_from") or 0) == 0 and int(entry.get("frames_reached") or 0) > 0
+                )
+            except (TypeError, ValueError):
+                continue
+            key = ("true" if from_start else "false", str(entry.get("version") or "unknown")[:32])
+            count, frames = totals.get(key, (0, 0))
+            totals[key] = (count + 1, frames + lost)
+    return totals
+
+
+async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps: float = 0.0) -> bool:
     """Say on the render's newest relaunch the frame its drawing resumed from: the frames kept from the
-    attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written."""
+    attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written.
+
+    With the render's *total* frames, also the frames its drawing had reached (:func:`frames_reached`) and those the
+    relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*). The row is the record ``/metrics`` reads
+    (:func:`relaunch_totals`): this runs in the render's own child process, whose counters no scrape reads (#3452)."""
     try:
         row = await jobs.load("render", render_id)
         relaunches = [dict(entry) for entry in getattr(row, "relaunches", None) or [] if isinstance(entry, dict)]
@@ -1943,7 +2010,23 @@ async def record_resumed_from(render_id: str, frame: int) -> bool:
             return False
         if relaunches[-1].get("frames_resumed_from") is not None:
             return False
-        relaunches[-1]["frames_resumed_from"] = max(0, int(frame))
+        frame = max(0, int(frame))
+        relaunches[-1]["frames_resumed_from"] = frame
+        reached = frames_reached(relaunches, int(total or 0))
+        if reached is not None:
+            lost = max(0, reached - frame)
+            relaunches[-1]["frames_reached"] = reached
+            relaunches[-1]["frames_lost"] = lost
+            if fps > 0:
+                relaunches[-1]["video_seconds_lost"] = round(lost / fps, 1)
+            if lost:
+                logger.warning(
+                    "Video render %s: its relaunch resumed from frame %d, about %d frames drawn again",
+                    render_id,
+                    frame,
+                    lost,
+                    extra={"render_id": render_id, "frames_resumed_from": frame, "frames_lost": lost},
+                )
         if (took := _seconds_since(relaunches[-1].get("at"))) is not None:
             # How long the relaunch took to draw again: what a rollout faster than this costs the render.
             relaunches[-1]["drawing_after_seconds"] = took
@@ -2002,6 +2085,12 @@ def relaunch_line(relaunches: list | None) -> str:
         resumed_from = entry.get("frames_resumed_from")
         if resumed_from is not None:
             text += f", resumed from frame {int(resumed_from):,}"
+            lost = entry.get("frames_lost")
+            if isinstance(lost, int) and not isinstance(lost, bool) and lost > 0:
+                # What the relaunch drew again: the frames its drawing had reached past the ones kept (#3452).
+                text += f" ({lost:,} frame{'' if lost == 1 else 's'} drawn again"
+                seconds = entry.get("video_seconds_lost")
+                text += f", {seconds:g} s of video)" if isinstance(seconds, int | float) and seconds > 0 else ")"
             took = entry.get("drawing_after_seconds")
             if isinstance(took, int) and not isinstance(took, bool):
                 text += f" {took:,} s after its relaunch"

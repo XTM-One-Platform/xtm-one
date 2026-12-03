@@ -17,6 +17,7 @@ import { IntlProvider, useIntl } from "react-intl";
 import { getToken } from "@/lib/api";
 import { useMeAboveRoutes } from "@/hooks/api/useAuthApi";
 import { usePlatformConfig } from "@/hooks/usePlatformConfig";
+import { displayTimeZone, setDisplayTimeZone } from "@/lib/display-time-zone";
 import {
   DEFAULT_LANG,
   resolveLocale,
@@ -54,16 +55,20 @@ export function languageLabel(value: string | null | undefined): string | null {
  * cached `/auth/me` user (when authenticated). Pre-auth surfaces (login)
  * resolve platform language -> browser detection only.
  */
-function useResolvedLocale(): PlatformLang {
+function useResolvedLocale(): { locale: PlatformLang; timeZone: string } {
   const platformConfig = usePlatformConfig();
   // Errors are non-fatal here — the provider must never take down the login
   // page, so locale resolution just degrades to platform/browser detection.
   const { data: user } = useMeAboveRoutes(!!getToken());
-  return resolveLocale(user?.language, platformConfig?.platform_language);
+  // Every time on the platform reads in the profile's zone (else the
+  // browser's): recorded before the tree renders, so `lib/utils` formatters
+  // and react-intl agree from the first paint (`lib/display-time-zone.ts`).
+  setDisplayTimeZone(user?.timezone);
+  return { locale: resolveLocale(user?.language, platformConfig?.platform_language), timeZone: displayTimeZone() };
 }
 
 export function AppIntlProvider({ children }: { children: ReactNode }) {
-  const locale = useResolvedLocale();
+  const { locale, timeZone } = useResolvedLocale();
   const messages = MESSAGES[locale] ?? MESSAGES[DEFAULT_LANG];
 
   // Keep <html lang> in sync for accessibility / font selection.
@@ -79,6 +84,7 @@ export function AppIntlProvider({ children }: { children: ReactNode }) {
   return (
     <IntlProvider
       locale={locale}
+      timeZone={timeZone}
       messages={messages}
       defaultLocale={DEFAULT_LANG}
       onError={(err) => {

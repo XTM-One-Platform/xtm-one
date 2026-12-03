@@ -11,11 +11,16 @@
  * `ctem_case_update` frame a sync step raises re-reads the case, so the chip
  * moves live.
  */
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Chip, Icon } from "@filigran/design-system";
+import { Chip, Icon, Spinner } from "@filigran/design-system";
+import { Button } from "@/components/ui/button";
+import { DashboardNotice } from "@/components/ui/dashboard-notice";
+import { Input } from "@/components/ui/input";
+import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useTriggerTabIndex } from "@/components/ui/row-target-context";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
-import type { CtemCaseTicket, CtemTicketSyncState, CtemTicketingTarget } from "@/hooks/api/useCtemCasesApi";
+import { useRelinkCtemCaseTicket, type CtemCaseTicket, type CtemTicketSyncState, type CtemTicketingTarget } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -51,7 +56,7 @@ const FIX_LABELS = {
   map_jira_status: "Map a Jira status to this case status in the ticketing sync settings.",
   choose_servicenow_table: "Choose a supported ServiceNow table in the ticketing settings.",
   check_servicenow_credentials: "Check the ServiceNow credentials.",
-  relink_case: "Relink the case to an existing ServiceNow record.",
+  relink_case: "The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
   fix_ticketing_project: "Fix the ticketing project in the settings: it does not exist or cannot be read.",
   grant_jira_create_permission: "Grant the Jira integration's account the permission to create issues in the ticketing project.",
 } as const;
@@ -73,13 +78,147 @@ const SYNC_TONE: Record<CtemTicketSyncState, "high" | "medium" | "low" | "info">
   error: "high",
 };
 
-/** The ticket the sync manages on a case (the newest one with a sync record), else its newest reference. */
+/**
+ * The ticket the sync manages on a case (the newest one with a sync record), else its newest reference.
+ * A ticket a relink or a recreate retired (#3174) is history: never the case's ticket.
+ */
 export function caseTicket(tickets: readonly CtemCaseTicket[] | null | undefined): CtemCaseTicket | null {
-  if (!tickets?.length) return null;
-  for (let i = tickets.length - 1; i >= 0; i -= 1) {
-    if (tickets[i].sync) return tickets[i];
+  const live = (tickets ?? []).filter((t) => !t.sync?.retired_at);
+  if (!live.length) return null;
+  for (let i = live.length - 1; i >= 0; i -= 1) {
+    if (live[i].sync) return live[i];
   }
-  return tickets[tickets.length - 1];
+  return live[live.length - 1];
+}
+
+/** Whether the case's ticket is gone from its system and can be relinked or recreated (#3174). */
+function needsRelink(ticket: CtemCaseTicket | null): boolean {
+  return Boolean(ticket?.sync && !ticket.sync.pending_create && ticket.sync.fix_code === "relink_case");
+}
+
+/**
+ * Why a relink or a recreate changed nothing, by the stable code the endpoint answers
+ * (backend ctem_ticketing.RELINK_REFUSALS): the reader's language, never the backend's
+ * English note (UX round 1 on #3180, B1). @i18n-keys
+ */
+const RELINK_REFUSAL_LABELS = {
+  key_unreadable: "This key could not be read in the ticketing system. Check the key and try again.",
+  already_linked: "The case is already linked to this ticket.",
+  no_ticket_to_replace: "The case has no ticket to replace: open its ticket through Mobilize.",
+  case_not_open: "Only an open case gets a new ticket: link an existing one.",
+  not_connected: "No ticketing is connected: connect one in the settings.",
+} as const;
+
+/** The localized reason of a refused relink: its code, else a generic sentence (never the raw message). */
+export function relinkRefusal(error: unknown, t_i18n: Translate): string {
+  const detail = (error as { detail?: unknown } | null)?.detail;
+  const code = detail && typeof detail === "object" ? (detail as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && code in RELINK_REFUSAL_LABELS) {
+    return t_i18n(RELINK_REFUSAL_LABELS[code as keyof typeof RELINK_REFUSAL_LABELS]);
+  }
+  return t_i18n("The ticket could not be relinked. Try again.");
+}
+
+const RELINK_KEY_FIELD = "ctem-case-ticket-relink-key";
+
+/**
+ * Relink or recreate a case's ticket that no longer exists (#3174), as its own notice in
+ * the page body (never inside the header metadata row, UX round 1 on #3180, B4): why, in
+ * one visible sentence, a labelled key field with "Relink", and "Create a new ticket"
+ * (an open case only). The backend keeps the old ticket in the case history and answers
+ * a reason code when nothing changed, drawn as the field's error.
+ */
+export function CaseTicketRelinkNotice({
+  tickets,
+  caseId,
+  caseOpen,
+}: {
+  tickets: readonly CtemCaseTicket[] | null | undefined;
+  caseId: string;
+  /** Only an open case gets a new ticket; a closed one can still link an existing ticket. */
+  caseOpen: boolean;
+}) {
+  const { t_i18n } = useFormatter();
+  const relink = useRelinkCtemCaseTicket(caseId);
+  const [key, setKey] = useState("");
+  const [asked, setAsked] = useState<"relink" | "recreate" | null>(null);
+  const ticket = caseTicket(tickets);
+  if (!needsRelink(ticket)) return null;
+  const busy = relink.isPending;
+  const error = relink.error ? relinkRefusal(relink.error, t_i18n) : undefined;
+  const run = (mode: "relink" | "recreate") => {
+    setAsked(mode);
+    relink.mutate(mode === "relink" ? { key: key.trim() } : {});
+  };
+  // The busy button keeps its width: the spinner is drawn over the label, which stays
+  // in the accessible name (UX round 2 on #3180, A1).
+  const label = (text: string, spinning: boolean) => (
+    <span className="grid place-items-center">
+      <span className={cn("col-start-1 row-start-1", spinning && "opacity-0")}>{text}</span>
+      {spinning && (
+        <span className="col-start-1 row-start-1 inline-flex">
+          <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />
+        </span>
+      )}
+    </span>
+  );
+  const recreate = (
+    <Button
+      variant="secondary"
+      disabled={busy || !caseOpen}
+      aria-busy={busy && asked === "recreate" ? true : undefined}
+      onClick={() => run("recreate")}
+      data-testid="ctem-case-ticket-recreate"
+    >
+      {label(t_i18n("Create a new ticket"), busy && asked === "recreate")}
+    </Button>
+  );
+  return (
+    <div data-testid="ctem-case-ticket-relink">
+      <DashboardNotice
+        variant="warning"
+        title={t_i18n("The case's ticket no longer exists")}
+        footer={
+          <SettingsField id={RELINK_KEY_FIELD} label={t_i18n("Existing ticket key")} error={error}>
+            {/* One row: the field and its buttons share the input box's centre line (UX round 2 on #3180, B2). */}
+            <div className="flex flex-wrap items-center gap-2" data-testid="ctem-case-ticket-relink-row">
+              <Input
+                id={RELINK_KEY_FIELD}
+                className="w-64"
+                aria-labelledby={settingsFieldLabelId(RELINK_KEY_FIELD)}
+                aria-describedby={error ? settingsFieldHintId(RELINK_KEY_FIELD) : undefined}
+                aria-invalid={error ? true : undefined}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                disabled={busy}
+                data-testid="ctem-case-ticket-relink-key"
+              />
+              <Button
+                variant="secondary"
+                disabled={busy || !key.trim()}
+                aria-busy={busy && asked === "relink" ? true : undefined}
+                onClick={() => run("relink")}
+                data-testid="ctem-case-ticket-relink-submit"
+              >
+                {label(t_i18n("Relink"), busy && asked === "relink")}
+              </Button>
+              {caseOpen ? (
+                recreate
+              ) : (
+                <Tip content={t_i18n(RELINK_REFUSAL_LABELS.case_not_open)}>
+                  <span tabIndex={0} className={cn("inline-flex", TIP_WRAP_FOCUS_RING)} data-testid="ctem-case-ticket-recreate-why">
+                    {recreate}
+                  </span>
+                </Tip>
+              )}
+            </div>
+          </SettingsField>
+        }
+      >
+        {t_i18n(FIX_LABELS.relink_case)}
+      </DashboardNotice>
+    </div>
+  );
 }
 
 /** The state a ticket shows: its sync record, "linked" for a reference the sync does not manage. */

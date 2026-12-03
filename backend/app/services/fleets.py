@@ -36,13 +36,14 @@ phase 4, the agent_builder tools refuse the same things with the same words.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,12 +74,26 @@ class FleetActionRefusedError(Exception):
 # ── Slugs ────────────────────────────────────────────────────────────────────
 
 
+_FLEET_SLUG_LOCK_SQL = text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))")
+
+
+def _fleet_slug_lock_key(user_id: uuid.UUID | None) -> int:
+    """The single-key advisory lock of one owner's fleet slugs (signed int8)."""
+    digest = hashlib.blake2b(f"fleet-slug:{user_id}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
+
+
 async def unique_fleet_slug(db: AsyncSession, user_id: uuid.UUID | None, base: str) -> str:
     """A slug free for this owner among their fleets, suffixed if taken.
 
-    Advisory like the workspace one: ``uq_fleets_slug_per_user`` is the
-    authority and :func:`create_fleet` retries once on a race.
+    ``uq_fleets_slug_per_user`` is the authority. On PostgreSQL the pick holds
+    a transaction-scoped advisory lock on the owner's slugs until the caller
+    commits, so two requests that give one owner a fleet each (a create, a
+    fork, two transfers) never pick the same free slug; :func:`create_fleet`
+    still retries once.
     """
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(_FLEET_SLUG_LOCK_SQL, {"lock_key": _fleet_slug_lock_key(user_id)})
     base = slugify(base)
     if base == "workspace":
         base = "fleet"
@@ -1002,16 +1017,44 @@ def fleet_past_due_trigger() -> dict[str, object]:
 
 
 def fleet_past_due_prompt(fleet: Fleet) -> str:
+    """The seeded "Overdue work items" listener's prompt (#1662).
+
+    The item's text is a snapshot: the listener re-reads the objects it names
+    before restating them and flags a value that moved as outdated (#3483),
+    never copying the live value into the member-visible note: the listener
+    reads as its run-as user, whose rights the item's audience may not have.
+    The re-read comes before every branch, a waiting decision included: an
+    item whose CTEM case is terminal, or no longer lists it among its pending
+    decisions, is stale and goes to cleanup, never restated as pending (#3561).
+    """
     return (
         f"A work item of the fleet '{fleet.name}' (fleet_id {fleet.id}) crossed its due date: the trigger "
         "below names it (work_item_id, owner_agent_id, due_at, overdue_seconds). Read it with get_work_item. "
-        "When it is done or cancelled meanwhile, or its due date moved ahead, stop there. Otherwise make it "
+        "When it is done or cancelled meanwhile, or its due date moved ahead, stop there. Its description is "
+        "a snapshot taken when it was filed: first, before any other branch (a waiting decision included) and "
+        "before restating or summarising what it asks (in a note, "
+        "your summary or a message), re-read with their own tools the objects it references (a CTEM case, a "
+        "linked decision, a pull request), every one of them, the objects a linked decision names included "
+        "(a CTEM case with get_ctem_case), "
+        "and never repeat a value from its text (a version, a target, an owner, a state) without that read. "
+        "When the CTEM case it references is in a terminal state (resolved, accepted_risk, closed) or no "
+        "longer lists the item among its pending decisions, the item itself is stale: say in your note and "
+        "your summary that it is stale because its case is closed, without copying any live value, never "
+        "list the options of its gate and never tell its recipient to decide or answer; follow the skill "
+        "'Fleet health advisory' for a past_due finding so its owner cancels it (cleanup), and stop there "
+        "for that item. "
+        "When a value it states differs from the live object, say in your note that the item's text is outdated "
+        "and name the object its owner must re-read, without copying the live value into any note, summary "
+        "or message (its audience may not be allowed to read that object); annotate it with that note, "
+        "never rewrite its description. Otherwise make it "
         "move once: a member owns it and it waits for nothing, add a note naming the overdue date and the "
         "next step so its owner's inbox takes it; it waits on a blocker, a person or no owner, follow the "
         "skill 'Fleet health advisory' for a past_due finding (the owner decides: a new due date, a new "
         "owner or a cancellation, with one deduplicated advisory). When it waits for a person's decision "
-        "(needs_human), stop there: its card is the decision and the platform reminded its recipient, so "
-        "never file a decision item about it. Never set a due date of your own. Nothing else."
+        "(needs_human) and its case is still open, stop there: its card is the decision and the platform "
+        "reminded its recipient, so "
+        "never file a decision item about it. Never set a due date of your own. Reads are free; no other "
+        "write than the ones above."
     )
 
 

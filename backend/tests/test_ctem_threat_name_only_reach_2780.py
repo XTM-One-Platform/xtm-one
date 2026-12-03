@@ -110,11 +110,12 @@ def test_one_shared_word_sets_no_criticality_and_the_verified_hop_decides() -> N
         _profile(), _threat("Citrix Analytics", "Google Chrome 120"), primary_assets=index, today=TODAY
     )
     hops = {h["asset"]: h for h in decision.record["reconcile"]["primary_assets"]}
-    assert hops["filigran/web"]["match"] == "name" and hops["filigran/web"]["version_verified"] is False
+    # #3198: the one-word label ``analytics`` no longer reaches ``Citrix Analytics`` on a threat path.
+    assert "filigran/web" not in hops
     assert hops["WS-01"]["version_verified"] is True
     assert _primary_asset_sources(decision) == [WORKSTATIONS]
     assert decision.record["scope"]["criticality"] == "high"
-    assert decision.record["scope"]["name_only_hops"] == 1
+    assert "name_only_hops" not in decision.record["scope"]
 
 
 def test_only_name_only_hops_go_to_validation() -> None:

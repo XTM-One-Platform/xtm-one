@@ -356,6 +356,11 @@ async def describe(db, user_id: object, spec: Any) -> str:
             f" Its style is NOT applied: {target.model} takes no delivery instruction. Name a speech model that does "
             "(video_studio_capabilities lists them; preview_voiceover tries one), or drop the style."
         )
+    if not takes_speed(target):
+        extra += (
+            f" {target.model} ignores the speed it is asked: narration_speed and voiceover.speed are applied by "
+            "time-stretching each take after synthesis, pitch kept."
+        )
     chosen = spoken_voice(target, voiceover.voice)
     return f"Voice-over: {_spoken_by(target)} ({whose}), {f'voice {chosen}' if chosen else 'its default voice'}.{extra}"
 
@@ -637,7 +642,27 @@ def _request(
     pinned = pinned_language(target, language)
     if pinned:
         parts.append(f"language:{pinned}")
+    if stretch_of(target, speed) != 1.0:
+        # A take time-stretched after synthesis is another sound than the unstretched one cached before #3402.
+        parts.append("stretched")
     return _Request(wanted, speed, rendition.text, previous_text, next_text, cache_digest(*parts), rendition, pinned)
+
+
+def takes_speed(target: Any) -> bool:
+    """Whether *target*'s speech model applies the speed it is asked (``speech_takes_speed``); a provider that cannot
+    say is taken at its word as it always was (#3402)."""
+    try:
+        takes = getattr(target.provider, "speech_takes_speed", None)
+        return takes(target.model) is not False if callable(takes) else True
+    except Exception as exc:  # a provider that cannot say keeps the speed it is sent
+        logger.debug("Speech speed support not read: %s", format_exception_message(exc))
+        return True
+
+
+def stretch_of(target: Any, speed: float) -> float:
+    """The tempo a take of *target* is time-stretched by after synthesis: *speed* when its model ignores the speed it
+    is asked (``eleven_v4``, #3402), else 1 (the model applies it)."""
+    return speed if abs(speed - 1.0) > 1e-3 and not takes_speed(target) else 1.0
 
 
 def pinned_language(target: Any, language: str | None) -> str | None:
@@ -710,6 +735,7 @@ def text_digest_of(target, line: Line, voiceover: Any, lexicon: Any = None) -> s
         line.text,
         said.digest() if said else "",
         f"chain{encoder.VOICE_CHAIN_VERSION}",
+        *(("stretched",) if stretch_of(target, clamp_speed(line_speed(line, voiceover))) != 1.0 else ()),
     )
 
 
@@ -732,6 +758,10 @@ async def placed(digest: str) -> str:
     """The take a narration spoken under *digest* plays: the one its last transcript check passed, else its first.
 
     Never another voice's take: a narration the platform's default voice said failed in its own.
+
+    Only a settled answer (a transcript check that passed and placed a take) is kept for :data:`_PLACED_SECONDS`:
+    an answer read before the check settles is read again on the next call, so every worker plans the narration at
+    the length of the same take and the pre-render lint answers the same on an unchanged scene (#3390 reopened).
     """
     from app.services.video_studio import voice_check
 
@@ -741,8 +771,11 @@ async def placed(digest: str) -> str:
         return known[1]
     record = await voice_check.load_record(digest)
     passed = record is not None and record.get("status") == voice_check.PASSED and not voice_check.failed(record)
-    name = str(record.get("placed") or "") if passed else ""
-    name = name or object_name(digest)
+    settled = str(record.get("placed") or "") if passed and record is not None else ""
+    name = settled or object_name(digest)
+    if not settled:
+        _PLACED.pop(digest, None)
+        return name
     _PLACED[digest] = (now + _PLACED_SECONDS, name)
     _PLACED.move_to_end(digest)
     while len(_PLACED) > _SECONDS_KEPT:
@@ -796,6 +829,54 @@ async def spoken_seconds(digest: str) -> float | None:
     if seconds:
         _SECONDS[name] = seconds
     return seconds
+
+
+#: ``(take name, cue texts) -> where each cue is said in it``: a take never changes under its name.
+_CUE_BOUNDS: OrderedDict[tuple[str, tuple[str, ...]], tuple[tuple[float, float, float], ...] | None] = OrderedDict()
+_CUE_BOUNDS_KEPT = 512
+
+
+async def spoken_cue_bounds(digest: str, texts: Sequence[str]) -> tuple[tuple[float, float], ...] | None:
+    """Where each cue of *texts* is said in the take a narration spoken under *digest* plays
+    (``narration_cues.cue_bounds``, what the render lays the cues with); ``None`` when it was never spoken or its
+    words cannot be laid out on the cues."""
+    from app.services.video_studio import narration_cues
+
+    spans = await spoken_cue_spans(digest, texts)
+    return None if spans is None else tuple(narration_cues.spans_to_bounds(spans))
+
+
+async def spoken_cue_spans(digest: str, texts: Sequence[str]) -> tuple[tuple[float, float, float], ...] | None:
+    """``(first word, last word's end, next cue's first word)`` of each cue of *texts* in the take a narration spoken
+    under *digest* plays (``narration_cues.cue_spans``); ``None`` when it was never spoken or its words cannot be laid
+    out on the cues."""
+    from app.services.video_studio import narration_cues
+
+    name = await placed(digest)
+    key = (name, tuple(texts))
+    if key in _CUE_BOUNDS:
+        _CUE_BOUNDS.move_to_end(key)
+        return _CUE_BOUNDS[key]
+    workdir = tempfile.mkdtemp(prefix="xtm-voice-cues-")
+    try:
+        path = os.path.join(workdir, "voice.wav")
+        if not await fetch(name, path):
+            return None
+        found = await asyncio.to_thread(narration_cues.cue_spans, path, list(texts))
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    bounds = tuple(found) if found is not None else None
+    _CUE_BOUNDS[key] = bounds
+    while len(_CUE_BOUNDS) > _CUE_BOUNDS_KEPT:
+        _CUE_BOUNDS.popitem(last=False)
+    return bounds
+
+
+async def spoken_cue_lengths(digest: str, texts: Sequence[str]) -> tuple[float, ...] | None:
+    """How long each cue of *texts* holds in the take a narration spoken under *digest* plays
+    (``narration_cues.measured_lengths``: from its first word to the next cue's, the last to its last word)."""
+    bounds = await spoken_cue_bounds(digest, texts)
+    return None if bounds is None else tuple(max(0.0, b - a) for a, b in bounds)
 
 
 async def fetch(name: str, out_path: str) -> bool:
@@ -879,6 +960,8 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
     rendition = asked.rendition
     rules = tuple(rendition.rules) if rendition is not None else ()
     lexicons = (await provider_lexicon(target, rules),) if rules else ()
+    # A model that ignores the speed it is asked is sent none and its take is time-stretched instead (#3402).
+    stretch = stretch_of(target, asked.speed)
     try:
         result = await target.provider.synthesize_speech(
             SpeechRequest(
@@ -886,7 +969,7 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
                 text=asked.text,
                 voice=asked.voice,
                 style=delivery(style),
-                speed=asked.speed,
+                speed=asked.speed if stretch == 1.0 else 1.0,
                 previous_text=asked.previous_text,
                 next_text=asked.next_text,
                 audio_format="wav",
@@ -904,7 +987,10 @@ async def _say(target, asked: _Request, style: str | None, out_path: str) -> Any
         raw.write(result.audio)
         raw_path = raw.name
     try:
-        await encoder.condition_voice(raw_path, out_path)
+        if stretch == 1.0:
+            await encoder.condition_voice(raw_path, out_path)
+        else:
+            await encoder.condition_voice(raw_path, out_path, tempo=stretch)
     finally:
         os.unlink(raw_path)
     return result

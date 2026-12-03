@@ -398,6 +398,14 @@ def test_e2e_runs_an_area_for_its_specs_and_its_ui(graph):
     assert e2e_projects(["frontend/src/pages/evaluations/List.tsx"], graph)["evaluation"]
 
 
+def test_e2e_runs_video_studio_for_its_specs_and_its_ui_only(graph):
+    spec = "frontend/tests_e2e/video-studio/video-studio-player-sync.spec.ts"
+    assert e2e_projects([spec], graph)["video-studio"]
+    assert e2e_projects(["frontend/tests_e2e/video-studio/fixtures/take.webm"], graph)["video-studio"]
+    assert e2e_projects(["frontend/src/components/video-studio/editor/PreviewStage.tsx"], graph)["video-studio"]
+    assert not e2e_projects(["frontend/src/pages/evaluations/List.tsx"], graph)["video-studio"]
+
+
 # The real tree, read once: what CI's select job reads.
 
 _PERSONA = "backend/app/agents/seed_data/agent_persona/aev-detection-rules-generator.md"

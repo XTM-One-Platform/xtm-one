@@ -417,6 +417,29 @@ async def test_an_admin_reads_the_live_counts(client: httpx.AsyncClient) -> None
     assert routes["vulnerability"]["default"] == 7 and routes["intrusion_set"]["default"] == 30
     assert routes["aikido"]["default"] is None and routes["attack_surface"]["windowed"] is False
     assert body["resync_max_days"] == 365
+    # #3164: the dialog's read names the time of each of its reads.
+    timing = answer.headers["Server-Timing"]
+    assert all(f"{phase};dur=" in timing for phase in ("job", "counts", "artifacts"))
+
+
+def test_the_pinned_signals_filter_is_uncorrelated() -> None:
+    """#3164: the hand-made cases and their members are read once (``IN``), never per signal (``EXISTS``)."""
+    from sqlalchemy import func, select
+    from sqlalchemy.dialects import postgresql
+
+    from app.models.ctem_signal import CtemSignal
+
+    sql = str(
+        select(func.count())
+        .select_from(CtemSignal)
+        .where(~purge._pinned_signals())
+        .compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
+    )
+    where = sql.split("WHERE", 1)[1]
+    # The only EXISTS left is the hand-made test inside the IN subqueries, correlated to the case.
+    assert where.count("EXISTS") == 2
+    assert "ctem_signals.case_id IS NOT NULL" in where
+    assert "CAST(ctem_signals.id AS VARCHAR) IN" in where
 
 
 @pytest.mark.asyncio

@@ -43,9 +43,9 @@ Routing (`XtmOneDashboard.tsx`): in CE with platforms registered, `CtemTrialSpla
 | `GET /ctem-metrics/posture`, `/posture/history`, `/stages/*` reads | no | none (`_require_xtm_one`) | none | OK |
 | `POST /ctem-metrics/sync` (Force sync) | no | none since #9195 (was `require_ai_enabled`) | none | fixed in slice 1 |
 | `GET /ctem-metrics/briefing` | no (reads the last artifact) | license through `ee_features_enabled`, returns `ee_locked` | license, plus an AI-off status | **bug B1**: licensed with AI off answers `pending`, see section 4 |
-| `POST /ctem-metrics/briefing/refresh` | yes (starts a run) | `require_ai_enabled` + license | same | OK as a gate |
+| `POST /ctem-metrics/briefing/refresh` | yes (starts a run) | `require_ai_enabled` + license | same | OK as a gate; a paused or disabled generator answers 200 `paused` with its reason, never 502 (#3238) |
 | `GET /ctem-metrics/stages/{stage}/assessment` | no | license, returns `ee_locked` | license, plus an AI-off status | **bug B1** (same) |
-| `POST /ctem-metrics/stages/{stage}/assessment/refresh` | yes | `require_ai_enabled` + license | same | OK |
+| `POST /ctem-metrics/stages/{stage}/assessment/refresh` | yes | `require_ai_enabled` + license | same | OK; paused generator answers 200 `paused` (#3238) |
 | `GET /ctem-metrics/stage-agents` (admin), `/my-stage-agents` | no | none | none | OK |
 | `PUT /ctem-metrics/stage-agents`, `/my-stage-agents` | no (configuration) | `_require_ctem_agentic_ai` | license | OK, the UI shows the EE badge and the license dialog |
 | `GET /activity/stats` (KPI strip, digests) | no | none | none | OK |

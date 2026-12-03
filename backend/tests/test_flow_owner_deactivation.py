@@ -402,7 +402,7 @@ async def test_the_adapter_ends_a_skipped_run_cleanly(monkeypatch):
     from app.services.orchestration_adapters.flow import FlowAdapter
 
     run = SimpleNamespace(
-        id=uuid.uuid4(), status="pending", user_id=OWNER, error=None, graph={}, state={}
+        id=uuid.uuid4(), status="pending", user_id=OWNER, error=None, graph={}, state={}, trigger_context=None
     )
 
     class _One:

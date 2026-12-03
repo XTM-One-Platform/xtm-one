@@ -6,7 +6,9 @@ round-trips against an httpx MockTransport — no network, no gateway needed.
 Mirrors the style of test_xtm_auth_smoke.py (real production modules).
 """
 
+import asyncio
 import json
+import logging
 import uuid
 
 import httpx
@@ -15,7 +17,7 @@ import openai
 import pytest
 
 from app.core.xtm_auth import _normalize_url, get_jwks_payload
-from app.llm.base import ChatMessage, ModelDeclinedError
+from app.llm.base import ChatMessage, ModelDeclinedError, ModelRetirement
 from app.llm.gateway_provider import (
     FiligranGatewayProvider,
     StaticTokenAuth,
@@ -1925,6 +1927,132 @@ class TestListedDefaults:
         provider = self._counting((), listed, httpx.Response(503, json={"error": {"message": "down"}}))
         assert await provider.marked_default_model("image") is None
         assert await provider.marked_default_model("speech") is None
+        assert len(listed) == 1
+
+
+class TestModelRetirements:
+    """#3218: the listing's ``deprecated`` / ``retires_at`` / ``replacement`` (XTM-One-Platform/ai-gateway#424)."""
+
+    @pytest.mark.asyncio
+    async def test_the_models_the_listing_marks_deprecated(self):
+        provider = _listing_provider(
+            {"id": "claude-3-5-haiku", "types": ["chat"], "deprecated": True,
+             "retires_at": "2026-02-19T00:00:00Z", "replacement": "claude-haiku-5-5"},
+            {"id": "gemini-2.5-flash", "types": ["chat"], "deprecated": True},
+            {"id": "gpt-6", "types": ["chat"]},
+        )
+        assert await provider.model_retirements() == {
+            "claude-3-5-haiku": ModelRetirement("2026-02-19T00:00:00Z", "claude-haiku-5-5"),
+            "gemini-2.5-flash": ModelRetirement(None, None),
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_date_alone_or_a_bad_field_is_not_a_retirement(self):
+        provider = _listing_provider(
+            # Azure dates a model it retires in more than 90 days without deprecating it.
+            {"id": "gpt-4o", "types": ["chat"], "retires_at": "2027-06-01T00:00:00Z"},
+            {"id": "gpt-5", "types": ["chat"], "deprecated": "true"},
+            {"id": "gpt-5-mini", "types": ["chat"], "deprecated": True, "retires_at": "soon", "replacement": 3},
+        )
+        assert await provider.model_retirements() == {"gpt-5-mini": ModelRetirement(None, None)}
+
+    @pytest.mark.asyncio
+    async def test_the_date_is_handed_on_in_rfc_3339_utc(self):
+        provider = _listing_provider(
+            {"id": "a", "types": ["chat"], "deprecated": True, "retires_at": "20270115"},
+            {"id": "b", "types": ["chat"], "deprecated": True, "retires_at": "2027-01-15T02:00:00+02:00"},
+        )
+        retirements = await provider.model_retirements()
+        assert retirements["a"].retires_at == retirements["b"].retires_at == "2027-01-15T00:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_the_fields_ride_on_the_listed_model(self):
+        provider = _listing_provider(
+            {"id": "gpt-6", "types": ["chat"], "deprecated": True, "retires_at": "2027-01-15T00:00:00Z"},
+            {"id": "gpt-7", "types": ["chat"]},
+        )
+        old, new = sorted(await provider._models_with_meta())
+        assert (old.deprecated, old.retires_at, old.replacement) == (True, "2027-01-15T00:00:00Z", None)
+        assert (new.deprecated, new.retires_at, new.replacement) == (False, None, None)
+
+    @pytest.mark.asyncio
+    async def test_one_listing_serves_the_defaults_and_the_retirements(self):
+        listed: list[httpx.Request] = []
+        provider = TestListedDefaults._counting(
+            ({"id": "gpt-6", "types": ["chat"], "deprecated": True, "default_for": ["chat"]},), listed
+        )
+        assert await provider.marked_default_model("chat") == "gpt-6"
+        assert "gpt-6" in await provider.model_retirements()
+        assert len(listed) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_failed_listing_retires_nothing(self):
+        listed: list[httpx.Request] = []
+        provider = TestListedDefaults._counting((), listed, httpx.Response(503, json={"error": {"message": "down"}}))
+        assert await provider.model_retirements() == {}
+
+    @pytest.mark.asyncio
+    async def test_any_other_provider_retires_nothing(self):
+        from app.llm.base import BaseLLMProvider
+
+        assert not BaseLLMProvider.reports_retirements and FiligranGatewayProvider.reports_retirements
+
+    @pytest.mark.asyncio
+    async def test_an_out_of_range_date_drops_the_date_not_the_listing(self):
+        provider = _listing_provider(
+            {"id": "a", "types": ["chat"], "deprecated": True, "retires_at": "0001-01-01T00:00:00+01:00"},
+            {"id": "b", "types": ["chat"], "deprecated": True, "retires_at": "9999-12-31T23:00:00-05:00"},
+        )
+        assert await provider.model_retirements() == {"a": ModelRetirement(None, None), "b": ModelRetirement(None, None)}
+        assert await provider.list_models() == ["a", "b"]
+
+    @staticmethod
+    def _slow(listed: list, delay: float) -> FiligranGatewayProvider:
+        data = [{"id": "gpt-5", "object": "model", "owned_by": "openai", "types": ["chat"], "deprecated": True}]
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            listed.append(request)
+            await asyncio.sleep(delay)
+            return httpx.Response(200, json={"object": "list", "data": data})
+
+        set_llm_caller(USER_ID, EMAIL)
+        return _mock_provider(handler)
+
+    @pytest.mark.asyncio
+    async def test_a_reader_that_gives_up_leaves_the_listing_to_finish(self):
+        """A picker's own deadline never cancels the shared refresh: the next read is served from it."""
+        listed: list = []
+        provider = self._slow(listed, 0.2)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await provider.model_retirements()
+        await asyncio.sleep(0.4)
+        assert "gpt-5" in await provider.model_retirements()
+        assert len(listed) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "level", "traced"),
+        [(RuntimeError("gateway down"), logging.WARNING, False), (AttributeError("bug"), logging.ERROR, True)],
+    )
+    async def test_a_failed_listing_is_a_warning_and_a_bug_is_traced(self, caplog, error, level, traced):
+        provider = _listing_provider()
+
+        async def _fails(*_a, **_kw):
+            raise error
+
+        provider._models_with_meta = _fails
+        with caplog.at_level(logging.WARNING, logger="app.llm.gateway_provider"):
+            assert await provider.model_retirements() == {}
+        (record,) = [r for r in caplog.records if r.name == "app.llm.gateway_provider"]
+        assert record.levelno == level and bool(record.exc_info) is traced
+
+    @pytest.mark.asyncio
+    async def test_readers_of_a_first_listing_wait_for_it(self):
+        listed: list = []
+        provider = self._slow(listed, 0.05)
+        first, second = await asyncio.gather(provider.model_retirements(), provider.model_retirements())
+        assert "gpt-5" in first and "gpt-5" in second
         assert len(listed) == 1
 
 

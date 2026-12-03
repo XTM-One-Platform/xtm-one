@@ -185,6 +185,78 @@ async def test_a_downloaded_file_goes_to_the_workspace_not_to_a_conversation_fil
     assert not result.files
 
 
+def _stored_ref(name: str, data: bytes) -> FileRef:
+    ref = FileRef.from_bytes(data=data, filename=name, content_type="application/octet-stream")
+    ref.file_id = str(uuid.uuid4())
+    ref.s3_object_name = f"chat/conv/{name}"
+    return ref
+
+
+async def test_a_stored_copy_the_call_made_is_deleted_once_in_the_workspace(store, monkeypatch):
+    """#3168: the conversation file a to_workspace_path call stored is dropped; one it reused stays."""
+    from app.services.sandbox_workspace import ingest
+    from app.tools.base import note_ingest_stored
+
+    dropped: list[set[str]] = []
+
+    async def _drop(ids):
+        dropped.append(set(ids))
+        return len(ids)
+
+    monkeypatch.setattr(ingest, "drop_stored_copies", _drop)
+    conversation, user = uuid.uuid4(), uuid.uuid4()
+    composite, _ = _composite(conversation, user)
+    new = _stored_ref("log.txt", b"restricted")
+    reused = _stored_ref("old.txt", b"kept")
+    executor = CallableToolExecutor()
+
+    async def download_two(file_context=None) -> ToolResult:
+        note_ingest_stored(new.file_id)
+        file_context.add_fetched(new)
+        file_context.add_fetched(reused)
+        return ToolResult(tool_call_id="", content="two files")
+
+    executor.register("download_two", download_two)
+    composite.add_tools(
+        [
+            ToolDefinition(
+                name="download_two",
+                description="d",
+                input_schema={"type": "object", "properties": {}},
+                workspace_ingest=True,
+            )
+        ],
+        executor,
+    )
+    result = await composite.execute_tool(
+        ToolCall(id="c1", name="download_two", arguments={WORKSPACE_PATH_ARGUMENT: "in"})
+    )
+    assert not result.is_error, result.content
+    assert dropped == [{new.file_id}]
+    assert await _workspace_bytes(store, conversation, "in/log.txt") == b"restricted"
+    assert f"Also kept as conversation file {new.file_id}" not in result.content
+    assert f"Also kept as conversation file {reused.file_id}" in result.content
+    assert composite.file_context.get(new.file_id) is None
+    assert composite.file_context.get(reused.file_id) is not None
+
+
+async def test_a_refused_path_keeps_the_stored_copy(store, monkeypatch):
+    """#3168: a fallback (path refused) keeps today's behaviour: nothing is deleted."""
+    from app.services.sandbox_workspace import ingest
+
+    async def _never(_ids):
+        raise AssertionError("a refused path deletes nothing")
+
+    monkeypatch.setattr(ingest, "drop_stored_copies", _never)
+    conversation, user = uuid.uuid4(), uuid.uuid4()
+    composite, _ = _composite(conversation, user)
+    composite.add_tools(*_text_tool("x", []))
+    result = await composite.execute_tool(
+        ToolCall(id="c1", name="fetch_text", arguments={"url": "u", WORKSPACE_PATH_ARGUMENT: "../outside.txt"})
+    )
+    assert result.is_error
+
+
 async def test_read_file_content_writes_the_file_itself(store):
     from app.services.builtin_tools.media import build_generate_file_tool
 
