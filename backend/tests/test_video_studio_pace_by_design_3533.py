@@ -152,7 +152,17 @@ def test_a_skipped_step_or_a_generic_action_word_describes_nothing() -> None:
     # "open" names the action, not what the step shows.
     assert pace.described(_held_take(), [_cue(0, "We open it now.", 100.2, 100.7)], 100.0) == []
     told = pace.described(_held_take(), [_cue(0, "The catalog lists them.", 100.2, 100.7)], 100.0)
-    assert [pytest.approx(span) for span in told] == [(0.2, 0.7)]
+    # Clipped to the window step 0 is on screen (from 0.6 s).
+    assert [pytest.approx(span) for span in told] == [(0.6, 0.7)]
+
+
+def test_a_cue_talking_over_a_later_idle_hold_covers_only_its_own_step() -> None:
+    take = _held_take()
+    # Tied to the click step "Open the catalog", it keeps talking over the idle wait of step 1.
+    told = pace.described(take, [_cue(0, "The catalog lists every risk.", 100.2, 108.5)], 100.0, _planned())
+    assert [pytest.approx(span) for span in told] == [(0.6, 0.8)]
+    _all, longest, _from = pace.still_under(_planned(), take, (0.5, 9.0), told)
+    assert longest > pace.STILL_SECONDS
 
 
 @pytest.mark.parametrize("text", ["", "a b"])

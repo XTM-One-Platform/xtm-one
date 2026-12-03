@@ -313,10 +313,24 @@ def _said_words(text: str) -> set[str]:
     return {word for word in re.findall(r"[^\W_]+", text.lower()) if len(word) >= _LABEL_WORD}
 
 
-def described(take: Any, cues: Sequence[Any], start: float) -> list[tuple[float, float]]:
+def described(
+    take: Any, cues: Sequence[Any], start: float, planned: dict[str, Any] | None = None
+) -> list[tuple[float, float]]:
     """Where a narration cue describes the step it is tied to, in seconds of the scene starting at *start* (*cues*:
-    its ``PlacedCue`` list, seconds of the video): a cue with a step whose sentence says a word of that step's label.
-    Such a hold is shown on purpose while the voice describes it, never still screen (issue #3533)."""
+    its ``PlacedCue`` list, seconds of the video): a cue with a step whose sentence says a word of that step's label,
+    clipped to the window that step is on screen (``narration_cues.step_windows`` through *planned*'s time map), so a
+    cue that keeps talking over a later step never covers that step's hold. Such a hold is shown on purpose while the
+    voice describes it, never still screen (issue #3533)."""
+    from app.services.video_studio.narration_cues import step_windows
+    from app.services.video_studio.timeline import map_inverse
+
+    events = list(getattr(take, "events", None) or [])
+    points = [tuple(point) for point in (planned or {}).get("time_map") or []]
+    if len(points) >= 2:
+        windows = step_windows(events, lambda t: map_inverse(points, t), float(points[-1][0]))
+    else:
+        windows = step_windows(events, lambda t: t, float("inf"))
+    shown = {window.step: (window.start, window.end) for window in windows}
     labels = {
         int(event["step"]): _label_words(str(event.get("label") or ""))
         for event in getattr(take, "events", None) or []
@@ -327,8 +341,12 @@ def described(take: Any, cues: Sequence[Any], start: float) -> list[tuple[float,
     for cue in cues:
         step = getattr(cue, "step", None)
         words = labels.get(step) if step is not None else None
-        if words and words & _said_words(str(getattr(cue, "text", "") or "")):
-            out.append((float(cue.start) - start, float(cue.end) - start))
+        window = shown.get(step) if step is not None else None
+        if window is None or not words or not words & _said_words(str(getattr(cue, "text", "") or "")):
+            continue
+        lo, hi = max(float(cue.start) - start, window[0]), min(float(cue.end) - start, window[1])
+        if hi > lo:
+            out.append((lo, hi))
     return out
 
 
@@ -444,7 +462,7 @@ def report(
         recordings.add(sid)
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
         placed = list((cues or {}).get(sid) or ())
-        told = described(take, placed, start)
+        told = described(take, placed, start, planned)
         still, longest, since = still_under(planned, take, local, told) if span is not None else (0.0, 0.0, 0.0)
         said = [(float(cue.start) - start, float(cue.end) - start) for cue in placed]
         dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said)
