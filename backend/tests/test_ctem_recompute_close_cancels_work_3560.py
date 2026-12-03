@@ -317,6 +317,30 @@ async def test_a_retired_asset_resolve_answers_the_open_evidence_requests(work: 
     assert [(e.to_value, e.evidence) for e in answered] == [("answered", store.OBSOLETE_EVIDENCE_REQUEST)]
 
 
+async def test_the_cleanup_leaves_an_item_requeued_after_the_close(work: dict[str, Any]) -> None:
+    from app.services.work_item import REQUEUED_AT_FIELD
+
+    case = _case(state="resolved", state_since=NOW - timedelta(days=1))
+    work["bind"](case)
+    before = NOW - timedelta(days=2)
+    requeued = {REQUEUED_AT_FIELD: NOW.isoformat()}
+    for item in work["items"]:
+        item.created_at, item.payload = before, dict(requeued)
+    rows: list[tuple[str, Any, Any]] = [(i.correlation_key, dict(requeued), before) for i in work["items"]]
+    assert await store.cancel_orphaned_close_work(_HealDb(rows, [case]), now=NOW) == 0  # type: ignore[arg-type]
+    assert {i.status for i in work["items"]} == {"blocked"}
+
+
+def test_filed_at_takes_the_later_of_creation_and_requeue() -> None:
+    from app.services.work_item import REQUEUED_AT_FIELD
+
+    before = NOW - timedelta(days=2)
+    assert ctem_case_delete.filed_at(before, {REQUEUED_AT_FIELD: NOW.isoformat()}) == NOW
+    assert ctem_case_delete.filed_at(NOW, {REQUEUED_AT_FIELD: before.isoformat()}) == NOW
+    assert ctem_case_delete.filed_at(before, {REQUEUED_AT_FIELD: "not a time"}) == before
+    assert ctem_case_delete.filed_at(None, None) is None
+
+
 async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:
     db = _HealDb([("ctem:f1:state", {}, NOW)], [])
     assert await store.cancel_orphaned_close_work(db, now=NOW) == 0  # type: ignore[arg-type]

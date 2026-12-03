@@ -835,7 +835,7 @@ async def cancel_orphaned_close_work(
 
     The closes before #3337 and #3563 cancelled nothing, so a case already in a closed state
     can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
-    closed case with an open item created at or before its close (``state_since``) gets
+    closed case with an open item filed (created, or requeued) at or before its close (``state_since``) gets
     :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
     item (a run's or an active flow's) stays with it, its open evidence requests are answered.
     An item, a timer or an evidence request filed after the close is new work: it never
@@ -844,6 +844,7 @@ async def cancel_orphaned_close_work(
     """
     from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
     from app.services.work_item_ctem_case import CTEM_KEY_PREFIX, case_id_of
 
     now = now or datetime.now(UTC)
@@ -871,7 +872,8 @@ async def cancel_orphaned_close_work(
     oldest: dict[uuid.UUID, datetime] = {}
     for key, payload, created in rows:
         case_id = case_id_of(key, payload)
-        created_at = rules.as_utc(created)
+        # A requeue files the item again: an item put back after the close is new work.
+        created_at = filed_at(created, payload)
         if case_id is None or created_at is None:
             continue
         if case_id not in oldest or created_at < oldest[case_id]:

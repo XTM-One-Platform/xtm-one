@@ -5218,6 +5218,10 @@ def release_exhausted_event(item: Any, *, previous_status: str | None) -> tuple[
     return ("work_item.release_exhausted", data)
 
 
+#: Stamped in the payload of an item put back in the queue: when it was filed again (#3560).
+REQUEUED_AT_FIELD = "_requeued_at"
+
+
 async def requeue_work_item(
     work_item_id: str,
     *,
@@ -5257,6 +5261,8 @@ async def requeue_work_item(
             previous_status = item.status
             payload = dict(item.payload or {})
             payload.pop("_dispatch_attempts", None)
+            # Filed again now: a cleanup bounded by an earlier close leaves it alone (#3560).
+            payload[REQUEUED_AT_FIELD] = datetime.now(UTC).isoformat()
             item.payload = payload
             item.status = "open"
             item.claimed_by_agent_id = None

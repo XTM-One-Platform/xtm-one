@@ -239,15 +239,35 @@ async def _open_items(db: AsyncSession, case: Any) -> list[Any]:
     )
 
 
+def filed_at(created: Any, payload: Any) -> datetime | None:
+    """When a row was last filed: its creation, or the later requeue its payload stamps (#3560).
+
+    An item put back in the queue on a closed case is new work from that moment, so a
+    cleanup bounded by the close leaves it alone. ``None`` when no time is known.
+    """
+    from app.services.work_item import REQUEUED_AT_FIELD
+
+    times: list[datetime] = []
+    if isinstance(created, datetime):
+        times.append(created if created.tzinfo is not None else created.replace(tzinfo=UTC))
+    stamp = payload.get(REQUEUED_AT_FIELD) if isinstance(payload, dict) else None
+    if isinstance(stamp, str):
+        try:
+            requeued = datetime.fromisoformat(stamp)
+        except ValueError:
+            requeued = None
+        if requeued is not None:
+            times.append(requeued if requeued.tzinfo is not None else requeued.replace(tzinfo=UTC))
+    return max(times) if times else None
+
+
 def _filed_by(row: Any, filed_before: datetime | None) -> bool:
-    """Whether *row* was created at or before *filed_before* (always, with no bound or no creation time)."""
-    created = getattr(row, "created_at", None)
-    if filed_before is None or not isinstance(created, datetime):
+    """Whether *row* was filed (created or requeued) at or before *filed_before* (always, with no bound or no time)."""
+    filed = filed_at(getattr(row, "created_at", None), getattr(row, "payload", None))
+    if filed_before is None or filed is None:
         return True
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
     bound = filed_before if filed_before.tzinfo is not None else filed_before.replace(tzinfo=UTC)
-    return created <= bound
+    return filed <= bound
 
 
 async def _flow_held_ids(db: AsyncSession, items: list[Any]) -> set[str]:
