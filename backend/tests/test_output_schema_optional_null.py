@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from app.services.roi_records import structured_output_of
 from app.services.structured_output import (
     OMIT_OPTIONAL_RULE,
     build_schema_prompt,
@@ -24,7 +25,7 @@ from app.services.structured_output import (
     schema_corrective_message,
     validate_and_parse,
 )
-from app.services.sub_agent import delegated_run_summary
+from app.services.sub_agent import delegated_run_schema_errors
 
 _SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -121,13 +122,22 @@ def test_the_run_record_of_a_partial_answer_names_the_failing_fields() -> None:
     errors = ["Validation error at a: None is not of type 'string'"]
     task = SimpleNamespace(metadata_json={"partial": True, "schema_errors": errors})
 
-    summary = delegated_run_summary(task, '{"a": null}')
+    error = delegated_run_schema_errors(task)
 
-    assert summary.startswith("Off the output schema (partial answer):")
-    assert "Validation error at a: None is not of type 'string'" in summary
-    assert summary.endswith('{"a": null}')
+    assert error is not None
+    assert error.startswith("Off the output schema (partial answer):")
+    assert "Validation error at a: None is not of type 'string'" in error
 
 
-def test_the_run_record_of_a_clean_answer_is_the_answer() -> None:
-    assert delegated_run_summary(SimpleNamespace(metadata_json={}), "done") == "done"
-    assert delegated_run_summary(None, "done") == "done"
+def test_the_schema_errors_leave_the_result_parseable_for_roi() -> None:
+    """The errors go to the run's ``error``: the result stays the JSON answer ROI parses."""
+    answer = '{"a": null}'
+    task = SimpleNamespace(metadata_json={"partial": True, "schema_errors": ["Validation error at a"]})
+
+    assert delegated_run_schema_errors(task) is not None
+    assert structured_output_of(answer) == {"a": None}
+
+
+def test_the_run_record_of_a_clean_answer_has_no_error() -> None:
+    assert delegated_run_schema_errors(SimpleNamespace(metadata_json={})) is None
+    assert delegated_run_schema_errors(None) is None
