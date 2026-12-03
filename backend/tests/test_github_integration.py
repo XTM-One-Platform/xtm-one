@@ -978,6 +978,108 @@ async def test_repository_security_advisory_errors_preserve_404_and_hint_permiss
 
 
 @pytest.mark.asyncio
+async def test_report_github_private_vulnerability_posts_the_report_and_answers_the_ghsa():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return (
+            _mock_response(
+                {
+                    "ghsa_id": "GHSA-abcd-1234-efgh",
+                    "state": "triage",
+                    "severity": "high",
+                    "html_url": "https://github.com/octo/repo/security/advisories/GHSA-abcd-1234-efgh",
+                },
+                201,
+            ),
+            None,
+        )
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(
+            repo="octo/repo",
+            summary="SSRF in webhook",
+            description="Details",
+            severity="HIGH",
+            cwe_ids=["cwe-918"],
+            vulnerabilities=[{"package": {"ecosystem": "NPM", "name": "demo"}, "vulnerable_version_range": "< 1.0.0"}],
+        )
+
+    assert captured["method"] == "post"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories/reports")
+    assert captured["json"] == {
+        "summary": "SSRF in webhook",
+        "description": "Details",
+        "severity": "high",
+        "cwe_ids": ["CWE-918"],
+        "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "demo"}, "vulnerable_version_range": "< 1.0.0"}],
+    }
+    assert "GHSA: GHSA-abcd-1234-efgh" in result
+    assert "State: triage" in result
+    assert "get_github_repository_security_advisory" in result
+
+
+@pytest.mark.asyncio
+async def test_report_github_private_vulnerability_names_reporting_off():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    err = "Error: GitHub resource not found while trying to privately report a vulnerability in octo/repo."
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 404), err)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert "private vulnerability reporting is off on octo/repo" in result
+
+    forbidden = "Error: GitHub access denied while trying to privately report a vulnerability (403)"
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 403), forbidden)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert forbidden in result
+    assert "Repository security advisories: Write" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kwargs", "needle"),
+    [
+        ({"severity": "high", "cvss_vector_string": "CVSS:3.1/AV:N"}, "not both"),
+        ({"severity": "urgent"}, "invalid severity"),
+        ({"cvss_vector_string": "AV:N/AC:L"}, "CVSS vector"),
+        ({"cwe_ids": ["918"]}, "invalid CWE id"),
+        ({"vulnerabilities": [{"package": {"ecosystem": "cobol"}}]}, "ecosystem"),
+        ({"summary": " "}, "required"),
+    ],
+)
+async def test_report_github_private_vulnerability_refuses_bad_input_before_any_call(kwargs, needle):
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    args = {"repo": "octo/repo", "summary": "s", "description": "d", **kwargs}
+    request = AsyncMock()
+    with patch("app.integrations.providers.github._common.safe_request", new=request):
+        result = await fn(**args)
+    assert result.startswith("Error:")
+    assert needle in result
+    request.assert_not_called()
+
+
+def test_report_github_private_vulnerability_is_a_write_withheld_on_read_only_bindings():
+    from app.services.integration_read_only import withhold_write_tools
+    from app.services.tool_classification import classify_tool_name
+
+    assert classify_tool_name("report_github_private_vulnerability")[0] == "write"
+    ex = _executor()
+    defs = build_tools("fake-token", ex)
+    assert next(d for d in defs if d.name == "report_github_private_vulnerability").writes is True
+    kept = withhold_write_tools(defs, ex, integration_label="GitHub")
+    names = {d.name for d in kept}
+    assert "report_github_private_vulnerability" not in names
+    assert "get_github_repository_security_advisory" in names
+
+
+@pytest.mark.asyncio
 async def test_manage_github_alert_secret_scanning_payload():
     fn = _get_fn(_executor(), "manage_github_alert")
     captured: dict = {}
