@@ -113,6 +113,11 @@ DEADLINE_LOST_TO_RESTARTS = "Assignment run lost its deadline to restarts"
 #: "completed_calls": N}``. Read by the retry path and carried on its ``run.failed`` event (#3378).
 LOST_TO_RESTARTS_KEY = "lost_to_restarts"
 
+#: ``trigger_context`` key set on a delegated child run cancelled after its task had worked (#3574): its parent
+#: ended while it was running and its worker was lost. ``{"completed_calls": N}``, carried on its ``run.failed``
+#: event as ``partial`` true and ``completed_calls``, so a listener tells it from a task that never ran.
+CANCELLED_AFTER_WORK_KEY = "cancelled_after_work"
+
 #: The ``trigger_context`` keys this module writes; a retry run starts without them.
 RESUME_STATE_KEYS = (RESUMES_KEY, HANDED_BACK_KEY, RESUME_CREDIT_KEY)
 
@@ -459,6 +464,12 @@ def with_lost_to_restarts(trigger_context: dict[str, Any] | None) -> dict[str, A
 def lost_to_restarts_of(trigger_context: Any) -> dict[str, int] | None:
     """The :data:`LOST_TO_RESTARTS_KEY` record of a run, else ``None``."""
     record = trigger_context.get(LOST_TO_RESTARTS_KEY) if isinstance(trigger_context, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def cancelled_after_work_of(trigger_context: Any) -> dict[str, int] | None:
+    """The :data:`CANCELLED_AFTER_WORK_KEY` record of a run, else ``None`` (#3574)."""
+    record = trigger_context.get(CANCELLED_AFTER_WORK_KEY) if isinstance(trigger_context, dict) else None
     return record if isinstance(record, dict) else None
 
 

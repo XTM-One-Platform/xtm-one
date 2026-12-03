@@ -79,7 +79,13 @@ queued once more with a fresh budget (`requeued_after_restarts`, once per
 trigger; a work item run is dispatched again by its inbox instead). A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
-`cancelled` with it (`_cancel_child_run`). "Ended" is any terminal status
+`cancelled` with it (`_cancel_child_run`). A task a worker already ran
+(`task_had_started`: `started_at`, a resume or a hand-back) is cancelled with
+"ended while it was running and its worker was lost" and the tool calls its
+earlier attempts completed, never "before it ran" (#3574): its ledger is kept
+(flagged `partial`, no empty no-turn ledger), its row says `partial` and
+`completed_calls`, and its run's `run.failed` carries `partial` true and the
+real `completed_calls` (`trigger_context['cancelled_after_work']`). "Ended" is any terminal status
 (`parent_gone_for_task`): a `completed` parent counts too, unless a
 conversation collects the task through its parent wake. A delegated run with
 no assignment (a background task's own run, a chat handover) sweeps its

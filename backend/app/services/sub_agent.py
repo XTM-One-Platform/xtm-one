@@ -1938,7 +1938,14 @@ def cancelled_by_run_reason(run_id: str | uuid.UUID | None) -> str:
 _CHILD_RUN_LIVE_STATUSES = ("pending", "delayed", "running", "awaiting_human")
 
 
-async def _cancel_child_run(db: AsyncSession, task: SubAgentTask, *, now: datetime, error: str) -> bool:
+async def _cancel_child_run(
+    db: AsyncSession,
+    task: SubAgentTask,
+    *,
+    now: datetime,
+    error: str,
+    cancelled_after_work: dict[str, int] | None = None,
+) -> bool:
     """End the child run of a cancelled *task* as ``cancelled``, never ``failed`` (#2721).
 
     A cancel the parent, the user or an administrator chose is no failure of
@@ -1949,6 +1956,11 @@ async def _cancel_child_run(db: AsyncSession, task: SubAgentTask, *, now: dateti
     and ``cancelled: true`` once *db* commits, so a listener sees the ending
     and can tell it from a failure. Locks the run after the task (the
     worker's order). Returns whether a run was ended here.
+
+    *cancelled_after_work* (``{"completed_calls": N}``): the task had started
+    and worked before this cancel (#3574); recorded on the run's
+    ``trigger_context`` so its ``run.failed`` says ``partial`` true with the
+    real ``completed_calls``.
     """
     run_id = (task.metadata_json or {}).get("assignment_run_id")
     if not run_id:
@@ -1967,6 +1979,13 @@ async def _cancel_child_run(db: AsyncSession, task: SubAgentTask, *, now: dateti
     child_run.status = "cancelled"
     child_run.error = error
     child_run.completed_at = now
+    if cancelled_after_work is not None:
+        from app.services.assignment_run_resume import CANCELLED_AFTER_WORK_KEY
+
+        child_run.trigger_context = {
+            **(child_run.trigger_context or {}),
+            CANCELLED_AFTER_WORK_KEY: dict(cancelled_after_work),
+        }
     if child_run.assignment_id is None:
         _publish_delegated_run_ended_after_commit(db, child_run, "cancelled", error)
     return True
@@ -2226,6 +2245,12 @@ async def cancel_sub_agent_tasks_for_scope(
 #: Why a background task that never started stopped with the run that spawned it.
 PARENT_ENDED_TASK_REASON = "Cancelled: the run that spawned it ended before it ran."
 
+#: Why a background task that had started stopped when it was claimed again after its parent ended (#3574):
+#: its worker was lost while it ran, and nobody collects a re-run.
+PARENT_ENDED_WHILE_RUNNING_REASON = (
+    "Cancelled: the run that spawned it ended while it was running and its worker was lost."
+)
+
 #: The parent run statuses whose waiting background tasks are never claimed again (#3378): nobody collects them.
 #: A ``completed`` parent counts too unless a conversation collects the task (:func:`parent_gone_for_task`).
 PARENT_GONE_STATUSES = frozenset({"completed", "failed", "cancelled", "skipped"})
@@ -2259,10 +2284,31 @@ def parent_gone_for_task(task: Any, parent_status: str | None) -> bool:
     return True
 
 
+def task_had_started(task: Any) -> bool:
+    """Whether a worker already ran *task* (#3574): ``started_at`` set, status ``running``, or a resume or hand-back recorded."""
+    from app.services import background_checkpoint
+
+    if getattr(task, "started_at", None) is not None or getattr(task, "status", None) == "running":
+        return True
+    meta = getattr(task, "metadata_json", None) or {}
+    if not isinstance(meta, dict):
+        return False
+    return bool(background_checkpoint.resumes_of(meta)) or isinstance(
+        meta.get(background_checkpoint.HANDED_BACK_KEY), dict
+    )
+
+
 async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, parent_status: str) -> str:
     """Cancel *task*, claimed while its parent run has ended for good (#3378); the reason.
 
     The caller decides with :func:`parent_gone_for_task`.
+
+    A task a worker already ran (:func:`task_had_started`, #3574) is told apart from one that never
+    started: its reason is :data:`PARENT_ENDED_WHILE_RUNNING_REASON` with the tool calls its earlier
+    attempts completed, it keeps what those attempts recorded (no empty no-turn ledger over it; a
+    ledger it has is flagged ``partial``; its checkpoint and its run's log are left), its row says
+    ``partial`` and ``completed_calls``, and its run's ``run.failed`` carries ``partial`` true and
+    the real ``completed_calls``. A task that never started keeps :data:`PARENT_ENDED_TASK_REASON`.
 
     The claim-time twin of :func:`cancel_unstarted_tasks_of_ended_run` for a task the parent's ending
     did not reach (re-queued after it, or its parent ended on a path that does not sweep its tasks):
@@ -2270,15 +2316,59 @@ async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, pa
     (:func:`_cancel_child_run`, never left ``pending`` or ``running``) and its delegation row
     concluded. Its execution is left to the caller, which ends it. Commits.
     """
-    reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
+    started = task_had_started(task)
+    worked: dict[str, int] | None = None
+    if started:
+        from app.services import background_checkpoint
+
+        calls = max(
+            background_checkpoint.recorded_completed_calls(task.metadata_json),
+            await background_checkpoint.stored_completed_calls(task.id),
+        )
+        worked = {"completed_calls": calls}
+        reason = (
+            f"{PARENT_ENDED_WHILE_RUNNING_REASON} Its parent run is {parent_status}: nobody would collect "
+            f"its result. {calls} tool call(s) completed in its earlier attempts stay on its run."
+        )
+    else:
+        reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
     now = datetime.now(UTC)
     _mark_task_cancelled(task, now=now, error=reason)
-    await _cancel_child_run(db, task, now=now, error=reason)
-    _record_no_turn_ledger(task)
+    if worked is None:
+        await _cancel_child_run(db, task, now=now, error=reason)
+        _record_no_turn_ledger(task)
+    else:
+        await _cancel_child_run(db, task, now=now, error=reason, cancelled_after_work=worked)
+        _keep_partial_work(task, completed_calls=worked["completed_calls"])
     await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
     await db.commit()
-    logger.info("Background task %s not run: its parent run is %s", task.id, parent_status)
+    if worked is None:
+        logger.info("Background task %s not run: its parent run is %s", task.id, parent_status)
+    else:
+        logger.info(
+            "Background task %s cancelled after %d call(s): its parent run is %s",
+            task.id,
+            worked["completed_calls"],
+            parent_status,
+        )
     return reason
+
+
+def _keep_partial_work(task: SubAgentTask, *, completed_calls: int) -> None:
+    """Mark a cancelled *task* that had worked as partial, its earlier work kept (#3574).
+
+    Its row says ``partial`` and ``completed_calls`` (``get_task_status`` reads ``partial``); a
+    ledger an earlier attempt recorded is kept and flagged ``partial``, never replaced by an empty one.
+    """
+    from app.services.run_ledger import LEDGER_KEY
+
+    meta = dict(task.metadata_json or {})
+    meta["partial"] = True
+    meta["completed_calls"] = int(completed_calls)
+    ledger = meta.get(LEDGER_KEY)
+    if isinstance(ledger, dict):
+        meta[LEDGER_KEY] = {**ledger, "partial": True}
+    task.metadata_json = meta
 
 
 async def cancel_unstarted_tasks_of_ended_run(
