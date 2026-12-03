@@ -58,6 +58,30 @@ def test_nothing_else_now_scopes_the_writes_only() -> None:
     assert "Reads are free; no other write than the ones above." in prompt
 
 
+def test_the_case_is_re_read_before_the_waiting_decision_exit_3561() -> None:
+    """A gate on a resolved case is stale, never restated as pending (#3561)."""
+    prompt = _prompt()
+    assert "first, before any other branch (a waiting decision included)" in prompt
+    assert "a CTEM case with get_ctem_case" in prompt
+    # The re-read precedes the needs_human exit, which now applies to an open case only.
+    assert prompt.index("re-read with their own tools") < prompt.index("(needs_human) and its case is still open")
+    assert "(needs_human), stop there" not in prompt
+
+
+def test_a_gate_on_a_terminal_case_is_reported_stale_and_routed_to_cleanup_3561() -> None:
+    prompt = _prompt()
+    assert "terminal state (resolved, accepted_risk, closed)" in prompt
+    assert "no longer lists the item among its pending decisions" in prompt
+    assert "stale because its case is closed" in prompt
+    assert "never list the options of its gate" in prompt
+    assert "never tell its recipient to decide or answer" in prompt
+    assert "past_due finding so its owner cancels it (cleanup)" in prompt
+    # The stale branch comes before the needs_human exit, so a gate item reaches it.
+    assert prompt.index("the item itself is stale") < prompt.index("(needs_human) and its case is still open")
+    # No live value leaks into the stale note either.
+    assert "stale because its case is closed, without copying any live value" in prompt
+
+
 class _Db:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
