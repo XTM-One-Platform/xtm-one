@@ -317,9 +317,26 @@ def _card_settings(value: Any) -> dict:
     if not isinstance(value, dict):
         return {}
     settings = {key: value[key] for key in ("duration", "align") if value.get(key) is not None}
+    # ``enabled`` says whether the card is added at all (:func:`card_dropped`), never a field of the card.
     if "kicker" in value:
         settings["kicker"] = value["kicker"]
     return settings
+
+
+def card_dropped(cards: dict[str, Any] | None, name: str) -> bool:
+    """Whether the spec asks the template not to add its *name* card (``template_scenes.<name>: false``).
+
+    ``false`` and ``{enabled: false}`` drop it; an absent entry, ``true`` or settings keep it.
+    """
+    value = (cards or {}).get(name)
+    return value is False or (isinstance(value, dict) and value.get("enabled") is False)
+
+
+#: What a save says of a card its template adds that the spec dropped.
+DROPPED_CARD_NOTES = {
+    "intro": "No opening card: template_scenes.intro is false, the video opens on its first scene.",
+    "outro": "No closing card: template_scenes.outro is false, the video ends on its last scene.",
+}
 
 
 def _sets_kicker(cards: dict, scene: dict) -> bool:
@@ -676,12 +693,25 @@ def apply_template(authored: dict, template: VideoTemplate | None) -> AppliedTem
         title = str(spec.get("title") or "")
         # What the author sets on the cards the template adds: those cards are not in the spec.
         cards = spec.get("template_scenes") if isinstance(spec.get("template_scenes"), dict) else {}
-        if style.intro is not None and style.intro.required and (not scenes or scenes[0].get("type") != "title"):
+        for card, bookend in (("intro", style.intro), ("outro", style.outro)):
+            if bookend is not None and bookend.required and card_dropped(cards, card):
+                notes.append(DROPPED_CARD_NOTES[card])
+        if (
+            style.intro is not None
+            and style.intro.required
+            and not card_dropped(cards, "intro")
+            and (not scenes or scenes[0].get("type") != "title")
+        ):
             scene = {**_bookend_scene(style, "title", style.intro, title), **_card_settings(cards.get("intro"))}
             scene["id"] = _unique_id("intro", used)
             scenes.insert(0, scene)
             added.append(scene["id"])
-        if style.outro is not None and style.outro.required and (not scenes or scenes[-1].get("type") != "outro"):
+        if (
+            style.outro is not None
+            and style.outro.required
+            and not card_dropped(cards, "outro")
+            and (not scenes or scenes[-1].get("type") != "outro")
+        ):
             scene = {**_bookend_scene(style, "outro", style.outro, title), **_card_settings(cards.get("outro"))}
             scene["id"] = _unique_id("outro", used)
             scenes.append(scene)
