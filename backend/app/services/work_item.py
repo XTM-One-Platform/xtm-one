@@ -5347,6 +5347,13 @@ def _repeats_kept_answer(payload: object, key: str | None, words: str) -> bool:
     return same_option and (stored.get("text") or "") == words
 
 
+async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
+    from app.models.user import User
+
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none()
+    return bool(role == "admin")
+
+
 async def answer_work_item(
     work_item_id: str,
     *,
@@ -5494,6 +5501,16 @@ async def answer_work_item(
         from app.services import ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
+        if demo_case is not None and ctem_case_demo.takes_production_answer(demo_case, item.payload):
+            if uid is None or (item.waits_for_user_id != uid and not await _answerer_is_admin(db, uid)):
+                # A demo copy is an administrator's (#3475): only its card's recipient or an
+                # administrator starts its live work; anyone else the card is visible to does not.
+                await db.rollback()
+                return None
+            # A copy reset to a gate (#3528) is worked as in production from its answer on: the item
+            # reopens to its owner and the Gate answered run applies it, on the copy alone.
+            ctem_case_demo.go_live(demo_case)
+            demo_case = None
         if demo_case is not None:
             # A gate on a demo case (#3475): the answer is recorded on the case history and the
             # item ends done; no owner run is dispatched, no ticket, no event, no loop step.

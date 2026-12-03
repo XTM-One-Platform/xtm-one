@@ -193,6 +193,10 @@ class CtemCase(Base):
     #: its events, tickets, SLA, stall, counts and the default list skip it; a gate answer on it
     #: is recorded and nothing runs; deleting it never sends signals back to the gate.
     demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    #: A demo copy reset to a gate whose card was answered (#3528): from then on its own steps run
+    #: as in production (case runs, case events, OpenCTI and OpenAEV objects, validation results),
+    #: keyed by the copy alone. The sweeps, counts, signal matching and tickets still skip it.
+    demo_live: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

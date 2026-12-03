@@ -2078,6 +2078,11 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
     if found is None:
         return False
     case, rows, _events = found
+    if getattr(case, "demo", False):
+        # A demo copy (#3475), live (#3528) or not, is read by administrators alone: its events too.
+        role = (await db.execute(select(User.role).where(User.id == uuid.UUID(str(user_id))))).scalar_one_or_none()
+        if role != "admin":
+            return False
     # One case's members (#2092): an older view or that case's own read, never a whole
     # view build per event while a drain bumps the generation.
     members = [_member_id(r) for r in rows]
