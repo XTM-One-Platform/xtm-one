@@ -355,6 +355,14 @@ def _ctem_exclusions_read_fresh() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _gateway_rejections_forgotten() -> None:
+    """A gateway 401 in one test never holds off another test's listing (#3555)."""
+    from app.llm.gateway_provider import forget_listing_rejections
+
+    forget_listing_rejections()
+
+
+@pytest.fixture(autouse=True)
 def _agents_in_no_fleet(monkeypatch):
     """Keep the coordination scope's fleet read out of the unit suite.
 
