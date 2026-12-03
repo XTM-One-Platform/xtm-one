@@ -12026,6 +12026,7 @@
   "A filed conversation becomes searchable once it has been quiet this long ({min}-{max}).": "整理された会話は、この時間動きがないと検索可能になります（{min}～{max}）。",
   "Workspace not found": "ワークスペースが見つかりません",
   "It may have been deleted, or it is not shared with you.": "削除されたか、あなたと共有されていない可能性があります。",
+  "Back to Work Items": "ワークアイテム一覧に戻る",
   "Back to Workspaces": "ワークスペースに戻る",
   "Manage sources": "ソースを管理",
   "View sources": "ソースを表示",

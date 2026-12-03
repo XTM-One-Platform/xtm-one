@@ -105,6 +105,7 @@ const WorkspaceProject = lazyWithRetry(() => import("@/pages/WorkspaceProject"))
 const KnowledgeDocuments = lazyWithRetry(() => import("@/pages/KnowledgeDocuments"));
 const Operations = lazyWithRetry(() => import("@/pages/Operations"));
 const RunDetail = lazyWithRetry(() => import("@/pages/RunDetail"));
+const WorkItemDetail = lazyWithRetry(() => import("@/pages/WorkItemDetail"));
 const AssignmentDetail = lazyWithRetry(() => import("@/pages/AssignmentDetail"));
 const Intents = lazyWithRetry(() => import("@/pages/Intents"));
 const Traces = lazyWithRetry(() => import("@/pages/Traces"));
@@ -774,7 +775,7 @@ export default function App() {
             No alias serves the former paths: every link is built by lib/task-routes.ts. */}
         <Route path="/tasks" element={<Page><Tasks /></Page>} />
         <Route path="/tasks/work-items" element={<Page><Tasks /></Page>} />
-        <Route path="/tasks/work-items/:itemId" element={<Page><Tasks /></Page>} />
+        <Route path="/tasks/work-items/:itemId" element={<Page><WorkItemDetail /></Page>} />
         {/* The methodology (#9836 R7b): every user, both modes, linked from every "How this is computed". */}
         <Route path="/tasks/value/methodology" element={<Page><ValueMethodology /></Page>} />
         {/* The Value report (#9836 R5b): every user, both modes; it shows the Community Edition upgrade path itself. */}
