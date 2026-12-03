@@ -575,8 +575,6 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
 
 __all__ = [
     "COPIED_COLUMNS",
-    "go_live",
-    "takes_production_answer",
     "DEMO_ANSWER_RESULT",
     "NOT_DEMO",
     "RESET_GATES",
@@ -591,9 +589,11 @@ __all__ = [
     "demo_ids",
     "drop_demo_events",
     "gate_of_key",
+    "go_live",
     "next_state",
     "record_demo_answer",
     "repoint",
     "reset_cut",
     "reset_gate_key",
+    "takes_production_answer",
 ]
