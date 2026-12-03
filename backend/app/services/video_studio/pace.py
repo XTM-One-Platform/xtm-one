@@ -35,7 +35,16 @@ seconds of still screen - the cursor still, the page not changing - while the
 voice speaks. A scene over :func:`longest_scene_bound` (20 s, 45 s in a demo,
 or the spec's ``quality.longest_scene_seconds``) or with a still stretch past
 :data:`STILL_SECONDS` under its narration is a ``pace`` advisory (``quality``),
-which its author may dismiss (``quality_dismiss``).
+which its author may dismiss (``quality_dismiss``); a clean film never needs to
+(issue #3533):
+
+* a recording of a demo over the 45 s demo bound that reads as one continuous take - no
+  still picture over :data:`CONTINUOUS_DEAD_AIR_SECONDS` without narration, no still stretch
+  past :data:`STILL_SECONDS` under its voice, no narration cue landing late on its step - is
+  long by design: the summary says so, no advisory (an author's own
+  ``quality.longest_scene_seconds`` is always held);
+* a hold a narration cue describes - the cue tied to that step (``at_step``), its sentence
+  naming what the step shows (its label) - is described, not still.
 """
 
 from __future__ import annotations
@@ -65,6 +74,11 @@ DEAD_AIR_SECONDS = 2.0
 DEMO_LONGEST_SCENE_SECONDS = 45.0
 #: The share of a video's scenes that are recordings for it to be a demo.
 DEMO_RECORDING_SHARE = 0.5
+#: The longest still picture with no narration over it a demo recording over the demo bound keeps and still reads as
+#: one continuous take, kept whole by design (issue #3533).
+CONTINUOUS_DEAD_AIR_SECONDS = 1.5
+#: The shortest word of a step's label a narration cue must say to describe that step's hold.
+_LABEL_WORD = 4
 #: How far the cursor moves between two samples, as a share of the frame, to be moving.
 _CURSOR_MOVES = 0.002
 #: Seconds around a step its page is taken to change in: from just before it acts to its answer shown.
@@ -134,6 +148,16 @@ class ScenePace:
     #: The longest still stretch with no narration over it (a recording only), and where it starts.
     dead_air: float = 0.0
     dead_air_from: float = 0.0
+    #: The longest a narration cue of the scene lands after its step (``PlacedCue.overrun``), 0 when every cue is on
+    #: time.
+    overrun: float = 0.0
+
+    def continuous(self) -> bool:
+        """Whether the scene reads as one continuous take: no dead air over :data:`CONTINUOUS_DEAD_AIR_SECONDS`, no
+        still stretch past :data:`STILL_SECONDS` under its voice, every cue on its step (issue #3533)."""
+        return (
+            self.dead_air <= CONTINUOUS_DEAD_AIR_SECONDS and self.longest_still <= STILL_SECONDS and self.overrun <= 0
+        )
 
 
 @dataclass(frozen=True)
@@ -146,6 +170,13 @@ class PaceReport:
     recordings: set[str] = field(default_factory=set)
     #: The longest a scene runs before it reads slow (:func:`longest_scene_bound`).
     longest_scene: float = LONGEST_SCENE_SECONDS
+    #: Whether a recording over :attr:`longest_scene` that reads as one continuous take is long by design: the demo
+    #: bound, never a bound the author set (issue #3533).
+    continuous_takes: bool = False
+
+    def by_design(self, scene: ScenePace) -> bool:
+        """Whether *scene*, over :attr:`longest_scene`, is a recording kept as one continuous take by design."""
+        return self.continuous_takes and scene.scene_id in self.recordings and scene.continuous()
 
     @property
     def words_per_minute(self) -> float | None:
@@ -167,6 +198,13 @@ class PaceReport:
         still = [f"`{scene.scene_id}` {scene.still:.1f} s" for scene in self.scenes if scene.scene_id in self.recordings]
         if still:
             parts.append("still screen while the voice speaks: " + ", ".join(still))
+        kept = [
+            f"`{scene.scene_id}` {scene.seconds:.1f} s"
+            for scene in self.scenes
+            if scene.seconds > self.longest_scene and self.by_design(scene)
+        ]
+        if kept:
+            parts.append(f"one continuous take each, over {self.longest_scene:g} s by design: " + ", ".join(kept))
         return "Pace: " + "; ".join(parts) + "."
 
     def flagged(self) -> list[tuple[str, str]]:
@@ -176,9 +214,11 @@ class PaceReport:
         found = []
         for scene in self.scenes:
             said = []
-            if scene.seconds > self.longest_scene:
+            if scene.seconds > self.longest_scene and not self.by_design(scene):
                 advice = (
-                    "say less over it, or keep it as one take (dismiss this advisory)"
+                    "say less over it, or keep it as one take: cut its dead air (over "
+                    f"{CONTINUOUS_DEAD_AIR_SECONDS:g} s), its still stretches under the voice (over {STILL_SECONDS:g} s) "
+                    "and its late cues, and a demo keeps it whole by design"
                     if scene.scene_id in self.recordings
                     else "split it, or say less over it"
                 )
@@ -260,9 +300,37 @@ def cursor_moves(samples: list[list[float]]) -> list[tuple[float, float]]:
     return _merge(windows)
 
 
-def still_under(planned: dict, take: Any, spoken: tuple[float, float]) -> tuple[float, float, float]:
+def _label_words(text: str) -> set[str]:
+    return {word for word in re.findall(r"\w+", text.lower()) if len(word) >= _LABEL_WORD}
+
+
+def described(take: Any, cues: Sequence[Any], start: float) -> list[tuple[float, float]]:
+    """Where a narration cue describes the step it is tied to, in seconds of the scene starting at *start* (*cues*:
+    its ``PlacedCue`` list, seconds of the video): a cue with a step whose sentence says a word of that step's label.
+    Such a hold is shown on purpose while the voice describes it, never still screen (issue #3533)."""
+    labels = {
+        int(event["step"]): _label_words(str(event.get("label") or ""))
+        for event in getattr(take, "events", None) or []
+        if isinstance(event.get("step"), int) and event.get("label")
+    }
+    out = []
+    for cue in cues:
+        step = getattr(cue, "step", None)
+        words = labels.get(step) if step is not None else None
+        if words and words & _label_words(str(getattr(cue, "text", "") or "")):
+            out.append((float(cue.start) - start, float(cue.end) - start))
+    return out
+
+
+def still_under(
+    planned: dict,
+    take: Any,
+    spoken: tuple[float, float],
+    told: Sequence[tuple[float, float]] = (),
+) -> tuple[float, float, float]:
     """``(all, longest, from)``: the seconds of still screen of a planned recording scene while its narration speaks -
-    *spoken*, in seconds of the scene -, the longest stretch at once and where it starts."""
+    *spoken*, in seconds of the scene -, the longest stretch at once and where it starts. *told* (:func:`described`):
+    the spans a cue describes the hold of its step, never still."""
     from app.services.video_studio.timeline import map_inverse
 
     points = [tuple(point) for point in planned.get("time_map") or []]
@@ -275,6 +343,7 @@ def still_under(planned: dict, take: Any, spoken: tuple[float, float]) -> tuple[
         if end >= points[0][1] and start <= points[-1][1]
     ]
     moving += cursor_moves((planned.get("cursor") or {}).get("samples") or [])
+    moving += [(float(a), float(b)) for a, b in told if b > a]
     lo, hi = max(0.0, spoken[0]), min(length, spoken[1])
     still, longest, since, cursor = 0.0, 0.0, lo, lo
     for start, end in _merge(moving):
@@ -364,8 +433,21 @@ def report(
             continue
         recordings.add(sid)
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
-        still, longest, since = still_under(planned, take, local) if span is not None else (0.0, 0.0, 0.0)
-        said = [(float(cue.start) - start, float(cue.end) - start) for cue in (cues or {}).get(sid) or ()]
+        placed = list((cues or {}).get(sid) or ())
+        told = described(take, placed, start)
+        still, longest, since = still_under(planned, take, local, told) if span is not None else (0.0, 0.0, 0.0)
+        said = [(float(cue.start) - start, float(cue.end) - start) for cue in placed]
         dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said)
-        scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since, dead, dead_from))
-    return PaceReport(scenes, words, round(spoken_seconds, 2), recordings, longest_scene_bound(spec))
+        late = max((float(getattr(cue, "overrun", 0.0) or 0.0) for cue in placed), default=0.0)
+        scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since, dead, dead_from, round(late, 2)))
+    bound = longest_scene_bound(spec)
+    quality = getattr(spec, "quality", None)
+    authored = quality is not None and quality.longest_scene_seconds is not None
+    return PaceReport(
+        scenes,
+        words,
+        round(spoken_seconds, 2),
+        recordings,
+        bound,
+        continuous_takes=not authored and bound == DEMO_LONGEST_SCENE_SECONDS,
+    )
