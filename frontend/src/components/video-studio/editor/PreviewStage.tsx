@@ -472,13 +472,17 @@ export function PreviewStage({
       const music = musicRef.current;
       return music ? Math.min(1, Math.max(0, music.volume * duckGainAt(music.duck, t))) : 0;
     };
-    // What output seconds `t` to `t + ahead` still wait for: the bed, a narration or the picture's footage.
-    const lacking = (t: number, ahead: number): "music" | "media" | null => {
-      // A bed tried again after a failure is waited for through its backoff; one whose retries ran out is left out.
+    // Whether the bed is not there yet for output seconds `t` to `t + ahead`. It never holds the clock (#3507: the
+    // start waited 55 s on a cold bed): the picture and the voices play, the bed joins where the playhead is once it
+    // holds there, and its chip says it is still coming. One whose retries ran out is left out.
+    const musicLate = (t: number, ahead: number): boolean => {
       const audio = currentBed();
       const phase = bedStatusRef.current;
-      const waits = phase !== "failed" && phase !== "recovering";
-      if (audio && musicRef.current && waits && (phase === "retrying" || !mediaHolds(audio, t, t + ahead))) return "music";
+      if (!audio || !musicRef.current || phase === "failed" || phase === "recovering") return false;
+      return phase === "retrying" || !mediaHolds(audio, t, t + ahead);
+    };
+    // What output seconds `t` to `t + ahead` still wait for: a narration or the picture's footage.
+    const lacking = (t: number, ahead: number): "media" | null => {
       for (const line of spokenRef.current) {
         const start = Math.max(t, line.start);
         const end = Math.min(t + ahead, line.start + line.seconds);
@@ -490,7 +494,7 @@ export function PreviewStage({
       }
       return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
     };
-    // A sound follows the playhead: pulled in by its speed, moved only past a large gap, stopped past its end.
+    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end.
     const follow = (sound: HTMLAudioElement, target: number) => {
       if (Number.isFinite(sound.duration) && target >= sound.duration) {
         if (!sound.paused) sound.pause();
@@ -589,7 +593,12 @@ export function PreviewStage({
           cue(incoming, here);
           if (mediaHolds(incoming, here, here + START_AHEAD_S * Math.max(1, rate))) promote();
         }
-        const next = running ? null : lack;
+        const next = running ? (musicLate(t, STARVED_AHEAD_S) ? "music" : null) : (lack ?? (musicLate(t, START_AHEAD_S) ? "music" : null));
+        // A late bed is sent where the playhead is while the picture plays on, so the range it joins at is asked for.
+        if (running && next === "music") {
+          const audio = currentBed();
+          if (audio) cue(audio, t);
+        }
         if (next !== waiting) {
           waiting = next;
           setWaitingFor(next);

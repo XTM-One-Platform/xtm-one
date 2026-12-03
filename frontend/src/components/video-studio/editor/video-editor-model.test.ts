@@ -493,18 +493,17 @@ test("a voice standing on its next cue without that range is sent there, again w
   assert.equal(cueMoves(1, 3.18, 0.5, true, { target: 3.18, at: 1000 }, 1250, 2000), true);
 });
 
-test("a sound follows the playhead by its speed and is moved only past a large gap", () => {
+test("a sound plays at the transport's speed and is moved only past a gap (#3507: no speed swings)", () => {
   // Still being prepared: no seek, no play, so its load is never restarted.
   assert.deepEqual(followStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4, 1), { seek: false, rate: 1, play: false });
   // A seek under way: never asked again.
   assert.equal(followStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6, 1).seek, false);
-  // Behind by a little: played faster, never seeked (a seek drops sound and stalls the element).
-  const behind = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.9 }, 2, 1);
-  assert.equal(behind.seek, false);
-  assert.ok(behind.rate > 1 && behind.rate <= 1.2);
-  // Ahead by a little at 2x: played slower than 2x, within the catch-up band.
-  const ahead = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.3 }, 2, 2);
-  assert.ok(ahead.rate < 2 && ahead.rate >= 1.6);
+  // Behind by a little: played on at the transport's speed, never seeked (a seek drops sound) nor sped up.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.9 }, 2, 1), { seek: false, rate: 1, play: false });
+  // Ahead by a little at 2x: still exactly 2x.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.15 }, 2, 2), { seek: false, rate: 2, play: false });
+  // Drifted past the reseek gap: one seek, at the transport's speed.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.3 }, 2, 1), { seek: true, rate: 1, play: false });
   // A seek of the playhead: moved, and played.
   assert.deepEqual(followStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2, 1), { seek: true, rate: 1, play: true });
   // Paused a little behind (a hold, a restart): moved to the playhead before it plays, never left to catch up.

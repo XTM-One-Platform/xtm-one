@@ -720,6 +720,50 @@ def test_a_refit_ai_track_is_prepared_again_from_its_new_file(monkeypatch: pytes
     assert asyncio.run(music.preview_bed(track, None)) == music._cached(track.digest())
 
 
+def test_a_bed_kept_in_the_store_is_served_by_any_worker_without_composing_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#3507: the worker answering the ``<audio>`` request reads the bed another worker prepared, never composes it."""
+    from app.services.video_studio import encoder, render_cache
+
+    monkeypatch.setattr(music, "_CACHE_DIR", tmp_path / "beds")
+    monkeypatch.setattr(music, "_trim_cache", lambda: None)
+    store: dict[tuple[str, str], bytes] = {}
+
+    async def _get(kind: str, digest: str, path: str, *, suffix: str = "") -> bool:
+        if (kind, digest + suffix) not in store:
+            return False
+        Path(path).write_bytes(store[(kind, digest + suffix)])
+        return True
+
+    async def _put(kind: str, digest: str, path: str, *, suffix: str = "") -> None:
+        store[(kind, digest + suffix)] = Path(path).read_bytes()
+
+    composed: list[str] = []
+
+    async def _make_bed(_bed: music.Bed, wav: str, *, source_path: str | None, workdir: Path) -> None:
+        composed.append(wav)
+        Path(wav).write_bytes(b"bed")
+
+    async def _encode(wav: str, out: str) -> None:
+        Path(out).write_bytes(Path(wav).read_bytes() + b".aac")
+
+    monkeypatch.setattr(render_cache, "get_file", _get)
+    monkeypatch.setattr(render_cache, "put_file", _put)
+    monkeypatch.setattr(music, "make_bed", _make_bed)
+    monkeypatch.setattr(encoder, "encode_preview_bed", _encode)
+    track = music.Bed(kind="track", ref="deep-focus", duration=1200.0)
+
+    first = asyncio.run(music.preview_bed(track, None))
+    assert len(composed) == 1
+    assert store == {(music.PREVIEW_BED_KIND, track.digest() + ".m4a"): b"bed.aac"}
+    # Another worker: nothing on its disk, the store answers.
+    first.unlink()
+    again = asyncio.run(music.preview_bed(track, None))
+    assert len(composed) == 1
+    assert again.read_bytes() == b"bed.aac"
+
+
 def test_an_ai_track_being_composed_or_failed_previews_its_state():
     from app.models.video_studio import JOB_FAILED, JOB_RUNNING
 
