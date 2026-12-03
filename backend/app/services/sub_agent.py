@@ -2316,42 +2316,51 @@ async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, pa
     (:func:`_cancel_child_run`, never left ``pending`` or ``running``) and its delegation row
     concluded. Its execution is left to the caller, which ends it. Commits.
     """
-    started = task_had_started(task)
-    worked: dict[str, int] | None = None
-    if started:
-        from app.services import background_checkpoint
-
-        calls = max(
-            background_checkpoint.recorded_completed_calls(task.metadata_json),
-            await background_checkpoint.stored_completed_calls(task.id),
-        )
-        worked = {"completed_calls": calls}
-        reason = (
-            f"{PARENT_ENDED_WHILE_RUNNING_REASON} Its parent run is {parent_status}: nobody would collect "
-            f"its result. {calls} tool call(s) completed in its earlier attempts stay on its run."
-        )
-    else:
-        reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
-    now = datetime.now(UTC)
-    _mark_task_cancelled(task, now=now, error=reason)
-    if worked is None:
-        await _cancel_child_run(db, task, now=now, error=reason)
-        _record_no_turn_ledger(task)
-    else:
-        await _cancel_child_run(db, task, now=now, error=reason, cancelled_after_work=worked)
-        _keep_partial_work(task, completed_calls=worked["completed_calls"])
+    reason, calls = await _end_task_of_gone_parent(db, task, now=datetime.now(UTC), parent_status=parent_status)
     await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
     await db.commit()
-    if worked is None:
+    if calls is None:
         logger.info("Background task %s not run: its parent run is %s", task.id, parent_status)
     else:
         logger.info(
-            "Background task %s cancelled after %d call(s): its parent run is %s",
-            task.id,
-            worked["completed_calls"],
-            parent_status,
+            "Background task %s cancelled after %d call(s): its parent run is %s", task.id, calls, parent_status
         )
     return reason
+
+
+async def _end_task_of_gone_parent(
+    db: AsyncSession, task: SubAgentTask, *, now: datetime, parent_status: str | None
+) -> tuple[str, int | None]:
+    """End *task* ``cancelled`` for its gone parent; its reason and, when it had started, its completed calls.
+
+    Shared by the claim-time path (:func:`cancel_task_of_gone_parent`) and the parent-end sweep
+    (:func:`cancel_unstarted_tasks_of_ended_run`), so a started task is told apart on both (#3574):
+    :data:`PARENT_ENDED_WHILE_RUNNING_REASON`, its work kept (:func:`_keep_partial_work`), its child
+    run ended with ``cancelled_after_work``. A task that never started gets
+    :data:`PARENT_ENDED_TASK_REASON` and a no-turn ledger. *parent_status* ``None``: the sweep of the
+    parent's own ending, whose reason names no status. Writes the task and its child run; no commit.
+    """
+    gone = "" if parent_status is None else f" Its parent run is {parent_status}: nobody would collect its result."
+    if not task_had_started(task):
+        reason = f"{PARENT_ENDED_TASK_REASON}{gone}"
+        _mark_task_cancelled(task, now=now, error=reason)
+        await _cancel_child_run(db, task, now=now, error=reason)
+        _record_no_turn_ledger(task)
+        return reason, None
+    from app.services import background_checkpoint
+
+    calls = max(
+        background_checkpoint.recorded_completed_calls(task.metadata_json),
+        await background_checkpoint.stored_completed_calls(task.id),
+    )
+    reason = (
+        f"{PARENT_ENDED_WHILE_RUNNING_REASON}{gone} "
+        f"{calls} tool call(s) completed in its earlier attempts stay on its run."
+    )
+    _mark_task_cancelled(task, now=now, error=reason)
+    await _cancel_child_run(db, task, now=now, error=reason, cancelled_after_work={"completed_calls": calls})
+    _keep_partial_work(task, completed_calls=calls)
+    return reason, calls
 
 
 def _keep_partial_work(task: SubAgentTask, *, completed_calls: int) -> None:
@@ -2382,7 +2391,9 @@ async def cancel_unstarted_tasks_of_ended_run(
     attempt started that waits to run again after a hand-back or a lost worker
     (``pending`` again, its ``started_at`` set, #3378): re-run after its parent
     ended, it would work for nobody on what is left of its deadline. Each such
-    task ends ``cancelled`` with :data:`PARENT_ENDED_TASK_REASON`, its delivery
+    task ends ``cancelled`` (:func:`_end_task_of_gone_parent`: one that never
+    started with :data:`PARENT_ENDED_TASK_REASON`, one an earlier attempt ran
+    with :data:`PARENT_ENDED_WHILE_RUNNING_REASON` and its work kept, #3574), its delivery
     suppressed, its execution cancelled and its delegation row concluded. A
     task a worker is running keeps running and delivers as it always did.
     With *spare_collected* (a delegated or chat run that completed), a task a
@@ -2416,10 +2427,8 @@ async def cancel_unstarted_tasks_of_ended_run(
         execution = await get_execution_by_dedup_key(db, f"sub_agent_task:{task.id}")
         if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
             await cancel_execution(db, execution_id=execution.id)
-        _mark_task_cancelled(task, now=now, error=PARENT_ENDED_TASK_REASON)
-        await _cancel_child_run(db, task, now=now, error=PARENT_ENDED_TASK_REASON)
-        _record_no_turn_ledger(task)
-        await _update_task_delegation(db, str(task.id), "cancelled", error=PARENT_ENDED_TASK_REASON)
+        reason, _calls = await _end_task_of_gone_parent(db, task, now=now, parent_status=None)
+        await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
     await db.commit()
     ids = [str(task.id) for task in tasks]
     logger.info("Run %s ended: cancelled %d background task(s) it spawned that never started: %s", run_id, len(ids), ids)
@@ -5423,12 +5432,25 @@ async def _record_ledger_on_killed_task(
 
     The worker runs on to its terminal write, which keeps ``cancelled``; the
     run's calls were still made, so the ledger is written beside that status.
-    The caller holds the row FOR UPDATE.
+    The caller holds the row FOR UPDATE. A task the cancellation already marked
+    ``partial`` (its parent ended while it ran, :func:`_keep_partial_work`, #3574)
+    stays ``partial``: a late worker of a superseded attempt never clears it.
     """
     if not evaluation_chain or task is None:
         return
-    task.metadata_json = with_task_ledger(task.metadata_json, loop_outcome, retries, partial=partial)
+    task.metadata_json = with_task_ledger(
+        task.metadata_json, loop_outcome, retries, partial=partial or _marked_partial(task)
+    )
     await db.commit()
+
+
+def _marked_partial(task: SubAgentTask) -> bool:
+    """Whether *task*'s row or its ledger already says ``partial`` (#3574)."""
+    from app.services.run_ledger import LEDGER_KEY
+
+    meta = task.metadata_json or {}
+    ledger = meta.get(LEDGER_KEY)
+    return bool(meta.get("partial")) or (isinstance(ledger, dict) and bool(ledger.get("partial")))
 
 
 async def _fail_task_before_turn(

@@ -90,6 +90,66 @@ async def test_a_started_task_of_a_completed_parent_is_cancelled_as_running_and_
 
 
 @pytest.mark.asyncio
+async def test_a_late_worker_of_a_superseded_attempt_keeps_the_partial_ledger(wired):
+    task = _task(started=True, ledger={"calls": 5}, resumes=[{"cause": "lost", "completed_calls": 5}])
+    await sub_agent.cancel_task_of_gone_parent(_Db(), task, parent_status="completed")
+    late_db = _Db()
+
+    await sub_agent._record_ledger_on_killed_task(
+        late_db,
+        task,
+        evaluation_chain=True,
+        loop_outcome={"ledger": {"calls": 2}},
+        retries=0,
+        partial=False,
+    )
+
+    assert task.metadata_json["ledger"]["partial"] is True
+    assert task.metadata_json["partial"] is True
+    assert late_db.commits == 1
+
+
+class _SweepDb(_Db):
+    def __init__(self, rows) -> None:
+        super().__init__()
+        self.rows = rows
+
+    async def execute(self, _statement):
+        rows = self.rows
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(rows)))
+
+
+@pytest.mark.asyncio
+async def test_the_parent_end_sweep_tells_a_started_pending_task_apart(wired, monkeypatch):
+    from app.services import orchestration_engine
+
+    async def _no_execution(_db, _key):
+        return None
+
+    monkeypatch.setattr(orchestration_engine, "get_execution_by_dedup_key", _no_execution)
+    started = _task(
+        started=True, status="pending", ledger={"calls": 3}, resumes=[{"cause": "lost", "completed_calls": 3}]
+    )
+    never = _task(started=False, status="pending")
+    db = _SweepDb([started, never])
+
+    ids = await sub_agent.cancel_unstarted_tasks_of_ended_run(db, "r1")
+
+    assert ids == [str(started.id), str(never.id)]
+    assert started.error.startswith(sub_agent.PARENT_ENDED_WHILE_RUNNING_REASON)
+    assert "3 tool call(s)" in started.error
+    assert started.metadata_json["ledger"]["partial"] is True
+    assert started.metadata_json["completed_calls"] == 3
+    assert never.error == sub_agent.PARENT_ENDED_TASK_REASON
+    assert wired["no_turn"] == [never.id]
+    assert wired["runs"] == [
+        (started.id, started.error, {"completed_calls": 3}),
+        (never.id, never.error, None),
+    ]
+    assert db.commits == 1
+
+
+@pytest.mark.asyncio
 async def test_the_count_is_the_highest_of_the_resumes_and_the_checkpoint(wired):
     task = _task(started=True, resumes=[{"cause": "lost", "completed_calls": 9}])
     wired["stored_calls"] = 4
