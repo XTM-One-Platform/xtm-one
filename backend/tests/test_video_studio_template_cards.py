@@ -172,5 +172,5 @@ def test_the_tools_say_how_to_set_the_cards_a_template_adds():
     definitions, _executor = tool.build_video_studio_tools(None, "00000000-0000-0000-0000-00000000a064", None)
     described = " ".join(d.description for d in definitions if d.name in ("create_video", "edit_video"))
     assert "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}}" in described
-    assert "intro: false (or {enabled: false}) and outro: false" in described
+    assert "the closing card always centred; false: no card)}" in described
     assert "template_scenes: {intro: false} drops the opening card" in text
