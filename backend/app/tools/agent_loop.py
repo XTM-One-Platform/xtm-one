@@ -430,13 +430,20 @@ def _compute_context_budget(context_window: int) -> tuple[int, int]:
 
 
 def _executor_withheld(executor: object) -> dict[str, str]:
-    """The functions *executor* withholds from this turn (``CompositeToolExecutor.withhold``).
+    """The functions *executor* withholds from this turn, name -> reason.
 
-    Read off a scoped or bare composite alike; any other executor withholds
-    nothing.
+    Those it withholds (``CompositeToolExecutor.withhold``) and those a
+    sub-executor refuses by name (``CallableToolExecutor.refuse``: a write tool
+    of a read-only binding), so ``load_tools`` names a refused tool withheld with
+    its reason, never "unknown" (#3610); a ``withhold`` reason wins. Read off a
+    scoped or bare composite alike; any other executor withholds nothing.
     """
+    reasons = getattr(executor, "refusal_reasons", None)
+    merged = dict(reasons) if isinstance(reasons, Mapping) else {}
     withheld = getattr(executor, "withheld", None)
-    return dict(withheld) if isinstance(withheld, Mapping) else {}
+    if isinstance(withheld, Mapping):
+        merged.update(withheld)
+    return merged
 
 
 def _executor_withheld_integrations(executor: object) -> dict[str, str]:
