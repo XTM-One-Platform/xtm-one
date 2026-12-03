@@ -257,6 +257,66 @@ async def test_the_cleanup_leaves_work_filed_after_the_close(work: dict[str, Any
     assert {i.status for i in work["items"]} == {"blocked"}
 
 
+async def test_the_cleanup_keeps_what_came_after_the_close(work: dict[str, Any]) -> None:
+    case = _case(state="resolved", state_since=NOW - timedelta(days=1))
+    work["bind"](case)
+    before, after = NOW - timedelta(days=2), NOW
+    old, new = work["items"]
+    old.created_at, new.created_at = before, after
+    old_timer = work["timers"][0]
+    old_timer.created_at = before
+    new_timer = SimpleNamespace(correlation_key=f"ctem-loop-reminder:{case.id}", state="armed", created_at=after)
+    work["timers"].append(new_timer)
+    rows: list[tuple[str, Any, Any]] = [(old.correlation_key, {}, before), (new.correlation_key, {}, after)]
+    db = _HealDb(rows, [case])
+    db.events = [
+        _request(case, "Asked before the close", "open"),
+        CtemCaseEvent(
+            case_id=case.id, actor="agent", kind="evidence_request", to_value="open", reason="Asked after", at=after
+        ),
+    ]
+    db.events[0].at = before
+    assert await store.cancel_orphaned_close_work(db, now=NOW) == 1  # type: ignore[arg-type]
+    assert (old.status, new.status) == ("cancelled", "blocked")
+    assert (old_timer.state, new_timer.state) == ("cancelled", "armed")
+    answered = [e.reason for e in db.added if isinstance(e, CtemCaseEvent) and e.to_value == "answered"]
+    assert answered == ["Asked before the close"]
+
+
+class _FlowDb(_Db):
+    """Answers the active flow runs' read with the ids they hold."""
+
+    def __init__(self, held: list[str]) -> None:
+        super().__init__()
+        self.held = held
+
+    async def execute(self, _statement: Any) -> Any:
+        held = [(h,) for h in self.held]
+        return SimpleNamespace(all=lambda: held, scalars=lambda: iter(self.events))
+
+
+async def test_a_system_close_keeps_an_item_a_flow_holds(work: dict[str, Any]) -> None:
+    case = _case(state="resolved")
+    work["bind"](case)
+    flow_item = _item(f"ctem:remediation:{case.id}", status="claimed")
+    work["items"].append(flow_item)
+    db = _FlowDb([str(flow_item.id)])
+    await store.cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=NOW)  # type: ignore[arg-type]
+    assert flow_item.status == "claimed"
+    assert {i.status for i in work["items"] if i is not flow_item} == {"cancelled"}
+
+
+async def test_a_retired_asset_resolve_answers_the_open_evidence_requests(work: dict[str, Any]) -> None:
+    from app.services import ctem_case_asset_retire as retire
+
+    case = _case(state="analyzing")
+    work["bind"](case)
+    db = _Db([_request(case, "Installed version", "open")])
+    await retire._cancel_decisions(db, case, evidence=retire.REMOVED, subject="host-1", now=NOW)  # type: ignore[arg-type]
+    answered = [e for e in db.added if isinstance(e, CtemCaseEvent) and e.kind == "evidence_request"]
+    assert [(e.to_value, e.evidence) for e in answered] == [("answered", store.OBSOLETE_EVIDENCE_REQUEST)]
+
+
 async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:
     db = _HealDb([("ctem:f1:state", {}, NOW)], [])
     assert await store.cancel_orphaned_close_work(db, now=NOW) == 0  # type: ignore[arg-type]

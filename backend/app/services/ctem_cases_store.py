@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, or_, select, text, update
+from sqlalchemy import String, and_, cast, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -729,7 +729,14 @@ CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
 
 
 async def cancel_on_close(
-    db: AsyncSession, case: CtemCase, *, state: str, actor: str, actor_kind: str, now: datetime
+    db: AsyncSession,
+    case: CtemCase,
+    *,
+    state: str,
+    actor: str,
+    actor_kind: str,
+    now: datetime,
+    closed_at: datetime | None = None,
 ) -> int:
     """Cancel the open work items and armed timers of a case a person, an agent or the loop just closed (#2494, #3337).
 
@@ -738,6 +745,8 @@ async def cancel_on_close(
     (one helper, ``ctem_case_delete.cancel_case_work``). An agent closing the case
     from the run that answers one of its items keeps that held item, to complete it
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
+    *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
+    evidence requests filed at or before it end; what came after is new work.
     Answers how many items were cancelled.
     """
     from app.services.ctem_case_delete import cancel_case_work
@@ -758,10 +767,11 @@ async def cancel_on_close(
         keep_held=actor_kind != "user",
         # The close is the decision: its cancelled loop item counts (#3251).
         count_decision=True,
+        filed_before=closed_at,
     )
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
-        await answer_open_evidence_requests(db, case, now=now)
+        await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
     return len(items)
 
 
@@ -769,12 +779,15 @@ async def cancel_on_close(
 OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform"
 
 
-async def answer_open_evidence_requests(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
+async def answer_open_evidence_requests(
+    db: AsyncSession, case: CtemCase, *, now: datetime, asked_before: datetime | None = None
+) -> int:
     """Answer every open evidence request of *case* as obsolete (#3560); answers how many.
 
     One ``evidence_request`` event ``answered`` per open request, naming the same thing
     (``ctem_gate_order.open_evidence_requests`` then lists none), its evidence
-    :data:`OBSOLETE_EVIDENCE_REQUEST`. The caller commits.
+    :data:`OBSOLETE_EVIDENCE_REQUEST`. With *asked_before*, a request last opened after it
+    is new and stays open. The caller commits.
     """
     from app.services.ctem_gate_order import open_evidence_requests
 
@@ -783,7 +796,19 @@ async def answer_open_evidence_requests(db: AsyncSession, case: CtemCase, *, now
         .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
         .order_by(CtemCaseEvent.at.asc())
     )
-    pending = open_evidence_requests(rows.scalars())
+    history = list(rows.scalars())
+    pending = open_evidence_requests(history)
+    if asked_before is not None:
+        bound = rules.as_utc(asked_before)
+        opened: dict[str, datetime | None] = {}
+        for event in history:
+            if event.to_value != "answered":
+                opened[" ".join(str(event.reason or "").lower().split())] = rules.as_utc(event.at)
+        pending = [
+            what
+            for what in pending
+            if (at := opened.get(" ".join(what.lower().split()))) is None or bound is None or at <= bound
+        ]
     for what in pending:
         db.add(
             _event(
@@ -812,21 +837,34 @@ async def cancel_orphaned_close_work(
     can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
     closed case with an open item created at or before its close (``state_since``) gets
     :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
-    item stays with its run, its open evidence requests are answered. An item filed after
-    the close is new work and never selects the case. Idempotent: a healed case has no such
+    item (a run's or an active flow's) stays with it, its open evidence requests are answered.
+    An item, a timer or an evidence request filed after the close is new work: it never
+    selects the case and the heal leaves it open. Idempotent: a healed case has no such
     item left. At most *batch* cases per call. The caller commits.
     """
+    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.work_item_ctem_case import CTEM_KEY_PREFIX, case_id_of
 
     now = now or datetime.now(UTC)
+    flow_holds = (
+        select(FlowRun.id)
+        .where(
+            FlowRun.status.in_(FLOW_RUN_ACTIVE_STATUSES),
+            FlowRun.trigger_context["work_item_id"].astext == cast(WorkItem.id, String),
+        )
+        .exists()
+    )
     rows = (
         await db.execute(
             select(WorkItem.correlation_key, WorkItem.payload, WorkItem.created_at).where(
                 WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
                 WorkItem.correlation_key.startswith(CTEM_KEY_PREFIX),
                 # A held item stays with its run: it never selects its case again.
-                or_(WorkItem.status.notin_(("claimed", "in_progress")), WorkItem.claimed_by_run_id.is_(None)),
+                or_(
+                    WorkItem.status.notin_(("claimed", "in_progress")),
+                    and_(WorkItem.claimed_by_run_id.is_(None), ~flow_holds),
+                ),
             )
         )
     ).all()
@@ -852,7 +890,9 @@ async def cancel_orphaned_close_work(
         closed_at = rules.as_utc(case.state_since)
         if closed_at is None or oldest[case.id] > closed_at:
             continue
-        await cancel_on_close(db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
+        await cancel_on_close(
+            db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
+        )
         healed += 1
     return healed
 
