@@ -28,7 +28,9 @@ TIED = "XTM One set up these playbooks itself."
 FREE = "Later on, XTM One keeps them current."
 
 
-def _shape(cue_at: float) -> list:
+def _shape(
+    cue_at: float,
+) -> tuple[list[StepWindow], list[speech_timing.SpokenWord], narration_cues.PlacedCue]:
     steps = [
         StepWindow(13, "click", "provisioned by XTM One (row 1)", 65.9, 67.0),
         StepWindow(14, "click", "", 67.0, 90.0),
@@ -36,7 +38,7 @@ def _shape(cue_at: float) -> list:
     tied = speech_timing.paced_words(TIED, cue_at, 3.0)
     free = speech_timing.paced_words(FREE, 92.0, 3.0)
     cue = narration_cues.PlacedCue(1, TIED, 14, 67.0, cue_at, cue_at + 3.0)
-    return [steps, [*tied, *free], cue]
+    return steps, [*tied, *free], cue
 
 
 def test_a_label_said_inside_another_steps_tied_cue_on_time_is_no_slip() -> None:
@@ -63,7 +65,7 @@ def test_the_clause_b_shape_still_holds() -> None:
 TAKE = "0f3c4a55-8a5b-4d2e-9a3a-2b1b4c5d6e7f"
 
 
-def _scene_slips(tied_step: int) -> list:
+def _scene_slips(tied_step: int) -> list[narration_cues.SyncSlip]:
     events = [
         {"step": 0, "action": "click", "label": "Overview", "t0": 3.5, "ta": 4.0, "t1": 4.3, "ok": True},
         {
