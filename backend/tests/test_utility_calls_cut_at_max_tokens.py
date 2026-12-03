@@ -1413,11 +1413,10 @@ async def test_evaluation_trace_is_left_as_main_leaves_it_when_the_first_call_fa
 
 
 def test_usage_breakdowns_are_added_key_by_key():
-    from app.services.evaluation_engine import _add_usage
+    from app.llm.base import add_usage
 
-    total: dict = {}
-    _add_usage(total, {"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 4}})
-    _add_usage(total, {"prompt_tokens": 7, "prompt_tokens_details": {"cached_tokens": 1}})
+    total = add_usage({}, {"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 4}})
+    total = add_usage(total, {"prompt_tokens": 7, "prompt_tokens_details": {"cached_tokens": 1}})
 
     assert total == {"prompt_tokens": 17, "prompt_tokens_details": {"cached_tokens": 5}}
 

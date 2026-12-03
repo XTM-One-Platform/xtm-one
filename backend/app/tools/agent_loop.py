@@ -3293,10 +3293,10 @@ def _end_aborted_generation(
     that returned settled it, so no call is counted twice. With nothing
     reported (a non-streamed call, a stream stopped before its provider's
     first usage event) the span closes with the error alone, as before -
-    unless the model declined (``ModelDeclinedError``): a decline is billed,
-    and the error carries what it consumed. A call a failover fallback was
-    serving is closed, and its usage recorded, under that fallback's model,
-    which the wrapper noted on the sink.
+    unless the model declined (``ModelDeclinedError``, or legs of an exhausted
+    failover): a decline is billed, and the error carries what it consumed. A
+    call a failover fallback was serving is closed, and its usage recorded,
+    under that fallback's model, which the wrapper noted on the sink.
     """
     served_model = getattr(usage_sink, "served_model", None)
     if not (isinstance(served_model, str) and served_model):
@@ -3304,6 +3304,16 @@ def _end_aborted_generation(
     usage = usage_sink.take() if usage_sink is not None else {}
     if not usage and isinstance(error, ModelDeclinedError):
         usage = dict(error.usage)
+    elif not usage:
+        from app.llm.router import AllProvidersFailedError
+
+        if isinstance(error, AllProvidersFailedError):  # its declined legs, unstreamed
+            usage = dict(error.declined_usage)
+    if served_model is None and (parts := _lf_usage_parts(usage)):
+        # Only declined legs, all one model's: closed under the model that consumed it.
+        models = {part_model for part_model, _ in parts}
+        if len(models) == 1:
+            served_model = models.pop()
     if gen_ctx is not None:
         close_kwargs: dict[str, Any] = {"usage": usage} if usage else {}
         if served_model:
