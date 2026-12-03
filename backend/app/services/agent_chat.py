@@ -9003,6 +9003,25 @@ async def run_agent_chat(
                     )
                     transfer_result.clear()
 
+            # A caller's schema is checked against the target as it is NOW:
+            # its owner may have turned the opt-in off since the tool (or
+            # the mandatory routing) accepted it, and the turn below runs on
+            # the row re-read from the database.
+            if transfer_result and session_output_schema_from_caller:
+                _fresh_target = (
+                    await db.execute(
+                        select(Agent).where(Agent.id == uuid.UUID(transfer_result["agent_id"]))
+                    )
+                ).scalar_one_or_none() or transfer_result["agent"]
+                _late_refusal = _transfer_contract_refusal(_fresh_target)
+                if _late_refusal:
+                    logger.info(
+                        "Skipping transfer to agent %s: %s",
+                        transfer_result["agent_id"],
+                        _late_refusal,
+                    )
+                    transfer_result.clear()
+
             # ── Handle transfer (if the agent decided to transfer) ────
             # Both kinds arrive here: the mandatory one above, and one the
             # agent asked for by tool. Executing either creates a child run

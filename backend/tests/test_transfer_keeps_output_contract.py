@@ -52,12 +52,15 @@ class _DB(_ChainDB):
     no_autoflush = contextlib.nullcontext()
 
 
-async def _transferring_turn(*, opted_in: bool = False, mandatory: bool = False, **run_kwargs) -> dict:
+async def _transferring_turn(
+    *, opted_in: bool = False, mandatory: bool = False, opt_out_after_tool: bool = False, **run_kwargs
+) -> dict:
     """The Analyst transfers to the Controller, which answers ``_FENCED``.
 
     *opted_in* is the Controller's ``accept_caller_output_format``;
     *mandatory* routes the transfer after the Analyst's answer instead of
-    through ``transfer_to_agent``.
+    through ``transfer_to_agent``. *opt_out_after_tool* turns the opt-in off
+    once the tool accepted the transfer, as an owner saving the agent then.
     """
     analyst = _desk("Analyst")
     controller = _desk("Controller")
@@ -91,6 +94,8 @@ async def _transferring_turn(*, opted_in: bool = False, mandatory: bool = False,
                 )
                 result = await kwargs["executor"].execute_tool(call)
                 turn["transfer_result"] = str(getattr(result, "content", result))
+                if opt_out_after_tool:
+                    controller.accept_caller_output_format = False
             return ChatResponse(content=_ANALYST, model="fake-model", stop_reason="end_turn")
         return ChatResponse(content=_FENCED, model="fake-model", stop_reason="end_turn")
 
@@ -185,3 +190,28 @@ async def test_a_mandatory_transfer_carries_the_flow_schema():
     assert result["transferred_to"] == str(result["controller"].id)
     assert result["turns"]["Controller"]["kwargs"]["session_output_schema"] == _SCHEMA
     assert json.loads(result["text"]) == {"statut": "OK"}
+
+
+@pytest.mark.asyncio
+async def test_an_opt_in_turned_off_after_the_tool_accepted_stops_the_transfer():
+    """The target's row is read again before its turn: an opt-in turned off since is honoured."""
+    result = await _transferring_turn(
+        opted_in=True,
+        opt_out_after_tool=True,
+        session_output_schema=_SCHEMA,
+        session_output_schema_from_caller=True,
+    )
+
+    assert "Transferring conversation" in result["turns"]["Analyst"]["transfer_result"]
+    assert result["transferred_to"] is None
+    assert "Controller" not in result["turns"]
+    assert json.loads(result["text"]) == {"statut": "A_CORRIGER"}
+
+
+@pytest.mark.asyncio
+async def test_a_flow_schema_is_not_held_to_the_opt_in():
+    """A flow's schema replaces the format by design: an opted-out target still takes it."""
+    result = await _transferring_turn(opted_in=False, session_output_schema=_SCHEMA)
+
+    assert result["transferred_to"] == str(result["controller"].id)
+    assert result["turns"]["Controller"]["kwargs"]["session_output_schema_from_caller"] is False
