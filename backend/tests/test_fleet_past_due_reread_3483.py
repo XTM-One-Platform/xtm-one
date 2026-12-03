@@ -15,7 +15,12 @@ from typing import Any, cast
 
 import pytest
 
-from app.services.fleets import FLEET_PAST_DUE_NAME, ensure_fleet_past_due_listener, fleet_past_due_prompt
+from app.services.fleets import (
+    FLEET_PAST_DUE_NAME,
+    ensure_fleet_past_due_listener,
+    fleet_past_due_prompt,
+    fleet_past_due_trigger,
+)
 from app.services.work_item_past_due import PAST_DUE_EVENT
 
 
@@ -105,3 +110,36 @@ async def test_an_existing_listener_takes_the_re_read_prompt_on_upgrade() -> Non
     assert not await ensure_fleet_past_due_listener(cast(Any, _Db([old])), fleet, agent)
     assert old.prompt == fleet_past_due_prompt(fleet)
     assert "re-read with their own tools the objects it references" in old.prompt
+
+
+@pytest.mark.asyncio
+async def test_the_trigger_and_the_stale_branch_hold_together_for_a_gate_item_3561() -> None:
+    """Review on #3562: the trigger leaves an open decision out (#3085).
+
+    A gate item reaches the listener only once its needs_human is cleared, or
+    through a listener still on its pre-#3085 trigger until its upgrade; the
+    stale branch therefore hangs on the case's state, never on needs_human, and
+    the upgrade gives an old listener the filter and the prompt together.
+    """
+    assert fleet_past_due_trigger() == {
+        "event": PAST_DUE_EVENT,
+        "scope": "fleet",
+        "filter": {"needs_human": False},
+    }
+    prompt = _prompt()
+    start = prompt.index("When the CTEM case it references is in a terminal state")
+    stale_branch = prompt[start : prompt.index("for that item.", start)]
+    assert "needs_human" not in stale_branch
+    old = SimpleNamespace(
+        name=FLEET_PAST_DUE_NAME,
+        trigger_type="platform_event",
+        trigger_config={"event": PAST_DUE_EVENT, "scope": "fleet"},
+        prompt="When it waits for a person's decision (needs_human), stop there.",
+        ai_label=True,
+    )
+    fleet = _fleet()
+    agent = cast(Any, SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), is_company_managed=False))
+    assert not await ensure_fleet_past_due_listener(cast(Any, _Db([old])), fleet, agent)
+    assert old.trigger_config == fleet_past_due_trigger()
+    assert old.prompt == fleet_past_due_prompt(fleet)
+    assert "the item itself is stale" in old.prompt
