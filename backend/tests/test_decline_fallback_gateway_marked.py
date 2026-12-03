@@ -307,3 +307,32 @@ async def test_a_run_routed_to_a_marked_model_still_tries_every_static_fallback(
 
     assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_OPUS_4_8}"
     assert primary.models_called == [_SONNET, _FIRST, _FIRST, _SECOND, _SONNET_5, _OPUS_4_8]
+
+
+async def test_a_route_to_a_model_both_marked_and_static_keeps_the_higher_ranked_marks():
+    """Aikido on #3587: the route came from the static list, so slicing the marked one skipped _FIRST."""
+    wrapper, primary, _ = _wrapper({_SONNET: "frontier_llm", _SONNET_5: "frontier_llm"}, marked=(_FIRST, _OPUS_4_8))
+    await wrapper.chat(_messages(), model=_SONNET)  # routed to Opus 4.8, a static fallback
+    primary.declines[_OPUS_4_8] = "cyber"
+
+    assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_FIRST}"
+
+
+async def test_marked_models_that_declined_in_this_run_are_not_asked_again():
+    """Aikido on #3587: a decline is billed, so a model that declined in this run is not re-asked."""
+    declines = {m: "cyber" for m in (_SONNET, _FIRST, _SECOND)}
+    wrapper, primary, _ = _wrapper(declines)
+    await wrapper.chat(_messages(), model=_SONNET)  # marks decline, Sonnet 5 answers and is routed
+    primary.declines[_SONNET_5] = "cyber"
+
+    assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_OPUS_4_8}"
+    assert primary.models_called == [_SONNET, _FIRST, _SECOND, _SONNET_5, _SONNET_5, _OPUS_4_8]
+
+
+async def test_a_marked_model_that_only_failed_transiently_is_asked_again():
+    wrapper, primary, _ = _wrapper({_SONNET: "cyber"}, errors={_FIRST: RuntimeError("429")})
+    await wrapper.chat(_messages(), model=_SONNET)  # _FIRST fails, _SECOND answers and is routed
+    primary.declines[_SECOND] = "cyber"
+    primary.errors.clear()
+
+    assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_FIRST}"

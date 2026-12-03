@@ -2464,6 +2464,9 @@ class FailoverLLMProvider(BaseLLMProvider):
         # (:meth:`_targets_after`). Later calls of this wrapper - one agent
         # run - go straight to it instead of being declined again.
         self._decline_routes: dict[str, str] = {}
+        # Requested model -> its decline fallbacks that declined in this run: a decline is
+        # billed, so one is not asked again (:meth:`_targets_after`).
+        self._failed_decline_fallbacks: dict[str, set[str]] = {}
         self.provider_name = primary.provider_name
         self.provider_config_id = getattr(primary, "provider_config_id", None)
         self.provider_config_label = getattr(primary, "provider_config_label", None)
@@ -2530,27 +2533,26 @@ class FailoverLLMProvider(BaseLLMProvider):
         handed, on the primary's own provider, to the models it marks for a
         :data:`MARKED_DECLINE_CATEGORIES` decline, by rank, then to those the
         requested one declares (:func:`decline_fallback_models`), in order -
-        the list holding *routed*, the one this call was sent to, resumed after it; one that
-        provider does not serve is skipped (:meth:`_served_decline_fallback`).
+        without *routed*, the one this call was sent to, and those that declined
+        earlier in this run; one that provider does not serve is skipped
+        (:meth:`_served_decline_fallback`).
         Then comes the usual chain, without a target already tried.
         """
         requested = self._target_model(self.primary, model)
         tried = {self._target_key(self.primary, routed or requested)}
         declined: list[tuple[BaseLLMProvider, str | None]] = []
         if isinstance(exc, ModelDeclinedError) and exc.failover_allowed:
+            failed = self._failed_decline_fallbacks.get(requested or "", set())
+            if routed:
+                failed.add(routed)
+                self._failed_decline_fallbacks[requested or ""] = failed
             marked = await self._marked_decline_fallbacks(exc)
-            static = decline_fallback_models(requested)
-            # Only the list *routed* came from resumes after it: a route chosen from the static
-            # ones (a ``frontier_llm`` decline) leaves the marked ones untried.
-            if routed in marked:
-                marked = marked[marked.index(routed) + 1:]
-            elif routed in static:
-                static = static[static.index(routed) + 1:]
-            models = tuple(dict.fromkeys((*marked, *static)))
+            models = dict.fromkeys((*marked, *decline_fallback_models(requested)))
             declined = [
                 (self.primary, fallback_model)
                 for fallback_model in models
-                if fallback_model not in (requested, routed)
+                if fallback_model != requested
+                and fallback_model not in failed
                 and self._can_chat(self.primary, fallback_model)
                 and await self._served_decline_fallback(requested, fallback_model)
             ]
@@ -2592,6 +2594,12 @@ class FailoverLLMProvider(BaseLLMProvider):
             self.primary.provider_name,
         )
         return False
+
+    def _decline_fallback_failed(self, model: str | None, fallback_model: str | None) -> None:
+        """Leave *fallback_model* out of *model*'s later declines in this run."""
+        requested = self._target_model(self.primary, model)
+        if requested and fallback_model:
+            self._failed_decline_fallbacks.setdefault(requested, set()).add(fallback_model)
 
     def _route_declined(self, model: str | None, fallback_model: str | None) -> None:
         """Send *model*'s later calls straight to the decline fallback that answered."""
@@ -3109,6 +3117,8 @@ class FailoverLLMProvider(BaseLLMProvider):
                 failures.append((fallback.provider_name, fb_exc))
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # A request-caused error surfacing mid-chain (e.g. the
                     # primary failed transiently, then a fallback got the 413)
@@ -3288,6 +3298,8 @@ class FailoverLLMProvider(BaseLLMProvider):
                 failures.append((fallback.provider_name, fb_exc))
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # Same rationale as ``_failover_call``: a request-caused
                     # error (413 payload size, context overflow) reproduces on
