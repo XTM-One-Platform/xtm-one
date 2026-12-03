@@ -2074,7 +2074,8 @@ class StreamUsageSink:
     each time it learns more (every count is cumulative, so a report replaces
     the last) and ``restart``s the sink when it opens a new attempt: an
     attempt it retries or fails over is re-sent, and only the attempt in
-    flight belongs to the call.
+    flight belongs to the call - unless it was billed without an answer (a
+    decline): the failover wrapper ``keep``s it, and it stays with the call.
 
     The caller reads it only when the call did not return, with ``take``,
     which hands the usage out once. A call that returns carries its usage in
@@ -2088,10 +2089,12 @@ class StreamUsageSink:
     is recorded under the model that produced its output, not the one asked.
     """
 
-    __slots__ = ("_on_first_output", "_served_model", "_settled", "_usage")
+    __slots__ = ("_kept", "_on_first_output", "_served_model", "_settled", "_usage")
 
     def __init__(self) -> None:
         self._usage: dict = {}
+        # Abandoned attempts that were billed anyway; ``restart`` leaves them.
+        self._kept: dict = {}
         self._settled = False
         self._served_model: str | None = None
         self._on_first_output: Callable[[], None] | None = None
@@ -2124,6 +2127,14 @@ class StreamUsageSink:
             self._usage = {}
             self._served_model = None
 
+    def keep(self, usage: dict | None) -> None:
+        """The attempt in flight ended billed but unanswered (a decline that
+        consumed *usage*, else what it reported): it stays with the call across
+        the next ``restart``."""
+        if not self._settled:
+            self._kept = add_usage(self._kept, usage or self._usage)
+            self._usage = {}
+
     def note_served_model(self, model: str | None) -> None:
         """The attempt in flight is served with *model* (a failover fallback's)."""
         if not self._settled:
@@ -2148,12 +2159,32 @@ class StreamUsageSink:
         """The call returned: its usage travels in its response."""
         self._settled = True
         self._usage = {}
+        self._kept = {}
 
     def take(self) -> dict:
-        """The aborted call's usage, once; ``{}`` when nothing was reported."""
-        usage = self._usage
+        """The aborted call's usage, kept attempts included, once; ``{}`` when nothing was reported."""
+        usage = add_usage(self._kept, self._usage) if self._kept else self._usage
         self.settle()
         return usage
+
+
+def add_usage(total: dict, usage: dict | None) -> dict:
+    """*total* plus *usage* as a new dict: counts added, a ``*_tokens_details``
+    breakdown key by key, anything else the latest."""
+    merged = dict(total)
+    for key, value in (usage or {}).items():
+        before = merged.get(key)
+        if isinstance(value, dict) and isinstance(before, dict):
+            merged[key] = add_usage(before, value)
+        elif _is_count(value) and _is_count(before):
+            merged[key] = before + value
+        else:
+            merged[key] = value
+    return merged
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def usage_sink_of(kwargs: dict) -> StreamUsageSink | None:

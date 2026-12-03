@@ -44,6 +44,7 @@ from app.llm.base import (
     ChatMessage,
     ContextOverflowError,
     StreamUsageSink,
+    add_usage,
     count_llm_retries,
 )
 from app.llm.cut_answers import (
@@ -1044,25 +1045,6 @@ async def _get_evaluator_llm(
 def _ms(start: float, end: float) -> int:
     """Convert perf_counter delta to milliseconds."""
     return round((end - start) * 1000)
-
-
-def _is_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _add_usage(total: dict, usage: dict | None) -> None:
-    """Fold one request's usage into *total*: counts added, a breakdown map
-    (``prompt_tokens_details``, ...) added key by key, anything else the latest."""
-    for key, value in (usage or {}).items():
-        before = total.get(key)
-        if isinstance(value, dict) and isinstance(before, dict):
-            merged = dict(before)
-            _add_usage(merged, value)
-            total[key] = merged
-        elif _is_count(value) and _is_count(before):
-            total[key] = before + value
-        else:
-            total[key] = value
 
 
 def _build_judge_trace(
@@ -2450,7 +2432,7 @@ async def _single_model_call(
             return usages[0] if usages else None
         total: dict = {}
         for usage in usages:
-            _add_usage(total, usage)
+            total = add_usage(total, usage)
         return total
 
     def _still_cut() -> AnswerStillCutError:

@@ -73,6 +73,7 @@ from app.llm.provider_access import (
     provider_routing,
 )
 from app.llm.router import (
+    AllProvidersFailedError,
     FailoverLLMProvider,
     get_llm_for_user,
     select_provider_configs,
@@ -1521,7 +1522,11 @@ async def _proxy_via_provider_chat(
         result = ChatResponse(
             content="",
             model=effective_model_name,
-            usage=exc.usage if isinstance(exc, ModelDeclinedError) else {},
+            usage=(
+                exc.usage if isinstance(exc, ModelDeclinedError)
+                else exc.declined_usage if isinstance(exc, AllProvidersFailedError)
+                else {}
+            ),
         )
 
     content = result.content or ""
