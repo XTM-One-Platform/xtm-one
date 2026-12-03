@@ -622,3 +622,15 @@ def test_a_structured_answer_with_valid_links_is_returned_as_written():
     text = json.dumps({"source_ref": {"url": f"{BASE}/dashboard/id/{UUID}"}})
     assert url_guard.guard_json_urls(text, [BASE]) is text
     assert url_guard.guard_json_urls("not json /dashboard/id/x", [BASE]) == "not json /dashboard/id/x"
+
+
+def test_a_structured_answer_leaves_its_inline_and_fenced_code_as_written():
+    """A string value is guarded like answer text: its code spans are skipped."""
+    inline = f"Run `curl {BASE}/dashboard/id/8b3cbfca` then open {BASE}/dashboard/id/8b3cbfca."
+    fenced = f"```\n{BASE}/dashboard/id/{UUID}\n```"
+    code_only = f"`{BASE}/dashboard/id/{UUID}`"
+    payload = {"steps": inline, "snippet": fenced, "ref": code_only}
+    out = json.loads(url_guard.guard_json_urls(json.dumps(payload), [BASE]))
+    assert out["steps"] == f"Run `curl {BASE}/dashboard/id/8b3cbfca` then open `{BASE}/dashboard/id/8b3cbfca`."
+    assert out["snippet"] == fenced
+    assert out["ref"] == code_only

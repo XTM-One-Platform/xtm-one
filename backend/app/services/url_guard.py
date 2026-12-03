@@ -881,6 +881,18 @@ def _guard_segment(text: str, ctx: _GuardContext) -> str:
     return _URL_TOKEN_RE.sub(lambda m: _replace_token(m, ctx), text)
 
 
+def _guard_text(text: str, ctx: _GuardContext) -> str:
+    """*text* guarded outside its code blocks and inline code, left as written."""
+    out: list[str] = []
+    last = 0
+    for m in _CODE_SPAN_RE.finditer(text):
+        out.append(_guard_segment(text[last : m.start()], ctx))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(_guard_segment(text[last:], ctx))
+    return "".join(out)
+
+
 def _guard_context(
     base_urls: list[str] | None,
     *,
@@ -941,20 +953,14 @@ def guard_urls(
         ctx = _guard_context(base_urls, conversation_id=conversation_id, run_id=run_id)
 
         # Skip code blocks / inline code: process only non-code slices.
-        out: list[str] = []
-        last = 0
-        for m in _CODE_SPAN_RE.finditer(text):
-            out.append(_guard_segment(text[last : m.start()], ctx))
-            out.append(m.group(0))
-            last = m.end()
-        out.append(_guard_segment(text[last:], ctx))
+        guarded = _guard_text(text, ctx)
 
         if stats_out is not None:
             stats_out.detected = ctx.stats.detected
             stats_out.validated = ctx.stats.validated
             stats_out.corrected = ctx.stats.corrected
             stats_out.removed = ctx.stats.removed
-        return "".join(out)
+        return guarded
     except Exception as exc:
         logger.warning(
             "url_guard: post-processing failed — returning original text: %s",
@@ -970,7 +976,8 @@ def _guard_json_value(value: object, ctx: _GuardContext) -> tuple[object, bool]:
     A string that is one platform URL is validated, corrected or, when it
     cannot be salvaged, dropped (its key removed): a structured field such as
     ``source_ref.url`` takes a link or nothing, never a search page or inline
-    code. Any other string is guarded like answer text.
+    code. Any other string is guarded like answer text, its code blocks and
+    inline code left as written.
     """
     if isinstance(value, dict):
         out: dict[str, object] = {}
@@ -985,12 +992,12 @@ def _guard_json_value(value: object, ctx: _GuardContext) -> tuple[object, bool]:
     if not isinstance(value, str) or not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
         return value, True
     stripped = value.strip()
-    if stripped and not any(ch.isspace() for ch in stripped):
+    if stripped and "`" not in stripped and not any(ch.isspace() for ch in stripped):
         matched = _match_platform_url(stripped, ctx)
         if matched is not None:
             new_url = _process_platform_url(stripped, matched, ctx)
             return (new_url, True) if new_url is not None else (None, False)
-    return _guard_segment(value, ctx), True
+    return _guard_text(value, ctx), True
 
 
 def guard_json_urls(
