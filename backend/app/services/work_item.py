@@ -2763,8 +2763,10 @@ async def update_work_item(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
+            # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
+            # never from a read a concurrent requeue has since overwritten.
             query = query.with_for_update()
         item = (await db.execute(query)).scalar_one_or_none()
         if item is None:
@@ -5268,8 +5270,11 @@ async def requeue_work_item(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
+        # Locked like a payload update: the requeue stamp and a concurrent payload write never cross (#3560).
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
+            await db.execute(
+                select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)).with_for_update()
+            )
         ).scalar_one_or_none()
         if item is None or await _gate_write(db, writer, item, "requeue") is None:
             return None

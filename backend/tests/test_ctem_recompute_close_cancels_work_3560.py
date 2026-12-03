@@ -354,6 +354,18 @@ def test_a_writer_never_sets_or_drops_the_requeue_stamp() -> None:
     assert carry_requeued_at(None, stored) is None
 
 
+def test_a_payload_write_and_a_requeue_lock_the_row() -> None:
+    """Both read the stamp under FOR UPDATE: a concurrent requeue is never overwritten by a stale payload."""
+    import inspect
+
+    from app.services import work_item
+
+    update_src = inspect.getsource(work_item.update_work_item)
+    assert "or payload is not None:" in update_src
+    assert "query = query.with_for_update()" in update_src
+    assert ".with_for_update()" in inspect.getsource(work_item.requeue_work_item)
+
+
 async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:
     db = _HealDb([("ctem:f1:state", {}, NOW)], [])
     assert await store.cancel_orphaned_close_work(db, now=NOW) == 0  # type: ignore[arg-type]
