@@ -43,6 +43,14 @@ def test_a_shared_word_never_gives_an_early_and_a_late_slip() -> None:
     assert [(slip.step, slip.ahead) for slip in slips] == [(4, True)]
 
 
+def test_overlapping_multi_word_labels_never_judge_the_shared_word_twice() -> None:
+    """The narration "user account settings": "User account" (step 1, 10 s) and "Account settings" (step 2, 41 s) overlap on
+    "account" from different first words; said at 40 s the word is step 2's alone, never early and late."""
+    steps = [StepWindow(1, "click", "User account", 10.0, 20.0), StepWindow(2, "click", "Account settings", 41.0, 50.0)]
+    words = speech_timing.paced_words("User account settings stay with the team.", 40.0, 3.0)
+    assert narration_cues.sync_slips("rec", words, steps) == []
+
+
 def test_a_real_desync_on_one_step_is_still_reported() -> None:
     """A label said 5 s before its only step still fails: the threshold is unchanged."""
     steps = [StepWindow(1, "click", "Alerts", 10.0, 30.0), StepWindow(2, "click", "Triggers tab", 40.0, 50.0)]

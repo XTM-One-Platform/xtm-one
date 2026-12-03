@@ -516,18 +516,23 @@ def sync_slips(
             if all(free[at : at + size]) and tuple(texts[at : at + size]) in runs
         ]
         said_at[window.step] = hits
-        for at, _size in hits:
-            owners.setdefault(at, []).append(window)
+        for at, run in hits:
+            for index in range(at, at + run):
+                owners.setdefault(index, []).append(window)
 
-    def _belongs(at: int, window: StepWindow) -> bool:
-        sharing = owners.get(at) or [window]
-        said = float(words[at].start)
-        nearest = min(sharing, key=lambda w: (abs(said - w.start), -w.start))
-        return nearest.step == window.step
+    def _belongs(at: int, run: int, window: StepWindow) -> bool:
+        # Every word of the run is the window's: a word two hits share (the same start or an overlap) goes to the
+        # step shown nearest the moment it is said, so no word is judged against two steps.
+        for index in range(at, at + run):
+            said = float(words[index].start)
+            nearest = min(owners.get(index) or [window], key=lambda w: (abs(said - w.start), -w.start))
+            if nearest.step != window.step:
+                return False
+        return True
 
     for window in windows:
         for at, size in said_at.get(window.step, ()):
-            if not _belongs(at, window):
+            if not _belongs(at, size, window):
                 continue
             said = float(words[at].start)
             if abs(said - window.start) > tolerance:
