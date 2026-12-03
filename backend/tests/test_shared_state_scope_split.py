@@ -75,10 +75,17 @@ async def test_a_company_managed_agent_writes_one_scope_in_chat_and_in_a_hidden_
 @pytest.mark.asyncio
 async def test_a_personal_agent_still_creates_personal_entries(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _capture_upserts(monkeypatch)
+
+    async def _no_fleet(_agent_id: Any) -> None:
+        return None
+
+    monkeypatch.setattr("app.services.coordination_scope.read_home_fleet", _no_fleet)
     _, executor = build_shared_state_tools(NO_DB, str(uuid.uuid4()), str(uuid.uuid4()))
     result = await _call(executor, "set_shared_state", key="k", value_json='{"n": 1}')
     assert not result.is_error, result.content
     assert calls[0]["is_company_managed"] is False
+    # An agent in no fleet keeps per-user entries (#3607).
+    assert calls[0]["home_workspace_id"] is None
 
 
 def _order_by(reader: CompanyManagedWriter | None) -> str:
