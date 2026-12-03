@@ -61,9 +61,14 @@ def test_nothing_off_and_unmeasured_are_said() -> None:
     assert "switched off" in quality.format_findings_listing(quality.QualityReport(0, skipped="disabled"))
     text = quality.format_findings_listing(quality.QualityReport(0, (_finding(0),), skipped="no browser"))
     assert text.startswith("Quality findings (the layout was not measured: no browser): 1,")
-    skipped = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser"))
-    assert skipped == "Quality findings: none read, the quality check was skipped: no browser."
-    assert "none in the pictures" not in skipped
+    # The layout was not measured but the content checks ran clean: their result is said, the layout's gap too.
+    layout_only = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser"))
+    assert layout_only == "Quality findings (the layout was not measured: no browser): none in the content checks."
+    # Neither was judged: never read as clean.
+    unjudged = (f"{quality.CONTENT_NOT_JUDGED}: the video changed while it was checked",)
+    skipped = quality.format_findings_listing(quality.QualityReport(0, skipped="no browser", unchecked=unjudged))
+    assert skipped.startswith("Quality findings: none read, the quality check was skipped: no browser.")
+    assert "Not judged (no finding read): the content checks" in skipped
 
 
 def test_unjudged_content_is_said_never_read_as_clean() -> None:

@@ -2853,10 +2853,11 @@ async def check_content(
         async with async_session() as db:
             project = await db.get(VideoProject, project_id)
             user = await db.get(User, user_id)
+            # An early exit judged nothing: said as not judged, never read as clean content (#3540 review).
             if project is None or user is None:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video is no longer there",))
             if expected_revision is not None and project.revision != expected_revision:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video changed while it was checked",))
             applied = await (
                 projects.effective_spec(db, project, user)
                 if authored is None
@@ -3299,8 +3300,11 @@ def format_findings_listing(report: QualityReport) -> str:
     not_judged = "".join(f"\nNot judged (no finding read): {item}" for item in report.unchecked)
     if not report.findings:
         if report.skipped:
-            # The check stopped before it judged anything (#3540 review): never read as a clean video.
-            return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+            if report.unchecked:
+                # Neither the layout nor every content check was judged (#3540 review): never read as clean.
+                return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+            # The content checks ran clean; only the layout was not measured (#3540 review).
+            return f"{head}: none in the content checks."
         return f"{head}: none.{not_judged}"
     lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
     seen: dict[str, int] = {}
