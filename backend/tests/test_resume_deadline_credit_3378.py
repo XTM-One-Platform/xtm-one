@@ -357,7 +357,8 @@ async def test_a_task_claimed_after_its_parent_failed_is_cancelled(monkeypatch):
         status="pending",
         error=None,
         completed_at=None,
-        started_at=datetime.now(UTC),
+        # Never started: a started one gets its own reason (#3574, test_parent_ended_while_running_3574.py).
+        started_at=None,
         metadata_json={"parent_run_id": str(uuid.uuid4())},
     )
     reason = await sub_agent.cancel_task_of_gone_parent(SimpleNamespace(commit=_commit), task, parent_status="failed")
