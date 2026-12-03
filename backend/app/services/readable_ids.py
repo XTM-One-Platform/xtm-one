@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Internal identifiers out of the prose a person reads (#3577).
 
 An agent-written briefing names things: "the Chisel tunneling case", not
@@ -10,8 +12,10 @@ more hexadecimal characters with a digit written right after an object noun
 ("case 6480a2f2", "decision 79537392", "sim 3f864b83"). Public identifiers that
 are names stay: CVE ids, CERT-FR references, ATT&CK technique ids, Jira keys,
 hostnames, IP addresses, ports, product versions, and file hashes (32, 40 or 64
-hexadecimal characters, observables a reader looks up). Addresses (URLs,
-markdown link targets, dotted hostnames) are never touched.
+hexadecimal characters, observables a reader looks up, even after a noun).
+Addresses (URLs, markdown link targets, dotted hostnames) and a host named
+after a host noun ("host cafe1234", "endpoint web01", a single-label name that
+looks like a short id) are never touched.
 """
 
 from __future__ import annotations
@@ -46,10 +50,12 @@ _NOUNS = (
 )
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-#: An id token after a noun: a UUID, or 6+ hexadecimal characters with a digit.
-_NOUN_TOKEN = rf"(?:{_UUID}|(?=[0-9a-f]*\d)[0-9a-f]{{6,}})"
 _EDGE_BEFORE = r"(?<![\w.\-/:])"
 _EDGE_AFTER = r"(?![\w\-/]|\.\w)"
+#: A file hash (MD5, SHA-1, SHA-256): a public observable, kept even after a noun.
+_FILE_HASH = rf"(?:[0-9a-f]{{64}}|[0-9a-f]{{40}}|[0-9a-f]{{32}}){_EDGE_AFTER}"
+#: An id token after a noun: a UUID, or 6+ hexadecimal characters with a digit, never a file hash.
+_NOUN_TOKEN = rf"(?:{_UUID}|(?!{_FILE_HASH})(?=[0-9a-f]*\d)[0-9a-f]{{6,}})"
 
 _NOUN_RE = "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(_NOUNS, key=len, reverse=True))
 #: A noun followed by one or more ids ("finding 3ddd0ec / ee65d7ff and 016d9dbf").
@@ -66,9 +72,12 @@ _BARE_SHORT_ID = re.compile(
     rf"{_EDGE_BEFORE}(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{{7,12}}{_EDGE_AFTER}",
     re.IGNORECASE,
 )
-#: Addresses kept verbatim: a URL, a markdown link target, a dotted hostname.
+#: Host nouns: the name written after one is a hostname, single-label ones included ("host cafe1234").
+_HOST_NOUNS = r"(?:host(?:name)?|endpoint|server|machine|workstation|device)s?"
+#: Addresses kept verbatim: a URL, a markdown link target, a dotted hostname, a host named after a host noun.
 _ADDRESS = re.compile(
-    r"\]\([^)\s]*\)|\bhttps?://\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b",
+    r"\]\([^)\s]*\)|\bhttps?://\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b"
+    rf"|\b{_HOST_NOUNS}\s+(?!{_UUID})[a-z0-9][a-z0-9-]*\b",
     re.IGNORECASE,
 )
 
@@ -78,8 +87,33 @@ _DETERMINERS = frozenset(
 )
 #: Words after which the noun needs "the" ("in case X" -> "in the case").
 _NEEDS_ARTICLE = frozenset(
-    "of in on for with from to by at into under via and or "
-    "close answer approve launch see read delete open reopen run check".split()
+    [
+        "of",
+        "in",
+        "on",
+        "for",
+        "with",
+        "from",
+        "to",
+        "by",
+        "at",
+        "into",
+        "under",
+        "via",
+        "and",
+        "or",
+        "close",
+        "answer",
+        "approve",
+        "launch",
+        "see",
+        "read",
+        "delete",
+        "open",
+        "reopen",
+        "run",
+        "check",
+    ]
 )
 _PARENS_LEFT = re.compile(r"\(\s*(?:the\s+)?(?:(?:" + _NOUN_RE + r")(?:e?s)?)?\s*\)", re.IGNORECASE)
 _SPACES = re.compile(r"[ \t]{2,}")

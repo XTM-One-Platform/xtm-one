@@ -47,6 +47,10 @@ def test_an_internal_id_is_flagged(text: str) -> None:
         "see https://ctem.one.filigran.io/ctem/cases/96ba1fe7-0000-4000-8000-000000000001",
         "[the Chrome case](https://ctem.one.filigran.io/ctem/cases/96ba1fe7)",
         "a 151 hosts case",
+        "report " + "ab12" * 16,
+        "sample " + "cd34" * 10 + " and report " + "ef56" * 8,
+        "The endpoint cafe1234 is exposed on RDP 3389",
+        "host cafe1234 and hosts web01, db02",
     ],
 )
 def test_a_public_identifier_is_kept(text: str) -> None:
