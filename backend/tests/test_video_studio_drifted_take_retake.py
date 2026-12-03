@@ -140,8 +140,8 @@ def test_a_real_repeat_is_never_spoken_again(monkeypatch, tmp_path):
     assert said == []
 
 
-def _check(monkeypatch, tmp_path, heard_findings: list[list[Finding]]):
-    media = _media(tmp_path)
+def _check(monkeypatch, tmp_path, heard_findings: list[list[Finding]], *, media=None, remix_fails: int = 0):
+    media = media if media is not None else _media(tmp_path)
     said = _speaks(monkeypatch, tmp_path)
     hearings = iter(heard_findings)
 
@@ -157,6 +157,8 @@ def _check(monkeypatch, tmp_path, heard_findings: list[list[Finding]]):
 
     async def remix():
         remixed.append(True)
+        if len(remixed) <= remix_fails:
+            raise RuntimeError("the new take no longer lays out")
         return None
 
     plan = SimpleNamespace(
@@ -177,22 +179,41 @@ def _check(monkeypatch, tmp_path, heard_findings: list[list[Finding]]):
             remix=remix,
         )
     )
-    return checks, said, remixed
+    return checks, said, remixed, media
 
 
 def test_a_drifted_take_is_retaken_mixed_and_heard_again_then_passes(monkeypatch, tmp_path):
-    checks, said, remixed = _check(monkeypatch, tmp_path, [[_repeat("b", drifted=True)], []])
+    checks, said, remixed, _ = _check(monkeypatch, tmp_path, [[_repeat("b", drifted=True)], []])
     assert said == ["b"] and remixed == [True]
     assert [f.kind for f in checks.findings] == [] and not checks.failed
 
 
 def test_a_real_written_repeat_still_fails_with_no_retake(monkeypatch, tmp_path):
-    checks, said, remixed = _check(monkeypatch, tmp_path, [[_repeat("a", drifted=False)]])
+    checks, said, remixed, _ = _check(monkeypatch, tmp_path, [[_repeat("a", drifted=False)]])
     assert said == [] and remixed == []
     assert [f.kind for f in checks.findings] == [REPEATED_SENTENCE] and checks.failed
 
 
 def test_a_take_that_drifts_again_is_retaken_only_once_and_fails(monkeypatch, tmp_path):
-    checks, said, remixed = _check(monkeypatch, tmp_path, [[_repeat("b", drifted=True)], [_repeat("b", drifted=True)]])
+    checks, said, remixed, _ = _check(
+        monkeypatch, tmp_path, [[_repeat("b", drifted=True)], [_repeat("b", drifted=True)]]
+    )
     assert said == ["b"] and remixed == [True]
     assert [f.kind for f in checks.findings] == [REPEATED_SENTENCE] and checks.failed
+
+
+def test_a_remix_that_fails_puts_back_the_placed_take_with_its_own_paced_words_and_notes(monkeypatch, tmp_path):
+    """A paced retake whose remix no longer lays out is undone whole: the placed take is mixed again with its own
+    paced and cued word times, never the discarded retake's, and the retake's pacing notes are gone."""
+    media = _media(tmp_path)
+    media.paced_words["b"] = (("kept", 0.0, 0.2),)
+    media.cued_words["b"] = (("cued", 0.0, 0.2),)
+    _paces(monkeypatch, removed=0.6)
+    before = dict(media.voice_paths)
+    _checks, _said, remixed, media = _check(
+        monkeypatch, tmp_path, [[_repeat("b", drifted=True)], []], media=media, remix_fails=1
+    )
+    assert remixed == [True, True] and media.voice_paths == before
+    assert media.paced_words == {"b": (("kept", 0.0, 0.2),)} and media.cued_words == {"b": (("cued", 0.0, 0.2),)}
+    assert "Scene b: paced" not in media.notes
+    assert any("was not placed" in note for note in media.notes)

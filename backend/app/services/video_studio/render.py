@@ -2492,7 +2492,10 @@ async def check_render(
     # A take that said another scene's sentence instead of its own text is spoken again once, like a narration that
     # failed its own check, then the sound is mixed and heard again (*remix*); a sentence written once and said twice
     # in its own scene is never retaken, and every finding of the second hearing stands.
+    # Everything a retake changes on *media*, kept so a remix that fails puts the placed takes back whole: their paths,
+    # their spoken records, the word times laid for them (paced and cued) and the notes written before the retake.
     kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
+    kept_paced, kept_cued, kept_notes = dict(media.paced_words), dict(media.cued_words), list(media.notes)
     if (
         remix is not None
         and scene_id is None
@@ -2507,6 +2510,11 @@ async def check_render(
             media.voice_paths.clear()
             media.voice_paths.update(kept_paths)
             media.spoken[:] = kept_spoken
+            media.paced_words.clear()
+            media.paced_words.update(kept_paced)
+            media.cued_words.clear()
+            media.cued_words.update(kept_cued)
+            media.notes[:] = kept_notes
             media.notes.append(f"The narration spoken again was not placed: {format_exception_message(exc)[:300]}")
             stem = await remix()
         checks = await hear(stem)
