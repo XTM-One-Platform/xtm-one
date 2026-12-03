@@ -59,7 +59,7 @@ from app.models.evaluation import (
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
-from app.services.evaluation.aggregation import counts_in_headlines
+from app.services.evaluation.aggregation import LLM_COST_KEY, counts_in_headlines
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
 from app.services.evaluation.framing import REFUSED_CALLS_KEY, refused_main_cause
 from app.services.evaluation.metric_package import (
@@ -75,7 +75,7 @@ from app.services.evaluation.subjects import subject_id
 MAX_COMPARED_EVALUATIONS = 4
 #: The completed runs offered per evaluation for the run picker, newest first.
 RUN_CHOICES_PER_EVALUATION = 50
-COST_KEY = "performance.cost.llm"
+COST_KEY = LLM_COST_KEY
 _ENTRY_LABEL_CHARS = 120
 
 

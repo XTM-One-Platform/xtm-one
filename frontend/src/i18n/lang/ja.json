@@ -1,4 +1,7 @@
 {
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.": "エージェントの LLM 呼び出しの推定コストを、スコアに数えられるエントリについて合計した値です。ジャッジは含まれません。再利用された回答には、再利用元の実行のコストが付きます。",
+  "No entry the scores count has a recorded cost: its model may have no price.": "スコアに数えられるエントリのいずれにもコストが記録されていません。モデルに価格が設定されていない可能性があります。",
+  "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "スコアに数えられる {entries} 件のエントリのうち、コストが記録されているのは {priced} 件のみです。合計はその分だけです。",
   "Visibility": "公開範囲",
   "Show all": "すべて表示",
   "Items you own": "自分が所有する項目",
@@ -122,6 +125,7 @@
   "Hear how the voice says it": "音声での発音を聞く",
   "Hear {term}": "{term} を聞く",
   "heard {forms}": "聞き取り: {forms}",
+  "partial": "一部",
   "{count, plural, one {# attempt failed} other {# attempts failed}} on scene {scene}": "シーン {scene} で {count} 回の試行が失敗",
   "How every Video Studio voice-over says brand names and acronyms, through the strongest means its speech model offers. A video's own pronunciations replace an entry with the same written form; each narration and each render is heard back and checked against it.": "Video Studio のすべてのナレーションがブランド名や略語をどう読み上げるかを、音声モデルが提供する最も確実な方法で指定します。動画固有の発音は同じ表記のエントリより優先されます。各ナレーションと各レンダリングは聞き直され、この辞書と照合されます。",
   "IPA": "IPA",

@@ -1,4 +1,7 @@
 {
+  "Estimated cost of the agent's LLM calls, added up over the entries the scores count. The judge is not included. A reused answer carries the cost of the execution it reuses.": "Coste estimado de las llamadas LLM del agente, sumado sobre las entradas que cuentan las puntuaciones. El juez no está incluido. Una respuesta reutilizada lleva el coste de la ejecución que reutiliza.",
+  "No entry the scores count has a recorded cost: its model may have no price.": "Ninguna de las entradas que cuentan las puntuaciones tiene un coste registrado: puede que su modelo no tenga precio.",
+  "Only {priced} of the {entries} entries the scores count have a recorded cost: the total adds up those.": "Solo {priced} de las {entries} entradas que cuentan las puntuaciones tienen un coste registrado: el total suma solo esas.",
   "Visibility": "Visibilidad",
   "Show all": "Mostrar todo",
   "Items you own": "Elementos de los que es propietario",
@@ -122,6 +125,7 @@
   "Hear how the voice says it": "Escuchar cómo lo pronuncia la voz",
   "Hear {term}": "Escuchar {term}",
   "heard {forms}": "se oyó {forms}",
+  "partial": "parcial",
   "{count, plural, one {# attempt failed} other {# attempts failed}} on scene {scene}": "{count, plural, one {# intento fallido} other {# intentos fallidos}} en la escena {scene}",
   "How every Video Studio voice-over says brand names and acronyms, through the strongest means its speech model offers. A video's own pronunciations replace an entry with the same written form; each narration and each render is heard back and checked against it.": "Cómo cada locución de Video Studio pronuncia los nombres de marca y los acrónimos, con el medio más fiable que ofrece su modelo de voz. Las pronunciaciones propias de un vídeo sustituyen una entrada con la misma forma escrita; cada narración y cada renderizado se vuelven a escuchar y se comprueban con este léxico.",
   "IPA": "AFI",
