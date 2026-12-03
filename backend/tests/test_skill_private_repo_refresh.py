@@ -157,6 +157,7 @@ async def _refresh(db, client, *, credential_result=None, credential_error=None)
         resolver = AsyncMock(return_value=credential_result or _credential())
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=client),
         patch("app.services.skill_source.resolve_skill_credential", resolver),
     ):
@@ -564,6 +565,7 @@ async def test_one_credential_serves_several_skills_and_resolves_once():
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=_client(get)),
         patch("app.services.skill_source.resolve_skill_credential", resolver),
     ):

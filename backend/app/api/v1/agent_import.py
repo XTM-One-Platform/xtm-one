@@ -80,6 +80,7 @@ from app.services.audit import log_audit
 from app.services.builtin_tools.filtering import fold_unbound_instance_scopes
 from app.services.company_managed_writes import portable_coordination_access
 from app.services.element_scope import normalize_scope_enforcement
+from app.services.skill_versioning import version_skill_if_changed
 from app.services.variable_resolver import rewrite_variable_ids
 
 logger = logging.getLogger(__name__)
@@ -806,6 +807,9 @@ async def create_agent_from_bundle(
         )
         db.add(skill)
         await db.flush()
+        await version_skill_if_changed(
+            db, skill, author_id=user.id, commit_message="Initial version"
+        )
         new_skill_ids.append(str(skill.id))
         # Re-key the exported per-skill load mode onto the freshly created id.
         # Unknown / missing values degrade to progressive (the default), which
