@@ -2530,7 +2530,7 @@ class FailoverLLMProvider(BaseLLMProvider):
         handed, on the primary's own provider, to the models it marks for a
         :data:`MARKED_DECLINE_CATEGORIES` decline, by rank, then to those the
         requested one declares (:func:`decline_fallback_models`), in order -
-        after *routed*, the one this call was sent to, when it was; one that
+        the list holding *routed*, the one this call was sent to, resumed after it; one that
         provider does not serve is skipped (:meth:`_served_decline_fallback`).
         Then comes the usual chain, without a target already tried.
         """
@@ -2539,13 +2539,18 @@ class FailoverLLMProvider(BaseLLMProvider):
         declined: list[tuple[BaseLLMProvider, str | None]] = []
         if isinstance(exc, ModelDeclinedError) and exc.failover_allowed:
             marked = await self._marked_decline_fallbacks(exc)
-            models = tuple(dict.fromkeys((*marked, *decline_fallback_models(requested))))
-            if routed in models:
-                models = models[models.index(routed) + 1:]
+            static = decline_fallback_models(requested)
+            # Only the list *routed* came from resumes after it: a route chosen from the static
+            # ones (a ``frontier_llm`` decline) leaves the marked ones untried.
+            if routed in marked:
+                marked = marked[marked.index(routed) + 1:]
+            elif routed in static:
+                static = static[static.index(routed) + 1:]
+            models = tuple(dict.fromkeys((*marked, *static)))
             declined = [
                 (self.primary, fallback_model)
                 for fallback_model in models
-                if fallback_model != requested
+                if fallback_model not in (requested, routed)
                 and self._can_chat(self.primary, fallback_model)
                 and await self._served_decline_fallback(requested, fallback_model)
             ]

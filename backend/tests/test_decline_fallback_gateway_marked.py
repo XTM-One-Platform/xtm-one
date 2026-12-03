@@ -288,3 +288,22 @@ async def test_a_stale_listing_never_holds_a_run_start():
     assert await asyncio.wait_for(provider.marked_decline_fallbacks("cyber", wait=True), 1) == (_FIRST,)
     hang.set()
     await provider._listing_refresh
+
+
+async def test_a_run_routed_to_a_static_fallback_still_tries_the_marked_models_on_a_cyber_decline():
+    """Review on #3587: the route was chosen from the static list, so slicing the merged one skipped the marks."""
+    wrapper, primary, _ = _wrapper({_SONNET: "frontier_llm"})
+    await wrapper.chat(_messages(), model=_SONNET)  # routed to Sonnet 5
+    primary.declines[_SONNET_5] = "cyber"
+
+    assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_FIRST}"
+    assert primary.models_called == [_SONNET, _SONNET_5, _SONNET_5, _FIRST]
+
+
+async def test_a_run_routed_to_a_marked_model_still_tries_every_static_fallback():
+    wrapper, primary, _ = _wrapper({_SONNET: "cyber", _SONNET_5: "cyber"})
+    await wrapper.chat(_messages(), model=_SONNET)  # routed to open-weights-1
+    primary.declines.update({_FIRST: "cyber", _SECOND: "cyber"})
+
+    assert (await wrapper.chat(_messages(), model=_SONNET)).content == f"answered by {_OPUS_4_8}"
+    assert primary.models_called == [_SONNET, _FIRST, _FIRST, _SECOND, _SONNET_5, _OPUS_4_8]
