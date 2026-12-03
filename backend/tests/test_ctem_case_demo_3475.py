@@ -130,7 +130,9 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
 
     live, staged = uuid.uuid4(), uuid.uuid4()
 
-    async def demo_ids(_db: Any, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    async def demo_ids(_db: Any, ids: list[uuid.UUID], *, live: bool = True) -> set[uuid.UUID]:
+        # The publisher asks for the copies not gone live (#3528).
+        assert live is False
         return {staged} & set(ids)
 
     @asynccontextmanager
