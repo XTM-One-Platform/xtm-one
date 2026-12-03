@@ -111,7 +111,7 @@ from app.models.video_studio import (
     VideoTake,
 )
 from app.services.video_studio import worker_class as worker_class_of
-from app.services.video_studio.quality import check_video_quality, format_quality_report
+from app.services.video_studio.quality import check_video_quality, format_findings_listing, format_quality_report
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.tool_events import VIDEO_SAVED_EVENT, emit_tool_event
 
@@ -657,9 +657,10 @@ def render_list_line(
 SPEC_PAGE_CHARS = 12000
 #: The parts of a video ``get_video`` answers with, all by default.
 GET_VIDEO_FIELDS = ("spec", "scenes", "voiceover", "music", "renders")
-#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``) and the
-#: revision history (``revisions.list_revisions``).
-GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions")
+#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``), the
+#: revision history (``revisions.list_revisions``) and every current quality finding, read only
+#: (``quality.format_findings_listing``, issue #3533).
+GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions", "findings")
 _SCENE_RANGE = re.compile(r"(\d+)\s*-\s*(\d*)")
 
 
@@ -4062,11 +4063,15 @@ def build_video_studio_tools(
             if captions.ids:
                 notes += f"\nCaptions of the latest render: `{captions.ids[0]}` ([[FILE:{captions.ids[0]}]])."
         whole = parts == set(GET_VIDEO_FIELDS)
-        quality_text = (
-            format_quality_report(await check_video_quality(project.id, user.id, expected_revision=project.revision))
-            if "spec" in parts
-            else ""
+        report = (
+            await check_video_quality(project.id, user.id, expected_revision=project.revision)
+            if parts & {"spec", "findings"} and user is not None
+            else None
         )
+        quality_text = format_quality_report(report) if report is not None and "spec" in parts else ""
+        if report is not None and "findings" in parts:
+            # Every finding, none cut at the save's eight: read only, nothing saved or dismissed.
+            quality_text += ("\n" if quality_text else "") + format_findings_listing(report)
         spec_text = (
             spec_page(project.spec or {}, str(project.id), selected=selected, fields=parts)
             if parts & {"spec", "scenes", "voiceover", "music"}
@@ -7174,7 +7179,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "A video's spec, revision, renders, scenes whose preview holds, sharing and public link. A long "
                 f"spec shows whole scenes up to {SPEC_PAGE_CHARS} characters, the rest named: scenes picks ids, "
                 "numbers or ranges ('18-24'); fields picks parts (spec: all; scenes, voiceover, music: those keys; "
-                "renders; opt-in feedback: your studio requests, revisions: history); revision: the spec then."
+                "renders; opt-in: studio feedback, revision history, all findings); revision: the spec then."
             ),
             input_schema={
                 "type": "object",

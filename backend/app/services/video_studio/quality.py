@@ -108,6 +108,7 @@ and a recording slowed under 0.7x to last as long as its narration
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -2852,10 +2853,11 @@ async def check_content(
         async with async_session() as db:
             project = await db.get(VideoProject, project_id)
             user = await db.get(User, user_id)
+            # An early exit judged nothing: said as not judged, never read as clean content (#3540 review).
             if project is None or user is None:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video is no longer there",))
             if expected_revision is not None and project.revision != expected_revision:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video changed while it was checked",))
             applied = await (
                 projects.effective_spec(db, project, user)
                 if authored is None
@@ -3259,8 +3261,63 @@ def _findings_text(report: QualityReport) -> str:
         lines.append(f"- {_where(finding)} ({finding.severity}): {finding.message}")
     hidden = len(report.findings) - MAX_REPORTED_FINDINGS
     if hidden > 0:
-        lines.append(f"- ...and {hidden} more; fix the above, save, and the next check lists the rest.")
+        lines.append(
+            f"- ...and {hidden} more; get_video(fields=['findings']) lists every one without saving, or fix the "
+            "above, save, and the next check lists the rest."
+        )
     return "\n".join(lines)
+
+
+def finding_id(finding: QualityFinding, occurrence: int = 0) -> str:
+    """A short, stable id of *finding*: the same finding on the same scene reads the same id from check to check.
+
+    *occurrence* tells identical findings of one report apart (two equal overlays too short to read on one scene):
+    the first keeps the plain id, the n-th repeat (in report order, which is deterministic) hashes its index too."""
+    parts: list[object] = [finding.kind, finding.scene_id, finding.severity, finding.label, finding.message]
+    if occurrence:
+        parts.append(occurrence)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
+
+
+def _finding_at(finding: QualityFinding) -> float | None:
+    data = finding.data if isinstance(finding.data, dict) else {}
+    for key in ("at", "at_seconds", "start"):
+        value = data.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return float(value)
+    return None
+
+
+def format_findings_listing(report: QualityReport) -> str:
+    """Every current finding of *report*, none left out, for ``get_video(fields=['findings'])``: read only, nothing
+    saved and nothing dismissed. One line each: its id, the scene (index and id), its kind, its severity, the moment
+    it is at when the check measured one, and what is wrong with what to change (issue #3533, H6)."""
+    if report.skipped == "disabled":
+        return "Quality findings: the quality check is switched off on this deployment."
+    head = "Quality findings"
+    if report.skipped:
+        head += f" (the layout was not measured: {report.skipped})"
+    not_judged = "".join(f"\nNot judged (no finding read): {item}" for item in report.unchecked)
+    if not report.findings:
+        if report.skipped:
+            if any(item.startswith(CONTENT_NOT_JUDGED) for item in report.unchecked):
+                # Neither the layout nor the content checks were judged (#3540 review): never read as clean.
+                return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+            # The content checks ran; only the layout was not measured. A partial or ambient unchecked line (insert
+            # legibility, frames not all read) is listed under it, never read as the whole content unjudged (#3540).
+            return f"{head}: none in the content checks.{not_judged}"
+        return f"{head}: none.{not_judged}"
+    lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
+    seen: dict[str, int] = {}
+    for finding in report.findings:
+        at = _finding_at(finding)
+        when = f" at {at:.1f}s" if at is not None else ""
+        base = finding_id(finding)
+        occurrence = seen.get(base, 0)
+        seen[base] = occurrence + 1
+        fid = finding_id(finding, occurrence)
+        lines.append(f"- [{fid}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}")
+    return "\n".join(lines) + not_judged
 
 
 __all__ = [
@@ -3277,7 +3334,9 @@ __all__ = [
     "content_findings",
     "document_findings",
     "estimated_narrations",
+    "finding_id",
     "findings_from_audit",
+    "format_findings_listing",
     "format_quality_report",
     "measure_document",
     "quality_check_enabled",
