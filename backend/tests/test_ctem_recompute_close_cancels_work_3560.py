@@ -12,13 +12,14 @@ cancels nothing.
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_case_versions, roi_records
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services import ctem_case_delete, ctem_case_versions, ctem_gate_order, roi_records
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
@@ -53,12 +54,18 @@ def work(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 class _Db:
     """The writes of the recompute and remap paths this test reads (no database)."""
 
-    def __init__(self) -> None:
+    def __init__(self, events: list[Any] | None = None) -> None:
         self.added: list[Any] = []
         self.deleted: list[Any] = []
+        self.events = list(events or [])
 
     def add(self, row: Any) -> None:
         self.added.append(row)
+
+    async def execute(self, _statement: Any) -> Any:
+        # The system close's read of the case's evidence requests.
+        events = list(self.events)
+        return SimpleNamespace(scalars=lambda: iter(events))
 
     async def delete(self, row: Any) -> None:
         self.deleted.append(row)
@@ -87,9 +94,11 @@ def _scope(monkeypatch: pytest.MonkeyPatch, case: CtemCase, members: list[CtemCa
     monkeypatch.setattr(version_history, "record", _none)
 
 
-async def _recompute(monkeypatch: pytest.MonkeyPatch, case: CtemCase, *, new_state: str, evidence: str) -> _Db:
+async def _recompute(
+    monkeypatch: pytest.MonkeyPatch, case: CtemCase, *, new_state: str, evidence: str, events: list[Any] | None = None
+) -> _Db:
     """Run ``apply_recompute`` on one case whose plan moves it to *new_state*, every other step stubbed."""
-    db = _Db()
+    db = _Db(events)
     _scope(monkeypatch, case, [])
     plan = SimpleNamespace(
         case_id=str(case.id),
@@ -166,3 +175,89 @@ async def test_remap_retiring_every_member_cancels_the_case_work(
     assert counts["retired"] == 1 and counts["resolved"] == 1
     assert case.state == "resolved" and db.deleted == [member]
     _assert_cancelled(work, case, "resolved")
+
+
+async def test_a_system_close_cancels_the_evidence_item_too(
+    work: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case(state="waiting_decision", remediation_kind="upgrade", fixed_version="2.4.1")
+    work["bind"](case)
+    evidence = _item(f"ctem:evidence:{case.id}")
+    work["items"].insert(0, evidence)
+    await _recompute(monkeypatch, case, new_state="resolved", evidence=rules.CLOSED_AT_SOURCE)
+    assert evidence.status == "cancelled" and evidence.needs_human is False
+    assert "the platform" in evidence.result
+
+
+def _request(case: CtemCase, what: str, status: str) -> CtemCaseEvent:
+    return CtemCaseEvent(case_id=case.id, actor="agent", kind="evidence_request", to_value=status, reason=what, at=NOW)
+
+
+async def test_a_system_close_answers_the_open_evidence_requests(
+    work: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case(state="analyzing", remediation_kind="upgrade", fixed_version="2.4.1")
+    work["bind"](case)
+    history = [
+        _request(case, "Installed version of openssl on the Linux servers", "open"),
+        _request(case, "Kernel build on the edge hosts", "open"),
+        _request(case, "kernel build on the edge  hosts", "answered"),
+    ]
+    db = await _recompute(monkeypatch, case, new_state="resolved", evidence=rules.FIXED_IN_INVENTORY, events=history)
+    answered = [e for e in db.added if isinstance(e, CtemCaseEvent) and e.kind == "evidence_request"]
+    assert [(e.to_value, e.reason, e.evidence) for e in answered] == [
+        ("answered", "Installed version of openssl on the Linux servers", store.OBSOLETE_EVIDENCE_REQUEST)
+    ]
+    assert ctem_gate_order.open_evidence_requests([*history, *answered]) == []
+
+
+async def test_a_person_close_leaves_the_evidence_requests(
+    monkeypatch: pytest.MonkeyPatch, work: dict[str, Any]
+) -> None:
+    case = _case(state="analyzing")
+    work["bind"](case)
+    db = _Db([_request(case, "Installed version", "open")])
+    await store.cancel_on_close(db, case, state="resolved", actor="u1", actor_kind="user", now=NOW)  # type: ignore[arg-type]
+    assert db.added == []
+
+
+class _HealDb(_Db):
+    """The cleanup's reads in order: the open ctem items, the closed cases they name, then each close's own read."""
+
+    def __init__(self, items: list[tuple[str, Any, Any]], cases: list[CtemCase]) -> None:
+        super().__init__()
+        self.reads: list[Any] = [
+            SimpleNamespace(all=lambda: list(items)),
+            SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(cases))),
+        ]
+
+    async def execute(self, statement: Any) -> Any:
+        if self.reads:
+            return self.reads.pop(0)
+        return await super().execute(statement)
+
+
+async def test_the_cleanup_ends_the_work_a_closed_case_kept(work: dict[str, Any]) -> None:
+    case = _case(state="resolved", state_since=NOW)
+    work["bind"](case)
+    earlier = NOW - timedelta(days=2)
+    rows: list[tuple[str, Any, Any]] = [
+        (f"ctem:scoping-not-relevant:{case.id}", {}, earlier),
+        (f"ctem:f1:case:{case.id}", {}, earlier),
+    ]
+    assert await store.cancel_orphaned_close_work(_HealDb(rows, [case]), now=NOW) == 1  # type: ignore[arg-type]
+    _assert_cancelled(work, case, "resolved")
+
+
+async def test_the_cleanup_leaves_work_filed_after_the_close(work: dict[str, Any]) -> None:
+    case = _case(state="resolved", state_since=NOW - timedelta(days=1))
+    work["bind"](case)
+    rows: list[tuple[str, Any, Any]] = [(f"ctem:f1:case:{case.id}", {}, NOW)]
+    assert await store.cancel_orphaned_close_work(_HealDb(rows, [case]), now=NOW) == 0  # type: ignore[arg-type]
+    assert {i.status for i in work["items"]} == {"blocked"}
+
+
+async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:
+    db = _HealDb([("ctem:f1:state", {}, NOW)], [])
+    assert await store.cancel_orphaned_close_work(db, now=NOW) == 0  # type: ignore[arg-type]
+    assert len(db.reads) == 1  # the case read was never made

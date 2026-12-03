@@ -759,7 +759,102 @@ async def cancel_on_close(
         # The close is the decision: its cancelled loop item counts (#3251).
         count_decision=True,
     )
+    if actor_kind == "system":
+        # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
+        await answer_open_evidence_requests(db, case, now=now)
     return len(items)
+
+
+#: The answer written on an evidence request a system close made obsolete (#3560).
+OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform"
+
+
+async def answer_open_evidence_requests(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
+    """Answer every open evidence request of *case* as obsolete (#3560); answers how many.
+
+    One ``evidence_request`` event ``answered`` per open request, naming the same thing
+    (``ctem_gate_order.open_evidence_requests`` then lists none), its evidence
+    :data:`OBSOLETE_EVIDENCE_REQUEST`. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    rows = await db.execute(
+        select(CtemCaseEvent)
+        .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+        .order_by(CtemCaseEvent.at.asc())
+    )
+    pending = open_evidence_requests(rows.scalars())
+    for what in pending:
+        db.add(
+            _event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "evidence_request",
+                to_value="answered",
+                reason=what,
+                evidence=OBSOLETE_EVIDENCE_REQUEST,
+                at=now,
+            )
+        )
+    return len(pending)
+
+
+#: Most closed cases one sweep heals (#3560).
+ORPHAN_HEAL_BATCH = 200
+
+
+async def cancel_orphaned_close_work(
+    db: AsyncSession, *, now: datetime | None = None, batch: int = ORPHAN_HEAL_BATCH
+) -> int:
+    """End the work a close left open on a closed case (#3560); answers how many cases were healed.
+
+    The closes before #3337 and #3563 cancelled nothing, so a case already in a closed state
+    can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
+    closed case with an open item created at or before its close (``state_since``) gets
+    :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
+    item stays with its run, its open evidence requests are answered. An item filed after
+    the close is new work and never selects the case. Idempotent: a healed case has no such
+    item left. At most *batch* cases per call. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.work_item_ctem_case import CTEM_KEY_PREFIX, case_id_of
+
+    now = now or datetime.now(UTC)
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
+                WorkItem.correlation_key.startswith(CTEM_KEY_PREFIX),
+                # A held item stays with its run: it never selects its case again.
+                or_(WorkItem.status.notin_(("claimed", "in_progress")), WorkItem.claimed_by_run_id.is_(None)),
+            )
+        )
+    ).all()
+    oldest: dict[uuid.UUID, datetime] = {}
+    for key, payload, created in rows:
+        case_id = case_id_of(key, payload)
+        created_at = rules.as_utc(created)
+        if case_id is None or created_at is None:
+            continue
+        if case_id not in oldest or created_at < oldest[case_id]:
+            oldest[case_id] = created_at
+    if not oldest:
+        return 0
+    cases = (
+        (await db.execute(select(CtemCase).where(CtemCase.id.in_(list(oldest)), CtemCase.state.in_(CLOSED_STATES))))
+        .scalars()
+        .all()
+    )
+    healed = 0
+    for case in cases:
+        if healed >= batch:
+            break
+        closed_at = rules.as_utc(case.state_since)
+        if closed_at is None or oldest[case.id] > closed_at:
+            continue
+        await cancel_on_close(db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
+        healed += 1
+    return healed
 
 
 async def create_manual_case(
