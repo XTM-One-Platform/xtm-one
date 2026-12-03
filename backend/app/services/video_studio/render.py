@@ -2299,11 +2299,21 @@ async def _retake_drifted(
         # The time the plan gave the take it replaces: its laid length once its comma pauses were kept to the beat.
         laid = media.plan.voices.get(scene)
         planned = (laid.duration if laid is not None else before.duration) or 0.0
-        fits = spoken.duration is not None and spoken.duration <= planned + 1e-3
-        if spoken.path is None or spoken.status != voice_check.PASSED or spoken.fallback or not fits:
+        passed = spoken.path is not None and spoken.status == voice_check.PASSED and not spoken.fallback
+        # The fresh take is laid as every take is: its long post-comma silences kept to the beat (#3525), judged on
+        # that laid length, so a retake never brings back the mid-sentence pause the first take had paced away.
+        kept = media.paced_words.pop(scene, None)
+        noted = len(media.notes)
+        path, length = _comma_paced(media, spoken, folder) if passed else (spoken.path or "", spoken.duration or 0.0)
+        fits = spoken.duration is not None and length <= planned + 1e-3
+        if not passed or not fits:  # the take placed before stays, with its paced words and its notes alone
+            del media.notes[noted:]
+            media.paced_words.pop(scene, None)
+            if kept is not None:
+                media.paced_words[scene] = kept
             why = (
-                f"it lasts {spoken.duration:.2f} s, past the {planned:.2f} s planned"
-                if spoken.status == voice_check.PASSED and not spoken.fallback and spoken.path and not fits
+                f"it lasts {length:.2f} s, past the {planned:.2f} s planned"
+                if passed and not fits
                 else f"it did not pass its own check in the video's voice ({spoken.reason or spoken.status})"
             )
             media.notes.append(
@@ -2311,8 +2321,7 @@ async def _retake_drifted(
             )
             continue
         media.spoken[media.spoken.index(before)] = spoken
-        media.voice_paths[scene] = spoken.path
-        media.paced_words.pop(scene, None)
+        media.voice_paths[scene] = path
         media.notes.extend(note for note in spoken.notes if note not in media.notes)
         media.notes.append(
             f"Scene {scene}: its take said another scene's sentence instead of its own text; spoken again once, "

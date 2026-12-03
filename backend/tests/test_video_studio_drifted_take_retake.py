@@ -98,6 +98,41 @@ def test_a_retake_that_fails_or_overruns_its_time_is_not_placed(monkeypatch, tmp
     assert media.voice_paths == before and any(why in note for note in media.notes)
 
 
+def _paces(monkeypatch, *, removed: float) -> list[str]:
+    paced: list[str] = []
+
+    def comma_paced(media, spoken, workdir):
+        paced.append(spoken.scene_id)
+        media.paced_words[spoken.scene_id] = (("moved", 0.0, 0.3),)
+        media.notes.append(f"Scene {spoken.scene_id}: paced")
+        return f"{workdir}/paced-{spoken.scene_id}.wav", spoken.duration - removed
+
+    monkeypatch.setattr(render, "_comma_paced", comma_paced)
+    return paced
+
+
+def test_a_retake_is_laid_with_its_comma_pauses_paced_and_judged_on_that_length(monkeypatch, tmp_path):
+    """A fresh take over the time planned whose long post-comma silences, kept to the beat, bring it within that
+    time is placed paced (#3525): the remix never brings back the pause the first take had paced away."""
+    media = _media(tmp_path)
+    _speaks(monkeypatch, tmp_path, duration=3.4)
+    paced = _paces(monkeypatch, removed=0.6)
+    assert asyncio.run(render._retake_drifted(media, [_repeat("b", drifted=True)], workdir=tmp_path)) == ["b"]
+    assert paced == ["b"] and media.voice_paths["b"].endswith("retake-b/paced-b.wav")
+    assert media.paced_words["b"] == (("moved", 0.0, 0.3),) and "Scene b: paced" in media.notes
+
+
+def test_a_retake_still_too_long_once_paced_leaves_the_placed_take_as_it_was(monkeypatch, tmp_path):
+    media = _media(tmp_path)
+    media.paced_words["b"] = (("kept", 0.0, 0.2),)
+    _speaks(monkeypatch, tmp_path, duration=3.8)
+    _paces(monkeypatch, removed=0.2)
+    before = dict(media.voice_paths)
+    assert asyncio.run(render._retake_drifted(media, [_repeat("b", drifted=True)], workdir=tmp_path)) == []
+    assert media.voice_paths == before and media.paced_words["b"] == (("kept", 0.0, 0.2),)
+    assert "Scene b: paced" not in media.notes and any("3.60 s, past the 3.00 s" in n for n in media.notes)
+
+
 def test_a_real_repeat_is_never_spoken_again(monkeypatch, tmp_path):
     media = _media(tmp_path)
     said = _speaks(monkeypatch, tmp_path)
