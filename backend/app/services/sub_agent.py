@@ -4547,7 +4547,7 @@ async def _execute_sub_agent_task(
                     assignment_run_id,
                     "completed",
                     result_summary=clipped(
-                        agent_response,
+                        delegated_run_summary(task2, agent_response),
                         RUN_SUMMARY_CHARS,
                         read_call=f'get_full_task_result(task_id="{task_id}")',
                     ),
@@ -5500,6 +5500,21 @@ def delegated_run_stop_reason(task: Any) -> str | None:
         return None
     reason = meta.get("stop_reason")
     return str(reason) if reason else None
+
+
+def delegated_run_summary(task: Any, answer: str) -> str:
+    """The result a delegated *task*'s linked run records (#3541).
+
+    A partial answer off its output schema leads with its schema errors (field
+    path, what was expected), so a reviewer reading the run with ``get_run``
+    sees which field failed, not only the task metadata ``schema_errors``.
+    """
+    from app.services.structured_output import schema_errors_block
+
+    meta = getattr(task, "metadata_json", None) if task is not None else None
+    errors = meta.get("schema_errors") if isinstance(meta, dict) else None
+    block = schema_errors_block(list(errors)) if isinstance(errors, list) else ""
+    return f"{block}\n\n{answer}" if block else answer
 
 
 async def update_assignment_run(

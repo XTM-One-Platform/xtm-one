@@ -82,6 +82,12 @@ def strip_platform_keywords(node: Any, _depth: int = 0) -> Any:
 # ---------------------------------------------------------------------------
 
 
+#: How an answer treats an optional field it cannot determine (#3541): the
+#: validator rejects a null the field's schema does not admit, so the prompt
+#: and the corrective re-prompt both say to omit the key.
+OMIT_OPTIONAL_RULE = "Omit optional fields you cannot determine (use null only where the schema allows it)."
+
+
 def build_schema_prompt(schema: dict, name: str = "") -> str:
     """Convert a JSON Schema dict into human-readable output instructions.
 
@@ -102,7 +108,7 @@ def build_schema_prompt(schema: dict, name: str = "") -> str:
         "Rules:",
         "- Output ONLY the JSON object — no markdown fences, no explanation, no extra text.",
         "- Every required field must be present with the correct type.",
-        "- Use null for optional fields you cannot determine.",
+        f"- {OMIT_OPTIONAL_RULE}",
         "- Do NOT add fields that are not in the schema.",
     ]
 
@@ -481,21 +487,54 @@ def _coerce_value(value: Any, prop_schema: dict) -> Any:
     return value
 
 
+def _admits_null(prop_schema: Any) -> bool:
+    """Whether *prop_schema* accepts a JSON ``null`` (#3541).
+
+    A schema with no type constraint accepts anything; a ``type`` naming
+    ``"null"``, a null ``enum`` or ``const`` value, or an ``anyOf`` / ``oneOf``
+    branch that admits null accepts it too.
+    """
+    if not isinstance(prop_schema, dict):
+        return True
+    if prop_schema.get("nullable") is True:
+        return True
+    if "const" in prop_schema and prop_schema["const"] is None:
+        return True
+    enum = prop_schema.get("enum")
+    if isinstance(enum, list) and None in enum:
+        return True
+    branches = [b for key in ("anyOf", "oneOf") for b in (prop_schema.get(key) or [])]
+    if branches:
+        return any(_admits_null(branch) for branch in branches)
+    declared = prop_schema.get("type")
+    if declared is None:
+        return not isinstance(enum, list) and "const" not in prop_schema
+    if isinstance(declared, list):
+        return "null" in declared
+    return bool(declared == "null")
+
+
 def coerce_types(data: dict, schema: dict) -> dict:
     """Recursively coerce values in *data* to match *schema* types.
 
     Handles: ``"123"`` → ``123``, ``"true"`` → ``true``, nested objects,
     and strips fields not declared in the schema when
-    ``additionalProperties`` is ``false``.
+    ``additionalProperties`` is ``false``. An optional key answered ``null``
+    whose schema does not admit null is dropped: an optional field with no
+    value validates as absent (#3541). A required key keeps its ``null``, so
+    validation still reports it.
     """
     if not isinstance(data, dict):
         return data
 
     props = schema.get("properties", {})
     additional = schema.get("additionalProperties", True)
+    required = set(schema.get("required") or [])
     result = {}
     for key, value in data.items():
         if key in props:
+            if value is None and key not in required and not _admits_null(props[key]):
+                continue
             result[key] = _coerce_value(value, props[key])
         elif additional is not False:
             # Keep unknown keys only when additionalProperties allows them
@@ -996,15 +1035,28 @@ def schema_violation_note(errors: list[str], stop_reason: str | None = None) -> 
 
 def schema_corrective_message(errors: list[str]) -> str:
     """The one corrective re-prompt of an answer off its output schema."""
+    return (
+        "Your answer does not match the required output schema:\n"
+        f"{_shown_errors(errors)}\n"
+        "Answer again with the full JSON object only, every required key present "
+        "and every array at its required size, using what you already found. "
+        f"{OMIT_OPTIONAL_RULE}"
+    )
+
+
+def schema_errors_block(errors: list[str]) -> str:
+    """The schema errors of a partial delegated answer, for its run record (#3541)."""
+    if not errors:
+        return ""
+    return f"Off the output schema (partial answer):\n{_shown_errors(errors)}"
+
+
+def _shown_errors(errors: list[str]) -> str:
+    """The first SCHEMA_ERRORS_SHOWN errors as a list, the rest counted."""
     shown = "\n".join(f"- {error}" for error in errors[:SCHEMA_ERRORS_SHOWN])
     more = len(errors) - SCHEMA_ERRORS_SHOWN
     tail = f"\n- ... and {more} more" if more > 0 else ""
-    return (
-        "Your answer does not match the required output schema:\n"
-        f"{shown}{tail}\n"
-        "Answer again with the full JSON object only, every required key present "
-        "and every array at its required size, using what you already found."
-    )
+    return f"{shown}{tail}"
 
 
 async def emit_repaired_json_in_thread(
