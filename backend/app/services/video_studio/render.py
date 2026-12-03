@@ -2117,6 +2117,29 @@ def narration_trims(stem: stitch.Stem | None, *, offset: float = 0.0, scene_id: 
     return out
 
 
+def _comma_paced_segment(segment: stitch.Segment, media: _Media, workdir: Path) -> stitch.Segment:
+    """*segment* with each silence its voice left after a comma over the natural beat brought back to it
+    (``comma_pause.tighten``, #3525), its heard words moved with it and each cut said in the render's notes; as it
+    is when nothing is cut or the take cannot be read. The take in the voice cache is never changed: the laid copy is
+    written in *workdir*."""
+    from app.services.video_studio import comma_pause
+
+    if not segment.text or not segment.words:
+        return segment
+    try:
+        tightened = comma_pause.tighten(
+            segment.path, segment.text, segment.words, str(workdir / f"paced-{segment.scene_id}.wav")
+        )
+    except (OSError, ValueError) as exc:  # a take that cannot be read is laid as it is
+        logger.info("Narration %s not paced: %s", segment.scene_id, format_exception_message(exc))
+        return segment
+    if tightened is None:
+        return segment
+    media.cued_words[segment.scene_id] = tightened.words
+    media.notes.extend(s for s in (cut.sentence(segment.scene_id) for cut in tightened.cuts) if s not in media.notes)
+    return replace(segment, path=tightened.path, words=tightened.words)
+
+
 def _cued_segment(segment: stitch.Segment, plan: Any, media: _Media, workdir: Path) -> stitch.Segment:
     """*segment* of a recording scene said in narration cues (#3371): its one take laid with silence before each cue
     so each lands on its step (``narration_cues.retime``), its heard words moved with it; any other as it is. The take
@@ -2205,6 +2228,8 @@ async def build_stem(
         for scene_id, path in voice_paths.items()
         if scene_id in plan.narration_starts
     ]
+    if media is not None:
+        segments = [_comma_paced_segment(segment, media, workdir) for segment in segments]
     if media is not None and plan.narration_cues:
         segments = [_cued_segment(segment, plan, media, workdir) for segment in segments]
     if not segments:

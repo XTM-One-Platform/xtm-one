@@ -151,10 +151,27 @@ def _timed(word: Any) -> tuple[str, float, float]:
     return str(word.text), float(word.start), float(word.end)
 
 
-def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[Pause]:
-    """The pauses inside a sentence the voice made, over their limit: *heard* (words with their times, the
-    speech-to-text's) aligned on *text* (the narration as written, its punctuation read), and the silence between two
-    consecutive words matched on two consecutive written words with no sentence-final mark between them."""
+@dataclass(frozen=True)
+class HeardGap:
+    """The silence between two consecutive written words of one sentence as the voice said them: the words as
+    written (*before* bare of its mark), the mark ending *before* (``clause`` or ``None``), and when the first ends and
+    the second starts (seconds, on the clock of the words heard)."""
+
+    before: str
+    after: str
+    mark: str | None
+    end: float
+    start: float
+
+    @property
+    def seconds(self) -> float:
+        return self.start - self.end
+
+
+def heard_gaps(text: str | None, heard: Sequence[Any]) -> list[HeardGap]:
+    """Every gap inside a sentence the voice made: *heard* (words with their times, the speech-to-text's) aligned on
+    *text* (the narration as written, its punctuation read), and the silence between two consecutive words matched on
+    two consecutive written words with no sentence-final mark between them."""
     written = _WORD.findall(text or "")
     words = sorted((_timed(w) for w in heard), key=lambda w: (w[1], w[2]))
     words = [w for w in words if _norm(w[0])]
@@ -165,7 +182,7 @@ def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[
     for block in matcher.get_matching_blocks():
         for k in range(block.size):
             heard_at[block.a + k] = block.b + k
-    found: list[Pause] = []
+    found: list[HeardGap] = []
     for j in range(len(written) - 1):
         i = heard_at.get(j)
         if i is None or heard_at.get(j + 1) != i + 1:
@@ -173,8 +190,15 @@ def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[
         mark = _mark(written[j])
         if mark == "sentence":
             continue
-        gap = words[i + 1][1] - words[i][2]
-        pause = Pause(scene_id, _bare(written[j]), _bare(written[j + 1]), words[i][2], gap, mark or "word")
+        found.append(HeardGap(_bare(written[j]), _bare(written[j + 1]), mark, words[i][2], words[i + 1][1]))
+    return found
+
+
+def heard_pauses(scene_id: str, text: str | None, heard: Sequence[Any]) -> list[Pause]:
+    """The pauses inside a sentence the voice made (:func:`heard_gaps`) over their limit."""
+    found: list[Pause] = []
+    for gap in heard_gaps(text, heard):
+        pause = Pause(scene_id, gap.before, gap.after, gap.end, gap.seconds, gap.mark or "word")
         if _too_long(pause):
             found.append(pause)
     return found
