@@ -158,7 +158,9 @@ async def test_error_rate_counts_errors_per_day_with_the_mean(monkeypatch: pytes
 
     out = await _call(monkeypatch, _Counts(count), "get_openaev_error_rate")
     assert len(seen) == 7
-    assert all(f[0] == {"key": "inject_status", "operator": "eq", "values": ["ERROR", "PARTIAL"]} for f in seen)
+    assert all(
+        f[0] == {"key": "inject_status", "operator": "eq", "values": ["ERROR", "PARTIAL"], "mode": "or"} for f in seen
+    )
     assert "7-day daily mean 4.0; today 7" in out
     assert "not exposed by the OpenAEV API" in out
     out = await _call(monkeypatch, _Counts(lambda path, filters: "403 forbidden"), "get_openaev_error_rate")

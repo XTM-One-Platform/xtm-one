@@ -1591,7 +1591,7 @@ def _search_body(
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"page": page, "size": size}
     if filter_group:
-        body["filterGroup"] = filter_group
+        body["filterGroup"] = _normalize_filter_group(filter_group)
     if text_search:
         body["textSearch"] = text_search
     return body
@@ -1620,6 +1620,42 @@ FILTER_OPERATORS = [
 
 FILTER_MODES = ["and", "or"]
 
+#: Operators whose values are alternatives (``x = A`` or ``x = B``). OpenAEV's
+#: ``Filter.mode`` defaults to ``and`` (openaev-model ``Filters.java``), so a
+#: filter sent with several values and no mode of its own combines them with
+#: AND and matches nothing (``x = A AND x = B``), with a 200 and a total of 0.
+#: The OpenAEV UI always sends ``mode: "or"`` on such a filter (xtm-one #3566).
+#: The negative operators are left alone: their values are combined with AND.
+OR_BY_DEFAULT_OPERATORS = frozenset({"eq", "contains", "starts_with", "ends_with"})
+
+
+def _normalize_filter_group(filter_group: Any) -> Any:
+    """Give every multi-value positive filter the UI's ``mode: "or"``, in place.
+
+    A filter that already carries a ``mode`` keeps it; a single-value filter
+    and a negative operator are unchanged. Nested groups
+    (``filters[].filterGroup``) are normalised too. Idempotent; returns the
+    group it was given.
+    """
+    if not isinstance(filter_group, dict):
+        return filter_group
+    for f in filter_group.get("filters") or []:
+        if not isinstance(f, dict):
+            continue
+        nested = f.get("filterGroup")
+        if isinstance(nested, dict):
+            _normalize_filter_group(nested)
+        values = f.get("values")
+        operator = str(f.get("operator") or "eq").lower()
+        if (
+            f.get("mode") is None
+            and isinstance(values, list)
+            and len(values) > 1
+            and operator in OR_BY_DEFAULT_OPERATORS
+        ):
+            f["mode"] = "or"
+    return filter_group
+
 
 def _validate_filter_group(filter_group: Any) -> str:
     """Validate a caller-supplied ``FilterGroup``. Returns ``""`` when valid.
@@ -1627,6 +1663,8 @@ def _validate_filter_group(filter_group: Any) -> str:
     Guards against OpenAEV's silent operator/mode coercion: an unknown operator
     would otherwise degrade to ``eq`` and quietly change the meaning of the
     query. Nested groups (``filters[].filterGroup``) are validated recursively.
+    A valid group is normalised in place (``_normalize_filter_group``), so every
+    caller sends a multi-value filter's values as alternatives (xtm-one #3566).
     """
     if filter_group is None:
         return ""
@@ -1655,6 +1693,13 @@ def _validate_filter_group(filter_group: Any) -> str:
                 f"the query would return the wrong rows with a 200. Use one of: "
                 f"{', '.join(FILTER_OPERATORS)}."
             )
+        filter_mode = f.get("mode")
+        if filter_mode is not None and str(filter_mode).lower() not in FILTER_MODES:
+            return (
+                f"Unknown filter mode '{filter_mode}' at filters[{idx}]. OpenAEV "
+                f"silently treats an unrecognised mode as 'and', which matches "
+                f"nothing on several values. Use one of: {', '.join(FILTER_MODES)}."
+            )
         if not f.get("key"):
             return (
                 f"filterGroup.filters[{idx}] is missing 'key'. Filter keys are "
@@ -1668,6 +1713,7 @@ def _validate_filter_group(filter_group: Any) -> str:
             nested_err = _validate_filter_group(nested)
             if nested_err:
                 return nested_err
+    _normalize_filter_group(filter_group)
     return ""
 
 
@@ -2543,8 +2589,9 @@ ASSET_GROUP_MEMBERS_MAX = 100
 def describe_filter_group(group: Any) -> str:
     """An OpenAEV ``FilterGroup`` as one readable line (``""`` when empty).
 
-    ``asset_name contains [web, db] AND (asset_tags eq [t1] OR ...)``: the
-    values of one filter are alternatives, the group's mode joins the filters.
+    ``asset_name contains [web, db] AND (asset_status in [INACTIVE, AGENTLESS] OR ...)``:
+    the values of one filter are alternatives unless its own mode is ``and``
+    (written ``all of``), the group's mode joins the filters.
     """
     if not isinstance(group, dict):
         return ""
@@ -2566,6 +2613,10 @@ def describe_filter_group(group: Any) -> str:
         values = [str(v) for v in (f.get("values") or [])]
         if operator in ("empty", "not_empty") or not values:
             parts.append(f"{key} {operator}")
+        elif len(values) > 1 and str(f.get("mode") or "").lower() == "and":
+            parts.append(f"{key} {operator} all of [{', '.join(values)}]")
+        elif len(values) > 1 and operator == "eq":
+            parts.append(f"{key} in [{', '.join(values)}]")
         else:
             parts.append(f"{key} {operator} [{', '.join(values)}]")
     return f" {mode} ".join(parts)
@@ -3560,6 +3611,7 @@ __all__ = [
     "_fmt_vulnerability",
     "_headers",
     "_multi_contains_filter",
+    "_normalize_filter_group",
     "_openaev_tag_names",
     "_require_response",
     "_scope_path",
