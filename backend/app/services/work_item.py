@@ -55,6 +55,7 @@ from typing import Any, Literal
 
 from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.config import settings
@@ -1771,6 +1772,17 @@ class WorkItemOrigin:
         }
 
 
+async def _origin_is_private(db: AsyncSession, origin: WorkItemOrigin | None) -> bool:
+    """Whether the work a write comes from reads a person's private agent memory."""
+    if origin is None:
+        return False
+    from app.services.assignment_engine import carried_work_is_private
+
+    return await carried_work_is_private(
+        db, run_id=origin.run_id, conversation_id=origin.conversation_id, flow_run_id=origin.flow_run_id
+    )
+
+
 def _origin_uuid(value: str | uuid.UUID | None) -> uuid.UUID | None:
     if value is None or isinstance(value, uuid.UUID):
         return value
@@ -2517,6 +2529,7 @@ async def create_work_item(
             else "agent",
             last_activity_at=now,
             **(origin or WorkItemOrigin()).column_values(),
+            carries_private_work=await _origin_is_private(db, origin),
             **claim_columns,
         )
         db.add(item)
@@ -2621,8 +2634,13 @@ async def update_work_item(
     attachment_file_ids: Sequence[str] | None = None,
     remove_attachment_file_ids: Sequence[str] | None = None,
     require_person_ask: bool = False,
+    origin: WorkItemOrigin | None = None,
 ) -> dict | None:
     """Update a work item's fields.
+
+    *origin* is where the writing tool runs (the platform's, never the
+    agent's): an update from private work marks the item for good
+    (``carries_private_work``).
 
     *require_person_ask* (an agent's tool write, #776): setting
     ``needs_human`` true needs an ask a person can read as a card, written
@@ -3125,6 +3143,9 @@ async def update_work_item(
             item.fleet_impact = impact
         await note_impact_routed(db, item, previous_status=previous_status, now=now)
         await _record_roi_on_done(db, item, previous_status=previous_status)
+        if origin is not None and not item.carries_private_work and await _origin_is_private(db, origin):
+            # Sticky: what private work adds to an item stays in it.
+            item.carries_private_work = True
         item.last_activity_at = now
         events = update_events(
             item,

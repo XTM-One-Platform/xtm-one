@@ -1194,16 +1194,19 @@ async def carried_work_is_private(
 
 
 async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _uuid.UUID | None) -> bool:
-    """Whether a work item was filed from private work: the run, conversation
-    or flow run its creating tool ran in (the platform-written origin, never
-    the agent's payload) reads a person's agent memory. A run or flow run the
-    item starts then keeps a person's lane (``carried_work_is_private``)."""
+    """Whether a work item carries private work: the platform marked it when
+    private work filed or updated it (``carries_private_work``, which outlives
+    its origin run), or the run, conversation or flow run its creating tool
+    ran in reads a person's agent memory (an item filed before the mark). A
+    run or flow run the item starts then keeps a person's lane."""
     from app.models.work_item import WorkItem
 
     wid = safe_uuid(work_item_id)
     item = await db.get(WorkItem, wid) if wid else None
     if item is None:
         return False
+    if getattr(item, "carries_private_work", False):
+        return True
     return await carried_work_is_private(
         db, run_id=item.origin_run_id, conversation_id=item.conversation_id, flow_run_id=item.origin_flow_run_id
     )

@@ -1398,6 +1398,8 @@ def build_work_item_tools(
                 remove_attachment_file_ids=dropped_files or None,
                 # An agent parking an item for a person writes the card they read (#776).
                 require_person_ask=True,
+                # Where this tool runs: an update from private work marks the item.
+                origin=origin,
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)

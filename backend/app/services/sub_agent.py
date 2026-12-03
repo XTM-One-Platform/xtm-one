@@ -770,8 +770,13 @@ async def create_sub_agent_task(
     element_scope: dict | None = None,
     cap_scope: str | None = None,
     own_run_trigger: str | None = None,
+    carries_private_lane: bool = False,
 ) -> SubAgentTask | None:
     """Create a sub-agent task record and schedule its background execution.
+
+    ``carries_private_lane`` marks the task's run as carrying private work
+    (``assignment_engine.carried_work_is_private`` of the caller, for a task
+    with no parent run to inherit the mark from), so its own tools find it.
 
     Returns the task immediately (status='pending').  Execution is durable:
     a ``sub_agent`` orchestration execution is created in the same transaction
@@ -919,7 +924,7 @@ async def create_sub_agent_task(
                     own_db, parent_run_id, fallback=not user_id
                 )
 
-                from app.services.assignment_engine import inherited_private_lane_context
+                from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, inherited_private_lane_context
                 from app.services.health.cycles import inherited_cycle_context
 
                 child_run = AssignmentRun(
@@ -931,6 +936,7 @@ async def create_sub_agent_task(
                         # A task its parent run hands private work to keeps
                         # the mark (``assignment_engine.carried_work_is_private``).
                         **await inherited_private_lane_context(own_db, parent_run_id),
+                        **({PRIVATE_MEMORY_LANE_CONTEXT: True} if carries_private_lane else {}),
                     }
                     or None,
                     user_id=uuid.UUID(user_id) if user_id and not _health_alone else None,

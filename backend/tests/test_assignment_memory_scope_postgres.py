@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
@@ -217,6 +217,18 @@ def test_every_run_a_chat_turn_creates_carries_the_turns_mark() -> None:
     (task_run,) = _runs(sub_agent)
     (context,) = [kw.value for kw in task_run.keywords if kw.arg == "trigger_context"]
     assert "inherited_private_lane_context" in ast.unparse(context)
+    assert "carries_private_lane" in ast.unparse(context)
+    # ``run_agent_once`` may have no parent run: it hands its caller's work on.
+    from app.services.builtin_tools import agent_builder
+
+    (run_once,) = [
+        node
+        for node in ast.walk(ast.parse(inspect.getsource(agent_builder)))
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "create_sub_agent_task"
+        and any(kw.arg == "own_run_trigger" for kw in node.keywords)
+    ]
+    assert any(kw.arg == "carries_private_lane" for kw in run_once.keywords)
 
 
 async def test_a_work_item_carries_the_privacy_of_where_it_was_filed() -> None:
@@ -237,6 +249,57 @@ async def test_a_work_item_carries_the_privacy_of_where_it_was_filed() -> None:
     assert await work_item_carries_private_work(db, str(chat)) is True
     assert await work_item_carries_private_work(db, str(plain)) is False
     assert await work_item_carries_private_work(db, None) is False
+
+
+async def test_a_work_item_private_work_writes_stays_marked() -> None:
+    """The platform marks an item filed or updated from private work, for good:
+    a shared item a private chat adds a note to is marked, and an item filed
+    by a private run stays marked once that run is purged."""
+    from app.models.assignment import AssignmentRun
+    from app.models.work_item import WorkItem
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, work_item_carries_private_work
+    from app.services.work_item import WorkItemOrigin, create_work_item, update_work_item
+    from tests.test_work_item_workspace_scope_postgres import _PERSON, _make_user, _pointed_at_db, _temp_database
+
+    async with _temp_database() as sessions:
+        async with sessions() as s:
+            alice = await _make_user(s, email="alice@example.com")
+            agent = Agent(name="Digest", slug="digest", persona="", enabled=True, user_id=alice.id)
+            s.add(agent)
+            await s.flush()
+            run = AssignmentRun(
+                agent_id=agent.id,
+                user_id=alice.id,
+                status="completed",
+                trigger_context={PRIVATE_MEMORY_LANE_CONTEXT: True},
+            )
+            s.add(run)
+            await s.commit()
+            alice_id, run_id = str(alice.id), run.id
+
+        async with _pointed_at_db(sessions):
+            shared = await create_work_item(user_id=alice_id, title="Shared", writer=_PERSON)
+            by_run = await create_work_item(
+                user_id=alice_id, title="From a run", writer=_PERSON, origin=WorkItemOrigin(run_id=run_id)
+            )
+            async with sessions() as s:
+                assert await work_item_carries_private_work(s, shared["id"]) is False
+
+            await update_work_item(
+                shared["id"],
+                user_id=alice_id,
+                note="INC-4471 is still open.",
+                writer=_PERSON,
+                origin=WorkItemOrigin(conversation_id=uuid.uuid4()),
+            )
+            await update_work_item(shared["id"], user_id=alice_id, note="Checked again.", writer=_PERSON)
+            async with sessions() as s:
+                await s.execute(delete(AssignmentRun).where(AssignmentRun.id == run_id))
+                await s.commit()
+            async with sessions() as s:
+                for item in (shared, by_run):
+                    assert (await s.get(WorkItem, uuid.UUID(item["id"]))).carries_private_work is True
+                    assert await work_item_carries_private_work(s, item["id"]) is True
 
 
 def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:

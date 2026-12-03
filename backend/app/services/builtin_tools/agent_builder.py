@@ -4248,6 +4248,17 @@ def build_agent_builder_tool(
 
     # ── run_agent_once ────────────────────────────────────────────────
 
+    async def _carries_private_lane() -> bool:
+        """Whether the work these tools are called from reads a person's
+        private agent memory (``assignment_engine.carried_work_is_private``)."""
+        from app.core.database import async_session as _builder_session
+        from app.services.assignment_engine import carried_work_is_private
+
+        async with _builder_session() as _db:
+            return await carried_work_is_private(
+                _db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+            )
+
     async def _run_agent_once(
         agent_id: str = "",
         prompt: str = "",
@@ -4345,6 +4356,8 @@ def build_agent_builder_tool(
                     extra_metadata=extra_metadata,
                     own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
                     parent_run_id=str(caller_run) if (caller_run := safe_uuid(run_id)) else None,
+                    # The caller's private work (its chat, run or flow run) is handed on.
+                    carries_private_lane=await _carries_private_lane(),
                     **({"file_context": task_files} if task_files is not None else {}),
                 )
             except Exception as exc:
