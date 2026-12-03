@@ -34,6 +34,7 @@ answered. A caller outside the administrator scope reads no series.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import socket
@@ -44,6 +45,8 @@ from prometheus_client import REGISTRY
 from prometheus_client.registry import CollectorRegistry
 
 from .scope import InsightRefusedError, InsightScope
+
+logger = logging.getLogger(__name__)
 
 #: The families an agent may read: the platform's own, never the runtime's.
 SERIES_PREFIX = "xtmone_"
@@ -229,7 +232,6 @@ def read_metrics(
 
 async def query_platform_metrics(db: Any, scope: InsightScope, args: dict[str, Any]) -> dict[str, Any]:
     """The tool's read: administrators only; anyone else gets their scope and no series."""
-    del db  # The registry is in memory: the session the suite opens is not needed.
     if not scope.platform:
         return {
             **scope.header(),
@@ -237,4 +239,20 @@ async def query_platform_metrics(db: Any, scope: InsightScope, args: dict[str, A
             "caveats": ["The platform's Prometheus series are served to an administrator's agent only."],
         }
     series = str(args.get("series") or "").strip()
+    if db is not None and (not series or series.startswith(RENDER_RELAUNCH_SERIES)):
+        await _refresh_render_relaunches(db)
     return {**scope.header(), **read_metrics(series, _labels_arg(args.get("labels")))}
+
+
+#: The render relaunch gauges ``/metrics`` sets from the render rows at scrape time: set again before they are read,
+#: since no scrape may ever have run on the worker that answers (#3452).
+RENDER_RELAUNCH_SERIES = "xtmone_video_render_relaunch"
+
+
+async def _refresh_render_relaunches(db: Any) -> None:
+    from app.api.v1.metrics import refresh_render_relaunches
+
+    try:
+        await refresh_render_relaunches(db)
+    except Exception as exc:  # the registry is served as it stands
+        logger.warning("Render relaunch gauges not refreshed: %s", exc)

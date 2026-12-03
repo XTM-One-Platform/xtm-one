@@ -467,6 +467,15 @@ async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
         return False
     record = await _read_json(encoded_of(render_id, ENCODED_FILE))
     name = str((record or {}).get("video") or "")
+    if record and record.get("digest") != digest:
+        # Encoded by an attempt that planned another drawing: its frames are drawn again, so say it (#3452).
+        logger.warning(
+            "Video render %s: its encoded video was not taken back: encoded from drawing %s, this attempt plans %s",
+            render_id,
+            str(record.get("digest"))[:16],
+            digest[:16],
+            extra={"render_id": render_id, "stored_digest": str(record.get("digest"))[:64], "digest": digest[:64]},
+        )
     if not record or record.get("digest") != digest or not name or PurePosixPath(name).name != name:
         return False
     files = {found for file in record.pop("files", None) or [] if (found := _relative_file(root, str(file)))}
@@ -529,7 +538,14 @@ async def keep(render_id: str, digest: str, segment: Path) -> None:
             await file_storage.upload_path(str(drawn), prefix + drawn.name, "application/json")
         await file_storage.upload_path(str(segment), prefix + segment.name, "video/mp4")
     except Exception as exc:
-        logger.info("Video render %s: segment %s not kept in the store: %s", render_id, segment.name, format_exception_message(exc))
+        # A warning: a segment not stored is drawn again by the next worker, the loss #3452 measures.
+        logger.warning(
+            "Video render %s: segment %s not kept in the store: %s",
+            render_id,
+            segment.name,
+            format_exception_message(exc),
+            extra={"render_id": render_id, "segment": segment.name},
+        )
 
 
 async def restore(render_id: str, digest: str, directory: Path) -> int:
