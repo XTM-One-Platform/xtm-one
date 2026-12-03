@@ -34,6 +34,7 @@ def _task(*, started: bool, status: str = "running", **meta) -> SimpleNamespace:
         completed_at=None,
         started_at=datetime.now(UTC) if started else None,
         conversation_id=None,
+        result=None,
         metadata_json={"parent_run_id": str(uuid.uuid4()), "assignment_run_id": str(uuid.uuid4()), **meta},
     )
 
@@ -227,8 +228,13 @@ async def test_the_cancelled_child_run_records_the_work_it_did(monkeypatch):
     monkeypatch.setattr(
         sub_agent,
         "_publish_delegated_run_ended_after_commit",
-        lambda _db, child, status, error: published.append((child.id, status)),
+        lambda _db, child, status, error, **_kw: published.append((child.id, status)),
     )
+
+    async def _no_checkpoint(_task):
+        return None
+
+    monkeypatch.setattr(sub_agent, "_keep_partial_work", _no_checkpoint)
     task = SimpleNamespace(metadata_json={"assignment_run_id": str(run.id)})
 
     ended = await sub_agent._cancel_child_run(
