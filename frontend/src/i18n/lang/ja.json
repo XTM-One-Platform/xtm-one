@@ -22900,7 +22900,6 @@
   "The code interpreter is off": "コードインタープリターが無効です",
   "The conversion runs in its sandbox, so the assistant could not preview or import the dataset.": "変換はそのサンドボックスで実行されるため、アシスタントはデータセットをプレビューもインポートもできません。",
   "Turn it on in the security options": "セキュリティオプションで有効にしてください",
-  "Demo (case badge)": "デモ",
   "Show demo cases": "デモケースを表示",
   "Demo copies are outside the loop and in no count": "デモコピーはループ外で、どの集計にも含まれません",
   "Show demo cases: {state}": "デモケースを表示: {state}",
