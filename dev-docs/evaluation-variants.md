@@ -231,6 +231,8 @@ Today an experiment makes two sandbox copies of its source (`text_kinds.py`): on
 - makes skill experiments possible: a skill is shared, so it is never written into a copy; the drafted text stands in for it through an overlay on the variant arm (`skill_substitutes`), which a launch does not take per subject (`quality_deps.SUBJECT_OVERLAYS_AVAILABLE` is false), so every skill experiment is skipped as `evaluation_unavailable` today. `set skill:<id>` is that overlay;
 - gives experiments the shared statistics: the 2-point margin becomes D8's minimum effect, and an experiment can afford 2 or 3 trials within the same budget once it runs one copy (`quality_deps.MAX_TRIALS` is 1 today).
 
+The settlement then counts each arm's simulated writes by its own runs, not by copy: it sums `sandbox_runs` per copy today (`simulated_write_counts`), which on one copy would give each arm both arms' writes. A sandbox run already names the evaluation run it served (`case_ref` is `eval:<run id>:<entry id>`, `sandbox_cases.py`), so the count filters on the arm's run ids (`baseline_run_ids`, `variant_run_ids`); no column is added.
+
 Flow experiments keep copies of the flow: a flow has no variants (non-goal). The filing rules (`filing_verdict`) and the proposal's candidate run are unchanged.
 
 ## 7. Delivery
@@ -243,7 +245,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 | 2 | Variant statistics and the Variant effects card; agent tools | Phase 1 |
 | 3 | Element removals (tools, MCP servers, knowledge bases, integrations, handovers) | Phase 1 |
 | 4 | Placebo as ops; the placebo preset; the legacy card for stored comparisons | Phase 2 |
-| 5 | Platform Health experiments on one copy plus a variant | Phase 2 |
+| 5 | Platform Health experiments on one copy plus a variant; simulated writes counted per arm | Phase 2 |
 | 6 | Reuse for single-trial variant launches | #3275, #3277 |
 
 ## 8. Risks
@@ -255,6 +257,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 | A launch's cost explodes (agents x models x variants x trials) | Estimate before launch, execution cap (D12) |
 | A small, significant difference read as an improvement | Minimum effect on top of significance (D8) |
 | Evaluated turn differs from chat on provider and prompt order, so a model or temperature effect measures something chat does not do | #3282, independent of this design; the card states the evaluation's execution conditions |
+| One Platform Health copy serves both arms, so each arm's write warning counts the other's writes | Counted by the arm's run ids, not by copy (section 6.7) |
 | A target removed or renamed between saving and running | Resolved again at run start; the run fails with the reason (D3) |
 
 ## 9. Open questions for review
