@@ -436,7 +436,11 @@ async def _planned_clips(db: AsyncSession, spec: Any) -> dict[str, timeline.Clip
 
 
 async def estimate(
-    db: AsyncSession, effective: dict, *, voices: dict[str, float] | None = None, beats: Any = None
+    db: AsyncSession,
+    effective: dict[str, Any],
+    *,
+    voices: dict[str, float | timeline.VoiceMedia] | None = None,
+    beats: Any = None,
 ) -> timeline.TimelinePlan:
     """The plan of an *effective* spec (the template applied) before its render: its recordings' and shots' lengths,
     its narrations at their spoken length where *voices* (``preview.spoken_lengths``) has them, and its cuts
@@ -488,9 +492,16 @@ async def measured_plan(db: AsyncSession, effective: dict, user: User) -> Measur
     from app.services.video_studio import beats, preview
 
     spec = parse_video_spec(effective)
-    spoken = await preview.spoken_lengths(db, spec, user) if spec.voiceover.enabled else {}
+    # A take said in narration cues places each cue at its length measured in the take, as the render lays it (#3438).
+    voices: dict[str, float | timeline.VoiceMedia] = (
+        dict(await preview.spoken_voices(db, spec, user)) if spec.voiceover.enabled else {}
+    )
+    spoken = {
+        scene_id: voiced.duration if isinstance(voiced, timeline.VoiceMedia) else voiced
+        for scene_id, voiced in voices.items()
+    }
     grid, beat_note = await beats.video_grid(spec, db=db)
-    plan = await estimate(db, effective, voices=spoken, beats=grid)
+    plan = await estimate(db, effective, voices=voices, beats=grid)
     narrated = sum(1 for scene in spec.scenes if scene.narration) if spec.voiceover.enabled else 0
     return MeasuredPlan(plan, spoken, narrated, beat_note)
 
@@ -1022,6 +1033,10 @@ async def save_spec(
     with *via* and the *summary* lines of the edit.
     """
     authored = templates.keep_look(authored_spec(raw), project.spec if project is not None else None)
+    # Each advisory dismissed is signed with its scene as it is, so a change to that scene brings it back (#3357).
+    from app.services.video_studio import quality_dismiss
+
+    authored = quality_dismiss.stamp(authored, project.spec if project is not None else None)
     # Every video narrates with the platform's speech model and one of its voices (#3006).
     from app.services.video_studio import voice as voice_providers
 
@@ -2264,6 +2279,8 @@ async def start_scene_render(
     scene_id = resolve_scene(dict(project.spec or {}), applied.spec, scene)
     drawn_at = quality or preview_quality(applied.spec, scene_id)[0]
     effective, reasons, notes = await _lint(db, project, user, quality=drawn_at, scene_id=scene_id)
+    # Its narration laid out against its neighbours': an overlap the whole render would refuse is said now (#3470).
+    reasons = [*reasons, *await render_checks.layout_gate(db, effective, user, scene_id=scene_id)]
     if reasons and not force:
         raise render_checks.RenderGateError(
             [*(render_checks.GateReason(render_checks.SNAPPED, note, scene_id) for note in notes), *reasons]
@@ -2477,6 +2494,8 @@ def serialize_project(
         "revision": project.revision,
         "scene_count": project.scene_count,
         "estimated_duration_ms": project.estimated_duration_ms,
+        #: A throwaway video: when the temporary sweep deletes it (``video_studio.temporary``); None: kept.
+        "temporary_until": project.expires_at.isoformat() if getattr(project, "expires_at", None) else None,
         "latest_render": serialize_render(latest),
         "ready_render": serialize_render(ready),
         "is_company_managed": bool(project.is_company_managed),

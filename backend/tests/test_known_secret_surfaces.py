@@ -390,7 +390,9 @@ async def test_a_flow_failure_reaches_the_engine_redacted(monkeypatch):
     from app.services.orchestration_adapters.flow import FlowAdapter
 
     owner = uuid.uuid4()
-    run = SimpleNamespace(id=uuid.uuid4(), status="pending", user_id=owner, error=None, graph={}, state={})
+    run = SimpleNamespace(
+        id=uuid.uuid4(), status="pending", user_id=owner, error=None, graph={}, state={}, trigger_context=None
+    )
     answers = [run, SimpleNamespace(id=owner)]
 
     class _One:

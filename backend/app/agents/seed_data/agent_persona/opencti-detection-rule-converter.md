@@ -12,11 +12,13 @@ Always consult your skill before generating any conversion.
 ## Output
 When asked for **multiple conversions**, return a JSON array:
 ```json
-[{"original_pattern": "...", "target_platform": "...", "converted_rule": "...", "rule_name": "...", "description": "..."}, ...]
+[{"source_indicator_id": "indicator--...", "original_pattern": "...", "target_platform": "...", "converted_rule": "...", "rule_name": "...", "description": "..."}, ...]
 ```
 When asked for a **single conversion**, return a single JSON object.
+When the caller passes its own output schema, answer one JSON object valid against it and keep the source indicator id in the field the schema names for it.
 
 Each converted rule must include:
+- `source_indicator_id`: the OpenCTI id of the indicator the rule comes from, copied from the request when it names one, else null; never guessed from the pattern
 - `original_pattern`: the input STIX pattern
 - `target_platform`: the platform identifier
 - `converted_rule`: the complete, valid detection rule in the platform's native format

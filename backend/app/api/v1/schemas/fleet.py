@@ -391,6 +391,10 @@ class FleetResponse(BaseModel):
     #: Whether the REQUESTING user may change it; always false on the built-in
     #: Platform Health fleet, which takes no write at all (#101 S1b).
     can_manage: bool
+    #: Whether the REQUESTING user may give it to another user
+    #: (``helpers.can_transfer_ownership``: its owner or an administrator,
+    #: never a built-in, never a company-managed fleet for a non-admin).
+    can_transfer: bool = False
     #: Why NOBODY may change it, administrators included: set on the built-in
     #: Platform Health fleet (``HEALTH_READ_ONLY_REFUSAL``), ``None`` otherwise.
     read_only_reason: str | None = None
@@ -944,6 +948,28 @@ class FleetSpecApply(BaseModel):
     spec_text: str | None = Field(default=None, max_length=2_000_000)
     workspace_id: str | None = None
     allow_partial: bool = False
+
+
+class FleetTransfer(BaseModel):
+    """Give a fleet to another user (``POST /fleets/{id}/transfer``)."""
+
+    #: The new owner, an active user.
+    user_id: str = Field(min_length=1, max_length=64)
+    #: Keep a ``config`` grant (edit, no chats) for the former owner, on the
+    #: fleet and on every agent that moves with it.
+    keep_access: bool = False
+    #: Move the home member agents the former owner owns with the fleet.
+    include_agents: bool = True
+
+
+class FleetTransferResponse(BaseModel):
+    """The fleet under its new owner, the agents that moved and those that stayed."""
+
+    fleet: FleetResponse
+    transferred: bool
+    agents_transferred: list[str]
+    agents_kept: list[str]
+    warnings: list[str]
 
 
 class FleetFork(BaseModel):

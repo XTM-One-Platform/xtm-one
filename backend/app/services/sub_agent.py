@@ -83,6 +83,7 @@ from app.core.constants import (
 from app.core.redaction import bind_known_secrets, known_secrets_scoped, redact_known_secrets_for_display
 from app.core.utils import chunked, format_exception_message, safe_uuid
 from app.llm.base import ContextOverflowError, count_llm_retries
+from app.llm.provider_access import MODELS_PINNED_KEY, models_pinned
 from app.models.agent import Agent
 from app.models.sub_agent_task import SubAgentTask
 from app.services.attempt_charges import credit_lost_attempts, task_receipt_token
@@ -1073,6 +1074,9 @@ async def create_sub_agent_task(
                 # And the partner it answers: the run history the task may
                 # read is that partner's own (``a2a.partner_runs``).
                 PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload(),
+                # Delegated within an evaluation's run (a flow's agent node):
+                # the task is served by the models it names, as the run is.
+                MODELS_PINNED_KEY: models_pinned(),
                 **start_budget,
             },
             deadline_at=deadline_at,
@@ -2220,18 +2224,80 @@ async def cancel_sub_agent_tasks_for_scope(
 
 
 #: Why a background task that never started stopped with the run that spawned it.
-PARENT_ENDED_TASK_REASON = "Cancelled: the run that spawned it ended before it started."
+PARENT_ENDED_TASK_REASON = "Cancelled: the run that spawned it ended before it ran."
+
+#: The parent run statuses whose waiting background tasks are never claimed again (#3378): nobody collects them.
+#: A ``completed`` parent counts too unless a conversation collects the task (:func:`parent_gone_for_task`).
+PARENT_GONE_STATUSES = frozenset({"completed", "failed", "cancelled", "skipped"})
 
 
-async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uuid.UUID) -> list[str]:
-    """Cancel the background tasks *run_id* spawned that no worker ever started.
+def _collected_by_conversation(task: Any) -> bool:
+    """True when *task*'s result reaches a conversation after its parent run ended (#3378).
+
+    A chat turn's run ends ``completed`` while the background tasks it spawned
+    keep running: the parent wake resumes the conversation with their results
+    (``parent_wake.should_wake_parent``). Such a task still has a consumer.
+    """
+    meta = getattr(task, "metadata_json", None) or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return bool(getattr(task, "conversation_id", None)) and not meta.get("delivery_suppressed")
+
+
+def parent_gone_for_task(task: Any, parent_status: str | None) -> bool:
+    """Whether *task* waits on a parent run that will never collect it (#3378).
+
+    A parent that failed, was cancelled or skipped is gone whatever the task.
+    A parent that completed is gone unless a conversation collects the task
+    (a wake-up continuation follows its result): a delegated run cut by its
+    time limit, or an assignment run that answered, leaves nobody waiting.
+    """
+    if parent_status not in PARENT_GONE_STATUSES:
+        return False
+    if parent_status == "completed":
+        return not _collected_by_conversation(task)
+    return True
+
+
+async def cancel_task_of_gone_parent(db: AsyncSession, task: SubAgentTask, *, parent_status: str) -> str:
+    """Cancel *task*, claimed while its parent run has ended for good (#3378); the reason.
+
+    The caller decides with :func:`parent_gone_for_task`.
+
+    The claim-time twin of :func:`cancel_unstarted_tasks_of_ended_run` for a task the parent's ending
+    did not reach (re-queued after it, or its parent ended on a path that does not sweep its tasks):
+    the task ends ``cancelled``, its delivery suppressed, its linked child run ended ``cancelled``
+    (:func:`_cancel_child_run`, never left ``pending`` or ``running``) and its delegation row
+    concluded. Its execution is left to the caller, which ends it. Commits.
+    """
+    reason = f"{PARENT_ENDED_TASK_REASON} Its parent run is {parent_status}: nobody would collect its result."
+    now = datetime.now(UTC)
+    _mark_task_cancelled(task, now=now, error=reason)
+    await _cancel_child_run(db, task, now=now, error=reason)
+    _record_no_turn_ledger(task)
+    await _update_task_delegation(db, str(task.id), "cancelled", error=reason)
+    await db.commit()
+    logger.info("Background task %s not run: its parent run is %s", task.id, parent_status)
+    return reason
+
+
+async def cancel_unstarted_tasks_of_ended_run(
+    db: AsyncSession, run_id: str | uuid.UUID, *, spare_collected: bool = False
+) -> list[str]:
+    """Cancel the background tasks *run_id* spawned that are waiting in the queue.
 
     A run that ends (its final answer, its deadline) leaves nobody to collect a
     task still waiting in the queue: started later, its result would have no
-    consumer. Each such task ends ``cancelled`` with
-    :data:`PARENT_ENDED_TASK_REASON`, its delivery suppressed, its execution
-    cancelled and its delegation row concluded. A task already running keeps
-    running and delivers as it always did. Commits; returns the cancelled ids.
+    consumer. That covers a task no worker ever started and one an earlier
+    attempt started that waits to run again after a hand-back or a lost worker
+    (``pending`` again, its ``started_at`` set, #3378): re-run after its parent
+    ended, it would work for nobody on what is left of its deadline. Each such
+    task ends ``cancelled`` with :data:`PARENT_ENDED_TASK_REASON`, its delivery
+    suppressed, its execution cancelled and its delegation row concluded. A
+    task a worker is running keeps running and delivers as it always did.
+    With *spare_collected* (a delegated or chat run that completed), a task a
+    conversation collects after the run ended is left to run
+    (:func:`parent_gone_for_task`). Commits; returns the cancelled ids.
     """
     from app.models.orchestration import TERMINAL_EXECUTION_STATES
     from app.services.orchestration_engine import cancel_execution, get_execution_by_dedup_key
@@ -2242,7 +2308,6 @@ async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uu
                 select(SubAgentTask)
                 .where(
                     SubAgentTask.status == "pending",
-                    SubAgentTask.started_at.is_(None),
                     SubAgentTask.metadata_json["parent_run_id"].astext == str(run_id),
                 )
                 .order_by(SubAgentTask.id)
@@ -2252,6 +2317,8 @@ async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uu
         .scalars()
         .all()
     )
+    if spare_collected:
+        tasks = [task for task in tasks if not _collected_by_conversation(task)]
     if not tasks:
         return []
     now = datetime.now(UTC)
@@ -2260,6 +2327,7 @@ async def cancel_unstarted_tasks_of_ended_run(db: AsyncSession, run_id: str | uu
         if execution is not None and execution.state not in TERMINAL_EXECUTION_STATES:
             await cancel_execution(db, execution_id=execution.id)
         _mark_task_cancelled(task, now=now, error=PARENT_ENDED_TASK_REASON)
+        await _cancel_child_run(db, task, now=now, error=PARENT_ENDED_TASK_REASON)
         _record_no_turn_ledger(task)
         await _update_task_delegation(db, str(task.id), "cancelled", error=PARENT_ENDED_TASK_REASON)
     await db.commit()
@@ -4467,7 +4535,8 @@ async def _execute_sub_agent_task(
                     task2.metadata_json = {
                         **(task2.metadata_json or {}),
                         "partial": True,
-                        "stop_reason": SCHEMA_VIOLATION_STOP_REASON,
+                        # output_invalid when a repair would have cut the JSON (#3376).
+                        "stop_reason": loop_outcome.get("delivery_stop_reason") or SCHEMA_VIOLATION_STOP_REASON,
                         "schema_errors": list(loop_outcome["schema_errors"])[:SCHEMA_ERRORS_SHOWN],
                     }
 
@@ -4483,6 +4552,7 @@ async def _execute_sub_agent_task(
                         read_call=f'get_full_task_result(task_id="{task_id}")',
                     ),
                     messages=chat_messages,
+                    stop_reason=delegated_run_stop_reason(task2),
                 )
 
             # An incomplete (wait-budget) death must not close the delegation
@@ -5411,6 +5481,27 @@ def _carry_recorded_files(task: SubAgentTask) -> None:
         task.metadata_json = {**meta, CARRIED_FILE_IDS_KEY: merged}
 
 
+#: ``update_assignment_run`` leaves the run's ``stop_reason`` as it is unless told.
+_UNSET_STOP_REASON: object = object()
+
+
+def delegated_run_stop_reason(task: Any) -> str | None:
+    """The ``stop_reason`` the linked run of a delegated *task* ends with (#3379).
+
+    A task ended ``incomplete`` (its loop stopped before the work was done, or
+    the wait budget ran out) or delivered partial (off its output schema) names
+    why in ``metadata_json``; the run carries that reason so ``run.completed``
+    says ``partial: true``. A task that finished on its own terms: ``None``.
+    """
+    if task is None:
+        return None
+    meta = task.metadata_json or {}
+    if task.status != "incomplete" and not meta.get("partial"):
+        return None
+    reason = meta.get("stop_reason")
+    return str(reason) if reason else None
+
+
 async def update_assignment_run(
     db: AsyncSession,
     assignment_run_id: str,
@@ -5420,6 +5511,7 @@ async def update_assignment_run(
     error: str | None = None,
     messages: list | None = None,
     failure_cause: FailureCause | None = None,
+    stop_reason: str | None | object = _UNSET_STOP_REASON,
 ) -> None:
     """Update a linked AssignmentRun's status, result/error, and messages.
 
@@ -5427,6 +5519,9 @@ async def update_assignment_run(
     ``run_agent_chat``), they are serialized and stored in the AssignmentRun
     so the run detail page can display the full tool call traces / reasoning.
     ``failure_cause`` stamps a cause the caller knows structurally.
+    ``stop_reason``, when given (``None`` included), is written on the run
+    before its ``run.completed`` is snapshotted: a delegated task that ended
+    ``incomplete`` passes why, so the event says ``partial: true`` (#3379).
     """
     try:
         from app.models.assignment import AssignmentRun
@@ -5462,6 +5557,9 @@ async def update_assignment_run(
             if failure_cause is not None:
                 wr.failure_cause = failure_cause.value
                 wr.failure_determination = FailureDetermination.STRUCTURAL.value
+            if stop_reason is None or isinstance(stop_reason, str):
+                # Anything else is the _UNSET_STOP_REASON sentinel: left as it is.
+                wr.stop_reason = stop_reason
             if messages:
                 try:
                     from app.services.builtin_tools import serialize_messages
@@ -5478,6 +5576,14 @@ async def update_assignment_run(
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
                 _publish_delegated_run_ended_after_commit(db, wr, status, error)
+            if (
+                wr.assignment_id is None
+                and status in ("completed", "failed", "cancelled")
+                and previous_status != status
+            ):
+                # The engine sweeps an assignment run's waiting tasks at its end;
+                # a delegated run ends here, so it sweeps its own (#3378).
+                _sweep_delegated_run_tasks_after_commit(db, wr.id, status)
             if wr.assignment_id is None and status == "completed" and previous_status != status:
                 # A delegated member run counts its units too (#3251): only the engine wrote them before.
                 await _record_delegated_run_roi(db, wr)
@@ -5571,5 +5677,46 @@ def _publish_delegated_run_ended_after_commit(db: AsyncSession, run: Any, status
         )
 
 
-# Strong references to the in-flight publishes, so a pending task is never collected.
+def _sweep_delegated_run_tasks_after_commit(db: AsyncSession, run_id: Any, status: str) -> None:
+    """Cancel the waiting background tasks of a delegated run once *db* commits its end (#3378).
+
+    The twin of the engine's parent-end sweep for a run with no assignment (a
+    delegated child, a chat handover): its tasks waiting in the queue, never
+    started or waiting to run again, are cancelled with
+    :data:`PARENT_ENDED_TASK_REASON`. A run that completed spares a task a
+    conversation collects (:func:`parent_gone_for_task`). Runs in its own
+    session after the commit; a rolled-back ending sweeps nothing. Never raises.
+    """
+    try:
+        from sqlalchemy import event as sa_event
+
+        spare = status == "completed"
+
+        async def _sweep() -> None:
+            try:
+                from app.core.database import async_session
+
+                async with async_session() as sweep_db:
+                    await cancel_unstarted_tasks_of_ended_run(sweep_db, run_id, spare_collected=spare)
+            except Exception as exc:
+                logger.warning(
+                    "Delegated run %s ended; its waiting background tasks were not cancelled: %s",
+                    run_id,
+                    format_exception_message(exc),
+                )
+
+        def _after_commit(_session: Any) -> None:
+            try:
+                task = asyncio.get_running_loop().create_task(_sweep())
+                _DELEGATED_RUN_EVENT_TASKS.add(task)
+                task.add_done_callback(_DELEGATED_RUN_EVENT_TASKS.discard)
+            except RuntimeError:
+                logger.debug("Tasks of delegated run %s not swept: no event loop", run_id)
+
+        sa_event.listen(db.sync_session, "after_commit", _after_commit, once=True)
+    except Exception as exc:
+        logger.warning("Sweep of delegated run %s not scheduled: %s", run_id, format_exception_message(exc))
+
+
+# Strong references to the in-flight publishes and sweeps, so a pending task is never collected.
 _DELEGATED_RUN_EVENT_TASKS: set[asyncio.Task[None]] = set()

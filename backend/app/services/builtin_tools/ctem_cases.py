@@ -50,6 +50,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "bulk_update_ctem_cases",
     "merge_ctem_cases",
     "delete_ctem_cases",
+    "clone_ctem_case",
     "record_ctem_case_detection_gap",
 )
 _SOURCE = "builtin:ctem_cases"
@@ -433,15 +434,24 @@ async def case_read_extra(
     case not asked yet (#2345) and the open decisions the case waits on (#2782).
     """
     from app.services import ctem_case_routing as routing
+    from app.services import ctem_case_versions as case_versions
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
 
+    if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
+        # No asset reports the product: the case's own signals may name the running version (#3244),
+        # and the package of a case opened with no product label (#3485), as match_for_case reads them.
+        signal = await case_versions.signal_versions_for_case(db, case)
+        if signal:
+            history = (running or {}).get("history")
+            running = {**signal, "history": history} if history is not None else signal
     # The running versions a conclusive check read on the hosts (#2980): served and matched.
     running = matching.with_validated_versions(running, getattr(case, "validations", None))
     match = (
         matching.version_match(
             running,
-            product_label=case.product_label,
+            # #3485: a case opened with no product label is named by the package its signals name.
+            product_label=(running or {}).get("product_label") or case.product_label,
             fixed_version=case.fixed_version,
             # The running versions OpenCTI places as affected or not (#1783), never a range.
             affected=matching.affected_from_outcomes(rendered.get("issues")),
@@ -460,7 +470,10 @@ async def case_read_extra(
         extra["catch_up"] = place
     # The open decisions the case waits on, whatever their key (#2782): the agent sees what the page shows.
     extra["pending_decisions"] = await ctem_gate_order.pending_decisions(
-        str(case.id), user_id=user_id, state=getattr(case, "state", None)
+        str(case.id),
+        user_id=user_id,
+        state=getattr(case, "state", None),
+        fixed_version=getattr(case, "fixed_version", None),
     )
     from app.services import ctem_validation_scopes
 
@@ -584,6 +597,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         if found is None:
             return None
         case, rows, events = found
+        if getattr(case, "demo", False):
+            # A demo copy (#3475) is read and written by administrators alone, as on the API.
+            from app.models.user import User
+
+            actor = await db.get(User, scope) if scope is not None else None
+            if actor is None or not getattr(actor, "is_admin", False):
+                return None
         # This case's members only (#2092): an older view or the case's own read answers while
         # a drain rebuilds the whole view, never a whole build on the call.
         members = [f"{r.source}:{r.external_id}" for r in rows]
@@ -1649,6 +1669,57 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case delete failed", exc_info=True)
             return "Error: the cases could not be deleted right now. Say so; nothing was changed."
 
+    async def _clone(case_id: str = "", title: str = "", reset_to_gate: str = "") -> str:
+        """#3475: a demo copy of a case as the acting administrator; the source is not changed.
+
+        #3517: *reset_to_gate* starts the copy on that gate pending, with its own card.
+        """
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services import ctem_case_demo
+        from app.services import ctem_cases_store as store
+
+        wanted = _uuid(case_id)
+        if wanted is None:
+            return "case_id must be an id list_ctem_cases answers."
+        try:
+            async with async_session() as db:
+                user = await db.get(User, scope) if scope else None
+                if user is None or not getattr(user, "is_admin", False):
+                    return "Refused: cloning a CTEM case needs an administrator as the acting person."
+                org_id, _vertical = await _context(db)
+                if org_id is None:
+                    return "No organization is set up yet: there are no cases."
+                found = await store.get_case(db, wanted, organization_id=org_id)
+                if found is None:
+                    return f"No case {case_id}."
+                try:
+                    clone = await ctem_case_demo.clone_case(
+                        db,
+                        found[0],
+                        actor=str(agent_id or user.id),
+                        title=title,
+                        reset_to_gate=reset_to_gate,
+                        user_id=user.id,
+                    )
+                except (ctem_case_demo.CloneBusyError, ctem_case_demo.ResetGateError) as exc:
+                    await db.rollback()
+                    return f"Refused: {exc}. Nothing was changed."
+                await db.commit()
+                return _dump(
+                    {
+                        "id": str(clone.id),
+                        "source_id": str(wanted),
+                        "demo": True,
+                        "state": clone.state,
+                        "title": clone.title,
+                        "reset_to_gate": ctem_case_demo.reset_gate_key(reset_to_gate),
+                    }
+                )
+        except Exception:
+            logger.warning("CTEM case clone failed", exc_info=True)
+            return "Error: the case could not be cloned right now. Say so; nothing was changed."
+
     async def _detection_gap(
         action: str = "propose",
         case_id: str = "",
@@ -1889,6 +1960,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     executor.register("bulk_update_ctem_cases", _bulk_update)
     executor.register("merge_ctem_cases", _merge)
     executor.register("delete_ctem_cases", _delete)
+    executor.register("clone_ctem_case", _clone)
     executor.register("list_ctem_cases", _list)
     executor.register("get_ctem_case", _get)
     executor.register("create_ctem_case", _create)
@@ -1902,9 +1974,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_ctem_cases",
             description=(
-                "CTEM cases you can see (exposures grouped by fix), highest priority first, counts by "
-                "state. Null count: unknown for you (aggregates_reason); scope.hidden_cases: refused; "
-                "scope.unjudged_cases: unreadable now (scope.view)."
+                "CTEM cases you can see, top priority first, counts by "
+                "state. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
+                "scope.unjudged_cases: unreadable (scope.view)."
             ),
             input_schema={
                 "type": "object",
@@ -2259,9 +2331,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="merge_ctem_cases",
             description=(
-                "Merge duplicate CTEM cases of one fix into target_id (the case a person holds, else the "
-                "oldest): it keeps its state, owner and SLA and takes their keys, issues and history; a "
-                "reconcile never reopens them."
+                "Merge duplicate CTEM cases of one fix into target_id (held, else oldest): it keeps "
+                "state, owner, SLA, takes keys, issues, history; never reopens them."
             ),
             input_schema={
                 "type": "object",
@@ -2294,11 +2365,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             source=_SOURCE,
         ),
         ToolDefinition(
+            name="clone_ctem_case",
+            description="Admin: demo copy of a CTEM case and history, off the loop.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "reset_to_gate": {"enum": ["scoping", "mobilize", "validation"]},
+                },
+                "required": ["case_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
             name="record_ctem_case_detection_gap",
             description=(
                 "Detection gap on the CTEM case a simulation validates (case_id, or validation_provider and "
-                "simulation_id). propose records it on the case and files its decision under decision_key; "
-                "answer records the person's answer. No case: file your own decision item."
+                "simulation_id). propose records it, files its decision under decision_key; "
+                "answer records the answer. No case: file your own item."
             ),
             input_schema={
                 "type": "object",

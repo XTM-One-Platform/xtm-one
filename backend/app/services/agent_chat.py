@@ -2670,8 +2670,12 @@ async def run_agent_chat(
     # An evaluation run measures the models it runs: no call of its
     # chain goes to another model, by failover or by budget downgrade. A model
     # that fails fails its call: the evaluated turn's fails the entry, and a
-    # run with no entry left to score ends failed.
-    _model_pinned = _evaluation_chain
+    # run with no entry left to score ends failed. The same holds for a turn
+    # an evaluation's run reaches outside its chain, as a flow's agent node
+    # (``pinned_models``).
+    from app.llm.provider_access import models_pinned
+
+    _model_pinned = _evaluation_chain or models_pinned()
 
     if (
         prebuilt_llm is not None
@@ -5211,6 +5215,13 @@ async def run_agent_chat(
             )
             composite.add_tools(sx_defs, sx_exec)
 
+        # --- Decision model questions (built-in, opt-in) ---
+        if "decision" in agent_builtin_tool_ids:
+            from app.services.builtin_tools import build_decide_tool
+
+            dc_defs, dc_exec = build_decide_tool(user_id)
+            composite.add_tools(dc_defs, dc_exec)
+
         # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
         # Deliberately not in ``builtin_tool_ids``: the catalog in the system
         # prompt tells the model to call ``load_skill``, so a user who forgot to
@@ -6460,7 +6471,7 @@ async def run_agent_chat(
                                         schema_violation_note,
                                     )
 
-                                    _violation = f"[{schema_violation_note(_consult_outcome['schema_errors'])}]\n"
+                                    _violation = f"[{schema_violation_note(_consult_outcome['schema_errors'], _consult_outcome.get('delivery_stop_reason'))}]\n"
                                 return f"[Response from {target.name}]:\n{_violation}{_return_text}"
                             # A cited answer says so, right where the model is
                             # about to write. On the first real run of the
@@ -8805,9 +8816,13 @@ async def run_agent_chat(
                 )
                 response.content = _delivery.content
                 if _delivery.schema_errors:
-                    response.stop_reason = SCHEMA_VIOLATION_STOP_REASON
+                    # A payload a repair would have cut is output_invalid (#3376),
+                    # schema-less answers included; one off its schema is
+                    # schema_violation.
+                    response.stop_reason = _delivery.stop_reason or SCHEMA_VIOLATION_STOP_REASON
                     if loop_outcome_out is not None:
                         loop_outcome_out["schema_errors"] = list(_delivery.schema_errors)
+                        loop_outcome_out["delivery_stop_reason"] = response.stop_reason
 
             # ── Pipeline: FINALIZE stage ─────────────────────────────────
             # Not on a cancelled turn: this loads and runs a tool.

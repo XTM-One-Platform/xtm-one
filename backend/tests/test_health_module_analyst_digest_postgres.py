@@ -23,7 +23,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -41,11 +41,15 @@ from app.models.health_module_analyst import HealthFindingRecommendation
 from app.services.health import module_analyst_budget
 from app.services.health.digest import build_digest
 from app.services.health.engine import CheckResult, finding_key, record_results
+from tests.frozen_clock import FROZEN_NOW, freeze_datetime
 from tests.health_support import health_database, make_user
 
 pytestmark = pytest.mark.integration
 
-NOW = datetime.now(UTC)
+# One instant for the test and the endpoint it reads: the spend is booked at NOW and
+# GET /health/analysis reads its day and month buckets with a frozen clock, so a run
+# crossing 00:00 UTC (or a month end) reads the bucket it booked.
+NOW = FROZEN_NOW
 
 
 def _failing(check_id: str, subject: dict[str, str]) -> CheckResult:
@@ -164,7 +168,8 @@ async def _client(sessions: async_sessionmaker[AsyncSession], user: Any) -> Asyn
 
 
 @pytest.mark.asyncio
-async def test_spend_limits_carry_the_module_analyst_row_with_its_spend() -> None:
+async def test_spend_limits_carry_the_module_analyst_row_with_its_spend(monkeypatch: pytest.MonkeyPatch) -> None:
+    freeze_datetime(monkeypatch, platform_health_analysis)
     admin = make_user("admin", admin=True)
     async with health_database() as sessions:
         async with sessions() as db:

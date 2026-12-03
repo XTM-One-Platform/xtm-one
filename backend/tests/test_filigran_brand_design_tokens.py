@@ -415,8 +415,8 @@ def test_the_template_keeps_its_slide_cap_fonts_and_schemes():
 
 
 def test_the_other_built_in_templates_keep_their_look():
-    """Backward compatible: the XTM One deck keeps its chrome, the Filigran
-    videos keep the palette they wore before the redesign."""
+    """Backward compatible: the XTM One deck keeps its chrome. The Filigran
+    videos wear the Brand Deck palette (Sam, 2 Dec 2026, #3434)."""
     xtm_one = _deck("xtm-one-brand")
     assert xtm_one["extra_metadata"]["chrome"]["footer"] == "{{event}} - {{title}} - {{classification}}"
     assert "emblem" not in xtm_one["extra_metadata"]["chrome"]
@@ -427,5 +427,6 @@ def test_the_other_built_in_templates_keep_their_look():
     filigran_videos = [v for v in videos if (v["extra_metadata"].get("brand") or {}).get("deck") == "filigran-brand"]
     assert filigran_videos, "the Filigran video templates are seeded"
     for video in filigran_videos:
-        assert video["theme_config"]["background"] == "#070d18", video["slug"]
-        assert video["theme_config"]["accent"] == "#42caff", video["slug"]
+        deck = _deck("filigran-brand")["theme_config"]
+        assert video["theme_config"]["background"] == deck["background"] == "#0a0c1c", video["slug"]
+        assert video["theme_config"]["accent"] == deck["accent"] == "#0fbcff", video["slug"]

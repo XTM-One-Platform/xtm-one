@@ -137,6 +137,27 @@ def build_schema_prompt(schema: dict, name: str = "") -> str:
 # where it starts inside that whitespace never changed a result.
 _MD_FENCE_RE = re.compile(r"```(?:json)?\s*+([\s\S]*?)```", re.IGNORECASE)
 
+
+def _outer_fence_body(text: str) -> str | None:
+    """What one markdown fence wrapping the whole of ``text`` holds: the text
+    after the opening fence line and before the closing fence, stripped;
+    ``None`` when ``text`` does not open and close with a fence."""
+    if not (text.startswith("```") and text.endswith("```")) or len(text) < 7:
+        return None
+    newline = text.find("\n")
+    if newline < 0 or newline >= len(text) - 3:
+        return None
+    return text[newline + 1 : -3].strip()
+
+
+def _parses_as_payload(text: str) -> bool:
+    """Whether ``text`` parses, as it is, to a JSON object or array."""
+    try:
+        return isinstance(json.loads(text), dict | list)
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
 def _outermost_block(text: str) -> str | None:
     """The outermost ``{ … }`` or ``[ … ]`` of ``text``: from the first opening bracket that
     has a matching closing kind after it, to the LAST such closing bracket.
@@ -163,6 +184,16 @@ def extract_json_text(raw: str) -> str:
     """
     text = raw.strip()
 
+    # 0. The whole payload first (#3376): a JSON string value may hold a
+    #    markdown fence of its own (a KQL or SPL block in a rule description),
+    #    and the lazy fence match below closes the outer fence at that inner
+    #    one, cutting the payload mid-string. The text with only its outer
+    #    fence pair stripped, or its outermost block, wins when it parses.
+    whole = _outer_fence_body(text)
+    for candidate in (whole, _outermost_block(text)):
+        if candidate is not None and _parses_as_payload(candidate):
+            return candidate.strip()
+
     # 1. Prefer JSON found inside a markdown fence — but scan ALL fences and
     #    pick the first whose content is actually JSON-shaped. Models
     #    sometimes emit an empty ```json``` stub (or a prose-only fence)
@@ -174,6 +205,11 @@ def extract_json_text(raw: str) -> str:
         if not fenced:
             continue
         if fenced[0] in "{[":
+            # A fragment that does not parse while the answer is one fenced
+            # payload is a cut at an inner fence: the whole payload is
+            # what the repair must see, not the cut.
+            if whole is not None and whole[:1] in "{[" and not _strictly_parses(fenced):
+                return whole
             return fenced
         # Fence holds prose + JSON (e.g. "Here you go:\n{...}") — pull the
         # inner block out rather than skipping the fence entirely.
@@ -741,6 +777,86 @@ def deliver_json_answer(
 #: schema after the one corrective re-prompt: delivered, but partial.
 SCHEMA_VIOLATION_STOP_REASON = "schema_violation"
 
+#: The stop reason of a run whose JSON answer only parsed after a repair that
+#: dropped part of it (#3376): the answer is delivered as the model wrote it,
+#: marked partial, never as a clean completion.
+OUTPUT_INVALID_STOP_REASON = "output_invalid"
+
+#: The share of the model's payload a repaired payload must keep, both read
+#: without whitespace; below it the repair cut or re-shaped the answer.
+REPAIR_KEPT_RATIO = 0.85
+
+_WHITESPACE_RE = re.compile(r"\s+")
+_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _canonical_strings(source: str) -> str:
+    """``source`` with every double-quoted JSON string written the way
+    ``json.dumps(..., ensure_ascii=False)`` writes it: ``"\\u0061"`` and
+    ``"a"`` are one spelling, so a lossless repair is compared with what the
+    model meant, not with how it escaped it. A string that does not decode is
+    left as written."""
+
+    def _redump(match: re.Match[str]) -> str:
+        try:
+            return json.dumps(json.loads(match.group(0)), ensure_ascii=False)
+        except ValueError:
+            return match.group(0)
+
+    return _JSON_STRING_RE.sub(_redump, source)
+
+
+def _invented_key(value: Any, source: str) -> str | None:
+    """The first object key of ``value`` (any depth) that ``source`` never
+    writes as a key (quoted or bare, then a colon): a key the repair made out
+    of a string's text or a stray word (#3376)."""
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, child in node.items():
+                written = re.escape(json.dumps(key, ensure_ascii=False)[1:-1])
+                if not re.search(rf"[\"']?{written}[\"']?\s*:", source):
+                    return str(key)
+                stack.append(child)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
+def lossy_repair_error(raw_output: str, delivered: str) -> str | None:
+    """The error of a repaired payload that lost part of the model's (#3376).
+
+    ``None`` when ``delivered`` keeps the payload of ``raw_output``: it parses
+    as written, or its repair only fixed syntax. A repair that cut a string,
+    dropped array items or fields, or rebuilt the object from a fragment
+    leaves a payload much shorter than the source, both read without
+    whitespace; that payload is not the answer and is never delivered as one.
+    """
+    source = _outer_fence_body(raw_output.strip()) or _outermost_block(raw_output) or raw_output
+    if _parses_as_payload(source.strip()):
+        return None
+    source = _canonical_strings(source)
+    source_size = len(_WHITESPACE_RE.sub("", source))
+    try:
+        compact = json.dumps(json.loads(delivered), separators=(",", ":"), ensure_ascii=False)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    invented = _invented_key(json.loads(compact), source)
+    if invented is not None:
+        return (
+            f"(root): the JSON answer only parsed after a repair that made the key {invented[:60]!r} "
+            "out of text that is not a key; the answer is delivered as written"
+        )
+    kept = len(_WHITESPACE_RE.sub("", compact))
+    if not source_size or kept >= source_size * REPAIR_KEPT_RATIO:
+        return None
+    return (
+        f"(root): the JSON answer only parsed after a repair that dropped part of it "
+        f"({kept} of {source_size} characters kept); the answer is delivered as written"
+    )
+
+
 #: How many schema errors a corrective re-prompt and a caller's result name.
 SCHEMA_ERRORS_SHOWN = 10
 
@@ -752,6 +868,10 @@ class JsonDelivery:
 
     content: str
     schema_errors: list[str] = field(default_factory=list)
+    #: The stop reason a run delivering it records: SCHEMA_VIOLATION_STOP_REASON
+    #: for a payload off its schema, OUTPUT_INVALID_STOP_REASON for a payload a
+    #: repair cut (#3376), None when clean.
+    stop_reason: str | None = None
 
 
 def deliver_json_answer_checked(
@@ -767,6 +887,10 @@ def deliver_json_answer_checked(
     errors are kept so the run that owns the schema can re-prompt once and,
     when the answer is still off its schema, say so to its caller instead of
     storing a broken contract as a completed answer (#2765).
+
+    A payload that only parsed after a repair that dropped part of it, with or
+    without a schema, is not delivered: the model's text is, with that error
+    and OUTPUT_INVALID_STOP_REASON, so the run stores itself partial (#3376).
     """
     if output_format != "json" or not content:
         return JsonDelivery(content)
@@ -774,7 +898,13 @@ def deliver_json_answer_checked(
         repaired, errors = emit_repaired_json_checked(content, output_schema, log_context=log_context)
     else:
         repaired, errors = emit_bare_json(content, log_context=log_context), []
-    return JsonDelivery(content if repaired is None else repaired, errors)
+    if repaired is None:
+        return JsonDelivery(content, errors, SCHEMA_VIOLATION_STOP_REASON if errors else None)
+    lossy = lossy_repair_error(content, repaired)
+    if lossy is not None:
+        logger.warning("JSON answer of %s only parsed after a lossy repair: delivered as written", log_context)
+        return JsonDelivery(content, [lossy, *errors], OUTPUT_INVALID_STOP_REASON)
+    return JsonDelivery(repaired, errors, SCHEMA_VIOLATION_STOP_REASON if errors else None)
 
 
 async def deliver_json_answer_checked_in_thread(
@@ -798,6 +928,7 @@ class SchemaContractDelivery:
     content: str
     schema_errors: list[str] = field(default_factory=list)
     reprompted: bool = False
+    stop_reason: str | None = None
 
 
 #: The corrective call: given the re-prompt and the answer it corrects, the
@@ -825,7 +956,7 @@ async def deliver_json_answer_with_contract(
     """
     first = await deliver_json_answer_checked_in_thread(content, output_format, output_schema, log_context=log_context)
     if not first.schema_errors or reprompt is None or not output_schema:
-        return SchemaContractDelivery(first.content, first.schema_errors)
+        return SchemaContractDelivery(first.content, first.schema_errors, stop_reason=first.stop_reason)
     logger.info(
         "Answer of %s is off its output schema (%d error(s)): one corrective re-prompt",
         log_context,
@@ -841,17 +972,22 @@ async def deliver_json_answer_with_contract(
         )
         again = None
     if not again:
-        return SchemaContractDelivery(first.content, first.schema_errors, reprompted=True)
+        return SchemaContractDelivery(
+            first.content, first.schema_errors, reprompted=True, stop_reason=first.stop_reason
+        )
     second = await deliver_json_answer_checked_in_thread(again, output_format, output_schema, log_context=log_context)
     best = second if len(second.schema_errors) <= len(first.schema_errors) else first
-    return SchemaContractDelivery(best.content, best.schema_errors, reprompted=True)
+    return SchemaContractDelivery(best.content, best.schema_errors, reprompted=True, stop_reason=best.stop_reason)
 
 
-def schema_violation_note(errors: list[str]) -> str:
-    """The line a caller reads with an answer still off its output schema."""
+def schema_violation_note(errors: list[str], stop_reason: str | None = None) -> str:
+    """The line a caller reads with an answer still off its output schema, or
+    whose JSON a repair would have cut (OUTPUT_INVALID_STOP_REASON)."""
     shown = "; ".join(errors[:3])
     more = len(errors) - 3
     tail = f"; and {more} more" if more > 0 else ""
+    if stop_reason == OUTPUT_INVALID_STOP_REASON:
+        return f"partial ({OUTPUT_INVALID_STOP_REASON}): the JSON answer is not valid as written: {shown}{tail}"
     return (
         f"partial ({SCHEMA_VIOLATION_STOP_REASON}): the answer does not match the "
         f"requested output_schema: {shown}{tail}"

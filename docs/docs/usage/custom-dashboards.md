@@ -147,7 +147,7 @@ The Dashboard Studio, part of the same switch, adds:
 
 ### Dashboards shipped with an integration
 
-Some integrations come with a ready-made dashboard (Abliteration, for one). On the integration's `Overview`, `Create in the Dashboard Studio` creates it as your own dashboard, reading through that integration, and opens it in the studio. From there it is a dashboard like any other: edit its panels, add your own, share it, publish it or set it as your home. Each panel reads the integration with the viewer's own access, so someone who cannot use the integration sees the panel unavailable rather than your data. Create it again to start over from the original; the dashboards created from an integration carry the `integration` tag.
+Some integrations come with a ready-made dashboard (Abliteration and MeraGPT, for instance). On the integration's `Overview`, `Create in the Dashboard Studio` creates it as your own dashboard, reading through that integration, and opens it in the studio. From there it is a dashboard like any other: edit its panels, add your own, share it, publish it or set it as your home. Each panel reads the integration with the viewer's own access, so someone who cannot use the integration sees the panel unavailable rather than your data. Create it again to start over from the original; the dashboards created from an integration carry the `integration` tag.
 
 ### Download
 

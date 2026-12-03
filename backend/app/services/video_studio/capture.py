@@ -150,7 +150,7 @@ from app.services.browser_profiles.browser import (
     seed_storage_script,
 )
 from app.services.browser_profiles.profiles import ProfileSnapshot
-from app.services.video_studio import canvas_alone, page_settle, pointer, take_state
+from app.services.video_studio import canvas_alone, narration_cues, page_settle, pointer, take_state
 from app.services.video_studio.spec import (
     LOCATOR_ACTIONS,
     MIN_VIEWPORT_WIDTH,
@@ -1645,6 +1645,38 @@ class _Recorder:
             self.events[-1]["painting"] = spans
         if self.events and self.events[-1].get("step") == index and (drawn := await self.page_frames()) is not None:
             self.events[-1]["page_frames"] = drawn
+        if (
+            getattr(self.script, "hide", None)
+            and self.events
+            and self.events[-1].get("step") == index
+            and (hidden := await self.hidden()) is not None
+        ):
+            self.events[-1]["hidden"] = hidden
+        if self.events and self.events[-1].get("step") == index and (notices := await self.notices()) is not None:
+            self.events[-1]["notices"] = notices
+
+    async def notices(self) -> list[dict] | None:
+        """The application's warning and error notices left visible once a step played (``app_notices``, #3390):
+        ``[{variant, x, y, w, h}]``; ``None`` when none shows or the page did not answer (navigating)."""
+        from app.services.video_studio.app_notices import NOTICES_JS, notices_record
+
+        try:
+            read = await self.page.evaluate(NOTICES_JS)
+        except Exception as exc:  # navigating: read again at the next step
+            logger.debug("Notices not read: %s", format_exception_message(exc))
+            return None
+        return notices_record(read)
+
+    async def hidden(self) -> dict | None:
+        """How many elements the take's ``hide`` selectors match on the page once a step played (the stylesheet of
+        :func:`_init_script` hides them), and when one first matched, in seconds of the take: ``{count, first}``.
+        ``None``: not read (navigating)."""
+        try:
+            read = await self.page.evaluate("() => window.__xtmHidden ? window.__xtmHidden() : null")
+        except Exception as exc:  # navigating: read again at the next step
+            logger.debug("Hidden elements not read: %s", format_exception_message(exc))
+            return None
+        return hidden_record(read, self.t_start)
 
     async def _play(self, index: int, step: TakeStep) -> None:
         page = self.page
@@ -2447,21 +2479,83 @@ def _box_payload(box: dict | None) -> dict | None:
 
 
 def _page_css(script: TakeScript) -> str:
+    """The take's page stylesheet: its ``redact`` selectors blurred, its ``hide`` ones removed, its ``freeze`` ones
+    with their animations paused and transitions off. Each rule holds for any element matching it at any time."""
     rules = []
     if script.redact:
         rules.append(f"{', '.join(script.redact)} {{ filter: blur(10px) saturate(0.6) !important; }}")
     if script.hide:
         rules.append(f"{', '.join(script.hide)} {{ display: none !important; visibility: hidden !important; }}")
+    if script.freeze:
+        rules.append(
+            f"{', '.join(script.freeze)} {{ animation-play-state: paused !important; transition: none !important; }}"
+        )
     return "\n".join(rules)
 
 
-def _init_script(css: str) -> str:
+#: The id of the take's page stylesheet (:func:`_init_script`); ``__xtm`` so the settle watch ignores it.
+PAGE_STYLE_ID = "__xtm_video_studio"
+
+
+def hidden_record(read: Any, t_start: float) -> dict | None:
+    """A step's ``hidden`` from ``window.__xtmHidden()`` (*read*): ``{count, first}``, *first* the take's second an
+    element first matched a ``hide`` selector (``None`` before any did). ``None`` for a read that is no such answer."""
+    if not isinstance(read, dict) or not isinstance(read.get("hidden"), int | float):
+        return None
+    first = read.get("first")
+    return {
+        "count": int(read["hidden"]),
+        "first": round(float(first) / 1000 - t_start, 3) if isinstance(first, int | float) else None,
+    }
+
+
+def hidden_words(events: list[dict] | None) -> str:
+    """What a take's notes say of its ``hide`` selectors: ``hide: 3 element(s) hidden at step 2 (first at 1.42 s), 0 at
+    step 3``; empty where no step read them."""
+    said, first = [], None
+    for event in events or []:
+        hidden = event.get("hidden") if isinstance(event, dict) else None
+        if not isinstance(hidden, dict) or not isinstance(hidden.get("count"), int):
+            continue
+        said.append(f"{hidden['count']} at step {event.get('step')}")
+        if first is None and isinstance(hidden.get("first"), int | float):
+            first = float(hidden["first"])
+    if not said:
+        return ""
+    since = f" (first matched at {first:.2f} s)" if first is not None else " (none matched)"
+    return "hide: element(s) hidden " + ", ".join(said) + since
+
+
+def _init_script(css: str, hide: list[str] | tuple[str, ...] = ()) -> str:
+    """The take's page stylesheet put in at the document's very start (before its scripts and before its head exists,
+    on the root element) and put back whenever the page removes it or empties its head, so a ``hide`` or ``redact``
+    selector reaches every element matching it later (a loading placeholder rendered after the start, #3372). With
+    *hide*, ``window.__xtmHidden()`` answers ``{hidden, first}``: how many elements match those selectors now, and when
+    (ms since the epoch) one first matched."""
     return (
-        "(() => { const css = " + json.dumps(css) + ";"
-        " const apply = () => { if (document.getElementById('__xtm_video_studio')) return;"
-        " const style = document.createElement('style'); style.id = '__xtm_video_studio'; style.textContent = css;"
-        " (document.head || document.documentElement).appendChild(style); };"
-        " if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply); else apply(); })();"
+        "(() => { if (window.__xtmPageStyle) return; window.__xtmPageStyle = true;"
+        " const css = "
+        + json.dumps(css)
+        + ", id = "
+        + json.dumps(PAGE_STYLE_ID)
+        + ", hide = "
+        + json.dumps(", ".join(hide))
+        + ";"
+        " const apply = () => { const root = document.documentElement; if (!root) return;"
+        " let style = document.getElementById(id);"
+        " if (style && style.textContent === css) return;"
+        " if (!style) { style = document.createElement('style'); style.id = id; }"
+        " style.textContent = css; (document.head || root).appendChild(style); };"
+        " apply();"
+        " new MutationObserver(() => { if (!document.getElementById(id)) apply(); })"
+        ".observe(document, { childList: true, subtree: true });"
+        " document.addEventListener('DOMContentLoaded', apply);"
+        " let first = null;"
+        " window.__xtmHidden = () => { if (!hide) return null; let n = 0;"
+        " try { n = document.querySelectorAll(hide).length; } catch (e) { return null; }"
+        " if (n && first === null) first = performance.timeOrigin + performance.now();"
+        " return { hidden: n, first }; };"
+        " })();"
     )
 
 
@@ -2614,6 +2708,11 @@ async def record_take(
         (script.viewport.width, script.viewport.height), float(script.pixel_ratio), script.browser_zoom or 100
     )
     options = profile.options if profile else {}
+    from app.services.video_studio import app_notices
+
+    if app_notices.hides_notices(options):
+        # The profile hides the application's warning and error notices in every take it records (#3390).
+        script = app_notices.with_notices_hidden(script)
     notes: list[str] = []
     signed_in: bool | None = None
     captured: dict = {}
@@ -2650,7 +2749,10 @@ async def record_take(
     ) as rb:
         css = _page_css(script)
         if css:
-            await rb.context.add_init_script(_init_script(css))
+            await rb.context.add_init_script(_init_script(css, script.hide))
+        if script.reduced_motion:
+            # The OS asks for reduced motion: a page reading the media query drops its decorative animations.
+            await rb.page.emulate_media(reduced_motion="reduce")
         await rb.context.add_init_script(_CANVAS_CONTEXT_JS)
         # Every document the take opens notes what moves from its start and when its DOM last changed:
         # a step that navigates included.
@@ -2753,11 +2855,20 @@ async def record_take(
         await rb.page.mouse.move(recorder.x, recorder.y)
         await asyncio.sleep(0.5)
         truncated_at: int | None = None
+        # Narration-paced: a cue's step waits until the cue before it is said (#3390).
+        pacer = (
+            narration_cues.CuePacer(script.narration_cues, script.narration_speed) if script.narration_cues else None
+        )
         try:
             total = len(script.steps)
             for index, step in enumerate(script.steps):
                 if progress:
                     await progress(10 + int(70 * index / max(total, 1)), f"Step {index + 1}/{total}: {step.action}")
+                held_for_cue: list[float] | None = None
+                if pacer is not None and (wait := pacer.wait_before(index, recorder.now())) > 0:
+                    hold_from = recorder.now()
+                    await asyncio.sleep(min(wait, max(0.0, max_seconds - hold_from)))
+                    held_for_cue = [round(hold_from, 3), round(recorder.now(), 3)]
                 started = recorder.now()
                 if started >= max_seconds:
                     truncated_at = index
@@ -2768,6 +2879,11 @@ async def record_take(
                     async with bound:
                         await recorder.run_step(index, step)
                         await recorder.log_canvases(index)
+                    if pacer is not None and recorder.events and recorder.events[-1].get("step") == index:
+                        last = recorder.events[-1]
+                        if held_for_cue is not None:
+                            last["cue_hold"] = held_for_cue
+                        pacer.shown(index, float(last.get("ta", last.get("t0")) or started))
                 except TakeError:
                     raise
                 except Exception as exc:
@@ -2842,7 +2958,10 @@ async def record_take(
                         failed.attached.append((name, f"step {index}: the canvas read for {label}"))
                     raise failed from exc
             if truncated_at is None:
-                await asyncio.sleep(script.end_hold_ms / 1000)
+                end_wait = pacer.wait_at_end(recorder.now()) if pacer is not None else 0.0
+                await asyncio.sleep(
+                    max(script.end_hold_ms / 1000, min(end_wait, max(0.0, max_seconds - recorder.now())))
+                )
             else:
                 notes.append(truncation_note(script, truncated_at, max_seconds))
         except StepFailedError as failed:
@@ -2871,6 +2990,9 @@ async def record_take(
             captured["off_scale_dropped"] = capture_rate.dropped_runs(screencast.dropped, recorder.events)
             if said := capture_rate.dropped_words(captured["off_scale_dropped"]):
                 notes.append(said)
+        # How many elements each step found its hide selectors hiding, and since when (#3372).
+        if said := hidden_words(recorder.events):
+            notes.append(said)
         captured.update(await _drawn(rb, gl))
         storage_state = None
         after = None

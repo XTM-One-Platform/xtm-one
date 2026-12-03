@@ -373,6 +373,8 @@ def _pace_window(
         kept["why"] = "painted at its rate"
         return kept, [], set()
     limited = page_limited_fps(page, start, end, painted=painted, fps=fps)
+    # Told by the page's own frames, not by a canvas copy: such a window may be judged a held content swap (#3372).
+    page_held = limited is not None
     canvas, page_drew = canvas_limited(canvas_runs, start, end, painted=painted, fps=fps)
     if limited is None:
         limited = canvas
@@ -402,10 +404,18 @@ def _pace_window(
     # Drawn by the page under the take's rate (#10970): its own frames held, each until the next, never a blend that
     # would add a picture the page never drew.
     hold = stepped or limited is not None
+    at = _stands(anchors, times, before, late, start, end)
     # A discrete change with no state between: every keyframe is the page before or the page after it (an icon swapped
     # on a click). Nothing moved between the two, so it is no transition: cut, never said synthesised nor refused.
-    cut = stepped and discrete_cut([reader.grey(i) for i in anchors])
-    at = _stands(anchors, times, before, late, start, end)
+    # Held at the page's own frames (the page drew it under the take's rate), a cut with no state between, or a change
+    # made of a few states each held (a list replacing its placeholder, an empty list between), is a cut too: no
+    # motion was drawn from keyframes (#3372). A shimmer, a scroll or a fade, a new picture every frame, is not.
+    greys = [reader.grey(i) for i in anchors] if stepped or page_held else []
+    cut = bool(greys) and (discrete_cut(greys) or (page_held and held_steps(greys, at)))
+    # The same few held states where the page's frames were not counted (#3372 retest: a list swapped in after its
+    # placeholder, delivered at the screencast's rate): said, so the gate keeps it once the worker's quota is read to
+    # have held nothing back there (``scroll_pacing.held_swap_kept``). A starved capture misses frames of a motion.
+    held_states = bool(greys) and not cut and stepped and held_steps(greys, at)
     held = 0
     drawn: list[tuple[float, str]] = []
     for n in range(math.ceil(start * fps - 1e-6), math.floor(end * fps + 1e-6) + 1):
@@ -433,6 +443,8 @@ def _pace_window(
         kept.update({"held": held, "held_not_blended": True})
     if cut:
         kept["discrete"] = True
+    elif held_states:
+        kept["held_states"] = True
     if limited is not None:
         kept["page_limited"] = limited
     elif page_drew is not None:
@@ -460,6 +472,33 @@ def discrete_cut(greys: Sequence[Any]) -> bool:
     if len(greys) < 2 or same(greys[0], greys[-1]):
         return False
     return all(same(grey, greys[0]) or same(grey, greys[-1]) for grey in greys[1:-1])
+
+
+#: Seconds each state between the first and the last keyframe of a window stands at least for the change to be held
+#: steps rather than motion (:func:`held_steps`): a shimmer or a scroll the page drew at 12 fps changes every 0.08 s.
+HELD_STEP_SECONDS = 0.25
+#: The most distinct states a held change shows, before and after included (the page, an empty list, the list).
+MOST_HELD_STATES = 3
+
+
+def held_steps(greys: Sequence[Any], at: Sequence[float]) -> bool:
+    """Whether a window's keyframes (grey arrays, in order, keyframe *k* standing for the page from ``at[k]``) show a
+    change made of held states and nothing moving: at most :data:`MOST_HELD_STATES` distinct pictures in a row (runs
+    of the same picture, :func:`same`), the first and the last differing, each state between standing for
+    :data:`HELD_STEP_SECONDS` at least. A content swap the page paints in two or three repaints is held then cut; a
+    shimmer, a scroll or a fade, a new picture every frame, is not."""
+    if len(greys) < 2 or len(greys) != len(at) or same(greys[0], greys[-1]):
+        return False
+    starts = [0]
+    for k in range(1, len(greys)):
+        if not same(greys[k], greys[starts[-1]]):
+            starts.append(k)
+    if len(starts) > MOST_HELD_STATES:
+        return False
+    for n in range(1, len(starts) - 1):
+        if float(at[starts[n + 1]]) - float(at[starts[n]]) < HELD_STEP_SECONDS - 1e-6:
+            return False
+    return True
 
 
 def _stands(

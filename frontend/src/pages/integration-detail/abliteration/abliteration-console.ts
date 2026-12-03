@@ -4,6 +4,7 @@
  * them (`abliteration-console.test.ts`).
  */
 import type { AbliterationCostGroup, AbliterationSeries, AbliterationStanding } from "@/types";
+import type { FeedCopy } from "../platform-provider/feed-copy";
 
 /** The organization's standing, as a label and a badge tone; every label is a catalog key. @i18n-keys */
 export const STANDING_LABELS = {
@@ -55,3 +56,21 @@ export function spendShare(monthToDate: number | null, limit: number | null | un
   if (monthToDate === null || !limit || limit <= 0) return null;
   return Math.min(100, Math.max(0, (monthToDate / limit) * 100));
 }
+
+/**
+ * The platform Abliteration LLM provider's words: it runs on the Project API
+ * key, never on the Admin API key (which Abliteration refuses for inference).
+ * Every value is a catalog key. @i18n-keys
+ */
+export const ABLITERATION_FEED_COPY = {
+  label: "Abliteration",
+  description: "The Abliteration provider every agent and the chat can run on, fed with this integration's Project API key and the models you offer below.",
+  overviewDescription: "The Abliteration provider every agent and the chat can run on, fed with this integration's Project API key.",
+  follows: "Its API key follows this integration's Project API key: replacing that key here replaces it there.",
+  createHint: "Offer the models you want below, then create the provider. It keeps a copy of this integration's Project API key, replaced whenever that key is replaced here.",
+  adoptHint: "Linking an existing provider replaces its API key with this integration's Project API key and keeps its models.",
+  pickProvider: "Pick an Abliteration provider",
+  adoptConfirm: "Its API key is replaced with this integration's Project API key, now and whenever that key is replaced here. Its models are kept.",
+  unlinkConfirm: "The provider keeps running on the API key and the models it has; it no longer follows this integration's Project API key.",
+  created: "Abliteration LLM provider created",
+} as const satisfies FeedCopy;

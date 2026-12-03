@@ -1202,7 +1202,9 @@ def _search_section_excerpts(
     return excerpts
 
 
-def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[str, str]]:
+def _iter_run_search_sections(
+    run, *, hide_parent: bool = False, include_messages: bool = True
+) -> list[tuple[str, str]]:
     """Return ``(label, text)`` pairs covering a run's full searchable content.
 
     This is the single place that defines what "search inside a run" means:
@@ -1211,6 +1213,9 @@ def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[s
     cross-run ``list_runs`` search cannot afford to scan.
     *hide_parent*: the caller may not open the run's parent, so the payload
     keys naming it are not scanned (``without_hidden_parent``).
+    *include_messages*: False when the caller may not read the run's tool
+    calls and results (``run_transcript_readable``), so the conversation
+    log is not scanned (#3494).
     """
     import json as _json
 
@@ -1253,6 +1258,8 @@ def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[s
             }
         if value:
             sections.append((label, _dump(value)))
+    if not include_messages:
+        return sections
     for i, msg in enumerate(getattr(run, "messages", None) or []):
         if isinstance(msg, dict):
             role = msg.get("role") or "?"
@@ -1384,7 +1391,7 @@ def _human_input_history_lines(run: Any) -> list[str]:
     return lines
 
 
-def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
+def _search_run_content(run, search: str, *, hide_parent: bool = False, include_messages: bool = True) -> str:
     """Grep a single run's full content and format a bounded excerpt report."""
     from app.services.assignment_helpers import _UNTRUSTED_TRIGGER_TYPES
     from app.services.content_safety import wrap_untrusted
@@ -1400,7 +1407,7 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
     needle_lower = search.lower()
     total = 0
     parts: list[str] = []
-    for label, text in _iter_run_search_sections(run, hide_parent=hide_parent):
+    for label, text in _iter_run_search_sections(run, hide_parent=hide_parent, include_messages=include_messages):
         if total >= _RUN_SEARCH_MAX_TOTAL:
             parts.append(
                 f"\n(Stopped after {_RUN_SEARCH_MAX_TOTAL} matches — "
@@ -1429,11 +1436,15 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
             )
         parts.append(section_body)
     if not parts:
+        log = (
+            "and the full conversation log"
+            if include_messages
+            else "not the conversation log: only an admin or the run's own user may read it"
+        )
         return (
             f"No matches for `{search}` in this run (searched result "
             "summary, error, human-input exchange and history, trigger payload, "
-            "trigger context, actions taken, and the full conversation "
-            "log). The run likely never touched what you are looking for "
+            f"trigger context, actions taken, {log}). The run likely never touched what you are looking for "
             "— try other candidate runs, or conclude that no run handled "
             "this item."
         )
@@ -9447,7 +9458,11 @@ def build_agent_builder_tool(
     async def _get_run(run_id: str, search: str = "") -> str:
         from sqlalchemy import select
 
-        from app.api.v1.helpers import openable_parent_runs, run_visible_filter
+        from app.api.v1.helpers import (
+            openable_parent_runs,
+            run_transcript_readable,
+            run_visible_filter,
+        )
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
@@ -9507,8 +9522,17 @@ def build_agent_builder_tool(
             # detail view below deliberately does not dump — and return
             # bounded excerpts instead of the whole record.
             if search and search.strip():
+                # The conversation log of a company-managed run is scanned
+                # only for an admin or its run-as user (#3494, #3495).
+                transcript = run_transcript_readable(run, uid, is_admin=False)
+                if not transcript:
+                    caller = await _load_caller_user_for_builder(_db, uid)
+                    transcript = agent_tool_admin_bypass(caller)
                 return _search_run_content(
-                    run, search.strip(), hide_parent=not parent_shown
+                    run,
+                    search.strip(),
+                    hide_parent=not parent_shown,
+                    include_messages=transcript,
                 )
 
             agent_name = None

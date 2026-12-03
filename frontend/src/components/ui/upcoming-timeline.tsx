@@ -34,6 +34,7 @@ import { humanizeCron } from "@/lib/cron";
 import { buildTimelineLanes, type TimelineLane } from "@/lib/scheduled-work-items";
 import { useFormatter } from "@/i18n";
 import type { AssignmentSchedule, ScheduledWorkItem } from "@/types";
+import { displayTimeZone } from "@/lib/display-time-zone";
 
 interface UpcomingTimelineProps {
   /** Schedule-type assignments only (with cron + next_run_at). */
@@ -72,7 +73,7 @@ function buildGridlines(windowHours: number, now: Date, locale: string): { pct: 
       const at = new Date(now.getTime() + h * 3_600_000);
       lines.push({
         pct: ((h * 3_600_000) / windowMs) * 100,
-        label: at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", ...clockOptions(locale) }),
+        label: at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", ...clockOptions(locale), timeZone: displayTimeZone() }),
       });
     }
   } else {
@@ -81,7 +82,7 @@ function buildGridlines(windowHours: number, now: Date, locale: string): { pct: 
       const at = new Date(now.getTime() + d * 86_400_000);
       lines.push({
         pct: ((d * 86_400_000) / windowMs) * 100,
-        label: at.toLocaleDateString(locale, { weekday: "short" }),
+        label: at.toLocaleDateString(locale, { weekday: "short", timeZone: displayTimeZone() }),
       });
     }
   }
@@ -164,6 +165,7 @@ export function UpcomingTimeline({
                       hour: "2-digit",
                       minute: "2-digit",
                       ...clockOptions(locale),
+                      timeZone: displayTimeZone(),
                     })}
                   </div>
                 </div>

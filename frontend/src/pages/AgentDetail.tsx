@@ -77,6 +77,7 @@ import { FeedbackTab } from "./agent-detail/FeedbackTab";
 import { agentDetailTabs, isAgentTab, type AgentTab } from "./agent-detail/tabs";
 import RouteNotFound from "@/pages/RouteNotFound";
 import { AgentSuccessorDialog } from "./agent-detail/AgentSuccessorDialog";
+import { TransferAgentDialog } from "./agent-detail/TransferAgentDialog";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 
 // ---------------------------------------------------------------------------
@@ -120,6 +121,8 @@ export default function AgentDetail() {
   const [ConsentEl, confirmSharing, checkingSharing] = useCredentialSharingConfirm();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [successorDialogOpen, setSuccessorDialogOpen] = useState(false);
+  // "Transfer ownership": the owner or an administrator gives the agent to another person.
+  const [transferOpen, setTransferOpen] = useState(false);
   const [successorId, setSuccessorId] = useState<string | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [duplicateGateOpen, setDuplicateGateOpen] = useState(false);
@@ -251,6 +254,21 @@ export default function AgentDetail() {
         }]
       : []),
   ];
+
+  // A row with no button in the wide row: the menu keeps it at every width (#1508).
+  const menuOnlyActions: OverflowMenuItem[] = agent.can_transfer
+    ? [
+        {
+          id: "transfer",
+          label: t_i18n("Transfer ownership"),
+          glyph: "arrow-right-left",
+          onSelect: () => setTransferOpen(true),
+          // `POST /agents/{id}/transfer` sits behind the AI gate, as every agent write does.
+          disabled: aiOff,
+          disabledReason: aiOff ? aiOffReason ?? undefined : undefined,
+        },
+      ]
+    : [];
 
   // The chats routes' own rule, served with the agent; without it, only an
   // admin or the owner.
@@ -398,7 +416,7 @@ export default function AgentDetail() {
                   />
                 </EntityHeaderWideOnly>
               )}
-              <EntityHeaderMoreActions items={moreActions} />
+              <EntityHeaderMoreActions items={moreActions} menuOnly={menuOnlyActions} />
               <AgenticGateDialogControlled open={duplicateGateOpen} onOpenChange={setDuplicateGateOpen} feature="Duplicating agents" />
             </>
         }
@@ -436,6 +454,7 @@ export default function AgentDetail() {
       {tab === "activity" &&
         (section === ROI_RECORDS_SEGMENT ? <RoiRecordsList scope="agent" id={agent.id} /> : <ActivityTab agent={agent} />)}
       {ConsentEl}
+      {transferOpen && <TransferAgentDialog agent={agent} open={transferOpen} onOpenChange={setTransferOpen} />}
       <AgentSuccessorDialog
         agent={agent}
         open={successorDialogOpen}

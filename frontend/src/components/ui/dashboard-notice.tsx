@@ -99,6 +99,10 @@ const DEFAULT_ICON: Record<NoticeVariant, LucideIcon> = {
  * optional body. Pass `footer` for content that needs the whole width of the
  * notice (a table, a debug panel): it is drawn below the icon, copy and
  * actions row instead of in the copy column beside the actions.
+ *
+ * The root carries `data-notice-variant`: the stable selector a recording's
+ * `hide_app_notices` hides by and the Video Studio's notice check reads
+ * (issue #3390).
  */
 export function DashboardNotice({
   variant,
@@ -189,7 +193,7 @@ export function DashboardNotice({
     // The row keeps its own layout; the footer spans the notice width, so a
     // table in it never shares the copy column with the actions.
     return (
-      <div className={cn("rounded-sm border", s.container, className)}>
+      <div data-notice-variant={variant} className={cn("rounded-sm border", s.container, className)}>
         <div className="px-4 py-3.5 flex items-start gap-3">
           {onClick ? (
             <button
@@ -220,6 +224,7 @@ export function DashboardNotice({
   if (onClick && (onDismiss || actions)) {
     return (
       <div
+        data-notice-variant={variant}
         className={cn(base, "w-full transition-colors hover:bg-elevation-hover", s.container, className)}
       >
         <button
@@ -246,6 +251,7 @@ export function DashboardNotice({
     return (
       <button
         type="button"
+        data-notice-variant={variant}
         onClick={onClick}
         className={cn(base, "w-full text-left transition-colors hover:bg-elevation-hover", BUTTON_ROLE_FOCUS_RING, s.container, className)}
       >
@@ -253,7 +259,7 @@ export function DashboardNotice({
       </button>
     );
   }
-  return <div className={cn(base, s.container, className)}>{inner}</div>;
+  return <div data-notice-variant={variant} className={cn(base, s.container, className)}>{inner}</div>;
 }
 
 /**

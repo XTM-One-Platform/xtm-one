@@ -71,6 +71,7 @@ from app.api.v1.helpers import (
 from app.api.v1.schemas.evaluation import (
     EVALUATION_EXECUTION_MODES,
     EVALUATION_RUN_MODES,
+    MAX_ACTIVITY_COLUMNS,
     AddAgentsRequest,
     AgentTagsResponse,
     AlwaysAskToolsResponse,
@@ -153,7 +154,7 @@ from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.evaluation.aggregation import counts_in_headlines
+from app.services.evaluation.aggregation import counts_in_headlines, run_quality_figures
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
 from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
@@ -639,6 +640,7 @@ async def _build_evaluation_response(
         "reuse_default": evaluation.reuse_default,
         "overall_quality_metrics": evaluation.overall_quality_metrics,
         "overall_performance_metrics": evaluation.overall_performance_metrics,
+        "activity_columns": evaluation.activity_columns,
         "placebo_config": evaluation.placebo_config,
         "tags": evaluation.tags or None,
         "agent_ids": [a["id"] for a in agents],
@@ -1580,6 +1582,10 @@ async def get_run_metrics_aggregate(
 
 # The warning reads one evaluation's agents; each costs a few queries.
 MAX_ALWAYS_ASK_AGENT_IDS = 50
+
+# The quality metrics a runs list reads at most: every column the Activity tab
+# keeps, a derived one (STIX Bundle F1) asked through its two parts.
+MAX_RUN_LIST_METRIC_KEYS = 2 * MAX_ACTIVITY_COLUMNS
 
 
 @router.get("/always-ask-tools", response_model=AlwaysAskToolsResponse)
@@ -4199,6 +4205,10 @@ async def update_evaluation(
     ):
         if field in changed:
             setattr(evaluation, field, getattr(body, field))
+    # The Activity tab's columns name the old family's metrics: a new family
+    # shows its own defaults, unless this update picks the columns too.
+    if evaluation.family != composition_before[2] and "activity_columns" not in changed:
+        evaluation.activity_columns = None
     if body.trigger_config is not None:
         evaluation.trigger_config = _trigger_config_after(body.trigger_config, evaluation.trigger_config)
     await apply_group_share_fields(
@@ -5889,6 +5899,8 @@ async def list_runs(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     exclude_comparisons: bool = Query(False),
+    # `Annotated`, so a direct call (the tests) reads a real default, not the `Query` marker.
+    metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
     user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -5896,6 +5908,10 @@ async def list_runs(
 
     ``exclude_comparisons`` leaves a placebo comparison's runs out: the
     Overview ranks configurations, and a comparison's trials would fill its page.
+
+    ``metric_keys`` adds each completed run's own figure on those quality metrics
+    (``metric_values``, ``metric_counts``: :func:`run_quality_figures`), the columns
+    the Activity tab shows; any other key is ignored.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     await _get_user_evaluation(
@@ -5929,16 +5945,30 @@ async def list_runs(
     missing_by_run = await batch_compute_run_replayability(db, runs)
     held_reasons = await _held_reasons_for(db, runs)
     run_modes = await load_run_modes(db, runs)
-    return [
-        await _build_run_response(
+    # Completed runs only: a running one's figures are partial, and its row shows none.
+    figures = (
+        await run_quality_figures(
+            db, [r.id for r in runs if r.status == "completed"], metric_keys
+        )
+        if metric_keys
+        else {}
+    )
+    responses = []
+    for r in runs:
+        response = await _build_run_response(
             db,
             r,
             missing_snapshots=missing_by_run.get(r.id, []),
             held_reasons=held_reasons,
             run_modes=run_modes,
         )
-        for r in runs
-    ]
+        run_figures = figures.get(r.id, {})
+        response["metric_values"] = {key: figure.value for key, figure in run_figures.items()}
+        response["metric_counts"] = {
+            key: list(figure.counts) for key, figure in run_figures.items() if figure.counts is not None
+        }
+        responses.append(response)
+    return responses
 
 
 # ---------------------------------------------------------------------------

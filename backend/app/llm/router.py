@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
 from app.llm import video_served
+from app.llm.abliteration_provider import AbliterationProvider
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.attribution import (
     config_identity,
@@ -75,6 +76,7 @@ from app.llm.identity import set_llm_caller
 from app.llm.kling_provider import KlingProvider
 from app.llm.litellm_provider import LiteLLMProvider
 from app.llm.lmstudio_provider import LMStudioProvider
+from app.llm.meragpt_provider import MeraGPTProvider
 from app.llm.mistral_provider import MistralProvider
 from app.llm.model_capabilities import decline_fallback_models
 from app.llm.model_limits import resolve_provider_max_output_tokens
@@ -88,6 +90,7 @@ from app.llm.provider_access import (
     bind_acting_user,
     ensure_not_excluded,
     is_restricted,
+    models_pinned,
     provider_routing,
     usable_model_ids,
 )
@@ -930,6 +933,9 @@ PROVIDER_MAP = {
     "seedance": SeedanceProvider,
     "runway": RunwayProvider,
     "vertex_ai": VertexAIProvider,
+    # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
+    AbliterationProvider.provider_name: AbliterationProvider,
+    MeraGPTProvider.provider_name: MeraGPTProvider,
     # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
     LMStudioProvider.provider_name: LMStudioProvider,
 }
@@ -1911,7 +1917,10 @@ async def get_llm_for_user(
     back to alternative providers if the primary provider fails after
     exhausting retries. *failover* ``False`` returns the primary alone: a
     caller that must measure the model it names (an evaluation run) gets
-    that model's own error instead of another model's answer.
+    that model's own error instead of another model's answer. So does every
+    resolution inside :func:`~app.llm.provider_access.pinned_models` (the work
+    of an evaluation's run: its flow's LLM nodes, the agents it reaches),
+    whatever its caller asked.
 
     Returns:
         ``(provider_instance, resolved_model)`` — the model may be ``None``
@@ -2273,7 +2282,7 @@ async def get_llm_for_user(
             _all_configs=routing.team_first,
         )
 
-    if not failover:
+    if not failover or models_pinned():
         return provider, effective_model
 
     # Build failover chain lazily — store configs, build providers on demand.

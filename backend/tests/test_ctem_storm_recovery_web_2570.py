@@ -170,7 +170,8 @@ async def test_a_ctem_case_event_of_a_deleted_case_is_gone(monkeypatch: pytest.M
             return self
 
         def all(self):
-            return [case_id] if exists else []
+            # (id, demo) rows, as ctem_case_run_start._live_case_ids reads them (#3475).
+            return [(case_id, False)] if exists else []
 
     class _Db:
         async def execute(self, _stmt):

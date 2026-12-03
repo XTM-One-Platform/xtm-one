@@ -32,9 +32,10 @@ template's calm preset never wins over the pace it asks for):
 Whatever the pace, the save says how it reads (:func:`report`): the voice-over's
 words a minute, the average and the longest scene, and per recording scene the
 seconds of still screen - the cursor still, the page not changing - while the
-voice speaks. A scene over :data:`LONGEST_SCENE_SECONDS` or with a still
-stretch past :data:`STILL_SECONDS` under its narration is a ``pace`` advisory
-(``quality``).
+voice speaks. A scene over :func:`longest_scene_bound` (20 s, 45 s in a demo,
+or the spec's ``quality.longest_scene_seconds``) or with a still stretch past
+:data:`STILL_SECONDS` under its narration is a ``pace`` advisory (``quality``),
+which its author may dismiss (``quality_dismiss``).
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from __future__ import annotations
 import copy
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,6 +57,14 @@ FASTEST_FIT_SPEED = 1.25
 #: A scene longer than this, or still for longer than :data:`STILL_SECONDS` at once while the voice speaks, reads slow.
 LONGEST_SCENE_SECONDS = 20.0
 STILL_SECONDS = 3.0
+#: A recording scene holding a still picture with no narration over it for longer than this is dead air: blocking
+#: (``dead_air``, issue #3390), never a fact said in passing.
+DEAD_AIR_SECONDS = 2.0
+#: The longest scene of a product demo - a video whose scenes are mostly recordings, one continuous take per
+#: capability: a long take kept whole reads better than one cut into short shots (issue #3357).
+DEMO_LONGEST_SCENE_SECONDS = 45.0
+#: The share of a video's scenes that are recordings for it to be a demo.
+DEMO_RECORDING_SHARE = 0.5
 #: How far the cursor moves between two samples, as a share of the frame, to be moving.
 _CURSOR_MOVES = 0.002
 #: Seconds around a step its page is taken to change in: from just before it acts to its answer shown.
@@ -122,6 +131,9 @@ class ScenePace:
     longest_still: float = 0.0
     #: Where that stretch starts, in seconds of the scene.
     still_from: float = 0.0
+    #: The longest still stretch with no narration over it (a recording only), and where it starts.
+    dead_air: float = 0.0
+    dead_air_from: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -132,6 +144,8 @@ class PaceReport:
     words: int = 0
     spoken_seconds: float = 0.0
     recordings: set[str] = field(default_factory=set)
+    #: The longest a scene runs before it reads slow (:func:`longest_scene_bound`).
+    longest_scene: float = LONGEST_SCENE_SECONDS
 
     @property
     def words_per_minute(self) -> float | None:
@@ -156,15 +170,19 @@ class PaceReport:
         return "Pace: " + "; ".join(parts) + "."
 
     def flagged(self) -> list[tuple[str, str]]:
-        """``(scene id, words)`` of each scene that reads slow: over :data:`LONGEST_SCENE_SECONDS`, or still past
-        :data:`STILL_SECONDS` at once while its narration speaks."""
+        """``(scene id, words)`` of each scene that reads slow: over :attr:`longest_scene`, or still past
+        :data:`STILL_SECONDS` at once while its narration speaks. A recording is one continuous take: its advice
+        never leads with a split (issue #3357)."""
         found = []
         for scene in self.scenes:
             said = []
-            if scene.seconds > LONGEST_SCENE_SECONDS:
-                said.append(
-                    f"it lasts {scene.seconds:.1f} s, over {LONGEST_SCENE_SECONDS:g} s: split it, or say less over it"
+            if scene.seconds > self.longest_scene:
+                advice = (
+                    "say less over it, or keep it as one take (dismiss this advisory)"
+                    if scene.scene_id in self.recordings
+                    else "split it, or say less over it"
                 )
+                said.append(f"it lasts {scene.seconds:.1f} s, over {self.longest_scene:g} s: {advice}")
             if scene.longest_still > STILL_SECONDS:
                 said.append(
                     f"its screen stays still {scene.longest_still:.1f} s from {scene.still_from:.1f} s while its "
@@ -174,6 +192,37 @@ class PaceReport:
             if said:
                 found.append((scene.scene_id, "; ".join(said)))
         return found
+
+    def dead_air(self) -> list[tuple[str, str, dict]]:
+        """``(scene id, words, data)`` of each recording scene holding a still picture with no narration over it
+        for longer than :data:`DEAD_AIR_SECONDS` at once (issue #3390)."""
+        found = []
+        for scene in self.scenes:
+            if scene.scene_id in self.recordings and scene.dead_air > DEAD_AIR_SECONDS:
+                found.append(
+                    (
+                        scene.scene_id,
+                        f"its screen stays still {scene.dead_air:.1f} s from {scene.dead_air_from:.1f} s with no "
+                        f"narration over it (over {DEAD_AIR_SECONDS:g} s of dead air): trim it (trim_start, trim_end), "
+                        "cut the pause (idle.mode cut), or say something there (narration_cues)",
+                        {"seconds": scene.dead_air, "from": scene.dead_air_from},
+                    )
+                )
+        return found
+
+
+def longest_scene_bound(spec: Any) -> float:
+    """The longest a scene of the effective *spec* runs before the pace advisory names it: the spec's
+    ``quality.longest_scene_seconds``, else :data:`DEMO_LONGEST_SCENE_SECONDS` for a demo (more than
+    :data:`DEMO_RECORDING_SHARE` of its scenes are recordings), else :data:`LONGEST_SCENE_SECONDS`."""
+    quality = getattr(spec, "quality", None)
+    if quality is not None and quality.longest_scene_seconds is not None:
+        return float(quality.longest_scene_seconds)
+    scenes = list(getattr(spec, "scenes", None) or [])
+    recordings = sum(1 for scene in scenes if getattr(scene, "type", None) == "recording")
+    if scenes and recordings / len(scenes) > DEMO_RECORDING_SHARE:
+        return DEMO_LONGEST_SCENE_SECONDS
+    return LONGEST_SCENE_SECONDS
 
 
 def _merge(windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -248,10 +297,55 @@ def still_under(planned: dict, take: Any, spoken: tuple[float, float]) -> tuple[
     return round(still, 2), round(longest, 2), round(since, 2)
 
 
-def report(document: dict, takes: Mapping[str, Any], narration: Mapping[str, tuple[float, float]], spec: Any) -> PaceReport:
+def dead_air_in(
+    planned: dict,
+    take: Any,
+    spoken: tuple[float, float] | None,
+    said: Sequence[tuple[float, float]] | None = None,
+) -> tuple[float, float]:
+    """``(longest, from)``: the longest stretch of a planned recording scene whose screen is still - the cursor
+    still, the page unchanged - while no narration speaks (*spoken*, in seconds of the scene, ``None``: none), and
+    where it starts. *said*, the scene's placed narration cues in seconds of the scene, replaces *spoken* when
+    given: the silence between two cues is not speech (#3390 review)."""
+    from app.services.video_studio.timeline import map_inverse
+
+    points = [tuple(point) for point in planned.get("time_map") or []]
+    if len(points) < 2:
+        return 0.0, 0.0
+    length = float(points[-1][0])
+    busy = [
+        (map_inverse(points, start), map_inverse(points, end))
+        for start, end in page_changes(list(getattr(take, "events", None) or []))
+        if end >= points[0][1] and start <= points[-1][1]
+    ]
+    busy += cursor_moves((planned.get("cursor") or {}).get("samples") or [])
+    voiced = list(said) if said else ([spoken] if spoken is not None else [])
+    busy += [(float(a), float(b)) for a, b in voiced if b > a]
+    longest, since, cursor = 0.0, 0.0, 0.0
+    for start, end in _merge(busy):
+        gap = min(start, length) - cursor
+        if gap > longest:
+            longest, since = gap, cursor
+        cursor = max(cursor, end)
+        if cursor >= length:
+            break
+    if length - cursor > longest:
+        longest, since = length - cursor, cursor
+    return round(max(0.0, longest), 2), round(since, 2)
+
+
+def report(
+    document: dict,
+    takes: Mapping[str, Any],
+    narration: Mapping[str, tuple[float, float]],
+    spec: Any,
+    cues: Mapping[str, Sequence[Any]] | None = None,
+) -> PaceReport:
     """How the planned *document* reads: each scene's length, and each recording scene's still screen while
     its narration (*narration*: ``scene id -> (start, end)`` in seconds of the video) speaks; *takes* the recordings
-    (``timeline.TakeMedia`` by take id), *spec* the effective spec."""
+    (``timeline.TakeMedia`` by take id), *spec* the effective spec. *cues* (``scene id -> [PlacedCue]``, seconds of
+    the video) gives a scene said in narration cues its spoken intervals, so the dead-air gate reads the silence
+    between cues."""
     by_id = {scene.id: scene for scene in spec.scenes}
     scenes, recordings = [], set()
     words = 0
@@ -271,5 +365,7 @@ def report(document: dict, takes: Mapping[str, Any], narration: Mapping[str, tup
         recordings.add(sid)
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
         still, longest, since = still_under(planned, take, local) if span is not None else (0.0, 0.0, 0.0)
-        scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since))
-    return PaceReport(scenes, words, round(spoken_seconds, 2), recordings)
+        said = [(float(cue.start) - start, float(cue.end) - start) for cue in (cues or {}).get(sid) or ()]
+        dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said)
+        scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since, dead, dead_from))
+    return PaceReport(scenes, words, round(spoken_seconds, 2), recordings, longest_scene_bound(spec))

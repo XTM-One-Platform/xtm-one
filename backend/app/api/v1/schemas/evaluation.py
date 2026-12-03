@@ -16,7 +16,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
 
 # ---------------------------------------------------------------------------
 # Output extraction
@@ -198,6 +198,20 @@ EVALUATION_RUN_MODES: tuple[str, ...] = ("parallel", "sequential")
 # endpoints cannot drift apart.
 MAX_BULK_RUN_IDS = 200
 
+#: The most score columns an evaluation's Activity tab keeps: an evaluation offers
+#: the three overall scores and its family's quality metrics, a few dozen at most.
+MAX_ACTIVITY_COLUMNS = 32
+
+#: The Activity tab's score columns, shared by everyone who opens the evaluation:
+#: overall scores (``judge``, ``quality``, ``performance``) and metric keys, in the
+#: order they were picked, each once. A key the tab does not offer is not shown, so
+#: none is refused for being unknown: a family change or a retired metric leaves it.
+ActivityColumns = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=128)]],
+    Field(max_length=MAX_ACTIVITY_COLUMNS),
+    AfterValidator(lambda keys: list(dict.fromkeys(keys))),
+]
+
 
 def _retired_quality_weight() -> Any:
     """``quality_weight`` weighed the overall score that was retired, and nothing scores
@@ -288,6 +302,8 @@ class CreateEvaluationRequest(BaseModel):
     # `null` re-adds every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns; null shows the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method; null runs without placebo arms.
     placebo_config: PlaceboConfig | None = None
 
@@ -350,6 +366,8 @@ class UpdateEvaluationRequest(BaseModel):
     # `[]` composes from none, a subset refines. Never normalised.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns: `null` brings back the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method: `null` removes it. Its fit with the
     # execution mode is checked by the route, on the row as the update leaves it.
     placebo_config: PlaceboConfig | None = None
@@ -557,6 +575,9 @@ class EvaluationResponse(BaseModel):
     # would re-add every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns, shared by everyone who opens the
+    # evaluation; null shows the family's defaults.
+    activity_columns: list[str] | None = None
     # Set only when an update's family change conflicts with an already-linked
     # dataset: reported, never auto-resolved.
     family_conflicts: list[EvaluationFamilyConflict] | None = None
@@ -628,6 +649,13 @@ class EvaluationRunResponse(BaseModel):
     # the two differ by design and the panel needs both.
     quality_contributions: dict[str, float] = {}
     performance_contributions: dict[str, float] = {}
+    # The runs list only, for the quality metrics it was asked for (`metric_keys`), on a
+    # completed run: the run's own figure (0-100: pooled, macro or the entries' mean,
+    # without the spread penalty), and a pooled one's summed `[numerator, denominator]`,
+    # so the Activity tab adds two up into a family's combined metric (STIX Bundle F1).
+    # A metric the run has no value for is absent, never 0.
+    metric_values: dict[str, float] = {}
+    metric_counts: dict[str, list[float]] = {}
     # The entries Overall Quality considers, those it covers, and per reason how many it
     # leaves out: `{entries, counted, left_out: {reason: count}}`. `None` on a run
     # scored before it was recorded, or with no quality headline.
@@ -1489,6 +1517,17 @@ class ComparedEntry(BaseModel):
     members: list[ComparedEntryMember]
 
 
+class ComparedForInfo(BaseModel):
+    """The figures of an answer the platform's refused model calls left out of every
+    headline: scored as any answer, shown, never pooled."""
+
+    metrics: dict[str, list[float]] = {}
+    counts: dict[str, list[float]] = {}
+    judge_score: float | None = None
+    #: The failure cause that refused the most model calls.
+    cause: str | None = None
+
+
 class ComparedCell(BaseModel):
     """One run's result on one entry: the pooled metrics' ``[numerator, denominator]``."""
 
@@ -1505,6 +1544,8 @@ class ComparedCell(BaseModel):
     #: The scorer could not read the answer.
     unreadable: bool = False
     judge_score: float | None = None
+    #: An uncounted answer scored for information only, else None.
+    for_info: ComparedForInfo | None = None
 
 
 class EvaluationComparisonResponse(BaseModel):
@@ -1545,6 +1586,9 @@ class BundleReviewAnswer(BaseModel):
     #: The suite the answer's run was scored by.
     metric_suite_version: str | None = None
     anomaly: str | None = None
+    #: Left out of every headline as the platform's refused model calls made it, its
+    #: answer scored for information only (its judge score included).
+    for_info: bool = False
     metrics: dict[str, float | None] = {}
     counts: dict[str, list[float]] = {}
     unreadable: bool = False

@@ -120,9 +120,10 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
     if repairs is not None:
         # A finished take repaired: no browser, no capture - its passes run again on the CPU.
         return await run_repair(take_id, cancel_event=cancel_event)
+    after = lane.resumed if lane is not None else None
     if resume is not None:
         # Its capture done and its keyframes stored before its worker stopped: finished from them, not recorded again.
-        finished = await _resumed_take(take_id, resume, cancel_event=cancel_event)
+        finished = await _resumed_take(take_id, resume, cancel_event=cancel_event, after=after)
         if finished is not None:
             return finished
     async with async_session() as db:
@@ -145,7 +146,8 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
         take.status = JOB_RUNNING
         take.started_at = take.progress_at = _now()
         take.progress = 2
-        take.stage = "Starting the browser"
+        # A take a stopped worker left says it was relaunched, and after what, from its first stage (#3452).
+        take.stage = f"Starting the browser (relaunched {after})"[:200] if after else "Starting the browser"
         await db.commit()
     start_url = script.start_url or (snap.start_url if snap else None)
     if not start_url:
@@ -238,6 +240,9 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
             return JobOutcome("done")
         # Recorded at another window, pixel ratio or rate when its fps_fallback took one.
         played = result.script or script
+        # Its notes say a relaunch after a stopped worker, kept with its resume point for the next one (#3452).
+        if (again := recorded_again_note(after)) is not None:
+            result.notes = [*(result.notes or []), again]
 
         async def keep_for_resume(path: str) -> Any:
             # Its keyframes stored before its passes and its encode: a worker's stop from here on leaves the next
@@ -429,6 +434,24 @@ TAKE_RESUMED_NOTE = (
     "Relaunched after its worker was stopped: resumed at its passes and its encode from the keyframes its capture "
     "stored, its steps not recorded again."
 )
+#: The same note once the worker that took it back knows what it was relaunched after (``Slot.resumed``, #3452).
+TAKE_RESUMED_AFTER_NOTE = (
+    "Relaunched {after}: resumed at its passes and its encode from the keyframes its capture stored, its steps not "
+    "recorded again."
+)
+#: What the notes of a take recorded again from its script after a stopped worker say (#3452): ``{after}``.
+TAKE_RECORDED_AGAIN_NOTE = "Relaunched {after}: recorded again from its script, no action needed."
+
+
+def resumed_note(after: str | None) -> str:
+    """The note of a take finished from its keyframes: what it was relaunched after, when its claim knew it."""
+    return TAKE_RESUMED_AFTER_NOTE.format(after=after) if after else TAKE_RESUMED_NOTE
+
+
+def recorded_again_note(after: str | None) -> str | None:
+    """The note of a take a stopped worker left and the next one recorded again from its script; ``None`` for a
+    take no worker left."""
+    return TAKE_RECORDED_AGAIN_NOTE.format(after=after) if after else None
 
 
 #: What a take its run was cut on says when nobody cancelled it and its worker was not stopping: its time ran out
@@ -532,7 +555,9 @@ async def _resume_point_dropped(take_id: str) -> None:
 resume_point_dropped = _resume_point_dropped
 
 
-async def _resumed_take(take_id: str, resume: dict, *, cancel_event: asyncio.Event | None = None) -> JobOutcome | None:
+async def _resumed_take(
+    take_id: str, resume: dict[str, Any], *, cancel_event: asyncio.Event | None = None, after: str | None = None
+) -> JobOutcome | None:
     """Finish the take *take_id* from the keyframes its stopped worker stored (*resume*, ``take_repair.resume_point``):
     no browser, no capture - its passes and its encode run again on the CPU, as a repair does. ``None``: its keyframes
     could not be read, its resume point dropped, the take to record again from its script."""
@@ -596,7 +621,7 @@ async def _resumed_take(take_id: str, resume: dict, *, cancel_event: asyncio.Eve
             fps=source.fps,
             cursor=source.cursor,
             # Its notes say the relaunch and the stage it resumed at (#9812).
-            notes=[*list(resume.get("notes") or []), TAKE_RESUMED_NOTE],
+            notes=[*list(resume.get("notes") or []), resumed_note(after)],
             progress=progress,
             stored_keyframes=stored,
             checkpoint=True,

@@ -34,11 +34,17 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # are merged on top of this (not replacing it wholesale), so overriding just
 # one key via env still leaves the other on its built-in default.
 #
-# Names the images backend/sandbox/build-image.sh builds as `<image>:<version>`,
-# or the published xtmone/sandbox-* images retagged. The version is the one of
-# backend/sandbox/published-images.json (check-published-images.py holds them
-# together); a merge that bumps it there publishes it (sandbox-image-pin.yml).
-_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
+# Names the published images, so that a deployment runs them with no
+# OPENSANDBOX_IMAGES. The OpenSandbox server pulls an image only when the
+# container engine does not have it: an image that
+# backend/sandbox/build-image.sh builds under the same name runs instead. The
+# version is the one of backend/sandbox/published-images.json
+# (check-published-images.py holds them together); a merge that bumps it there
+# publishes it (sandbox-image-pin.yml).
+_OPENSANDBOX_DEFAULT_IMAGES = {
+    "python": "docker.io/xtmone/sandbox-python:0.9",
+    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.9",
+}
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir
 # so it resolves to ``/tmp/reconciler_heartbeat`` on Linux containers
@@ -1818,10 +1824,26 @@ class Settings(BaseSettings):
     # "Keep" on a recording or a shot exempts it. 0 = kept forever.
     video_studio_media_retention_days: int = 30
     video_studio_unused_media_retention_days: int = 14
+    # A ready recording no video places, not kept, is deleted (row and files)
+    # this many hours after it was made: the takes an agent rejected while it
+    # iterates on a scene. 0 = left to the retention above.
+    video_studio_unplaced_recording_hours: int = 24
     # The editor's figure stills: a still is deleted this many days
     # after it was drawn; one a video still shows is drawn again by the next
     # save or preview that finds it missing. 0 = kept forever.
     video_studio_figure_still_retention_days: int = 30
+    # The render cache (``video_studio/render_cache.py``: music beds, insert tracks, frames): an object is deleted
+    # this many hours after it was stored, never while a render or a scene preview started before it still runs;
+    # a render that misses one makes it again. 0 = kept forever.
+    video_studio_render_cache_retention_hours: int = 48
+    # The voice cache (narration takes and their transcript check records): a narration's takes are deleted
+    # this many days after they were spoken, unless the current spec of a video edited within that window speaks
+    # them. 0 = kept forever.
+    video_studio_voice_cache_retention_days: int = 7
+    # A ready recording's keyframes archive and pacing chunks (what an exact repair reads): deleted this many days
+    # after it finished, never while a repair of it is queued or running; a later repair works from its MP4.
+    # 0 = kept for the recording's life.
+    video_studio_take_keyframes_retention_days: int = 7
 
     # --- Check files ---
     # The pictures a tool makes for the agent to look at (frames, region
@@ -2987,6 +3009,23 @@ class Settings(BaseSettings):
     # Empty = no floor. A runner below this is refused at connect and told to
     # self-update. Format: MAJOR.YYMMDD.SEQ.
     runner_min_supported_version: str = ""
+    # --- Fine-tuning (#3428, dev-docs/training.md) ---
+    # The trainer image runners install and run jobs in. A runner pulls
+    # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
+    # the digest, the version label and a GPU preflight, and keeps the version
+    # it replaces for rollback. The version defaults to this platform's
+    # APP_VERSION: the trainer ships with the release, as the runner does.
+    trainer_image: str = "docker.io/xtmone/trainer"
+    trainer_version: str = ""
+    trainer_image_digest: str = ""
+    # A job never starts on a trainer below this version (empty = the expected
+    # version itself: a runner must be up to date to start a job).
+    trainer_min_version: str = ""
+    # Install the expected version on every runner with the trainer, between
+    # jobs, without anyone clicking Update.
+    trainer_auto_update: bool = True
+    # A running job whose runner sent nothing for this long is failed.
+    training_stale_after_seconds: int = 900
     # Directory holding the embedded runner distribution: installers, signed
     # self-update artifacts, bare-binary archives, install scripts and the
     # VERSION marker. Populated at image build time by the release workflow's
@@ -3113,6 +3152,16 @@ class Settings(BaseSettings):
     # cold-starts, same as leaving this unset. Empty by default — this is a
     # k8s-specific opt-in, not something every deployment needs.
     opensandbox_k8s_pool_names: Annotated[dict[str, str], NoDecode] = {}
+    # k8s-only: whether a create for a key bound to a Pool (above) may leave its
+    # Pool for a direct create (#9503) when the Pool has no pod to give or its
+    # poolRef create times out (HTTP 504). A direct pod comes from the server's
+    # own template: it escapes the Pool's poolMax, placement, nodeSelector and
+    # tolerations. False keeps every Pool-bound key on its Pool, as the
+    # toolchain-* keys always are: a starved or slow Pool then fails the create
+    # with a readable error and no pod is started. Keys with no Pool binding
+    # are unaffected. True by default (unchanged behaviour); the helm-xtm-suite
+    # chart sets it false for customer deployments.
+    opensandbox_direct_fallback_enabled: bool = True
     # k8s-only: the namespace the OpenSandbox server creates its BatchSandboxes
     # and Pool pods in. Set, the worker's pool reaper
     # (services/sandbox_pool_reaper.py) deletes there, every minute and at once

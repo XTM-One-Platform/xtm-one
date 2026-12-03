@@ -223,13 +223,41 @@ async def test_what_a_shot_is_made_from_and_what_a_ready_render_drew_stay_in_use
         retention.mark_for_reindex(video)
         await db.commit()
         assert await retention.media_in_use(db, [("take", drawn.id)]) == {str(drawn.id)}
+        # A newer ready render of the same quality supersedes it: what only the older one drew is no longer in use.
+        later = _take(owner, "Outro")
+        db.add(later)
+        await db.flush()
+        newer = VideoRender(
+            project_id=video.id,
+            user_id=owner.id,
+            revision=2,
+            quality="draft",
+            status=JOB_READY,
+            asset_refs=[f"take:{later.id}"],
+            created_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+        db.add(newer)
+        await db.flush()
+        retention.mark_for_reindex(video)
+        await db.commit()
+        assert await retention.media_in_use(db, [("take", drawn.id), ("take", later.id)]) == {str(later.id)}
+        # Made the one the video plays again, or kept by a manager, it pins what it drew again.
+        video.latest_render_id = render.id
+        await db.commit()
+        assert await retention.media_in_use(db, [("take", drawn.id)]) == {str(drawn.id)}
+        video.latest_render_id = None
+        render.keep = True
+        await db.flush()
+        retention.mark_for_reindex(video)
+        await db.commit()
+        assert await retention.media_in_use(db, [("take", drawn.id)]) == {str(drawn.id)}
         render.status = "failed"
         await db.flush()
         retention.mark_for_reindex(video)
         await db.commit()
         assert await retention.media_in_use(db, [("take", drawn.id)]) == set()
         stored = (await db.execute(select(VideoProject.asset_refs_version).where(VideoProject.id == video.id))).scalar_one()
-        assert stored == 2
+        assert stored == 3
 
 
 async def test_a_file_a_video_needs_stays_when_the_shot_it_came_with_goes(monkeypatch) -> None:

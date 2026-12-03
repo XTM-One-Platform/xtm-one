@@ -363,7 +363,7 @@ async def plan_catch_up_asks(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES))
+                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
                 .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
                 .limit(SCAN_MAX)
             )
@@ -496,7 +496,9 @@ async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
             (
                 await db.execute(
                     select(CtemCase).where(
-                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]), CtemCase.state.in_(OPEN_STATES)
+                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]),
+                        CtemCase.state.in_(OPEN_STATES),
+                        CtemCase.demo.is_(False),
                     )
                 )
             )

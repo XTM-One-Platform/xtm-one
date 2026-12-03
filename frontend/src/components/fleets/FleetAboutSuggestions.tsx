@@ -56,6 +56,7 @@ import { useAskAssistant } from "@/lib/ask-assistant";
 import { formatCompactNumber } from "@/lib/utils";
 
 import { applyText, DISMISS_REASONS, dismissedText, dismissReasonLabel, findingKindLabel, findingRequest, findingsRequest, findingTexts } from "./fleet-documentation";
+import { displayTimeZone } from "@/lib/display-time-zone";
 
 type View = "suggestions" | "dismissed";
 
@@ -454,7 +455,7 @@ function DismissedList({
   const { t_i18n, locale } = useFormatter();
   const restore = useRestoreFleetDocFindings(fleetId);
   const restoring = restore.isPending ? restore.variables?.ids : undefined;
-  const absolute = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const absolute = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone() });
   const restoreIds = (ids: string[] | null) => {
     if (!restore.isPending) restore.mutate({ ids });
   };

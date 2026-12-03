@@ -1100,6 +1100,8 @@ mattermost:list_mattermost_reactions
 mattermost:list_mattermost_teams
 mattermost:list_mattermost_users
 mattermost:search_mattermost_channels
+meragpt:meragpt_get_usage_record
+meragpt:meragpt_list_models
 metabase:export_metabase_question
 metabase:get_metabase_database_metadata
 metabase:get_metabase_table_metadata
@@ -1342,6 +1344,7 @@ opencrq:get_opencrq_control_capability
 opencrq:get_opencrq_control_capability_history
 opencrq:get_opencrq_control_validation
 opencrq:get_opencrq_crq_run
+opencrq:get_opencrq_crq_run_changes
 opencrq:get_opencrq_crq_settings
 opencrq:get_opencrq_crq_what_if
 opencrq:get_opencrq_cve

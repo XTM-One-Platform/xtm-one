@@ -269,7 +269,8 @@ async def repair_stored_packages(
     review did not approve the package (waiting, refused, re-plan; #1573) is
     read draft first, and a live Grouping with no draft gets no page either:
     its page was never the approved one. ``review`` names that outcome per
-    case. *dry_run* writes nothing. The caller commits.
+    case. A demo copy (#3475) is never read or written: its copied history stays static.
+    *dry_run* writes nothing. The caller commits.
     """
     from app.services import ctem_cases_view as view_of
 
@@ -277,7 +278,11 @@ async def repair_stored_packages(
         await db.execute(
             select(CtemCaseEvent)
             .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
-            .where(CtemCase.organization_id == organization_id, CtemCaseEvent.kind.in_(("threat_package", "gate")))
+            .where(
+                CtemCase.organization_id == organization_id,
+                CtemCase.demo.is_(False),
+                CtemCaseEvent.kind.in_(("threat_package", "gate")),
+            )
             .order_by(CtemCaseEvent.at.asc())
         )
     ).scalars()

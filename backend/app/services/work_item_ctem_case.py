@@ -132,7 +132,7 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
     """The case as the case page renders it for *user*, ``None`` when they see none of it."""
     from fastapi import HTTPException
 
-    from app.api.v1.ctem_cases import visible_case
+    from app.api.v1.ctem_cases import demo_hidden_from, visible_case
     from app.core.database import async_session
     from app.services import ctem_cases_view as view_of
     from app.services.ctem_verticals import normalize_vertical
@@ -143,7 +143,10 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
             shown = await visible_case(db, case_id, str(user.id), vertical, read_only=True)
     except (HTTPException, view_of.ViewRebuildingError):
         return None
-    return None if shown is None else shown[1]
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        # A demo copy (#3475) is read by administrators alone, as on the case page.
+        return None
+    return shown[1]
 
 
 async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None = None) -> dict[str, Any] | None:

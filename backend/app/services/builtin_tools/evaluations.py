@@ -38,6 +38,7 @@ from app.api.v1.helpers import (
 )
 from app.api.v1.schemas.evaluation import TriggerEvaluationRequest
 from app.core.database import async_session
+from app.core.security_options import security_option
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.evaluation import (
@@ -50,6 +51,11 @@ from app.models.evaluation import (
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.evaluation.availability import evaluation_enabled
+from app.services.evaluation.github_dataset_tools import (
+    GITHUB_CONVERSION_TOOL_NAMES,
+    GITHUB_DATASET_TOOL_NAMES,
+    github_dataset_tools,
+)
 from app.services.evaluation.run_mode import RunMode, load_run_modes
 from app.services.evaluation.subjects import external_subject_of, subject_id
 from app.services.evaluation_comparison import (
@@ -85,6 +91,8 @@ EVALUATION_TOOL_NAMES = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
+        # Import a dataset from a GitHub repository (#3420).
+        *GITHUB_DATASET_TOOL_NAMES,
     }
 )
 
@@ -249,8 +257,9 @@ def build_evaluation_tools(
     the agent feedback read for an agent's managers.
 
     While evaluation is off, the evaluation tools are neither defined nor
-    registered; *include_withheld* builds them anyway, for the
-    built-in tool registry (``builtin_tool_catalog``).
+    registered, nor the GitHub conversion tools while the code interpreter is
+    off; *include_withheld* builds them anyway, for the built-in tool registry
+    (``builtin_tool_catalog``).
     """
 
     # Keep tool calls in short isolated sessions.
@@ -1061,8 +1070,14 @@ def build_evaluation_tools(
         "compare_evaluation_runs": _compare_evaluation_runs,
         "get_agent_feedback": _get_agent_feedback,
     }
+    github_definitions, github_handlers = github_dataset_tools(user_id)
+    definitions.extend(github_definitions)
+    handlers.update(github_handlers)
     if not include_withheld and not evaluation_enabled():
         definitions = [d for d in definitions if d.name not in EVALUATION_TOOL_NAMES]
+    if not include_withheld and security_option("disable_code_interpreter"):
+        # The GitHub conversion runs in the code interpreter's sandbox.
+        definitions = [d for d in definitions if d.name not in GITHUB_CONVERSION_TOOL_NAMES]
     executor = CallableToolExecutor()
     for definition in definitions:
         executor.register(definition.name, handlers[definition.name])

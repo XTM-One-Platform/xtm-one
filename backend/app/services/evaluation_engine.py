@@ -47,6 +47,7 @@ from app.llm.base import (
     count_llm_retries,
 )
 from app.llm.cut_answers import (
+    AnswerStillCutError,
     StreamStopReason,
     answer_was_cut,
     chat_retrying_a_cut,
@@ -73,6 +74,7 @@ from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.services.element_scope import agent_run_scope
 from app.services.evaluation.aggregation import (
+    LeftOutEntry,
     compute_performance_headlines,
     compute_quality_headline,
     counts_in_headlines,
@@ -106,11 +108,16 @@ from app.services.evaluation.framing import (
     ANOMALY_KIND_TRANSIENT_ERROR,
     EXECUTION_ERROR_REASONING,
     PLATFORM_ERROR_REASONING,
+    REFUSED_CALLS_KEY,
     classify_execution_anomaly,
     classify_raised_entry,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
+    refused_main_cause,
+    refused_model_calls,
+    scored_for_info,
+    stored_refused_calls,
 )
 from app.services.evaluation.metric_package import (
     RETRY_COUNT_KEY,
@@ -142,7 +149,7 @@ from app.services.evaluation_continuation import (
     ConversationContinuationService,
     fail_orphaned_episodes,
 )
-from app.services.failure_causes import FailureClassification
+from app.services.failure_causes import FailureCause, FailureClassification, classify_run_failure
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 from app.services.run_ledger import (
@@ -159,8 +166,9 @@ from app.services.run_ledger import (
 
 logger = logging.getLogger(__name__)
 
-# Output budget of an LLM-only evaluation answer; an answer cut at it is
-# retried once with twice the room and otherwise fails the case.
+# Output budget of an LLM-only or bare-model evaluation answer; an answer cut at
+# it is retried once with the model's whole output room and otherwise fails the
+# case (``answer_cut``, the agent's failure).
 _LLM_ONLY_MAX_TOKENS = 4096
 
 # A crash-path log line must stay bounded: an evaluation matrix can carry
@@ -2381,8 +2389,10 @@ async def _single_model_call(
     Returns ``(text, trace_ids, ttft_ms, local_traces)``: the model's raw text,
     ``local_traces`` the in-process timeline (the trace rows behind
     ``trace_ids`` are flushed asynchronously and may not be queryable yet). An
-    answer cut at the budget is asked once more with the model's output
-    ceiling; one still cut raises, as a failed provider call does.
+    answer cut at the budget is asked once more, streamed, with the model's
+    whole output room (``resolve_provider_answer_budget``); one still cut
+    raises :class:`AnswerStillCutError`, which the entry's classification
+    reads as the agent's failure (``answer_cut``).
     """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
@@ -2443,11 +2453,12 @@ async def _single_model_call(
             _add_usage(total, usage)
         return total
 
-    def _still_cut() -> RuntimeError:
-        # A cut answer is not scored as the agent's answer: the case fails as
-        # it does when the provider call fails.
+    def _still_cut() -> AnswerStillCutError:
+        # A cut answer is not scored as the agent's answer: the case fails,
+        # classified ``answer_cut`` - the agent's failure, scored 0, never a
+        # platform error. The trace carries the cause the entry is read with.
         error = still_cut(label)
-        _lf_end(trace_ctx, error=str(error), usage=_usage())
+        _lf_end(trace_ctx, error=str(error), usage=_usage(), failure=classify_run_failure(error))
         return error
 
     # Streamed to measure the real time to first token.
@@ -2478,7 +2489,12 @@ async def _single_model_call(
             usages.append(partial)
         try:
             response, cut = await chat_retrying_a_cut(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, _chat, label=f"Evaluation ({label})"
+                llm,
+                model_id,
+                _LLM_ONLY_MAX_TOKENS,
+                _chat,
+                label=f"Evaluation ({label})",
+                full_room=True,
             )
         except BaseException as exc:
             if answered or usages:
@@ -2510,20 +2526,38 @@ async def _single_model_call(
             usages.insert(0, streamed)
         if stream_stop.was_cut():
             # Still answering: the retry runs while the trace is current too.
+            # The answer is the deliverable: it is asked again with the model's
+            # whole output room, streamed as the first request was, since an
+            # answer that long can outlive a request silent until its end.
             budget = cut_retry_budget(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})"
+                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})", full_room=True
             )
             if budget is None:
                 raise _still_cut()
+            retry_usage = StreamUsageSink()
+            retry_stop = StreamStopReason(llm)
+            retry_chunks: list[str] = []
             try:
-                retry = await _chat(budget)
+                async for chunk in llm.chat_stream(
+                    messages=messages,
+                    model=model_id,
+                    temperature=temperature,
+                    max_tokens=budget,
+                    usage_sink=retry_usage,
+                ):
+                    retry_chunks.append(chunk)
             except BaseException as exc:
-                # The cut stream was still billed: its failure is recorded.
+                # The cut stream was still billed, and what the retry reported:
+                # its failure is recorded with both.
+                if partial := retry_usage.take():
+                    usages.append(partial)
                 _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
                 raise
-            if answer_was_cut(retry):
+            if reported := retry_usage.take():
+                usages.append(reported)
+            if retry_stop.was_cut():
                 raise _still_cut()
-            output = retry.content or ""
+            output = "".join(retry_chunks)
     finally:
         if _trace_token is not None:
             with contextlib.suppress(Exception):
@@ -2623,8 +2657,12 @@ async def _execute_agent_full_loop(
     # Time to first token runs from the agent call, as the latency does:
     # the turn's setup counts, and it never exceeds the latency.
     called_at = time.perf_counter()
+    from app.llm.provider_access import pinned_models
+
     try:
-        with scope:
+        # Served by the models it names, and so is what it starts: a flow or an
+        # assignment it runs carries the pin to its worker.
+        with scope, pinned_models():
             output, _ = await run_agent_chat(
                 db,
                 eval_user_id,
@@ -4369,6 +4407,20 @@ async def execute_evaluation_run(
                 anomaly_subtype, anomaly_reason = classify_execution_anomaly(
                     agent_output, exec_mode
                 )
+                # An answer that came while the platform refused some of its
+                # chain's model calls (a rejected key, a spent limit) measures
+                # the refusal, not the model: a platform error, out of every
+                # headline. Still judged and scored, for information only. A
+                # transient error surfaced as the output keeps its own treatment.
+                refused_calls = (
+                    refused_model_calls(entry_chain)
+                    if anomaly_subtype != ANOMALY_KIND_TRANSIENT_ERROR
+                    else None
+                )
+                if refused_calls is not None:
+                    anomaly_subtype = ANOMALY_KIND_PLATFORM_ERROR
+                    refused_cause = refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value
+                    platform_errors[refused_cause] = platform_errors.get(refused_cause, 0) + 1
 
                 judge_t0 = time.perf_counter()
                 if anomaly_subtype == ANOMALY_KIND_TRANSIENT_ERROR:
@@ -4560,6 +4612,8 @@ async def execute_evaluation_run(
                 record_extracted_prediction(execution_details, scored_extraction)
                 if sandbox_report is not None:
                     execution_details[SANDBOX_KEY] = sandbox_report
+                if refused_calls is not None:
+                    execution_details[REFUSED_CALLS_KEY] = refused_calls
 
                 eval_result_obj = EvaluationResult(
                     id=uuid.uuid4(),
@@ -5052,22 +5106,24 @@ async def _compute_run_headlines(
         # Overall Quality: `None` when nothing contributed, never 0.0. Its
         # coverage counts an entry our failure left out, so the headline says
         # it was computed over fewer entries, and why.
+        # A platform error is left out under its own reason, whatever its metrics say:
+        # an answer scored for information only has scored metrics that count nowhere.
         quality_headline = await compute_quality_headline(
             db,
             run.id,
             eval_row,
             [
-                e.execution_details.get("metric_results")
-                if isinstance(e.execution_details, dict)
-                else None
-                for e in [
-                    *entries,
-                    *(
-                        e
-                        for e in all_entries
-                        if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
-                    ),
-                ]
+                *(
+                    e.execution_details.get("metric_results")
+                    if isinstance(e.execution_details, dict)
+                    else None
+                    for e in entries
+                ),
+                *(
+                    LeftOutEntry(ANOMALY_KIND_PLATFORM_ERROR)
+                    for e in all_entries
+                    if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
+                ),
             ],
         )
         run.quality_score = quality_headline.value
@@ -5404,10 +5460,25 @@ async def score_stored_result(
                 # An anomaly skips the judge, so it is never a judge
                 # failure: clear a stale flag, as the fresh path never sets it.
                 r.is_judge_failure = False
+    # An answer stored before it was scored (a resumed callback's) was never classified
+    # on its chain: its refused model calls make it a platform error, as in the fresh
+    # pass, judged and scored for information only.
+    refused_calls = stored_refused_calls(r.execution_details, r_subtype) if raised is None else None
+    if refused_calls is not None:
+        r_subtype = ANOMALY_KIND_PLATFORM_ERROR
+        r.execution_anomaly_kind = r_subtype
+        r.execution_details = {**(r.execution_details or {}), REFUSED_CALLS_KEY: refused_calls}
+        _log_platform_errors(run, {refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value: 1})
     # Transient-error entries stay zeroed, unjudged and excluded. Confirmation-seeking
     # and non-anomaly rows go on to the recompute below. A resumed answer is new: like a
     # fresh one, it is left unjudged but still gets its quality and metric rows.
-    unjudged_anomaly = r_subtype is not None and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+    # An answer scored for information only (``scored_for_info``) is judged and scored as
+    # any answer: only its place in the headlines differs, and that stays.
+    unjudged_anomaly = (
+        r_subtype is not None
+        and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+        and not scored_for_info(r.execution_details)
+    )
     if unjudged_anomaly and is_reused:
         return
     # The entry the result was scored against: snapshot first, else live.

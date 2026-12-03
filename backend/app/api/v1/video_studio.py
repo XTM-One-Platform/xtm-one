@@ -975,6 +975,9 @@ async def update_render(
     if body.keep is not None and bool(render.keep) != body.keep:
         render.keep = body.keep
         details["keep"] = body.keep
+        # A kept render pins what it drew, one no longer kept stops (``retention.pinning_renders``).
+        await db.flush()
+        retention.mark_for_reindex(project)
     if body.current and project.latest_render_id != render.id:
         project.latest_render_id = render.id
         details["current"] = True

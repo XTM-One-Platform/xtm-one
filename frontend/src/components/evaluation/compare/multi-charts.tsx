@@ -60,9 +60,14 @@ interface PairRow {
   /** The scorer could not read that side's answer: everything counted missing. */
   beforeUnreadable?: boolean;
   afterUnreadable?: boolean;
+  /** That side is an answer scored for information only: shown, never pooled. */
+  beforeForInfo?: boolean;
+  afterForInfo?: boolean;
 }
 
-/** The same model in two evaluations, entry by entry. `onOpen` makes a row a button. */
+/** The same model in two evaluations, entry by entry. `onOpen` makes a row a button. A
+ * row with a side scored for information only is drawn faded, its link dashed and its
+ * change in parentheses: it is in no figure of the page. */
 export function PairedDumbbell({
   rows,
   metricLabel,
@@ -81,10 +86,12 @@ export function PairedDumbbell({
   const { t_i18n } = useFormatter();
   const W = 720, top = 28, rh = 34, H = top + rows.length * rh + 30, x0 = 250, x1 = 640;
   const X = (v: number) => x0 + ((x1 - x0) * v) / 100;
-  const side = (label: string, value: number, unreadable?: boolean) =>
-    unreadable
+  const side = (label: string, value: number, unreadable?: boolean, forInfo?: boolean) => {
+    const text = unreadable
       ? t_i18n("{source} {value} (no readable answer)", { source: label, value: fmt(value) })
       : t_i18n("{source} {value}", { source: label, value: fmt(value) });
+    return forInfo ? t_i18n("{side}, for information only", { side: text }) : text;
+  };
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -105,10 +112,11 @@ export function PairedDumbbell({
       {rows.map((row, i) => {
         const y = top + i * rh + rh / 2;
         const change = row.after - row.before;
+        const forInfo = !!(row.beforeForInfo || row.afterForInfo);
         const name = t_i18n("{entry}: {before}, {after}.", {
           entry: row.label,
-          before: side(beforeLabel, row.before, row.beforeUnreadable),
-          after: side(afterLabel, row.after, row.afterUnreadable),
+          before: side(beforeLabel, row.before, row.beforeUnreadable, row.beforeForInfo),
+          after: side(afterLabel, row.after, row.afterUnreadable, row.afterForInfo),
         });
         const open = onOpen ? () => onOpen(row.key) : undefined;
         const label = open ? t_i18n("{name} Click to diff them on this entry.", { name }) : name;
@@ -125,17 +133,33 @@ export function PairedDumbbell({
             <title>{label}</title>
             <rect x={0} y={y - rh / 2 + 2} width={W} height={rh - 4} style={{ fill: "transparent" }} />
             <text x={8} y={y + 4} className="content-caption" style={INK}>{trunc(row.label, 32)}</text>
-            <line x1={X(row.before)} x2={X(row.after)} y1={y} y2={y} strokeWidth={1.5} style={{ stroke: "var(--text-default-secondary)", opacity: 0.6 }} />
-            <circle cx={X(row.before)} cy={y} r={5.5} strokeWidth={2} style={{ fill: row.beforeUnreadable ? PAPER : colors[0], stroke: colors[0] }} />
-            <circle cx={X(row.after)} cy={y} r={5.5} strokeWidth={2} style={{ fill: row.afterUnreadable ? PAPER : colors[1], stroke: colors[1] }} />
+            <line
+              x1={X(row.before)}
+              x2={X(row.after)}
+              y1={y}
+              y2={y}
+              strokeWidth={1.5}
+              strokeDasharray={forInfo ? "4 3" : undefined}
+              style={{ stroke: "var(--text-default-secondary)", opacity: 0.6 }}
+            />
+            <circle cx={X(row.before)} cy={y} r={5.5} strokeWidth={2} style={{ fill: row.beforeUnreadable ? PAPER : colors[0], stroke: colors[0], opacity: row.beforeForInfo ? 0.4 : 1 }} />
+            <circle cx={X(row.after)} cy={y} r={5.5} strokeWidth={2} style={{ fill: row.afterUnreadable ? PAPER : colors[1], stroke: colors[1], opacity: row.afterForInfo ? 0.4 : 1 }} />
             <text
               x={W - 8}
               y={y + 4}
               className="content-caption tabular-nums"
               textAnchor="end"
-              style={{ fill: change > 0.05 ? "var(--color-feedback-success-primary)" : change < -0.05 ? "var(--color-feedback-error-primary)" : "var(--text-default-secondary)" }}
+              style={{
+                fill: forInfo
+                  ? "var(--text-default-secondary)"
+                  : change > 0.05
+                    ? "var(--color-feedback-success-primary)"
+                    : change < -0.05
+                      ? "var(--color-feedback-error-primary)"
+                      : "var(--text-default-secondary)",
+              }}
             >
-              {signed(change)}
+              {forInfo ? `(${signed(change)})` : signed(change)}
             </text>
           </g>
         );

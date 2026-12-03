@@ -72,6 +72,8 @@ import {
   formatTimecode,
   holdMedia,
   insertPlane,
+  narrationChips,
+  narrationGaps,
   plannedType,
   playsBuild,
   sceneLanding,
@@ -675,35 +677,69 @@ export function Timeline({
             ) : (
               <Mic className="absolute left-1 top-1 h-3 w-3 text-default-secondary" aria-label={t_i18n("Narration")} />
             )}
-            {(preview?.narration ?? []).map((line) => (
-              <button
-                type="button"
-                key={line.scene_id}
-                onClick={() => {
-                  onSelect(line.scene_id);
-                  onSeek(line.start + 0.01);
-                }}
-                title={
+            {narrationGaps(preview?.narration ?? [], preview?.document.scenes ?? []).map((gap) => (
+              <div
+                key={gap.key}
+                data-testid="video.editor.narration-gap"
+                title={t_i18n("No narration for {seconds} s", { seconds: gap.seconds.toFixed(1) })}
+                className="absolute inset-y-1 border-x border-dashed border-accent/30"
+                style={{ left: gap.start * pps, width: gap.seconds * pps }}
+              />
+            ))}
+            {(preview?.narration ?? []).flatMap((line) =>
+              narrationChips(line).map((chip) => {
+                const late = line.state !== "failed" && chip.overrun > 0;
+                const values = {
+                  step: chip.step ?? 0,
+                  text: chip.text,
+                  seconds: chip.seconds.toFixed(1),
+                  overrun: chip.overrun.toFixed(1),
+                  measure: chip.estimated ? "estimated" : "measured",
+                };
+                const hint =
                   line.state === "failed"
                     ? t_i18n("The voice-over failed: {reason}", { reason: line.error ?? "" })
-                    : line.state === "speaking"
-                      ? `${t_i18n("Being spoken...")} ${line.text}`
-                      : line.text
-                }
-                data-state={line.state ?? "none"}
-                className={cn(
-                  "absolute top-0.5 h-4 truncate rounded-sm border px-1 text-left text-[9px] leading-4",
-                  line.state === "ready" && "border-accent/40 bg-accent/20",
-                  line.state === "speaking" && "animate-pulse border-dashed border-accent/40 bg-accent/10",
-                  line.state === "failed" && "border-feedback-alert-primary/40 bg-feedback-alert-primary/10 text-feedback-warning-tertiary",
-                  (!line.state || line.state === "none") && "border-dashed border-accent/30 bg-accent/5 text-default-secondary",
-                )}
-                style={{ left: line.start * pps, width: Math.max(line.seconds * pps, 4) }}
-              >
-                {line.state === "failed" && <AlertTriangle className="mr-0.5 inline h-2.5 w-2.5" aria-hidden />}
-                {line.text}
-              </button>
-            ))}
+                    : late
+                      ? chip.step === null
+                        ? t_i18n("Said {overrun} s late, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                        : t_i18n("Step {step}, said {overrun} s after it, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                      : line.state === "speaking"
+                        ? chip.step === null
+                          ? t_i18n("Being spoken, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                          : t_i18n("Being spoken, step {step}, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                        : chip.step === null
+                          ? t_i18n("{seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values)
+                          : t_i18n("Step {step}, {seconds} s, {measure, select, measured {measured in the spoken take} other {estimated at the reading pace}}: {text}", values);
+                return (
+                  <button
+                    type="button"
+                    key={chip.key}
+                    onClick={() => {
+                      onSelect(line.scene_id);
+                      onSeek(chip.start + 0.01);
+                    }}
+                    aria-label={chip.text}
+                    title={hint}
+                    data-state={line.state ?? "none"}
+                    data-overrun={late ? "true" : undefined}
+                    data-estimated={chip.estimated ? "true" : undefined}
+                    className={cn(
+                      "absolute top-0.5 h-4 truncate rounded-sm border px-1 text-left text-[9px] leading-4",
+                      line.state === "ready" && "border-accent/40 bg-accent/20",
+                      line.state === "speaking" && "animate-pulse border-dashed border-accent/40 bg-accent/10",
+                      line.state === "failed" && "border-feedback-alert-primary/40 bg-feedback-alert-primary/10 text-feedback-warning-tertiary",
+                      (!line.state || line.state === "none") && "border-dashed border-accent/30 bg-accent/5 text-default-secondary",
+                      late && "border-feedback-alert-primary/60 bg-feedback-alert-primary/15",
+                      line.state === "ready" && chip.estimated && "border-dashed",
+                    )}
+                    style={{ left: chip.start * pps, width: Math.max(chip.seconds * pps, 4) }}
+                  >
+                    {(line.state === "failed" || late) && <AlertTriangle className="mr-0.5 inline h-2.5 w-2.5" aria-hidden />}
+                    {chip.text}
+                  </button>
+                );
+              }),
+            )}
           </div>
 
           {preview?.music && (

@@ -2363,6 +2363,10 @@ async def create_work_item(
 
         written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
+        # A CTEM decision records the fixed version of its case it is filed for (#3484).
+        from app.services.ctem_decision_retarget import with_filed_for_version
+
+        payload = await with_filed_for_version(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262).
         structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
         ask_warnings += composed_warnings
@@ -3339,12 +3343,16 @@ def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> Non
     The answer paths (the card, ``/answer``, ``answer_decision_as_delegate``)
     record the answer and raise it. Cancelling, completing or keeping the item
     blocked stays free, and so does moving on an item whose answer is already
-    recorded (a keep-waiting answer); a person's write is not concerned.
+    recorded (a keep-waiting answer); a person's write is not concerned. An
+    answer recorded but not applied (a decision flagged stale on retarget,
+    #3496) is no answer here: the card stays until it is answered again.
     """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
     if not getattr(item, "needs_human", None) or item.status != "blocked":
         return
     answer = (item.payload or {}).get("answer") if isinstance(item.payload, dict) else None
-    if isinstance(answer, dict) and answer.get("answered_at"):
+    if isinstance(answer, dict) and answer.get("answered_at") and not answer.get(NOT_APPLIED_KEY):
         return
     if landing == "blocked" or landing in WORK_ITEM_TERMINAL_STATUSES:
         return
@@ -5435,8 +5443,33 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services import ctem_decision_groups
+        from app.services.ctem_decision_retarget import (
+            NOT_APPLIED_KEY,
+            NOT_APPLIED_STALE,
+            not_applied_note,
+            stale_retarget,
+        )
         from app.services.decision_ask import keeps_waiting
 
+        stale = None if ctem_decision_groups.is_group_key(item.correlation_key) else await stale_retarget(db, item)
+        if stale is not None:
+            # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
+            # keeps waiting with its ask and nothing is published, so no gate listener reopens the case.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: NOT_APPLIED_STALE}
+            item.payload = payload
+            said = f"[{key}] {label}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({not_applied_note(*stale)})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
             # The card already shows this answer (#2500): nothing new to record.
             await db.rollback()
@@ -5466,9 +5499,40 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
-        fanned: list[uuid.UUID] = []
-        from app.services import ctem_decision_groups
+        from app.services import ctem_case_demo
 
+        demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
+        if demo_case is not None:
+            # A gate on a demo case (#3475): the answer is recorded on the case history and the
+            # item ends done; no owner run is dispatched, no ticket, no event, no loop step.
+            ctem_case_demo.record_demo_answer(
+                db,
+                demo_case,
+                correlation_key=item.correlation_key or "",
+                said=said,
+                by=answered_by or "",
+                now=now,
+                # A reset copy's card (#3517) replays the gate's next step on the copy alone.
+                replay=(item.payload or {}).get(ctem_case_demo.RESET_PAYLOAD_KEY),
+                label=str(label or ""),
+            )
+            previous_status = item.status
+            item.status = "done"
+            item.completed_at = now
+            item.result = ctem_case_demo.DEMO_ANSWER_RESULT.format(case_id=demo_case.id)
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.needs_human = None
+            item.ask = None
+            item.last_activity_at = now
+            await db.commit()
+            await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).

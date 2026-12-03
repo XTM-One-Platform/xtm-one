@@ -876,6 +876,8 @@ BUILTIN_AGENTS: list[dict] = [
         ),
         "icon": "FileCode",
         "output_format": "json",
+        # Only reached by delegation: the Threat Hunt Creator passes its own schema (#3365).
+        "accept_caller_output_format": True,
         "disable_chat": True,
         "max_iterations": 100,
         "tags": ["builtin", "opencti"],
@@ -4590,6 +4592,25 @@ BUILTIN_SKILLS: list[dict] = [
         "tags": ["builtin", "fleet", "operations"],
         "platform_targets": ["global"],
         "bind_to_agent_slugs": [*DEFAULT_ASSISTANT_SLUGS],
+        "bind_to_general_assistant": True,
+    },
+    {
+        # The GitHub dataset import (#3420): how an administrator's assistant reads a
+        # repository, explains its mapping and license, converts it and imports it.
+        "slug": "dataset-import-from-github",
+        "name": "Import a dataset from GitHub",
+        "description": (
+            "How to turn a GitHub repository of annotated data into an evaluation "
+            "dataset: read it at one commit, explain what it holds, the family it fits, "
+            "its transformations and license, write the conversion script, preview it "
+            "until the import accepts it, and import once the user agrees."
+        ),
+        "compatibility": "evaluation (inspect_github_repository, preview_github_dataset_conversion)",
+        "content": "dataset-import-from-github",
+        "tags": ["builtin", "evaluation", "datasets", "import"],
+        "platform_targets": ["global"],
+        # The CTEM Assistant answers for the General Assistant in XTM One mode.
+        "bind_to_agent_slugs": ["ctem-assistant"],
         "bind_to_general_assistant": True,
     },
     {

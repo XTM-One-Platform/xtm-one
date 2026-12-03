@@ -75,6 +75,11 @@ async def record(
         await ctem_openaev_events.stamp_finding_facts(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
+        # #3509: a created asset's hostname, MACs and external reference, so the scope gate
+        # matches it on an inventory row the same way the assignment delivery path does.
+        await ctem_openaev_events.stamp_asset_facts(
+            event_key, payload, integration_id=str(integration_id), verified=verified
+        )
     recorded = await ctem_signal_listeners.note_event(
         provider,
         event_key,

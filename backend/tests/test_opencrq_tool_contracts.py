@@ -19,6 +19,7 @@ import contextlib
 import json
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -617,7 +618,7 @@ READS = {
         [_sent("crqIndicators.getRunHistory", {"riskScenarioId": SCENARIO})],
         ("crqIndicators.getRunHistory",),
         (
-            "CRQ run history (3):",
+            "CRQ run history (3 of 3, 3 in all):",
             "2026-10-14T13:52:51.431Z (id: " + CRQ_RUN + "): ALE mean 18,670,571, LEF mean 0.48",
             "2026-10-14T13:36:15.152Z (id: 01a13aa0-bd2f-7eba-8a92-e1996b46e1c4)",
         ),
@@ -1126,6 +1127,86 @@ async def test_read_tool_sends_the_current_input_and_shows_the_recorded_values(c
     for unexpected in case.absent:
         assert unexpected not in out
     _assert_no_placeholder_for_a_value(out, answers)
+
+
+def _price_pass(moved: int) -> dict[str, Any]:
+    """A ``jobs.getRun`` answer of a crq-price-recompute run that moved *moved* scenarios (#3429)."""
+    ids = [str(uuid.UUID(int=i + 1)) for i in range(moved)]
+    summary = {
+        "walked": moved + 5,
+        "priced": moved,
+        "unchanged": 5,
+        "moved": ids,
+        "movedCount": moved,
+        "movedAle": [
+            {
+                "riskScenarioId": sid,
+                "aleBefore": 1000 * (i + 1),
+                "aleAfter": 1000 * (i + 1) + 250 * (i + 1),
+                "aleDelta": 250 * (i + 1),
+            }
+            for i, sid in enumerate(ids)
+        ],
+    }
+    return {"id": JOB, "kind": "crq-price-recompute", "currentStep": json.dumps(summary)}
+
+
+def _job_answers(run: dict[str, Any]) -> dict[str, Any]:
+    return {**dict([_fixture("jobs.getJob")]), "jobs.getRun": run}
+
+
+async def test_a_price_pass_step_lists_every_moved_scenario_with_its_ale_delta():
+    run = _price_pass(4)
+    assert len(run["currentStep"]) > 600
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert "Current step: walked 9, priced 4, unchanged 5, movedCount 4" in out
+    assert "Moved scenarios (4, showing 1 to 4;" in out
+    for i in range(4):
+        sid = str(uuid.UUID(int=i + 1))
+        assert out.count(sid) >= 2  # in moved and in its movedAle line
+        assert f"{sid}: {1000 * (i + 1):,} -> {1250 * (i + 1):,} (delta +{250 * (i + 1):,})" in out
+    assert "…" not in out
+    assert "offset=" not in out
+
+
+async def test_a_long_price_pass_step_pages_its_moved_scenarios_by_offset():
+    run = _price_pass(120)
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        first = await _run("get_opencrq_job", job_id=JOB)
+        second = await _run("get_opencrq_job", job_id=JOB, offset=50)
+        third = await _run("get_opencrq_job", job_id=JOB, offset=100)
+    assert "Moved scenarios (120, showing 1 to 50;" in first
+    assert "offset=50" in first
+    assert str(uuid.UUID(int=50)) + ":" in first and str(uuid.UUID(int=51)) + ":" not in first
+    assert "Moved scenarios (120, showing 51 to 100;" in second and "offset=100" in second
+    assert "Moved scenarios (120, showing 101 to 120;" in third
+    assert str(uuid.UUID(int=120)) + ": 120,000 -> 150,000 (delta +30,000)" in third
+    assert "offset=" not in third
+
+
+async def test_a_plain_text_step_under_the_cap_is_shown_whole():
+    text = "Simulating scenario batch " + "x" * 1500 + " end"
+    run = {"id": JOB, "kind": "crq-simulation", "currentStep": text}
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert f"Current step: {text}" in out
+    assert "left out" not in out
+
+
+async def test_a_plain_text_step_over_the_cap_states_what_was_left_out():
+    text = "y" * (opencrq_ops.STEP_TEXT_CAP + 123)
+    run = {"id": JOB, "kind": "crq-simulation", "currentStep": text}
+    with _recorded_trpc(opencrq_ops, _job_answers(run)):
+        out = await _run("get_opencrq_job", job_id=JOB)
+    assert "(123 more characters of the step left out)" in out
+
+
+async def test_get_opencrq_job_refuses_a_negative_offset():
+    with _recorded_trpc(opencrq_ops, {}) as calls:
+        out = await _run("get_opencrq_job", job_id=JOB, offset=-1)
+    assert out == "offset must be >= 0."
+    assert calls == []
 
 
 # -- Writes ---------------------------------------------------------------------
@@ -2972,6 +3053,58 @@ async def test_a_whole_list_is_read_page_by_page_from_an_offset():
     assert "DCF-1001" in first and "Showing" not in first
     assert "DCF-1001" not in rest and "DCF-1002" in rest and rest.endswith("Showing 2-3 of 3.")
     assert past.endswith("offset 9 is past the end: 3 in total.")
+
+
+def _history(count: int) -> list[dict]:
+    """*count* runs, newest first as OpenCRQ answers them, one a minute back from 2026-12-02T06:00Z."""
+    return [
+        {
+            "id": f"run-{n:03d}",
+            "createdAt": (datetime(2026, 12, 2, 6, tzinfo=UTC) - timedelta(minutes=n))
+            .isoformat()
+            .replace("+00:00", ".000Z"),
+            "aleMean": 1000 + n,
+            "lefMean": 0.5,
+        }
+        for n in range(count)
+    ]
+
+
+async def test_the_run_history_pages_past_the_newest_twenty_runs():
+    answers = {"crqIndicators.getRunHistory": _history(473)}
+    with _recorded_trpc(opencrq_crq, answers) as calls:
+        default = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO)
+        tail = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, offset=440, limit=50)
+        past = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, offset=473)
+    assert {c["procedure"] for c in calls} >= {"crqIndicators.getRunHistory"}
+    assert default.startswith("CRQ run history (20 of 473, 473 in all):")
+    assert "(id: run-000)" in default and "(id: run-019)" in default and "(id: run-020)" not in default
+    assert default.endswith("... 453 more: call again with offset=20 for the next ones.")
+    assert tail.startswith("CRQ run history (33 of 473, 473 in all):")
+    assert "(id: run-440)" in tail and "(id: run-472)" in tail and "more:" not in tail
+    assert past == "offset 473 is past the end: 473 matching, 473 in all."
+
+
+async def test_the_run_history_keeps_the_runs_of_a_time_window_newest_first():
+    answers = {"crqIndicators.getRunHistory": _history(473)}
+    with _recorded_trpc(opencrq_crq, answers):
+        before = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, until="2026-12-02T05:00:00Z")
+        between = await _run(
+            "list_opencrq_crq_run_history",
+            risk_scenario_id=SCENARIO,
+            since="2026-12-02T05:50:00Z",
+            until="2026-12-02T05:55:00Z",
+        )
+        empty = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, since="2026-12-03")
+        refused = await _run("list_opencrq_crq_run_history", risk_scenario_id=SCENARIO, until="yesterday")
+    # 06:00 minus 60 minutes is run-060: it and every older run match, newest first.
+    assert before.startswith("CRQ run history (20 of 413, 473 in all):")
+    assert before.index("(id: run-060)") < before.index("(id: run-061)")
+    assert "(id: run-059)" not in before
+    assert between.startswith("CRQ run history (6 of 6, 473 in all):")
+    assert "(id: run-005)" in between and "(id: run-010)" in between and "(id: run-011)" not in between
+    assert empty == "No CRQ run of this risk scenario was created in the window (473 in all)."
+    assert refused.startswith("until must be an ISO 8601 date or date-time")
 
 
 async def test_a_scenario_without_loss_estimates_is_not_shown_zero_totals():

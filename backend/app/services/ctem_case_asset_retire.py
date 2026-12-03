@@ -174,7 +174,9 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
             await db.execute(
                 select(CtemSignal)
                 .join(CtemCase, CtemCase.id == CtemSignal.case_id)
-                .where(CtemCase.state.in_(OPEN_STATES), CtemSignal.subject_kind == ASSET_SUBJECT)
+                .where(
+                    CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), CtemSignal.subject_kind == ASSET_SUBJECT
+                )
                 .limit(PASS_BATCH)
             )
         )

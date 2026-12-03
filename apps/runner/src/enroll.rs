@@ -106,6 +106,9 @@ pub async fn run(opts: EnrollOptions) -> Result<RunnerConfig> {
         platform,
         heartbeat_interval_seconds: resp.heartbeat_interval_seconds.unwrap_or(30),
         long_poll_timeout_seconds: resp.long_poll_timeout_seconds.unwrap_or(25),
+        // A CDP URL given at enrollment is the choice of a browser the person
+        // starts: attach to it. Without one, the runner launches its own.
+        attach_browser: Some(opts.cdp_url.is_some()),
         cdp_url: opts
             .cdp_url
             .unwrap_or_else(|| "http://127.0.0.1:9222".to_string()),
@@ -119,9 +122,17 @@ pub async fn run(opts: EnrollOptions) -> Result<RunnerConfig> {
         config.long_poll_timeout_seconds = 25;
     }
 
+    // Joining as another runner (a new scope, a revoked machine, a config
+    // lost) keeps none of the sign-ins made for the one before. The same
+    // machine enrolled again into its scope stays the same runner, profiles
+    // included.
+    let previous = RunnerConfig::load().ok().flatten().map(|c| c.runner_id);
     config.save().context("saving runner config")?;
     credential::store(&config.runner_id, &resp.key)
         .context("storing runner credential in the OS keychain")?;
+    if previous.as_deref() != Some(config.runner_id.as_str()) {
+        RunnerConfig::delete_browser_profiles();
+    }
 
     tracing::info!(
         runner_id = %resp.runner.id,

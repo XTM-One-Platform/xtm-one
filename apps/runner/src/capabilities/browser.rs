@@ -15,10 +15,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 //! Real-browser control over the Chrome DevTools Protocol (feature = "browser").
 //!
-//! The runner ATTACHES to an already-running, authenticated browser (Chrome or
-//! Edge started with `--remote-debugging-port`), so the live session - the
-//! signed-in account the auditor wants to see - is the one being driven, not a
-//! throwaway headless profile. The connection is held across commands so a
+//! By default the runner drives a browser it launches itself: a visible Chrome
+//! or Edge window on a profile of its own for each person its commands act for
+//! (`profile`, named by the platform), kept across launches, reached over a
+//! pipe (no DevTools port), and ended when left unused, when another person's
+//! command comes, or when the runner stops ([`super::managed_browser`]). A
+//! person signs in there once when a task needs a session. A runner set to attach (`attach_browser`) drives
+//! instead a browser the person started with a DevTools endpoint at the
+//! configured CDP URL, and never closes it. Either way the connection is held across commands so a
 //! `navigate` then `screenshot` then `click` sequence operates on the same tab.
 //!
 //! The connection survives what a user does in that browser: a message
@@ -45,13 +49,17 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! full-desktop `screenshot` capability is the authoritative path; this tool is
 //! for driving the page and capturing its content.
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
-use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use chromiumoxide::cdp::browser_protocol::target::TargetId;
+use chromiumoxide::cdp::browser_protocol::page::{CaptureScreenshotFormat, NavigateParams};
+use chromiumoxide::cdp::browser_protocol::target::{
+    CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
+};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
 use chromiumoxide::error::{CdpError, ChannelError};
 use chromiumoxide::layout::Point;
@@ -61,7 +69,10 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
+use crate::capabilities::managed_browser::{self, Launched, Profiles, IDLE_CLOSE, LAUNCH_TIMEOUT};
+use crate::config::BrowserTarget;
 use crate::protocol::{CommandOutcome, FilePart};
 
 /// How long a tab fetched from the browser may take to be attached by the CDP
@@ -147,23 +158,127 @@ const FRAME_CONTENT_JS: &str = r#"(() => {
   return { ok: true, content: doc.documentElement ? doc.documentElement.outerHTML : '' };
 })()"#;
 
-const UNREACHABLE_ADVICE: &str = "Start Chrome or Edge with --remote-debugging-port=9222 \
-     and its own --user-data-dir (recent versions ignore the port on the default \
-     profile, and a launch while the browser already runs hands off to it and \
-     exits), sign in once in that profile and keep it running.";
+/// What an attaching runner says when the person's browser does not answer.
+/// It speaks to the person, who chose to attach: it never sends the agent
+/// after a browser to start.
+const UNREACHABLE_ADVICE: &str = "This runner is set to drive a browser you started \
+     (\"Use a browser I started\" in the app's settings; `attach_browser` in a headless \
+     runner's config.json): start that browser as you set it up, or turn the setting off \
+     so the runner launches a browser of its own.";
+
+/// How often an unused browser the runner launched is checked for
+/// [`IDLE_CLOSE`].
+const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// How long a browser the runner launched may take to answer a request to
+/// close.
+const CLOSE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a browser the runner launched may take to list its tabs before a
+/// command (a browser that does not answer is not taken for closed).
+const TAB_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Holds the live CDP connection and the tab it drives across commands.
-#[derive(Default)]
 pub struct BrowserController {
-    inner: Mutex<State>,
+    inner: Arc<Mutex<State>>,
+    /// The profiles of the runner's own browser.
+    profiles: Profiles,
+    /// The DevTools URL of a browser the person started, driven for every
+    /// command; `None`: the runner's own browser.
+    attach_url: Option<String>,
 }
 
+/// The browser the commands drive ([`BrowserController::target`]).
+enum Target<'a> {
+    /// The runner's own, launched on one of these profiles.
+    Managed(&'a Profiles),
+    /// One the person started, at this DevTools URL.
+    Attach(&'a str),
+}
+
+/// The browsers the commands drive: one per person (`profile`) for the
+/// runner's own, at most [`BROWSERS_KEPT`], or the one the person started.
 #[derive(Default)]
 struct State {
+    slots: Vec<Slot>,
+    /// Why a profile's browser ended, oldest first (at most [`ENDED_KEPT`]),
+    /// until that profile's next command is told.
+    ended: VecDeque<(String, &'static str)>,
+    /// Whether the task closing unused launched browsers runs.
+    watching_idle: bool,
+}
+
+/// One browser and the tab it drives across commands.
+struct Slot {
+    /// The profile it runs on ([`ATTACHED`] for the person's browser).
+    profile: String,
     session: Option<Session>,
     /// The tab being driven (its CDP target id), kept across a reconnect so the
     /// new session re-attaches to it while it is open.
     tab: Option<String>,
+    /// The last command, or the person's last move in the window, for
+    /// [`IDLE_CLOSE`] and for which browser makes room.
+    last_used: Instant,
+    /// The open tabs (id and address) as the idle watch last saw them.
+    seen: Vec<(String, String)>,
+}
+
+impl Slot {
+    fn new(profile: String) -> Self {
+        Self {
+            profile,
+            session: None,
+            tab: None,
+            last_used: Instant::now(),
+            seen: Vec::new(),
+        }
+    }
+}
+
+/// The slot of the browser the person started.
+const ATTACHED: &str = "attached";
+/// How many of the runner's own browsers run at once, one per person.
+const BROWSERS_KEPT: usize = 3;
+/// How many profiles whose browser ended are remembered, to tell them.
+const ENDED_KEPT: usize = 32;
+
+const WINDOW_CLOSED: &str = "its window was closed, or it stopped";
+const SAT_UNUSED: &str = "it sat unused for 10 minutes";
+const MADE_ROOM: &str = "more people's agents used the runner's browser at once than it keeps \
+     open (3): the one used least recently was closed";
+
+/// The profile a payload names: the platform names it at delivery (a digest
+/// of the person the command acts for); a platform that predates it names
+/// none, and every command shares the `default` profile.
+fn profile_of(payload: &Value) -> Result<String> {
+    match payload.get("profile") {
+        None | Some(Value::Null) => Ok("default".to_string()),
+        Some(Value::String(key))
+            if (1..=64).contains(&key.len())
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Ok(key.clone())
+        }
+        Some(_) => Err(anyhow!("the command names an invalid browser profile")),
+    }
+}
+
+impl State {
+    /// Remember why `profile`'s browser ended, dropping the oldest notice past
+    /// [`ENDED_KEPT`].
+    fn note_ended(&mut self, profile: &str, reason: &'static str) {
+        self.ended.retain(|(ended, _)| ended != profile);
+        if self.ended.len() >= ENDED_KEPT {
+            self.ended.pop_front();
+        }
+        self.ended.push_back((profile.to_string(), reason));
+    }
+
+    /// Take why `profile`'s browser ended, if it is still to be told.
+    fn take_ended(&mut self, profile: &str) -> Option<&'static str> {
+        let at = self.ended.iter().position(|(ended, _)| ended == profile)?;
+        self.ended.remove(at).map(|(_, reason)| reason)
+    }
 }
 
 struct Session {
@@ -172,6 +287,10 @@ struct Session {
     browser: Browser,
     page: Page,
     handler: HandlerTask,
+    /// The browser the runner launched for this session; `None` when attached
+    /// to the person's. Dropped last: the browser is killed once the
+    /// connection to it is gone.
+    launched: Option<Launched>,
 }
 
 /// The task polling the CDP handler. It owns the WebSocket, so a session that
@@ -194,7 +313,7 @@ enum Lost {
 }
 
 /// One open page tab, as the DevTools HTTP endpoint lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Tab {
     id: String,
     title: String,
@@ -202,35 +321,70 @@ struct Tab {
 }
 
 impl BrowserController {
-    pub fn new() -> Self {
-        Self::default()
+    /// A controller for `target`.
+    pub fn new(target: BrowserTarget) -> Self {
+        Self {
+            inner: Arc::default(),
+            profiles: Profiles::new(target.profiles_dir),
+            attach_url: target.attach_url,
+        }
     }
 
-    pub async fn execute(&self, cdp_url: &str, payload: &Value) -> CommandOutcome {
-        match self.execute_inner(cdp_url, payload).await {
+    /// The browser the commands drive: the one the person started when the
+    /// runner is set to attach, else the runner's own.
+    fn target(&self) -> Target<'_> {
+        match &self.attach_url {
+            Some(cdp_url) => Target::Attach(cdp_url),
+            None => Target::Managed(&self.profiles),
+        }
+    }
+
+    pub async fn execute(&self, payload: &Value) -> CommandOutcome {
+        match self.execute_inner(payload).await {
             Ok(outcome) => outcome,
             Err(err) => CommandOutcome::failed(format!("browser_control failed: {err:#}")),
         }
     }
 
-    async fn execute_inner(&self, cdp_url: &str, payload: &Value) -> Result<CommandOutcome> {
+    async fn execute_inner(&self, payload: &Value) -> Result<CommandOutcome> {
         let action = payload
             .get("action")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow!("missing 'action'"))?;
 
         let mut state = self.inner.lock().await;
-        if action == "list_tabs" {
-            return list_tabs(cdp_url, state.tab.as_deref()).await;
-        }
-        match run(&mut state, cdp_url, action, payload).await {
+        let target = self.target();
+        let managed = matches!(target, Target::Managed(_));
+        let at = if managed {
+            let profile = profile_of(payload)?;
+            self.launched_slot(&mut state, action, profile).await?
+        } else {
+            attached_slot(&mut state)
+        };
+        let slot = &mut state.slots[at];
+        slot.last_used = Instant::now();
+        let outcome = if action == "list_tabs" {
+            list_tabs(slot, &target).await
+        } else {
+            run(slot, &target, action, payload).await
+        };
+        match outcome {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
                 let Some(lost) = connection_loss(&err) else {
                     return Err(err);
                 };
                 // The session is dead: the next attempt reconnects and re-attaches.
-                state.session = None;
+                slot.session = None;
+                if managed {
+                    // Its browser is gone with it: a retry would run in a new
+                    // browser, without the pages of this one.
+                    return Err(err.context(format!(
+                        "the browser the runner launched closed while '{action}' ran (its \
+                         window was closed, or it stopped); the next command opens it again, \
+                         signed in as before but without the earlier pages"
+                    )));
+                }
                 if !retry_after_reconnect(action, lost) {
                     return Err(err.context(format!(
                         "the browser connection dropped while '{action}' ran; it was not \
@@ -242,24 +396,226 @@ impl BrowserController {
                     "browser_control: the CDP connection was lost ({err:#}); reconnecting \
                      and running '{action}' again"
                 );
-                run(&mut state, cdp_url, action, payload)
+                run(slot, &target, action, payload)
                     .await
                     .context("after reconnecting to the browser")
             }
         }
     }
+
+    /// The slot of `profile`'s browser, made ready for a command: a browser
+    /// that ended on its own is reported once to the command that would
+    /// otherwise run on a blank tab (`navigate` and `list_tabs` start again),
+    /// and a new person's browser makes room past [`BROWSERS_KEPT`].
+    async fn launched_slot(
+        &self,
+        state: &mut State,
+        action: &str,
+        profile: String,
+    ) -> Result<usize> {
+        let at = match state.slots.iter().position(|slot| slot.profile == profile) {
+            Some(at) => at,
+            None => {
+                if state.slots.len() >= BROWSERS_KEPT {
+                    let freed = slot_to_free(
+                        state
+                            .slots
+                            .iter()
+                            .map(|slot| (slot.session.is_some(), slot.last_used)),
+                    )
+                    .expect("the slots are full");
+                    let mut evicted = state.slots.remove(freed);
+                    if evicted.session.is_some() {
+                        tracing::info!(
+                            "browser_control: closing the browser used least recently to make \
+                             room for another person's"
+                        );
+                        end_session(&mut evicted).await;
+                        state.note_ended(&evicted.profile, MADE_ROOM);
+                    }
+                }
+                state.slots.push(Slot::new(profile.clone()));
+                state.slots.len() - 1
+            }
+        };
+        let slot = &mut state.slots[at];
+        let mut ended = None;
+        if slot.session.as_mut().is_some_and(Session::ended) {
+            slot.session = None;
+            slot.tab = None;
+            ended = Some(WINDOW_CLOSED);
+        } else if let Some(session) = slot.session.as_ref() {
+            // On macOS the browser keeps running once its last window is
+            // closed: no tab left is the person closing it.
+            let tabs =
+                tokio::time::timeout(TAB_CHECK_TIMEOUT, launched_tabs(&session.browser)).await;
+            if matches!(tabs, Ok(Ok(tabs)) if tabs.is_empty()) {
+                end_session(slot).await;
+                ended = Some(WINDOW_CLOSED);
+            }
+        }
+        if let Some(reason) = ended {
+            state.note_ended(&profile, reason);
+        }
+        self.watch_idle(state);
+        if let Some(reason) = state.take_ended(&profile) {
+            if !matches!(action, "navigate" | "list_tabs") {
+                return Err(anyhow!(
+                    "the browser the runner launched was closed ({reason}): its pages are \
+                     gone, its sign-ins are kept. Navigate to a page to open it again."
+                ));
+            }
+        }
+        Ok(at)
+    }
+
+    /// Start the task that ends a launched browser left unused for
+    /// [`IDLE_CLOSE`]. It holds the state weakly: it ends with the controller,
+    /// whose drop ends the browser.
+    fn watch_idle(&self, state: &mut State) {
+        if state.watching_idle {
+            return;
+        }
+        state.watching_idle = true;
+        tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
+    }
+}
+
+/// The slot that makes room for another person's browser: one with no
+/// browser open, else the one used least recently.
+fn slot_to_free(slots: impl Iterator<Item = (bool, Instant)>) -> Option<usize> {
+    slots
+        .enumerate()
+        .min_by_key(|&(_, (open, last_used))| (open, last_used))
+        .map(|(at, _)| at)
+}
+
+/// The slot of the browser the person started (its only one).
+fn attached_slot(state: &mut State) -> usize {
+    if state.slots.is_empty() {
+        state.slots.push(Slot::new(ATTACHED.to_string()));
+    }
+    0
+}
+
+/// End each launched browser once nothing happened in it for [`IDLE_CLOSE`]:
+/// no command, no tab opened, closed or moved to another address, and (with
+/// a window) not the window in front.
+async fn close_when_idle(state: Weak<Mutex<State>>) {
+    loop {
+        tokio::time::sleep(IDLE_CHECK).await;
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        let mut state = state.lock().await;
+        let mut ended = Vec::new();
+        for slot in &mut state.slots {
+            // Only the runner's own browser is closed when unused: a browser
+            // the person started stays theirs.
+            if !slot.session.as_ref().is_some_and(|s| s.launched.is_some()) {
+                continue;
+            }
+            if slot.session.as_mut().is_some_and(Session::ended) {
+                slot.session = None;
+                slot.tab = None;
+                ended.push((slot.profile.clone(), WINDOW_CLOSED));
+                continue;
+            }
+            if let Some(session) = slot.session.as_ref() {
+                // One bound for the whole check: it runs under the state lock.
+                let moved =
+                    tokio::time::timeout(TAB_CHECK_TIMEOUT, person_moved(session, &mut slot.seen))
+                        .await;
+                if matches!(moved, Ok(true)) {
+                    slot.last_used = Instant::now();
+                }
+            }
+            if slot.last_used.elapsed() >= IDLE_CLOSE {
+                tracing::info!(
+                    "browser_control: closing a browser the runner launched, unused for {} min",
+                    IDLE_CLOSE.as_secs() / 60
+                );
+                end_session(slot).await;
+                ended.push((slot.profile.clone(), SAT_UNUSED));
+            }
+        }
+        for (profile, reason) in ended {
+            state.note_ended(&profile, reason);
+        }
+        let running = state
+            .slots
+            .iter()
+            .any(|slot| slot.session.as_ref().is_some_and(|s| s.launched.is_some()));
+        if !running {
+            state.watching_idle = false;
+            return;
+        }
+    }
+}
+
+/// Whether the person used the browser since the last check: a tab opened,
+/// closed or moved to another address (a title changing on its own is not a
+/// move), or, with a window, the window in front.
+async fn person_moved(session: &Session, seen: &mut Vec<(String, String)>) -> bool {
+    let mut moved = false;
+    if let Ok(tabs) = launched_tabs(&session.browser).await {
+        let now: Vec<(String, String)> = tabs.into_iter().map(|tab| (tab.id, tab.url)).collect();
+        if now != *seen {
+            *seen = now;
+            moved = true;
+        }
+    }
+    if cfg!(feature = "desktop") && !moved {
+        moved = window_in_front(&session.browser).await;
+    }
+    moved
+}
+
+/// Whether a tab of the browser has the focus: its window is in front.
+async fn window_in_front(browser: &Browser) -> bool {
+    const FOCUS_TIMEOUT: Duration = Duration::from_secs(2);
+    let Ok(pages) = browser.pages().await else {
+        return false;
+    };
+    for page in pages {
+        let focused =
+            tokio::time::timeout(FOCUS_TIMEOUT, page.evaluate("document.hasFocus()")).await;
+        if let Ok(Ok(focused)) = focused {
+            if focused.into_value::<bool>().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// End the session. A browser the runner launched is asked to close, then
+/// ended (its profile stays). A browser the person started is never closed:
+/// only the connection to it is dropped.
+async fn end_session(state: &mut Slot) {
+    state.tab = None;
+    state.seen.clear();
+    let Some(mut session) = state.session.take() else {
+        return;
+    };
+    let Some(launched) = session.launched.take() else {
+        return;
+    };
+    let _ = tokio::time::timeout(CLOSE_REQUEST_TIMEOUT, session.browser.close()).await;
+    drop(session);
+    launched.end().await;
 }
 
 async fn run(
-    state: &mut State,
-    cdp_url: &str,
+    state: &mut Slot,
+    target: &Target<'_>,
     action: &str,
     payload: &Value,
 ) -> Result<CommandOutcome> {
     if action == "select_tab" {
-        return select_tab(state, cdp_url, payload).await;
+        return select_tab(state, target, payload).await;
     }
-    let session = attach(state, cdp_url).await?;
+    let session = attach(state, target).await?;
 
     match action {
         "navigate" => {
@@ -643,16 +999,17 @@ async fn frame_content(page: &Page, frame: &str) -> Result<String> {
 ///
 /// Reconnects when there is no session or its CDP handler ended (the
 /// connection closed), and re-attaches when the driven tab was closed: to the
-/// same tab while it is open, else to the browser's active tab.
-async fn attach<'a>(state: &'a mut State, cdp_url: &str) -> Result<&'a mut Session> {
-    if state
-        .session
-        .as_ref()
-        .is_some_and(|session| session.handler.0.is_finished())
-    {
+/// same tab while it is open, else to the browser's active tab. A runner that
+/// launches its own browser launches one when none runs.
+async fn attach<'a>(state: &'a mut Slot, target: &Target<'_>) -> Result<&'a mut Session> {
+    if state.session.as_mut().is_some_and(Session::ended) {
         tracing::warn!("browser_control: the CDP connection had ended; reconnecting");
         state.session = None;
     }
+    let cdp_url = match target {
+        Target::Managed(profiles) => return attach_launched(state, profiles).await,
+        Target::Attach(cdp_url) => cdp_url,
+    };
     let tabs = open_tabs(cdp_url).await?;
     let wanted = choose_tab(&tabs, state.tab.as_deref()).map(|tab| tab.id.clone());
     let session = match state.session.take() {
@@ -668,12 +1025,164 @@ async fn attach<'a>(state: &'a mut State, cdp_url: &str) -> Result<&'a mut Sessi
     Ok(state.session.insert(session))
 }
 
+/// [`attach`] for a browser the runner launches. The session stays in the
+/// state while the tab is chosen, so a tab that fails to attach never ends the
+/// browser.
+async fn attach_launched<'a>(state: &'a mut Slot, profiles: &Profiles) -> Result<&'a mut Session> {
+    let Slot {
+        session: slot,
+        tab,
+        profile,
+        ..
+    } = state;
+    if slot.is_none() {
+        *tab = None;
+        *slot = Some(Session::launch(profiles, profile).await?);
+    }
+    let session = slot.as_mut().expect("a session was just launched");
+    let mut tabs = launched_tabs(&session.browser).await?;
+    if !tabs
+        .iter()
+        .any(|open| Some(open.id.as_str()) == tab.as_deref())
+    {
+        // The driven tab is gone: take the one in front.
+        order_by_activity(&session.browser, &mut tabs).await;
+    }
+    let wanted = choose_tab(&tabs, tab.as_deref()).map(|tab| tab.id.clone());
+    if wanted.as_deref() != Some(session.page.target_id().as_ref()) {
+        session.page = page_for(&session.browser, wanted.as_deref()).await?;
+    }
+    *tab = Some(session.page.target_id().as_ref().to_string());
+    Ok(session)
+}
+
 impl Session {
     async fn connect(cdp_url: &str, tab: Option<&str>) -> Result<Self> {
-        let (browser, mut handler) = Browser::connect(cdp_url)
+        let (browser, handler) = Browser::connect(cdp_url)
             .await
             .map_err(|e| unreachable_error(cdp_url, &e.to_string()))?;
-        let handler = HandlerTask(tokio::spawn(async move {
+        let handler = HandlerTask::spawn(handler);
+        // The handler's target discovery reports the tabs already open; never
+        // `fetch_targets`, whose answer re-creates every target and attaches it
+        // again, leaving a tab with several sessions that its events split over.
+        let page = page_for(&browser, tab).await?;
+        Ok(Self {
+            browser,
+            page,
+            handler,
+            launched: None,
+        })
+    }
+
+    /// Launch the runner's own browser and drive its first tab. A browser that
+    /// does not answer within [`LAUNCH_TIMEOUT`] is ended.
+    async fn launch(profiles: &Profiles, profile: &str) -> Result<Self> {
+        let (browser, handler, launched) = managed_browser::launch(profiles, profile).await?;
+        let handler = HandlerTask::spawn(handler);
+        let mut launched = Some(launched);
+        let answered = tokio::time::timeout(LAUNCH_TIMEOUT, browser.version()).await;
+        if !matches!(answered, Ok(Ok(_))) {
+            let detail = match answered {
+                Ok(Err(err)) => err.to_string(),
+                _ => format!("no answer within {} s", LAUNCH_TIMEOUT.as_secs()),
+            };
+            let exited = launched.as_mut().is_some_and(Launched::exited);
+            let name = launched
+                .as_ref()
+                .map_or("CHROME", |launched| launched.browser);
+            let advice = policy_block_of(name)
+                .or_else(|| exited.then(sandbox_hint).flatten())
+                .unwrap_or_default();
+            return Err(anyhow!(
+                "the browser the runner launched ({name}) {} ({detail}). {advice}",
+                if exited {
+                    "exited at once"
+                } else {
+                    "did not answer"
+                }
+            ));
+        }
+        if !profiles.restores_last_session(profile) {
+            if let Err(err) = restore_last_session(&browser).await {
+                tracing::warn!(
+                    "browser_control: could not set the browser to continue where it left off \
+                     ({err:#}): closing its window will drop the session cookies"
+                );
+            }
+        }
+        let tabs = launched_tabs(&browser).await?;
+        let page = page_for(&browser, tabs.first().map(|tab| tab.id.as_str())).await?;
+        Ok(Self {
+            browser,
+            page,
+            handler,
+            launched,
+        })
+    }
+
+    /// Whether the connection ended, or the launched browser exited.
+    fn ended(&mut self) -> bool {
+        self.handler.0.is_finished() || self.launched.as_mut().is_some_and(Launched::exited)
+    }
+}
+
+/// How long the browser's settings page may take to set
+/// [`restore_last_session`].
+const SETTING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Set the browser's own "continue where you left off" (`session.restore_on_startup`
+/// 1). Without it, on Windows and Linux the browser deletes the session
+/// cookies when a profile's last window closes: `--restore-last-session` only
+/// holds while it starts. The setting is signed by the browser, so it is set
+/// through its settings page, in a background tab closed right after.
+async fn restore_last_session(browser: &Browser) -> Result<()> {
+    let params = CreateTargetParams::builder()
+        .url("about:blank")
+        .background(true)
+        .build()
+        .map_err(|e| anyhow!("building the settings tab: {e}"))?;
+    // One bound for all of it: it runs under the state lock, while launching.
+    let deadline = Instant::now() + SETTING_TIMEOUT;
+    let page = tokio::time::timeout_at(deadline, browser.new_page(params))
+        .await
+        .map_err(|_| anyhow!("its settings tab did not open"))?
+        .context("opening a tab for the browser's settings")?;
+    let set = tokio::time::timeout_at(deadline, async {
+        // Navigated without waiting for its load: Edge redirects it to
+        // edge://settings, a load the client would wait for in vain.
+        page.execute(NavigateParams::new("chrome://settings/onStartup"))
+            .await
+            .context("opening the browser's settings")?;
+        // Tried again until the page has loaded its settings API.
+        loop {
+            match evaluate_value(&page, RESTORE_LAST_SESSION, TAB_CHECK_TIMEOUT).await {
+                Ok((Some(Value::Bool(true)), _)) => return Ok(()),
+                Ok((Some(Value::Bool(false)), _)) => {
+                    bail!("the browser refused it (a policy may set it)")
+                }
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Err(anyhow!("its settings page did not answer")));
+    let _ = tokio::time::timeout(TAB_CHECK_TIMEOUT, page.close()).await;
+    set
+}
+
+/// Sets "continue where you left off" in the settings page; answers whether
+/// it holds.
+const RESTORE_LAST_SESSION: &str = r#"(async () => {
+  if (typeof chrome !== 'object' || !chrome.settingsPrivate) return null;
+  const name = 'session.restore_on_startup';
+  if ((await chrome.settingsPrivate.getPref(name)).value === 1) return true;
+  await chrome.settingsPrivate.setPref(name, 1, '');
+  return (await chrome.settingsPrivate.getPref(name)).value === 1;
+})()"#;
+
+impl HandlerTask {
+    fn spawn(mut handler: chromiumoxide::Handler) -> Self {
+        Self(tokio::spawn(async move {
             // A message the protocol crate cannot parse is skipped: ending the
             // handler on it dropped the command channel, and every later
             // command failed with "send failed because receiver is gone".
@@ -688,16 +1197,85 @@ impl Session {
                     Err(err) => tracing::debug!("browser_control: CDP message skipped: {err}"),
                 }
             }
-        }));
-        // The handler's target discovery reports the tabs already open; never
-        // `fetch_targets`, whose answer re-creates every target and attaches it
-        // again, leaving a tab with several sessions that its events split over.
-        let page = page_for(&browser, tab).await?;
-        Ok(Self {
-            browser,
-            page,
-            handler,
+        }))
+    }
+}
+
+/// The open page tabs of a browser the runner launched, read over CDP: it has
+/// no DevTools HTTP endpoint.
+async fn launched_tabs(browser: &Browser) -> Result<Vec<Tab>> {
+    let targets = browser
+        .execute(GetTargetsParams::default())
+        .await
+        .context("listing the browser's tabs")?;
+    Ok(target_tabs(&targets.result.target_infos))
+}
+
+/// The page tabs among CDP targets, in the order the browser gives them.
+fn target_tabs(targets: &[TargetInfo]) -> Vec<Tab> {
+    targets
+        .iter()
+        .filter(|target| is_tab(&target.r#type, &target.url))
+        .map(|target| Tab {
+            id: target.target_id.as_ref().to_string(),
+            title: target.title.clone(),
+            url: target.url.clone(),
         })
+        .collect()
+}
+
+/// A page target is a tab; a DevTools window is not.
+fn is_tab(kind: &str, url: &str) -> bool {
+    kind == "page" && !url.starts_with("devtools://")
+}
+
+/// The open tabs of the browser being driven, the one the person uses first:
+/// the HTTP endpoint of a browser the person started lists them most recently
+/// active first; for a launched one, read over CDP (unordered), the tabs in
+/// front of their window come first ([`order_by_activity`]).
+async fn tabs_of(state: &mut Slot, target: &Target<'_>) -> Result<Vec<Tab>> {
+    match target {
+        Target::Attach(cdp_url) => open_tabs(cdp_url).await,
+        Target::Managed(_) => {
+            let session = attach(state, target).await?;
+            let mut tabs = launched_tabs(&session.browser).await?;
+            order_by_activity(&session.browser, &mut tabs).await;
+            Ok(tabs)
+        }
+    }
+}
+
+/// Put first the tabs in front of their window (`document.visibilityState`
+/// is `visible`), the most recent target first among them: a sign-in window
+/// opened over the first one wins. Best-effort: a tab that does not answer
+/// within a moment counts as hidden.
+async fn order_by_activity(browser: &Browser, tabs: &mut [Tab]) {
+    const VISIBILITY_TIMEOUT: Duration = Duration::from_secs(2);
+    let Ok(pages) = browser.pages().await else {
+        return;
+    };
+    let mut visible = Vec::new();
+    for page in pages {
+        let state = tokio::time::timeout(
+            VISIBILITY_TIMEOUT,
+            page.evaluate("document.visibilityState"),
+        )
+        .await;
+        if let Ok(Ok(state)) = state {
+            if state.into_value::<String>().ok().as_deref() == Some("visible") {
+                visible.push(page.target_id().as_ref().to_string());
+            }
+        }
+    }
+    let rank = |tab: &Tab, index: usize| {
+        let shown = visible.contains(&tab.id);
+        // Visible first, then the later targets (opened more recently) first.
+        (!shown, std::cmp::Reverse(index))
+    };
+    let mut ranked: Vec<(usize, Tab)> = tabs.iter().cloned().enumerate().collect();
+    ranked.sort_by_key(|(index, tab)| rank(tab, *index));
+    for (slot, (_, tab)) in tabs.iter_mut().zip(ranked) {
+        *slot = tab;
     }
 }
 
@@ -736,12 +1314,12 @@ async fn page_for(browser: &Browser, tab: Option<&str>) -> Result<Page> {
     }
 }
 
-async fn list_tabs(cdp_url: &str, driven: Option<&str>) -> Result<CommandOutcome> {
-    let tabs = open_tabs(cdp_url).await?;
+async fn list_tabs(state: &mut Slot, target: &Target<'_>) -> Result<CommandOutcome> {
+    let tabs = tabs_of(state, target).await?;
     Ok(CommandOutcome::completed(json!({
         "action": "list_tabs",
         "count": tabs.len(),
-        "tabs": tabs_json(&tabs, driven),
+        "tabs": tabs_json(&tabs, state.tab.as_deref()),
     })))
 }
 
@@ -762,8 +1340,12 @@ fn tabs_json(tabs: &[Tab], driven: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
-async fn select_tab(state: &mut State, cdp_url: &str, payload: &Value) -> Result<CommandOutcome> {
-    let tabs = open_tabs(cdp_url).await?;
+async fn select_tab(
+    state: &mut Slot,
+    target: &Target<'_>,
+    payload: &Value,
+) -> Result<CommandOutcome> {
+    let tabs = tabs_of(state, target).await?;
     let requested = payload
         .get("tab_id")
         .and_then(|v| v.as_str())
@@ -779,7 +1361,7 @@ async fn select_tab(state: &mut State, cdp_url: &str, payload: &Value) -> Result
     }
     .clone();
     state.tab = Some(tab.id.clone());
-    let session = attach(state, cdp_url).await?;
+    let session = attach(state, target).await?;
     session
         .page
         .bring_to_front()
@@ -824,14 +1406,11 @@ fn page_tabs(list: &Value) -> Vec<Tab> {
         .into_iter()
         .flatten()
         .filter_map(|target| {
-            if target.get("type")?.as_str()? != "page" {
-                return None;
-            }
             let url = target
                 .get("url")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if url.starts_with("devtools://") {
+            if !is_tab(target.get("type")?.as_str()?, url) {
                 return None;
             }
             Some(Tab {
@@ -906,31 +1485,36 @@ fn unreachable_error(cdp_url: &str, detail: &str) -> anyhow::Error {
 }
 
 /// The browsers whose remote debugging an enterprise policy can turn off: the
-/// name, the policy registry key (Windows) and the managed policy folder (Linux).
-const POLICY_BROWSERS: &[(&str, &str, &str)] = &[
+/// short name the host facts give it, its name, the policy registry key
+/// (Windows) and the managed policy folder (Linux).
+const POLICY_BROWSERS: &[(&str, &str, &str, &str)] = &[
     (
+        "edge",
         "Microsoft Edge",
         r"SOFTWARE\Policies\Microsoft\Edge",
         "/etc/opt/edge/policies/managed",
     ),
     (
+        "chrome",
         "Google Chrome",
         r"SOFTWARE\Policies\Google\Chrome",
         "/etc/opt/chrome/policies/managed",
     ),
     (
+        "chromium",
         "Chromium",
         r"SOFTWARE\Policies\Chromium",
         "/etc/chromium/policies/managed",
     ),
 ];
 
-/// One line naming a browser whose `RemoteDebuggingAllowed` policy is off, if any.
+/// One line naming a browser whose `RemoteDebuggingAllowed` policy is off, if
+/// any: for a browser the person started, whichever it may be.
 ///
 /// Such a browser starts with `--remote-debugging-port` and exits at once, so
 /// "could not reach the endpoint" alone sends the user after the wrong cause.
 fn browser_policy_block() -> Option<String> {
-    POLICY_BROWSERS.iter().find_map(|(name, key, folder)| {
+    POLICY_BROWSERS.iter().find_map(|(_, name, key, folder)| {
         policy_source(key, folder).map(|source| {
             format!(
                 "{name} blocks remote debugging by policy (RemoteDebuggingAllowed is off in \
@@ -938,6 +1522,29 @@ fn browser_policy_block() -> Option<String> {
                  another browser, or ask the administrator to allow it."
             )
         })
+    })
+}
+
+/// Why the browser `short` (a host facts name: `chrome`, `edge`, `chromium`)
+/// cannot be driven, when a policy turns its remote debugging off.
+pub(crate) fn policy_block_of(short: &str) -> Option<String> {
+    let (_, name, key, folder) = POLICY_BROWSERS.iter().find(|(known, ..)| *known == short)?;
+    policy_source(key, folder).map(|source| {
+        format!(
+            "{name} blocks remote debugging by policy (RemoteDebuggingAllowed is off in {source})"
+        )
+    })
+}
+
+/// A browser that exits at once on Linux, not run as root, is most often one
+/// whose sandbox the machine cannot give (a container without user
+/// namespaces).
+fn sandbox_hint() -> Option<String> {
+    cfg!(target_os = "linux").then(|| {
+        "On Linux this is most often a browser sandbox the machine cannot give (a container \
+         without user namespaces): allow unprivileged user namespaces, or run the runner as \
+         root."
+            .to_string()
     })
 }
 
@@ -1152,10 +1759,13 @@ mod tests {
         let Ok(cdp_url) = std::env::var("XTM_RUNNER_E2E_CDP_URL") else {
             return;
         };
-        let controller = BrowserController::new();
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-tests"),
+            attach_url: Some(cdp_url.clone()),
+        });
         let navigate =
             json!({"action": "navigate", "url": "data:text/html,<title>first</title>one"});
-        completed(&controller.execute(&cdp_url, &navigate).await);
+        completed(&controller.execute(&navigate).await);
 
         // A tab opened by hand (PUT /json/new is what the browser's own "new
         // tab" does over DevTools).
@@ -1171,9 +1781,7 @@ mod tests {
             .error_for_status()
             .unwrap();
 
-        let shot = controller
-            .execute(&cdp_url, &json!({"action": "screenshot"}))
-            .await;
+        let shot = controller.execute(&json!({"action": "screenshot"})).await;
         assert_eq!(completed(&shot)["title"], "first");
         assert!(shot
             .file
@@ -1184,38 +1792,27 @@ mod tests {
         // the next screenshot reconnects to the same tab.
         {
             let state = controller.inner.lock().await;
-            let session = state.session.as_ref().unwrap();
+            let session = state.slots[0].session.as_ref().unwrap();
             session.handler.0.abort();
             while !session.handler.0.is_finished() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-        let shot = controller
-            .execute(&cdp_url, &json!({"action": "screenshot"}))
-            .await;
+        let shot = controller.execute(&json!({"action": "screenshot"})).await;
         assert_eq!(completed(&shot)["title"], "first");
 
-        let tabs = controller
-            .execute(&cdp_url, &json!({"action": "list_tabs"}))
-            .await;
+        let tabs = controller.execute(&json!({"action": "list_tabs"})).await;
         let listed = completed(&tabs)["tabs"].as_array().unwrap().clone();
         assert!(listed.len() >= 2, "{listed:?}");
         let other = listed.iter().find(|tab| tab["driven"] == false).unwrap();
         let select = json!({"action": "select_tab", "tab_id": other["tab_id"]});
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &select).await)["tab_id"],
+            completed(&controller.execute(&select).await)["tab_id"],
             other["tab_id"]
         );
-        completed(
-            &controller
-                .execute(&cdp_url, &json!({"action": "screenshot"}))
-                .await,
-        );
+        completed(&controller.execute(&json!({"action": "screenshot"})).await);
         let refused = controller
-            .execute(
-                &cdp_url,
-                &json!({"action": "select_tab", "tab_id": "no-such-tab"}),
-            )
+            .execute(&json!({"action": "select_tab", "tab_id": "no-such-tab"}))
             .await;
         assert!(refused
             .error
@@ -1233,7 +1830,10 @@ mod tests {
         let Ok(cdp_url) = std::env::var("XTM_RUNNER_E2E_CDP_URL") else {
             return;
         };
-        let controller = BrowserController::new();
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-tests"),
+            attach_url: Some(cdp_url.clone()),
+        });
         // `&quot;` keeps the handler's quotes inside the srcdoc attribute.
         let inner = "<button id=go onclick=&quot;parent.document.title='clicked'&quot;>Go</button>\
                      <input id=name>";
@@ -1243,49 +1843,49 @@ mod tests {
         );
         completed(
             &controller
-                .execute(&cdp_url, &json!({"action": "navigate", "url": page}))
+                .execute(&json!({"action": "navigate", "url": page}))
                 .await,
         );
         let title = json!({"action": "evaluate", "expression": "document.title"});
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &title).await)["result"],
+            completed(&controller.execute(&title).await)["result"],
             "outer"
         );
 
         // Not in the top document: found by walking the iframes.
         let click = controller
-            .execute(&cdp_url, &json!({"action": "click", "selector": "#go"}))
+            .execute(&json!({"action": "click", "selector": "#go"}))
             .await;
         assert_eq!(completed(&click)["frame"], "iframe#blade");
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &title).await)["result"],
+            completed(&controller.execute(&title).await)["result"],
             "clicked"
         );
 
         // No prior focus on the field: the focus is on the body.
         let blur = json!({"action": "evaluate", "expression": "document.activeElement.blur()"});
-        completed(&controller.execute(&cdp_url, &blur).await);
+        completed(&controller.execute(&blur).await);
         let typed = json!({
             "action": "type", "selector": "#name", "text": "Contoso", "frame": "#blade",
         });
-        let typed = controller.execute(&cdp_url, &typed).await;
+        let typed = controller.execute(&typed).await;
         assert_eq!(completed(&typed)["value_length"], 7);
         let value = json!({
             "action": "evaluate",
             "expression": "document.querySelector('#blade').contentDocument.querySelector('#name').value",
         });
         assert_eq!(
-            completed(&controller.execute(&cdp_url, &value).await)["result"],
+            completed(&controller.execute(&value).await)["result"],
             "Contoso"
         );
 
         let content = json!({"action": "get_content", "frame": "#blade"});
-        let content = controller.execute(&cdp_url, &content).await;
+        let content = controller.execute(&content).await;
         let html = completed(&content)["content"].as_str().unwrap();
         assert!(html.contains("id=\"go\""), "{html}");
 
         let missing = json!({"action": "click", "selector": "#nowhere"});
-        let error = controller.execute(&cdp_url, &missing).await.error.unwrap();
+        let error = controller.execute(&missing).await.error.unwrap();
         assert!(error.contains("no element matches '#nowhere'"), "{error}");
         assert!(error.contains("same-origin iframes"), "{error}");
     }
@@ -1406,8 +2006,10 @@ mod tests {
         ));
     }
 
+    /// The advice speaks to the person who chose to attach, or names the
+    /// policy: it never hands the agent flags to start a browser with.
     #[test]
-    fn an_unreachable_endpoint_says_how_to_start_the_browser_or_names_the_policy() {
+    fn an_unreachable_endpoint_points_at_the_setting_or_names_the_policy() {
         let message = format!(
             "{}",
             unreachable_error("http://127.0.0.1:9222", "connection refused")
@@ -1416,10 +2018,390 @@ mod tests {
             "could not reach the browser's DevTools endpoint at http://127.0.0.1:9222 (connection refused). "
         ));
         assert!(
-            message.contains("--user-data-dir")
+            message.contains("Use a browser I started")
                 || message.contains("blocks remote debugging by policy"),
             "{message}"
         );
+        assert!(!message.contains("--remote-debugging"), "{message}");
+        assert!(!message.contains("--user-data-dir"), "{message}");
         assert!(!message.contains('\n'));
+    }
+
+    #[tokio::test]
+    async fn a_command_after_the_browser_closed_on_its_own_says_so_once() {
+        let root = std::env::temp_dir().join("xtm-runner-ended-notice");
+        let _ = std::fs::remove_dir_all(&root);
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: root.clone(),
+            attach_url: None,
+        });
+        controller
+            .inner
+            .lock()
+            .await
+            .note_ended("a11ce", SAT_UNUSED);
+        let screenshot = json!({"action": "screenshot", "profile": "a11ce"});
+        let error = controller.execute(&screenshot).await.error.unwrap();
+        assert!(error.contains("sat unused for 10 minutes"), "{error}");
+        assert!(error.contains("sign-ins are kept"), "{error}");
+        assert!(controller.inner.lock().await.ended.is_empty(), "said once");
+        // Nothing was launched to answer it.
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn the_profile_is_the_platforms_hex_key_or_the_default() {
+        assert_eq!(profile_of(&json!({})).unwrap(), "default");
+        assert_eq!(profile_of(&json!({"profile": null})).unwrap(), "default");
+        let key = "0123456789abcdef0123456789abcdef";
+        assert_eq!(profile_of(&json!({ "profile": key })).unwrap(), key);
+        // Never a path: the key names a folder under the profiles.
+        for bad in [
+            json!("../escape"),
+            json!("A11CE"),
+            json!(""),
+            json!("a".repeat(65)),
+            json!(42),
+            json!("/abs"),
+        ] {
+            assert!(profile_of(&json!({ "profile": bad })).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_latest_ended_profiles_are_remembered_one_dropped_at_a_time() {
+        let mut state = State::default();
+        for n in 0..ENDED_KEPT {
+            state.note_ended(&format!("{n:x}"), SAT_UNUSED);
+        }
+        // Noted again: still one entry, now the newest.
+        state.note_ended("0", WINDOW_CLOSED);
+        assert_eq!(state.ended.len(), ENDED_KEPT);
+        state.note_ended("ff", SAT_UNUSED);
+        assert_eq!(state.ended.len(), ENDED_KEPT);
+        // Only the oldest went ("1"); everyone else is still to be told.
+        assert_eq!(state.take_ended("1"), None);
+        assert_eq!(state.take_ended("2"), Some(SAT_UNUSED));
+        assert_eq!(state.take_ended("0"), Some(WINDOW_CLOSED));
+        assert_eq!(state.take_ended("0"), None, "told once");
+        assert_eq!(state.take_ended("ff"), Some(SAT_UNUSED));
+    }
+
+    /// Each person gets a browser slot of their own, at most
+    /// [`BROWSERS_KEPT`]: a new person takes the place of the one used least
+    /// recently, never of the others.
+    #[tokio::test]
+    async fn each_person_gets_a_slot_and_the_least_recent_makes_room() {
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-slots"),
+            attach_url: None,
+        });
+        let mut state = controller.inner.lock().await;
+        for profile in ["a", "b", "c"] {
+            controller
+                .launched_slot(&mut state, "navigate", profile.into())
+                .await
+                .unwrap();
+        }
+        // The same person keeps their slot.
+        let b = controller
+            .launched_slot(&mut state, "navigate", "b".into())
+            .await
+            .unwrap();
+        assert_eq!(state.slots[b].profile, "b");
+        assert_eq!(state.slots.len(), 3);
+        // "a" was used least recently: a fourth person takes its place.
+        state.slots[b].last_used = Instant::now();
+        let c = state.slots.iter().position(|s| s.profile == "c").unwrap();
+        state.slots[c].last_used = Instant::now();
+        controller
+            .launched_slot(&mut state, "navigate", "d".into())
+            .await
+            .unwrap();
+        let mut kept: Vec<_> = state.slots.iter().map(|s| s.profile.as_str()).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, ["b", "c", "d"]);
+        // A slot with no browser open makes room without a notice.
+        assert!(state.ended.is_empty());
+    }
+
+    /// A slot whose browser already ended makes room before a running
+    /// browser, even one used less recently.
+    #[test]
+    fn a_slot_with_no_browser_makes_room_first() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        // A running (least recent), B ended, C running.
+        let slots = [(true, at(0)), (false, at(1)), (true, at(2))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        // Every browser running: the least recent.
+        let slots = [(true, at(1)), (true, at(0)), (true, at(2))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        // None running: the least recent.
+        let slots = [(false, at(2)), (false, at(1))];
+        assert_eq!(slot_to_free(slots.into_iter()), Some(1));
+        assert_eq!(slot_to_free(std::iter::empty()), None);
+    }
+
+    /// The runner drives the browser it is set to, for every command: the
+    /// person's when set to attach, else its own.
+    #[test]
+    fn the_commands_drive_the_browser_the_runner_is_set_to() {
+        let drives = |attach_url: Option<&str>| {
+            let controller = BrowserController::new(BrowserTarget {
+                profiles_dir: std::env::temp_dir().join("xtm-runner-target-tests"),
+                attach_url: attach_url.map(str::to_string),
+            });
+            match controller.target() {
+                Target::Managed(_) => "own",
+                Target::Attach(_) => "attach",
+            }
+        };
+        assert_eq!(drives(Some("http://127.0.0.1:9222")), "attach");
+        assert_eq!(drives(None), "own");
+    }
+
+    #[tokio::test]
+    async fn a_command_for_a_browser_the_person_started_reports_no_closed_launch() {
+        // The "browser was closed" notice and the idle watch belong to the
+        // runner's own browser only.
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-notice"),
+            attach_url: Some("http://127.0.0.1:1".into()),
+        });
+        controller
+            .inner
+            .lock()
+            .await
+            .note_ended("default", SAT_UNUSED);
+        let error = controller
+            .execute(&json!({"action": "screenshot"}))
+            .await
+            .error
+            .unwrap();
+        assert!(!error.contains("sat unused"), "{error}");
+        assert!(
+            !controller.inner.lock().await.watching_idle,
+            "no idle watch for the person's browser"
+        );
+    }
+
+    #[test]
+    fn the_tabs_of_a_launched_browser_are_its_page_targets() {
+        let target = |id: &str, kind: &str, url: &str| {
+            TargetInfo::builder()
+                .target_id(TargetId::from(id.to_string()))
+                .r#type(kind)
+                .title(format!("title {id}"))
+                .url(url)
+                .attached(false)
+                .can_access_opener(false)
+                .build()
+                .unwrap()
+        };
+        let tabs = target_tabs(&[
+            target("A", "page", "https://app.example/"),
+            target("W", "service_worker", "https://app.example/sw.js"),
+            target("D", "page", "devtools://devtools/bundled/inspector.html"),
+            target("B", "page", "about:blank"),
+        ]);
+        assert_eq!(
+            tabs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert_eq!(tabs[0].title, "title A");
+    }
+
+    /// Against a real Chrome or Edge on this machine (`--ignored`): the runner
+    /// launches its own browser over the pipe (no DevTools port), drives it,
+    /// keeps each person's sign-ins on a profile of their own, and launches it
+    /// again on the same profile once closed.
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge installed"]
+    async fn the_runner_launches_its_own_browser_over_the_pipe_and_keeps_its_profile() {
+        use chromiumoxide::cdp::browser_protocol::network::{
+            GetCookiesParams, SetCookieParams, TimeSinceEpoch,
+        };
+        const SIGNED_IN: &str = "https://sign-in.example/";
+        const ALICE: &str = "a11ce";
+        const BOB: &str = "b0b";
+        let root = std::env::temp_dir().join("xtm-runner-e2e-profiles");
+        let _ = std::fs::remove_dir_all(&root);
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: root.clone(),
+            attach_url: None,
+        });
+        let of = |profile: &str, mut payload: Value| {
+            payload["profile"] = json!(profile);
+            payload
+        };
+        let navigate = |profile: &str| {
+            of(
+                profile,
+                json!({"action": "navigate", "url": "data:text/html,<title>own</title>own browser"}),
+            )
+        };
+        let title = |profile: &str| {
+            of(
+                profile,
+                json!({"action": "evaluate", "expression": "document.title"}),
+            )
+        };
+        let session = |state: &State, profile: &str| -> Page {
+            state
+                .slots
+                .iter()
+                .find(|slot| slot.profile == profile)
+                .and_then(|slot| slot.session.as_ref())
+                .expect("a browser open for that profile")
+                .page
+                .clone()
+        };
+        let cookies = |page: Page| async move {
+            let mut names: Vec<String> = page
+                .execute(
+                    GetCookiesParams::builder()
+                        .urls(vec![SIGNED_IN.to_string()])
+                        .build(),
+                )
+                .await
+                .unwrap()
+                .result
+                .cookies
+                .into_iter()
+                .map(|cookie| cookie.name)
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        let sign_in = |page: Page, name: &'static str, kept: bool| async move {
+            let mut cookie = SetCookieParams::builder()
+                .name(name)
+                .value("signed-in")
+                .url(SIGNED_IN);
+            if kept {
+                let in_a_year = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs_f64()
+                    + 365.0 * 86_400.0;
+                cookie = cookie.expires(TimeSinceEpoch::new(in_a_year));
+            }
+            page.execute(cookie.build().unwrap()).await.unwrap();
+        };
+        let alice = || async { session(&*controller.inner.lock().await, ALICE) };
+
+        completed(&controller.execute(&navigate(ALICE)).await);
+        assert_eq!(
+            completed(&controller.execute(&title(ALICE)).await)["result"],
+            "own"
+        );
+        let listed = controller
+            .execute(&of(ALICE, json!({"action": "list_tabs"})))
+            .await;
+        assert!(completed(&listed)["count"].as_u64().unwrap() >= 1);
+        let alice_dir = root.join(ALICE);
+        assert!(alice_dir.join("Local State").exists() || alice_dir.join("Default").exists());
+        // A browser that opened a DevTools port writes it there; over the
+        // pipe it opens none.
+        assert!(!alice_dir.join("DevToolsActivePort").exists());
+
+        // A tab the person opens comes first, and select_tab takes it.
+        {
+            let state = controller.inner.lock().await;
+            let browser = &state.slots[0].session.as_ref().unwrap().browser;
+            let opened = browser
+                .new_page("data:text/html,<title>second</title>second")
+                .await
+                .unwrap();
+            opened.bring_to_front().await.unwrap();
+        }
+        let selected = controller
+            .execute(&of(ALICE, json!({"action": "select_tab"})))
+            .await;
+        assert_eq!(completed(&selected)["title"], "second");
+
+        // Alice signs in: a cookie with an expiry, and a session cookie (no
+        // expiry, as single sign-on often sets).
+        sign_in(alice().await, "persistent", true).await;
+        sign_in(alice().await, "session", false).await;
+        assert_eq!(cookies(alice().await).await, ["persistent", "session"]);
+
+        // Bob's agent gets a browser of his own, at the same time: Alice's
+        // sessions are not there, and her browser stays open.
+        completed(&controller.execute(&navigate(BOB)).await);
+        let bob = session(&*controller.inner.lock().await, BOB);
+        assert!(
+            cookies(bob).await.is_empty(),
+            "another person never drives what Alice signed in to"
+        );
+        let shot = controller
+            .execute(&of(ALICE, json!({"action": "screenshot"})))
+            .await;
+        assert_eq!(completed(&shot)["title"], "second", "Alice's browser kept");
+
+        // Alice closes its last tab (on macOS the browser outlives its last
+        // window): the next command is told, and the profile stays.
+        {
+            let state = controller.inner.lock().await;
+            let slot = state.slots.iter().find(|s| s.profile == ALICE).unwrap();
+            let browser = &slot.session.as_ref().unwrap().browser;
+            for tab in launched_tabs(browser).await.unwrap() {
+                let _ = browser
+                    .execute(
+                        chromiumoxide::cdp::browser_protocol::target::CloseTargetParams::new(
+                            TargetId::from(tab.id),
+                        ),
+                    )
+                    .await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let told = controller
+            .execute(&of(ALICE, json!({"action": "screenshot"})))
+            .await;
+        assert!(
+            told.error
+                .as_deref()
+                .is_some_and(|error| error.contains("window was closed")),
+            "{:?}",
+            told.error
+        );
+        assert!(alice_dir.exists(), "the profile is kept");
+        // The next page opens the browser again, on the same profile: still
+        // signed in, the session cookie included.
+        completed(&controller.execute(&navigate(ALICE)).await);
+        assert_eq!(
+            completed(&controller.execute(&title(ALICE)).await)["result"],
+            "own"
+        );
+        assert_eq!(
+            cookies(alice().await).await,
+            ["persistent", "session"],
+            "the sign-in outlives the browser"
+        );
+
+        // A sign-in made just before the runner stops is kept: the browser
+        // is asked to end before it is killed.
+        sign_in(alice().await, "fresh", true).await;
+        drop(controller);
+        managed_browser::end_all_now();
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: root.clone(),
+            attach_url: None,
+        });
+        completed(&controller.execute(&navigate(ALICE)).await);
+        assert_eq!(
+            cookies(session(&*controller.inner.lock().await, ALICE)).await,
+            ["fresh", "persistent", "session"],
+            "a sign-in just before the runner stopped is kept"
+        );
+        drop(controller);
+        managed_browser::end_all_now();
+        // The browser's own "continue where you left off" is set, as the
+        // browser signs it: on Windows and Linux it keeps the session cookies
+        // when the person closes the window.
+        assert!(Profiles::new(root.clone()).restores_last_session(ALICE));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

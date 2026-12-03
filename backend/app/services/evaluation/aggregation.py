@@ -50,7 +50,7 @@ from __future__ import annotations
 import logging
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 
 from sqlalchemy import ColumnElement, and_, or_, select
@@ -158,6 +158,9 @@ class AggregatedMetric:
     value: float
     entry_count: int
     direction: str | None
+    # A pooled metric's summed numerator and denominator, the value's own counts: a
+    # page adds two metrics' counts up into one (STIX Bundle F1). ``None`` otherwise.
+    counts: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,15 @@ class EntryCoverage:
 
     def as_detail(self) -> dict[str, object]:
         return {"entries": self.entries, "counted": self.counted, "left_out": dict(self.left_out)}
+
+
+@dataclass(frozen=True)
+class LeftOutEntry:
+    """An entry :func:`entry_coverage` counts as left out for *reason*, whatever its
+    metrics say: a platform error whose delivered answer was scored for information only
+    has scored metrics that no headline reads."""
+
+    reason: str
 
 
 # --- Stage 1: reduce across data entries -----------------------------------------------
@@ -260,8 +272,11 @@ async def aggregate_metrics_by_run(
     db: AsyncSession,
     run_ids: Sequence[uuid.UUID],
     penalty_factor: float = 0.5,
+    keys: Collection[str] | None = None,
 ) -> dict[uuid.UUID, dict[str, AggregatedMetric]]:
     """Stage 1 for **several** runs in one round trip.
+
+    *keys* reads those metrics only (every one when ``None``).
 
     Overall Performance is comparative, so every completed run is rescored on each run
     completion. A per-run fetch would cost O(R) queries per completion, serialized on one
@@ -304,6 +319,7 @@ async def aggregate_metrics_by_run(
                 EvaluationMetric.run_id.in_(run_ids),
                 EvaluationMetric.value.isnot(None),
                 result_counts_in_headlines(),
+                *([EvaluationMetric.key.in_(list(keys))] if keys is not None else []),
             )
         )
     ).all()
@@ -361,15 +377,43 @@ async def aggregate_run_metrics(
     return (await aggregate_metrics_by_run(db, [run_id], penalty_factor))[run_id]
 
 
+async def run_quality_figures(
+    db: AsyncSession,
+    run_ids: Sequence[uuid.UUID],
+    keys: Collection[str],
+) -> dict[uuid.UUID, dict[str, AggregatedMetric]]:
+    """Each run's own figure on the given quality metrics, for the Activity columns.
+
+    Stage 1 as the headline reads it (pooled, macro, or the entries' mean, over the
+    entries that count in headlines) but without the spread penalty: a column names a
+    metric, so it states what the run measured, not what it put into Overall Quality.
+    A key that is not a quality metric is left out; one the run has no value for yields
+    no entry.
+    """
+    quality_keys = sorted({key for key in keys if is_quality_key(key)})
+    if not quality_keys or not run_ids:
+        return {run_id: {} for run_id in run_ids}
+    return await aggregate_metrics_by_run(db, run_ids, penalty_factor=0.0, keys=quality_keys)
+
+
+def _pooled_counts(
+    entry_counts: list[tuple[float, float] | None] | None, entries: int
+) -> tuple[float, float] | None:
+    """The run's summed numerator and denominator, or ``None`` when an entry lacks its counts."""
+    pairs = [c for c in entry_counts or [] if c is not None]
+    if not pairs or len(pairs) != entries:
+        return None
+    return sum(n for n, _ in pairs), sum(d for _, d in pairs)
+
+
 def _pool(
     entry_counts: list[tuple[float, float] | None] | None, entries: int, *, quality: bool
 ) -> float | None:
     """The run's pooled ratio, or ``None`` when it cannot be stated."""
-    pairs = [c for c in entry_counts or [] if c is not None]
-    if not pairs or len(pairs) != entries:
+    totals = _pooled_counts(entry_counts, entries)
+    if totals is None:
         return None
-    numerator = sum(n for n, _ in pairs)
-    denominator = sum(d for _, d in pairs)
+    numerator, denominator = totals
     if denominator <= 0:
         # Every entry 0 of 0 (counts are never negative). A quality score's is an empty
         # answer, correct, so the run reads full; never a rate's: 0 errors of 0
@@ -453,6 +497,7 @@ def reduce_grouped_metrics(
             # higher-is-better. A wrong guess inverts the headline (the slowest, most
             # expensive run ranks first), which is worse than reporting nothing.
             continue
+        totals: tuple[float, float] | None = None
         if is_pooled_key(key) or is_macro_key(key):
             if is_macro_key(key):
                 entry_counts: list | None = class_counts.get(key) if class_counts else None
@@ -460,6 +505,7 @@ def reduce_grouped_metrics(
             else:
                 entry_counts = counts.get(key) if counts else None
                 pooled = _pool(entry_counts, len(values), quality=quality)
+                totals = _pooled_counts(entry_counts, len(values))
             if pooled is None:
                 # Not a warning: every run recorded without counts lands here. This
                 # tells the logs why the metric left the headline.
@@ -489,6 +535,7 @@ def reduce_grouped_metrics(
             value=value,
             entry_count=len(values),
             direction=direction,
+            counts=totals,
         )
     return aggregated
 
@@ -1005,17 +1052,21 @@ def entry_coverage(
     """How many entries the mean considers, how many it covers, and why the others are
     left out.
 
-    *entry_metric_results* holds each considered entry's ``metric_results``. An entry is
-    covered when every one of *keys* scored on it. One that is not counts under the reason
-    its first unscored metric gives, the reason stored with an ``unavailable`` or
-    ``skipped`` outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run
-    failed). ``None`` without *keys*: no headline to cover.
+    *entry_metric_results* holds each considered entry's ``metric_results``, or a
+    :class:`LeftOutEntry` for an entry left out whatever it scored. An entry is covered
+    when every one of *keys* scored on it. One that is not counts under the reason its
+    first unscored metric gives, the reason stored with an ``unavailable`` or ``skipped``
+    outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run failed).
+    ``None`` without *keys*: no headline to cover.
     """
     if not keys:
         return None
     counted = 0
     left_out: dict[str, int] = {}
     for results in entry_metric_results:
+        if isinstance(results, LeftOutEntry):
+            left_out[results.reason] = left_out.get(results.reason, 0) + 1
+            continue
         outcomes = results if isinstance(results, dict) else {}
         reason = next(
             (_left_out_reason(outcomes.get(key)) for key in keys if not _scored(outcomes.get(key))),

@@ -288,6 +288,8 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   runway: "Runway",
   vertex_ai: "Google Vertex AI",
   lmstudio: "LM Studio",
+  abliteration: "Abliteration",
+  meragpt: "MeraGPT",
 };
 
 /** Providers that serve one capability and never chat (the backend's `only_capability`). */
@@ -432,6 +434,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   openapi: "OpenAPI / Swagger",
   openrouter: "OpenRouter",
   abliteration: "Abliteration",
+  meragpt: "MeraGPT",
   ovhcloud: "OVHcloud",
   docusign: "DocuSign",
   google_a2a: "Google Agent Platform A2A",
@@ -914,6 +917,7 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   wordsmith: "/logos/wordsmith.svg",
   openrouter: "/logos/openrouter.svg",
   abliteration: "/logos/abliteration.svg",
+  meragpt: "/logos/meragpt.svg",
   ovhcloud: "/logos/ovhcloud.svg",
   docusign: "/logos/docusign.svg",
   nova: "/logos/nova.svg",
@@ -3143,6 +3147,11 @@ export const RUNNER_CAPABILITY_CONFIG: Record<
     description: "Drive a real, already-authenticated local browser via CDP.",
     icon: "Globe",
   },
+  training: {
+    label: "Fine-tuning",
+    description: "Install the XTM One trainer image and run fine-tuning jobs on this machine's GPUs (Docker).",
+    icon: "Cpu",
+  },
 };
 
 /** Ordered capability ids for rendering the permission editor consistently. */
@@ -3152,6 +3161,7 @@ export const RUNNER_CAPABILITY_ORDER = [
   "run_shell",
   "file_ops",
   "browser_control",
+  "training",
 ] as const;
 
 /** Display config for the two permission modes. */
@@ -3200,6 +3210,8 @@ export const RUNNER_COMMAND_KIND_LABELS: Record<string, string> = {
   write_file: "Write file",
   list_dir: "List directory",
   browser_control: "Browser control",
+  // Install the trainer, start or cancel a fine-tuning job (#3428).
+  training: "Training",
 };
 
 // --- Evaluation output families ---

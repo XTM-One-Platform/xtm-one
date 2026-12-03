@@ -95,6 +95,42 @@ def kept_marker_of(render_id: str) -> str:
     return f"{prefix_of(render_id)}{KEPT_FILE}"
 
 
+#: The narration takes a whole render placed, pinned beside it: ``<prefix>/<render id>/_takes.json``. Never a segment,
+#: gone with them (:func:`forget`, :func:`sweep`).
+TAKES_FILE = "_takes.json"
+
+
+def takes_marker_of(render_id: str) -> str:
+    return f"{prefix_of(render_id)}{TAKES_FILE}"
+
+
+async def pin_takes(render_id: str, revision: int, takes: dict[str, dict[str, Any]]) -> None:
+    """Pin the narration *takes* the first attempt of a whole render placed (``voice_recheck.takes_of``), for its
+    *revision*: an attempt on another worker places the same takes (:func:`pinned_takes`), so its narrations last as
+    long, its scene times do not move and its stored segments keep their digest (#3452). Best effort: a take not
+    pinned is placed as the voice cache answers then."""
+    from app.services.file_storage import file_storage
+
+    if not takes:
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="render-takes-") as scratch:
+            local = Path(scratch) / TAKES_FILE
+            local.write_text(json.dumps({"revision": int(revision), "takes": takes}, default=str), encoding="utf-8")
+            await file_storage.upload_path(str(local), takes_marker_of(render_id), "application/json")
+    except Exception as exc:
+        logger.info("Video render %s: its narration takes not pinned: %s", render_id, format_exception_message(exc))
+
+
+async def pinned_takes(render_id: str, revision: int) -> dict[str, dict[str, Any]] | None:
+    """``scene id -> take`` an earlier attempt of the render pinned for the same *revision* (:func:`pin_takes`);
+    ``None`` when none is pinned, it is unread or of another revision."""
+    pinned = await _read_json(takes_marker_of(render_id))
+    if not pinned or pinned.get("revision") != int(revision) or not isinstance(pinned.get("takes"), dict):
+        return None
+    return {str(sid): take for sid, take in pinned["takes"].items() if isinstance(take, dict) and take.get("take")}
+
+
 #: Where a failed render's row (``VideoRender.drawing``) records until when its frames are kept.
 FRAMES_KEPT_UNTIL = "frames_kept_until"
 
@@ -319,6 +355,138 @@ async def restore_check_place(render_id: str, path: Path) -> bool:
     finally:
         with contextlib.suppress(OSError):
             part.unlink()
+
+
+#: Where the silent video a whole render encoded is kept beside its segments: ``<prefix>/<render id>/_encoded/<file>``.
+#: Never a segment (:data:`_STORED_SEGMENT`), gone with them (:func:`forget`, :func:`sweep`).
+ENCODED_DIR = "_encoded"
+
+
+def encoded_of(render_id: str, name: str) -> str:
+    return f"{prefix_of(render_id)}{ENCODED_DIR}/{name}"
+
+
+#: Where the files the encoded video's insert audits name (evidence frames, crops, scenes drawn alone, scenes painted
+#: black and white) are kept beside it: ``<prefix>/<render id>/_encoded/files/<path relative to the working dir>``.
+ENCODED_FILES_DIR = "files"
+
+
+def _map_audit_paths(audits: dict[str, Any], move: Any) -> dict[str, Any]:
+    """*audits* (``compositor.segment_audits``) with each file path they name passed through *move*: the evidence
+    frames, the crops, the scenes drawn alone and the scenes painted black and white."""
+    mapped: dict[str, Any] = {}
+    for key, part in (audits or {}).items():
+        part = dict(part or {})
+        if part.get("evidence"):
+            part["evidence"] = {
+                kind: [{**proof, "path": move(proof["path"])} if proof.get("path") else proof for proof in proofs]
+                for kind, proofs in part["evidence"].items()
+            }
+        if part.get("crops"):
+            part["crops"] = {n: move(path) if path else path for n, path in part["crops"].items()}
+        if part.get("alone"):
+            part["alone"] = {
+                n: {**shot, "path": move(shot["path"])} if shot.get("path") else shot
+                for n, shot in part["alone"].items()
+            }
+        if part.get("blend"):
+            part["blend"] = {
+                n: {tone: move(path) if path else path for tone, path in toned.items()}
+                for n, toned in part["blend"].items()
+            }
+        mapped[key] = part
+    return mapped
+
+
+def _relative_file(root: Path, name: str) -> str | None:
+    """*name* relative to *root* when it is a plain path inside it; ``None`` otherwise (never followed)."""
+    relative = PurePosixPath(name)
+    if not name or relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        return None
+    return relative.as_posix()
+
+
+async def keep_encoded(render_id: str, workdir: Path) -> bool:
+    """Store the silent video the render encoded in *workdir*, the files its insert audits name and its record
+    (``compositor.keep_encoded``) beside the render, the video and the files first and the record last: a record
+    stored names a video stored. The record stored names those files relative to the working directory
+    (``files``), so the worker that takes it back finds them on its own disk. An attempt on another worker past the
+    encode takes it back (:func:`restore_encoded`) instead of downloading every segment and joining them again
+    (#3452). Whether it was stored. Best effort: a video not stored is joined again from the segments."""
+    from app.services.file_storage import file_storage
+    from app.services.video_studio.compositor import ENCODED_FILE
+
+    root = Path(workdir)
+    record_path = root / ENCODED_FILE
+    stored_record = root / f"{ENCODED_FILE}.store.part"
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        files: list[str] = []
+
+        def relative(path: str) -> str:
+            try:
+                found = Path(path).resolve().relative_to(root.resolve()).as_posix()
+            except ValueError:
+                return path  # outside the working directory: named as it is, never stored
+            files.append(found)
+            return found
+
+        record["audits"] = _map_audit_paths(record.get("audits") or {}, relative)
+        record["files"] = sorted(set(files))
+        for name in record["files"]:
+            if (file := root / name).is_file():
+                kind = "image/png" if name.lower().endswith(".png") else "image/jpeg"
+                await file_storage.upload_path(str(file), encoded_of(render_id, f"{ENCODED_FILES_DIR}/{name}"), kind)
+        await file_storage.upload_path(
+            str(root / str(record["video"])), encoded_of(render_id, PurePosixPath(record["video"]).name), "video/mp4"
+        )
+        stored_record.write_text(json.dumps(record), encoding="utf-8")
+        await file_storage.upload_path(str(stored_record), encoded_of(render_id, ENCODED_FILE), "application/json")
+        return True
+    except Exception as exc:
+        logger.info(
+            "Video render %s: its encoded video not kept in the store: %s", render_id, format_exception_message(exc)
+        )
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            stored_record.unlink()
+
+
+async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
+    """Download the silent video an attempt of the render encoded from the drawing *digest* (:func:`keep_encoded`)
+    into *workdir* when it lacks one: a deploy replaced the worker and its disk past the encode. The files its insert
+    audits name come back with it, at the same place under *workdir*, and the audits name them there, as a segment
+    taken back brings its evidence frames (:func:`restore`). Whether one came back; ``compositor.encoded_video`` then
+    judges it as its own. Best effort: none read is joined from the segments; a file not read is a proof the checks
+    lack, never a frame."""
+    from app.services.video_studio.compositor import ENCODED_FILE, encoded_video
+
+    root = Path(workdir)
+    if (root / ENCODED_FILE).is_file():
+        return False
+    record = await _read_json(encoded_of(render_id, ENCODED_FILE))
+    name = str((record or {}).get("video") or "")
+    if not record or record.get("digest") != digest or not name or PurePosixPath(name).name != name:
+        return False
+    files = {found for file in record.pop("files", None) or [] if (found := _relative_file(root, str(file)))}
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        await _download(encoded_of(render_id, name), root / name)
+        for file in sorted(files):
+            with contextlib.suppress(Exception):  # a file not read is a proof the checks lack, never a frame
+                await _download(encoded_of(render_id, f"{ENCODED_FILES_DIR}/{file}"), root / file)
+        record["audits"] = _map_audit_paths(
+            record.get("audits") or {}, lambda path: str(root / path) if path in files else path
+        )
+        part = root / f"{ENCODED_FILE}.restore.part"
+        part.write_text(json.dumps(record), encoding="utf-8")
+        part.replace(root / ENCODED_FILE)
+    except Exception as exc:  # not read: the segments are joined again
+        logger.info("Video render %s: its encoded video not restored: %s", render_id, format_exception_message(exc))
+        return False
+    # The size the record names is the check: a video cut short is dropped and joined again.
+    return await asyncio.to_thread(encoded_video, root, digest) is not None
 
 
 def _evidence_files(audits: Path) -> list[str]:

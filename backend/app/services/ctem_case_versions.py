@@ -535,13 +535,14 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
 
     *with_devices*: see :func:`running_versions`; an inventory that answers but where no
     asset runs the product is then ``{"devices": {}}`` (``None`` stays "not read").
+    A case opened with no product label reads the package its signals name (#3485).
     """
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
     return await read_running_versions(
         db,
         case.organization_id,
-        product_label=case.product_label,
+        product_label=await signal_product_label(db, case),
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
         with_devices=with_devices,
@@ -1089,10 +1090,12 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     """The names of the assets running an upgrade *case*'s product (software or OS rows), ``[]`` when none."""
     if getattr(case, "remediation_kind", None) != "upgrade":
         return []
-    keys = product_keys(getattr(case, "product_label", None))
+    # A case opened with no product label is named by its signals' package (#3485).
+    label = await signal_product_label(db, case)
+    keys = product_keys(label)
     if not keys:
         return []
-    family = os_family_of(getattr(case, "product_label", None))
+    family = os_family_of(label)
     try:
         async with db.begin_nested():
             rows = await _read_running_names(db, case.organization_id, keys)
@@ -1100,7 +1103,7 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case running assets unavailable", exc_info=True)
         return []
-    names = [name for name, vendor, product in rows if matches_case(case.product_label, vendor, product)]
+    names = [name for name, vendor, product in rows if matches_case(label, vendor, product)]
     names += [str(a.get("name") or "") for a in os_assets]
     return sorted(dict.fromkeys(n for n in names if n), key=_key)
 
@@ -1118,11 +1121,13 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     answer["version_source"] = "none"
     if getattr(case, "remediation_kind", None) != "upgrade" or not answer["assets"]:
         return answer
-    keys = product_keys(getattr(case, "product_label", None))
+    # A case opened with no product label is named by its signals' package (#3485).
+    label = await signal_product_label(db, case)
+    keys = product_keys(label)
     if not keys:
         return answer
     names = [_key(a["name"]) for a in answer["assets"]]
-    family = os_family_of(getattr(case, "product_label", None))
+    family = os_family_of(label)
     try:
         async with db.begin_nested():
             found = await _read_asset_rows(db, case.organization_id, keys, names, family, getattr(case, "id", None))
@@ -1131,12 +1136,12 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
     counted_assets = {
-        str(r["asset_id"]) for r in found if matches_case(case.product_label, r.get("vendor"), r.get("product"))
+        str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))
     }
-    found = [*found, *os_rows(os_assets, product_label=case.product_label, skip=counted_assets)]
+    found = [*found, *os_rows(os_assets, product_label=label, skip=counted_assets)]
     by_asset = versions_on_assets(
         found,
-        product_label=case.product_label,
+        product_label=label,
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
     )
@@ -1248,11 +1253,8 @@ def signal_running_versions(
     return answer
 
 
-async def signal_versions_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
-    """:func:`signal_running_versions` over the signals of an upgrade *case* (one read), else ``None``.
-
-    A read that fails answers ``None``: the version match never fails on it.
-    """
+async def _signal_evidences(db: AsyncSession, case: Any) -> list[Mapping[str, Any]] | None:
+    """The evidences of the signals of an upgrade *case* (one read), ``None`` when not read."""
     case_id = getattr(case, "id", None)
     if getattr(case, "remediation_kind", None) != "upgrade" or case_id is None:
         return None
@@ -1261,13 +1263,47 @@ async def signal_versions_for_case(db: AsyncSession, case: Any) -> dict[str, Any
     try:
         async with db.begin_nested():
             result = await db.execute(select(CtemSignal.evidence).where(CtemSignal.case_id == case_id))
-            evidences = [e for (e,) in result.all() if isinstance(e, Mapping)]
+            return [e for (e,) in result.all() if isinstance(e, Mapping)]
     except Exception:  # the signals never break a case read
-        logger.info("CTEM case signal versions unavailable", exc_info=True)
+        logger.info("CTEM case signal evidences unavailable", exc_info=True)
+        return None
+
+
+def product_label_of(evidences: Iterable[Mapping[str, Any]]) -> str | None:
+    """The package the first dependency signal names (``affected_package``, scope kept), else ``None`` (#3485, pure)."""
+    from app.services.ctem_case_loop import affected_package
+
+    for evidence in evidences:
+        if label := affected_package(evidence)[:200]:
+            return label
+    return None
+
+
+async def signal_product_label(db: AsyncSession, case: Any) -> str | None:
+    """The product of an upgrade *case* opened without one, read off its signals (#3485), else ``None``.
+
+    A dependency case opened from a Dependabot alert before #3485 has no ``product_label``: its
+    version match would read no inventory row and report the running side blind.
+    """
+    label = getattr(case, "product_label", None)
+    if isinstance(label, str) and label:
+        return label
+    evidences = await _signal_evidences(db, case)
+    return product_label_of(evidences) if evidences else None
+
+
+async def signal_versions_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
+    """:func:`signal_running_versions` over the signals of an upgrade *case* (one read), else ``None``.
+
+    A read that fails answers ``None``: the version match never fails on it. A case opened with
+    no product label is named by its signals' package (#3485).
+    """
+    evidences = await _signal_evidences(db, case)
+    if evidences is None:
         return None
     return signal_running_versions(
         evidences,
-        product_label=case.product_label,
+        product_label=case.product_label or product_label_of(evidences),
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
     )

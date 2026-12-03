@@ -95,34 +95,8 @@ export function canReschedule(scheduled: Pick<WorkItemScheduled, "state" | "outc
   return canChangeSchedule(scheduled.state) && !cutByRestart(scheduled);
 }
 
-function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
-/** The zone times are shown in: the profile's when it is a real zone, else the browser's. */
-export function viewerTimeZone(profileZone?: string | null): string {
-  if (profileZone) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: profileZone });
-      return profileZone;
-    } catch {
-      // An unknown zone in a profile falls back to the browser's.
-    }
-  }
-  return browserTimeZone();
-}
-
-const UTC_ZONES = new Set(["UTC", "Etc/UTC", "Etc/UCT", "UCT", "Etc/GMT", "GMT", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu"]);
-
-/** True when *timeZone* is UTC under one of its names: a time shown in it and
- *  again in UTC would read the same twice. */
-export function isUtcZone(timeZone: string): boolean {
-  return UTC_ZONES.has(timeZone);
-}
+// The viewer's zone is the platform-wide rule of `lib/display-time-zone.ts`.
+export { isUtcZone, viewerTimeZone } from "@/lib/display-time-zone";
 
 /** `Thu 8 Oct 2026, 09:00 CEST` in *timeZone*. */
 export function formatInZone(iso: string, timeZone: string, locale?: string): string {

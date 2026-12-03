@@ -53,7 +53,8 @@ import {
 } from "@/lib/trace-utils";
 import { TRACE_PROMPT_COLLAPSE_THRESHOLD } from "@/lib/constants";
 import { formatFailureCause } from "@/lib/failure-causes";
-import { cn, exactCompactCost, exactMetricValue, formatCompactCost, formatCompactNumber, formatShortDateTime, pluralize } from "@/lib/utils";
+import { cn, exactCompactCost, exactMetricValue, formatCompactCost, formatCompactNumber, pluralize } from "@/lib/utils";
+import { UserTime } from "@/components/ui/user-time";
 import { useSpanPayload, useSpanPayloadMedia } from "@/hooks/api/useTraceApi";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { MEDIA_REFERENCE_KEY } from "@/types/traces";
@@ -453,7 +454,7 @@ function KpiTile({
 }: {
   label: string;
   value: ReactNode;
-  hint?: string;
+  hint?: ReactNode;
 }) {
   return (
     <div className="rounded-sm border border-elevation-subtle-soft bg-elevation-hover p-2.5">
@@ -1811,7 +1812,7 @@ export function SpanInspector({
               <KpiTile
                 label="Wall Time"
                 value={formatDuration(sessionKpis.wallClockDurationMs)}
-                hint={sessionKpis.firstStartedAtMs != null ? `From ${formatShortDateTime(new Date(sessionKpis.firstStartedAtMs).toISOString())}` : undefined}
+                hint={sessionKpis.firstStartedAtMs != null ? <>From <UserTime value={sessionKpis.firstStartedAtMs} /></> : undefined}
               />
               <KpiTile
                 label="Latency"
@@ -1835,7 +1836,7 @@ export function SpanInspector({
               <p><span className="text-default-secondary">Agents:</span> {sessionKpis.uniqueAgents}</p>
               <p><span className="text-default-secondary">Models:</span> {sessionKpis.uniqueModels}</p>
               <p><span className="text-default-secondary">Providers:</span> {sessionKpis.uniqueProviders}</p>
-              <p><span className="text-default-secondary">Session end:</span> {sessionKpis.lastEndedAtMs != null ? formatShortDateTime(new Date(sessionKpis.lastEndedAtMs).toISOString()) : "—"}</p>
+              <p><span className="text-default-secondary">Session end:</span> {sessionKpis.lastEndedAtMs != null ? <UserTime value={sessionKpis.lastEndedAtMs} /> : "—"}</p>
             </div>
             {sessionKpis.topModels.length > 0 ? (
               <div>
@@ -1973,7 +1974,7 @@ export function SpanInspector({
         {inspectorTab === "preview" ? (
           <>
             <div className="grid gap-2 px-3 content-compact text-default-secondary sm:grid-cols-2">
-              <p><span className="text-default-secondary">Started:</span> {formatShortDateTime(span.started_at)}</p>
+              <p><span className="text-default-secondary">Started:</span> <UserTime value={span.started_at} testId="span-started-at" /></p>
               <p><span className="text-default-secondary">Duration:</span> {formatDuration(span.duration_ms)}</p>
               <p><span className="text-default-secondary">Model:</span> {span.model ?? "—"}</p>
               <p><span className="text-default-secondary">Tool Call ID:</span> {span.tool_call_id ?? "—"}</p>

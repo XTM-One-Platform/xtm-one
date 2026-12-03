@@ -409,6 +409,27 @@ async def test_provider_connectivity(
         message = f"{name} is connected ({' + '.join(verified)} verified)"
         return {"status": "ok", "message": message + (f"; {'; '.join(notes)}" if notes else "")}
 
+    # MeraGPT: the API key looks up a request id none carries - 404 proves
+    # MeraGPT knows the key, 401 that it does not - so nothing is spent
+    # (``meragpt.check_key``); every other route but the catalog needs credit.
+    if provider == "meragpt":
+        from app.integrations.providers import meragpt
+
+        api_key = (token or "").strip()
+        if not api_key:
+            return {"status": "error", "message": "Missing API key"}
+        try:
+            await meragpt.check_key(api_key)
+        except meragpt.MeraGPTError as exc:
+            if exc.kind == "auth":
+                return {"status": "error", "message": "The API key was refused - it may be invalid or revoked"}
+            return {"status": "error", "message": f"{name}: {exc.public_message}"}
+        except Exception:
+            # The endpoint never raises; the reason goes to the log only.
+            logger.warning("MeraGPT connectivity check failed", exc_info=True)
+            return {"status": "error", "message": f"{name} connection failed"}
+        return {"status": "ok", "message": f"{name} is connected (API key verified)"}
+
     # CrowdSec uses two independent x-api-key credentials: the CTI API key
     # (api_key_enc -> ``token``) and an optional Service API key
     # (extra_config.service_api_key). Validate whichever is configured - the

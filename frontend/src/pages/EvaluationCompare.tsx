@@ -57,6 +57,7 @@ import {
   bootstrap,
   cellIndex,
   entriesOf,
+  forInfoPairs,
   pairedChange,
   pairedCounts,
   perEntryMean,
@@ -64,6 +65,7 @@ import {
   runCounts,
   seedOf,
   sharedEntries,
+  type Counts,
 } from "@/lib/evaluation-compare";
 import {
   formatSeconds,
@@ -88,6 +90,8 @@ const STIX_BUNDLE = "STIX_BUNDLE";
 const TILE_LABELS = { costTime: "Cost · time per entry" } as const;
 const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));
 const usd = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
+/** An entry's figure out of 100; a 0-of-0 entry is a correct empty answer, 100, as `pooled` reads it. */
+const percent = ([numerator, denominator]: Counts) => (denominator ? (100 * numerator) / denominator : 100);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "evaluation";
 
 function Section({
@@ -624,6 +628,8 @@ export default function EvaluationCompare() {
               ))}
               <span>
                 {t_i18n("A hollow dot is an entry without a readable answer, scored as everything missing.")}
+                {pair.rows.some((row) => row.beforeForInfo || row.afterForInfo) &&
+                  ` ${t_i18n("A faded dot on a dashed line is an answer some refused model calls left out of the scores: shown for information only, in no figure.")}`}
                 {reviewable && ` ${t_i18n("Click an entry to diff the two answers on it.")}`}
               </span>
             </p>
@@ -829,15 +835,29 @@ function buildView(comparison: EvaluationComparison, metricKey: string | null) {
         tiles,
         cost: [perEntryMean(cells, a.run.id, "cost", counts.keys), perEntryMean(cells, b.run.id, "cost", counts.keys)],
         time: [perEntryMean(cells, a.run.id, "seconds", counts.keys), perEntryMean(cells, b.run.id, "seconds", counts.keys)],
-        rows: counts.keys.map((key, k) => ({
-          key,
-          label: label.get(key) ?? key,
-          // A 0-of-0 entry is a correct empty answer, 100, as `pooled` reads it.
-          before: counts.before[k][1] ? (100 * counts.before[k][0]) / counts.before[k][1] : 100,
-          after: counts.after[k][1] ? (100 * counts.after[k][0]) / counts.after[k][1] : 100,
-          beforeUnreadable: unreadable(a.run.id, key),
-          afterUnreadable: unreadable(b.run.id, key),
-        })),
+        rows: [
+          ...counts.keys.map((key, k) => ({
+            key,
+            label: label.get(key) ?? key,
+            before: percent(counts.before[k]),
+            after: percent(counts.after[k]),
+            beforeUnreadable: unreadable(a.run.id, key),
+            afterUnreadable: unreadable(b.run.id, key),
+            beforeForInfo: false,
+            afterForInfo: false,
+          })),
+          // An answer scored for information only, after the counted ones: shown, never pooled.
+          ...forInfoPairs(cells, a.run.id, b.run.id, metric.key, keys).map((row) => ({
+            key: row.key,
+            label: label.get(row.key) ?? row.key,
+            before: percent(row.before.counts),
+            after: percent(row.after.counts),
+            beforeUnreadable: unreadable(a.run.id, row.key),
+            afterUnreadable: unreadable(b.run.id, row.key),
+            beforeForInfo: row.before.forInfo,
+            afterForInfo: row.after.forInfo,
+          })),
+        ],
       });
     }
   }

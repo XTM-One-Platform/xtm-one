@@ -249,6 +249,102 @@ class DeadlineCutTimeoutError(AssignmentTimeoutError):
     run_stop_reason = "deadline"
 
 
+class DeadlineLostToRestartsError(DeadlineCutTimeoutError):
+    """A run that worked in earlier attempts met its deadline after worker
+    restarts (#3378): the engine's timeout as :class:`DeadlineCutTimeoutError`,
+    worded with the resumes and the work done, never "before any model
+    output", and queued once more with a fresh budget."""
+
+
+async def _requeue_after_restarts(
+    db: AsyncSession, assignment: Assignment, agent: Any, run: AssignmentRun
+) -> str | None:
+    """Queue *run*, failed on a deadline lost to restarts after it worked, once more with a fresh budget (#3378).
+
+    A trigger nobody re-sends (a webhook, an event) would be lost otherwise. Marks *run*
+    :data:`assignment_run_resume.LOST_TO_RESTARTS_KEY`. Once per trigger: a run already queued again for
+    that reason (``requeued_after_restarts``) is not queued again, nor one whose owner is deactivated or
+    who can no longer open it. The new run starts from the trigger, without the resume state; its id is
+    recorded on *run* (``requeued_as``). Flushes; the caller commits. Best effort: ``None`` when not queued.
+    """
+    run.trigger_context = assignment_run_resume.with_lost_to_restarts(run.trigger_context)
+    if not assignment_run_resume.may_requeue_after_restarts(run.trigger_context):
+        return None
+    if (run.trigger_context or {}).get("requeued_as"):
+        return None
+    if (run.trigger_context or {}).get("type") == "work_item":
+        # Its work item is released back to its owner's inbox, which dispatches it again.
+        return None
+    try:
+        if await is_paused_by_deactivated_owner(db, assignment):
+            return None
+        identity = _acting_identity(run.user_id, agent)
+        if not (
+            identity is None and run.user_id is None and is_health_agent(agent)
+        ) and not await can_open_continued_run(db, run, identity):
+            return None
+        context = assignment_run_resume.without_resume_state(without_charge_state(run.trigger_context)) or {}
+        context = {k: v for k, v in context.items() if k != assignment_run_resume.LOST_TO_RESTARTS_KEY}
+        context[assignment_run_resume.REQUEUED_AFTER_RESTARTS_KEY] = str(run.id)
+        fresh = AssignmentRun(
+            assignment_id=assignment.id,
+            agent_id=assignment.agent_id,
+            user_id=run.user_id,
+            is_company_managed=continuing_run_is_company_managed(run.is_company_managed, fallback=False, ceiling=True),
+            trigger_payload=run.trigger_payload,
+            trigger_context=context,
+            status="pending",
+            retry_count=run.retry_count or 0,
+        )
+        db.add(fresh)
+        await db.flush()
+        fresh_id = str(fresh.id)
+        ts = assignment.timeout_seconds
+        if ts is None:
+            ts = _UNSET_TIMEOUT_FALLBACK_SECONDS
+        now = datetime.now(UTC)
+        deadline: datetime | None = None
+        budget: dict[str, Any] = {}
+        timeout = (
+            _apply_iteration_timeout_floor(
+                float(ts), await resolve_run_max_iterations(db, assignment, agent), fresh_id, assignment.timeout_seconds
+            )
+            if ts > 0
+            else None
+        )
+        if timeout is not None:
+            deadline, budget = queued_deadline(
+                now,
+                timeout + settings.orchestration_grace_seconds,
+                max_queue_wait_seconds=max_queue_wait_seconds(assignment),
+            )
+        await create_execution(
+            db,
+            adapter="assignment",
+            payload={"run_id": fresh_id, **budget},
+            run_at=now,
+            deadline_at=deadline,
+            dedup_key=f"assignment_run:{fresh_id}",
+            max_attempts=assignment_run_resume.execution_max_attempts(),
+        )
+        run.trigger_context = {**(run.trigger_context or {}), "requeued_as": fresh_id}
+        await db.flush()
+    except Exception as exc:
+        logger.error(
+            "Assignment run %s lost its deadline to restarts and was not queued again: %s",
+            run.id,
+            format_exception_message(exc),
+            exc_info=True,
+        )
+        return None
+    logger.warning(
+        "Assignment run %s lost its deadline to restarts after it worked: queued once more as run %s",
+        run.id,
+        fresh_id,
+    )
+    return fresh_id
+
+
 def _unstart_reclaimed_run(run: AssignmentRun, reclaimed: bool) -> bool:
     """Put a reclaimed run back to ``pending`` while its execution is held.
 
@@ -601,6 +697,8 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 # A run that completed partial (deadline, budget, iteration
                 # cap) says so: a listener tells it from a finished task.
                 stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
+                # A run failed on a deadline lost to restarts after it worked (#3378).
+                lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
                 participant_agent_ids=participant_agent_ids,
                 workspace_ids=workspace_ids,
                 personal_owner_ids=personal_owner_ids,
@@ -4830,6 +4928,7 @@ async def execute_assignment_run(
     deadline_at: datetime | None = None,
     attempt: int | None = None,
     taken_back_on_its_word: bool = False,
+    stop_credit: tuple[float, float] | None = None,
 ) -> str | RunHeld | None:
     """Execute an assignment run (called directly or after delay).
 
@@ -4859,7 +4958,13 @@ async def execute_assignment_run(
     ``taken_back_on_its_word``: the execution was taken back from a worker
     that said it was stopping or that a deploy replaced, so a resume is
     graceful (read by the adapter).
+
+    ``stop_credit``: ``(lost, given)`` seconds of the graceful stop this claim
+    follows, the time from the stop to the claim and what the adapter gave
+    back to ``deadline_at`` (#3378); recorded on the run.
     """
+    # Where a resumed attempt's wall time goes before its loop (#3378).
+    _attempt_clock = time.monotonic()
     async with async_session() as db:
         # Load the run
         result = await db.execute(
@@ -4889,6 +4994,13 @@ async def execute_assignment_run(
             return
         # Left running by an attempt the engine lost.
         reclaimed = run.status == "running"
+        # What the graceful stop this claim follows cost the run, and what of
+        # it its deadline was given back (#3378): kept on the run for its
+        # ending's words.
+        if stop_credit is not None and stop_credit[0] > 0:
+            run.trigger_context = assignment_run_resume.with_resume_credit(
+                run.trigger_context, lost=stop_credit[0], given=stop_credit[1]
+            )
 
         # ── The charge of an attempt the engine lost ─────────────
         # A run left recording an earlier attempt's charge was re-dispatched
@@ -5205,10 +5317,21 @@ async def execute_assignment_run(
             # Nothing of the budget is left: the run records its own
             # timeout before any setup and before it is charged, instead of
             # running a setup it cannot use until the sweep ends it.
+            # A run that worked in earlier attempts says so, never "before it
+            # could run", and is queued once more with a fresh budget (#3378).
+            _lost_to_restarts = assignment_run_resume.deadline_lost_to_restarts_message(
+                run.trigger_context, deadline_at
+            )
             run.status = "failed"
-            run.error = deadline_spent_message("Assignment run", deadline_at)
+            run.error = _lost_to_restarts or deadline_spent_message("Assignment run", deadline_at)
             run.completed_at = datetime.now(UTC)
-            _record_failure_cause(run, FailureCause.ENGINE_DEADLINE_EXCEEDED)
+            _record_failure_cause(
+                run,
+                FailureCause.ENGINE_DEADLINE_EXCEEDED,
+                "lost_to_restarts" if _lost_to_restarts else None,
+            )
+            if _lost_to_restarts:
+                await _requeue_after_restarts(db, assignment, agent, run)
             await db.commit()
             await _publish_run_failed(run, run.error)
             await _release_run_work_item(run, agent, failed=False)
@@ -6786,6 +6909,13 @@ async def execute_assignment_run(
                 )
                 composite.add_tools(sx_defs, sx_exec)
 
+            # --- Decision model questions (built-in, opt-in) ---
+            if "decision" in agent_builtin_tool_ids:
+                from app.services.builtin_tools import build_decide_tool
+
+                dc_defs, dc_exec = build_decide_tool(str(run.user_id) if run.user_id else None)
+                composite.add_tools(dc_defs, dc_exec)
+
             # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
             # Mirrors agent_chat.py: the catalog in the system prompt tells the
             # model to call ``load_skill``, so the tool must exist whenever the
@@ -8341,10 +8471,26 @@ async def execute_assignment_run(
                 )
             if deadline_spent(deadline_at):
                 # The setup used what the deadline left: a loop started now
-                # could only time out.
+                # could only time out. A run that worked in earlier attempts
+                # says so (#3378).
+                _lost = assignment_run_resume.deadline_lost_to_restarts_message(run.trigger_context, deadline_at)
+                if _lost:
+                    raise DeadlineLostToRestartsError(_lost)
                 raise DeadlineCutTimeoutError(
                     deadline_spent_message("Assignment run", deadline_at)
                 )
+            # Where a resumed attempt's wall time goes before its loop (#3378):
+            # replay, tool setup, lock waits. Measured, logged and traced.
+            if _resuming:
+                _setup_seconds = round(time.monotonic() - _attempt_clock, 1)
+                logger.info(
+                    "Assignment run %s resumed at attempt %s: %.1f s from its claim to its loop",
+                    run_id,
+                    attempt,
+                    _setup_seconds,
+                )
+                with contextlib.suppress(Exception):
+                    enrich_trace_metadata(wf_trace_ctx, {"resume_setup_seconds": _setup_seconds})
 
             try:
                 # ── Apply tool deny list (security backstop) ──────────
@@ -9129,8 +9275,13 @@ async def execute_assignment_run(
                 # token: the answer is the forced-answer notice, not work.
                 # The deadline's timeout (free, ``engine_deadline_exceeded``,
                 # ``run.failed``), never a completion. Its input usage is
-                # still accounted by the failure path.
+                # still accounted by the failure path. This attempt's usage
+                # alone is read: a run that worked in earlier attempts is
+                # named as such (#3378), never "before any model output".
                 _finished_loop = loop_result
+                _lost = assignment_run_resume.deadline_lost_to_restarts_message(run.trigger_context, deadline_at)
+                if _lost:
+                    raise DeadlineLostToRestartsError(_lost)
                 raise DeadlineCutTimeoutError(
                     "Assignment run stopped by its deadline before any model "
                     "output: " + deadline_spent_message("Assignment run", deadline_at)
@@ -9712,7 +9863,9 @@ async def execute_assignment_run(
                 FailureClassification(
                     cause=FailureCause.ENGINE_DEADLINE_EXCEEDED,
                     determination=FailureDetermination.STRUCTURAL,
-                    detail="deadline_cut_budget",
+                    detail=(
+                        "lost_to_restarts" if isinstance(e, DeadlineLostToRestartsError) else "deadline_cut_budget"
+                    ),
                 )
                 if isinstance(e, DeadlineCutTimeoutError)
                 else classify_run_failure(
@@ -9927,6 +10080,9 @@ async def execute_assignment_run(
             # field, not only in the error text (#1695).
             if _timeout_stop := getattr(e, "run_stop_reason", None):
                 run.stop_reason = _timeout_stop
+            if isinstance(e, DeadlineLostToRestartsError):
+                # Marked for its run.failed event and the once-more queue (#3378).
+                run.trigger_context = assignment_run_resume.with_lost_to_restarts(run.trigger_context)
             # Persist the trace id even on failure — that's when deep-linking
             # to the Langfuse trace matters most (usage only when the loop
             # returned before the run failed).
@@ -10135,6 +10291,13 @@ async def execute_assignment_run(
                 # A retry would run the same configuration against the same
                 # missing resource.
                 max_retries = 0
+            elif assignment_run_resume.LOST_TO_RESTARTS_KEY in (run.trigger_context or {}):
+                # Its deadline was lost to restarts after it worked: queued
+                # once more with a fresh budget (#3378), never by the retry
+                # count as well.
+                max_retries = 0
+                if await _requeue_after_restarts(db, assignment, agent, run):
+                    await db.commit()
             elif _deadline_failure_never_started(run, getattr(_llm, "last_usage", None) if _llm is not None else None):
                 # Its deadline was spent before any model call returned: the
                 # run waited in a saturated queue and never worked. A retry
@@ -10682,6 +10845,11 @@ async def trigger_assignment(
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, triggered_by_user_id, agent))
     payload = _with_partner_scope(payload)
+    # Started within an evaluation's run (a flow's assignment node it waits
+    # on): the run is served by the models it names, reopened by its worker.
+    from app.llm.provider_access import with_models_pin
+
+    trigger_context = with_models_pin(trigger_context)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:

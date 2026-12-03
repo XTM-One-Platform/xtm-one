@@ -71,6 +71,8 @@ import { FleetEntryRow, NotInAFleetLine } from "@/components/fleets/FleetEntryRo
 import { FleetListCard } from "@/components/fleets/FleetListCard";
 import { FleetMoreFilters } from "@/components/fleets/FleetMoreFilters";
 import { NewFleetDialog } from "@/components/fleets/NewFleetDialog";
+import { ImportFleetDialog } from "@/components/fleets/ImportFleetDialog";
+import { Icon } from "@filigran/design-system";
 import { FLEETS_JOB, createFleetPrompt, fleetPromptReason } from "@/components/fleets/fleet-handoff";
 import {
   FLEET_PROPERTIES,
@@ -154,7 +156,7 @@ function isSelectable(fleet: Fleet): boolean {
  * the page title: the filled primary action sits at the right end, as on every
  * page title (design-system doc, "Page-title actions").
  */
-function CreateFleetActions({ onNew, centered = false }: { onNew: () => void; centered?: boolean }) {
+function CreateFleetActions({ onNew, onImport, centered = false }: { onNew: () => void; onImport: () => void; centered?: boolean }) {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
   const creators = useToolAgents(FLEETS_JOB);
@@ -186,6 +188,10 @@ function CreateFleetActions({ onNew, centered = false }: { onNew: () => void; ce
           aria-describedby={promptReason ? "fleet-prompt-reason" : undefined}
         >
           <MessageSquareText className="h-4 w-4" aria-hidden /> {t_i18n("Create with a prompt")}
+        </Button>
+        {/* A fleet exported from a fleet page, on this or another platform. */}
+        <Button variant="secondary" className="gap-1.5" onClick={onImport}>
+          <Icon name="upload" size={16} aria-hidden /> {t_i18n("Import")}
         </Button>
         <Button className="gap-1.5" onClick={onNew}>
           <Plus className="h-4 w-4" aria-hidden /> {t_i18n("New fleet")}
@@ -261,6 +267,7 @@ export default function FleetsTab() {
   // The card facts (what starts a fleet, its modules) read the assignments once for the whole list.
   const { data: assignments } = useAssignments();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const agentNames = useMemo(() => new Map((agents ?? []).map((a) => [a.id, a.name])), [agents]);
   const agentsById = useMemo(() => new Map((agents ?? []).map((a) => [a.id, a])), [agents]);
@@ -393,7 +400,12 @@ export default function FleetsTab() {
     );
   }
 
-  const dialog = <NewFleetDialog open={dialogOpen} onOpenChange={setDialogOpen} />;
+  const dialog = (
+    <>
+      <NewFleetDialog open={dialogOpen} onOpenChange={setDialogOpen} />
+      {importOpen && <ImportFleetDialog open={importOpen} onOpenChange={setImportOpen} />}
+    </>
+  );
 
   if (!anyFleet && !filtering) {
     return (
@@ -403,7 +415,7 @@ export default function FleetsTab() {
           title={t_i18n("No fleet yet")}
           description={t_i18n("A fleet is a team of agents. It works in one workspace, where everything its agents produce is kept. Create a fleet, or ask an agent to create one for you.")}
         >
-          <CreateFleetActions onNew={() => setDialogOpen(true)} centered />
+          <CreateFleetActions onNew={() => setDialogOpen(true)} onImport={() => setImportOpen(true)} centered />
           {/* Archived fleets are not in the default list: without this, a user
               whose fleets are all archived never reaches the archive switch. */}
           <Button variant="ghost" size="sm" className="mt-2 gap-1.5" onClick={() => setFilters({ includeArchived: true })}>
@@ -472,7 +484,7 @@ export default function FleetsTab() {
                 </Button>
               </Tip>
             )}
-            <CreateFleetActions onNew={() => setDialogOpen(true)} />
+            <CreateFleetActions onNew={() => setDialogOpen(true)} onImport={() => setImportOpen(true)} />
           </div>
         </FlowsHeaderActions>
       </div>

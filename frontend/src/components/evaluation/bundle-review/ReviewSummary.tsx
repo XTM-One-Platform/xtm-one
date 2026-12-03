@@ -89,7 +89,13 @@ function AnswerCard({ ctx, answer }: { ctx: ReviewContext; answer: BundleReviewA
         <div className="flex flex-wrap gap-1">
           {role && <Badge variant="outline">{role}</Badge>}
           {unreadable && <Badge variant="destructive">{t_i18n("Not a readable STIX bundle")}</Badge>}
-          {answer.anomaly && <Badge variant="warning">{t_i18n("Anomaly")}</Badge>}
+          {answer.for_info ? (
+            <Badge variant="warning" title={t_i18n("For information only: not counted in the run's scores.")}>
+              {t_i18n("For information only")}
+            </Badge>
+          ) : (
+            answer.anomaly && <Badge variant="warning">{t_i18n("Anomaly")}</Badge>
+          )}
         </div>
         <dl className="grid grid-cols-3 gap-2">
           {(Object.keys(METRIC_LABELS) as (keyof typeof METRIC_LABELS)[]).map((k) => (

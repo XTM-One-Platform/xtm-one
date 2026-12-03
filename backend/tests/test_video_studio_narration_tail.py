@@ -309,18 +309,20 @@ async def test_build_stem_carries_the_text_and_the_words_of_the_take_placed(
 ) -> None:
     seen: list[stitch.Segment] = []
 
-    def fake_stitch(segments: list[stitch.Segment], **_kw: Any) -> None:
+    def fake_stitch(segments: list[stitch.Segment], **_kw: Any) -> Any:
         seen.extend(segments)
+        return SimpleNamespace(absorbed=())
 
     monkeypatch.setattr(stitch, "stitch", fake_stitch)
     media: Any = SimpleNamespace(
+        notes=[],
         lines=[SimpleNamespace(scene_id="a", text="Stop here."), SimpleNamespace(scene_id="b", text="Seven.")],
         spoken=[
             SimpleNamespace(scene_id="a", path="a.wav", heard_words=(("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))),
             SimpleNamespace(scene_id="b", path="other.wav", heard_words=(("Seven.", 0.1, 0.5),)),
         ],
     )
-    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, duration=4.0)
+    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 2.0}, narration_cues={}, duration=4.0)
     await render.build_stem(plan, {"a": "a.wav", "b": "b.wav"}, tmp_path, media)
     by = {s.scene_id: s for s in seen}
     assert by["a"].text == "Stop here." and by["a"].words == (("Stop", 0.1, 0.4), ("here.", 0.5, 0.9))

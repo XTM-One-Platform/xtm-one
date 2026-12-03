@@ -69,6 +69,15 @@ test("an allow list that drops the job's function does not carry it", () => {
   assert.equal(carriesJob(["fleets", "agent_builder"], { agent_builder: ["list_agents"] }, FLEETS, ALIASES), true);
 });
 
+test("a job needing several functions is carried only by a list that keeps them all", () => {
+  const workflow = { suite: "platform", fn: ["list_fleets", "create_fleet"] };
+  assert.equal(carriesJob(["platform"], null, workflow, ALIASES), true);
+  assert.equal(carriesJob(["platform"], { platform: ["create_fleet"] }, workflow, ALIASES), false);
+  assert.equal(carriesJob(["platform"], { platform: ["list_fleets", "create_fleet"] }, workflow, ALIASES), true);
+  assert.equal(carriesJob(["fleets"], { fleets: ["create_fleet"] }, workflow, ALIASES), false);
+  assert.equal(carriesJob(["platform"], null, { suite: "platform", fn: [] }, ALIASES), true);
+});
+
 test("an agent migrated to the platform group is still offered for fleets", () => {
   const migrated = agent("migrated", { builtin_tool_ids: ["platform"] });
   const builderOnly = agent("builder", {

@@ -82,6 +82,8 @@ const EvaluationRunDetail = lazyWithRetry(() => import("@/pages/EvaluationRunDet
 const EvaluationRunCompare = lazyWithRetry(() => import("@/pages/EvaluationRunCompare"));
 const EvaluationCompare = lazyWithRetry(() => import("@/pages/EvaluationCompare"));
 const EvaluationBundleReview = lazyWithRetry(() => import("@/pages/EvaluationBundleReview"));
+const EvaluationTraining = lazyWithRetry(() => import("@/pages/EvaluationTraining"));
+const EvaluationTrainingJob = lazyWithRetry(() => import("@/pages/EvaluationTrainingJob"));
 const NewEvaluation = lazyWithRetry(() => import("@/pages/NewEvaluation"));
 const Datasets = lazyWithRetry(() => import("@/pages/Datasets"));
 const DatasetDetail = lazyWithRetry(() => import("@/pages/DatasetDetail"));
@@ -734,6 +736,8 @@ export default function App() {
         {/* Static one-segment paths, above `/evaluations/:id/:tab?` which would read them as an id. */}
         <Route path="/evaluations/compare/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationCompare /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/review/:view?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationBundleReview /></Page></AdminRoute></FeatureFlagGate>} />
+        <Route path="/evaluations/training/jobs/:id" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationTrainingJob /></Page></AdminRoute></FeatureFlagGate>} />
+        <Route path="/evaluations/training/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationTraining /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/runs/:id" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationRunDetail /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/:evaluationId/compare" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationRunCompare /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/:id/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationDetail /></Page></AdminRoute></FeatureFlagGate>} />

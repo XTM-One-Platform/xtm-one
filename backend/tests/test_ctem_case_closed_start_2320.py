@@ -26,7 +26,11 @@ class _Db:
         self.state = state
 
     async def execute(self, _query: Any) -> Any:
-        return SimpleNamespace(scalar_one_or_none=lambda: self.state)
+        # The start read answers (state, demo) since #3475; none of these cases is a demo copy.
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: self.state,
+            one_or_none=lambda: None if self.state is None else (self.state, False),
+        )
 
 
 def _context(case_id: uuid.UUID, event: str = "ctem_case.opened") -> dict[str, Any]:
@@ -98,7 +102,11 @@ class _Session:
         self.committed = False
 
     async def execute(self, _query: Any) -> Any:
-        return SimpleNamespace(scalar_one_or_none=lambda: self.state)
+        # The start read answers (state, demo) since #3475; none of these cases is a demo copy.
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: self.state,
+            one_or_none=lambda: None if self.state is None else (self.state, False),
+        )
 
     async def commit(self) -> None:
         self.committed = True

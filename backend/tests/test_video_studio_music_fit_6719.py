@@ -65,13 +65,13 @@ def _effective(**top) -> dict:
 
 
 def _measured(monkeypatch, effective: dict, *, spoken: dict, grid=None, note=None) -> projects.MeasuredPlan:
-    async def spoken_lengths(_db, _spec, _user):
-        return dict(spoken)
+    async def spoken_voices(_db: object, _spec: object, _user: object) -> dict[str, timeline.VoiceMedia]:
+        return {scene_id: timeline.VoiceMedia(seconds) for scene_id, seconds in spoken.items()}
 
     async def video_grid(_spec, **_kwargs):
         return grid, note
 
-    monkeypatch.setattr(preview, "spoken_lengths", spoken_lengths)
+    monkeypatch.setattr(preview, "spoken_voices", spoken_voices)
     monkeypatch.setattr(beats, "video_grid", video_grid)
     return asyncio.run(projects.measured_plan(None, effective, USER))
 

@@ -78,7 +78,9 @@ def test_a_failure_brake_without_loop_breaker_refusals_is_named():
     assert unfinished_task_stop("max_iterations", messages)[0] == "rejected_work_brake"
 
 
-@pytest.mark.parametrize("stop_reason", ["end_turn", None, "waiting_on_tasks", "schema_violation", "finalize_tool"])
+@pytest.mark.parametrize(
+    "stop_reason", ["end_turn", None, "waiting_on_tasks", "schema_violation", "output_invalid", "finalize_tool"]
+)
 def test_a_natural_end_or_a_waiting_loop_is_not_an_unfinished_stop(stop_reason):
     assert unfinished_task_stop(stop_reason, []) is None
 

@@ -28,10 +28,16 @@ import {
   videoOpenAction,
 } from "../video-format.ts";
 import {
-  bedStep,
+  adoptDismissalSignatures,
+  followStep,
   blankScene,
+  canDismiss,
   coverRect,
+  cueMoves,
   customizeBookend,
+  dismissedFindings,
+  dismissFinding,
+  dismissFindings,
   duckGainAt,
   duplicateScene,
   ensureSceneIds,
@@ -42,23 +48,31 @@ import {
   historyRedo,
   historyUndo,
   holdMedia,
-  holdsForBed,
+  mediaHolds,
   insertPlane,
+  isDismissPending,
   mapTime,
   mergePatch,
   motionCompositionPatch,
   moveScene,
   musicSourcePatch,
+  narrationChips,
+  narrationGaps,
   plannedType,
   playsBuild,
   quadMatrix,
   removeScene,
+  restoreAllFindings,
+  restoreFinding,
   sceneClipId,
   sceneIndexAt,
   sceneJump,
   sceneLanding,
   splitScene,
   spokenOffsets,
+  takeCueAt,
+  takeSpan,
+  takeTimeAt,
   statementLines,
   updateScene,
   updateVideo,
@@ -438,24 +452,83 @@ test("the preview plays each spoken narration from its own start, one at a time"
   assert.equal(spokenOffsets(lines, 6.1).get("b"), 0);
 });
 
-test("the preview leaves a music bed that cannot play yet to load, then joins it at the playhead", () => {
-  // Still being prepared (the first request makes the bed): no seek, no play, so its load is never restarted.
-  assert.deepEqual(bedStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4), { seek: false, play: false });
-  // A seek under way reports its target while the clock runs on: never asked again.
-  assert.deepEqual(bedStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6), { seek: false, play: false });
-  // Able to play, behind the video: moved to the playhead and played.
-  assert.deepEqual(bedStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2), { seek: true, play: true });
-  // Playing in sync: left alone.
-  assert.deepEqual(bedStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.1 }, 2), { seek: false, play: false });
+test("a take said in cues plays laid as the render lays it: silent before each cue, each cue on its step (#3443)", () => {
+  // Take: cue 1 said 0-3 s, cue 2 from 3.3 s; the render puts cue 2 at 10 s of the line (6.7 s of silence before it).
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeTimeAt(line, 1), 1);
+  // The laid silence: nothing is said, the take waits where it stopped.
+  assert.equal(takeTimeAt(line, 5), null);
+  assert.equal(spokenOffsets([line], 2 + 5).get("rec"), null);
+  // Cue 2's first word (3.3 s of the take) is said 10 s into the line, not 3.3 s.
+  assert.ok(Math.abs((takeTimeAt(line, 10) ?? 0) - 3.3) < 1e-9);
+  assert.ok(Math.abs((spokenOffsets([line], 12).get("rec") ?? 0) - 3.3) < 1e-9);
+  // The gate asks the take for what the window plays, the silence left out.
+  const [a, b] = takeSpan(line, 2, 12);
+  assert.ok(Math.abs(a - 2) < 1e-9 && Math.abs(b - 5.3) < 1e-9);
+  // A take with no pieces plays as it is.
+  assert.equal(takeTimeAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+  assert.deepEqual(takeSpan({ scene_id: "x", start: 0, seconds: 4 }, 1, 3), [1, 3]);
 });
 
-test("pressing Play holds the start for a bed still loading, a few seconds at most", () => {
-  const loading = { readyState: 0, seeking: false, paused: true, currentTime: 0 };
-  assert.equal(holdsForBed(loading, 0), true);
-  assert.equal(holdsForBed(loading, 3999), true);
-  assert.equal(holdsForBed(loading, 4000), false);
-  assert.equal(holdsForBed({ ...loading, readyState: 3 }, 0), false);
-  assert.equal(holdsForBed(null, 0), false);
+test("a take stopped in a laid silence is cued to its next cue, so the gate's range is requested (#3443)", () => {
+  const line = { scene_id: "rec", start: 2, seconds: 15, pieces: [{ from: 0, to: 3.18, at: 0 }, { from: 3.18, to: 8, at: 9.88 }] };
+  assert.equal(takeCueAt(line, 1), 1);
+  // In the silence before cue 2: cued to cue 2's first take second, not left where it stopped.
+  assert.equal(takeCueAt(line, 5), 3.18);
+  assert.equal(takeCueAt(line, 20), null);
+  assert.equal(takeCueAt({ scene_id: "x", start: 0, seconds: 4 }, 2.5), 2.5);
+});
+
+test("a voice standing on its next cue without that range is sent there, again while it stays missing, so the gate resumes (#3443)", () => {
+  // The laid silence ends where the next piece starts: the paused voice already stands on 3.18 but holds nothing ahead.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, undefined, 1000, 2000), true);
+  // Sent there: not again on the next gate ticks while the range loads, so the gate never loops on seeks.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 3.18, at: 1000 }, 1250, 2000), false);
+  // The range still missing after the retry delay: a stalled load is asked for again.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 3.18, at: 1000 }, 3000, 2000), true);
+  // Sent to another target before: sent to this one at once.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, false, { target: 1, at: 1000 }, 1250, 2000), true);
+  // Holding the range ahead: left where it stands; far from the target: moved.
+  assert.equal(cueMoves(3.18, 3.18, 0.5, true, undefined, 1000, 2000), false);
+  assert.equal(cueMoves(1, 3.18, 0.5, true, { target: 3.18, at: 1000 }, 1250, 2000), true);
+});
+
+test("a sound follows the playhead by its speed and is moved only past a large gap", () => {
+  // Still being prepared: no seek, no play, so its load is never restarted.
+  assert.deepEqual(followStep({ readyState: 1, seeking: false, paused: true, currentTime: 0 }, 0.4, 1), { seek: false, rate: 1, play: false });
+  // A seek under way: never asked again.
+  assert.equal(followStep({ readyState: 4, seeking: true, paused: true, currentTime: 0 }, 0.6, 1).seek, false);
+  // Behind by a little: played faster, never seeked (a seek drops sound and stalls the element).
+  const behind = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 1.9 }, 2, 1);
+  assert.equal(behind.seek, false);
+  assert.ok(behind.rate > 1 && behind.rate <= 1.2);
+  // Ahead by a little at 2x: played slower than 2x, within the catch-up band.
+  const ahead = followStep({ readyState: 4, seeking: false, paused: false, currentTime: 2.3 }, 2, 2);
+  assert.ok(ahead.rate < 2 && ahead.rate >= 1.6);
+  // A seek of the playhead: moved, and played.
+  assert.deepEqual(followStep({ readyState: 3, seeking: false, paused: true, currentTime: 0 }, 2, 1), { seek: true, rate: 1, play: true });
+  // Paused a little behind (a hold, a restart): moved to the playhead before it plays, never left to catch up.
+  assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.1 }, 1.2, 1), { seek: true, rate: 1, play: true });
+  // Paused on the playhead: played from where it is.
+  assert.equal(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.19 }, 1.2, 1).seek, false);
+});
+
+test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {
+  const ranges = (...spans: [number, number][]) => ({ length: spans.length, start: (i: number) => spans[i][0], end: (i: number) => spans[i][1] });
+  const loading = { readyState: 1, error: null, duration: 60, currentTime: 0, buffered: ranges([0, 1]) };
+  assert.equal(mediaHolds(loading, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 2.5]) }, 0, 2), true);
+  // Two ranges that do not join hold nothing between them.
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 1], [1.5, 3]) }, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4 }, 0, 2), true);
+  // Its ready state answers for where it stands only: a seek target elsewhere, or a seek under way, needs its ranges.
+  assert.equal(mediaHolds({ ...loading, readyState: 4 }, 30, 32), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, seeking: true }, 0, 2), false);
+  assert.equal(mediaHolds({ ...loading, readyState: 4, buffered: ranges([0, 1], [29.5, 33]) }, 30, 32), true);
+  // Past its end there is nothing to wait for; a failed one is said, never waited on.
+  assert.equal(mediaHolds({ ...loading, buffered: ranges([0, 60]) }, 59.5, 61.5), true);
+  assert.equal(mediaHolds({ ...loading, error: { code: 2 } }, 0, 2), true);
+  assert.equal(mediaHolds({ readyState: 0, error: null, duration: Number.NaN, currentTime: 0, buffered: null }, 0, 2), false);
 });
 
 test("a video's card offers the editor to who may change it and a view to a reader", () => {
@@ -472,4 +545,119 @@ test("a clip scene's sound choice is explained only when the scene left it to th
   assert.equal(sceneSoundReason({ plays: false, reason: "silent" }), "silent");
   assert.equal(sceneSoundReason({ plays: true, reason: "scene" }), null);
   assert.equal(sceneSoundReason(undefined), null);
+});
+
+test("a pace advisory dismissed is written once into quality.dismissed, a dense finding is never dismissible", () => {
+  const base = spec();
+  assert.equal(canDismiss({ kind: "pace", severity: "advisory", scene_id: "a" }), true);
+  assert.equal(canDismiss({ kind: "pace", severity: "dense", scene_id: "a" }), false);
+  assert.equal(canDismiss({ kind: "text_overlap", severity: "advisory", scene_id: "a" }), false);
+  const once = dismissFinding(base, "pace", "a");
+  assert.deepEqual(once.quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+  assert.equal(isDismissPending(once, "pace", "a"), true);
+  assert.equal(dismissFinding(once, "pace", "a"), once);
+  // A signed entry whose scene changed since is dismissed again, unsigned, for the save to sign anew.
+  const signed: EditorSpec = { ...base, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "abc" }] } };
+  assert.equal(isDismissPending(signed, "pace", "a"), false);
+  assert.deepEqual(dismissFinding(signed, "pace", "a").quality, { dismissed: [{ kind: "pace", scene_id: "a" }] });
+});
+
+test("after a save the draft adopts the server-stamped signature, so a later scene edit does not renew the dismissal", () => {
+  const pending = dismissFinding(spec(), "pace", "a");
+  const saved = { ...pending, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] } };
+  // An edit made while the save was on its way is kept; only the signature is taken from the saved spec.
+  const edited: EditorSpec = { ...pending, title: "edited meanwhile" };
+  const adopted = adoptDismissalSignatures(edited, saved);
+  assert.deepEqual(adopted.quality, { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-1" }] });
+  assert.equal(adopted.title, "edited meanwhile");
+  assert.equal(isDismissPending(adopted, "pace", "a"), false);
+  // Nothing to adopt: the spec itself, and a signed entry is never overwritten.
+  assert.equal(adoptDismissalSignatures(adopted, saved), adopted);
+  assert.equal(adoptDismissalSignatures(pending, spec()), pending);
+  const other = { ...saved, quality: { dismissed: [{ kind: "pace", scene_id: "a", signature: "sig-2" }] } };
+  assert.equal(adoptDismissalSignatures(adopted, other), adopted);
+});
+
+test("a dismissal is listed with its scene, restored one by one or all at once, and dismiss all skips what holds the render", () => {
+  const base = spec();
+  const sceneId = base.scenes[0].id ?? "";
+  assert.ok(sceneId);
+  const both = dismissFindings(base, [
+    { kind: "pace", severity: "advisory", scene_id: sceneId },
+    { kind: "pace", severity: "dense", scene_id: "x" },
+    { kind: "demo_camera", severity: "advisory", scene_id: "gone" },
+  ]);
+  assert.deepEqual(dismissedFindings(both), [
+    { kind: "pace", scene_id: sceneId, scene_index: 0 },
+    { kind: "demo_camera", scene_id: "gone", scene_index: -1 },
+  ]);
+  assert.deepEqual(dismissedFindings(restoreFinding(both, "pace", sceneId)), [{ kind: "demo_camera", scene_id: "gone", scene_index: -1 }]);
+  assert.equal(restoreFinding(base, "pace", sceneId), base);
+  assert.deepEqual(restoreAllFindings(both).quality, { dismissed: [] });
+  assert.equal(restoreAllFindings(base), base);
+});
+
+test("a narration said in cues is one chip per cue, where the voice says it; any other narration is one chip", () => {
+  const line = { scene_id: "T1", start: 2, seconds: 64.8, text: "All of it" };
+  assert.deepEqual(narrationChips(line), [{ key: "T1", text: "All of it", start: 2, seconds: 64.8, overrun: 0, step: null, estimated: true }]);
+  assert.equal(narrationChips({ ...line, state: "ready" })[0].estimated, false);
+  assert.deepEqual(narrationChips({ ...line, cues: [] }), narrationChips(line));
+  const cued = narrationChips({
+    ...line,
+    cues: [
+      { text: "Open the menu.", start: 2, seconds: 3.1, overrun: 0 },
+      { text: "Pick the case.", start: 9.4, seconds: 4.2, overrun: 1.5 },
+    ],
+  });
+  assert.deepEqual(
+    cued.map((chip) => [chip.key, chip.text, chip.start, chip.seconds, chip.overrun]),
+    [
+      ["T1#0", "Open the menu.", 2, 3.1, 0],
+      ["T1#1", "Pick the case.", 9.4, 4.2, 1.5],
+    ],
+  );
+});
+
+test("a cue is measured only once its take is spoken and measured; its step travels with it", () => {
+  const cues = [
+    { text: "Open the menu.", step: 1, start: 2, seconds: 3.1, overrun: 0, measured: true },
+    { text: "Pick the case.", step: 4, start: 9.4, seconds: 4.2, overrun: 0, measured: false },
+  ];
+  const line = { scene_id: "T1", start: 2, seconds: 20, text: "Open the menu. Pick the case.", cues };
+  assert.deepEqual(
+    narrationChips({ ...line, state: "ready" }).map((chip) => [chip.step, chip.estimated]),
+    [
+      [1, false],
+      [4, true],
+    ],
+  );
+  assert.deepEqual(
+    narrationChips({ ...line, state: "none" }).map((chip) => chip.estimated),
+    [true, true],
+  );
+});
+
+test("a silence over 2 s inside a narrated scene is a gap; a shorter one and an unnarrated scene are not", () => {
+  const scenes = [
+    { id: "T1", start: 0, end: 30 },
+    { id: "quiet", start: 30, end: 40 },
+  ];
+  const line = {
+    scene_id: "T1",
+    start: 1,
+    seconds: 20,
+    text: "x",
+    cues: [
+      { text: "a", start: 1, seconds: 3, overrun: 0 },
+      { text: "b", start: 5, seconds: 2, overrun: 0 },
+      { text: "c", start: 15, seconds: 4, overrun: 0 },
+    ],
+  };
+  assert.deepEqual(
+    narrationGaps([line], scenes).map((gap) => [gap.start, gap.seconds]),
+    [
+      [7, 8],
+      [19, 11],
+    ],
+  );
 });

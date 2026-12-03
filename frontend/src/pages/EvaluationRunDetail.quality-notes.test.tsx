@@ -76,6 +76,6 @@ describe("an entry whose agent run raised", () => {
     expect(screen.getByText(/scored 0: The agent's run failed, so it gave no answer\./)).toBeTruthy();
 
     renderWithProviders(<CoverageReasons leftOut={{ platform_error: 1 }} />);
-    expect(screen.getByText("1 entry: The platform could not run the agent.")).toBeTruthy();
+    expect(screen.getByText("1 entry: The platform could not run the agent, or refused some of its model calls.")).toBeTruthy();
   });
 });

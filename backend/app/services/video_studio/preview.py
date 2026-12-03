@@ -36,6 +36,8 @@ plays, a failure with its reason.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -47,7 +49,16 @@ from app.core.base_path import with_base_path
 from app.models.file_attachment import FileAttachment
 from app.models.user import User
 from app.models.video_studio import JOB_CANCELLED, JOB_FAILED, JOB_READY, VideoClip, VideoMusic, VideoProject, VideoTake
-from app.services.video_studio import beats, lexicon_store, media, motion_design, templates, themes, timeline
+from app.services.video_studio import (
+    beats,
+    lexicon_store,
+    media,
+    motion_design,
+    narration_cues,
+    templates,
+    themes,
+    timeline,
+)
 from app.services.video_studio.spec import (
     SpecProblem,
     VideoSpecError,
@@ -121,6 +132,59 @@ class _ClipPlaceholder:
             frame_count=max(1, int(self.duration * 24)),
             has_audio=self.has_audio,
         )
+
+
+async def uploaded_video(db: AsyncSession, file_id: object, *, has_audio: bool = False) -> timeline.ClipMedia:
+    """An uploaded video's planning numbers: probed once and kept by file, as the render reads them.
+
+    The preview plans a clip cut from an upload on its real length, so a trim
+    past its 4th second plays forward instead of holding a placeholder's last
+    frame. A file that cannot be read or probed plans at the placeholder's
+    numbers (*has_audio*: what the placeholder says of its sound).
+    """
+    import tempfile
+    from pathlib import Path
+
+    from app.core.utils import format_exception_message
+    from app.services.file_storage import file_storage
+    from app.services.video_studio import encoder, render_cache
+    from app.services.video_studio.insert_bezels import MEDIA_KIND
+
+    placeholder = _ClipPlaceholder(has_audio=has_audio).media()
+    try:
+        row = await db.get(FileAttachment, uuid.UUID(str(file_id)))
+    except (TypeError, ValueError):
+        return placeholder
+    if row is None or not (row.content_type or "").startswith("video/"):
+        return placeholder
+    key = str(row.id)
+    try:
+        kept = await render_cache.get_json(MEDIA_KIND, key)
+        if isinstance(kept, dict) and kept.get("duration"):
+            media = timeline.ClipMedia(**kept)
+        else:
+            with tempfile.TemporaryDirectory(prefix="xtm-preview-upload-") as work:
+                path = str(Path(work) / "upload")
+                await file_storage.download_to_path(row.s3_object_name, path)
+                info = await encoder.probe(path)
+            if info.duration <= 0 or not info.has_video:
+                return placeholder
+            media = timeline.ClipMedia(
+                info.duration, info.width, info.height, info.fps or 24.0, info.frame_count, info.has_audio
+            )
+            await render_cache.put_json(MEDIA_KIND, key, dataclasses.asdict(media))
+    except Exception as exc:  # the preview still plays the file, on the placeholder's numbers
+        logger.info("Upload %s not probed for the preview: %s", key, format_exception_message(exc))
+        return placeholder
+    fps = media.fps or 24.0
+    return timeline.ClipMedia(
+        duration=media.duration,
+        width=media.width or 1920,
+        height=media.height or 1080,
+        fps=fps,
+        frame_count=media.frame_count or max(1, round(media.duration * fps)),
+        has_audio=bool(media.has_audio),
+    )
 
 
 async def _clip(db: AsyncSession, clip_id: str) -> tuple[object, _ClipPlaceholder, dict | None]:
@@ -206,7 +270,7 @@ async def insert_source(db: AsyncSession, kind: str, ref: str) -> tuple[object, 
     if row is None:
         return None
     if (row.content_type or "").startswith("video/"):
-        return row.id, _ClipPlaceholder().media()
+        return row.id, await uploaded_video(db, row.id)
     size = await overlay_picture_size(db, row.id)
     return (row.id, timeline.ImageMedia(*size)) if size is not None else None
 
@@ -253,6 +317,13 @@ async def _theme(
         brand["logo"] = logo_id
     if palette.get("mark_file_id") and not spec.theme.logo_file_id:
         brand["mark"] = palette["mark_file_id"]
+    # The products a brand card lines up under its title, as the render serves them.
+    if template_id and templates.draws_brand_card(spec):
+        products = await templates.card_product_logos(
+            db, template_id, light=spec.theme.mode == "light", skip_files=timeline.palette_marks(spec, palette).values()
+        )
+        for index, file_id in enumerate(products):
+            brand[f"product/{index}"] = file_id
     theme = themes.build_theme(
         mode=spec.theme.mode,
         background_style=spec.theme.background,
@@ -263,6 +334,7 @@ async def _theme(
         text_color=spec.theme.text_color,
         has_logo="logo" in brand,
         has_mark="mark" in brand,
+        products=sum(1 for key in brand if key.startswith("product/")),
         motion=spec.theme.motion,
     )
     return theme, brand, notes, palette
@@ -389,7 +461,7 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     and plays nothing, like an AI shot.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import Bed
+    from app.services.video_studio.music import Bed, source_file_id, warm_preview_bed
 
     music = spec.music
     if music is None or not music.enabled:
@@ -418,6 +490,10 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         payload["url"] = music_bed_url(bed, user)
         # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
         payload["key"] = bed.digest()
+        # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
+        # that cannot play is left to the request, which says why.
+        with contextlib.suppress(RuntimeError):
+            warm_preview_bed(bed, await source_file_id(db, bed))
     return payload
 
 
@@ -454,6 +530,12 @@ async def _voice(
         return {**state, "state": "unavailable", "error": format_exception_message(exc)[:300]}, {}
     digests = [(line, voice.digest_of(target, line, voiceover, lexicon)) for line in lines]
     lengths = await asyncio.gather(*(voice.spoken_seconds(digest) for _line, digest in digests))
+    # A recording said in narration cues: each cue's length measured in its take, as the render lays it (#3438).
+    cue_texts = {
+        scene.id or "": [cue.text for cue in scene.narration_cues]
+        for scene in spec.scenes
+        if scene.type == "recording" and getattr(scene, "narration_cues", None)
+    }
     spoken: dict[str, dict] = {}
     missing: list[tuple[voice.Line, str]] = []
     for (line, digest), seconds in zip(digests, lengths, strict=True):
@@ -461,6 +543,15 @@ async def _voice(
             token, _expires = media.mint_voice_token(digest, user.id)
             url = with_base_path(f"/api/v1/video-studio/voice/{token}")
             spoken[line.scene_id] = {"state": "ready", "seconds": seconds, "audio_url": url, "key": digest}
+            if texts := cue_texts.get(line.scene_id):
+                spans = await voice.spoken_cue_spans(digest, texts)
+                if spans is not None and len(spans) == len(texts):
+                    bounds = tuple(narration_cues.spans_to_bounds(spans))
+                    spoken[line.scene_id]["cues"] = tuple(max(0.0, b - a) for a, b in bounds)
+                    # The silence each cue keeps after its last word: the pause check reads where it stops (#3503).
+                    spoken[line.scene_id]["tails"] = narration_cues.spans_to_tails(spans)
+                    # Where each cue is said in the take: the preview plays it laid as the render lays it.
+                    spoken[line.scene_id]["cue_bounds"] = bounds
         elif reason := await voice.failure(digest):
             spoken[line.scene_id] = {"state": "failed", "error": reason}
         else:
@@ -474,10 +565,16 @@ async def _voice(
     return state, spoken
 
 
-async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, float]:
-    """``scene id -> seconds`` of each narration of *spec* already spoken in its voice, read from the voice cache as the
-    editor's preview plans it (:func:`_voice`): the length a render places it at. Nothing is spoken here; a
-    narration not spoken yet, or a voice that cannot be read, has none."""
+def _voice_media(line: dict[str, Any]) -> timeline.VoiceMedia:
+    """A spoken line as the planner reads it: its length and, said in cues, each cue's length in its take."""
+    cues, tails = line.get("cues"), line.get("tails")
+    return timeline.VoiceMedia(float(line["seconds"]), tuple(cues) if cues else None, tuple(tails) if tails else None)
+
+
+async def spoken_voices(db: AsyncSession, spec: Any, user: User) -> dict[str, timeline.VoiceMedia]:
+    """``scene id -> VoiceMedia`` of each narration of *spec* already spoken in its voice, read from the voice cache as
+    the editor's preview plans it (:func:`_voice`): the length a render places it at, and each cue's length in a take
+    said in cues. Nothing is spoken here; a narration not spoken yet, or a voice that cannot be read, has none."""
     from app.core.utils import format_exception_message
 
     try:
@@ -486,7 +583,12 @@ async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, f
     except Exception as exc:  # the reading pace then, as before anything was spoken
         logger.info("Spoken narration lengths not read: %s", format_exception_message(exc))
         return {}
-    return {scene_id: float(line["seconds"]) for scene_id, line in lines.items() if line.get("seconds")}
+    return {scene_id: _voice_media(line) for scene_id, line in lines.items() if line.get("seconds")}
+
+
+async def spoken_lengths(db: AsyncSession, spec: Any, user: User) -> dict[str, float]:
+    """``scene id -> seconds`` of each narration of *spec* already spoken in its voice (:func:`spoken_voices`)."""
+    return {scene_id: voiced.duration for scene_id, voiced in (await spoken_voices(db, spec, user)).items()}
 
 
 async def build_preview(
@@ -559,17 +661,18 @@ async def build_preview(
             else:
                 states[sid] = {"state": "recording"}
         elif scene.type == "clip":
-            file_id = scene.file_id
-            # An upload is not probed before the render: its video element plays whatever sound it has.
-            clip_media = _ClipPlaceholder(has_audio=True)
+            file_id: object = scene.file_id
             if scene.clip_id:
-                file_id, clip_media, state = await _clip(db, scene.clip_id)
+                file_id, clip_numbers, state = await _clip(db, scene.clip_id)
                 if state is not None:
                     states[sid] = state
                 clip = await db.get(VideoClip, uuid.UUID(scene.clip_id))
                 if clip is not None and (clip.name or clip.prompt):
                     names[sid] = (clip.name or clip.prompt or "")[:120]
-            plan_media.clips[sid] = clip_media.media()
+                plan_media.clips[sid] = clip_numbers.media()
+            else:
+                # An upload plans on its probed numbers; unprobed, its video element plays whatever sound it has.
+                plan_media.clips[sid] = await uploaded_video(db, file_id, has_audio=True)
             if played.add(f"clip/{sid}", file_id) and scene.clip_id:
                 played.add(f"poster/{sid}", await _clip_poster(db, scene.clip_id))
         elif scene.type == "statement" and scene.backdrop is not None:
@@ -584,7 +687,9 @@ async def build_preview(
                 row = await db.get(FileAttachment, uuid.UUID(backdrop.file_id))
                 is_video = bool(row and (row.content_type or "").startswith("video/"))
                 plan_media.backdrops[sid] = (
-                    _ClipPlaceholder().media() if is_video else timeline.ImageMedia(width=1920, height=1080)
+                    await uploaded_video(db, row.id)
+                    if is_video and row
+                    else timeline.ImageMedia(width=1920, height=1080)
                 )
             if played.add(f"backdrop/{sid}", file_id) and backdrop.clip_id:
                 played.add(f"poster/{sid}", await _clip_poster(db, backdrop.clip_id))
@@ -651,7 +756,7 @@ async def build_preview(
     voice_state, narration_lines = await _voice(db, spec, user, speak=speak, lexicon=lexicon)
     for scene_id, line in narration_lines.items():
         if line.get("seconds"):
-            plan_media.voices[scene_id] = timeline.VoiceMedia(line["seconds"])
+            plan_media.voices[scene_id] = _voice_media(line)
     # The beats the render lands the cuts and the builds on: the same grid, read from the same analysis.
     plan_media.beats, beat_note = await beats.video_grid(spec, db=db)
     if beat_note:
@@ -714,6 +819,16 @@ async def build_preview(
         if scene is not None and scene.narration:
             line = narration_lines.get(scene_id, {"state": "none"})
             seconds = line.get("seconds") or timeline.estimate_narration_seconds(scene.narration, timeline.narration_speed(scene, spec))
+            cued = plan.narration_cues.get(scene_id, [])
+            # A take said in cues plays laid as the render lays it (``narration_cues.retime``): each piece of the take
+            # (``from`` to ``to``, seconds of the take) at ``at`` seconds of the line, silence before it.
+            laid = (
+                narration_cues.laid_pieces(line["cue_bounds"], [cue.start for cue in cued], float(seconds))
+                if line.get("cue_bounds")
+                else None
+            )
+            if laid:
+                seconds = max(float(seconds), laid[-1].take_to + laid[-1].shift)
             narration.append(
                 {
                     "scene_id": scene_id,
@@ -724,6 +839,20 @@ async def build_preview(
                     "audio_url": line.get("audio_url"),
                     "key": line.get("key"),
                     "error": line.get("error"),
+                    # A recording said in narration cues (#3390, #3438): one chip per cue where the voice says it, its
+                    # length measured in the spoken take (``measured``) or paced until it is spoken.
+                    "cues": [
+                        {
+                            "text": cue.text,
+                            "step": cue.step,
+                            "start": round(cue.start, 3),
+                            "seconds": round(max(cue.end - cue.start, 0.0), 3),
+                            "overrun": round(cue.overrun, 3),
+                            "measured": bool(line.get("cues")),
+                        }
+                        for cue in plan.narration_cues.get(scene_id, [])
+                    ],
+                    "pieces": [piece.as_dict() for piece in laid] if laid else None,
                 }
             )
     music = await _music(db, spec, plan, user)
