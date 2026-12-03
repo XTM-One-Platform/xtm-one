@@ -346,6 +346,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # Per type, the model the listing marks default, the models it retires, and until when that listing holds.
         self._listed_defaults: dict[str, str] = {}
         self._listed_retirements: dict[str, ModelRetirement] = {}
+        # Per decline category, the chat models the listing ranks for it (``decline_fallback``), best first.
+        self._listed_decline_fallbacks: dict[str, tuple[str, ...]] = {}
         self._listed_defaults_until = 0.0
         # The refresh in flight (:meth:`_read_stale_listing`), and whether any listing was read yet.
         self._listing_refresh: asyncio.Task | None = None
@@ -453,7 +455,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         out: list[GatewayModel] = []
         defaults: dict[str, str] = {}
         edit_masks: dict[str, bool | None] = {}
-        for m in response.data:
+        # category -> (rank, listing order, id)
+        decline_marks: dict[str, list[tuple[int, int, str]]] = {}
+        for order, m in enumerate(response.data):
             owner = getattr(m, "owned_by", None) or "gateway"
             self._owner_cache[m.id] = owner
             # Absent on an older gateway: no edits.
@@ -467,6 +471,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 for t in _DEFAULT_TYPES:
                     if t in default_for and _SLOT_TYPES.get(t, t) in declared:
                         defaults.setdefault(t, m.id)
+            for category, rank in _decline_fallback_ranks(m):
+                decline_marks.setdefault(category, []).append((rank, order, m.id))
             out.append(_listed_model(m, owner))
         if started < self._listing_published:
             return out
@@ -476,6 +482,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
         }
         self._image_edit_masks = edit_masks
+        self._listed_decline_fallbacks = {
+            category: tuple(model for _, _, model in sorted(marks)) for category, marks in decline_marks.items()
+        }
         self._listed_ids = frozenset(m.id for m in out)
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
         self._listing_read = True
@@ -508,6 +517,17 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         """The models the listing marks ``deprecated``, read like :meth:`marked_default_model`."""
         await self._read_stale_listing()
         return dict(self._listed_retirements)
+
+    async def marked_decline_fallbacks(self, category: str, *, wait: bool = False) -> tuple[str, ...]:
+        """The chat models the policy ranks for a *category* decline (XTM-One-Platform/ai-gateway#455).
+
+        Never blocks once a listing was read, as :meth:`serves_chat_model`; *wait* waits only for the first.
+        """
+        if wait and not self._listing_read:
+            await self._read_stale_listing()
+        elif self._listing_refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._start_listing_refresh()
+        return self._listed_decline_fallbacks.get(category, ())
 
     async def _read_stale_listing(self) -> None:
         """List the models again once the last listing is stale.
@@ -1004,6 +1024,23 @@ def _listed_model(entry: Any, owner: str) -> GatewayModel:
         retires_at=retires_at,
         replacement=replacement if isinstance(replacement, str) and replacement.strip() else None,
     )
+
+
+def _decline_fallback_ranks(entry: Any) -> list[tuple[str, int]]:
+    """``(category, rank)`` an entry's ``decline_fallback`` declares; on a declared chat model only.
+
+    Absent on an older gateway; a rank that is not a positive integer is dropped, never an error.
+    """
+    marks = getattr(entry, "decline_fallback", None)
+    if not isinstance(marks, dict):
+        return []
+    if "chat" not in declared_model_types(getattr(entry, "types", None), getattr(entry, "type", None)):
+        return []
+    return [
+        (category, rank)
+        for category, rank in marks.items()
+        if isinstance(category, str) and type(rank) is int and rank > 0
+    ]
 
 
 def _types_of(entry: Any) -> tuple[str, ...]:

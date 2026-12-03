@@ -2397,6 +2397,13 @@ class BaseLLMProvider(ABC):
         """
         return True
 
+    async def marked_decline_fallbacks(self, category: str, *, wait: bool = False) -> tuple[str, ...]:
+        """The models this provider ranks for a *category* decline, best first; none by default.
+
+        *wait* waits for a first listing when none was read yet; otherwise the one in hand answers.
+        """
+        return ()
+
     def _resolve_context_window(self, model: str | None) -> int:
         """The window the pre-flight check refuses *model*'s request against.
 
