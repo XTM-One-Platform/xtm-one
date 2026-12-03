@@ -4551,6 +4551,7 @@ async def _execute_sub_agent_task(
                         RUN_SUMMARY_CHARS,
                         read_call=f'get_full_task_result(task_id="{task_id}")',
                     ),
+                    error=delegated_run_schema_errors(task2),
                     messages=chat_messages,
                     stop_reason=delegated_run_stop_reason(task2),
                 )
@@ -5500,6 +5501,24 @@ def delegated_run_stop_reason(task: Any) -> str | None:
         return None
     reason = meta.get("stop_reason")
     return str(reason) if reason else None
+
+
+def delegated_run_schema_errors(task: Any) -> str | None:
+    """The schema errors a delegated *task*'s linked run records in ``error`` (#3541).
+
+    A partial answer off its output schema names its schema errors (field path,
+    what was expected), so a reviewer reading the run with ``get_run`` sees
+    which field failed, not only the task metadata ``schema_errors``. They go
+    in ``error``, never in ``result_summary``: the result stays the answer
+    alone, the JSON the ROI record parses (``roi_records.structured_output_of``).
+    A task with no schema error: ``None`` (the run's error is left as it is).
+    """
+    from app.services.structured_output import schema_errors_block
+
+    meta = getattr(task, "metadata_json", None) if task is not None else None
+    errors = meta.get("schema_errors") if isinstance(meta, dict) else None
+    block = schema_errors_block(list(errors)) if isinstance(errors, list) else ""
+    return block or None
 
 
 async def update_assignment_run(
