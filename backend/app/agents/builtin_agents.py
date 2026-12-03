@@ -202,9 +202,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "url": {
                                 "type": "string",
                                 "description": (
-                                    "Deep link to that exact entity: an OpenCTI / OpenAEV entity "
-                                    "on its product's base URL + the entity id; a CTEM case is "
-                                    "the `url` the case tool returned, copied as is."
+                                    "Deep link to that exact entity: the `link` or `url` a tool "
+                                    "returned for it in this run, copied as is (OpenCTI / OpenAEV "
+                                    "entity or CTEM case). Omit it for an entity no tool returned a link for."
                                 ),
                             },
                         },
@@ -273,9 +273,10 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "return. Ground every statement in concrete, named findings (specific "
     "actors, narratives, CVEs, brands, channels) - never generic statements. "
     "When a finding cites a specific OpenCTI/OpenAEV entity, set its OPTIONAL "
-    "`source_ref` to that entity's name + a deep link from that product's base URL "
-    "in your context and the entity id (for OpenCTI the universal "
-    "`/dashboard/id/ID` resolver is always valid); omit `source_ref` when there "
+    "`source_ref` to that entity's name + the `link` or `url` a tool returned "
+    "for that entity in this run, copied verbatim (never built from a base URL "
+    "and an id, never with an id from memory or a shortened id); omit the url "
+    "for an entity you did not read, and omit `source_ref` when there "
     "is no single linkable source. Prefer aggregation / distribution and count "
     "tools over enumerating raw objects.\n\n"
     "Read the CTEM cases too: `list_ctem_cases` (open ones, highest priority "

@@ -652,6 +652,21 @@ async def test_a_structured_json_result_keeps_its_links_on_the_registered_url(en
     assert json.loads(run.result_summary) == {"report": f"See {PUBLIC}/dashboard/id/{ENTITY}"}
 
 
+async def test_a_structured_json_result_drops_a_dead_platform_link(engine_run):
+    """#3519: a JSON field holding a resolver link with a short id prefix is
+    dropped, not shown as a dead link; the rest of the payload is kept."""
+    _JSON_SCHEMA["properties"]["url"] = {"type": "string"}
+    try:
+        run = await engine_run(
+            json.dumps({"report": "Hunt package", "url": f"{INTERNAL}/dashboard/id/8b3cbfca"}),
+            output_format="json",
+        )
+    finally:
+        _JSON_SCHEMA["properties"].pop("url")
+    assert run.status == "completed", run.error
+    assert json.loads(run.result_summary) == {"report": "Hunt package"}
+
+
 async def test_a_markdown_result_is_guarded_on_the_registered_url(engine_run):
     run = await engine_run(f"[the IOC]({INTERNAL}/dashboard/threats/indicators/{ENTITY})")
     assert run.result_summary == f"[the IOC]({PUBLIC}/dashboard/observations/indicators/{ENTITY})"
