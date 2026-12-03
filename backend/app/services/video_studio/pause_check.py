@@ -155,6 +155,60 @@ def _timed(word: Any) -> tuple[str, float, float]:
     return str(word.text), float(word.start), float(word.end)
 
 
+@dataclass(frozen=True)
+class HeardGap:
+    """The silence between two consecutive written words of one sentence as the voice said them: the words as
+    written (*before* bare of its mark), the mark ending *before* (``clause`` or ``None``), and the two words heard
+    (``(text, start, end)``, seconds, on the clock of the words heard)."""
+
+    before: str
+    after: str
+    mark: str | None
+    first: tuple[str, float, float]
+    second: tuple[str, float, float]
+
+    @property
+    def end(self) -> float:
+        """When the first word ends."""
+        return self.first[2]
+
+    @property
+    def start(self) -> float:
+        """When the second word starts."""
+        return self.second[1]
+
+    @property
+    def seconds(self) -> float:
+        """The gap between the two word times (what a speech-to-text reads; it overstates the waveform's)."""
+        return self.start - self.end
+
+
+def heard_gaps(text: str | None, heard: Sequence[Any]) -> list[HeardGap]:
+    """Every gap inside a sentence the voice made: *heard* (words with their times, the speech-to-text's) aligned on
+    *text* (the narration as written, its punctuation read), each pair of consecutive words matched on two consecutive
+    written words with no sentence-final mark between them."""
+    written = _WORD.findall(text or "")
+    words = sorted((_timed(w) for w in heard), key=lambda w: (w[1], w[2]))
+    words = [w for w in words if _norm(w[0])]
+    if len(written) < 2 or len(words) < 2:
+        return []
+    matcher = SequenceMatcher(a=[_norm(w) for w in written], b=[_norm(w[0]) for w in words], autojunk=False)
+    heard_at: dict[int, int] = {}
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            heard_at[block.a + k] = block.b + k
+    found: list[HeardGap] = []
+    for j in range(len(written) - 1):
+        i = heard_at.get(j)
+        if i is None or heard_at.get(j + 1) != i + 1:
+            continue
+        mark = _mark(written[j])
+        if mark == "sentence":
+            continue
+        found.append(HeardGap(_bare(written[j]), _bare(written[j + 1]), mark, words[i], words[i + 1]))
+    return found
+
+
 def _silence(
     first: tuple[str, float, float], second: tuple[str, float, float], voiced: Sequence[tuple[float, float]]
 ) -> tuple[float, float] | None:
@@ -181,29 +235,13 @@ def heard_pauses(
     consecutive words matched on two consecutive written words with no sentence-final mark between them. With
     *voiced* (the voice's voiced runs, on the words' clock) the silence is the waveform's between the two words, not
     the gap between their word times, which overstates it."""
-    written = _WORD.findall(text or "")
-    words = sorted((_timed(w) for w in heard), key=lambda w: (w[1], w[2]))
-    words = [w for w in words if _norm(w[0])]
-    if len(written) < 2 or len(words) < 2:
-        return []
-    matcher = SequenceMatcher(a=[_norm(w) for w in written], b=[_norm(w[0]) for w in words], autojunk=False)
-    heard_at: dict[int, int] = {}
-    for block in matcher.get_matching_blocks():
-        for k in range(block.size):
-            heard_at[block.a + k] = block.b + k
     found: list[Pause] = []
-    for j in range(len(written) - 1):
-        i = heard_at.get(j)
-        if i is None or heard_at.get(j + 1) != i + 1:
-            continue
-        mark = _mark(written[j])
-        if mark == "sentence":
-            continue
-        at, gap = words[i][2], words[i + 1][1] - words[i][2]
-        measured = _silence(words[i], words[i + 1], voiced) if voiced is not None else None
+    for heard_gap in heard_gaps(text, heard):
+        at, gap = heard_gap.end, heard_gap.seconds
+        measured = _silence(heard_gap.first, heard_gap.second, voiced) if voiced is not None else None
         if measured is not None:
             at, gap = measured
-        pause = Pause(scene_id, _bare(written[j]), _bare(written[j + 1]), at, gap, mark or "word")
+        pause = Pause(scene_id, heard_gap.before, heard_gap.after, at, gap, heard_gap.mark or "word")
         if _too_long(pause):
             found.append(pause)
     return found

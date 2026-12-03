@@ -543,6 +543,10 @@ class _Media:
         #: ``scene id -> the words heard in its cued take as the stem lays it`` (seconds of the laid take): what the
         #: narration-to-screen check reads once each cue is moved onto its step (:func:`_cued_segment`).
         self.cued_words: dict[str, tuple[tuple[str, float, float], ...]] = {}
+        #: ``scene id -> the words heard in its take as laid with its long post-comma silences kept to the beat``
+        #: (``comma_pause.tighten``, #3525; seconds of the laid take): the take ``voice_paths`` places and the plan is
+        #: timed on, so the stem lays these words with it.
+        self.paced_words: dict[str, tuple[tuple[str, float, float], ...]] = {}
         self.lexicon: Any = None
         #: ``scene id -> the digest of its narration as spoken`` (``reuse_index.voice_digests``).
         self.voice_digests: dict[str, str] = {}
@@ -1908,7 +1912,7 @@ async def _gather_media(
                     )
                     index = 0
                     continue
-            _place_narration(media, spoken, forced=forced)
+            _place_narration(media, spoken, forced=forced, workdir=workdir)
             index += 1
             await progress(6 + int(6 * index / len(lines)), "Voice-over (spoken and heard back)")
         # Every render and scene preview says the narration language pinned and what the accent check compared
@@ -1961,21 +1965,53 @@ async def _narration_fallback(user_id: object, failed: Any) -> Any:
     return voice.detached(target)
 
 
-def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool) -> None:
+def _comma_paced(media: _Media, spoken: voice_check.SpokenSegment, workdir: Path) -> tuple[str, float]:
+    """The take of *spoken* to lay and its length (seconds): a copy in *workdir* with each silence its voice left
+    after a comma over the natural beat brought back to it (``comma_pause.tighten``, #3525), its heard words moved with
+    it into ``media.paced_words`` and each cut said in the render's notes; the take as it is when nothing is cut or it
+    cannot be read. Done BEFORE the timeline is planned on it, so the plan's voice length, the narration reveals, the
+    subtitles and the ducking windows follow the take the stem lays. The take in the voice cache is never changed."""
+    from app.services.video_studio import comma_pause
+
+    duration = spoken.duration or 0.0
+    text = next((line.text for line in media.lines if line.scene_id == spoken.scene_id), None)
+    words = spoken.heard_words
+    if not spoken.path or not text or not words:
+        return spoken.path or "", duration
+    try:
+        tightened = comma_pause.tighten(spoken.path, text, words, str(workdir / f"paced-{spoken.scene_id}.wav"))
+    except (OSError, ValueError) as exc:  # a take that cannot be read is laid as it is
+        logger.info("Narration %s not paced: %s", spoken.scene_id, format_exception_message(exc))
+        return spoken.path, duration
+    if tightened is None:
+        return spoken.path, duration
+    media.paced_words[spoken.scene_id] = tightened.words
+    media.notes.extend(s for s in (cut.sentence(spoken.scene_id) for cut in tightened.cuts) if s not in media.notes)
+    return tightened.path, max(0.0, duration - tightened.removed_seconds)
+
+
+def _place_narration(
+    media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool, workdir: Path | None = None
+) -> None:
     """*spoken* as the render lays it: kept with its notes, its take placed when the render plays it.
 
     A narration that failed every attempt is placed only by a forced render, with its finding; one the closest voice
     of its speech model said is placed, with its finding too (:func:`_voice_findings`): a whole render stops
-    on it before drawing unless forced, a preview plays that voice.
+    on it before drawing unless forced, a preview plays that voice. With *workdir*, the take placed is the one with
+    its long post-comma silences kept to the beat (:func:`_comma_paced`), and the plan is timed on that take.
     """
     media.spoken.append(spoken)
     media.notes.extend(note for note in spoken.notes if note not in media.notes)
+    media.paced_words.pop(spoken.scene_id, None)
     if spoken.path and (spoken.status != voice_check.FAILED or forced):
+        path, duration = (
+            _comma_paced(media, spoken, workdir) if workdir is not None else (spoken.path, spoken.duration or 0.0)
+        )
         texts = media.cue_texts.get(spoken.scene_id)
-        measured = narration_cues.measured_cues(spoken.path, texts) if texts else None
+        measured = narration_cues.measured_cues(path, texts) if texts else None
         cues, tails = measured if measured is not None else (None, None)
-        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0, cues, tails)
-        media.voice_paths[spoken.scene_id] = spoken.path
+        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(duration, cues, tails)
+        media.voice_paths[spoken.scene_id] = path
 
 
 def _voice_findings(
@@ -2157,7 +2193,7 @@ def sync_findings(
             or sid not in plan.narration_starts
         ):
             continue
-        heard = media.cued_words.get(sid) or spoken.heard_words
+        heard = media.cued_words.get(sid) or media.paced_words.get(sid) or spoken.heard_words
         if not heard or sid not in media.voice_paths:
             continue
         start = plan.narration_starts[sid]
@@ -2194,6 +2230,8 @@ async def build_stem(
         for s in (media.spoken if media is not None else ())
         if s.heard_words and voice_paths.get(s.scene_id) == s.path
     }
+    # A take laid with its long post-comma silences kept to the beat (#3525) goes with the words moved with it.
+    words.update(media.paced_words if media is not None else {})
     segments = [
         stitch.Segment(
             scene_id,
@@ -2258,12 +2296,24 @@ async def _retake_drifted(
                 f"({format_exception_message(exc)[:160]})."
             )
             continue
-        planned = before.duration or 0.0
-        fits = spoken.duration is not None and spoken.duration <= planned + 1e-3
-        if spoken.path is None or spoken.status != voice_check.PASSED or spoken.fallback or not fits:
+        # The time the plan gave the take it replaces: its laid length once its comma pauses were kept to the beat.
+        laid = media.plan.voices.get(scene)
+        planned = (laid.duration if laid is not None else before.duration) or 0.0
+        passed = spoken.path is not None and spoken.status == voice_check.PASSED and not spoken.fallback
+        # The fresh take is laid as every take is: its long post-comma silences kept to the beat (#3525), judged on
+        # that laid length, so a retake never brings back the mid-sentence pause the first take had paced away.
+        kept = media.paced_words.pop(scene, None)
+        noted = len(media.notes)
+        path, length = _comma_paced(media, spoken, folder) if passed else (spoken.path or "", spoken.duration or 0.0)
+        fits = spoken.duration is not None and length <= planned + 1e-3
+        if not passed or not fits:  # the take placed before stays, with its paced words and its notes alone
+            del media.notes[noted:]
+            media.paced_words.pop(scene, None)
+            if kept is not None:
+                media.paced_words[scene] = kept
             why = (
-                f"it lasts {spoken.duration:.2f} s, past the {planned:.2f} s planned"
-                if spoken.status == voice_check.PASSED and not spoken.fallback and spoken.path and not fits
+                f"it lasts {length:.2f} s, past the {planned:.2f} s planned"
+                if passed and not fits
                 else f"it did not pass its own check in the video's voice ({spoken.reason or spoken.status})"
             )
             media.notes.append(
@@ -2271,7 +2321,7 @@ async def _retake_drifted(
             )
             continue
         media.spoken[media.spoken.index(before)] = spoken
-        media.voice_paths[scene] = spoken.path
+        media.voice_paths[scene] = path
         media.notes.extend(note for note in spoken.notes if note not in media.notes)
         media.notes.append(
             f"Scene {scene}: its take said another scene's sentence instead of its own text; spoken again once, "
@@ -2442,7 +2492,10 @@ async def check_render(
     # A take that said another scene's sentence instead of its own text is spoken again once, like a narration that
     # failed its own check, then the sound is mixed and heard again (*remix*); a sentence written once and said twice
     # in its own scene is never retaken, and every finding of the second hearing stands.
+    # Everything a retake changes on *media*, kept so a remix that fails puts the placed takes back whole: their paths,
+    # their spoken records, the word times laid for them (paced and cued) and the notes written before the retake.
     kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
+    kept_paced, kept_cued, kept_notes = dict(media.paced_words), dict(media.cued_words), list(media.notes)
     if (
         remix is not None
         and scene_id is None
@@ -2457,6 +2510,11 @@ async def check_render(
             media.voice_paths.clear()
             media.voice_paths.update(kept_paths)
             media.spoken[:] = kept_spoken
+            media.paced_words.clear()
+            media.paced_words.update(kept_paced)
+            media.cued_words.clear()
+            media.cued_words.update(kept_cued)
+            media.notes[:] = kept_notes
             media.notes.append(f"The narration spoken again was not placed: {format_exception_message(exc)[:300]}")
             stem = await remix()
         checks = await hear(stem)
