@@ -228,8 +228,8 @@ async def test_a_copy_reset_to_mobilize_waits_on_its_own_card_and_the_answer_mov
         assert copy is not None and copy.demo is True
         assert copy.state == "waiting_decision" and copy.tickets == []
         history = await _history(session, clone_id)
-        # The source's history up to its wait on mobilize, the copy note, then the gate pending again.
-        assert history == [before[0], ("note", None, None), ("gate", "ctem.mobilize", "waited")]
+        # The source's history up to its wait on mobilize, then the gate pending again; no note (#3528).
+        assert history == [before[0], ("gate", "ctem.mobilize", "waited")]
         card = await _card(session, clone_id)
         assert card.correlation_key == f"ctem:f1:case-mobilize:{clone_id}"
         assert card.status == "blocked" and card.needs_human is True
