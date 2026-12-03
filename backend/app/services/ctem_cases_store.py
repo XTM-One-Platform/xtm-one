@@ -1048,7 +1048,7 @@ async def case_ids_for_validation_ref(
     if not wanted_provider or not wanted_ref:
         return []
     rows = await db.execute(
-        select(CtemCase.id, CtemCase.validations).where(
+        select(CtemCase.id, CtemCase.validations, CtemCase.demo).where(
             CtemCase.organization_id == organization_id,
             CtemCase.state.in_(OPEN_STATES),
             # A staged demo is never matched; a copy gone live (#3528) is, as in production.
@@ -1056,15 +1056,16 @@ async def case_ids_for_validation_ref(
         )
     )
     found: list[uuid.UUID] = []
-    for case_id, validations in rows.all():
+    copies: list[uuid.UUID] = []
+    for case_id, validations, demo in rows.all():
         if any(
             isinstance(v, dict) and v.get("provider") == wanted_provider and v.get("ref") == wanted_ref
             for v in validations or []
         ):
-            found.append(case_id)
-            if len(found) >= limit:
-                break
-    return found
+            (copies if demo else found).append(case_id)
+    # A copy reset to mobilize keeps its source's validations: a ref both name is the source's
+    # simulation, so a production case wins; a live copy answers only a ref no production case names.
+    return (found or copies)[: max(1, limit)]
 
 
 @dataclass(frozen=True)

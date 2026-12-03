@@ -299,6 +299,17 @@ async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_
             session, organization_id=org_id, provider="openaev", ref="simulation/aev-1"
         )
         assert clone_id in found
+        # A ref the source names too is the source's simulation: the production case alone answers it.
+        reread_source = await session.get(CtemCase, source_id)
+        assert reread_source is not None
+        reread_source.validations = [{"provider": "openaev", "ref": "simulation/aev-1"}]
+        await session.commit()
+        both = await store.case_ids_for_validation_ref(
+            session, organization_id=org_id, provider="openaev", ref="simulation/aev-1"
+        )
+        assert both == [source_id]
+        reread_source.validations = []
+        await session.commit()
         # Its platform events reach administrators alone, as its page does.
         from app.services.ctem_cases_view import user_sees_case
 

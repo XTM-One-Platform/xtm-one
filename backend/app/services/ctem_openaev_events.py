@@ -395,9 +395,18 @@ async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
 
 
 async def route(
-    db: AsyncSession, event: str, payload: Mapping[str, Any], *, now: datetime | None = None
+    db: AsyncSession,
+    event: str,
+    payload: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    demo_ids: set[str] | None = None,
 ) -> list[tuple[str, dict[str, Any], str]]:
-    """Write the history entries of a delivery; the platform events to raise after the commit."""
+    """Write the history entries of a delivery; the platform events to raise after the commit.
+
+    ``demo_ids`` collects the ids of the live demo copies (#3528) the delivery moved: their
+    frames go to administrators alone, as the copies themselves.
+    """
     from app.services.ctem_case_loop import case_data
     from app.services.ctem_cases import SYSTEM_ACTOR
 
@@ -410,6 +419,8 @@ async def route(
     now = now or datetime.now(UTC)
     out: list[tuple[str, dict[str, Any], str]] = []
     for case in await matching_cases(db, resource_id):
+        if demo_ids is not None and getattr(case, "demo", False):
+            demo_ids.add(str(case.id))
         db.add(
             CtemCaseEvent(
                 case_id=case.id,
@@ -432,9 +443,14 @@ async def route(
     return out
 
 
-def case_frames(pending: list[tuple[str, dict[str, Any], str]], at: datetime) -> list[dict[str, str]]:
-    """One ``ctem_case_update`` frame per case a delivery moved (CTEM-15-UI, #956): ids and states only."""
-    from app.services.ctem_loop_stream import case_frame
+def case_frames(
+    pending: list[tuple[str, dict[str, Any], str]], at: datetime, admins_only: set[str] | None = None
+) -> list[dict[str, str]]:
+    """One ``ctem_case_update`` frame per case a delivery moved (CTEM-15-UI, #956): ids and states only.
+
+    A case in ``admins_only`` (a live demo copy, #3528) gets the administrators-only marker.
+    """
+    from app.services.ctem_loop_stream import ADMINS_ONLY, case_frame
 
     frames: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -443,7 +459,10 @@ def case_frames(pending: list[tuple[str, dict[str, Any], str]], at: datetime) ->
         if not case_id or case_id in seen:
             continue
         seen.add(case_id)
-        frames.append(case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat()))
+        frame = case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat())
+        if admins_only and case_id in admins_only:
+            frame[ADMINS_ONLY] = "1"
+        frames.append(frame)
     return frames
 
 
@@ -463,13 +482,14 @@ async def note_event(event: str, payload: Mapping[str, Any], *, verified: bool) 
 
     try:
         now = datetime.now(UTC)
+        demo_ids: set[str] = set()
         async with async_session() as db:
-            pending = await route(db, event, payload, now=now)
+            pending = await route(db, event, payload, now=now, demo_ids=demo_ids)
             if not pending:
                 return 0
             await db.commit()
         # The case page, the board and Act now re-read at once (live, no poll).
-        await publish_case_updates(case_frames(pending, now))
+        await publish_case_updates(case_frames(pending, now, demo_ids))
         from app.services.ctem_case_routing import stamp_owners
 
         # Exactly one fleet hears each case event: its owner (#1390).
