@@ -35,7 +35,7 @@ def work(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         found["items"] = [_item(f"ctem:scoping-not-relevant:{case.id}"), _item(f"ctem:f1:case:{case.id}")]
         found["timers"] = [SimpleNamespace(correlation_key=f"ctem-loop-reminder:{case.id}", state="armed")]
 
-    async def _open_items(_db: Any, _case: Any) -> list[Any]:
+    async def _open_items(_db: Any, _case: Any, **_kw: Any) -> list[Any]:
         return list(found["items"])
 
     async def _armed_timers(_db: Any, _case: Any) -> list[Any]:
@@ -364,6 +364,27 @@ def test_a_payload_write_and_a_requeue_lock_the_row() -> None:
     assert "or payload is not None:" in update_src
     assert "query = query.with_for_update()" in update_src
     assert ".with_for_update()" in inspect.getsource(work_item.requeue_work_item)
+
+
+async def test_the_bounded_cleanup_reads_the_items_locked_and_fresh() -> None:
+    """A requeue committed after the sweep's first read is seen: the rows are read FOR UPDATE, refreshed."""
+
+    class _Capture:
+        def __init__(self) -> None:
+            self.statements: list[Any] = []
+
+        async def execute(self, statement: Any) -> Any:
+            self.statements.append(statement)
+            return SimpleNamespace(scalars=lambda: iter(()))
+
+    case = _case(state="resolved", state_since=NOW)
+    locked, plain = _Capture(), _Capture()
+    await ctem_case_delete._open_items(locked, case, lock=True)  # type: ignore[arg-type]
+    await ctem_case_delete._open_items(plain, case)  # type: ignore[arg-type]
+    (stmt,), (plain_stmt,) = locked.statements, plain.statements
+    assert stmt._for_update_arg is not None
+    assert stmt.get_execution_options().get("populate_existing") is True
+    assert plain_stmt._for_update_arg is None
 
 
 async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:

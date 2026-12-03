@@ -224,19 +224,21 @@ def _belongs_to(column: Any, payload: Any, case: Any, *, text_column: Any = None
     return or_(*clauses)
 
 
-async def _open_items(db: AsyncSession, case: Any) -> list[Any]:
+async def _open_items(db: AsyncSession, case: Any, *, lock: bool = False) -> list[Any]:
+    """The open work items of *case*; *lock*: read under ``FOR UPDATE``, fresh from the committed rows (#3560).
+
+    The cleanup of an earlier close decides on each item's filing time: a requeue committed
+    after the sweep first read the item must be seen, never a stale copy the session holds.
+    """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
-    return list(
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
-                    WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
-                )
-            )
-        ).scalars()
+    query = select(WorkItem).where(
+        _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
+        WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
     )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return list((await db.execute(query)).scalars())
 
 
 def filed_at(created: Any, payload: Any) -> datetime | None:
@@ -347,7 +349,9 @@ async def cancel_case_work(
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
 
-    candidates = [i for i in await _open_items(db, case) if _filed_by(i, filed_before)]
+    # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
+    open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
+    candidates = [i for i in open_items if _filed_by(i, filed_before)]
     flow_held = await _flow_held_ids(db, candidates) if keep_held else set()
     items = [
         i
