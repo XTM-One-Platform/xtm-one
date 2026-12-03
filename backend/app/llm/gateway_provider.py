@@ -328,6 +328,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         self._listing_read = False
         # Every id of the last listing read.
         self._listed_ids: frozenset[str] = frozenset()
+        # Listings started, and the one last published: an older one landing late is not published.
+        self._listings_started = 0
+        self._listing_published = 0
         # Per model: the ElevenLabs account's voices (``GET /v1/audio/voices``) and when they were read,
         # and a failed read's message until it is tried again.
         self._account_voices: dict[str, tuple[float, list[Voice]]] = {}
@@ -405,6 +408,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
     async def _models_with_meta(self, client: openai.AsyncOpenAI | None = None) -> list[GatewayModel]:
         """Every gateway model with its upstream owner (``owned_by``) and types (:func:`_types_of`)."""
+        self._listings_started += 1
+        started = self._listings_started
         try:
             response = await (client or self.client).models.list()
         except Exception as e:
@@ -431,6 +436,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                     if t in default_for and _SLOT_TYPES.get(t, t) in declared:
                         defaults.setdefault(t, m.id)
             out.append(_listed_model(m, owner))
+        if started < self._listing_published:
+            return out
+        self._listing_published = started
         self._listed_defaults = defaults
         self._listed_retirements = {
             m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
@@ -463,11 +471,15 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         """
         refresh = self._listing_refresh
         if refresh is None and self._listed_defaults_until <= time.monotonic():
-            self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
-            refresh = self._listing_refresh = asyncio.create_task(self._refresh_listing())
+            refresh = self._start_listing_refresh()
         elif refresh is None or self._listing_read:
             return
         await asyncio.shield(refresh)
+
+    def _start_listing_refresh(self) -> asyncio.Task:
+        self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
+        self._listing_refresh = asyncio.create_task(self._refresh_listing())
+        return self._listing_refresh
 
     async def _refresh_listing(self) -> None:
         try:
@@ -697,11 +709,13 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
     async def serves_chat_model(self, model: str) -> bool:
         """In the row's catalog or the gateway's listing: the issuer's policy refuses any other (403).
 
-        Read like :meth:`marked_default_model`; with no listing read yet, the model is tried, as before.
+        Never waits: a stale listing is refreshed in the background, and the one in hand answers
+        (a decline's stream reset waits on this). With none read yet, the model is tried, as before.
         """
         if model in self.catalog_models:
             return True
-        await self._read_stale_listing()
+        if self._listing_refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._start_listing_refresh()
         return not self._listing_read or model in self._listed_ids
 
     async def max_tools_for(self, model: str | None) -> int:
