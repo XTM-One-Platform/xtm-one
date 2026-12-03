@@ -115,6 +115,15 @@ OVERLAY_FADE = "an overlay fading over a held picture (lower third, caption, bad
 DRIFTING_HOLD = "a held frame drifting in, one sharp picture"
 MOVED_PICTURE = "one picture moved a little, not two pictures mixed"
 SHARP_PICTURE = "one sharp picture at full size, moved or pushed a fraction of a pixel, not two pictures mixed"
+DIMMED_HOLD = "a held picture dimming or lighting under a fading layer (a highlight, a click ring), one picture"
+#: A held page under a dim layer fading in or out (a highlight dimming all but its target, #3533 H4): the neighbours
+#: differ by one gain and one lift over the page, the pixels an overlay draws left out. A gain this far from 1 at
+#: least (a highlight's dim mid-fade reads 0.95 to 0.98 a frame) and at most :data:`DIM_GAIN_REACH` from it, fitted
+#: on at least :data:`DIM_EXPLAINED` of the change with under :data:`OVERLAY_AREA` of the frame left out, is one
+#: picture dimming; a scroll step reads a gain under 0 and a cut about -0.5, and a page step is never one gain.
+DIM_GAIN_MIN = 0.01
+DIM_GAIN_REACH = 0.5
+DIM_EXPLAINED = 0.5
 #: The widest a frame read as a double image is read again at (:func:`confirm`): the render's own size up to this.
 CONFIRM_WIDTH = 1920
 #: A frame drawing at least this share of its neighbours' detail where they differ (:func:`sharpness`) is one sharp
@@ -167,6 +176,14 @@ class Blend:
     #: What the frame read as one neighbour moved leaves, over what the mix leaves (:func:`_moved_against_mixed`;
     #: ``None``: not read, the frame is no mix).
     moved: float | None = None
+    #: How the neighbours read as one picture under a dim layer (:func:`_dim_fit`: explained share, gain, area left
+    #: out; ``None``: not read, the frame is no mix).
+    dim: tuple[float, float, float] | None = None
+
+    @property
+    def dimmed(self) -> bool:
+        """The neighbours are one held picture under a dim layer fading (:data:`DIMMED_HOLD`)."""
+        return self.dim is not None and dims(*self.dim)
 
     @property
     def mixed(self) -> bool:
@@ -207,6 +224,8 @@ class Blend:
         why = self.excused
         if why is None and self.mixed and self.box < OVERLAY_BOX:
             return OVERLAY_FADE
+        if why is None and self.mixed and self.dimmed:
+            return DIMMED_HOLD
         return why
 
     @property
@@ -252,8 +271,9 @@ def read_blend(before: Any, frame: Any, after: Any) -> Blend | None:
     explained, pushed, shift = _zoom_fit(a, b)
     zoom = (explained, pushed)
     low, high = BLEND_RANGE
-    moved = _moved_against_mixed(a, f, b, blend) if low < blend < high and residual < MAX_RESIDUAL else None
-    extra = {"shift": shift, "box": box, "moved": moved}
+    mixed = low < blend < high and residual < MAX_RESIDUAL
+    moved = _moved_against_mixed(a, f, b, blend) if mixed else None
+    extra = {"shift": shift, "box": box, "moved": moved, "dim": _dim_fit(a, b) if mixed else None}
     first, second = _edges(a, EDGE_LEVELS), _edges(b, EDGE_LEVELS)
     only_first = first & ~binary_dilation(second, iterations=2)
     only_second = second & ~binary_dilation(first, iterations=2)
@@ -308,6 +328,93 @@ def overlay_box(before: Any, after: Any) -> float | None:
     if a.shape != b.shape:
         return None
     return _box(binary_dilation(np.abs(gaussian_filter(b, 1.0) - gaussian_filter(a, 1.0)) > EDGE_LEVELS, iterations=2))
+
+
+def _dim_fit(a: Any, b: Any) -> tuple[float, float, float]:
+    """*b* read as *a* under one gain and one lift (a dim layer over the whole held page): the share of their change
+    it explains, the gain, and the share of the frame left out as an overlay's (a ring, a caption) drawing."""
+    explained, gain, keep = _fit_dim(a, b)
+    return explained, gain, float((~keep).mean())
+
+
+def _fit_dim(a: Any, b: Any) -> tuple[float, float, Any]:
+    """:func:`_dim_fit` with the pixels the fit kept (a boolean mask of the frame's shape) instead of the share left
+    out."""
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
+    shape = np.shape(a)
+
+    soft_a = gaussian_filter(np.asarray(a, dtype=np.float32), 1.0).ravel()
+    soft_b = gaussian_filter(np.asarray(b, dtype=np.float32), 1.0).ravel()
+    target = soft_b - soft_a
+    columns = np.stack([soft_a, np.ones_like(soft_a)], axis=1)
+    keep = np.ones(target.shape, dtype=bool)
+    fit = np.zeros(2)
+    for _ in range(3):
+        if int(keep.sum()) < MIN_OWN_EDGES:
+            return 0.0, 1.0, np.zeros(shape, dtype=bool)
+        fit, *_ = np.linalg.lstsq(columns[keep], target[keep], rcond=None)
+        rest = target - columns @ fit
+        spread = max(1.0, float(np.sqrt(np.mean(rest[keep] ** 2))))
+        keep = ~binary_dilation((np.abs(rest) > 4 * spread).reshape(shape), iterations=3).ravel()
+    energy = float((target[keep] ** 2).sum())
+    if energy <= 1e-6:
+        return 0.0, 1.0, keep.reshape(shape)
+    explained = 1.0 - float(((target - columns @ fit)[keep] ** 2).sum()) / energy
+    return explained, 1.0 + float(fit[0]), keep.reshape(shape)
+
+
+def dims(explained: float, gain: float, left_out: float) -> bool:
+    """Whether a :func:`_dim_fit` reads one held picture under a dim layer fading (:data:`DIMMED_HOLD`)."""
+    return explained >= DIM_EXPLAINED and DIM_GAIN_MIN <= abs(gain - 1.0) <= DIM_GAIN_REACH and left_out < OVERLAY_AREA
+
+
+def dimmed(before: Any, after: Any) -> bool:
+    """Whether *after* is *before* under a dim layer fading (full-size frames)."""
+    a, b = (np.asarray(x, dtype=np.float32) for x in (before, after))
+    return a.shape == b.shape and dims(*_dim_fit(a, b))
+
+
+def _two_pictures_inside(a: Any, f: Any, b: Any, where: Any) -> bool:
+    """Whether *f* blends two pictures inside the pixels *where* (those a dim fit left out as an overlay's): both
+    neighbours draw edges of their own there (:data:`MIN_OWN_EDGES` each) and *f* draws :data:`MIN_SHARE` of each
+    set. An overlay fading in or out draws its edges on one side only; a page change in a small region draws both."""
+    from scipy.ndimage import binary_dilation
+
+    first, second = _edges(a, EDGE_LEVELS) & where, _edges(b, EDGE_LEVELS) & where
+    only_first = first & ~binary_dilation(second, iterations=2)
+    only_second = second & ~binary_dilation(first, iterations=2)
+    if int(only_first.sum()) < MIN_OWN_EDGES or int(only_second.sum()) < MIN_OWN_EDGES:
+        return False
+    seen = binary_dilation(_edges(f, EDGE_LEVELS * FAINT), iterations=1)
+    return min(float(seen[only_first].mean()), float(seen[only_second].mean())) >= MIN_SHARE
+
+
+def _held_step(a: Any, b: Any) -> bool:
+    """Whether *b* is *a* under one gain and one lift, the dim's step between them at most :data:`DIM_GAIN_REACH`
+    (no minimum: one frame of a slow fade dims under a percent), or *a* shown again outside an overlay's pixels."""
+    explained, gain, left_out = _dim_fit(a, b)
+    if left_out >= OVERLAY_AREA or abs(gain - 1.0) > DIM_GAIN_REACH:
+        return False
+    return explained >= DIM_EXPLAINED or (explained == 0.0 and gain == 1.0)
+
+
+def dimmed_through(before: Any, middle: Any, after: Any) -> bool:
+    """Whether *before*, *middle* and *after* (full-size frames, :func:`confirm`) are one held picture under a dim
+    layer fading: the neighbours read as one dimmed picture (:func:`dimmed`) and the middle frame itself steps from
+    each by one gain and one lift, so a frame that blends a page step under the dim is never excused by its
+    neighbours alone (#3533 review); inside the pixels the fit leaves out as an overlay's, the middle frame must not
+    blend two pictures (:func:`_two_pictures_inside`), so a page change in a small region is never read as a ring or
+    a caption fading (#3533 second review)."""
+    a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, middle, after))
+    if not a.shape == f.shape == b.shape:
+        return False
+    explained, gain, keep = _fit_dim(a, b)
+    if not dims(explained, gain, float((~keep).mean())):
+        return False
+    if _two_pictures_inside(a, f, b, ~keep):
+        return False
+    return _held_step(a, f) and _held_step(f, b)
 
 
 def _zoom_fit(a: Any, b: Any) -> tuple[float, float, float]:
@@ -402,6 +509,10 @@ class DoubleWatch:
     excused: list[list[Any]] = field(default_factory=list)
     #: Also judge a frame between two neighbours that differ by content drawn on one side only (#10100).
     appearing: bool = False
+    #: Excuse a mix between neighbours that are one held picture under a dim layer (:data:`DIMMED_HOLD`): the render's
+    #: watch only. The render-rate take check (``double_take.judge``) turns it off, a take frame blended under a dim
+    #: stays judged as a double image (#3533 review).
+    dimming: bool = True
     #: The distinct pictures kept: ``(first watch frame, last watch frame, scene id, picture)``, a picture repeated
     #: on the frames that follow it (a lower-rate take doubled by the render) kept once (#3204).
     _kept: list[tuple[int, int, Any, Any]] = field(default_factory=list)
@@ -432,7 +543,10 @@ class DoubleWatch:
         read = read_blend(before, current, after)
         if read is None:
             return
-        if (why := read.excused_in_render) is not None:
+        why = read.excused_in_render
+        if why == DIMMED_HOLD and not self.dimming:
+            why = None
+        if why is not None:
             self.excused.append([middle, why])
             return
         if read.double:
@@ -504,7 +618,8 @@ def sharpness(before: Any, frame: Any, after: Any) -> float | None:
 async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: float) -> int:
     """Read each hit of *watch* again at the render's own size (*read*, the MP4 at *fps*; *watch* read it at
     *rate*): a frame whose neighbours differ only inside a small box (:data:`OVERLAY_BOX`, a caption giving way to the
-    next over a held picture) is excused as an overlay (:data:`OVERLAY_FADE`), and one drawing :data:`SHARP_ONE` or
+    next over a held picture) is excused as an overlay (:data:`OVERLAY_FADE`), one whose neighbours are one held
+    picture under a dim layer fading is excused as such (:data:`DIMMED_HOLD`, #3533), and one drawing :data:`SHARP_ONE` or
     more of its neighbours' detail is one sharp picture, moved from its hits to its excused frames
     (:data:`SHARP_PICTURE`). A hit restored from a checkpoint with no neighbours kept is
     read between the watch frames on either side of it. At most :data:`MAX_CONFIRMED` hits are read; a hit whose
@@ -540,6 +655,9 @@ async def confirm(watch: DoubleWatch, read: FrameReader, *, rate: float, fps: fl
         box = overlay_box(frames[0], frames[2])
         if box is not None and box < OVERLAY_BOX:
             why[middle] = OVERLAY_FADE
+            continue
+        if dimmed_through(*frames):
+            why[middle] = DIMMED_HOLD
             continue
         measured = sharpness(*frames)
         if measured is not None and measured >= SHARP_ONE:

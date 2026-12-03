@@ -231,7 +231,8 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
 #: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390. 76: a recording
 #: scene's narration cues laying a silence inside a sentence, ``mid_sentence_pause``, blocking, issue #3503.
-QUALITY_REPORT_VERSION = 76
+#: 77: a held picture dimming under a fading highlight read as one picture, not a ``double_image`` (issue #3533, H4).
+QUALITY_REPORT_VERSION = 77
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
