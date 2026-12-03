@@ -2842,6 +2842,10 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
     the window reaches its start or its end. A music file or an AI track
     starts where it plays at that point of the whole video (*full*: the whole
     video's planned document); a built-in score is composed for the window.
+    A score (``music.cues``) keeps the cue playing where the window starts,
+    re-anchored on the window's first scene and started where it plays at that
+    point of the whole video, and the cues that start inside the window
+    (:func:`window_cues`).
     """
     scenes = list(effective.get("scenes") or [])
     ids = [scene.get("id") for scene in scenes]
@@ -2857,12 +2861,50 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
         window["fade_out"] = False
     music = window.get("music")
     planned = {scene.get("id"): scene for scene in full.get("scenes") or []}
-    if isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
+    if isinstance(music, dict) and music.get("cues"):
+        music["cues"] = window_cues(music["cues"], ids, first, end, planned)
+    elif isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
         offset = float((planned.get(ids[first]) or {}).get("start") or 0.0)
         music["start"] = round(min(600.0, float(music.get("start") or 0.0) + offset), 3)
         if music.get("ending") == "natural":
             music["ending"] = "fade"
     return window, index - first
+
+
+def window_cues(cues: list, ids: list, first: int, end: int, planned: dict) -> list:
+    """The music cues of a scene preview's window ``ids[first:end]``, resolved on the whole video first.
+
+    The cue playing where the window starts (the last cue whose scene comes at
+    or before the window's first scene; the first cue plays from the video's
+    start whatever scene it names) is re-anchored on the window's first scene,
+    a music file or an AI track started where it plays at that point of the
+    whole video (*planned*: the whole video's planned scenes by id). The cues
+    whose scene is inside the window follow as written; the cues before and
+    after it are left out. So the window plays the same bars at the same
+    place as the whole render, and never names a scene it does not hold.
+    """
+    order = {scene_id: position for position, scene_id in enumerate(ids)}
+    listed = [cue for cue in cues if isinstance(cue, dict) and cue.get("from_scene") in order]
+    if not listed:
+        return copy.deepcopy([cue for cue in cues if isinstance(cue, dict)])
+    playing = 0
+    for number, cue in enumerate(listed):
+        if order[cue["from_scene"]] <= first:
+            playing = number
+    kept = [copy.deepcopy(listed[playing])]
+    kept += [copy.deepcopy(cue) for cue in listed[playing + 1 :] if first < order[cue["from_scene"]] < end]
+    opening = kept[0]
+    if first > 0:
+        began = 0.0 if playing == 0 else float((planned.get(listed[playing]["from_scene"]) or {}).get("start") or 0.0)
+        into = max(float((planned.get(ids[first]) or {}).get("start") or 0.0) - began, 0.0)
+        if not opening.get("track"):
+            opening["start"] = round(min(600.0, float(opening.get("start") or 0.0) + into), 3)
+        # Already playing (or crossfading in) in the whole video: no fade from silence where the window opens.
+        opening["fade_in"] = 0.0
+    opening["from_scene"] = ids[first]
+    if end < len(ids) and kept[-1].get("ending") == "natural":
+        kept[-1]["ending"] = "fade"
+    return kept
 
 
 def window_times(document: dict, target: int) -> tuple[float, float, float, float]:
