@@ -472,8 +472,9 @@ def sync_slips(
     Each step is judged once, the first slip it shows kept.
 
     One word never judges two steps both ways (#3533 H5): the words of a cue tied to a step belong to that step and
-    are never looked for another step's label, and words matching the labels of several steps belong to the step
-    shown nearest the moment they are said (the later one on a tie), never to each of them.
+    are never looked for another step's label (except to clear it: a label said inside another step's tied cue
+    within *tolerance* of its own step is on time, so that step has no slip), and words matching the labels of
+    several steps belong to the step shown nearest the moment they are said (the later one on a tie), never to each of them.
     """
     slips: list[SyncSlip] = []
     judged: set[int] = set()
@@ -510,6 +511,15 @@ def sync_slips(
         # Two of its words said in a row for a label of two or more, its one word otherwise.
         size = min(2, len(label))
         runs = {tuple(label[i : i + size]) for i in range(len(label) - size + 1)}
+        # Said inside another step's tied cue within tolerance of this step: on time, no slip (#3533 H5 follow-up).
+        if any(
+            not all(free[at : at + size])
+            and tuple(texts[at : at + size]) in runs
+            and abs(float(words[at].start) - window.start) <= tolerance
+            for at in range(len(texts) - size + 1)
+        ):
+            judged.add(window.step)
+            continue
         hits = [
             (at, size)
             for at in range(len(texts) - size + 1)
