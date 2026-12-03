@@ -56,6 +56,35 @@ def test_the_moment_is_said_when_the_check_measured_one() -> None:
     assert " at " not in text.splitlines()[1]
 
 
+# The data each producer stores for a moment it measured (pace.dead_air, quality's scene_loading_span and
+# synthesised_transition): every one lists ``at N.Ns`` (#3533 H6, retest of #3540 clause 5).
+MEASURED: dict[quality.FindingKind, tuple[dict[str, Any], float]] = {
+    "dead_air": ({"seconds": 2.2, "from": 42.6}, 42.6),
+    "scene_loading_span": ({"seconds": 11.3, "spans": [[70.4, 81.7]], "trim_start": 81.7}, 70.4),
+    "synthesised_transition": ({"transitions": [{"step": 35, "t": [110.31, 110.66], "painted": 4.0}]}, 110.3),
+}
+
+
+def test_every_kind_with_a_measured_moment_lists_it() -> None:
+    for kind, (data, at) in MEASURED.items():
+        finding = quality.QualityFinding(0, "s0", "recording", "", kind, "dense", "fix it", data=data)
+        line = quality.format_findings_listing(quality.QualityReport(1, (finding,))).splitlines()[1]
+        assert f"{kind} (dense) at {at:.1f}s: fix it" in line, kind
+
+
+def test_a_shape_without_a_number_lists_no_moment() -> None:
+    shapes: tuple[dict[str, Any], ...] = (
+        {"from": "x"},
+        {"spans": []},
+        {"spans": [[]]},
+        {"transitions": [{"step": 3}]},
+        {"from": False},
+    )
+    for data in shapes:
+        line = quality.format_findings_listing(quality.QualityReport(1, (_finding(0, data=data),))).splitlines()[1]
+        assert " at " not in line, data
+
+
 def test_nothing_off_and_unmeasured_are_said() -> None:
     assert quality.format_findings_listing(quality.QualityReport(3)) == "Quality findings: none."
     assert "switched off" in quality.format_findings_listing(quality.QualityReport(0, skipped="disabled"))

@@ -3280,12 +3280,33 @@ def finding_id(finding: QualityFinding, occurrence: int = 0) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
 
 
+def _moment(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
 def _finding_at(finding: QualityFinding) -> float | None:
+    """The moment *finding* measured, wherever its producer stored it: ``at``, ``at_seconds`` or ``start``, the
+    ``from`` of a still stretch (``dead_air``), the first start of its ``spans`` (``scene_loading_span``) or of its
+    ``transitions`` (``synthesised_transition``, each ``{t: [start, end]}``). None when it measured no moment
+    (issue #3533, H6: a finding stating a moment in its message lists it as ``at N.Ns``)."""
     data = finding.data if isinstance(finding.data, dict) else {}
-    for key in ("at", "at_seconds", "start"):
-        value = data.get(key)
-        if isinstance(value, int | float) and not isinstance(value, bool):
-            return float(value)
+    for key in ("at", "at_seconds", "start", "from"):
+        if (value := _moment(data.get(key))) is not None:
+            return value
+    spans = data.get("spans")
+    if (
+        isinstance(spans, list)
+        and spans
+        and isinstance(spans[0], list | tuple)
+        and spans[0]
+        and (value := _moment(spans[0][0])) is not None
+    ):
+        return value
+    transitions = data.get("transitions")
+    if isinstance(transitions, list) and transitions and isinstance(transitions[0], dict):
+        span = transitions[0].get("t")
+        if isinstance(span, list | tuple) and span and (value := _moment(span[0])) is not None:
+            return value
     return None
 
 
