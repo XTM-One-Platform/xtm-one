@@ -426,28 +426,50 @@ async def load_task_replay(
     )
 
 
-async def stored_completed_calls(task_id: Any) -> int:
-    """The cumulative tool calls the checkpoint of *task_id* records, without replaying it; 0 when none.
+@dataclass(frozen=True)
+class CheckpointedPartial:
+    """What a task's checkpoint holds of its work so far, read at its cancel (#3568)."""
 
-    For a caller that ends a started task without running it again (#3574): it needs the count, never
-    the rounds. An unreadable or absent checkpoint reads 0.
+    #: The calls the task completed in all its attempts (the stored count, never below the replayed rounds).
+    completed_calls: int = 0
+    #: The text of its last assistant message that holds any.
+    text: str = ""
+    #: The completed rounds, in the shape ``serialize_messages`` stores a run's log in.
+    entries: tuple[dict[str, Any], ...] = ()
+
+
+async def read_checkpointed_partial(task_id: Any) -> CheckpointedPartial:
+    """The work *task_id*'s checkpoint holds, for a cancel that keeps it (#3568).
+
+    Read-only and never raises: an absent or unreadable checkpoint is an empty
+    partial. The worker still running the turn, if any, writes the fuller
+    version at its own terminal write.
     """
     try:
         client = await _redis()
         raw = await client.get(checkpoint_key(task_id))
-        stored = json.loads(raw) if raw else None
+        if not raw:
+            return CheckpointedPartial()
+        stored = json.loads(raw)
+        if not isinstance(stored, dict):
+            return CheckpointedPartial()
+        entries = [
+            entry
+            for entry in stored.get("entries") or ()
+            if isinstance(entry, dict) and entry.get("role") in ("assistant", "tool", "user")
+        ]
+        answered = sum(1 for entry in entries if entry.get("role") == "tool")
+        calls = max(_count(stored.get(COMPLETED_CALLS_KEY)) or 0, answered)
+        text = ""
+        for entry in reversed(entries):
+            content = entry.get("content")
+            if entry.get("role") == "assistant" and isinstance(content, str) and content.strip():
+                text = content.strip()
+                break
+        return CheckpointedPartial(completed_calls=calls, text=text, entries=tuple(entries))
     except Exception as exc:
-        logger.debug(
-            "Could not read the checkpoint count of background task %s: %s", task_id, format_exception_message(exc)
-        )
-        return 0
-    found = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
-    return found or 0
-
-
-def recorded_completed_calls(metadata: dict[str, Any] | None) -> int:
-    """The most tool calls a task's recorded resumes say it had completed; 0 when none (#3574)."""
-    return max((_calls(resume) for resume in resumes_of(metadata)), default=0)
+        logger.debug("Checkpoint of cancelled task %s not read: %s", task_id, format_exception_message(exc))
+        return CheckpointedPartial()
 
 
 async def discard_task_checkpoint(task_id: Any) -> None:
