@@ -18,7 +18,7 @@ describe("demo copies carry no mark", () => {
   });
 
   it("keeps no demo badge component or catalog key", () => {
-    expect(read("./CasesDemoSwitch.tsx")).not.toMatch(/CaseDemoBadge|Demo \(case badge\)/);
+    expect(read("./cases-demo-param.ts")).not.toMatch(/CaseDemoBadge|Demo \(case badge\)/);
     expect(read("../../../i18n/lang/en.json")).not.toContain('"Demo (case badge)"');
   });
 });

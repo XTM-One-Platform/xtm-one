@@ -133,7 +133,7 @@ export function applyCaseQuickFilters<T extends ToggleCase>(
  * The count a chip shows: a scope chip counts its scope under the active toggles,
  * a toggle chip counts what the list would hold with it added. So each count is
  * what one click on the chip shows. A demo copy (#3475) is in no count, even when the
- * "Show demo cases" filter lists it (UX round 1 B2 on #3477).
+ * hidden route `?c_demo=1` lists it (UX round 1 B2 on #3477, #3549).
  */
 export function caseQuickFilterCount<T extends ToggleCase & { demo?: boolean }>(
   chip: CaseScopeChip | CaseToggle,
