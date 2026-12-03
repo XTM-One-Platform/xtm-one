@@ -341,6 +341,19 @@ def test_filed_at_takes_the_later_of_creation_and_requeue() -> None:
     assert ctem_case_delete.filed_at(None, None) is None
 
 
+def test_a_writer_never_sets_or_drops_the_requeue_stamp() -> None:
+    from app.services.work_item import REQUEUED_AT_FIELD, carry_requeued_at
+
+    stored = {REQUEUED_AT_FIELD: "2026-12-01T00:00:00+00:00", "k": 1}
+    forged = {REQUEUED_AT_FIELD: "2099-01-01T00:00:00+00:00", "k": 2}
+    # A caller value is dropped on create (no previous payload).
+    assert carry_requeued_at(forged) == {"k": 2}
+    # On update the stored stamp is kept, whether the writer forges or drops it.
+    assert carry_requeued_at(forged, stored) == {"k": 2, REQUEUED_AT_FIELD: stored[REQUEUED_AT_FIELD]}
+    assert carry_requeued_at({"k": 3}, stored) == {"k": 3, REQUEUED_AT_FIELD: stored[REQUEUED_AT_FIELD]}
+    assert carry_requeued_at(None, stored) is None
+
+
 async def test_the_cleanup_with_nothing_open_reads_no_case() -> None:
     db = _HealDb([("ctem:f1:state", {}, NOW)], [])
     assert await store.cancel_orphaned_close_work(db, now=NOW) == 0  # type: ignore[arg-type]
