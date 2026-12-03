@@ -9504,7 +9504,19 @@ checks again that the reader may use the source, then serves
 cache of the API, `FileResponse` byte ranges). `GET /music/library` gives
 each built-in track an audition URL (32 s with its default arc). The editor
 (`MusicSettings.tsx`) applies the duck points to the `<audio>` element's
-volume (`duckGainAt`). A clip scene's payload carries `preview_sound`
+volume (`duckGainAt`). The preview also carries `soundtrack` (#3507 slice 3a):
+`preview._soundtrack` builds `preview_soundtrack.Inputs` (every spoken
+narration by its voice-cache digest, planned start and laid cue pieces; the bed,
+its source file, level, dip and duck windows) and starts mixing it in the
+background (`preview_soundtrack.warm`): the render's `stitch.stitch`,
+`music.make_bed` and `encoder.mix_audio` at 128k, kept in `render_cache` kind
+`preview-soundtracks` under the digest of those inputs, so any worker serves it
+and an unchanged revision is mixed once. `{url, key, state: making | ready |
+failed, error}`; `null` while a narration is being spoken or an AI track is
+composed, or with nothing to hear. `GET /video-studio/soundtrack/{token}` (JWT
+scope `video_studio_soundtrack`, `media.mint_soundtrack_token`) serves it with
+byte ranges and never mixes: 404 until made. A clip's own sound is not in it
+(the compositor page plays it). The editor plays it alone once ready (slice 3b). A clip scene's payload carries `preview_sound`
 (`{plays, reason}`, the reason being `clip_sound_choice`'s, or `silent`; a shot
 not made yet shows what will decide) and, when it plays, `preview_audio`
 (`{volume, duck}`: the clip's envelope under the paced narration, which the

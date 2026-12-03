@@ -497,6 +497,62 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     return payload
 
 
+async def _soundtrack(
+    db: AsyncSession, spec: Any, plan: Any, narration: list[dict], music: dict | None, user: User
+) -> dict | None:
+    """The preview's one soundtrack (``preview_soundtrack``): its URL once made, its state, and the key the editor's
+    player keeps its source by. ``None`` when there is nothing to hear, or while a narration or the bed is still
+    being made (the editor plays what it has, separately, meanwhile)."""
+    from app.services.video_studio import preview_soundtrack
+    from app.services.video_studio.music import Bed, source_file_id
+
+    # A narration being spoken joins the mix once spoken; one not spoken (a reader's preview, AI off) has nothing to hear.
+    if any(line["state"] == "speaking" for line in narration):
+        return None
+    lines = tuple(
+        preview_soundtrack.Line(
+            line["scene_id"],
+            line["key"],
+            float(line["start"]),
+            tuple((p["from"], p["to"], p["at"]) for p in line["pieces"]) if line.get("pieces") else None,
+        )
+        for line in narration
+        if line["state"] == "ready" and line.get("key")
+    )
+    bed = file_id = None
+    if music is not None:
+        if music.get("url") is None and (music.get("state") or {}).get("state") == "music":
+            return None
+        if music.get("url") is not None:
+            bed = Bed.of(spec.music, plan.duration, plan.cues())
+            file_id = await source_file_id(db, bed) if bed is not None else None
+    windows = tuple(plan.duck_windows()) if bed is not None and spec.music.ducking else ()
+    inputs = preview_soundtrack.Inputs(
+        duration=float(plan.duration),
+        lines=lines,
+        voice_volume=float(spec.voiceover.volume) if spec.voiceover is not None else 1.0,
+        bed=bed,
+        bed_file_id=file_id,
+        music_volume=float(spec.music.volume) if bed is not None else 0.0,
+        duck_db=float(spec.music.duck_db) if windows else 0.0,
+        duck_windows=windows,
+    )
+    if inputs.empty:
+        return None
+    try:
+        digest = preview_soundtrack.warm(inputs)
+    except RuntimeError:  # no running loop: a synchronous caller plans without the soundtrack
+        return None
+    state = preview_soundtrack.state(digest)
+    token, _expires = media.mint_soundtrack_token(digest, user.id)
+    return {
+        "url": with_base_path(f"/api/v1/video-studio/soundtrack/{token}"),
+        "key": digest,
+        "state": state,
+        "error": preview_soundtrack.failure(digest),
+    }
+
+
 async def _voice(
     db: AsyncSession, spec: Any, user: User, *, speak: bool, lexicon: Any = None
 ) -> tuple[dict | None, dict[str, dict]]:
@@ -856,6 +912,7 @@ async def build_preview(
                 }
             )
     music = await _music(db, spec, plan, user)
+    soundtrack = await _soundtrack(db, spec, plan, narration, music, user)
     media = await media_state(db, applied.spec)
     return {
         "revision": project.revision,
@@ -865,6 +922,8 @@ async def build_preview(
         "narration": narration,
         "voice": voice_state,
         "music": music,
+        # The narrations and the bed mixed as one track (#3507): the editor plays it alone once it is ready.
+        "soundtrack": soundtrack,
         "template_scenes": list(applied.added_scenes),
         "notes": notes + plan.notes,
         # Changes when a shot, a recording or a track it shows does, without a save.
