@@ -166,12 +166,17 @@ def _resumed_from(resume: Any, organization_id: uuid.UUID) -> dict[str, Any] | N
 
 
 def _inputs(stale_days: int, syncs: list[Any]) -> dict[str, Any]:
-    """The evaluation inputs a cursor is valid for: the threshold and the failed syncs.
+    """The evaluation inputs a cursor is valid for: the threshold, the syncs and the failed syncs.
 
     A cut run resumes only when they are unchanged; otherwise the records already handled
     would have been judged on other inputs than the rest, so the evaluation starts again.
+    The sync ids are part of it: a sync deleted with its rows left makes those rows orphans.
     """
-    return {"stale_after_days": stale_days, "failed_syncs": sorted(str(s.id) for s in syncs if _failed(s))}
+    return {
+        "stale_after_days": stale_days,
+        "sync_ids": sorted(str(s.id) for s in syncs),
+        "failed_syncs": sorted(str(s.id) for s in syncs if _failed(s)),
+    }
 
 
 async def evaluate(
@@ -209,7 +214,7 @@ async def evaluate(
     syncs = await _read_syncs(db)
     inputs = _inputs(stale_days, syncs)
     if started and started["inputs"] != inputs:
-        # The threshold or the failed syncs changed since the cut: restart from the first record.
+        # The threshold, the syncs or the failed syncs changed since the cut: restart from the first record.
         started = None
         at = now or datetime.now(UTC)
     counts: dict[str, int] = dict(started["counts"]) if started else dict.fromkeys(_COUNT_KEYS, 0)

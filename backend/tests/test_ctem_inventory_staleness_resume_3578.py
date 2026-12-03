@@ -191,7 +191,7 @@ async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_rec
     first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
     assert first is not None and first["complete"] is False
     cursor = json.loads(world.redis.store[staleness._CURSOR_KEY])
-    assert cursor["inputs"] == {"stale_after_days": 14, "failed_syncs": []}
+    assert cursor["inputs"] == {"stale_after_days": 14, "sync_ids": [], "failed_syncs": []}
 
     async def _profile(_db: Any, _org: Any) -> Any:
         return None, SimpleNamespace(attack_surface=SimpleNamespace(stale_after_days=7))
@@ -202,6 +202,32 @@ async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_rec
     assert second is not None and second["complete"] is True and second["resumed"] == 0
     assert second["stale_after_days"] == 7
     assert second["evaluated"] == len(world.records) == second["unseen"]
+    assert staleness._CURSOR_KEY not in world.redis.store
+
+
+async def test_a_cursor_kept_before_a_sync_was_deleted_restarts_from_the_first_record(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    healthy = SimpleNamespace(id=uuid.uuid4(), paused_reason=None, last_result={})
+
+    async def _one_sync(_db: Any) -> list[Any]:
+        return [healthy]
+
+    monkeypatch.setattr(staleness, "_read_syncs", _one_sync)
+    db = _Db()
+    first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
+    assert first is not None and first["complete"] is False
+    cursor = json.loads(world.redis.store[staleness._CURSOR_KEY])
+    assert cursor["inputs"]["sync_ids"] == [str(healthy.id)] and cursor["inputs"]["failed_syncs"] == []
+
+    async def _no_sync(_db: Any) -> list[Any]:
+        return []
+
+    # The healthy sync was deleted with its rows left: the failed syncs are unchanged, the syncs are not.
+    monkeypatch.setattr(staleness, "_read_syncs", _no_sync)
+    second = await staleness.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
+    assert second is not None and second["complete"] is True and second["resumed"] == 0
+    assert second["evaluated"] == len(world.records)
     assert staleness._CURSOR_KEY not in world.redis.store
 
 
