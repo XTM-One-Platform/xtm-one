@@ -9140,6 +9140,12 @@ async def run_agent_chat(
                         cancel_event=cancel_event,
                         # Chained hops record their own occurrences too.
                         handovers_out=handovers_out,
+                        # The target's answer IS this turn's answer, so it
+                        # answers in this turn's output contract: a flow's
+                        # wired Structured output, or a caller's per-call
+                        # schema, replaces the target's own format as it
+                        # replaced this agent's.
+                        session_output_schema=session_output_schema,
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,
