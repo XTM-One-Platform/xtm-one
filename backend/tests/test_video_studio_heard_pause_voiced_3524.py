@@ -9,6 +9,8 @@ passes, a long comma beat and a stop inside a sentence are still refused.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 
 from app.services.video_studio import audio_qc, pause_check
@@ -47,7 +49,9 @@ def _heard(said: list[tuple[float, float]], overstate: dict[int, float]) -> list
     return out
 
 
-def _check(gaps: dict[int, float], overstate: dict[int, float]):
+def _check(
+    gaps: dict[int, float], overstate: dict[int, float]
+) -> tuple[list[audio_qc.HeardWord], list[tuple[float, float]], audio_qc.Narration]:
     said = _said(gaps)
     voiced = voiced_runs(_voice(said, said[-1][1] + 1.0), RATE)
     heard = _heard(said, overstate)
@@ -55,26 +59,24 @@ def _check(gaps: dict[int, float], overstate: dict[int, float]):
     return heard, voiced, narration
 
 
-def test_comma_beats_under_the_limit_pass_when_the_word_times_overstate_them():
+def test_comma_beats_under_the_limit_pass_when_the_word_times_overstate_them() -> None:
     # Waveform beats 0.60 s and 0.44 s after the commas; the transcription says 0.74 s and 0.72 s.
     heard, voiced, narration = _check({2: 0.60, 3: 0.44}, {2: 0.14, 3: 0.28})
-    gaps = {
-        (w.text, n.text): round(n.start - w.end, 2) for w, n in zip(heard, heard[1:], strict=False)
-    }
+    gaps = {(w.text, n.text): round(n.start - w.end, 2) for w, n in pairwise(heard)}
     assert gaps[("severity", "likelihood")] == 0.74 and gaps[("likelihood", "and")] == 0.72
     # Read on the word times alone, both commas are refused.
     assert len(pause_check.heard_pauses("list", TEXT, heard)) == 2
     assert audio_qc.mid_sentence_pauses({"list": heard}, [narration], voiced) == []
 
 
-def test_the_heard_gap_is_within_fifty_milliseconds_of_the_voiced_silence():
+def test_the_heard_gap_is_within_fifty_milliseconds_of_the_voiced_silence() -> None:
     heard, voiced, _ = _check({2: 0.80, 3: 0.95}, {2: 0.20, 3: 0.25})
     pauses = {p.before: p for p in pause_check.heard_pauses("list", TEXT, heard, voiced)}
     assert abs(pauses["severity"].seconds - 0.80) <= 0.05
     assert abs(pauses["likelihood"].seconds - 0.95) <= 0.05
 
 
-def test_a_one_second_comma_beat_is_still_refused():
+def test_a_one_second_comma_beat_is_still_refused() -> None:
     heard, voiced, narration = _check({2: 1.0}, {2: 0.2})
     [finding] = audio_qc.mid_sentence_pauses({"list": heard}, [narration], voiced)
     assert finding.kind == pause_check.KIND
@@ -82,7 +84,7 @@ def test_a_one_second_comma_beat_is_still_refused():
     assert abs(finding.data["seconds"] - 1.0) <= 0.05
 
 
-def test_a_stop_inside_a_sentence_is_still_refused():
+def test_a_stop_inside_a_sentence_is_still_refused() -> None:
     # 3.9 s between "on" and "every": no comma there.
     heard, voiced, narration = _check({6: 3.9}, {6: 0.2})
     [finding] = audio_qc.mid_sentence_pauses({"list": heard}, [narration], voiced)
@@ -91,7 +93,7 @@ def test_a_stop_inside_a_sentence_is_still_refused():
     assert abs(finding.data["seconds"] - 3.9) <= 0.05
 
 
-def test_without_voice_around_the_words_the_word_times_stand():
+def test_without_voice_around_the_words_the_word_times_stand() -> None:
     heard, _, _ = _check({6: 3.9}, {})
     # Voiced runs that do not reach the words: nothing to measure on, the speech-to-text's gap is read.
     [pause] = pause_check.heard_pauses("list", TEXT, heard, [(100.0, 101.0)])

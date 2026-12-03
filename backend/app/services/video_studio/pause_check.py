@@ -43,6 +43,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from itertools import pairwise
 from typing import Any
 
 #: The kind of the finding, in the quality check and in the render's audio check.
@@ -166,7 +167,7 @@ def _silence(
     if not runs:
         return None
     best: tuple[float, float] = (first[2], 0.0)
-    for (_, end), (start, _) in zip(runs, runs[1:], strict=False):
+    for (_, end), (start, _) in pairwise(runs):
         if start - end > best[1]:
             best = (end, start - end)
     return best
