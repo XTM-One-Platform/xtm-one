@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EnvLockBadge } from "@/components/ui/env-lock-badge";
 import { Input } from "@/components/ui/input";
+import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { ModelListRefreshing, ModelSelect } from "@/components/ui/model-select";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
@@ -192,6 +193,7 @@ export function SpeechGenerationSection({
                         })
                       : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
+                <ModelRetirementNote model={automatic} />
                 <MediaFallbackSummary
                   model={gaConfig?.speech_fallback_model}
                   providerId={gaConfig?.speech_fallback_provider_id}
