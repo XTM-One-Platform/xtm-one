@@ -1056,6 +1056,7 @@ def build_tools(
         scanned = 0
         oldest = ""
         next_cursor: str | None = None
+        refused_next_link = False
         async with egress_client(timeout=30) as client:
             while url:
                 resp, err = await safe_request(
@@ -1107,22 +1108,29 @@ def build_tools(
                     logger.warning(
                         "teams_bot: refused a channel messages nextLink outside the requested team and channel"
                     )
+                    refused_next_link = True
                     break
                 if len(lines) >= wanted or scanned >= _CHANNEL_MAX_SCANNED:
                     next_cursor = f"0:{next_link}"
                     break
                 url = next_link
 
-        if not lines and not next_cursor:
+        if not lines and not next_cursor and not refused_next_link:
             return (
                 f"No messages found in this channel (scanned {scanned})."
                 if (needle or since_dt or until_dt)
                 else "No messages found in this channel."
             )
         footer = f"\n-- returned {len(lines)}, scanned {scanned}, oldest reached {oldest or 'n/a'}; "
-        footer += (
-            f"more remain: pass cursor={next_cursor!r} to continue." if next_cursor else "end of the requested history."
-        )
+        if next_cursor:
+            footer += f"more remain: pass cursor={next_cursor!r} to continue."
+        elif refused_next_link:
+            footer += (
+                "history incomplete: Graph returned a next page outside this team and channel, "
+                "which was not followed."
+            )
+        else:
+            footer += "end of the requested history."
         return "\n".join(lines) + footer
 
     async def read_teams_bot_thread_replies(

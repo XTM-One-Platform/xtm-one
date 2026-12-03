@@ -159,6 +159,8 @@ async def test_next_link_to_another_channel_is_not_followed() -> None:
 
     assert graph.urls == [f"{_BASE}?$top=15"]
     assert "(msg_id: m1)" in result
+    assert "history incomplete" in result
+    assert "end of the requested history" not in result
 
 
 @pytest.mark.asyncio
