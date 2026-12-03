@@ -1193,6 +1193,15 @@ async def carried_work_is_private(
     return flow_run is not None and bool((flow_run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT))
 
 
+async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict:
+    """The mark a run *parent_run_id* hands work to takes: set when that run's
+    work is private (``carried_work_is_private``), so the child's own tools
+    find it in turn."""
+    if not parent_run_id:
+        return {}
+    return {PRIVATE_MEMORY_LANE_CONTEXT: True} if await carried_work_is_private(db, run_id=parent_run_id) else {}
+
+
 async def _record_assignment_auth_failure(assignment_id: str) -> int:
     """Increment the consecutive auth-failure run counter for *assignment_id*.
 

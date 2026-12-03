@@ -919,13 +919,20 @@ async def create_sub_agent_task(
                     own_db, parent_run_id, fallback=not user_id
                 )
 
+                from app.services.assignment_engine import inherited_private_lane_context
                 from app.services.health.cycles import inherited_cycle_context
 
                 child_run = AssignmentRun(
                     assignment_id=None,
                     agent_id=uuid.UUID(target_agent_id),
                     # A Platform Health cycle's delegated work charges the same cycle (#8261).
-                    trigger_context=await inherited_cycle_context(own_db, parent_run_id),
+                    trigger_context={
+                        **(await inherited_cycle_context(own_db, parent_run_id) or {}),
+                        # A task its parent run hands private work to keeps
+                        # the mark (``assignment_engine.carried_work_is_private``).
+                        **await inherited_private_lane_context(own_db, parent_run_id),
+                    }
+                    or None,
                     user_id=uuid.UUID(user_id) if user_id and not _health_alone else None,
                     is_company_managed=child_company_managed,
                     parent_run_id=uuid.UUID(parent_run_id) if parent_run_id else None,

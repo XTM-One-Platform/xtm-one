@@ -2743,6 +2743,28 @@ async def run_agent_chat(
     # tree-of-runs visibility that assignment-originated handovers have.
     _chat_run_state: dict[str, Any] = {}
     _chat_run_lock = asyncio.Lock()
+    _private_work_state: dict[str, dict] = {}
+    _private_work_lock = asyncio.Lock()
+
+    async def _private_lane_context() -> dict:
+        """The mark a run this turn creates (its parent run, a consult or a
+        transfer child) carries when the turn's work reads a person's private
+        agent memory: a nested turn's tools find it through their run, so an
+        assignment they start keeps a person's lane
+        (``assignment_engine.carried_work_is_private``)."""
+        async with _private_work_lock:
+            if "context" not in _private_work_state:
+                from app.core.database import async_session as _own_session
+                from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
+
+                # Its own session: parallel consults call this while the
+                # turn's session may be in use.
+                async with _own_session() as _check_db:
+                    private = await carried_work_is_private(
+                        _check_db, run_id=parent_run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+                    )
+                _private_work_state["context"] = {PRIVATE_MEMORY_LANE_CONTEXT: True} if private else {}
+            return _private_work_state["context"]
 
     async def _ensure_chat_parent_run() -> str | None:
         """Lazily create a parent AssignmentRun for chat-originated handovers.
@@ -2778,7 +2800,7 @@ async def run_agent_chat(
                         "user_message": user_message[:500],
                         "conversation_id": conversation_id,
                     },
-                    trigger_context={"type": "chat_handover"},
+                    trigger_context={"type": "chat_handover", **await _private_lane_context()},
                     status="running",
                     started_at=datetime.now(UTC),
                 )
@@ -6112,6 +6134,7 @@ async def run_agent_chat(
                                     ),
                                     is_company_managed=_consult_company_managed,
                                     parent_run_id=uuid.UUID(_consult_parent),
+                                    trigger_context=await _private_lane_context() or None,
                                     trigger_payload={
                                         "trigger_type": "delegation",
                                         "delegation_type": "consult",
@@ -8926,6 +8949,7 @@ async def run_agent_chat(
                             ),
                             is_company_managed=_transfer_company_managed,
                             parent_run_id=uuid.UUID(_transfer_parent),
+                            trigger_context=await _private_lane_context() or None,
                             trigger_payload={
                                 "trigger_type": "delegation",
                                 "delegation_type": "transfer",

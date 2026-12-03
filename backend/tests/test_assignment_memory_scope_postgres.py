@@ -170,6 +170,55 @@ async def test_what_counts_as_private_work() -> None:
     assert await carried_work_is_private(db) is False
 
 
+async def test_a_run_handed_private_work_inherits_the_mark() -> None:
+    """A sub-agent task's run takes its parent run's mark, so the task's own
+    tools find it in turn."""
+    from app.models.assignment import AssignmentRun
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, inherited_private_lane_context
+
+    marked, plain = uuid.uuid4(), uuid.uuid4()
+    rows = {
+        marked: SimpleNamespace(trigger_context={PRIVATE_MEMORY_LANE_CONTEXT: True}),
+        plain: SimpleNamespace(trigger_context={"type": "chat_handover"}, agent_id=None, user_id=None),
+    }
+
+    class _DB:
+        async def get(self, model, key):
+            return rows.get(key) if model is AssignmentRun else None
+
+    db: Any = _DB()
+    assert await inherited_private_lane_context(db, str(marked)) == {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    assert await inherited_private_lane_context(db, str(plain)) == {}
+    assert await inherited_private_lane_context(db, None) == {}
+
+
+def test_every_run_a_chat_turn_creates_carries_the_turns_mark() -> None:
+    """The runs a turn creates (its parent run, a consult or a transfer child)
+    are what a nested turn's tools see: each takes the turn's mark, and a
+    sub-agent task's run its parent's."""
+    import ast
+    import inspect
+
+    from app.services import agent_chat, sub_agent
+
+    def _runs(module) -> list[ast.Call]:
+        tree = ast.parse(inspect.getsource(module))
+        return [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "AssignmentRun"
+        ]
+
+    chat_runs = _runs(agent_chat)
+    assert len(chat_runs) == 3
+    for call in chat_runs:
+        (context,) = [kw.value for kw in call.keywords if kw.arg == "trigger_context"]
+        assert "_private_lane_context()" in ast.unparse(context)
+    (task_run,) = _runs(sub_agent)
+    (context,) = [kw.value for kw in task_run.keywords if kw.arg == "trigger_context"]
+    assert "inherited_private_lane_context" in ast.unparse(context)
+
+
 def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
     from app.services.flow_runner import FlowWalker
