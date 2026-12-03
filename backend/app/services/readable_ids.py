@@ -74,12 +74,15 @@ _BARE_SHORT_ID = re.compile(
 )
 #: Host nouns: the name written after one is a hostname, single-label ones included ("host cafe1234").
 _HOST_NOUNS = r"(?:host(?:name)?|endpoint|server|machine|workstation|device)s?"
+#: A name after a host noun: never a UUID, never an object noun ("hosts web01 and case a1b2c3" leaves the case id
+#: to the noun scrub).
+_ADDRESS_NAME = rf"(?!{_UUID})(?!(?:{_NOUN_RE})(?:e?s)?\b)[a-z0-9][a-z0-9-]*\b"
 #: Addresses kept verbatim: a URL, a markdown link target, a dotted hostname, the hosts named after a host noun
 #: ("hosts cafe1234, deadbeef2 and web01": every name of the list).
 _ADDRESS = re.compile(
     r"\]\([^)\s]*\)|\bhttps?://\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b"
-    rf"|\b{_HOST_NOUNS}\s+(?!{_UUID})[a-z0-9][a-z0-9-]*\b"
-    rf"(?:\s*(?:,|/|\band\b|&)\s*(?!{_UUID})[a-z0-9][a-z0-9-]*\b)*",
+    rf"|\b{_HOST_NOUNS}\s+{_ADDRESS_NAME}"
+    rf"(?:\s*(?:,|/|\band\b|&)\s*{_ADDRESS_NAME})*",
     re.IGNORECASE,
 )
 

@@ -27,6 +27,8 @@ def test_prompt_and_schema_carry_the_rule() -> None:
         "Answer SLA-breach decision 79537392 with 'act now'",
         "the run 0f3b2c1d-1111-4222-8333-444455556666 stopped",
         "launch a838c89a today",
+        "Hosts web01 and case a1b2c3 is open",
+        "endpoint cafe1234, decision 79537392",
     ],
 )
 def test_an_internal_id_is_flagged(text: str) -> None:
@@ -74,6 +76,13 @@ def test_a_public_identifier_is_kept(text: str) -> None:
 def test_the_scrub_keeps_the_noun(text: str, expected: str) -> None:
     out = scrub_internal_ids(text)
     assert out == expected
+    assert internal_ids(out) == []
+
+
+def test_an_object_noun_ends_a_host_list() -> None:
+    out = scrub_internal_ids("Hosts web01 and case a1b2c3 is open")
+    assert "a1b2c3" not in out
+    assert "web01" in out
     assert internal_ids(out) == []
 
 
