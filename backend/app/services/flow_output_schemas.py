@@ -20,7 +20,8 @@ browser:
 
 - an agent node answers in the format and schema of
   ``effective_output_contract`` (a wired Structured output replaces the
-  agent's schema, ``wired_capabilities`` picks the first one), and publishes
+  agent's schema, ``wired_capabilities`` picks the first one; one the run
+  cannot use fails the node, so it declares nothing), and publishes
   ``fields`` only for a JSON answer whose schema is an object; the schema is
   answered self-contained (``resolved_schema``: local ``$ref`` inlined,
   ``allOf`` merged), so the builder reads one plain tree;
@@ -275,8 +276,10 @@ async def declared_output_schemas(
         declared: dict[str, dict[str, Any]] = {}
         if kind == "agent":
             agent = agents.get(config_id(node, "agent_id"))
-            wired = wired_capabilities(graph, node_id, nodes)["output_schema"]
-            if agent is not None or wired is not None:
+            capabilities = wired_capabilities(graph, node_id, nodes)
+            wired = capabilities["output_schema"]
+            # A wired schema the run cannot use fails the node: it declares nothing.
+            if capabilities["output_schema_problem"] is None and (agent is not None or wired is not None):
                 answer_format, schema = effective_output_contract(
                     agent.output_format if agent else None,
                     agent.output_schema if agent else None,

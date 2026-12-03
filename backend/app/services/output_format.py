@@ -180,6 +180,24 @@ def parse_call_output_schema(value: object) -> tuple[dict[str, Any] | None, str 
     agent schema is. The error is the tool result itself (an ``Error:`` text
     naming the problem): the call is refused before anything runs.
     """
+    schema, problem = output_schema_problem(value)
+    if problem is None:
+        return schema, None
+    return None, f"Error: output_schema refused, nothing ran: {problem}. Fix it and call again."
+
+
+def output_schema_problem(value: object) -> tuple[dict[str, Any] | None, str | None]:
+    """Read an output schema given from outside: ``(schema, None)`` or ``(None, problem)``.
+
+    The one rule for a schema an agent's run is held to without it being stored
+    on the agent: a caller's per-call ``output_schema``
+    (``parse_call_output_schema``) and a flow's Structured output node
+    (``flow_runner.wired_capabilities``, the validator). ``None`` or an empty
+    value is no schema, ``(None, None)``. A JSON text is decoded. Anything
+    else must be a JSON Schema object under :data:`CALL_OUTPUT_SCHEMA_MAX_BYTES`,
+    valid against Draft 7. The problem completes "the schema ...": ``it is
+    not valid JSON (...)``.
+    """
     import json
 
     if value is None or value == "" or value == {}:
@@ -208,7 +226,7 @@ def parse_call_output_schema(value: object) -> tuple[dict[str, Any] | None, str 
             problem = f"it is not a valid JSON Schema ({exc.message})"
     if problem is None and isinstance(value, dict):
         return value, None
-    return None, f"Error: output_schema refused, nothing ran: {problem}. Fix it and call again."
+    return None, problem
 
 
 def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | None) -> str | None:
