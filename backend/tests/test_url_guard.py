@@ -634,3 +634,40 @@ def test_a_structured_answer_leaves_its_inline_and_fenced_code_as_written():
     assert out["steps"] == f"Run `curl {BASE}/dashboard/id/8b3cbfca` then open `{BASE}/dashboard/id/8b3cbfca`."
     assert out["snippet"] == fenced
     assert out["ref"] == code_only
+
+
+def test_a_structured_answer_keeps_a_field_its_schema_requires():
+    """A dead URL in a required field is demoted in place, never removed."""
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {"url": {"type": "string"}, "links": {"type": "array", "minItems": 1}},
+    }
+    dead = f"{BASE}/dashboard/id/8b3cbfca"
+    text = json.dumps({"url": dead, "links": [dead]})
+    out = json.loads(url_guard.guard_json_urls(text, [BASE], schema=schema))
+    assert set(out) == {"url", "links"}
+    assert len(out["links"]) == 1
+    assert out["url"] == f"`{dead}`"
+    # Without a schema, or when the field is optional, it is removed.
+    assert json.loads(url_guard.guard_json_urls(text, [BASE])) == {"links": []}
+
+
+def test_finalize_guards_an_openaev_only_structured_result():
+    """A structured result whose only platform link is an OpenAEV route is guarded."""
+    import asyncio
+
+    text = json.dumps({"url": f"{AEV}/admin/exercises/{UUID}"})
+
+    async def bases() -> list[str]:
+        return [AEV]
+
+    out = asyncio.run(url_guard.finalize_platform_links(text, bases, json_payload=True))
+    assert json.loads(out) == {"url": f"{AEV}/admin/simulations/{UUID}"}
+    # Answer text the chat flags as JSON but that does not parse is guarded as text.
+    prose = f"See [x]({BASE}/dashboard/id/8b3cbfca)."
+
+    async def cti() -> list[str]:
+        return [BASE]
+
+    assert "8b3cbfca)" not in asyncio.run(url_guard.finalize_platform_links(prose, cti, json_payload=True))

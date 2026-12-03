@@ -9428,10 +9428,14 @@ async def run_agent_chat(
                 # ``integ_map`` (what the resolution listed): a
                 # session-selected or pinned platform's absolute
                 # /dashboard links must be guarded too.
+                # A structured JSON answer is guarded value by value, like a
+                # repaired assignment payload, within its schema (#3519).
                 result = await finalize_platform_links(
                     result,
                     lambda: collect_platform_link_bases(db, effective_bindings),
                     conversation_id=conversation_id,
+                    json_payload=_effective_output_format == "json",
+                    schema=_effective_output_schema if isinstance(_effective_output_schema, dict) else None,
                 )
 
             # ── Prompt guards on the answer ────────────────────

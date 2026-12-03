@@ -56,7 +56,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlparse
 
 from app.core.config import settings
@@ -970,34 +970,59 @@ def guard_urls(
         return text
 
 
-def _guard_json_value(value: object, ctx: _GuardContext) -> tuple[object, bool]:
+def _guard_json_value(value: object, ctx: _GuardContext, *, drop: bool = True) -> tuple[object, bool]:
     """*value* with its platform URLs guarded, and whether it is kept.
 
     A string that is one platform URL is validated, corrected or, when it
     cannot be salvaged, dropped (its key removed): a structured field such as
     ``source_ref.url`` takes a link or nothing, never a search page or inline
-    code. Any other string is guarded like answer text, its code blocks and
-    inline code left as written.
+    code. Without *drop* such a value is guarded like answer text instead,
+    so the key stays. Any other string is guarded like answer text, its code
+    blocks and inline code left as written.
     """
     if isinstance(value, dict):
         out: dict[str, object] = {}
         for key, item in value.items():
-            new, keep = _guard_json_value(item, ctx)
+            new, keep = _guard_json_value(item, ctx, drop=drop)
             if keep:
                 out[key] = new
         return out, True
     if isinstance(value, list):
-        items = [_guard_json_value(item, ctx) for item in value]
+        items = [_guard_json_value(item, ctx, drop=drop) for item in value]
         return [new for new, keep in items if keep], True
     if not isinstance(value, str) or not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
         return value, True
     stripped = value.strip()
-    if stripped and "`" not in stripped and not any(ch.isspace() for ch in stripped):
+    if drop and stripped and "`" not in stripped and not any(ch.isspace() for ch in stripped):
         matched = _match_platform_url(stripped, ctx)
         if matched is not None:
             new_url = _process_platform_url(stripped, matched, ctx)
             return (new_url, True) if new_url is not None else (None, False)
     return _guard_text(value, ctx), True
+
+
+def _breaks_schema(guarded: object, original: object, schema: dict[str, Any]) -> bool:
+    """Whether *guarded* is off *schema* while *original* met it."""
+    from jsonschema import Draft7Validator  # type: ignore[import-untyped]
+
+    from app.services.output_schema_validation import output_schema_errors, output_schema_validator
+
+    validator = output_schema_validator(schema, Draft7Validator)
+    if output_schema_errors(validator, original, limit=1):
+        return False
+    return bool(output_schema_errors(validator, guarded, limit=1))
+
+
+def is_json_payload(text: str) -> bool:
+    """Whether *text* parses as one JSON object or array."""
+    stripped = text.strip() if text else ""
+    if not stripped or stripped[0] not in "{[":
+        return False
+    try:
+        json.loads(stripped)
+    except ValueError:
+        return False
+    return True
 
 
 def guard_json_urls(
@@ -1007,15 +1032,18 @@ def guard_json_urls(
     conversation_id: str | None = None,
     run_id: str | None = None,
     stats_out: URLGuardStats | None = None,
+    schema: dict[str, Any] | None = None,
 ) -> str:
     """Validate / auto-correct platform URLs inside a structured JSON answer.
 
     The JSON twin of :func:`guard_urls` (#3519): every string value goes
     through the same pipeline; a value that is a single platform URL the
-    guard cannot salvage loses its key. *text* is returned unchanged when it
-    is not JSON, carries no platform route, or nothing changed; otherwise it
-    is re-serialized the way the structured-output repair writes it.
-    Fail-open like :func:`guard_urls`.
+    guard cannot salvage loses its key. When *schema* is given and removing
+    those values would break a payload that met it (a required property, a
+    minimum item count), they are kept and guarded like answer text instead.
+    *text* is returned unchanged when it is not JSON, carries no platform
+    route, or nothing changed; otherwise it is re-serialized the way the
+    structured-output repair writes it. Fail-open like :func:`guard_urls`.
     """
     if not settings.url_guard_enabled:
         return text
@@ -1028,6 +1056,9 @@ def guard_json_urls(
     try:
         ctx = _guard_context(base_urls, conversation_id=conversation_id, run_id=run_id)
         guarded, _keep = _guard_json_value(payload, ctx)
+        if schema and _breaks_schema(guarded, payload, schema):
+            ctx = _guard_context(base_urls, conversation_id=conversation_id, run_id=run_id)
+            guarded, _keep = _guard_json_value(payload, ctx, drop=False)
         if stats_out is not None:
             stats_out.detected = ctx.stats.detected
             stats_out.validated = ctx.stats.validated
@@ -1073,21 +1104,25 @@ async def finalize_platform_links(
     run_id: str | None = None,
     guard: bool = True,
     json_payload: bool = False,
+    schema: dict[str, Any] | None = None,
 ) -> str:
     """The platform links of an answer as a person is shown them.
 
     Links on the internal URL of a bound platform are moved onto its
     registered URL, then :func:`guard_urls` validates the ``/dashboard``
     links (:func:`guard_json_urls` for a structured JSON result,
-    *json_payload*). Both are the answer's URL post-processing, off with
+    *json_payload* when the text parses as JSON; *schema* is the output
+    schema a removed field must not break). Both are the answer's URL
+    post-processing, off with
     ``URL_GUARD_ENABLED=false``. *resolve_bases* costs a query, so it only
     runs for a text that carries a link at all. ``guard=False`` only moves
     the links, for a text the guard never rewrote (a failed run's summary).
     """
-    guard_text = guard_json_urls if json_payload else guard_urls
     if not text or not settings.url_guard_enabled:
         return text
-    guard = guard and "/dashboard" in text
+    # A structured result is guarded on every platform route (an OpenAEV
+    # ``/admin`` field too); answer text keeps its ``/dashboard`` trigger.
+    guard = guard and ("/dashboard" in text or (json_payload and any(f"/{p}" in text for p in _PLATFORM_PREFIXES)))
     if not guard and "://" not in text:
         return text
     bases = await resolve_bases()
@@ -1101,6 +1136,8 @@ async def finalize_platform_links(
             format_exception_message(exc),
             exc_info=True,
         )
-    if guard:
-        text = guard_text(text, bases.urls, conversation_id=conversation_id, run_id=run_id)
+    if guard and json_payload and is_json_payload(text):
+        text = guard_json_urls(text, bases.urls, conversation_id=conversation_id, run_id=run_id, schema=schema)
+    elif guard:
+        text = guard_urls(text, bases.urls, conversation_id=conversation_id, run_id=run_id)
     return text
