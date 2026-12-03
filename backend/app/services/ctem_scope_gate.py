@@ -1047,10 +1047,19 @@ def _primary_asset_basis(sources: list[dict[str, Any]], criticality: str | None)
     return "proven" if "proven" in bases else "inferred"
 
 
+#: Evidence flag of a signal whose label is a display name composed from its own evidence (#3530):
+#: the label adds no fact, so the gate does not read identifiers out of it.
+DISPLAY_LABEL = "display_label"
+
+
 def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: Any) -> list[str]:
-    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order."""
+    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order.
+
+    A label the evidence flags :data:`DISPLAY_LABEL` is a display name and is not read (#3530).
+    """
     listed = _evidence_list(evidence, "cve", "cves") if isinstance(evidence, dict) else []
-    found = _CVE.findall(" ".join([subject_ref or "", subject_label or "", *listed]))
+    display = isinstance(evidence, dict) and evidence.get(DISPLAY_LABEL) is True
+    found = _CVE.findall(" ".join([subject_ref or "", "" if display else subject_label or "", *listed]))
     return list(dict.fromkeys(c.upper() for c in found))
 
 

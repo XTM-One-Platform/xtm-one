@@ -930,6 +930,30 @@ async def reraise_attack_surface_baseline(
     return result
 
 
+class DependabotRename(BaseModel):
+    #: ``true`` (default) answers what the rename would change and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/dependabot/rename")
+async def rename_dependabot_signals(
+    body: DependabotRename,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Name the Dependabot signals recorded by package alone as advisory, package and repository (#3530).
+
+    One-off repair, administrators, never run at startup: only the signal's name changes; its
+    reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
+    """
+    _require_xtm_one()
+    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+
+    result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    return result
+
+
 @router.post("/{signal_id}/evaluate")
 async def evaluate_ctem_signal(
     signal_id: uuid.UUID,

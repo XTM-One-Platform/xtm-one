@@ -704,6 +704,28 @@ def dependabot_alert_id(payload: Mapping[str, Any]) -> str:
     return f"{repo_id}:{number}"
 
 
+#: Evidence flag of a signal whose label is composed from its evidence; the scope gate reads no
+#: identifier out of such a label (``ctem_scope_gate.DISPLAY_LABEL``, the same key; #3530).
+DISPLAY_LABEL = "display_label"
+
+
+def dependabot_signal_name(package: object, repository: object, *, cve_id: object = "", ghsa_id: object = "") -> str:
+    """The name a Dependabot alert's signal reads under (pure).
+
+    ``<advisory>: <package> in <repository>``: the CVE id when the alert has one, else its GHSA
+    id, else no prefix; the repository by its name, its owner left out. Two alerts on one
+    package in two repositories, or two advisories on one package, never read the same.
+    ``""`` when the alert names no package.
+    """
+    name = _text(package)
+    if not name:
+        return ""
+    repo = _text(repository).rsplit("/", 1)[-1].strip()
+    name = f"{name} in {repo}" if repo else name
+    advisory = _text(cve_id).upper() or _text(ghsa_id)
+    return f"{advisory}: {name}" if advisory else name
+
+
 def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A GitHub Dependabot alert as a path 3 signal on its repository (#1331, slice 2).
 
@@ -749,7 +771,13 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
         assets += [str(repo_id).strip(), repository_key(GITHUB_HOST, repo_id)]
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
     ref = name or full_name or f"dependabot alert {external_id}"
-    return {"external_id": external_id, "ref": ref, "label": ref, "evidence": evidence}
+    # The subject stays the package (dedupe and case keys); the label names the advisory and the
+    # repository too, so a list of alerts on one package reads one row per alert.
+    label = dependabot_signal_name(name, full_name, cve_id=facts["cve_id"], ghsa_id=facts["ghsa_id"])
+    # The label is composed from the evidence: the scope gate reads no CVE out of it, so the
+    # gate's inputs stay those of the package-named signal (#3530).
+    evidence[DISPLAY_LABEL] = True
+    return {"external_id": external_id, "ref": ref, "label": label or ref, "evidence": evidence}
 
 
 def repository_advisory_id(payload: Mapping[str, Any]) -> str:
@@ -1181,6 +1209,92 @@ async def note_tracked_organizations(
     except Exception:
         logger.warning("CTEM third-party signal from an OpenCTI %s not recorded", kind, exc_info=True)
     return recorded
+
+
+#: The Dependabot signals one read of :func:`rename_dependabot_signals` takes at a time.
+RENAME_PAGE = 500
+#: How many renames a dry run lists (the count covers them all).
+RENAME_SAMPLE = 20
+
+
+async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: bool = True) -> dict[str, Any]:
+    """Name the Dependabot signals recorded before :func:`dependabot_signal_name` as it names them (#3530).
+
+    One-off repair an administrator starts: only ``subject_label`` changes, read off the stored
+    evidence (package, repository, CVE or GHSA id); the reference, dedupe key, state, case,
+    sightings and ``updated_at`` stay as they are, so no list order moves. Idempotent: a signal
+    already named so is left alone, and a second run renames nothing. *dry_run* writes nothing
+    and answers what it would rename. The caller commits. Answers the counts and a sample.
+    """
+    from sqlalchemy import cast, func, select, update
+    from sqlalchemy.dialects.postgresql import JSON, JSONB
+
+    from app.core.json_sql import when_json_parseable
+    from app.models.ctem_signal import CtemSignal
+
+    event = CtemSignal.evidence["event"].astext
+    # The flag is merged into the stored evidence in SQL, never written from this page's
+    # snapshot: a webhook sighting committed meanwhile keeps its newer facts.
+    # The column is json: merged as jsonb, written back as json; a row PostgreSQL cannot
+    # parse as jsonb keeps its evidence as it is (the label is still renamed).
+    flagged = func.coalesce(
+        when_json_parseable(
+            CtemSignal.evidence,
+            cast(cast(CtemSignal.evidence, JSONB).op("||")(func.jsonb_build_object(DISPLAY_LABEL, True)), JSON),
+            otherwise=None,
+        ),
+        CtemSignal.evidence,
+    )
+    renamed = 0
+    seen = 0
+    sample: list[dict[str, str]] = []
+    after: Any = None
+    while True:
+        statement = select(CtemSignal.id, CtemSignal.subject_label, CtemSignal.evidence).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.source_provider == "github",
+            event.like("dependabot\\_alert.%"),
+        )
+        if after is not None:
+            statement = statement.where(CtemSignal.id > after)
+        rows = (await db.execute(statement.order_by(CtemSignal.id).limit(RENAME_PAGE))).all()
+        if not rows:
+            break
+        after = rows[-1].id
+        for signal_id, label, evidence in rows:
+            seen += 1
+            facts = evidence if isinstance(evidence, dict) else {}
+            name = dependabot_signal_name(
+                facts.get("affected_package"),
+                facts.get("repository"),
+                cve_id=facts.get("cve_id"),
+                ghsa_id=facts.get("ghsa_id"),
+            )[:300]
+            if not name or (name == (label or "") and facts.get(DISPLAY_LABEL) is True):
+                continue
+            renamed += 1
+            if len(sample) < RENAME_SAMPLE:
+                sample.append({"id": str(signal_id), "from": label or "", "to": name})
+            if not dry_run:
+                # Only while the label is still the one read: a webhook sighting that renamed the
+                # signal meanwhile wins over this older snapshot.
+                same = CtemSignal.subject_label.is_(None) if label is None else CtemSignal.subject_label == label
+                await db.execute(
+                    update(CtemSignal)
+                    .where(CtemSignal.id == signal_id, same)
+                    # updated_at named as itself: the column's onupdate would otherwise move it.
+                    .values(
+                        subject_label=name,
+                        evidence=flagged,
+                        updated_at=CtemSignal.updated_at,
+                    )
+                )
+        if len(rows) < RENAME_PAGE:
+            break
+    logger.info(
+        "CTEM Dependabot signal names: %d of %d %s", renamed, seen, "to rename (dry run)" if dry_run else "renamed"
+    )
+    return {"dry_run": dry_run, "dependabot_signals": seen, "renamed": renamed, "sample": sample}
 
 
 async def _close_at_source(provider: str, external_id: str) -> int:
