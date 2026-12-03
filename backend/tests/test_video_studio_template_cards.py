@@ -122,6 +122,47 @@ def test_the_spec_bounds_a_cards_length_and_names_only_the_cards_a_template_adds
     assert templates.card_name("title") == "intro" and templates.card_name("outro") == "outro"
 
 
+@pytest.mark.parametrize("switch", [False, {"enabled": False}])
+def test_intro_false_opens_cold_on_the_first_scene(switch):
+    template = _template(intro=_INTRO, outro={"required": True, "scene": {"title": "Thank you"}})
+    authored = _authored(template_scenes={"intro": switch})
+    assert authored["template_scenes"]["intro"] == {"enabled": False}
+    applied = templates.apply_template(authored, template)
+    assert applied.added_scenes == ["outro"]
+    assert [scene["id"] for scene in applied.spec["scenes"]] == ["s1", "outro"]
+    assert "No opening card: template_scenes.intro is false" in " ".join(applied.notes)
+    # The first scene plays from 0:00 on the planned timeline.
+    first = _planned(applied)["scenes"][0]
+    assert first["id"] == "s1" and float(first["start"]) == 0.0
+
+
+def test_outro_false_adds_no_closing_card():
+    template = _template(intro=_INTRO, outro={"required": True, "scene": {"title": "Thank you"}})
+    applied = templates.apply_template(_authored(template_scenes={"outro": False}), template)
+    assert applied.added_scenes == ["intro"]
+    assert [scene["id"] for scene in applied.spec["scenes"]] == ["intro", "s1"]
+    assert "No closing card: template_scenes.outro is false" in " ".join(applied.notes)
+
+
+def test_a_card_kept_or_set_is_added_as_before():
+    template = _template(intro=_INTRO, outro={"required": True, "scene": {"title": "Thank you"}})
+    for authored in (
+        _authored(),
+        _authored(template_scenes={"intro": True}),
+        _authored(template_scenes={"intro": {"enabled": True, "duration": 4}}),
+    ):
+        applied = templates.apply_template(authored, template)
+        assert applied.added_scenes == ["intro", "outro"]
+        assert not any("No opening card" in note for note in applied.notes)
+    applied = templates.apply_template(_authored(template_scenes={"intro": {"duration": 4}}), template)
+    assert applied.spec["scenes"][0]["duration"] == 4.0 and "enabled" not in applied.spec["scenes"][0]
+
+
+def test_a_dropped_card_on_a_template_without_it_says_nothing():
+    applied = templates.apply_template(_authored(template_scenes={"intro": False}), _template())
+    assert applied.added_scenes == [] and applied.notes == []
+
+
 def test_the_tools_say_how_to_set_the_cards_a_template_adds():
     from app.services.builtin_tools import video_studio as tool
 
@@ -131,3 +172,5 @@ def test_the_tools_say_how_to_set_the_cards_a_template_adds():
     definitions, _executor = tool.build_video_studio_tools(None, "00000000-0000-0000-0000-00000000a064", None)
     described = " ".join(d.description for d in definitions if d.name in ("create_video", "edit_video"))
     assert "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}}" in described
+    assert "intro: false (or {enabled: false}) and outro: false" in described
+    assert "template_scenes: {intro: false} drops the opening card" in text

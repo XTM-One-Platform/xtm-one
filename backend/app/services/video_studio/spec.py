@@ -2839,6 +2839,8 @@ class TemplateCard(_Strict):
     kicker: str | None = Field(None, max_length=80)
     #: Where the opening card sets its title, in place of the template's; the closing card is always centred.
     align: Literal["center", "left"] | None = None
+    #: ``false``: the template does not add this card at all (a cold open for ``intro``); unset or ``true``: it does.
+    enabled: bool | None = None
 
     @model_serializer(mode="wrap")
     def _keep_no_kicker(self, handler: Any) -> Any:
@@ -2854,6 +2856,14 @@ class TemplateScenes(_Strict):
 
     intro: TemplateCard | None = None
     outro: TemplateCard | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_switch(cls, data: Any) -> Any:
+        # ``intro: false`` is the short form of ``intro: {enabled: false}`` (``true``: the card as the template adds it).
+        if not isinstance(data, dict):
+            return data
+        return {key: {"enabled": value} if isinstance(value, bool) else value for key, value in data.items()}
 
     @model_validator(mode="after")
     def _outro_centred(self) -> TemplateScenes:

@@ -938,7 +938,8 @@ def _template_text(applied: Any) -> str:
         lines.append(
             f"It adds the scenes {', '.join(applied.added_scenes)} around yours (not in the spec you edit: their "
             "length and kicker are template_scenes: {intro: {duration, kicker, align}, outro: {duration, kicker}}; "
-            "each card's duration is at least what its words take to read, the quality check below saying it)."
+            "each card's duration is at least what its words take to read, the quality check below saying it; "
+            "template_scenes: {intro: false} drops the opening card for a cold open, outro: false the closing one)."
         )
     lines.extend(f"- {note}" for note in applied.notes)
     return "\n".join(lines) + "\n"
@@ -5749,7 +5750,9 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}} (the cards "
         "the template adds, which are not in the spec: their length - at least what their words take to read, each "
         "save's quality check states each card's minimum - and kicker, null for none; where the opening card sets "
-        "its title, the closing card always centred)}, references? [{id, file_id (a crop of the prop from the scene that "
+        "its title, the closing card always centred; intro: false (or {enabled: false}) and outro: false make the "
+        "template not add that card - a cold open straight on scene 1 - and keep the rest of the template)}, "
+        "references? [{id, file_id (a crop of the prop from the scene that "
         "got it right - save_video_frame with a region - or the character's portrait), label ('the branded rug'), kind "
         "prop|character, description? (what must stay the same, for a prompt: 'navy quilted rug, teal piping')}] (the "
         "recurring props and characters the AI shots must keep across scenes: a clip scene names them in consistency, "
