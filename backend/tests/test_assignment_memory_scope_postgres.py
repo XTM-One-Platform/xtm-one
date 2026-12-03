@@ -302,6 +302,38 @@ async def test_a_work_item_private_work_writes_stays_marked() -> None:
                     assert await work_item_carries_private_work(s, item["id"]) is True
 
 
+async def test_an_event_about_a_privately_written_work_item_is_marked() -> None:
+    """A platform event naming a work item private work wrote marks the run or
+    flow run it starts; both deliveries take the mark."""
+    import inspect
+
+    from app.models.work_item import WorkItem
+    from app.services import flow_triggers, platform_events
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, event_private_lane_context
+
+    marked, plain = uuid.uuid4(), uuid.uuid4()
+    rows = {
+        marked: SimpleNamespace(carries_private_work=True),
+        plain: SimpleNamespace(
+            carries_private_work=False, conversation_id=None, origin_run_id=None, origin_flow_run_id=None
+        ),
+    }
+
+    class _DB:
+        async def get(self, model, key):
+            return rows.get(key) if model is WorkItem else None
+
+    db: Any = _DB()
+    assert await event_private_lane_context(db, {"work_item_id": str(marked)}) == {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    assert await event_private_lane_context(db, {"work_item_ids": [str(plain), str(marked)]}) == {
+        PRIVATE_MEMORY_LANE_CONTEXT: True
+    }
+    assert await event_private_lane_context(db, {"work_item_id": str(plain)}) == {}
+    assert await event_private_lane_context(db, {"run_id": str(uuid.uuid4())}) == {}
+    assert "event_private_lane_context(db, payload)" in inspect.getsource(platform_events._deliver)
+    assert "event_private_lane_context(db, payload)" in inspect.getsource(flow_triggers.dispatch_flow_platform_event)
+
+
 def test_a_sub_flow_of_a_flow_started_from_private_work_is_marked_too() -> None:
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
     from app.services.flow_runner import FlowWalker
@@ -413,7 +445,13 @@ _CARRIED = ("chain", "followup", "delegation", "chat_delegation", "flow_delegati
 
 
 async def _engine_runs(
-    monkeypatch, trigger: str, *, runner: str | None, assignment_owner: str = "owner", agent_owner: str = "owner"
+    monkeypatch,
+    trigger: str,
+    *,
+    runner: str | None,
+    assignment_owner: str = "owner",
+    agent_owner: str = "owner",
+    lending: str | None = None,
 ) -> tuple[dict, AsyncMock]:
     """Run one assignment of *agent_owner*'s agent, shared with a group, as *trigger*
     starts it for *runner*; the users and the spy on the agent-memory store.
@@ -427,10 +465,14 @@ async def _engine_runs(
     ``delegate_to_assignment`` call made in *runner*'s conversation or in
     the agent node of a flow run started from private work).
     ``followup_toggled`` first runs the owner's run of a per-user fan-out, then
-    turns the fan-out off and follows that run up as *runner*. ``flow_private``
+    turns the fan-out off and follows that run up as *runner*. *lending* makes
+    the agent lend less than it binds: ``withheld`` withholds its integration,
+    ``per_user`` makes that integration per user, ``template`` adds a per-user
+    binding. ``flow_private``
     starts the assignment from a flow run started from private work. ``inbox``
     dispatches a work item filed from a conversation to the assignment."""
     from app.models.assignment import Assignment, AssignmentRun
+    from app.models.integration import Integration
     from app.services import assignment_engine
     from app.services.flow_runner import FlowWalker
     from tests.agentic_gate_stub import stub_agentic_gate
@@ -469,6 +511,21 @@ async def _engine_runs(
             await s.execute(
                 update(Assignment).where(Assignment.id == assignment_id).values(user_id=users[assignment_owner])
             )
+            integration_id = w["integrations"][agent_owner]
+            if lending == "withheld":
+                await s.execute(
+                    update(Agent)
+                    .where(Agent.id == agent_id)
+                    .values(integration_withholding={"integration_ids": [str(integration_id)]})
+                )
+            elif lending == "per_user":
+                await s.execute(
+                    update(Integration).where(Integration.id == integration_id).values(credential_mode="per_user")
+                )
+            elif lending == "template":
+                await s.execute(
+                    update(Agent).where(Agent.id == agent_id).values(integration_template_bindings=["opencti"])
+                )
             await s.commit()
 
         person = users[runner] if runner else None
@@ -627,11 +684,22 @@ async def _private_flow_run(sessions, user_id) -> uuid.UUID:
 
 
 async def _engine_lane(
-    monkeypatch, trigger: str, *, runner: str, assignment_owner: str = "owner", agent_owner: str = "owner"
+    monkeypatch,
+    trigger: str,
+    *,
+    runner: str,
+    assignment_owner: str = "owner",
+    agent_owner: str = "owner",
+    lending: str | None = None,
 ) -> tuple[dict, str | None]:
     """The users and the lane the run's summary was stored in."""
     users, store = await _engine_runs(
-        monkeypatch, trigger, runner=runner, assignment_owner=assignment_owner, agent_owner=agent_owner
+        monkeypatch,
+        trigger,
+        runner=runner,
+        assignment_owner=assignment_owner,
+        agent_owner=agent_owner,
+        lending=lending,
     )
     assert store.await_count == (2 if trigger in _CARRIED else 1)
     return users, store.await_args.kwargs["scope_id"]
@@ -652,6 +720,37 @@ async def test_the_engine_stores_a_group_members_run_in_the_members_lane(monkeyp
 async def test_the_engine_stores_the_owners_run_in_the_agent_level_lane(monkeypatch, trigger: str):
     _, lane = await _engine_lane(monkeypatch, trigger, runner="owner")
     assert lane is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lending", ["withheld", "per_user", "template"])
+@pytest.mark.parametrize("trigger", ["manual", "schedule"])
+async def test_the_owners_run_keeps_the_owners_lane_when_the_agent_lends_less_than_it_binds(
+    monkeypatch, trigger: str, lending: str
+):
+    """The owner withholds an integration from the people the agent is shared
+    with, or one is per user: the owner's run reads what they cannot reach."""
+    users, lane = await _engine_lane(monkeypatch, trigger, runner="owner", lending=lending)
+    assert lane == str(users["owner"])
+
+
+async def test_a_member_reads_nothing_an_owners_run_keeps_in_the_owners_lane(monkeypatch, redis) -> None:
+    """Rule 19, as the member the agent is shared with."""
+    async with world_database() as (db, session):
+        world = await make_world(session, db.sessions)
+        monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        await _share(world, "config")
+
+        await _run_assignments(world, assignment_memory_scope(world.owner, world.owner, private=True))
+
+        assert await _durable_readable_by(world, world.other) == []
+        assert not _holds(await agent_memory.load_memory(str(world.agent)))
+        assert not _holds(await agent_memory.load_memory(str(world.agent), scope_id=str(world.other)))
+        monkeypatch.setattr("app.services.builtin_tools.memory._resolve_provider_model", _no_provider)
+        async with world.sessions() as session:
+            agent = await session.get(Agent, world.agent)
+            members, _ = await _load_memory_context(session, agent, world.other, lane=str(world.other))
+        assert _CONSOLIDATED not in members and _SUMMARY not in members
 
 
 @pytest.mark.asyncio

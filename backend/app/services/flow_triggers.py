@@ -1301,6 +1301,7 @@ async def dispatch_flow_platform_event(name: str, payload: dict) -> list[str]:
     one outcome string per run started or refused, for the dispatcher's log.
     """
     from app.services import orchestration_engine as engine
+    from app.services.assignment_engine import event_private_lane_context
     from app.services.flow_catalog import PLATFORM_EVENT_TRIGGER_KIND
 
     outcomes: list[str] = []
@@ -1326,6 +1327,9 @@ async def dispatch_flow_platform_event(name: str, payload: dict) -> list[str]:
                         "event_id": event_id,
                         "object_type": payload.get("object_type"),
                         "object_id": payload.get("object_id"),
+                        # An event about a work item private work wrote hands
+                        # it on to the assignments the flow starts.
+                        **await event_private_lane_context(db, payload),
                     }
                     # Serialised per flow: two deliveries of one event read the
                     # dedupe one after the other. Every outcome commits, which

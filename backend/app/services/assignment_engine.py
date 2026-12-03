@@ -36,7 +36,7 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -1351,7 +1351,18 @@ async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _
     )
 
 
-async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict:
+async def event_private_lane_context(db: AsyncSession, payload: Mapping[str, Any]) -> dict[str, bool]:
+    """The mark a platform event's run or flow run takes when the event is
+    about a work item private work wrote (``work_item_carries_private_work``):
+    its ``work_item_id``, or any of its ``work_item_ids``."""
+    ids = [payload.get("work_item_id"), *(payload.get("work_item_ids") or [])]
+    for item_id in ids:
+        if item_id and await work_item_carries_private_work(db, item_id):
+            return {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    return {}
+
+
+async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict[str, bool]:
     """The mark a run *parent_run_id* hands work to takes: set when that run's
     work is private (``carried_work_is_private``), so the child's own tools
     find it in turn."""
@@ -11150,9 +11161,21 @@ async def trigger_assignment(
         carries_private_lane = carries_private_lane or (
             continues_run is not None and await _memory_lane_is_private(db, continues_run)
         )
+        from app.services.integration_credentials import agent_lends_everything_it_binds
+
+        identity = _execution_identity(assignment, triggered_by_user_id, agent)
+        if (
+            not carries_private_lane
+            and identity is not None
+            and str(identity) == str(agent.user_id)
+            and not await agent_lends_everything_it_binds(db, agent)
+        ):
+            # The owner's run reads what the agent's users cannot reach (a
+            # withheld or per-user integration): it keeps the owner's lane.
+            carries_private_lane = True
         if (
             assignment_memory_scope(
-                _execution_identity(assignment, triggered_by_user_id, agent),
+                identity,
                 agent.user_id,
                 private=carries_private_lane or _is_per_user_fanout(assignment),
             )
