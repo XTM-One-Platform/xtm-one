@@ -249,6 +249,8 @@ class CtemCaseEvent(Base):
     #:   integration, to the kind, reason what was pushed, evidence ``{ids, rollback}`` as JSON, #2061)
     #: | evidence_request (a fact scoping could not read: to ``open`` or ``answered``, reason what to
     #:   confirm, evidence the assets, #2798)
+    #: | validation_window (a validation or re-test simulation launched: from the start, to the planned
+    #:   end, issue ``openaev:<simulation id>``, evidence the window as JSON, #3620)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

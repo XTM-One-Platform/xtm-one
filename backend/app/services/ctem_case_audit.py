@@ -87,6 +87,8 @@ KIND_PHASE: dict[str, str] = {
     # The OpenAEV scenario of the validation and its playability (#2468).
     "scenario": STAGE_VALIDATION,
     "source_event": STAGE_VALIDATION,
+    # The declared window of a validation or re-test run (#3620).
+    "validation_window": STAGE_VALIDATION,
     "retest_requested": STAGE_VALIDATION,
     "issue_closed": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,
