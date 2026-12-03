@@ -570,57 +570,66 @@ async def keep_unstored(render_id: str, workdir: Path, *, timeout: float = KEEP_
     found = await asyncio.to_thread(closed_segments, workdir)
     if not found:
         return None
-    stored_frames = 0
+    # What the store is seen to hold, by digest: only these frames are said kept, whatever the deadline cut.
+    held: dict[str, int] = {}
     missing: list[tuple[str, int, Path]] = []
-    for digest, segments in found:
-        prefix = prefix_of(render_id, digest)
-        try:
-            names = set(await file_storage.list_object_names(prefix))
-        except Exception as exc:  # unread: every segment is stored again, the store keeps one copy
-            logger.warning("Video render %s: its stored segments not read: %s", render_id, format_exception_message(exc))
-            names = set()
-        for (first, end), path in sorted(segments.items()):
-            if prefix + path.name in names:
-                stored_frames += end - first
-            else:
-                missing.append((digest, end - first, path))
-    if not missing:
-        return stored_frames
 
-    async def store_missing() -> None:
+    async def repair() -> None:
+        for digest, segments in found:
+            prefix = prefix_of(render_id, digest)
+            try:
+                names = set(await file_storage.list_object_names(prefix))
+            except Exception as exc:  # unread: every segment is stored again, the store keeps one copy
+                logger.warning(
+                    "Video render %s: its stored segments not read: %s", render_id, format_exception_message(exc)
+                )
+                names = set()
+            for (first, end), path in sorted(segments.items()):
+                if prefix + path.name in names:
+                    held[digest] = held.get(digest, 0) + end - first
+                else:
+                    missing.append((digest, end - first, path))
         # With its audits and its record, as the process would have (:func:`keep`, which says a failure).
         for digest, _count, path in missing:
             await keep(render_id, digest, path)
+        # Counted from the store again: what the next worker finds, never what this one hoped to store.
+        for digest in {digest for digest, _count, _path in missing}:
+            try:
+                names = set(await file_storage.list_object_names(prefix_of(render_id, digest)))
+            except Exception as exc:  # unread: nothing more counted, the next worker says what it found
+                logger.warning(
+                    "Video render %s: its stored segments not read again: %s", render_id, format_exception_message(exc)
+                )
+                continue
+            held[digest] = held.get(digest, 0) + sum(
+                count
+                for of, count, path in missing
+                if of == digest and prefix_of(render_id, digest) + path.name in names
+            )
 
-    task = asyncio.ensure_future(store_missing())
+    # One deadline over the listings and the uploads: the worker's hand-back budget counts it
+    # (``VideoStudioRenderAdapter.stop_hand_back_seconds``), so no worker resumes the render before it ends.
+    task = asyncio.ensure_future(repair())
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout)
     except TimeoutError:
         task.cancel()
         logger.warning(
-            "Video render %s: %d segments closed at its hand-over not all stored within %.0f s",
+            "Video render %s: its segments not all checked and stored within %.0f s of its hand-over",
             render_id,
-            len(missing),
             timeout,
             extra={"render_id": render_id, "segments_unstored": len(missing)},
         )
-    # Counted from the store again: what the next worker finds, never what this one hoped to store.
-    added = 0
-    for digest in {digest for digest, _count, _path in missing}:
-        try:
-            names = set(await file_storage.list_object_names(prefix_of(render_id, digest)))
-        except Exception as exc:  # unread: nothing counted, the next worker says what it found
-            logger.warning("Video render %s: its stored segments not read again: %s", render_id, format_exception_message(exc))
-            continue
-        added += sum(count for found, count, path in missing if found == digest and prefix_of(render_id, digest) + path.name in names)
-    logger.warning(
-        "Video render %s: %d segments its process closed but had not stored: %d frames stored at its hand-over",
-        render_id,
-        len(missing),
-        added,
-        extra={"render_id": render_id, "segments_unstored": len(missing), "frames_stored_at_hand_over": added},
-    )
-    return stored_frames + added
+    kept = sum(held.values())
+    if missing:
+        logger.warning(
+            "Video render %s: %d segments its process closed but had not stored: %d frames held in the store at its hand-over",
+            render_id,
+            len(missing),
+            kept,
+            extra={"render_id": render_id, "segments_unstored": len(missing), "frames_stored_at_hand_over": kept},
+        )
+    return kept
 
 
 async def restore(render_id: str, digest: str, directory: Path) -> int:

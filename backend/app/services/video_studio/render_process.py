@@ -1573,7 +1573,7 @@ async def hand_over(
     from app.services.video_studio import render_segments
 
     kept = compositor.frames_kept(workdir)
-    if not given_back and not (Path(workdir) / compositor.ENCODED_FILE).is_file():
+    if not given_back:
         # Another worker resumes it from the store alone: the segments its process closed but left on this disk are
         # stored first, and the frames said kept are those the store holds (#3452: 28,640 said, 27,440 found).
         try:
