@@ -753,7 +753,7 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
     provider flat default. Mirrors the failover clamp
     (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`). The rule is
     :func:`app.llm.model_limits.resolve_provider_answer_budget`, which an
-    evaluation's single model call retries a cut answer with too.
+    evaluation's single model call asks with too.
     """
     from app.llm.model_limits import resolve_provider_answer_budget
 

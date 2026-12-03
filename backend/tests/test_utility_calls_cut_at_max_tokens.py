@@ -9,7 +9,9 @@ whose text a person edits before anything is stored: they return it as main
 did, flagged ``truncated``. A decision read from the first token (routing, flow
 conditions) is complete once that token is there, so a cut after it is read as
 it always was. The assignment activation gate and the Nova rule LLM check are
-left exactly as they were, by decision: they are pinned here too. The
+left exactly as they were, by decision: they are pinned here too. An evaluation's
+single model call (LLM Only, bare model) is never retried: its answer is the
+deliverable, so it asks for the model's whole output room at once. The
 providers are fakes replaying scripted ``(content, stop_reason)`` answers - no
 model is ever called - and the last section drives the real provider classes
 over fake SDK clients, so the cut stop reason is shown to reach a caller from
@@ -40,9 +42,9 @@ class _Script:
     Each answer is ``(content, stop_reason)``, ``(content, stop_reason,
     tool_calls)``, ``(content, stop_reason, tool_calls, usage)`` or
     ``(content, stop_reason, tool_calls, usage, served_model)`` (``"m"`` when
-    omitted). No ``max_output_tokens`` and no default model, so the retry
-    budget is exactly twice the first one (an evaluation's, the agentic loop's
-    16 384 fallback).
+    omitted). No ``max_output_tokens`` and no default model, so a retry's
+    budget is exactly twice the first one, and an evaluation asks for the
+    agentic loop's 16 384 fallback.
     """
 
     provider_name = "script"
@@ -1209,207 +1211,99 @@ async def _evaluate(monkeypatch, llm: _Script, ended: list | None = None) -> str
     return output
 
 
-_CUT_USAGE = {"input_tokens": 300, "output_tokens": 4096}
-_RETRY_USAGE = {"input_tokens": 300, "output_tokens": 5000}
+_CUT_USAGE = {"input_tokens": 300, "output_tokens": 16_384}
+_ANSWER_USAGE = {"input_tokens": 300, "output_tokens": 5000}
 
 
 @pytest.mark.parametrize(
-    ("provider_ceiling", "retry_budget"),
-    [(64_000, 64_000), (None, 16_384)],
-    ids=["the_model_s_ceiling", "the_agentic_loop_s_fallback"],
+    ("provider_ceiling", "budget"),
+    [(64_000, 64_000), (None, 16_384), (2_048, 2_048)],
+    ids=["the_model_s_ceiling", "the_agentic_loop_s_fallback", "a_small_ceiling"],
 )
-async def test_evaluation_retries_a_cut_answer_streamed_with_the_model_s_whole_room(
-    monkeypatch, provider_ceiling, retry_budget
+@pytest.mark.parametrize("stream_down", [False, True], ids=["streamed", "stream-fallback"])
+async def test_evaluation_asks_once_with_the_model_s_whole_room(
+    monkeypatch, stream_down, provider_ceiling, budget
 ):
-    """The answer is the deliverable: its retry gets the room the agentic loop
-    gives the model (``resolve_provider_answer_budget``), not twice the first
-    budget, and streams as the first request did."""
-    llm = _Script(("Q3 revenue grew in EM", CUT), ("Q3 revenue grew in EMEA.", DONE))
+    """The answer is the deliverable: its one request gets the room the agentic
+    loop gives the model (``resolve_provider_answer_budget``), so a long answer
+    is generated once - streamed, and non-streamed when streaming is down."""
+    llm = (_StreamDown if stream_down else _Script)(("Q3 revenue grew in EMEA.", DONE))
     llm.max_output_tokens = provider_ceiling
 
     assert await _evaluate(monkeypatch, llm) == "Q3 revenue grew in EMEA."
-    assert llm.budgets == [4096, retry_budget]
-    assert all(call.get("stream") for call in llm.calls)
+    assert llm.budgets == [budget]
+    assert bool(llm.calls[0].get("stream")) is not stream_down
 
 
-async def test_evaluation_cut_answer_is_not_retried_when_the_model_has_no_more_room(monkeypatch):
-    """A model whose whole room is the first budget: the retry would be the same request."""
-    from app.llm.cut_answers import AnswerStillCutError
-
-    llm = _Script(("Q3 revenue grew in EM", CUT))
-    llm.max_output_tokens = 4096
-
-    with pytest.raises(AnswerStillCutError):
-        await _evaluate(monkeypatch, llm)
-    assert llm.budgets == [4096]
-
-
-async def test_evaluation_cut_twice_fails_the_case_as_the_agent_s_failure(monkeypatch):
-    """The model answered, twice too long: the agent failed the entry (scored 0),
-    never a platform error left out of the run's scores."""
+@pytest.mark.parametrize("stream_down", [False, True], ids=["streamed", "stream-fallback"])
+async def test_evaluation_cut_answer_fails_the_case_as_the_agent_s_failure(monkeypatch, stream_down):
+    """The model answered, too long for its own room: no second request, and the
+    agent failed the entry (scored 0), never a platform error left out of the
+    run's scores. The trace records what was billed and the cause."""
     from app.llm.cut_answers import AnswerStillCutError
     from app.services.evaluation.framing import classify_raised_entry
     from app.services.failure_causes import FailureCause
 
     ended: list[dict] = []
-    llm = _Script(("Q3 revenue grew in EM", CUT), ("Q3 revenue grew in EMEA and", CUT))
+    llm = (_StreamDown if stream_down else _StreamReportsUsage)(
+        ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE)
+    )
 
-    with pytest.raises(AnswerStillCutError, match="max_tokens") as raised:
+    with pytest.raises(AnswerStillCutError, match="max_tokens=16384") as raised:
         await _evaluate(monkeypatch, llm, ended)
 
+    assert llm.budgets == [16_384]
     kind, classification = classify_raised_entry(raised.value)
     assert kind is None
     assert classification.cause is FailureCause.ANSWER_CUT
     # Its trace carries the same cause, so the Trace Explorer finds it by it.
     (end,) = ended
+    assert "max_tokens" in end["error"]
+    assert end["usage"] == _CUT_USAGE
     assert end["failure"].cause is FailureCause.ANSWER_CUT
-
-
-async def test_evaluation_trace_carries_the_retry_of_a_cut_stream(monkeypatch):
-    """A cut stream that reports no usage leaves the retry's alone on the trace;
-    one that reports its usage adds it (tested below)."""
-    ended: list[dict] = []
-    llm = _StreamReportsUsage(
-        ("Q3 revenue grew in EM", CUT),
-        ("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE),
-    )
-
-    await _evaluate(monkeypatch, llm, ended)
-
-    (end,) = ended
-    assert end["usage"] == _RETRY_USAGE
-    assert end["output"] == "Q3 revenue grew in EMEA."
 
 
 async def test_evaluation_trace_is_unchanged_without_a_cut(monkeypatch):
     ended: list[dict] = []
 
     await _evaluate(monkeypatch, _Script(("Q3 revenue grew in EMEA.", DONE)), ended)
-    single = _StreamDown(("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE))
+    single = _StreamDown(("Q3 revenue grew in EMEA.", DONE, None, _ANSWER_USAGE))
     await _evaluate(monkeypatch, single, ended)
 
     streamed, fallback = ended
     assert streamed["usage"] is None
-    assert fallback["usage"] == _RETRY_USAGE
+    assert fallback["usage"] == _ANSWER_USAGE
 
 
-async def test_evaluation_trace_adds_up_both_requests_of_a_cut(monkeypatch):
-    """Two non-streamed requests are two billed calls: the trace carries both."""
-    ended: list[dict] = []
-    llm = _StreamDown(
-        ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE),
-        ("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE),
-    )
+class _ChatFails(_Script):
+    """``chat`` raises *error*."""
 
-    assert await _evaluate(monkeypatch, llm, ended) == "Q3 revenue grew in EMEA."
-
-    (end,) = ended
-    assert end["usage"] == {"input_tokens": 600, "output_tokens": 9096}
-    # The non-streamed fallback's retry gets the model's whole room too.
-    assert llm.budgets == [4096, 16_384]
-
-
-async def test_evaluation_cut_twice_still_records_what_was_billed(monkeypatch):
-    ended: list[dict] = []
-    llm = _StreamDown(
-        ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE),
-        ("Q3 revenue grew in EMEA and", CUT, None, _RETRY_USAGE),
-    )
-
-    with pytest.raises(RuntimeError, match="max_tokens"):
-        await _evaluate(monkeypatch, llm, ended)
-
-    (end,) = ended
-    assert "max_tokens" in end["error"]
-    assert end["usage"] == {"input_tokens": 600, "output_tokens": 9096}
-    assert end["failure"].cause == "answer_cut"
-
-
-class _ChatFailsAfter(_Script):
-    """``chat`` raises *error* once *answered* scripted replies were given."""
-
-    def __init__(self, error: BaseException, *answers: tuple, answered: int = 0) -> None:
+    def __init__(self, error: BaseException, *answers: tuple) -> None:
         super().__init__(*answers)
         self._error = error
-        self._answered = answered
 
     async def chat(self, messages=None, **kwargs) -> ChatResponse:
-        if sum(1 for call in self.calls if not call.get("stream")) >= self._answered:
-            self.calls.append({"messages": messages, **kwargs})
-            raise self._error
-        return await super().chat(messages, **kwargs)
+        self.calls.append({"messages": messages, **kwargs})
+        raise self._error
 
 
-class _StreamDownChatFailsAfter(_ChatFailsAfter):
+class _StreamDownChatFails(_ChatFails):
     async def chat_stream(self, messages=None, **kwargs):
         raise ConnectionError("stream refused")
         yield  # pragma: no cover - makes this an async generator
-
-
-class _RetryStreamFails(_Script):
-    """The first stream answers as scripted; the retry's stream reports
-    *usage*, then raises *error*."""
-
-    def __init__(self, error: BaseException, usage: dict, *answers: tuple) -> None:
-        super().__init__(*answers)
-        self._error = error
-        self._usage = usage
-
-    async def chat_stream(self, messages=None, **kwargs):
-        if self.calls:
-            self.calls.append({"messages": messages, "stream": True, **kwargs})
-            kwargs["usage_sink"].report(self._usage)
-            raise self._error
-        async for chunk in super().chat_stream(messages, **kwargs):
-            yield chunk
-
-
-@pytest.mark.parametrize(
-    "error", [ConnectionError("provider down"), asyncio.CancelledError()], ids=["error", "cancelled"]
-)
-async def test_evaluation_trace_is_closed_when_the_retry_of_a_cut_stream_fails(monkeypatch, error):
-    """The cut stream was billed, and what the retry reported: a retry that
-    fails or is cancelled closes the case's trace with the error and that
-    usage before the error propagates."""
-    from app.core.utils import format_exception_message
-
-    ended: list[dict] = []
-    llm = _RetryStreamFails(error, _RETRY_USAGE, ("Q3 revenue grew in EM", CUT))
-
-    with pytest.raises(type(error)):
-        await _evaluate(monkeypatch, llm, ended)
-
-    (end,) = ended
-    assert end["error"] == format_exception_message(error)
-    assert end["usage"] == _RETRY_USAGE
-    assert llm.budgets == [4096, 16_384]
-
-
-async def test_evaluation_trace_is_closed_when_a_cut_answer_s_retry_is_cancelled(monkeypatch):
-    ended: list[dict] = []
-    llm = _StreamDownChatFailsAfter(
-        asyncio.CancelledError(), ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE), answered=1
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        await _evaluate(monkeypatch, llm, ended)
-
-    (end,) = ended
-    assert end["error"].startswith("CancelledError")
-    assert end["usage"] == _CUT_USAGE
 
 
 async def test_evaluation_trace_is_left_as_main_leaves_it_when_the_first_call_fails(monkeypatch):
     """Nothing answered, nothing billed: the failure propagates with the trace
     untouched, exactly as on main."""
     ended: list[dict] = []
-    llm = _StreamDownChatFailsAfter(ConnectionError("provider down"))
+    llm = _StreamDownChatFails(ConnectionError("provider down"))
 
     with pytest.raises(ConnectionError):
         await _evaluate(monkeypatch, llm, ended)
 
     assert ended == []
-    assert llm.budgets == [4096]
+    assert llm.budgets == [16_384]
 
 
 def test_usage_breakdowns_are_added_key_by_key():
@@ -2153,7 +2047,7 @@ _MAIN_S_ONE_CALL = [
      ("EMEA revenue grew 12%.", 3, None, [])),
     (_one_evaluation, ("Q3 revenue grew in EMEA.", DONE),
      # The stream's own usage sink: the call's usage, not a shared instance's.
-     {"max_tokens": 4096, "model": "m", "temperature": 0.7, "stream": True, "usage_sink": "StreamUsageSink"},
+     {"max_tokens": 16_384, "model": "m", "temperature": 0.7, "stream": True, "usage_sink": "StreamUsageSink"},
      ("Q3 revenue grew in EMEA.", [("Q3 revenue grew in EMEA.", None, None)])),
 ]
 
@@ -2246,8 +2140,8 @@ _STREAM_USAGE = {"input_tokens": 120, "output_tokens": 40}
             lambda: _StreamReportsUsage(("Q3 revenue grew in EMEA.", DONE)), None, id="the_stream_reports_none"
         ),
         pytest.param(
-            lambda: _StreamDown(("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE)),
-            _RETRY_USAGE,
+            lambda: _StreamDown(("Q3 revenue grew in EMEA.", DONE, None, _ANSWER_USAGE)),
+            _ANSWER_USAGE,
             id="the_fallback_reports_it",
         ),
     ],
@@ -2270,20 +2164,6 @@ async def test_evaluation_records_the_usage_its_request_reported_on_its_step(mon
     assert (resolved["input_tokens"], resolved["output_tokens"]) == (usage["input_tokens"], usage["output_tokens"])
 
 
-async def test_evaluation_adds_a_cut_streams_usage_to_its_retrys(monkeypatch):
-    """Both requests were billed: the stream's usage and the retry's add up on the step."""
-    ended: list[dict] = []
-    llm = _StreamReportsUsage(
-        ("Q3 revenue grew in EM", CUT, None, _CUT_USAGE),
-        ("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE),
-    )
-
-    (step,) = await _evaluate_steps(monkeypatch, llm, ended)
-
-    assert step["usage"]["output_tokens"] == _CUT_USAGE["output_tokens"] + _RETRY_USAGE["output_tokens"]
-    assert ended[0]["usage"] == step["usage"]
-
-
 class _BilledThenDown:
     """The stream reports its usage (Anthropic's ``message_start``), then fails mid-answer."""
 
@@ -2297,35 +2177,58 @@ class _StreamBilledThenDown(_BilledThenDown, _Script):
     pass
 
 
-class _StreamBilledThenDownChatFailsAfter(_BilledThenDown, _ChatFailsAfter):
+class _StreamBilledThenDownChatFails(_BilledThenDown, _ChatFails):
     pass
 
 
 async def test_evaluation_counts_a_failed_streams_billed_usage_with_the_fallbacks(monkeypatch):
     """The stream that failed was billed for what it reported: it adds up with the fallback's request."""
     ended: list[dict] = []
-    llm = _StreamBilledThenDown(("Q3 revenue grew in EMEA.", DONE, None, _RETRY_USAGE))
+    llm = _StreamBilledThenDown(("Q3 revenue grew in EMEA.", DONE, None, _ANSWER_USAGE))
 
     (step,) = await _evaluate_steps(monkeypatch, llm, ended)
 
     assert step["usage"] == {
-        "input_tokens": _STREAM_USAGE["input_tokens"] + _RETRY_USAGE["input_tokens"],
-        "output_tokens": _STREAM_USAGE["output_tokens"] + _RETRY_USAGE["output_tokens"],
+        "input_tokens": _STREAM_USAGE["input_tokens"] + _ANSWER_USAGE["input_tokens"],
+        "output_tokens": _STREAM_USAGE["output_tokens"] + _ANSWER_USAGE["output_tokens"],
     }
     assert ended[0]["usage"] == step["usage"]
 
 
-async def test_evaluation_closes_the_trace_with_a_failed_streams_usage_when_the_fallback_fails(monkeypatch):
-    """Nothing answered, but the failed stream was billed: the trace closes with its usage and the error."""
-    ended: list[dict] = []
-    llm = _StreamBilledThenDownChatFailsAfter(ConnectionError("provider down"))
+async def test_evaluation_cut_fallback_records_both_billed_requests(monkeypatch):
+    """The failed stream and the cut non-streamed answer were both billed."""
+    from app.llm.cut_answers import AnswerStillCutError
 
-    with pytest.raises(ConnectionError, match="provider down"):
+    ended: list[dict] = []
+    llm = _StreamBilledThenDown(("Q3 revenue grew in EM", CUT, None, _CUT_USAGE))
+
+    with pytest.raises(AnswerStillCutError):
+        await _evaluate_steps(monkeypatch, llm, ended)
+
+    (end,) = ended
+    assert end["usage"] == {
+        "input_tokens": _STREAM_USAGE["input_tokens"] + _CUT_USAGE["input_tokens"],
+        "output_tokens": _STREAM_USAGE["output_tokens"] + _CUT_USAGE["output_tokens"],
+    }
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionError("provider down"), asyncio.CancelledError()], ids=["error", "cancelled"]
+)
+async def test_evaluation_closes_the_trace_with_a_failed_streams_usage_when_the_fallback_fails(monkeypatch, error):
+    """Nothing answered, but the failed stream was billed: a fallback that fails
+    or is cancelled closes the trace with that usage and the error."""
+    from app.core.utils import format_exception_message
+
+    ended: list[dict] = []
+    llm = _StreamBilledThenDownChatFails(error)
+
+    with pytest.raises(type(error)):
         await _evaluate_steps(monkeypatch, llm, ended)
 
     (end,) = ended
     assert end["usage"] == _STREAM_USAGE
-    assert "provider down" in end["error"]
+    assert end["error"] == format_exception_message(error)
 
 
 async def test_concurrent_evaluations_on_one_provider_keep_their_own_usage(monkeypatch):
