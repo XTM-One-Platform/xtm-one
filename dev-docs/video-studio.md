@@ -9516,7 +9516,14 @@ failed, error}`; `null` while a narration is being spoken or an AI track is
 composed, or with nothing to hear. `GET /video-studio/soundtrack/{token}` (JWT
 scope `video_studio_soundtrack`, `media.mint_soundtrack_token`) serves it with
 byte ranges and never mixes: 404 until made. A clip's own sound is not in it
-(the compositor page plays it). The editor plays it alone once ready (slice 3b). A clip scene's payload carries `preview_sound`
+(the compositor page plays it). The editor plays it alone once ready (#3507
+slice 3b): `PreviewStage` mounts one `video.editor.soundtrack` `<audio>`
+(`preload="auto"`, its URL held by its key across token renewals) when
+`soundtrack.state` is `ready`; once it can play, it is the one sound the playing
+loop follows to the playhead and the load gate reads, and the separate bed and
+narration elements leave the page. While it is being mixed, when it failed, and
+again if it stops answering (its error asks for a new plan), the separate
+elements play as before. A clip scene's payload carries `preview_sound`
 (`{plays, reason}`, the reason being `clip_sound_choice`'s, or `silent`; a shot
 not made yet shows what will decide) and, when it plays, `preview_audio`
 (`{volume, duck}`: the clip's envelope under the paced narration, which the

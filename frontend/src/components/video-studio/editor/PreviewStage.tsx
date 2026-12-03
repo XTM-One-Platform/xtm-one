@@ -215,6 +215,17 @@ export function PreviewStage({
   const musicKey = music ? music.key || music.url : null;
   const musicRef = useRef(music);
   musicRef.current = music;
+  // The narrations and the bed mixed as one track (#3507): once its element can play, it is the one sound the stage
+  // plays, followed to the playhead as a single element, and the separate bed and narrations leave the page, so no
+  // scene boundary hands the voice to another element. While it is being mixed, when it failed, and again if it stops
+  // answering, the separate elements play as before.
+  const track = preview?.soundtrack?.state === "ready" && preview.soundtrack.url ? preview.soundtrack : null;
+  const trackUrl = hold(track?.key, track?.url);
+  const [trackOn, setTrackOn] = useState<string | null>(null);
+  const trackNode = useRef<HTMLAudioElement | null>(null);
+  const trackLive = !!trackUrl && trackOn === trackUrl;
+  const trackLiveRef = useRef(trackLive);
+  trackLiveRef.current = trackLive;
   // The bed playing and, while a new one (a save that changed its length) loads beside it, the next one: the next
   // takes over at the playhead once it can play, so the music never stops for a save. A bed that fails is loaded
   // again after its backoff (BED_RETRY_MS) under a fresh URL, then every BED_RETRY_EVERY_MS: never failed for good.
@@ -427,6 +438,7 @@ export function PreviewStage({
     compositor?.setMuted(transport.muted);
     for (const node of bedNodes.current.values()) node.muted = transport.muted;
     for (const voice of voiceRefs.current.values()) voice.muted = transport.muted;
+    if (trackNode.current) trackNode.current.muted = transport.muted;
   }, [compositor, transport.muted]);
 
   // The speed reaches the page too: the music and the narrations play at it here, the videos there.
@@ -476,6 +488,7 @@ export function PreviewStage({
     // start waited 55 s on a cold bed): the picture and the voices play, the bed joins where the playhead is once it
     // holds there, and its chip says it is still coming. One whose retries ran out is left out.
     const musicLate = (t: number, ahead: number): boolean => {
+      if (trackLiveRef.current) return false;
       const audio = currentBed();
       const phase = bedStatusRef.current;
       if (!audio || !musicRef.current || phase === "failed" || phase === "recovering") return false;
@@ -483,7 +496,9 @@ export function PreviewStage({
     };
     // What output seconds `t` to `t + ahead` still wait for: a narration or the picture's footage.
     const lacking = (t: number, ahead: number): "media" | null => {
-      for (const line of spokenRef.current) {
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (track && !mediaHolds(track, t, t + ahead)) return "media";
+      for (const line of track ? [] : spokenRef.current) {
         const start = Math.max(t, line.start);
         const end = Math.min(t + ahead, line.start + line.seconds);
         const voice = voices.get(line.scene_id);
@@ -506,7 +521,19 @@ export function PreviewStage({
       if (step.play) void sound.play().catch(() => undefined);
     };
     let bed: HTMLAudioElement | null = null;
+    let played: HTMLAudioElement | null = null;
     const syncSounds = (t: number) => {
+      // The one soundtrack, once it plays: nothing else sounds beside it.
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (played && played !== track) played.pause();
+      played = track;
+      if (track) {
+        bed?.pause();
+        bed = null;
+        for (const voice of voices.values()) if (!voice.paused) voice.pause();
+        follow(track, t);
+        return;
+      }
       // A bed whose source changed (another bed, a new try) picks up where the playhead is.
       const audio = currentBed();
       if (audio !== bed) bed?.pause();
@@ -542,6 +569,11 @@ export function PreviewStage({
       sentTo.set(sound, { target, at: now });
     };
     const cueSounds = (t: number) => {
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (track) {
+        cue(track, t, START_AHEAD_S * Math.max(1, rate));
+        return;
+      }
       const audio = currentBed();
       if (audio && musicRef.current) cue(audio, t);
       // A take said in cues, stopped in a laid silence, is cued to its next cue: the gate waits for that range.
@@ -554,6 +586,7 @@ export function PreviewStage({
     };
     const hush = () => {
       compositor.setPlaying(false);
+      played?.pause();
       bed?.pause();
       for (const voice of voices.values()) voice.pause();
     };
@@ -624,6 +657,7 @@ export function PreviewStage({
         from = playhead.get();
         startedAt = now;
         expected = from;
+        played?.pause();
         bed?.pause();
         for (const voice of voices.values()) voice.pause();
         frame = requestAnimationFrame(tick);
@@ -705,7 +739,7 @@ export function PreviewStage({
         // One row for the stage's chips: on a narrow stage the second wraps under the first, never over it.
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2" data-testid="video.editor.stageChips">
           <ApproximateInsertsBadge plan={loaded} playhead={playhead} />
-          {(bedStatus === "failed" || bedStatus === "recovering") && (
+          {!trackLive && (bedStatus === "failed" || bedStatus === "recovering") && (
             // The retries ran out: said, with a way to try again now (Play and a seek try again too).
             <span className="pointer-events-auto inline-flex min-w-0 items-center gap-1">
               <Chip
@@ -745,7 +779,26 @@ export function PreviewStage({
       )}
       {/* The bed playing and the one a save brought, loading beside it: keyed by URL and try, so the next keeps its
           element (and what it loaded) when it takes over at the playhead. */}
-      {[bed, nextBed].map((slot) =>
+      {trackUrl && (
+        <audio
+          key={trackUrl}
+          ref={(node) => {
+            trackNode.current = node;
+            if (node) node.muted = mutedRef.current;
+          }}
+          src={trackUrl}
+          preload="auto"
+          className="hidden"
+          onCanPlay={() => setTrackOn(trackUrl)}
+          onError={() => {
+            setTrackOn((on) => (on === trackUrl ? null : on));
+            lose(trackUrl);
+          }}
+          data-testid="video.editor.soundtrack"
+        />
+      )}
+      {/* The separate sounds, while the soundtrack is not playing. */}
+      {!trackLive && [bed, nextBed].map((slot) =>
         slot ? (
           <BedAudio
             key={`${slot.url}#${slot.tries}`}
@@ -758,7 +811,7 @@ export function PreviewStage({
           />
         ) : null,
       )}
-      {spoken.map((line) => {
+      {(trackLive ? [] : spoken).map((line) => {
         const url = hold(line.key, line.audio_url);
         const near = line.start + line.seconds >= aheadFrom - 1 && line.start <= aheadFrom + AHEAD_STEP_S + READ_AHEAD_S;
         return (

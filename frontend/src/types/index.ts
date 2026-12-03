@@ -16524,6 +16524,16 @@ export interface VideoPreviewMusic {
   state: { state: "music" | "failed" | "none"; music_id?: string; progress?: number; error?: string } | null;
 }
 
+/** The preview's one sound track (`preview._soundtrack`): every spoken narration and the bed, mixed as the render mixes them. */
+export interface VideoPreviewSoundtrack {
+  /** Answers 404 until the track is made. */
+  url: string;
+  /** What the track is mixed from, whatever its token: the player keeps its source while it is the same. */
+  key: string;
+  state: "ready" | "making" | "failed";
+  error: string | null;
+}
+
 /** One thing the audience would see go wrong: text covering text, past the frame, shrunk, read too fast. */
 export interface VideoQualityFinding {
   /** The scene's index in the spec as written; null for a scene the template adds. */
@@ -16706,6 +16716,8 @@ export interface VideoPreview {
   /** The voice-over: on, off, or no speech model for the reader (and why); its level against the music. */
   voice?: { state: "on" | "off" | "unavailable"; volume: number; error: string | null } | null;
   music: VideoPreviewMusic | null;
+  /** The narrations and the bed mixed as one track (#3507): the editor plays it alone once `ready`. */
+  soundtrack?: VideoPreviewSoundtrack | null;
   /** Ids of the scenes the template adds (its intro / outro). */
   template_scenes: string[];
   notes: string[];
