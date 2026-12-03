@@ -21,7 +21,9 @@ browser:
 - an agent node answers in the format and schema of
   ``effective_output_contract`` (a wired Structured output replaces the
   agent's schema, ``wired_capabilities`` picks the first one), and publishes
-  ``fields`` only for a JSON answer whose schema is an object;
+  ``fields`` only for a JSON answer whose schema is an object; the schema is
+  answered self-contained (``resolved_schema``: local ``$ref`` inlined,
+  ``allOf`` merged), so the builder reads one plain tree;
 - a manual trigger publishes its declared parameters under ``payload``
   (``declared_parameters``);
 - an event trigger or a Wait for event node publishes its event type's
@@ -69,10 +71,130 @@ def _object_schema(fields: list[dict]) -> dict[str, Any]:
     return {"type": "object", "properties": properties}
 
 
+#: How deep a resolved schema goes, and how many schema nodes it may hold:
+#: the builder offers paths five levels down, and a ``$ref`` reused across a
+#: schema is copied at every use, so the copy is bounded rather than the input.
+_MAX_RESOLVED_DEPTH = 8
+_MAX_RESOLVED_NODES = 2000
+
+#: Keywords holding one subschema, and those holding a list of them.
+_SUBSCHEMA_KEYS = ("items", "additionalProperties")
+_BRANCH_KEYS = ("anyOf", "oneOf")
+
+
+def _pointer(root: dict[str, Any], ref: str) -> Any:
+    """The node a local JSON pointer (``#/$defs/Verdict``) names, else None."""
+    if ref == "#":
+        return root
+    if not ref.startswith("#/"):
+        return None
+    node: Any = root
+    for token in ref[2:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict):
+            node = node.get(token)
+        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return None
+    return node
+
+
+def _merged(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    """*base* with *extra*'s constraints added: the conjunction ``allOf`` means.
+
+    Properties of both are kept (one named in both merges its two schemas),
+    ``required`` is the union, and any other keyword *base* already has stays.
+    """
+    out = dict(base)
+    for key, value in extra.items():
+        if key == "properties" and isinstance(value, dict):
+            props = dict(out.get("properties") or {})
+            for name, child in value.items():
+                mine = props.get(name)
+                if mine is None:
+                    props[name] = child
+                elif isinstance(mine, dict) and isinstance(child, dict):
+                    props[name] = _merged(mine, child)
+            out["properties"] = props
+        elif key == "required" and isinstance(value, list):
+            seen = list(out.get("required") or [])
+            out["required"] = seen + [name for name in value if name not in seen]
+        else:
+            out.setdefault(key, value)
+    return out
+
+
+def resolved_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """*schema* made self-contained: local ``$ref`` inlined, ``allOf`` merged.
+
+    What the builder reads is a plain tree (``properties``, ``items``,
+    ``anyOf``): a schema written with ``$defs`` (as Pydantic emits it) or
+    composed with ``allOf`` declares the same paths a hand-written one does.
+    A ``$ref`` met again inside itself (a recursive schema), one that names
+    nothing, or anything past the depth or size bound becomes ``{}``: a value
+    of any type, which the builder shows without sub-paths.
+    """
+    budget = [_MAX_RESOLVED_NODES]
+
+    def resolve(node: Any, depth: int, refs: frozenset[str]) -> Any:
+        if not isinstance(node, dict):
+            return node
+        budget[0] -= 1
+        if depth > _MAX_RESOLVED_DEPTH or budget[0] < 0:
+            return {}
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key in ("$ref", "allOf", "$defs", "definitions"):
+                continue
+            if key == "properties" and isinstance(value, dict):
+                out[key] = {
+                    name: resolve(child, depth + 1, refs) for name, child in value.items()
+                }
+            elif key in _SUBSCHEMA_KEYS and isinstance(value, dict):
+                out[key] = resolve(value, depth + 1, refs)
+            elif key in _BRANCH_KEYS and isinstance(value, list):
+                out[key] = [resolve(branch, depth, refs) for branch in value]
+            else:
+                out[key] = value
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref not in refs:
+            target = _pointer(schema, ref)
+            if isinstance(target, dict):
+                out = _merged(out, resolve(target, depth, refs | {ref}))
+        parts = node.get("allOf")
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part, dict):
+                    out = _merged(out, resolve(part, depth, refs))
+        return out
+
+    resolved = resolve(schema, 0, frozenset())
+    return resolved if isinstance(resolved, dict) else {}
+
+
 def _is_object_schema(schema: Any) -> bool:
-    return isinstance(schema, dict) and (
-        schema.get("type") == "object" or isinstance(schema.get("properties"), dict)
-    )
+    """A schema whose every answer is an object: what ``fields`` publishes.
+
+    An ``anyOf`` / ``oneOf`` of objects (a ``null`` branch aside) counts: each
+    answer it admits is an object, so the run publishes ``fields`` for it.
+    """
+    if not isinstance(schema, dict):
+        return False
+    if schema.get("type") == "object" or isinstance(schema.get("properties"), dict):
+        return True
+    if "type" in schema:
+        return False
+    for key in _BRANCH_KEYS:
+        raw = schema.get(key)
+        branches = [
+            b
+            for b in (raw if isinstance(raw, list) else [])
+            if not (isinstance(b, dict) and b.get("type") == "null")
+        ]
+        if branches and all(_is_object_schema(b) for b in branches):
+            return True
+    return False
 
 
 def _is_edge(edge: Any) -> bool:
@@ -160,8 +282,10 @@ async def declared_output_schemas(
                     agent.output_schema if agent else None,
                     wired,
                 )
-                if answer_format == "json" and _is_object_schema(schema):
-                    declared["fields"] = schema
+                if answer_format == "json" and isinstance(schema, dict):
+                    schema = resolved_schema(schema)
+                    if _is_object_schema(schema):
+                        declared["fields"] = schema
         elif kind == "trigger.manual":
             params = declared_parameters(node["config"])
             if params:
