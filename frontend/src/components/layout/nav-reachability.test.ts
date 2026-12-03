@@ -39,6 +39,7 @@ type Gate =
   | "deepInvestigation"
   | "videoStudio"
   | "dashboardStudio"
+  | "filigranExperience"
   | "evaluation"
   | "health";
 
@@ -50,6 +51,7 @@ const GATES: readonly Gate[] = [
   "deepInvestigation",
   "videoStudio",
   "dashboardStudio",
+  "filigranExperience",
   "evaluation",
   "health",
 ];
@@ -127,6 +129,7 @@ const REACHABILITY: readonly Reach[] = [
   { to: "/users-and-groups/groups", roles: ADMIN, guard: "none" },
   { to: "/objects", roles: ADMIN, guard: "AdminRoute" },
   { to: "/logs", roles: ADMIN, guard: "AdminRoute" },
+  { to: "/filigran-experience", roles: ADMIN, gate: "filigranExperience", guard: "AdminRoute" },
   { to: "/settings", roles: ADMIN, guard: "AdminRoute" },
 ];
 

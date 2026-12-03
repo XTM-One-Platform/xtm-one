@@ -22972,5 +22972,10 @@
   "Your default chat agent is not available": "Votre agent de chat par défaut n'est pas disponible",
   "New chats open with {name}.": "Les nouvelles conversations s'ouvrent avec {name}.",
   "Change default agent": "Changer l'agent par défaut",
-  "Unavailable agent": "Agent indisponible"
+  "Unavailable agent": "Agent indisponible",
+  "Filigran Experience": "Filigran Experience",
+  "The Enterprise Edition licence of this platform and what it unlocks.": "La licence Édition Enterprise de cette plateforme et ce qu'elle débloque.",
+  "The connection of this platform to XTM Hub.": "La connexion de cette plateforme à XTM Hub.",
+  "About Filigran Experience": "À propos de Filigran Experience",
+  "The Enterprise Edition licence and the XTM Hub connection of this platform.": "La licence Édition Enterprise et la connexion de cette plateforme à XTM Hub."
 }

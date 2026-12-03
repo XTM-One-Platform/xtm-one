@@ -37,6 +37,7 @@ export function useNavFlags(): NavFlags {
   const deepInvestigation = useFeatureFlag("DEEP_INVESTIGATION");
   const health = true;
   const videoStudio = useFeatureFlag("VIDEO_STUDIO");
+  const filigranExperience = useFeatureFlag("FILIGRAN_EXPERIENCE");
   const dashboardStudio = useFeatureFlag("DASHBOARD_STUDIO");
   const evaluation = useFeatureFlag("EVALUATION");
   const aiAdoption = platformConfig?.features.ai_adoption !== false;
@@ -45,13 +46,13 @@ export function useNavFlags(): NavFlags {
   const ctem = xtmOne && ctemMayView(user, isAdmin);
   return useMemo(() => ({
     chat, customVariables, relays, xtmOne, aiAdoption, aiEnabled, aiLicensed,
-    deepInvestigation, health, videoStudio, dashboardStudio, evaluation,
+    deepInvestigation, health, videoStudio, filigranExperience, dashboardStudio, evaluation,
     // Intents are XTM One domain content: no row or hub card in Copilot mode (#445).
     intents: xtmOne,
     // The CTEM section is XTM One domain content (#1135), for a person with a CTEM right only (#2441).
     ctemCases: ctem,
   }), [chat, customVariables, relays, xtmOne, aiAdoption, aiEnabled, aiLicensed,
-    deepInvestigation, health, videoStudio, dashboardStudio, evaluation, ctem]);
+    deepInvestigation, health, videoStudio, filigranExperience, dashboardStudio, evaluation, ctem]);
 }
 
 /** The group `id` as the current reader resolves it. */

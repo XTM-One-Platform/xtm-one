@@ -1013,6 +1013,8 @@ The resolved list of enabled flags is also sent to the frontend (as part of the 
 
 **The mobile companion** (`MOBILE_COMPANION`) is **off by default**. Turn it on with `ENABLED_FEATURES=MOBILE_COMPANION` on the platform and the worker, then restart both; `*` turns it on too. Off, a phone gets the web app, linking a phone and its routes (`/api/v1/mobile-devices`, `/api/v1/mobile`, `/api/v1/app-lock`) answer 404, nothing is pushed to a phone, the companion PIN never locks anyone out, and agents are not handed the `phone` tool. Linked phones and PINs are kept: turning it back on picks them up again. See [Mobile companion](../usage/mobile-companion.md).
 
+**Filigran Experience** (`FILIGRAN_EXPERIENCE`) is **off by default**. Turn it on with `ENABLED_FEATURES=FILIGRAN_EXPERIENCE` on the platform, then restart it; `*` turns it on too. Off, `Administration > Filigran Experience` is not listed (in the menu or the ⌘K palette) and its URL (`/filigran-experience`) redirects to the home page; nothing else changes. On, administrators get the entry, which opens a page with an Enterprise Edition section and an XTM Hub section.
+
 **Agentic coding labs** (`AGENTIC_CODING`) are **off by default**, and never available in XTM One mode: they are Filigran's own development tooling, not a product feature. In Copilot or dev mode, turn them on with `ENABLED_FEATURES=AGENTIC_CODING` on the platform and the worker and set `AGENTIC_LABS_NAMESPACE` (see [Agentic coding labs](#agentic-coding-labs) below); `*` turns the flag on too, and the labs stay off while the namespace is empty. Off, the sandbox service tools behave as before.
 
 ---

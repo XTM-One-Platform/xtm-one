@@ -396,6 +396,7 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
   const aiLicensed = useAgenticAIEnabled() || !platformConfig;
   const deepInvestigationEnabled = useFeatureFlag("DEEP_INVESTIGATION");
   const videoStudioEnabled = useFeatureFlag("VIDEO_STUDIO");
+  const filigranExperienceEnabled = useFeatureFlag("FILIGRAN_EXPERIENCE");
   const dashboardStudioEnabled = useFeatureFlag("DASHBOARD_STUDIO");
   const evaluationOn = useFeatureFlag("EVALUATION");
   const { rail, setRail, isExpanded, setGroupExpanded } = useNavPrefs();
@@ -430,13 +431,14 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
     deepInvestigation: deepInvestigationEnabled,
     health: true,
     videoStudio: videoStudioEnabled,
+    filigranExperience: filigranExperienceEnabled,
     dashboardStudio: dashboardStudioEnabled,
     evaluation: evaluationOn,
     /* Intents are XTM One domain content: no row in Copilot mode (#445). */
     intents: isXtm,
     /* The CTEM section is XTM One domain content (#1135), for a person with a CTEM right only (#2441). */
     ctemCases: ctemVisible,
-  }), [chatEnabled, customVariablesEnabled, relaysEnabled, isXtm, platformConfig?.features.ai_adoption, aiEnabled, aiLicensed, deepInvestigationEnabled, videoStudioEnabled, dashboardStudioEnabled, evaluationOn, ctemVisible]);
+  }), [chatEnabled, customVariablesEnabled, relaysEnabled, isXtm, platformConfig?.features.ai_adoption, aiEnabled, aiLicensed, deepInvestigationEnabled, videoStudioEnabled, filigranExperienceEnabled, dashboardStudioEnabled, evaluationOn, ctemVisible]);
 
   const sections = useMemo(() => resolveNav(flags, isAdmin, isGroupManager), [flags, isAdmin, isGroupManager]);
   const activePath = useMemo(() => activeNavPath(sections, pathname), [sections, pathname]);
