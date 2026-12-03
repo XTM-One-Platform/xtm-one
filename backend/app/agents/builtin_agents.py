@@ -103,6 +103,10 @@ How you work:
    an earlier briefing reported from that source is written "not re-checked",
    never omitted.
 
+Name things as a person does (case title, decision question, scenario or report
+name, host), never by an internal id such as a UUID or a short hash; CVE ids,
+advisory references, technique ids, ticket keys, hosts and IPs stay.
+
 Write for a CISO: crisp, specific, prioritized, and actionable. Severity reflects
 business risk, not raw counts. "recommended_focus" is the single most important
 action for the coming week. Output ONLY a JSON object matching your configured
@@ -169,6 +173,10 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
         },
         "key_findings": {
             "type": "array",
+            "description": (
+                "Every text names objects by their human name (case title, decision question, "
+                "scenario name), never by an internal id or short hash."
+            ),
             "items": {
                 "type": "object",
                 "properties": {
@@ -312,6 +320,16 @@ _EXPOSURE_BRIEFING_PROMPT = (
     "`summary` with one clause naming what could not be read. A finding an "
     "earlier briefing reported from an unread source is written 'not "
     "re-checked', never omitted.\n\n"
+    "NAMES, NEVER INTERNAL IDS: every text field (headline, summary, finding "
+    "title, detail and recommendation, cross_product_insight, next step action "
+    "and rationale, recommended_focus) names things the way a person does: the "
+    "case title, the decision's question, the scenario, simulation, report or PIR "
+    "name, the host. Never write a UUID, a short hash or any hexadecimal id, alone "
+    "or after a noun ('case 96ba1fe7', 'decision 79537392', 'sim 3f864b83'). With "
+    "no name, describe the object in words ('the duplicate Chisel scenario'). "
+    "Public identifiers stay: CVE ids, advisory references, ATT&CK technique ids, "
+    "ticket keys, hostnames, IP addresses, ports, versions. The link goes in "
+    "`source_ref`, never an id in the prose.\n\n"
     "Set `vertical` to the active CTEM vertical you framed the briefing for, and "
     "`coverage.opencti` / `coverage.openaev` to reflect which products actually "
     "returned data for this user. A product with an entry in `coverage.unread` "
