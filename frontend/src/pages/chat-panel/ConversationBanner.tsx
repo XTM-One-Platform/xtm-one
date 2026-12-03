@@ -14,6 +14,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useMemo } from "react";
+import { Link } from "react-router-dom";
+import { Alert, Button as AlertButton } from "@filigran/design-system";
 import { Eye, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useFormatter } from "@/i18n";
@@ -29,8 +31,9 @@ import type { ConversationDetail, ConversationListItem } from "@/types";
 /**
  * Above the thread: what holds for the conversation as a whole - shared with
  * the user read-only, continued in
- * Slack or Teams, handed over by another agent, and the work it waits
- * on (background tasks, #6046).
+ * Slack or Teams, handed over by another agent, held by an agent the user
+ * cannot open, and the work it waits on (background tasks, #6046). On a new
+ * chat: the user's default agent that could not open it.
  */
 export function ConversationBanner({
   conversation,
@@ -38,6 +41,8 @@ export function ConversationBanner({
   working,
   aiOff,
   onReturned,
+  onContinueWithAgent,
+  defaultAgentFallback = null,
 }: {
   conversation: ConversationDetail | undefined;
   /** The agent whose background tasks are shown: the conversation's, else the one picked. */
@@ -46,6 +51,10 @@ export function ConversationBanner({
   aiOff: boolean;
   /** The conversation went back to the agent that handed it over: the panel reads it again for its agent. */
   onReturned: () => void;
+  /** Set when the conversation's agent cannot be opened by this user and they may continue it with another. */
+  onContinueWithAgent?: () => void;
+  /** On a new chat whose default agent is unavailable: the name of what opens instead. */
+  defaultAgentFallback?: string | null;
 }) {
   const { t_i18n } = useFormatter();
   const { data: agents } = useAgents();
@@ -96,6 +105,34 @@ export function ConversationBanner({
           >
             {t_i18n("Return")}
           </Button>
+        </div>
+      )}
+      {onContinueWithAgent && (
+        <div className="px-4 py-2">
+          <Alert
+            severity="warning"
+            title={t_i18n("The agent of this conversation is not available to you")}
+            description={t_i18n("The history is kept. You can continue this conversation with another agent.")}
+            action={
+              <AlertButton priority="secondary" size="sm" disabled={aiOff} onClick={onContinueWithAgent}>
+                {t_i18n("Continue with another agent")}
+              </AlertButton>
+            }
+          />
+        </div>
+      )}
+      {defaultAgentFallback && (
+        <div className="px-4 py-2">
+          <Alert
+            severity="info"
+            title={t_i18n("Your default chat agent is not available")}
+            description={t_i18n("New chats open with {name}.", { name: defaultAgentFallback })}
+            action={
+              <AlertButton priority="secondary" size="sm" asChild>
+                <Link to="/profile/channels">{t_i18n("Change default agent")}</Link>
+              </AlertButton>
+            }
+          />
         </div>
       )}
       <BackgroundTasksBanner activeBgTasks={activeBgTasks} bgTasks={bgTasks} />

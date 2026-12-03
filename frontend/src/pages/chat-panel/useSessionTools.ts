@@ -22,6 +22,7 @@ import { useBindableKnowledgeBases } from "@/hooks/api/useKnowledgeBaseApi";
 import { useMCPServers } from "@/hooks/api/useMCPServerApi";
 import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
 import { useBuiltinTools } from "@/hooks/useBuiltinTools";
+import { isNotFoundError } from "@/lib/api";
 import { sessionToolsResolved, type SessionToolSelection } from "@/lib/session-tool-selection";
 import { eligibleTemplateIntegrations, toggleArrayItem } from "@/lib/utils";
 import {
@@ -154,7 +155,11 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
   const availableKBs = useMemo(() => knowledgeBases ?? [], [knowledgeBases]);
   const agent = agentId ? agents?.find((a) => a.id === agentId) : undefined;
   // What the agent lends the person (the detail answers it): "Enable all" keeps it on.
-  const { data: agentDetail, isFetched: agentDetailSettled } = useAgent(agentId ?? "");
+  // A conversation may name an agent the person cannot open (made private since,
+  // or reached by a handover): its 404 is an answer, never the page's error.
+  const { data: agentDetail, isFetched: agentDetailSettled, error: agentDetailError } = useAgent(agentId ?? "", {
+    notFoundIsOrdinary: true,
+  });
 
   const defaultsFor = useCallback(
     (forAgentId: string | null): DefaultToolSets | null => {
@@ -311,6 +316,8 @@ export function useSessionTools({ agentId, conversation, createdHere }: UseSessi
   return {
     agents,
     initialized: initializedFor === sessionKey,
+    /** The agent the next message reaches cannot be opened by this person. */
+    agentUnavailable: !!agentId && isNotFoundError(agentDetailError),
     pickerProps: {
       sessionBuiltinIds: builtinIds,
       sessionCustomToolIds: customToolIds,

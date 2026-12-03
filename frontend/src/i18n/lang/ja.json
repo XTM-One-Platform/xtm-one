@@ -22966,5 +22966,11 @@
   "These members stay with their owner: {names}.": "次のメンバーは所有者のもとに残ります: {names}。",
   "Fleet transferred": "フリートを移管しました",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "フリートのエージェントを読み込めなかったため、移管されるエージェントを確認できません。再試行するか、エージェントの移管をオフにしてください。",
-  "The fleet's agents are still loading. Try again in a moment.": "フリートのエージェントを読み込み中です。しばらくしてから再試行してください。"
+  "The fleet's agents are still loading. Try again in a moment.": "フリートのエージェントを読み込み中です。しばらくしてから再試行してください。",
+  "The agent of this conversation is not available to you": "この会話のエージェントは利用できません",
+  "The history is kept. You can continue this conversation with another agent.": "履歴は保持されています。この会話は別のエージェントで続行できます。",
+  "Your default chat agent is not available": "デフォルトチャットエージェントは利用できません",
+  "New chats open with {name}.": "新しいチャットは {name} で開きます。",
+  "Change default agent": "デフォルトエージェントを変更",
+  "Unavailable agent": "利用できないエージェント"
 }

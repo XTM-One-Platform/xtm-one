@@ -695,6 +695,8 @@ export function resolveTemplateBindings(
  * Returns `null` while `agents` is still loading or when the General Assistant
  * is the resolved default.
  */
+const chatEligible = (a: Agent) => a.enabled && !a.disable_chat;
+
 function resolveDefaultChatAgent(
   user: User | null | undefined,
   agents: Agent[] | undefined,
@@ -702,7 +704,6 @@ function resolveDefaultChatAgent(
   linkedAgentId?: string | null,
 ): Agent | null {
   if (!agents) return null;
-  const chatEligible = (a: Agent) => a.enabled && !a.disable_chat;
   if (user?.default_agent_id) {
     const explicit = agents.find((a) => a.id === user.default_agent_id && chatEligible(a));
     if (explicit) return explicit;
@@ -718,6 +719,24 @@ function resolveDefaultChatAgent(
     );
   }
   return null;
+}
+
+/**
+ * What a new chat opens with when the user's own default agent cannot answer it
+ * any more (deleted, disabled, closed to chat or out of their agent list):
+ * `fallback` is that agent, `null` for the General Assistant. `null` when there
+ * is nothing to say (no default, a usable one, or agents still loading).
+ */
+export function unavailableDefaultChatAgent(
+  user: User | null | undefined,
+  agents: Agent[] | undefined,
+  isXtmOne: boolean,
+  linkedAgentId: string | null,
+): { fallback: Agent | null } | null {
+  const defaultId = user?.default_agent_id;
+  if (!defaultId || !agents) return null;
+  if (agents.some((a) => a.id === defaultId && chatEligible(a))) return null;
+  return { fallback: resolveDefaultChatAgent(user, agents, isXtmOne, linkedAgentId) };
 }
 
 /**
