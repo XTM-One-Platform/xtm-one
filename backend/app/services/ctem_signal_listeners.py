@@ -704,6 +704,11 @@ def dependabot_alert_id(payload: Mapping[str, Any]) -> str:
     return f"{repo_id}:{number}"
 
 
+#: Evidence flag of a signal whose label is composed from its evidence; the scope gate reads no
+#: identifier out of such a label (``ctem_scope_gate.DISPLAY_LABEL``, the same key; #3530).
+DISPLAY_LABEL = "display_label"
+
+
 def dependabot_signal_name(package: object, repository: object, *, cve_id: object = "", ghsa_id: object = "") -> str:
     """The name a Dependabot alert's signal reads under (pure).
 
@@ -769,6 +774,9 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     # The subject stays the package (dedupe and case keys); the label names the advisory and the
     # repository too, so a list of alerts on one package reads one row per alert.
     label = dependabot_signal_name(name, full_name, cve_id=facts["cve_id"], ghsa_id=facts["ghsa_id"])
+    # The label is composed from the evidence: the scope gate reads no CVE out of it, so the
+    # gate's inputs stay those of the package-named signal (#3530).
+    evidence[DISPLAY_LABEL] = True
     return {"external_id": external_id, "ref": ref, "label": label or ref, "evidence": evidence}
 
 
@@ -1248,17 +1256,24 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
                 cve_id=facts.get("cve_id"),
                 ghsa_id=facts.get("ghsa_id"),
             )[:300]
-            if not name or name == (label or ""):
+            if not name or (name == (label or "") and facts.get(DISPLAY_LABEL) is True):
                 continue
             renamed += 1
             if len(sample) < RENAME_SAMPLE:
                 sample.append({"id": str(signal_id), "from": label or "", "to": name})
             if not dry_run:
+                # Only while the label is still the one read: a webhook sighting that renamed the
+                # signal meanwhile wins over this older snapshot.
+                same = CtemSignal.subject_label.is_(None) if label is None else CtemSignal.subject_label == label
                 await db.execute(
                     update(CtemSignal)
-                    .where(CtemSignal.id == signal_id)
+                    .where(CtemSignal.id == signal_id, same)
                     # updated_at named as itself: the column's onupdate would otherwise move it.
-                    .values(subject_label=name, updated_at=CtemSignal.updated_at)
+                    .values(
+                        subject_label=name,
+                        evidence={**facts, DISPLAY_LABEL: True},
+                        updated_at=CtemSignal.updated_at,
+                    )
                 )
         if len(rows) < RENAME_PAGE:
             break

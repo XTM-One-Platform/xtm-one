@@ -118,6 +118,8 @@ async def test_the_rename_changes_only_the_label_and_a_second_run_changes_nothin
     assert after[ghsa.id].subject_label == "GHSA-b: tar in xtm-one"
     assert after[bare.id].subject_label == "filelock in xtm-one"
     assert after[reopened.id].subject_label == "CVE-2026-9: tar in xtm-one"
+    assert after[cve.id].evidence[listeners.DISPLAY_LABEL] is True
+    assert listeners.DISPLAY_LABEL not in after[aikido.id].evidence
     assert after[aikido.id].subject_label == "tar"
     assert after[elsewhere.id].subject_label == "tar"
     for signal_id, row in after.items():

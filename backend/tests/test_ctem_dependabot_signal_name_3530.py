@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services import ctem_scope_gate
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem_signal_listeners import dependabot_signal_name
 
@@ -31,6 +32,12 @@ def _alert(**advisory: str) -> dict[str, Any]:
         },
         "repository": {"id": 991, "full_name": "filigran/xtm-one"},
     }
+
+
+def _signal(payload: dict[str, Any]) -> dict[str, Any]:
+    found = listeners.match("github", "dependabot_alert.created", payload)
+    assert found is not None
+    return found[1]
 
 
 def _label(payload: dict[str, Any]) -> tuple[str, str]:
@@ -67,3 +74,19 @@ def test_a_dependabot_signal_keeps_its_package_reference_and_reads_distinctly() 
         "GHSA-x: tar in xtm-one",
         "tar in xtm-one",
     )
+
+
+def test_the_gate_reads_no_cve_out_of_the_display_label() -> None:
+    """The scope gate's CVE inputs are those of the package-named signal (Aikido review on #3531)."""
+    signal = _signal(_alert(cve_id="CVE-2026-1234", ghsa_id="GHSA-x"))
+    assert signal["evidence"][listeners.DISPLAY_LABEL] is True
+    assert listeners.DISPLAY_LABEL == ctem_scope_gate.DISPLAY_LABEL
+    named = ctem_scope_gate.signal_cve_ids(signal["ref"], signal["label"], signal["evidence"])
+    before = ctem_scope_gate.signal_cve_ids(
+        signal["ref"], signal["ref"], {k: v for k, v in signal["evidence"].items() if k != listeners.DISPLAY_LABEL}
+    )
+    assert named == before == []
+
+
+def test_a_label_without_the_flag_is_still_read() -> None:
+    assert ctem_scope_gate.signal_cve_ids("pkg", "CVE-2026-7001: pkg", {}) == ["CVE-2026-7001"]

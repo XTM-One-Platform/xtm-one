@@ -157,10 +157,14 @@ members as Aikido's `issue.closed` does. Read-only: nothing is written to GitHub
 The signal's reference is the package; its label reads `<advisory>: <package> in
 <repository>` (the CVE id, else the GHSA id, else no prefix; the repository by its
 name), so alerts on one package read one row each (`dependabot_signal_name`,
-#3530). The signals recorded under the package alone are renamed by an
-administrator's one-off `POST /api/v1/ctem-signals/dependabot/rename` (`dry_run`
-true by default answers the count and a sample): only the label changes, a second
-run renames nothing, nothing runs it at startup.
+#3530). The label is a display name: the evidence carries `display_label: true`
+and the scope gate (`ctem_scope_gate.signal_cve_ids`) reads no CVE id out of such a
+label, so the gate's inputs are those of the package-named signal. The signals
+recorded under the package alone are renamed by an administrator's one-off
+`POST /api/v1/ctem-signals/dependabot/rename` (`dry_run` true by default answers
+the count and a sample): only the label and that flag change, a signal whose label
+moved since it was read is left to its newer name, a second run renames nothing,
+nothing runs it at startup.
 
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
