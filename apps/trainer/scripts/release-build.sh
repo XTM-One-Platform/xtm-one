@@ -20,8 +20,9 @@
 #
 #   release-build.sh <version> [image, default docker.io/xtmone/trainer]
 #
-# Run from the repository root, logged in to the registry, by the release
-# workflow (XTM-One-Platform/release) or by hand for a mirror.
+# Run from the repository root, logged in to the registry, by hand for a
+# mirror. The release workflow (XTM-One-Platform/release) builds the same image
+# with the same build argument, only when apps/trainer changed.
 set -euo pipefail
 
 version="${1:?usage: release-build.sh <version> [image]}"

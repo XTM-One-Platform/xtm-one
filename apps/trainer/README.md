@@ -17,6 +17,11 @@ line: `XTM-TRAINER-EVENT {"v":1,"type":"metric",...}`. The adapter lands in
 
 ## Build
 
+The release workflow (`XTM-One-Platform/release`) builds and publishes
+`xtmone/trainer` when this directory changed, and reuses the last image
+otherwise ([`dev-docs/training.md`](../../dev-docs/training.md) > Trainer
+package). By hand, for a mirror:
+
 ```bash
 apps/trainer/scripts/release-build.sh <version> [image]   # buildx, amd64 + arm64, pushed
 ```

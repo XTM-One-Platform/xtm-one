@@ -231,6 +231,12 @@ RUN chmod +x /app/start-uvicorn.sh
 # every cached layer above: a RUN after a changed ARG misses the cache.
 ARG APP_VERSION=0.0.0-dev
 ENV APP_VERSION=$APP_VERSION
+# The trainer version the release built or reused for this commit
+# (dev-docs/training.md > Trainer package): it changes only when apps/trainer
+# does. Empty, the platform expects its own APP_VERSION; a TRAINER_VERSION set
+# where the instance runs wins over both.
+ARG TRAINER_VERSION=
+ENV TRAINER_VERSION=$TRAINER_VERSION
 ARG VITE_GIT_SHA=
 ENV GIT_SHA=$VITE_GIT_SHA
 LABEL org.opencontainers.image.version=$APP_VERSION \

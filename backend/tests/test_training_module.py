@@ -196,6 +196,26 @@ def test_the_expected_release_defaults_to_the_platform_version(monkeypatch):
     assert release.version == "1.261202.4" and release.min_version == "1.261202.4"
 
 
+def test_the_trainer_version_the_release_bakes_in_wins_over_the_platform_version(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trainer_version", "1.261130.812")
+    monkeypatch.setattr(settings, "app_version", "1.261203.0-dev.abc1234")
+    monkeypatch.setattr(settings, "trainer_min_version", "")
+    release = components.expected_release()
+    assert release.version == "1.261130.812" and release.min_version == "1.261130.812"
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.worker"])
+def test_the_images_turn_the_release_trainer_version_into_the_setting(dockerfile):
+    # The release workflow passes the trainer it built or reused as the
+    # TRAINER_VERSION build argument; the API and the worker (auto-update sweep)
+    # must both read it, and an empty one must leave APP_VERSION in charge.
+    text = (REPO / dockerfile).read_text(encoding="utf-8")
+    assert "\nARG TRAINER_VERSION=\n" in text
+    assert "\nENV TRAINER_VERSION=$TRAINER_VERSION\n" in text
+
+
 # ── Event ingestion ────────────────────────────────────────────────────────
 
 
