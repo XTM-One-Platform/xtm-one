@@ -1706,6 +1706,9 @@ def _trim_cache() -> None:
         total -= size
 
 
+#: The ``render_cache`` kind the editor's AAC beds are kept under, so every worker serves the one prepared once.
+PREVIEW_BED_KIND = "preview-beds"
+
 #: The beds being prepared ahead of their first request (kept referenced until they end).
 _WARMING: dict[str, asyncio.Task[Path | None]] = {}
 
@@ -1735,8 +1738,13 @@ def warm_preview_bed(bed: Bed, file_id: object | None) -> None:
 
 async def preview_bed(bed: Bed, file_id: object | None) -> Path:
     """The bed as the editor and the library play it (AAC), prepared once per digest and source file and kept on
-    disk."""
-    from app.services.video_studio import assets, encoder
+    disk and in the object store (``render_cache`` kind :data:`PREVIEW_BED_KIND`).
+
+    The store is what any worker reads first: a bed prepared by the worker that planned the preview (or by an
+    earlier play) is served by the worker that answers the ``<audio>`` request in the time of one download,
+    never composed again there (#3507: a cold worker composed a 20-minute bed for 55 s inside the request).
+    """
+    from app.services.video_studio import assets, encoder, render_cache
 
     digest = bed.cache_key(file_id)
     target = _cached(digest)
@@ -1748,6 +1756,10 @@ async def preview_bed(bed: Bed, file_id: object | None) -> Path:
         if target.exists():
             return target
         _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if await render_cache.get_file(PREVIEW_BED_KIND, digest, str(target), suffix=".m4a"):
+            _LOCKS.pop(digest, None)
+            _trim_cache()
+            return target
         workdir = Path(tempfile.mkdtemp(prefix="xtm-bed-"))
         try:
             source = None
@@ -1759,6 +1771,7 @@ async def preview_bed(bed: Bed, file_id: object | None) -> Path:
             await make_bed(bed, wav, source_path=source, workdir=workdir)
             partial = workdir / "bed.m4a"
             await encoder.encode_preview_bed(wav, str(partial))
+            await render_cache.put_file(PREVIEW_BED_KIND, digest, str(partial), suffix=".m4a")
             shutil.move(str(partial), target)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
