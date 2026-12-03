@@ -326,6 +326,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # The refresh in flight (:meth:`_read_stale_listing`), and whether any listing was read yet.
         self._listing_refresh: asyncio.Task | None = None
         self._listing_read = False
+        # Every id of the last listing read.
+        self._listed_ids: frozenset[str] = frozenset()
         # Per model: the ElevenLabs account's voices (``GET /v1/audio/voices``) and when they were read,
         # and a failed read's message until it is tried again.
         self._account_voices: dict[str, tuple[float, list[Voice]]] = {}
@@ -434,6 +436,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
         }
         self._image_edit_masks = edit_masks
+        self._listed_ids = frozenset(m.id for m in out)
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
         self._listing_read = True
         return out
@@ -690,6 +693,16 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 # Not listed: asked again once the operator may have added it.
                 self._owner_misses[model] = time.monotonic() + _OWNER_MISS_TTL_SECONDS
         return self._owner_cache.get(model)
+
+    async def serves_chat_model(self, model: str) -> bool:
+        """In the row's catalog or the gateway's listing: the issuer's policy refuses any other (403).
+
+        Read like :meth:`marked_default_model`; with no listing read yet, the model is tried, as before.
+        """
+        if model in self.catalog_models:
+            return True
+        await self._read_stale_listing()
+        return not self._listing_read or model in self._listed_ids
 
     async def max_tools_for(self, model: str | None) -> int:
         """The cap of the upstream serving *model*: the gateway sets none of its own.

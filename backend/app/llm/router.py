@@ -1617,6 +1617,7 @@ def build_provider(config: LLMProviderConfig, *, api_key: str | None = None) -> 
     # Instances are cached one per config (``_get_cached_provider``), so the
     # identity of the row is safe to carry on the instance.
     provider.provider_config_id, provider.provider_config_label = config_identity(config)
+    provider.catalog_models = tuple(m for m in (getattr(config, "available_models", None) or []) if m)
     # Wire the CURATED default model onto the instance.  Every provider
     # class ships a hardcoded ``default_model`` fallback for ``model=None``
     # calls — and hardcoded model ids rot: when the vendor retires the
@@ -2500,7 +2501,7 @@ class FailoverLLMProvider(BaseLLMProvider):
         requested = self._target_model(self.primary, model)
         return self._decline_routes.get(requested) if requested else None
 
-    def _targets_after(
+    async def _targets_after(
         self, exc: Exception, model: str | None, *, routed: str | None = None,
     ) -> tuple[list[tuple[BaseLLMProvider, str | None]], int]:
         """The targets failover tries once the primary failed with *exc*, and
@@ -2510,7 +2511,8 @@ class FailoverLLMProvider(BaseLLMProvider):
         handed to the models the requested one declares
         (:func:`decline_fallback_models`), on the primary's own provider, in
         order - after *routed*, the one this call was sent to, when it
-        was; then comes the usual chain, without a target already tried.
+        was; one that provider does not serve is skipped (:meth:`_served_decline_fallback`).
+        Then comes the usual chain, without a target already tried.
         """
         requested = self._target_model(self.primary, model)
         tried = {self._target_key(self.primary, routed or requested)}
@@ -2522,7 +2524,9 @@ class FailoverLLMProvider(BaseLLMProvider):
             declined = [
                 (self.primary, fallback_model)
                 for fallback_model in models
-                if fallback_model != requested and self._can_chat(self.primary, fallback_model)
+                if fallback_model != requested
+                and self._can_chat(self.primary, fallback_model)
+                and await self._served_decline_fallback(requested, fallback_model)
             ]
         tried |= {self._target_key(provider, m) for provider, m in declined}
         rest = [
@@ -2530,6 +2534,22 @@ class FailoverLLMProvider(BaseLLMProvider):
             if self._target_key(provider, m) not in tried
         ]
         return declined + rest, len(declined)
+
+    async def _served_decline_fallback(self, requested: str | None, fallback_model: str) -> bool:
+        """Whether the primary's provider serves *fallback_model*; a WARNING when not.
+
+        WARNING, not INFO: prod logs no INFO, and the fix is the admin's.
+        """
+        if await self.primary.serves_chat_model(fallback_model):
+            return True
+        logger.warning(
+            "Model '%s' declined; skipping decline fallback %s: provider '%s' does not serve it. "
+            "Add it to that provider's catalog (the gateway's issuer policy) to retry declines there.",
+            requested,
+            self._describe_target(self.primary, fallback_model),
+            self.primary.provider_name,
+        )
+        return False
 
     def _route_declined(self, model: str | None, fallback_model: str | None) -> None:
         """Send *model*'s later calls straight to the decline fallback that answered."""
@@ -2969,7 +2989,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     self.primary.provider_name, method_name, routed or model, format_exception_message(exc),
                 )
                 raise
-            targets, declined = self._targets_after(exc, model, routed=routed)
+            targets, declined = await self._targets_after(exc, model, routed=routed)
             if (
                 watched is not None
                 and watched.emitted
@@ -3149,7 +3169,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     format_exception_message(exc),
                 )
                 raise
-            targets, declined = self._targets_after(exc, model, routed=routed)
+            targets, declined = await self._targets_after(exc, model, routed=routed)
             # Partial output already reached the caller: restarting the
             # stream on a fallback is only safe once the caller took it back,
             # never by concatenating two responses.
