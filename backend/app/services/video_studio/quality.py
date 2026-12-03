@@ -3267,10 +3267,15 @@ def _findings_text(report: QualityReport) -> str:
     return "\n".join(lines)
 
 
-def finding_id(finding: QualityFinding) -> str:
-    """A short, stable id of *finding*: the same finding on the same scene reads the same id from check to check."""
-    key = json.dumps([finding.kind, finding.scene_id, finding.severity, finding.label, finding.message])
-    return hashlib.sha256(key.encode()).hexdigest()[:10]
+def finding_id(finding: QualityFinding, occurrence: int = 0) -> str:
+    """A short, stable id of *finding*: the same finding on the same scene reads the same id from check to check.
+
+    *occurrence* tells identical findings of one report apart (two equal overlays too short to read on one scene):
+    the first keeps the plain id, the n-th repeat (in report order, which is deterministic) hashes its index too."""
+    parts: list[object] = [finding.kind, finding.scene_id, finding.severity, finding.label, finding.message]
+    if occurrence:
+        parts.append(occurrence)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
 
 
 def _finding_at(finding: QualityFinding) -> float | None:
@@ -3294,12 +3299,15 @@ def format_findings_listing(report: QualityReport) -> str:
     if not report.findings:
         return f"{head}: none." if not report.skipped else f"{head}; none in the pictures and the sound."
     lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
+    seen: dict[str, int] = {}
     for finding in report.findings:
         at = _finding_at(finding)
         when = f" at {at:.1f}s" if at is not None else ""
-        lines.append(
-            f"- [{finding_id(finding)}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}"
-        )
+        base = finding_id(finding)
+        occurrence = seen.get(base, 0)
+        seen[base] = occurrence + 1
+        fid = finding_id(finding, occurrence)
+        lines.append(f"- [{fid}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}")
     return "\n".join(lines)
 
 

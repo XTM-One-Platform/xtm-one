@@ -40,6 +40,15 @@ def test_a_finding_id_is_stable_and_tells_findings_apart() -> None:
     assert len(quality.finding_id(_finding(1))) == 10
 
 
+def test_identical_findings_of_one_report_read_distinct_ids() -> None:
+    twins = (_finding(1), _finding(1), _finding(1))
+    lines = quality.format_findings_listing(quality.QualityReport(1, twins)).splitlines()[1:]
+    ids = [line.split("]", 1)[0].removeprefix("- [") for line in lines]
+    assert len(set(ids)) == 3
+    assert ids[0] == quality.finding_id(_finding(1))
+    assert ids == [quality.finding_id(_finding(1), n) for n in range(3)]
+
+
 def test_the_moment_is_said_when_the_check_measured_one() -> None:
     text = quality.format_findings_listing(quality.QualityReport(1, (_finding(0, data={"at": 12.345}),)))
     assert "pace (advisory) at 12.3s: fix number 0" in text
