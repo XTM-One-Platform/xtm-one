@@ -34,9 +34,17 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
+from app.services import ctem_remediation_decision as _rd
+from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
+
+
+def _option_text(name: str) -> dict[str, Any]:
+    """A remediation option text in the tool schema, its room read from the rule (#3609)."""
+    return {"type": "string", "maxLength": _rd.TEXT_LIMITS[name]}
+
 
 CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "list_ctem_cases",
@@ -2055,7 +2063,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "With resolved: not_relevant for an out-of-scope close; none given is derived.",
+                        "description": "With resolved: not_relevant for an out-of-scope close.",
                     },
                     "exploitation": {
                         "type": "array",
@@ -2085,9 +2093,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "gate": {
                         "type": "object",
-                        "description": (
-                            "A catalog gate: passed_automatically (by: level|pin), waited, answered (by, option)."
-                        ),
+                        "description": ("A catalog gate outcome; by: level|pin when automatic."),
                         "properties": {
                             "key": {"type": "string", "description": "The gate key, e.g. ctem.mobilize."},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
@@ -2098,7 +2104,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "treatment_plan": {
                         "type": "object",
-                        "description": "The decision's risk treatment plan: id, name, url.",
+                        "description": "The decision's risk treatment plan.",
                         "properties": {
                             "id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2108,9 +2114,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": (
-                            "The drafted Grouping (id, name, url) and coverage_id; refused until the analyst review approves."
-                        ),
+                        "description": ("The drafted Grouping; refused until the analyst review approves."),
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2128,9 +2132,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": (
-                            "A fix pushed through a bound integration, read back: pushed, ids, how to revert."
-                        ),
+                        "description": ("A fix pushed through a bound integration, read back."),
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -2146,13 +2148,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "risk": {
                         "type": "object",
                         "description": (
-                            "Expected loss: stage (priced|planned|repriced), scenario_id, scenario_url, "
-                            "plan_id, currency, expected_loss_before/after, sources per figure."
+                            "Expected loss: stage (priced|planned|repriced), scenario_id, plan_id, currency, "
+                            "expected_loss_before/after, sources."
                         ),
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "A fact scoping could not read: what to confirm, on which assets; answered once read.",
+                        "description": "A fact scoping could not read; answered once read.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
@@ -2251,32 +2253,38 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "options": {
                         "type": "array",
-                        "description": "1 to 6; figures as read; oversize text refused.",
+                        "maxItems": _rd.MAX_OPTIONS,
+                        "description": f"Figures as read; effect line max {_MAX_EFFECT_CHARS} chars.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "key": {"type": "string"},
-                                "label": {"type": "string"},
+                                "label": _option_text("label"),
                                 "cost": {"type": "number"},
                                 "expected_loss_before": {"type": "number"},
                                 "expected_loss_after": {"type": "number"},
-                                "residual_risk": {"type": "string"},
-                                "time_to_apply": {"type": "string"},
-                                "runbook": {"type": "string"},
+                                "residual_risk": _option_text("residual_risk"),
+                                "time_to_apply": _option_text("time_to_apply"),
+                                "runbook": _option_text("runbook"),
                                 "preapproved": {"type": "boolean"},
                                 "tenant_wide": {"type": "boolean"},
                                 "irreversible": {"type": "boolean"},
-                                "preconditions": {"type": "array", "items": {"type": "string"}},
+                                "preconditions": {
+                                    "type": "array",
+                                    "maxItems": _rd.MAX_PRECONDITIONS,
+                                    "items": {"type": "string", "maxLength": _rd.PRECONDITION_LIMIT},
+                                },
                                 "sources": {
                                     "type": "object",
                                     "description": "Figure name to its scenario, what-if or plan.",
+                                    "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
                                     "type": "string",
                                     "description": "Source of a version the case lacks.",
                                 },
                                 "not_priced_reason": {
-                                    "type": "string",
+                                    **_option_text("not_priced_reason"),
                                     "description": "Why a figure is left out.",
                                 },
                             },
