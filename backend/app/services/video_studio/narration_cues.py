@@ -522,10 +522,11 @@ def sync_slips(
 
     def _belongs(at: int, run: int, window: StepWindow) -> bool:
         # Every word of the run is the window's: a word two hits share (the same start or an overlap) goes to the
-        # step shown nearest the moment it is said, so no word is judged against two steps.
+        # step shown nearest the moment it is said, so no word is judged against two steps. A tie goes to the later
+        # step: the later start, then the higher step number when two steps start together.
         for index in range(at, at + run):
             said = float(words[index].start)
-            nearest = min(owners.get(index) or [window], key=lambda w: (abs(said - w.start), -w.start))
+            nearest = min(owners.get(index) or [window], key=lambda w: (abs(said - w.start), -w.start, -w.step))
             if nearest.step != window.step:
                 return False
         return True

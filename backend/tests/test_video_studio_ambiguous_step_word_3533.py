@@ -51,6 +51,14 @@ def test_overlapping_multi_word_labels_never_judge_the_shared_word_twice() -> No
     assert narration_cues.sync_slips("rec", words, steps) == []
 
 
+def test_two_steps_shown_together_give_the_shared_word_to_the_later_step() -> None:
+    """Steps 2 and 5 both named "Reports" and shown at 40 s: said at 34 s, the one slip is step 5's (the later step)."""
+    steps = [StepWindow(2, "click", "Reports", 40.0, 45.0), StepWindow(5, "click", "Reports", 40.0, 50.0)]
+    words = speech_timing.paced_words("Reports close the loop.", 34.0, 2.0)
+    slips = narration_cues.sync_slips("rec", words, steps)
+    assert [(slip.step, slip.ahead) for slip in slips] == [(5, True)]
+
+
 def test_a_real_desync_on_one_step_is_still_reported() -> None:
     """A label said 5 s before its only step still fails: the threshold is unchanged."""
     steps = [StepWindow(1, "click", "Alerts", 10.0, 30.0), StepWindow(2, "click", "Triggers tab", 40.0, 50.0)]
