@@ -44,6 +44,11 @@ const BOUNDARY_S = 0.5;
 
 let projectId = '';
 
+// Quarantined from the merge queue while #3677 makes the gate deterministic: it ejected #3629 twice and #3632 on
+// diffs with no video-studio change (merge_group runs 47207383381 and 47212417253). The nightly and main runs keep
+// measuring it with the evidence below; the quarantine is removed by the slice that closes #3677.
+test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #3677');
+
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
     const upload = await ok(
