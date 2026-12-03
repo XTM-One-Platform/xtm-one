@@ -1822,6 +1822,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transfer-an-agent-to-another-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfer an agent to another person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-integrations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4065,6 +4076,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transfer-an-agent-to-another-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfer an agent to another person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-integrations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4390,6 +4412,8 @@
 <p><code>Export</code> asks which format you want. The <strong>XTM One native bundle</strong> (default, JSON) carries everything — assignments, handover routing, memory settings, prompts, skills and variables — so use it for backups and for moving an agent between XTM One instances. <strong>Microsoft AgentSchema</strong> (YAML) is an open, cross-vendor agent definition that other agent platforms can read, and only what that specification can express goes into its standard fields.</p>
 <p>Choosing AgentSchema shows you exactly which of your agent's settings will not be included as standard fields — handover, memory tiers, assignments, integration bindings, prompts and skills among them — before the file is created. Nothing on that list is thrown away: it is preserved in an XTM One section of the document's metadata, so re-importing the same file into XTM One restores everything, while other platforms ignore that section.</p>
 <p>Exporting everything is for the people who can manage the agent: its owner, someone it is shared with for configuration, and administrators. If you can see an agent but not manage it, such as a company-managed agent or one shared with you as read-only, <code>Export</code> gives you what its <a href="../ai-catalog/">AI Catalog</a> download carries instead, in either format. A credential passed to an MCP server as an argument or in its URL is masked. Custom tools that are not company-managed are left out, unless the agent is published with its personal tools included. A company-managed tool, MCP server, skill or prompt restricted to a group you are not in is left out too, and variables come without their values. The file still imports: re-enter the masked values and fill in the variables afterwards.</p>
+<h2 id="transfer-an-agent-to-another-person">Transfer an agent to another person</h2>
+<p>The owner of an agent, or an administrator, gives it to another person: <code>More actions</code> &gt; <code>Transfer ownership</code> on the agent page, or <code>POST /api/v1/agents/{id}/transfer</code> with <code>user_id</code> and <code>keep_access</code>. The new owner is picked by name or email (active accounts only); the agent's assignments follow it, and before the transfer the sharing confirmation lists what the agent would lend the new owner. With <code>Keep edit access</code> you stay on the agent with the <code>Can edit</code> level; without it you lose access unless it is shared with you another way. A person the agent is shared with at <code>Can edit</code> manages it but cannot give it away, a company-managed agent is transferred by an administrator only, and a built-in agent is never transferred. Every transfer is in the audit log (<code>transfer_ownership</code>).</p>
 <h2 id="read-only-integrations">Read-only integrations</h2>
 <p>An integration bound to an agent can be made read-only for that agent: the agent keeps the tools that read from it (list, get, search, download) and loses the ones that change it (create, update, delete, send, post, transition, upload and any tool whose action is not clearly a read). The setting is enforced when the agent runs, not by an instruction in its prompt: a write tool of a read-only integration is not offered to the agent, and a call that names it anyway is refused. Removing the integration from the agent removes its read-only mark. The same integration can stay writable on another agent.</p>
 <p>A per-user integration (bound under <strong>Advanced: Dynamic integrations (per-user)</strong> on the agent's Tooling tab, resolved to each user's own connection at run time) has the same switch: turn on <strong>Read-only</strong> on its card and the agent keeps only that provider's read tools, whichever user's connection it resolves to. The card then shows a Read-only badge outside edit mode. Turning the per-user binding off clears the switch. The API and the <code>create_agent</code> / <code>update_agent</code> tools set it as <code>integration_template_read_only</code>, a list of provider keys that must also be in <code>integration_template_bindings</code>.</p>
@@ -4539,7 +4563,7 @@ at a time.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 11:44:55 UTC"><span class="timeago" datetime="2026-12-01T11:44:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 11:44:55 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 00:06:46 UTC"><span class="timeago" datetime="2026-12-03T00:06:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 00:06:46 UTC">2026-12-03</span>
   </span>
 
     
