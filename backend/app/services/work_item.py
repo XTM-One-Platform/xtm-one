@@ -2253,6 +2253,8 @@ async def create_work_item(
     # A notify ask is checked now, while its writer can still fix it.
     # A test item may only notify a test recipient.
     payload = normalize_notify_payload(payload, correlation_key=correlation_key, title=title)
+    # The requeue stamp is the platform's: never taken from a writer (#3560).
+    payload = carry_requeued_at(payload)
     from app.services.work_item_main_red import main_red_key_of, normalize_main_red
 
     # A red on main is carried once, whatever key it is filed under.
@@ -2761,8 +2763,10 @@ async def update_work_item(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
+            # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
+            # never from a read a concurrent requeue has since overwritten.
             query = query.with_for_update()
         item = (await db.execute(query)).scalar_one_or_none()
         if item is None:
@@ -3024,13 +3028,17 @@ async def update_work_item(
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
             # So are the decision marks: opened, unseen alert (#2390).
-            item.payload = carry_decision_marks(
-                carry_past_due_mark(
-                    normalize_notify_payload(
-                        payload,
+            # So is the requeue stamp (#3560).
+            item.payload = carry_requeued_at(
+                carry_decision_marks(
+                    carry_past_due_mark(
+                        normalize_notify_payload(
+                            payload,
+                            item.payload,
+                            correlation_key=item.correlation_key,
+                            title=item.title,
+                        ),
                         item.payload,
-                        correlation_key=item.correlation_key,
-                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -5218,6 +5226,22 @@ def release_exhausted_event(item: Any, *, previous_status: str | None) -> tuple[
     return ("work_item.release_exhausted", data)
 
 
+#: Stamped in the payload of an item put back in the queue: when it was filed again (#3560).
+#: The platform's alone: a writer's payload never sets, changes or drops it.
+REQUEUED_AT_FIELD = "_requeued_at"
+
+
+def carry_requeued_at(payload: Any, previous: Any = None) -> Any:
+    """*payload* (a writer's) with the stored requeue stamp kept and any caller value dropped (#3560)."""
+    if not isinstance(payload, dict):
+        return payload
+    kept = {k: v for k, v in payload.items() if k != REQUEUED_AT_FIELD}
+    stamp = previous.get(REQUEUED_AT_FIELD) if isinstance(previous, dict) else None
+    if stamp is not None:
+        kept[REQUEUED_AT_FIELD] = stamp
+    return kept
+
+
 async def requeue_work_item(
     work_item_id: str,
     *,
@@ -5246,8 +5270,11 @@ async def requeue_work_item(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
+        # Locked like a payload update: the requeue stamp and a concurrent payload write never cross (#3560).
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
+            await db.execute(
+                select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)).with_for_update()
+            )
         ).scalar_one_or_none()
         if item is None or await _gate_write(db, writer, item, "requeue") is None:
             return None
@@ -5257,6 +5284,8 @@ async def requeue_work_item(
             previous_status = item.status
             payload = dict(item.payload or {})
             payload.pop("_dispatch_attempts", None)
+            # Filed again now: a cleanup bounded by an earlier close leaves it alone (#3560).
+            payload[REQUEUED_AT_FIELD] = datetime.now(UTC).isoformat()
             item.payload = payload
             item.status = "open"
             item.claimed_by_agent_id = None

@@ -224,19 +224,66 @@ def _belongs_to(column: Any, payload: Any, case: Any, *, text_column: Any = None
     return or_(*clauses)
 
 
-async def _open_items(db: AsyncSession, case: Any) -> list[Any]:
+async def _open_items(db: AsyncSession, case: Any, *, lock: bool = False) -> list[Any]:
+    """The open work items of *case*; *lock*: read under ``FOR UPDATE``, fresh from the committed rows (#3560).
+
+    The cleanup of an earlier close decides on each item's filing time: a requeue committed
+    after the sweep first read the item must be seen, never a stale copy the session holds.
+    """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
-    return list(
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
-                    WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
-                )
-            )
-        ).scalars()
+    query = select(WorkItem).where(
+        _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
+        WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
     )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return list((await db.execute(query)).scalars())
+
+
+def filed_at(created: Any, payload: Any) -> datetime | None:
+    """When a row was last filed: its creation, or the later requeue its payload stamps (#3560).
+
+    An item put back in the queue on a closed case is new work from that moment, so a
+    cleanup bounded by the close leaves it alone. ``None`` when no time is known.
+    """
+    from app.services.work_item import REQUEUED_AT_FIELD
+
+    times: list[datetime] = []
+    if isinstance(created, datetime):
+        times.append(created if created.tzinfo is not None else created.replace(tzinfo=UTC))
+    stamp = payload.get(REQUEUED_AT_FIELD) if isinstance(payload, dict) else None
+    if isinstance(stamp, str):
+        try:
+            requeued = datetime.fromisoformat(stamp)
+        except ValueError:
+            requeued = None
+        if requeued is not None:
+            times.append(requeued if requeued.tzinfo is not None else requeued.replace(tzinfo=UTC))
+    return max(times) if times else None
+
+
+def _filed_by(row: Any, filed_before: datetime | None) -> bool:
+    """Whether *row* was filed (created or requeued) at or before *filed_before* (always, with no bound or no time)."""
+    filed = filed_at(getattr(row, "created_at", None), getattr(row, "payload", None))
+    if filed_before is None or filed is None:
+        return True
+    bound = filed_before if filed_before.tzinfo is not None else filed_before.replace(tzinfo=UTC)
+    return filed <= bound
+
+
+async def _flow_held_ids(db: AsyncSession, items: list[Any]) -> set[str]:
+    """The ids of the held *items* no run is named on that an active flow run works on (#3560)."""
+    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
+
+    ids = [str(i.id) for i in items if i.status in ("claimed", "in_progress") and i.claimed_by_run_id is None]
+    if not ids:
+        return set()
+    work_item_id = FlowRun.trigger_context["work_item_id"].astext
+    rows = await db.execute(
+        select(work_item_id).where(FlowRun.status.in_(FLOW_RUN_ACTIVE_STATUSES), work_item_id.in_(ids))
+    )
+    return {str(row[0]) for row in rows.all()}
 
 
 async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
@@ -281,6 +328,7 @@ async def cancel_case_work(
     now: datetime,
     keep_held: bool = False,
     count_decision: bool = False,
+    filed_before: datetime | None = None,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
 
@@ -293,15 +341,26 @@ async def cancel_case_work(
     that waited on a grouped decision leaves that group's card, and a group left with
     no live case is closed (#2816). *count_decision* (a close, never a delete): the
     case's ``<key>:case:<id>`` loop item it cancelled writes its ROI record, so a case
-    taken to a decision counts even when its item ends cancelled (#3251).
+    taken to a decision counts even when its item ends cancelled (#3251). *keep_held* also
+    leaves an item an active flow run holds (its work-item trigger claims it with no run
+    named on the item, #3560). *filed_before* (the cleanup of an earlier close, #3560): an
+    item or a timer created after it is new work and stays.
     """
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
 
+    # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
+    open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
+    candidates = [i for i in open_items if _filed_by(i, filed_before)]
+    flow_held = await _flow_held_ids(db, candidates) if keep_held else set()
     items = [
         i
-        for i in await _open_items(db, case)
-        if not (keep_held and i.status in ("claimed", "in_progress") and i.claimed_by_run_id is not None)
+        for i in candidates
+        if not (
+            keep_held
+            and i.status in ("claimed", "in_progress")
+            and (i.claimed_by_run_id is not None or str(i.id) in flow_held)
+        )
     ]
     for item in items:
         item.status = "cancelled"
@@ -318,7 +377,7 @@ async def cancel_case_work(
     ]
     if groups:
         await prune_groups(db, groups, now=now)
-    timers = await _armed_timers(db, case)
+    timers = [t for t in await _armed_timers(db, case) if _filed_by(t, filed_before)]
     for timer in timers:
         timer.state = TIMER_CANCELLED
         timer.outcome = timer_outcome
