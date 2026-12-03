@@ -204,15 +204,15 @@ async def _evidence_health(_deadline: float) -> None:
             logger.info("CTEM evidence health pass: %s", counts)
 
 
-async def _inventory_evaluation(_deadline: float) -> None:
-    """#2642: path 6 on the inventory as it stands, daily."""
+async def _inventory_evaluation(deadline: float) -> None:
+    """#2642: path 6 on the inventory as it stands, daily; #3578: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
     from app.services import ctem_inventory_staleness
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_inventory_staleness.scheduled_pass(db)
+        counts = await ctem_inventory_staleness.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM inventory evaluation: %s", counts)
 

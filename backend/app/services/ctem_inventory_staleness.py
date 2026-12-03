@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,6 +50,13 @@ PAGE_SIZE = 5000
 _SLOT_KEY = "ctem:inventory-staleness:pass"
 _LAST_KEY = "ctem:inventory-staleness:last"
 _SLOT_SECONDS = 24 * 3600
+#: #3578: where a run cut by its deadline stops (organization, ``at``, last record id, counts so far).
+_CURSOR_KEY = "ctem:inventory-staleness:cursor"
+#: Records recorded and committed together; the deadline is checked between two batches.
+BATCH_SIZE = 100
+#: A cursor older than this is dropped (the run starts again from the first record).
+_CURSOR_SECONDS = 2 * 24 * 3600
+_COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed")
 _LAST_SECONDS = 30 * 24 * 3600
 
 
@@ -100,39 +108,25 @@ def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
     return f"not seen by its source for {evidence.get('days_unseen', stale_days)} days (threshold {stale_days})"
 
 
-async def evaluate(
-    db: AsyncSession, *, organization_id: uuid.UUID, profile: Any, now: datetime | None = None
-) -> dict[str, Any]:
-    """Evaluate the inventory once and record its path 6 signals; the caller commits."""
-    from app.models.organization_asset_record import OrganizationAssetRecord
+async def _read_syncs(db: AsyncSession) -> list[Any]:
     from app.models.organization_context import OrganizationContextSync
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_signal_sources import is_excluded, parse_excluded
 
-    at = now or datetime.now(UTC)
-    surface = getattr(profile, "attack_surface", None)
-    stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
-    if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
-        return {"at": at.isoformat(), "stale_after_days": stale_days, "recorded": 0, "skipped": "excluded"}
-    syncs = list((await db.execute(select(OrganizationContextSync))).scalars())
-    found: list[tuple[Any, str, dict[str, Any]]] = []
-    counts = {"evaluated": 0, "unseen": 0, "orphaned": 0, "withheld_sync_failed": 0}
-    after: uuid.UUID | None = None
-    while counts["evaluated"] < MAX_RECORDS:
-        size = min(PAGE_SIZE, MAX_RECORDS - counts["evaluated"])
-        query = select(OrganizationAssetRecord).where(OrganizationAssetRecord.organization_id == organization_id)
-        if after is not None:
-            query = query.where(OrganizationAssetRecord.id > after)
-        page = list((await db.execute(query.order_by(OrganizationAssetRecord.id).limit(size))).scalars())
-        if not page:
-            break
-        page_found, page_counts = findings(page, syncs, now=at, stale_days=stale_days)
-        found.extend(page_found)
-        for key in counts:
-            counts[key] += page_counts[key]
-        after = page[-1].id
-        if len(page) < size:
-            break
+    return list((await db.execute(select(OrganizationContextSync))).scalars())
+
+
+async def _read_page(db: AsyncSession, organization_id: uuid.UUID, after: uuid.UUID | None, size: int) -> list[Any]:
+    """The next *size* inventory records past *after*, keyed on the record id."""
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
+    query = select(OrganizationAssetRecord).where(OrganizationAssetRecord.organization_id == organization_id)
+    if after is not None:
+        query = query.where(OrganizationAssetRecord.id > after)
+    return list((await db.execute(query.order_by(OrganizationAssetRecord.id).limit(size))).scalars())
+
+
+async def _count(db: AsyncSession, organization_id: uuid.UUID) -> int:
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
     total = (
         await db.execute(
             select(func.count())
@@ -140,49 +134,153 @@ async def evaluate(
             .where(OrganizationAssetRecord.organization_id == organization_id)
         )
     ).scalar_one()
-    counts["truncated"] = max(0, int(total or 0) - counts["evaluated"])
-    counts["failed_syncs"] = sum(1 for s in syncs if _failed(s))
-    pending = ctem_case_loop.PendingEvents()
-    recorded = 0
-    for record, detail, evidence in found:
-        signal, created = await ctem_signals.record_signal(
-            db,
-            organization_id=organization_id,
-            signal=ctem_signals.SignalInput(
-                trigger_path=PATH,
-                source_provider=PROVIDER,
-                subject_kind="asset",
-                subject_ref=str(record.name)[:300],
-                lens="outside",
-                subject_label=f"{record.name}: {_reason(detail, evidence, stale_days)}",
-                observed_at=at,
-                evidence={
-                    **evidence,
-                    "detail": detail,
-                    "record_id": str(record.id),
-                    "source": str(record.source),
-                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:{KIND}",
-                },
-                dedupe_key=f"{PATH}:{PROVIDER}:{detail}:{record.id}",
-            ),
-            recorded_via="listener",
-            recorded_by=ctem_signals.SYSTEM_ACTOR,
-            now=at,
-        )
-        events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-        if events:
-            pending.items.extend(events.items)
-            pending.verticals |= events.verticals
-            pending.frames.extend(events.frames)
-        recorded += 1
-    await db.flush()
-    return {
+    return int(total or 0)
+
+
+def _clock() -> float:
+    return time.monotonic()
+
+
+def _past(deadline: float | None) -> bool:
+    return deadline is not None and _clock() >= deadline
+
+
+def _resumed_from(resume: Any, organization_id: uuid.UUID) -> dict[str, Any] | None:
+    """The cursor *resume* as typed values, or ``None`` when absent, unreadable or of another organization."""
+    if not isinstance(resume, dict) or resume.get("organization_id") != str(organization_id):
+        return None
+    try:
+        at = datetime.fromisoformat(str(resume["at"]))
+        after = uuid.UUID(str(resume["after"]))
+        counts = {key: int(resume["counts"].get(key, 0)) for key in _COUNT_KEYS}
+        return {
+            "at": at,
+            "after": after,
+            "counts": counts,
+            "recorded": int(resume.get("recorded", 0)),
+            "resumed": int(resume.get("resumed", 0)),
+        }
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+async def evaluate(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    profile: Any,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate the inventory and record its path 6 signals, committed batch by batch (#3578).
+
+    Records are read in pages keyed on the record id and handled in batches of :data:`BATCH_SIZE`: each
+    batch's findings are recorded, committed and published, then the cursor is kept. With *deadline* (a
+    ``time.monotonic()`` value) the evaluation stops at the first batch past it and answers ``complete``
+    False; *resume*, the cursor a cut run kept, makes the next run go on from there with the same ``at``
+    and counts. Without a deadline the whole inventory is evaluated.
+    """
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services.ctem_signal_sources import is_excluded, parse_excluded
+
+    surface = getattr(profile, "attack_surface", None)
+    stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+    started = _resumed_from(resume, organization_id)
+    at: datetime = started["at"] if started else (now or datetime.now(UTC))
+    if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
+        return {
+            "at": at.isoformat(),
+            "stale_after_days": stale_days,
+            "recorded": 0,
+            "skipped": "excluded",
+            "complete": True,
+        }
+    counts: dict[str, int] = dict(started["counts"]) if started else dict.fromkeys(_COUNT_KEYS, 0)
+    recorded: int = started["recorded"] if started else 0
+    after: uuid.UUID | None = started["after"] if started else None
+    resumed: int = started["resumed"] + 1 if started else 0
+    syncs = await _read_syncs(db)
+    complete = False
+    while True:
+        if counts["evaluated"] >= MAX_RECORDS:
+            complete = True
+            break
+        if _past(deadline):
+            break
+        size = min(PAGE_SIZE, MAX_RECORDS - counts["evaluated"])
+        page = await _read_page(db, organization_id, after, size)
+        stopped = False
+        for start in range(0, len(page), BATCH_SIZE):
+            batch = page[start : start + BATCH_SIZE]
+            found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days)
+            for key in _COUNT_KEYS:
+                counts[key] += batch_counts[key]
+            pending = ctem_case_loop.PendingEvents()
+            for record, detail, evidence in found:
+                signal, created = await ctem_signals.record_signal(
+                    db,
+                    organization_id=organization_id,
+                    signal=ctem_signals.SignalInput(
+                        trigger_path=PATH,
+                        source_provider=PROVIDER,
+                        subject_kind="asset",
+                        subject_ref=str(record.name)[:300],
+                        lens="outside",
+                        subject_label=f"{record.name}: {_reason(detail, evidence, stale_days)}",
+                        observed_at=at,
+                        evidence={
+                            **evidence,
+                            "detail": detail,
+                            "record_id": str(record.id),
+                            "source": str(record.source),
+                            ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:{KIND}",
+                        },
+                        dedupe_key=f"{PATH}:{PROVIDER}:{detail}:{record.id}",
+                    ),
+                    recorded_via="listener",
+                    recorded_by=ctem_signals.SYSTEM_ACTOR,
+                    now=at,
+                )
+                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                if events:
+                    pending.items.extend(events.items)
+                    pending.verticals |= events.verticals
+                    pending.frames.extend(events.frames)
+                recorded += 1
+            after = batch[-1].id
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            await _save_cursor(
+                {
+                    "organization_id": str(organization_id),
+                    "at": at.isoformat(),
+                    "after": str(after),
+                    "counts": counts,
+                    "recorded": recorded,
+                    "resumed": resumed,
+                }
+            )
+            if start + BATCH_SIZE < len(page) and _past(deadline):
+                stopped = True
+                break
+        if stopped:
+            break
+        if len(page) < size:
+            complete = True
+            break
+    out: dict[str, Any] = {
         "at": at.isoformat(),
         "stale_after_days": stale_days,
         "recorded": recorded,
         **counts,
-        "pending": pending,
+        "failed_syncs": sum(1 for s in syncs if _failed(s)),
+        "complete": complete,
+        "resumed": resumed,
     }
+    if complete:
+        out["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
+    return out
 
 
 async def _redis() -> Any:
@@ -213,6 +311,30 @@ async def _keep(outcome: dict[str, Any]) -> None:
         logger.debug("CTEM inventory evaluation outcome not kept: Redis unavailable")
 
 
+async def _load_cursor() -> dict[str, Any] | None:
+    """The cursor a run cut by its deadline kept, or ``None``."""
+    try:
+        raw = await (await _redis()).get(_CURSOR_KEY)
+        value = json.loads(raw) if raw else None
+    except Exception:  # no Redis or an unreadable cursor: the evaluation starts from the first record
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def _save_cursor(cursor: dict[str, Any]) -> None:
+    try:
+        await (await _redis()).set(_CURSOR_KEY, json.dumps(cursor), ex=_CURSOR_SECONDS)
+    except Exception:  # no Redis: a cut run starts again from the first record (signals dedupe on their key)
+        logger.debug("CTEM inventory evaluation cursor not kept: Redis unavailable")
+
+
+async def _clear_cursor() -> None:
+    try:
+        await (await _redis()).delete(_CURSOR_KEY)
+    except Exception:
+        logger.debug("CTEM inventory evaluation cursor not cleared: Redis unavailable")
+
+
 async def last_outcome() -> dict[str, Any] | None:
     """The last evaluation's counts (``at``, ``evaluated``, ``unseen``, ``orphaned``, ...), or ``None``."""
     try:
@@ -228,8 +350,12 @@ async def last_outcome() -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
-    """The daily evaluation on the primary organization; ``None`` when not due or no organization."""
+async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
+    """The daily evaluation on the primary organization; ``None`` when not due or no organization.
+
+    *deadline* (``time.monotonic()``) is the background pass budget: the evaluation stops there and the
+    next tick resumes it (#3578).
+    """
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
@@ -247,24 +373,33 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     return await ctem_pass_runs.track(
         "inventory_staleness",
         ctem_pass_runs.inventory_staleness_settings(profile),
-        _run_due_pass(db, primary.id, profile),
+        _run_due_pass(db, primary.id, profile, deadline=deadline),
     )
 
 
-async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
-    """The evaluation once its slot is taken: evaluate, commit, publish, keep the outcome."""
-    from app.services import ctem_case_loop
+async def _run_due_pass(
+    db: AsyncSession, organization_id: uuid.UUID, profile: Any, *, deadline: float | None = None
+) -> dict[str, Any]:
+    """The evaluation once its slot is taken: evaluate (committed batch by batch), keep the outcome.
 
+    #3578: the daily slot stays taken only once the evaluation reached the end of the inventory. A run
+    stopped at its *deadline*, failed, or cancelled past its budget (``asyncio.CancelledError`` is a
+    ``BaseException``) gives the slot back, so the next tick goes on from the kept cursor instead of a
+    day with no evaluation. Without a deadline (the purge resync, ``run_ctem_pass``) the evaluation
+    starts from the first record and runs to the end.
+    """
+    completed = False
     try:
-        result = await evaluate(db, organization_id=organization_id, profile=profile)
+        resume = await _load_cursor() if deadline is not None else None
+        result = await evaluate(db, organization_id=organization_id, profile=profile, deadline=deadline, resume=resume)
         await db.commit()
-    except Exception:
-        # The pass did not complete: give the slot back so the next tick evaluates again (as
-        # ctem_evidence_health.scheduled_pass does), instead of a day with no evaluation.
-        await release_pass_slot()
-        raise
-    pending = result.pop("pending", None)
-    if pending is not None:
-        await ctem_case_loop.publish_pending(pending)
+        completed = bool(result.get("complete", True))
+    finally:
+        if not completed:
+            await release_pass_slot()
+    if not completed:
+        # Stopped at the deadline: the cursor stays for the next tick; the kept outcome is the last whole run's.
+        return {**result, "deferred": True}
+    await _clear_cursor()
     await _keep(result)
     return result
