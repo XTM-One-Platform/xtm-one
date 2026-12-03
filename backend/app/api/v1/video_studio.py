@@ -1917,6 +1917,36 @@ async def stream_voice(token: str) -> Response:
     )
 
 
+@router.get("/soundtrack/{token}")
+async def stream_soundtrack(token: str) -> Response:
+    """The editor preview's one soundtrack (AAC, byte ranges): its narrations and its bed mixed as the render mixes
+    them (#3507), made when the preview was planned.
+
+    No auth dependency, like a narration: the token, minted for the reader by the preview that planned it, is the
+    credential and names the soundtrack by the digest of what it is mixed from. Nothing is mixed here: 404 until it
+    is made (the preview says ``making`` meanwhile).
+    """
+    from fastapi.responses import FileResponse
+
+    from app.services.video_studio import preview_soundtrack
+
+    try:
+        digest, user_id = media.decode_soundtrack_token(token)
+    except media.MediaTokenError:
+        raise _not_found() from None
+    async with async_session() as db:
+        if await db.get(User, user_id) is None:
+            raise _not_found()
+    path = await preview_soundtrack.served(digest)
+    if path is None:
+        raise _not_found()
+    return FileResponse(
+        path,
+        media_type="audio/mp4",
+        headers={"Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/figure-preview/{token}")
 async def stream_figure_preview(token: str) -> Response:
     """The still of a figure the editor's preview shows, drawn when the video was saved.
