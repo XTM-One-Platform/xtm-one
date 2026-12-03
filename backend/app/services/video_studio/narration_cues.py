@@ -470,6 +470,10 @@ def sync_slips(
     first word for ``align: start``, by the end of its last word for ``align: end``; every other step label of two
     letters or more is looked for in the words - its words said in a row - and judged by the first time it is said.
     Each step is judged once, the first slip it shows kept.
+
+    One word never judges two steps both ways (#3533 H5): the words of a cue tied to a step belong to that step and
+    are never looked for another step's label, and words matching the labels of several steps belong to the step
+    shown nearest the moment they are said (the later one on a tie), never to each of them.
     """
     slips: list[SyncSlip] = []
     judged: set[int] = set()
@@ -488,6 +492,15 @@ def sync_slips(
         if abs(said - window.start) > tolerance:
             slips.append(SyncSlip(scene_id, _short(cue.text, 40), window.step, said, window.start))
     texts = [str(word.text).lower().strip("'\u2019") for word in words]
+    tied = [
+        (cue.start - 0.05, cue.end)
+        for cue in cues
+        if cue.step is not None and cue.step in by_step and cue.end > cue.start
+    ]
+    free = [not any(lo <= float(word.start) < hi for lo, hi in tied) for word in words]
+    # Where each step's label is said: (position, words in the run), the first word of the run outside a tied cue.
+    said_at: dict[int, list[tuple[int, int]]] = {}
+    owners: dict[int, list[StepWindow]] = {}
     for window in windows:
         if window.step in judged:
             continue
@@ -497,13 +510,36 @@ def sync_slips(
         # Two of its words said in a row for a label of two or more, its one word otherwise.
         size = min(2, len(label))
         runs = {tuple(label[i : i + size]) for i in range(len(label) - size + 1)}
-        for at in range(len(texts) - size + 1):
-            if tuple(texts[at : at + size]) in runs:
-                said = float(words[at].start)
-                if abs(said - window.start) > tolerance:
-                    slips.append(SyncSlip(scene_id, " ".join(texts[at : at + size]), window.step, said, window.start))
-                judged.add(window.step)
-                break
+        hits = [
+            (at, size)
+            for at in range(len(texts) - size + 1)
+            if all(free[at : at + size]) and tuple(texts[at : at + size]) in runs
+        ]
+        said_at[window.step] = hits
+        for at, run in hits:
+            for index in range(at, at + run):
+                owners.setdefault(index, []).append(window)
+
+    def _belongs(at: int, run: int, window: StepWindow) -> bool:
+        # Every word of the run is the window's: a word two hits share (the same start or an overlap) goes to the
+        # step shown nearest the moment it is said, so no word is judged against two steps. A tie goes to the later
+        # step: the later start, then the higher step number when two steps start together.
+        for index in range(at, at + run):
+            said = float(words[index].start)
+            nearest = min(owners.get(index) or [window], key=lambda w: (abs(said - w.start), -w.start, -w.step))
+            if nearest.step != window.step:
+                return False
+        return True
+
+    for window in windows:
+        for at, size in said_at.get(window.step, ()):
+            if not _belongs(at, size, window):
+                continue
+            said = float(words[at].start)
+            if abs(said - window.start) > tolerance:
+                slips.append(SyncSlip(scene_id, " ".join(texts[at : at + size]), window.step, said, window.start))
+            judged.add(window.step)
+            break
     return slips
 
 
