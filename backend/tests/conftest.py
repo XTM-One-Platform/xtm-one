@@ -304,6 +304,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import platform_events
 
     monkeypatch.setattr(platform_events, "_registered", True)
+    # A launch's window declaration (#3620) reads OpenAEV and the database: the OpenAEV fakes of the
+    # unit suite record every request, so it stays off unless the test of the window turns it on.
+    from app.services import ctem_validation_window
+
+    monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
     yield
 
 
