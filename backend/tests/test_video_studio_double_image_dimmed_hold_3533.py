@@ -104,6 +104,26 @@ def test_a_middle_frame_blending_a_page_step_is_not_excused_by_dimmed_neighbours
     assert not double_frames.dimmed_through(before, middle, after)
 
 
+PANEL = (slice(160, 280), slice(420, 700))
+
+
+def _panel_changed(level: float, down: float) -> np.ndarray:
+    """The held page dimmed at *level*, a small panel of it (under :data:`double_frames.OVERLAY_AREA`) showing the
+    page scrolled *down* px instead."""
+    out = _highlighted(level)
+    out[PANEL] = _highlighted(level, down=down)[PANEL]
+    return out
+
+
+@pytest.mark.parametrize("mix", [0.35, 0.5])
+def test_a_small_region_page_blend_under_a_dim_is_not_excused(mix: float) -> None:
+    """Second review of #3533: the pixels a dim fit leaves out as an overlay's are read too; a middle frame blending
+    two pictures there is never one held picture."""
+    before, after = _panel_changed(0.25, 0.0), _panel_changed(0.75, 40.0)
+    middle = (1 - mix) * _panel_changed(0.5, 0.0) + mix * _panel_changed(0.5, 40.0)
+    assert not double_frames.dimmed_through(before, middle, after)
+
+
 def test_the_take_watch_never_excuses_a_dimmed_hold() -> None:
     """Review of #3543: the render-rate take check (``double_take.judge``) keeps the dim excuse off."""
     rng = np.random.default_rng(35333)

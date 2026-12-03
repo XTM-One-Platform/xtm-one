@@ -333,7 +333,16 @@ def overlay_box(before: Any, after: Any) -> float | None:
 def _dim_fit(a: Any, b: Any) -> tuple[float, float, float]:
     """*b* read as *a* under one gain and one lift (a dim layer over the whole held page): the share of their change
     it explains, the gain, and the share of the frame left out as an overlay's (a ring, a caption) drawing."""
+    explained, gain, keep = _fit_dim(a, b)
+    return explained, gain, float((~keep).mean())
+
+
+def _fit_dim(a: Any, b: Any) -> tuple[float, float, Any]:
+    """:func:`_dim_fit` with the pixels the fit kept (a boolean mask of the frame's shape) instead of the share left
+    out."""
     from scipy.ndimage import binary_dilation, gaussian_filter
+
+    shape = np.shape(a)
 
     soft_a = gaussian_filter(np.asarray(a, dtype=np.float32), 1.0).ravel()
     soft_b = gaussian_filter(np.asarray(b, dtype=np.float32), 1.0).ravel()
@@ -343,16 +352,16 @@ def _dim_fit(a: Any, b: Any) -> tuple[float, float, float]:
     fit = np.zeros(2)
     for _ in range(3):
         if int(keep.sum()) < MIN_OWN_EDGES:
-            return 0.0, 1.0, 1.0
+            return 0.0, 1.0, np.zeros(shape, dtype=bool)
         fit, *_ = np.linalg.lstsq(columns[keep], target[keep], rcond=None)
         rest = target - columns @ fit
         spread = max(1.0, float(np.sqrt(np.mean(rest[keep] ** 2))))
-        keep = ~binary_dilation((np.abs(rest) > 4 * spread).reshape(np.shape(a)), iterations=3).ravel()
+        keep = ~binary_dilation((np.abs(rest) > 4 * spread).reshape(shape), iterations=3).ravel()
     energy = float((target[keep] ** 2).sum())
     if energy <= 1e-6:
-        return 0.0, 1.0, float((~keep).mean())
+        return 0.0, 1.0, keep.reshape(shape)
     explained = 1.0 - float(((target - columns @ fit)[keep] ** 2).sum()) / energy
-    return explained, 1.0 + float(fit[0]), float((~keep).mean())
+    return explained, 1.0 + float(fit[0]), keep.reshape(shape)
 
 
 def dims(explained: float, gain: float, left_out: float) -> bool:
@@ -364,6 +373,21 @@ def dimmed(before: Any, after: Any) -> bool:
     """Whether *after* is *before* under a dim layer fading (full-size frames)."""
     a, b = (np.asarray(x, dtype=np.float32) for x in (before, after))
     return a.shape == b.shape and dims(*_dim_fit(a, b))
+
+
+def _two_pictures_inside(a: Any, f: Any, b: Any, where: Any) -> bool:
+    """Whether *f* blends two pictures inside the pixels *where* (those a dim fit left out as an overlay's): both
+    neighbours draw edges of their own there (:data:`MIN_OWN_EDGES` each) and *f* draws :data:`MIN_SHARE` of each
+    set. An overlay fading in or out draws its edges on one side only; a page change in a small region draws both."""
+    from scipy.ndimage import binary_dilation
+
+    first, second = _edges(a, EDGE_LEVELS) & where, _edges(b, EDGE_LEVELS) & where
+    only_first = first & ~binary_dilation(second, iterations=2)
+    only_second = second & ~binary_dilation(first, iterations=2)
+    if int(only_first.sum()) < MIN_OWN_EDGES or int(only_second.sum()) < MIN_OWN_EDGES:
+        return False
+    seen = binary_dilation(_edges(f, EDGE_LEVELS * FAINT), iterations=1)
+    return min(float(seen[only_first].mean()), float(seen[only_second].mean())) >= MIN_SHARE
 
 
 def _held_step(a: Any, b: Any) -> bool:
@@ -379,9 +403,16 @@ def dimmed_through(before: Any, middle: Any, after: Any) -> bool:
     """Whether *before*, *middle* and *after* (full-size frames, :func:`confirm`) are one held picture under a dim
     layer fading: the neighbours read as one dimmed picture (:func:`dimmed`) and the middle frame itself steps from
     each by one gain and one lift, so a frame that blends a page step under the dim is never excused by its
-    neighbours alone (#3533 review)."""
+    neighbours alone (#3533 review); inside the pixels the fit leaves out as an overlay's, the middle frame must not
+    blend two pictures (:func:`_two_pictures_inside`), so a page change in a small region is never read as a ring or
+    a caption fading (#3533 second review)."""
     a, f, b = (np.asarray(x, dtype=np.float32) for x in (before, middle, after))
-    if not a.shape == f.shape == b.shape or not dims(*_dim_fit(a, b)):
+    if not a.shape == f.shape == b.shape:
+        return False
+    explained, gain, keep = _fit_dim(a, b)
+    if not dims(explained, gain, float((~keep).mean())):
+        return False
+    if _two_pictures_inside(a, f, b, ~keep):
         return False
     return _held_step(a, f) and _held_step(f, b)
 
