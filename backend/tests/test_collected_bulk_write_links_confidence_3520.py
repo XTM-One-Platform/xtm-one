@@ -23,11 +23,15 @@ TOOL = "create_opencti_indicators_from_collected"
 class _Graph:
     """A stub OpenCTI: indicators created, links written, confidences read from *stored*."""
 
-    def __init__(self, stored: dict[str, int] | None = None) -> None:
+    def __init__(
+        self, stored: dict[str, int] | None = None, existing_links: list[dict[str, Any]] | None = None
+    ) -> None:
         self.stored = dict(stored or {})
         self.indicators: list[dict[str, Any]] = []
         self.links: list[dict[str, Any]] = []
         self.reads: list[str] = []
+        self.existing_links = list(existing_links or [])
+        self.lowered: list[tuple[str, Any]] = []
 
     async def graphql(
         self, client: Any, base_url: str, headers: Any, query: str, variables: Any = None, **_kw: Any
@@ -47,7 +51,10 @@ class _Graph:
             self.links.append(variables["input"])
             return {"stixCoreRelationshipAdd": {"id": f"rel-{len(self.links)}"}}, None
         if "RuleLinks" in query:
-            return {"stixCoreRelationships": {"edges": []}}, None
+            return {"stixCoreRelationships": {"edges": [{"node": n} for n in self.existing_links]}}, None
+        if "LowerLinkConfidence" in query:
+            self.lowered.append((variables["id"], variables["input"]))
+            return {"stixCoreRelationshipEdit": {"fieldPatch": {"id": variables["id"]}}}, None
         if "fieldPatch" in query:
             return {"stixDomainObjectEdit": {"fieldPatch": {"id": variables["id"], "entity_type": "Indicator"}}}, None
         return {}, "Error: not stubbed"
@@ -126,3 +133,38 @@ async def test_update_mode_without_confidence_uses_the_stored_one(monkeypatch: p
     assert _link_confidences(graph, "rule-x") == [35, 35]
     assert graph.reads == ["rule-x"]
     assert "links: 2 created / 0 failed, 0 already present (confidence 35)" in answer
+
+
+def _existing(rel_id: str, kind: str, target: str, confidence: int | None) -> dict[str, Any]:
+    return {"id": rel_id, "confidence": confidence, "relationship_type": kind, "to": {"id": target}}
+
+
+@pytest.mark.asyncio
+async def test_update_mode_lowers_existing_links_above_the_rule_and_never_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    graph = _Graph(
+        existing_links=[
+            _existing("rel-a", "derived-from", "A", 100),
+            _existing("rel-m", "indicates", "M", 30),
+            _existing("rel-n", "indicates", "N", None),
+        ]
+    )
+    item = {"pattern": "p", "rule_ids": ["rule-x"], "source_indicator_ids": ["A"]}
+    answer = await _handler(monkeypatch, graph)(
+        items=[item], mode="update", match_field="rule_ids", confidence=50, indicates_ids=["M"]
+    )
+    assert graph.links == []
+    assert graph.lowered == [("rel-a", [{"key": "confidence", "value": ["50"]}])]
+    assert (
+        "links: 0 created / 0 failed, 2 already present, 1 lowered to the rule's confidence (confidence 50)" in answer
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_mode_without_any_confidence_lowers_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph(existing_links=[_existing("rel-a", "derived-from", "A", 100)])
+    item = {"pattern": "p", "rule_ids": ["rule-x"], "source_indicator_ids": ["A"]}
+    answer = await _handler(monkeypatch, graph)(items=[item], mode="update", match_field="rule_ids")
+    assert graph.lowered == []
+    assert "(confidence unset, OpenCTI default)" in answer

@@ -3822,16 +3822,21 @@ def register_knowledge(
             value = node.get("confidence") if isinstance(node, dict) else None
             known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
 
-    async def _existing_link_targets(rule_id: str) -> tuple[set[tuple[str, str]], str | None]:
-        """The (relationship type, target id) pairs already written from *rule_id* (#3457).
+    async def _existing_link_targets(
+        rule_id: str,
+    ) -> tuple[set[tuple[str, str]], list[tuple[str, int]], str | None]:
+        """The links already written from *rule_id* (#3457): (pairs, stored confidences, error).
 
-        Both the internal id and the standard id of each target are listed, so
-        a source named either way is recognised.
+        *pairs* are the (relationship type, target id) pairs; both the internal
+        id and the standard id of each target are listed, so a source named
+        either way is recognised. The stored confidences are (relationship id,
+        confidence) of each link that carries one, so an over-trusted link can
+        be lowered to its rule's confidence (#3520).
         """
         query = (
             "query RuleLinks($fromId: [String], $types: [String], $first: Int) {"
             "  stixCoreRelationships(fromId: $fromId, relationship_type: $types, first: $first) {"
-            "    edges { node { relationship_type to { ... on BasicObject { id }"
+            "    edges { node { id confidence relationship_type to { ... on BasicObject { id }"
             "      ... on StixObject { standard_id } } } }"
             "  }"
             "}"
@@ -3840,14 +3845,47 @@ def register_knowledge(
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(client, base_url, headers, query, variables)
         if err:
-            return set(), err
+            return set(), [], err
         pairs: set[tuple[str, str]] = set()
+        stored: list[tuple[str, int]] = []
         for node in _edges(data, "stixCoreRelationships"):
             target = node.get("to") or {}
             for key in ("id", "standard_id"):
                 if target.get(key):
                     pairs.add((str(node.get("relationship_type")), str(target[key])))
-        return pairs, None
+            value = node.get("confidence")
+            if node.get("id") and isinstance(value, int) and not isinstance(value, bool):
+                stored.append((str(node["id"]), value))
+        return pairs, stored, None
+
+    async def _lower_link_confidence(
+        index: int, stored: list[tuple[str, int]], confidence: int, lines: list[str]
+    ) -> tuple[int, int]:
+        """Lower each existing link stored above *confidence* to it; (lowered, failed) (#3520).
+
+        A link is never raised: one stored at or below the rule's confidence
+        is left as it is.
+        """
+        query = """
+        mutation LowerLinkConfidence($id: ID!, $input: [EditInput]!) {
+            stixCoreRelationshipEdit(id: $id) { fieldPatch(input: $input) { id } }
+        }
+        """
+        lowered = failed = 0
+        for relationship_id, value in stored:
+            if value <= confidence:
+                continue
+            variables = {"id": relationship_id, "input": [{"key": "confidence", "value": [str(confidence)]}]}
+            async with _client(headers, timeout=30) as client:
+                data, err = await _graphql(client, base_url, headers, query, variables)
+            patched = None if err else ((data or {}).get("stixCoreRelationshipEdit") or {}).get("fieldPatch")
+            if not patched:
+                failed += 1
+                reason = (err or "no relationship answered").splitlines()[0][:200]
+                lines.append(f"[{index}] link {relationship_id} confidence {value} not lowered: {reason}")
+                continue
+            lowered += 1
+        return lowered, failed
 
     async def _link_rule(
         index: int,
@@ -3943,7 +3981,8 @@ def register_knowledge(
         ones, so a second call creates none. Each item reports its link counts.
         The links take the rule's confidence (#3520): in create mode the one
         the indicator was written with; in update mode the given one, else the
-        target indicator's stored confidence.
+        target indicator's stored confidence, and an existing link stored above
+        it is lowered to it (never raised).
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -4005,8 +4044,9 @@ def register_knowledge(
                 confidence = source_confidence.get(rule_id)
             level = "unset, OpenCTI default" if confidence is None else str(confidence)
             existing: set[tuple[str, str]] = set()
+            stored: list[tuple[str, int]] = []
             if read_existing:
-                existing, err = await _existing_link_targets(rule_id)
+                existing, stored, err = await _existing_link_targets(rule_id)
                 if err:
                     link_counts["failed"] += 1
                     lines.append(f"[{index}] links of {rule_id} not read, none written: {err.splitlines()[0][:200]}")
@@ -4019,9 +4059,15 @@ def register_knowledge(
             made, failed = await _link_rule(
                 index, rule_id, links, markings, existing, lines, relationship_ids, confidence
             )
+            lowered = 0
+            if stored and confidence is not None:
+                lowered, not_lowered = await _lower_link_confidence(index, stored, confidence, lines)
+                failed += not_lowered
             link_counts["created"] += made
             link_counts["failed"] += failed
             kept = f", {known} already present" if read_existing else ""
+            if lowered:
+                kept += f", {lowered} lowered to the rule's confidence"
             return f"; links: {made} created / {failed} failed{kept} (confidence {level})"
 
         for index, item in enumerate(records):
