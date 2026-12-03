@@ -912,13 +912,29 @@ async def answer_orphaned_evidence_requests(
 
     A case the platform closed after #3337 and before #3567 had its items cancelled and its
     evidence requests left open, so no open item selects it for :func:`cancel_orphaned_close_work`.
-    A closed case whose request's newest event is ``open`` and at or before its close
+    A closed case whose newest ``state`` event is the platform's close (system actor, to its
+    current state) and whose request's newest event is ``open`` and at or before that close
     (``state_since``) gets :func:`answer_open_evidence_requests` bounded by that close, as the
     system actor: a request opened after the close is new and stays open, and never selects the
-    case. Idempotent: an answered request has a newer event. At most *batch* cases per call.
-    The caller commits.
+    case. A case a person or an agent closed keeps its requests open, as :func:`cancel_on_close`
+    does, and is never selected. Idempotent: an answered request has a newer event. At most
+    *batch* cases per call. The caller commits.
     """
     now = now or datetime.now(UTC)
+    closed, later_state = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
+    closed_by_platform = (
+        select(closed.id)
+        .where(
+            closed.case_id == CtemCase.id,
+            closed.kind == "state",
+            closed.to_value == CtemCase.state,
+            closed.actor == rules.SYSTEM_ACTOR,
+            ~select(later_state.id)
+            .where(later_state.case_id == closed.case_id, later_state.kind == "state", later_state.at > closed.at)
+            .exists(),
+        )
+        .exists()
+    )
     opened, later = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
     newer = (
         select(later.id)
@@ -947,7 +963,12 @@ async def answer_orphaned_evidence_requests(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(CLOSED_STATES), CtemCase.state_since.is_not(None), still_open)
+                .where(
+                    CtemCase.state.in_(CLOSED_STATES),
+                    CtemCase.state_since.is_not(None),
+                    closed_by_platform,
+                    still_open,
+                )
                 .limit(batch)
             )
         )

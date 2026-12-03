@@ -93,6 +93,15 @@ def test_the_selection_is_bounded_by_the_close_and_the_batch() -> None:
     assert sql.rstrip().endswith("LIMIT 7")
 
 
+def test_only_a_platform_close_selects_the_case() -> None:
+    # A person's or an agent's close leaves its requests open (cancel_on_close, dev-docs/ctem-cases.md):
+    # the case is selected only when its newest state event is the system actor's close to its state.
+    sql = _selection_sql()
+    assert "kind = 'state'" in sql
+    assert f"actor = '{rules.SYSTEM_ACTOR}'" in sql
+    assert "to_value = ctem_cases.state" in sql
+
+
 def test_the_case_sweep_runs_the_heal() -> None:
     import inspect
 
