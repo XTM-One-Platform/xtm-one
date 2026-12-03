@@ -3857,12 +3857,14 @@ def register_knowledge(
         existing: set[tuple[str, str]],
         lines: list[str],
         relationship_ids: list[str],
+        confidence: int | None = None,
     ) -> tuple[int, int]:
         """Write each (type, target) of *links* from *rule_id* not in *existing*; (created, failed).
 
         Created in the same draft context and with the same markings as the
         rule; a failed link is reported on its own line and never fails the
-        rule itself (#3457).
+        rule itself (#3457). *confidence* is the rule's (#3520): a link with
+        none would take OpenCTI's default, the writing account's maximum.
         """
         query = """
         mutation LinkRule($input: StixCoreRelationshipAddInput!) {
@@ -3878,6 +3880,8 @@ def register_knowledge(
             input_data: dict[str, Any] = {"fromId": rule_id, "toId": target, "relationship_type": relationship_type}
             if markings:
                 input_data["objectMarking"] = markings
+            if confidence is not None:
+                input_data["confidence"] = confidence
             async with _client(headers, timeout=30) as client:
                 data, err = await _graphql(client, base_url, headers, query, {"input": input_data})
             relationship_id = None if err else ((data or {}).get("stixCoreRelationshipAdd") or {}).get("id")
@@ -3937,6 +3941,9 @@ def register_knowledge(
         of ``indicates_ids`` (the package's malware, attack patterns, intrusion
         set), with the indicator's markings. Update mode adds only the missing
         ones, so a second call creates none. Each item reports its link counts.
+        The links take the rule's confidence (#3520): in create mode the one
+        the indicator was written with; in update mode the given one, else the
+        target indicator's stored confidence.
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -3978,14 +3985,25 @@ def register_knowledge(
         link_counts = {"created": 0, "failed": 0}
         relationship_ids: list[str] = []
         indicated = [("indicates", t) for t in match_targets(indicates_ids)] if link_sources else []
+        source_confidence: dict[str, int | None] = {}
 
-        async def link_note(index: int, rule_id: str, sources: list[str], read_existing: bool) -> str:
-            """Link *rule_id* to *sources* and the indicated entities; the answer's link note."""
+        async def link_note(
+            index: int, rule_id: str, sources: list[str], read_existing: bool, confidence: int | None
+        ) -> str:
+            """Link *rule_id* to *sources* and the indicated entities; the answer's link note.
+
+            *confidence* is the rule's; in update mode (*read_existing*) with
+            none given, the rule's stored confidence is read (#3520).
+            """
             if not link_sources:
                 return ""
             links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + indicated
             if not links:
                 return "; links: none (no source_indicator_ids, no indicates_ids)"
+            if confidence is None and read_existing:
+                await _source_confidences([rule_id], source_confidence)
+                confidence = source_confidence.get(rule_id)
+            level = "unset, OpenCTI default" if confidence is None else str(confidence)
             existing: set[tuple[str, str]] = set()
             if read_existing:
                 existing, err = await _existing_link_targets(rule_id)
@@ -3998,13 +4016,14 @@ def register_knowledge(
                 for kind, target in dict.fromkeys(links)
                 if (kind, target) in existing or (kind == _RULE_SOURCE_LINK and ("related-to", target) in existing)
             )
-            made, failed = await _link_rule(index, rule_id, links, markings, existing, lines, relationship_ids)
+            made, failed = await _link_rule(
+                index, rule_id, links, markings, existing, lines, relationship_ids, confidence
+            )
             link_counts["created"] += made
             link_counts["failed"] += failed
             kept = f", {known} already present" if read_existing else ""
-            return f"; links: {made} created / {failed} failed{kept}"
+            return f"; links: {made} created / {failed} failed{kept} (confidence {level})"
 
-        source_confidence: dict[str, int | None] = {}
         for index, item in enumerate(records):
             item_confidence, problem = confidence_value(item.get(fmap["confidence"]))
             if problem:
@@ -4059,7 +4078,9 @@ def register_knowledge(
                     lines.append(f"[{index}] failed: {answer.splitlines()[0][:200] if answer else 'no answer'}")
                     continue
                 counts["created"] += 1
-                note = await link_note(index, created_id, match_targets(item.get("source_indicator_ids")), False)
+                note = await link_note(
+                    index, created_id, match_targets(item.get("source_indicator_ids")), False, item_confidence
+                )
                 lines.append(
                     f"[{index}] created {created_id}; {confidence_note}; {obs_note}; pattern sha256 {digest}{note}"
                 )
@@ -4097,6 +4118,8 @@ def register_knowledge(
                     continue
                 state = "updated" if "updated" in outcomes else "unchanged"
                 counts[state] += 1
+                if item_confidence is not None:
+                    source_confidence[target] = item_confidence
                 note = f"; {confidence_note}" if confidence_note else ""
                 if obs_type or obs_cleared:
                     note += f"; {obs_note}"
@@ -4104,7 +4127,7 @@ def register_knowledge(
                 sources = (
                     [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
                 )
-                links = await link_note(index, target, sources, True)
+                links = await link_note(index, target, sources, True, item_confidence)
                 lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{links}")
         summary = ", ".join(f"{k} {v}" for k, v in counts.items())
         if link_sources:
