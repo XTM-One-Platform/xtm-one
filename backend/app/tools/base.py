@@ -2958,10 +2958,13 @@ class CallableToolExecutor:
         self.file_context: FileContext | None = None
         # Names whose handler is a refusal (see ``refuse``): name -> message.
         self._refusals: dict[str, str] = {}
+        # Why each refused name is withheld, told by ``load_tools`` (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def register(self, name: str, handler: ToolHandler) -> None:
         self._handlers[name] = handler
         self._refusals.pop(name, None)
+        self._refusal_reasons.pop(name, None)
         # Cache whether this handler accepts file_context to avoid
         # repeated inspect.signature() calls on every tool invocation.
         # Also cache the set of accepted parameter names so we can filter
@@ -3000,13 +3003,17 @@ class CallableToolExecutor:
         """The registered handler for *name*, or ``None``."""
         return self._handlers.get(name)
 
-    def refuse(self, name: str, message: str) -> None:
+    def refuse(self, name: str, message: str, *, reason: str | None = None) -> None:
         """Answer every call to *name* with *message*, as an error, instead of running it.
 
         For a tool left out of what the model sees on purpose (a write tool of a
         read-only binding): the refusal is recorded by name, so a wrapper that
         never offered the tool (``ScopedToolExecutor``) or a composite that never
         registered it still answers the call with this message, not "unknown tool".
+
+        *reason* is the clause ``load_tools`` gives for the name it cannot load
+        ("Withheld from this turn ..., because <reason>."); without one the
+        message stands for it.
         """
         refusal = message
 
@@ -3015,11 +3022,17 @@ class CallableToolExecutor:
 
         self.register(name, _refused)
         self._refusals[name] = message
+        self._refusal_reasons[name] = reason or message.rstrip(". ")
 
     @property
     def refusals(self) -> dict[str, str]:
         """The names :meth:`refuse` answers with a message, name -> message (a copy)."""
         return dict(self._refusals)
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each name :meth:`refuse` answers is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
 
     @property
     def tool_names(self) -> list[str]:
@@ -3229,6 +3242,8 @@ class CompositeToolExecutor:
         # Functions a sub-executor answers with a refusal instead of running
         # them (``CallableToolExecutor.refuse``), never offered: name -> message.
         self._refusals: dict[str, str] = {}
+        # The reason ``load_tools`` gives for each of them: name -> reason (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def withhold(self, names: Iterable[str], reason: str, *, registered: bool = False) -> None:
         """Record *names* as left out of this turn on purpose, with *reason*.
@@ -3278,6 +3293,11 @@ class CompositeToolExecutor:
         """The functions a sub-executor refuses by name, name -> message (a copy)."""
         return dict(self._refusals)
 
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each refused function is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
+
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to this executor and all registered sub-executors."""
         self.file_context = ctx
@@ -3325,13 +3345,18 @@ class CompositeToolExecutor:
             self._workset_definitions.pop(defn.name, None)
             self._withheld.pop(defn.name, None)
             self._refusals.pop(defn.name, None)
+            self._refusal_reasons.pop(defn.name, None)
         # A sub-executor's refused names are never offered, so they reach no
-        # registry above: keep their message so a call is answered with it.
+        # registry above: keep their message so a call is answered with it,
+        # and their reason so ``load_tools`` names them withheld (#3610).
         refusals = getattr(executor, "refusals", None)
+        reasons = getattr(executor, "refusal_reasons", None)
+        reasons = reasons if isinstance(reasons, Mapping) else {}
         if isinstance(refusals, Mapping):
             for name, message in refusals.items():
                 if name not in self._executors:
                     self._refusals[name] = message
+                    self._refusal_reasons[name] = reasons.get(name) or message.rstrip(". ")
         # Propagate file_context to newly added executors
         if self.file_context and hasattr(executor, "file_context"):
             executor.file_context = self.file_context
@@ -3954,6 +3979,12 @@ class ScopedToolExecutor:
         """The wrapped executor's refused functions (``CallableToolExecutor.refuse``)."""
         refusals = getattr(self._inner, "refusals", None)
         return dict(refusals) if isinstance(refusals, Mapping) else {}
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """The wrapped executor's reasons for its refused functions (#3610)."""
+        reasons = getattr(self._inner, "refusal_reasons", None)
+        return dict(reasons) if isinstance(reasons, Mapping) else {}
 
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to the wrapped executor."""
