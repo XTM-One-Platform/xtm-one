@@ -69,10 +69,16 @@ back do not.
   expected trainer changes only when the trainer does, so a deployment of `main`
   does not make every runner reinstall it. It is not `TRAINER_VERSION`, which a
   deployment may forward empty (`docker-compose.yml` does) and would erase; a
-  non-empty `TRAINER_VERSION` wins over it. Without it (a local build, a failed
-  trainer build), the platform expects its own `APP_VERSION`.
-- `apps/trainer/scripts/release-build.sh <version> [image]` builds and pushes the
-  same image by hand, for a mirror; `trainer-ci.yml` runs its tests.
+  non-empty `TRAINER_VERSION` wins over it. When the trainer build fails, the
+  release passes the version tagged `rolling` (the last trainer `main` built).
+  With no version at all (a local build, a release without the trainer job, a
+  first trainer build that fails), the platform expects its own `APP_VERSION`.
+- A mirror holds the version the platform expects, not the platform's own: it is
+  shown in **Training > Trainer on runners** (`GET
+  /api/v1/evaluation-training/release`) and baked in the platform image as
+  `TRAINER_RELEASE_VERSION`. Copy `xtmone/trainer:<that version>` to the mirror,
+  or rebuild it with `apps/trainer/scripts/release-build.sh <that version>
+  [image]` from the release's tag; `trainer-ci.yml` runs its tests.
 - Commands: `xtm-one-trainer version`, `preflight` (CUDA, driver, GPUs, as
   JSON) and `train --config /work/config.json`.
 - Methods `sft` (TRL `SFTTrainer`, loss on the completion only) and `dpo` (TRL

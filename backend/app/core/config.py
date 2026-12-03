@@ -3018,10 +3018,8 @@ class Settings(BaseSettings):
     # APP_VERSION.
     trainer_image: str = "docker.io/xtmone/trainer"
     trainer_version: str = ""
-    # Baked by the release (the TRAINER_RELEASE_VERSION build argument of the
-    # platform and worker images): the trainer it built or reused for this
-    # commit, which changes only when apps/trainer does. Not an operator
-    # setting: TRAINER_VERSION overrides it.
+    # Baked into the image by the release (dev-docs/training.md > Trainer
+    # package), not an operator setting: TRAINER_VERSION overrides it.
     trainer_release_version: str = ""
     trainer_image_digest: str = ""
     # A job never starts on a trainer below this version (empty = the expected

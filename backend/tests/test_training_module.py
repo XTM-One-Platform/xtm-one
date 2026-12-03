@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
 from app.services.evaluation.training import component as components
@@ -231,10 +232,41 @@ def test_the_images_bake_the_release_trainer_version_in(dockerfile):
     assert "\nENV TRAINER_RELEASE_VERSION=$TRAINER_RELEASE_VERSION\n" in text
 
 
-def test_compose_does_not_forward_the_release_trainer_version():
+class _ComposeLoader(yaml.SafeLoader):
+    """Reads the ``!reset`` / ``!override`` tags of the compose overrides as plain values."""
+
+
+def _untagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    assert isinstance(node, yaml.MappingNode)
+    return loader.construct_mapping(node, deep=True)
+
+
+_ComposeLoader.add_multi_constructor("!", _untagged)
+
+
+def _environment_keys(environment: Any) -> set[str]:
+    if isinstance(environment, dict):
+        return set(environment)
+    return {entry.split("=", 1)[0] for entry in environment or []}
+
+
+@pytest.mark.parametrize("compose", sorted(path.name for path in REPO.glob("docker-compose*.yml")))
+def test_compose_does_not_forward_the_release_trainer_version(compose: str) -> None:
     # An environment entry replaces the image's ENV: forwarded from an unset
     # variable, it would erase the version the release baked in.
-    assert "TRAINER_RELEASE_VERSION" not in (REPO / "docker-compose.yml").read_text(encoding="utf-8")
+    text = (REPO / compose).read_text(encoding="utf-8")
+    services = yaml.load(text, Loader=_ComposeLoader).get("services") or {}  # noqa: S506 - SafeLoader subclass
+    assert services
+    forwarding = sorted(
+        name
+        for name, service in services.items()
+        if "TRAINER_RELEASE_VERSION" in _environment_keys((service or {}).get("environment"))
+    )
+    assert forwarding == []
 
 
 # ── Event ingestion ────────────────────────────────────────────────────────

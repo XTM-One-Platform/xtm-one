@@ -231,11 +231,8 @@ RUN chmod +x /app/start-uvicorn.sh
 # every cached layer above: a RUN after a changed ARG misses the cache.
 ARG APP_VERSION=0.0.0-dev
 ENV APP_VERSION=$APP_VERSION
-# The trainer version the release built or reused for this commit
-# (dev-docs/training.md > Trainer package): it changes only when apps/trainer
-# does. Its own variable, not TRAINER_VERSION: a deployment that forwards an
-# empty TRAINER_VERSION (docker-compose.yml does) must not erase it. A
-# non-empty TRAINER_VERSION still wins; with neither, APP_VERSION.
+# The trainer the release built or reused (dev-docs/training.md > Trainer
+# package). Its own variable, so a forwarded empty TRAINER_VERSION cannot erase it.
 ARG TRAINER_RELEASE_VERSION=
 ENV TRAINER_RELEASE_VERSION=$TRAINER_RELEASE_VERSION
 ARG VITE_GIT_SHA=

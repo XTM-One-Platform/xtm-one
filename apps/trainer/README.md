@@ -20,7 +20,9 @@ line: `XTM-TRAINER-EVENT {"v":1,"type":"metric",...}`. The adapter lands in
 The release workflow (`XTM-One-Platform/release`) builds and publishes
 `xtmone/trainer` when this directory changed, and reuses the last image
 otherwise ([`dev-docs/training.md`](../../dev-docs/training.md) > Trainer
-package). By hand, for a mirror:
+package). The version a platform expects is the one it shows in **Training >
+Trainer on runners**, not the platform version: a mirror copies
+`xtmone/trainer:<that version>`, or rebuilds it by hand from the release's tag:
 
 ```bash
 apps/trainer/scripts/release-build.sh <version> [image]   # buildx, amd64 + arm64, pushed

@@ -299,7 +299,8 @@ Kubernetes node running a headless runner.
 3. Open **Training > Trainer on runners** and click **Install**. The runner
    pulls the trainer image, checks its version, tests the GPUs, and keeps the
    previous version so you can **Roll back**. With **Update automatically
-   between jobs**, a new platform version updates the trainer when no job runs.
+   between jobs**, a platform upgrade that ships a new trainer updates it when
+   no job runs.
    A roll back turns that switch off for the runner, so the next update does not
    bring back the version you left; turn it on again once a fixed version ships.
 

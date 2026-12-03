@@ -12,7 +12,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-# Builds the fine-tuning trainer image (#3428) for one platform version and
+# Builds the fine-tuning trainer image (#3428) for one trainer version and
 # pushes it as <image>:<version>, stamped with that version in the
 # org.opencontainers.image.version label the runner checks after its pull
 # (dev-docs/training.md > Version management on the runner). Prints the pushed
@@ -21,7 +21,8 @@
 #   release-build.sh <version> [image, default docker.io/xtmone/trainer]
 #
 # Run from the repository root, logged in to the registry, by hand for a
-# mirror. The release workflow (XTM-One-Platform/release) builds the same image
+# mirror: <version> is the trainer version the platform expects (Training >
+# Trainer on runners), not the platform version. The release workflow (XTM-One-Platform/release) builds the same image
 # with the same build argument, only when apps/trainer changed.
 set -euo pipefail
 
