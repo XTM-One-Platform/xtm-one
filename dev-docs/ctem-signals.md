@@ -154,6 +154,13 @@ a first patched version the case is an upgrade in that repository, keyed
 `upgrade:<repository>/<package>@<version>` and titled "Upgrade <package> to
 <version> in <repository>". `fixed`, `dismissed` and `auto_dismissed` close its
 members as Aikido's `issue.closed` does. Read-only: nothing is written to GitHub.
+The signal's reference is the package; its label reads `<advisory>: <package> in
+<repository>` (the CVE id, else the GHSA id, else no prefix; the repository by its
+name), so alerts on one package read one row each (`dependabot_signal_name`,
+#3530). The signals recorded under the package alone are renamed by an
+administrator's one-off `POST /api/v1/ctem-signals/dependabot/rename` (`dry_run`
+true by default answers the count and a sample): only the label changes, a second
+run renames nothing, nothing runs it at startup.
 
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
