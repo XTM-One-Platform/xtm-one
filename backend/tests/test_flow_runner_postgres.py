@@ -1063,6 +1063,58 @@ async def test_agent_node_publishes_the_fields_of_a_json_answer(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "schema",
+    ['{"type": "object", "properties": {}', ["severity"], {"type": "no-such-type"}, ""],
+    ids=["text-not-json", "a-list", "not-a-json-schema", "empty"],
+)
+async def test_an_unusable_structured_output_fails_the_agent_node(monkeypatch, schema):
+    """The agent never runs free of its contract: a broken wired schema fails the node."""
+    calls: list = []
+
+    async def fake_run_agent_chat(db, user_id, agent, history, user_message, **kw):
+        calls.append(kw)
+        return "## In its own Markdown", None
+
+    import app.services.agent_chat as agent_chat
+
+    monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
+    from app.models.agent import Agent
+
+    graph = {
+        "nodes": [
+            _node("t1", "trigger.manual"),
+            _node("ag", "agent", agent_id="X", prompt="classe"),
+            _node("so", "capability.structured_output", schema=schema),
+        ],
+        "edges": [
+            _edge("t1", "ag"),
+            _edge("so", "ag", sh="provides", th="output", kind="capability"),
+        ],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+    async with _temp_database() as sessions, sessions() as session:
+        conn = await session.connection()
+        await conn.run_sync(
+            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
+        )
+        await session.commit()
+        user, flow = await _seed(session, graph=graph)
+        agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X", output_format="markdown")
+        session.add(agent)
+        await session.commit()
+        flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
+
+        run, outcome = await _run_to_outcome(session, user, flow)
+
+        assert outcome.kind == "failed"
+        assert calls == [], "the agent was not run without its contract"
+        ag = next(s for s in await _steps(session, run) if s.node_id == "ag")
+        assert ag.status == "failed"
+        assert "Structured output wired into this agent has no usable JSON Schema" in (ag.error or "")
+
+
+@pytest.mark.asyncio
 async def test_no_memory_or_guardrails_nodes_pass_none(monkeypatch):
     seen = {}
 

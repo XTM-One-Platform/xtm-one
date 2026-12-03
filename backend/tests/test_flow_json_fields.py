@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 from app.services.flow_graph import normalize_graph, parse_json_fields, validate_graph
 from app.services.flow_runner import wired_capabilities
 
@@ -80,14 +82,74 @@ def _issues(graph, code):
 
 
 def test_text_that_is_not_json_is_flagged_on_its_field():
-    issues = _issues(_agent_with_schema('{"type": "object",'), "node.invalid_json")
+    filter_node = _node("ev", "trigger.event", events=["x"], filter='{"status": ')
+    issues = _issues({"nodes": [filter_node], "edges": []}, "node.invalid_json")
+
+    assert [(i.node_id, i.field, i.severity) for i in issues] == [("ev", "filter", "warning")]
+
+
+@pytest.mark.parametrize(
+    ("schema", "problem"),
+    [
+        ('{"type": "object",', "it is not valid JSON"),
+        (["id"], "it must be a JSON Schema object, not list"),
+        ({"type": "no-such-type"}, "it is not a valid JSON Schema"),
+    ],
+    ids=["text-not-json", "a-list", "not-a-json-schema"],
+)
+def test_an_unusable_structured_output_schema_is_flagged_as_failing_the_agent(schema, problem):
+    graph = _agent_with_schema(schema)
+
+    issues = _issues(graph, "structured_output.invalid_schema")
 
     assert [(i.node_id, i.field, i.severity) for i in issues] == [("so", "schema", "warning")]
+    assert problem in issues[0].message
+    assert "fails rather than answer without it" in issues[0].message
+    # One warning for the field: the generic "runs as if empty" one is not true here.
+    assert not _issues(graph, "node.invalid_json")
 
 
 def test_json_text_and_values_are_not_flagged():
-    assert not _issues(_agent_with_schema(SCHEMA_TEXT), "node.invalid_json")
-    assert not _issues(_agent_with_schema(SCHEMA), "node.invalid_json")
+    for schema in (SCHEMA_TEXT, SCHEMA):
+        assert not _issues(_agent_with_schema(schema), "node.invalid_json")
+        assert not _issues(_agent_with_schema(schema), "structured_output.invalid_schema")
+
+
+@pytest.mark.parametrize(
+    ("schema", "problem"),
+    [
+        ('{"type": "object",', "it is not valid JSON"),
+        (["id"], "it must be a JSON Schema object, not list"),
+        ({"type": "no-such-type"}, "it is not a valid JSON Schema"),
+        ("", "it is empty"),
+    ],
+    ids=["text-not-json", "a-list", "not-a-json-schema", "empty"],
+)
+def test_an_unusable_wired_schema_is_reported_never_dropped(schema, problem):
+    wired = wired_capabilities(_agent_with_schema(schema), "a")
+
+    assert wired["output_schema"] is None
+    assert wired["output_schema_problem"].startswith(problem)
+
+
+def test_the_first_wired_schema_is_the_contract_even_when_broken():
+    graph = _agent_with_schema('{"broken": ')
+    graph["nodes"].append(_node("so2", "capability.structured_output", schema=SCHEMA))
+    graph["edges"].append(
+        {"id": "e3", "source": "so2", "source_handle": "provides", "target": "a", "target_handle": "output", "kind": "data"}
+    )
+
+    wired = wired_capabilities(graph, "a")
+
+    assert wired["output_schema"] is None
+    assert wired["output_schema_problem"].startswith("it is not valid JSON")
+
+
+def test_a_usable_wired_schema_has_no_problem():
+    wired = wired_capabilities(_agent_with_schema(SCHEMA), "a")
+
+    assert wired["output_schema"] == SCHEMA
+    assert wired["output_schema_problem"] is None
 
 
 def test_the_migration_converts_stored_text_and_leaves_the_rest():

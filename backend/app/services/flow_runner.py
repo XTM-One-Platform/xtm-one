@@ -532,6 +532,9 @@ def wired_capabilities(
         "skills": [],
         "knowledge_bases": [],
         "output_schema": None,
+        # Why the wired Structured output holds no usable schema, when one
+        # is wired and does not: the agent node fails rather than run free.
+        "output_schema_problem": None,
         "memory": None,
         "guardrails": None,
     }
@@ -557,9 +560,18 @@ def wired_capabilities(
         # Singular settings — the FIRST wired one wins (validator warns on
         # a second), mirroring structured output.
         if handle == "output" and source_kind == "capability.structured_output":
-            schema = source_config.get("schema")
-            if isinstance(schema, dict) and wired["output_schema"] is None:
-                wired["output_schema"] = schema
+            # The first wired schema is the agent's contract, usable or not:
+            # one the run cannot hold the agent to (text that is not JSON, a
+            # list, an invalid JSON Schema, nothing) is reported, never
+            # skipped for a later one or for the agent's own format.
+            if wired["output_schema"] is None and wired["output_schema_problem"] is None:
+                from app.services.output_format import output_schema_problem
+
+                schema, problem = output_schema_problem(source_config.get("schema"))
+                if schema is not None:
+                    wired["output_schema"] = schema
+                else:
+                    wired["output_schema_problem"] = problem or "it is empty"
             continue
         if handle == "memory" and source_kind == "capability.memory":
             if wired["memory"] is None:
@@ -2190,6 +2202,16 @@ class FlowWalker:
         # REPLACE (chat-session semantics), so the union is built here; None
         # when nothing is wired keeps the agent's behaviour byte-identical.
         wired = self._wired_capabilities(node["id"])
+        if wired["output_schema_problem"]:
+            # Run without it, the agent would answer in its own format and
+            # every `{{node.fields.*}}` downstream would render empty.
+            return _NodeResult(
+                error=(
+                    "The Structured output wired into this agent has no usable "
+                    f"JSON Schema: {wired['output_schema_problem']}. The agent was "
+                    "not run: fix the schema and run the flow again."
+                )
+            )
 
         def _union(own: list | None, extra: list[str]) -> list[str] | None:
             if not extra:
